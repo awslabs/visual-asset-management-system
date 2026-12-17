@@ -18,13 +18,14 @@ pageSize visible rows mid-query with a continuation that resumes after the last 
 shape of whichever index was walked.
 """
 
-import base64
 import json
 import os
 
 import botocore.exceptions
 import pytest
 from unittest.mock import MagicMock, patch
+
+from backend.tests.pagingTokenAssertions import cursor_of, token_for
 
 os.environ.setdefault("ASSET_STORAGE_TABLE_NAME", "t-assets")
 os.environ.setdefault("WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME", "t-exec-v2")
@@ -125,7 +126,8 @@ def _page(rows, last_key=None):
 
 
 def _token(message):
-    return json.loads(base64.b64decode(message["NextToken"]))
+    """The cursor inside the page's opaque NextToken (common.pagingToken)."""
+    return cursor_of(message["NextToken"])
 
 
 def _key_condition_literals(kwargs):
@@ -291,8 +293,8 @@ class TestThePageIsCutAtPageSizeWithAResumableContinuation:
 @pytest.mark.unit
 class TestAContinuationFromAnotherIndexIsACallerError:
     def test_a_start_key_dynamodb_rejects_is_a_400_not_a_500(self):
-        token = base64.b64encode(json.dumps({"allListPartition": "execution", "executionStartDate": "x",
-                                             "workflowExecutionId": "e", "workflowDatabaseId:workflowId": "db:wf"}).encode()).decode()
+        token = token_for({"allListPartition": "execution", "executionStartDate": "x",
+                           "workflowExecutionId": "e", "workflowDatabaseId:workflowId": "db:wf"})
         err = botocore.exceptions.ClientError(
             {"Error": {"Code": "ValidationException", "Message": "The provided starting key is invalid"}}, "Query")
         body, _calls, status = _run([], {"pageSize": "5", "workflowId": "wf", "workflowDatabaseId": "db",

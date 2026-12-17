@@ -37,7 +37,6 @@ jest.mock("react-map-gl/maplibre", () => {
             ReactActual.useImperativeHandle(ref, () => instance, [instance]);
             ReactActual.useEffect(() => {
                 if (instance) props.onLoad?.({ type: "load" });
-                // eslint-disable-next-line react-hooks/exhaustive-deps
             }, [instance]);
             return <div data-testid="map">{props.children}</div>;
         }),

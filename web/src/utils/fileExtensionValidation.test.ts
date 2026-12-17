@@ -68,6 +68,50 @@ describe("isPreviewExtensionAllowed", () => {
     });
 });
 
+describe("a name with several .previewFile. markers", () => {
+    it.each([
+        "x.glb.previewFile.png.previewFile.exe",
+        "x.glb.previewFile.png.previewFile.html",
+        "x.glb.previewFile.png.previewFile.EXE",
+        "x.glb.previewFile.PNG.previewFile.Html",
+        "x.glb.previewFile.png.previewFile.webp.",
+        "x.glb.previewFile.png.previewFile.",
+        "m.glb.previewFile.png.previewFile.webp.previewFile.txt",
+    ])("refuses %s, whose last extension is not an image", (name) => {
+        expect(isPreviewExtensionAllowed(name)).toBe(false);
+        expect(extensionViolation(name, [".glb"])).not.toBeNull();
+        expect(validateFiles([item(name)], ".glb").isValid).toBe(false);
+    });
+
+    it.each([
+        "x.previewFile.exe",
+        "x.glb.previewFile.",
+        "x.glb.previewFile.png.",
+        "x.glb.previewFile.exe.previewFile.png",
+        "x.previewFile.previewFile.png",
+    ])("still refuses %s", (name) => {
+        expect(isPreviewExtensionAllowed(name)).toBe(false);
+    });
+
+    it.each([
+        "a.glb.previewFile.png",
+        "a.glb.previewFile.PNG",
+        "scan.e57.previewFile.gif",
+        "m.glb.previewFile.png.previewFile.webp",
+        "m.glb.previewFile.JPG.previewFile.Gif",
+    ])("accepts %s on a restricted database", (name) => {
+        expect(isPreviewExtensionAllowed(name)).toBe(true);
+        expect(validateFiles([item(name)], ".glb").isValid).toBe(true);
+    });
+
+    it("names the extension the file is refused for", () => {
+        expect(getPreviewFileExtension("x.glb.previewFile.png.previewFile.html")).toBe(".html");
+        expect(getPreviewFileExtension("x.glb.previewFile.exe.previewFile.png")).toBe(".exe");
+        expect(getPreviewFileExtension("x.glb.previewFile.png.previewFile.")).toBe(".");
+        expect(getPreviewFileExtension("m.glb.previewFile.png.previewFile.webp")).toBe(".webp");
+    });
+});
+
 describe("validateFiles preview companions", () => {
     it("reports a bad companion when the database has no restriction list", () => {
         const result = validateFiles(

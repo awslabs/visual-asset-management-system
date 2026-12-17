@@ -31,6 +31,12 @@ from customLogging.logger import safeLogger
 
 logger = safeLogger()
 
+# Appended to the target refusals: the workflow role only reaches outside targets that match this rule.
+_OUTSIDE_TARGET_NAME_HINT = (
+    "A function, queue or event bus VAMS did not create can only be reached when its name contains the "
+    "deployment name (default 'vams'); a function name may also start with 'vams-'. Otherwise list its "
+    "exact ARN under app.pipelines.externalPipelineBridges invokeTargets.")
+
 # A bare Lambda function name or name:alias/version (AWS allows [a-zA-Z0-9-_], up to 140 chars,
 # optionally suffixed with a ":alias" or ":version"). Full ARNs are validated separately via the
 # partition-aware ARN validator.
@@ -617,13 +623,15 @@ def _validate_execution_config(execution_config):
                 checks["lambda.resourceId"] = {"value": resource_id, "validator": "ARN"}
             elif not _LAMBDA_FUNCTION_NAME_PATTERN.match(resource_id):
                 raise ValueError(
-                    "lambda.resourceId must be a Lambda function ARN or a valid function name")
+                    "lambda.resourceId must be a Lambda function ARN or a valid function name. "
+                    f"{_OUTSIDE_TARGET_NAME_HINT}")
     elif exec_type == "SQS":
         # The queue URL becomes the sendMessage task's QueueUrl. An absent value would emit a state
         # machine with an empty target, so it is required here rather than at workflow-save time.
         queue_url = _execution_config_sub_block(config, "sqs").get("queueUrl")
         if not queue_url:
-            raise ValueError("sqs.queueUrl is required for the SQS execution type")
+            raise ValueError(
+                f"sqs.queueUrl is required for the SQS execution type. {_OUTSIDE_TARGET_NAME_HINT}")
         checks["sqs.queueUrl"] = {"value": queue_url, "validator": "SQS_QUEUE_URL"}
     elif exec_type == "EventBridge":
         # busArn is optional (an absent bus resolves to the account's default event bus); source and
@@ -723,7 +731,7 @@ class CreatePipelineRequestModel(BaseModel, extra='ignore'):
         'databaseId', 'pipelineId', 'pipelineName', 'category',
         pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _validate_id(values.get("databaseId"), allow_global=True)
         if values.get("pipelineId"):
@@ -754,7 +762,7 @@ class UpdatePipelineRequestModel(BaseModel, extra='ignore'):
         'pipelineName', 'category', pre=True, allow_reuse=True)(reject_control_characters)
     _trim_names = validator('pipelineName', 'category', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if not any(v is not None for v in values.values()):
             raise ValueError("At least one field must be provided for update")
@@ -872,7 +880,7 @@ class CreateTemplateRequestModel(BaseModel, extra='ignore'):
     # reader cannot distinguish from the first.
     _trim_names = validator('templateId', 'templateName', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if values.get("templateId"):
             _validate_id(values.get("templateId"))
@@ -905,7 +913,7 @@ class UpdateTemplateRequestModel(BaseModel, extra='ignore'):
         'templateName', pre=True, allow_reuse=True)(reject_control_characters)
     _trim_names = validator('templateName', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if not any(v is not None for v in values.values()):
             raise ValueError("At least one field must be provided for update")

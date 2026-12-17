@@ -64,7 +64,7 @@ import { newTestApp } from "./testApp";
 
 // `require` rather than an import: the jest config is JavaScript and this project compiles with
 // `allowJs` off, so an import of it does not type-check.
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const jestConfig = require("../../jest.config.js");
 
 /** The test tree this guard covers: every `.ts` file under `infra/test`, this file included. */

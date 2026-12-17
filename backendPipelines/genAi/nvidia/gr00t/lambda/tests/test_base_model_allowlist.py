@@ -107,6 +107,7 @@ class _Harness:
         return {
             "inputFiles": [{"bucket": "abkt", "key": "xidM/asset/", "assetId": "xidM",
                             "databaseId": "dbM", "assetRootS3Key": "xidM/"}],
+            "assetNestedLocations": [{"bucket": "abkt", "assetRootS3Key": "xidM/", "locations": []}],
             "outputs": {"bucket": "abkt", "files": "pipelines/p1/MJOB/output/E1/files/"},
             "auxBucket": "aux",
             "auxTempPrefix": "pipelines/gr00t/E1/",

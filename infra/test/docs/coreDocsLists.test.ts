@@ -127,7 +127,7 @@ function storageInterfaceTables(): string[] {
 
 /** The config paths the core part of `applyDerived()` assigns on the operator's config. */
 const coreNormalizations = (): string[] =>
-    Array.from(read(DERIVED).matchAll(/setByPath\(config, "([^"]+)"/g), (m) => m[1]);
+    Array.from(read(DERIVED).matchAll(/setByPath\(\s*config,\s*"([^"]+)"/g), (m) => m[1]);
 
 describe("core documentation lists match the code they describe", () => {
     describe("feature flags", () => {

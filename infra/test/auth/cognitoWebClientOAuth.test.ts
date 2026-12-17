@@ -142,9 +142,9 @@ describe("the federated branch is deliberately left to the custom resource", () 
      * federation — `useSaml`/`useOidc` are commercial-only and off by default.
      */
     function synthWithSaml() {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const Config = require("../../config/config");
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const commercial = require("../../config/config.template.commercial.json");
         const config = JSON.parse(JSON.stringify(commercial));
         config.env.region = "us-west-2";
