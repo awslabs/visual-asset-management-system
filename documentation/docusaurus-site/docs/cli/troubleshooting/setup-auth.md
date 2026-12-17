@@ -227,6 +227,24 @@ Override tokens are used directly and are never refreshed. VamsCLI performs a pr
 Override tokens accept an optional `--expires-at` value as a Unix timestamp, an ISO 8601 timestamp, or a relative `+seconds` value (for example, `+3600`). Setting it lets VamsCLI warn you before the token lapses.
 :::
 
+### --user-id Is Required with a Token Override
+
+**Symptoms:**
+
+-   `vamscli auth login -u <user-id> --token-override-stdin` fails with `--user-id is required when using --token-override-stdin`.
+
+**Cause:**
+
+On `auth login`, `-u` is `--username`, the Amazon Cognito sign-in name, and a token override does not use it. The override user goes in `--user-id`. This differs from `vamscli auth set-override`, where `-u` is the user ID. The check runs before stdin is read, so the piped token is left unread.
+
+**Resolution:**
+
+```bash
+echo "$VAMS_TOKEN" | vamscli auth login --user-id user@example.com --token-override-stdin
+```
+
+When both `-u` and `--user-id` are given with a token override, the token is saved for `--user-id` and VamsCLI warns that `-u` is ignored.
+
 ### Not Authenticated
 
 **Symptoms:**

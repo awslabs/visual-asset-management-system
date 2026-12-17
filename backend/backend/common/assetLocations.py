@@ -20,6 +20,10 @@ is listed one level down, at ``/{file name}/{file name}``, and its previews at
 ``/{file name}/{file name}.previewFile.{ext}``. The rule is applied along the whole chain of
 keys named only after the file, so ``{file key}/{file name}/{file name}`` is
 ``/{file name}/{file name}/{file name}``: each path names one key and each key has one path.
+A preview's extension may itself hold ``.previewFile.`` (``{file key}.previewFile.png.previewFile.webp``):
+the key is a preview of the chain key its name extends, whichever marker that is, so it is
+``/{file name}.previewFile.png.previewFile.webp`` and ``{file key}/{file name}.previewFile.png.previewFile.webp``
+is ``/{file name}/{file name}.previewFile.png.previewFile.webp``.
 Every other key keeps the path after the file key.
 
 S3 ``Prefix`` matching is not path-aware, so a single-file location used as a prefix
@@ -74,6 +78,7 @@ The index functions build no AWS client. Index reads take the caller's asset tab
 (bounded, uncached, backing off after a throttled read) unless the caller passes its own reader.
 """
 
+import itertools
 import json
 import os
 import threading
@@ -110,12 +115,17 @@ def _is_preview_of(base_key: str, object_key: str) -> bool:
     return bool(extension) and "/" not in extension
 
 
-def _split_preview(key: str) -> Tuple[str, str]:
-    """``(base, '.previewFile.{ext}')`` for a preview key, else ``(key, '')``."""
-    index = key.rfind(PREVIEW_FILE_PATTERN)
-    if index > 0 and _is_preview_of(key[:index], key):
-        return key[:index], key[index:]
-    return key, ""
+def _preview_splits(key: str) -> Iterator[Tuple[str, str]]:
+    """Each ``(base, '.previewFile.{ext}')`` reading of a key as a preview, shortest base first.
+
+    One per ``.previewFile.`` marker in the key, overlapping ones included, that leaves a non-empty base and
+    an extension without ``/``: ``m.glb.previewFile.png.previewFile.webp`` is the preview of ``m.glb`` with
+    extension ``png.previewFile.webp`` and of ``m.glb.previewFile.png`` with extension ``webp``."""
+    index = key.find(PREVIEW_FILE_PATTERN, 1)
+    while index > 0:
+        if _is_preview_of(key[:index], key):
+            yield key[:index], key[index:]
+        index = key.find(PREVIEW_FILE_PATTERN, index + 1)
 
 
 def _chain_depth(location: str, key: str) -> Optional[int]:
@@ -209,7 +219,11 @@ def relative_path_in(location: Optional[str], object_key: Optional[str]) -> Opti
     marker). In a single-file location a key in the chain named only after the file
     (the object, ``{file key}/{file name}``, ...) and its previews are one level deeper
     than their natural path; every other key is the path after ``{file key}``
-    (``/`` for the companion folder marker).
+    (``/`` for the companion folder marker). A preview's extension may itself hold
+    ``.previewFile.``: the key is the preview of the chain key it extends, whichever
+    marker that is, so ``{file key}.previewFile.png.previewFile.webp`` is
+    ``/{file name}.previewFile.png.previewFile.webp`` and
+    ``{file key}/{file name}.previewFile.png.previewFile.webp`` is one level down.
     """
     if not contains(location, object_key):
         return None
@@ -221,10 +235,11 @@ def relative_path_in(location: Optional[str], object_key: Optional[str]) -> Opti
     depth = _chain_depth(loc, object_key)
     if depth is not None:
         return "/" + "/".join([name] * (depth + 1))
-    body, preview = _split_preview(object_key)
-    depth = _chain_depth(loc, body)
-    if depth is not None:
-        return "/" + "/".join([name] * (depth + 1)) + preview
+    # At most one reading's base is a chain key: a longer base extends a shorter one with no ``/``
+    for body, preview in _preview_splits(object_key):
+        depth = _chain_depth(loc, body)
+        if depth is not None:
+            return "/" + "/".join([name] * (depth + 1)) + preview
     return object_key[len(loc):]
 
 
@@ -335,8 +350,8 @@ def object_key_for_path(location: Optional[str], relative_path: Optional[str]) -
     if not relative:
         return None
     name = _file_name(loc)
-    # The whole path first, as relative_path_in does, then the path without a preview suffix
-    for body, preview in ((relative, ""), _split_preview(relative)):
+    # The whole path first, as relative_path_in does, then each reading of it as a preview
+    for body, preview in itertools.chain(((relative, ""),), _preview_splits(relative)):
         segments = body.split("/")
         if all(segment == name for segment in segments):
             return loc + "/".join([""] + [name] * (len(segments) - 1)) + preview

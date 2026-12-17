@@ -1,8 +1,8 @@
 {
     "metadata": {
         "name": "Compliance Global Admin",
-        "description": "Compliance administration for a central compliance team. Can create, update and delete GLOBAL compliance schemas, and read every database's compliance schemas, evaluation state, history, audit log and cascades. Cannot bind schemas, trigger evaluations, release quarantined assets, approve cascades, or write any asset or database. Can run the GLOBAL workflows (execute route and read of the workflow and its pipelines only), so it can save pipeline rules that name them; a GLOBAL schema naming a database's workflow needs that database's run rights from another role.",
-        "version": "1.1"
+        "description": "Compliance administration for a central compliance team. Can create, update and delete GLOBAL compliance schemas, and read every database's compliance schemas, evaluation state, history, audit log and cascades. Cannot bind schemas, trigger evaluations, release quarantined assets, approve cascades, or write any asset or database directly; a pipeline rule in a GLOBAL schema runs its workflow on each evaluation in a database that binds the schema, and that workflow can write its outputs into the evaluated assets. Can run the GLOBAL workflows (execute route and read of the workflow and its pipelines only), so it can save pipeline rules that name them; a GLOBAL schema naming a database's workflow needs that database's run rights from another role.",
+        "version": "1.2"
     },
     "variables": [
         { "name": "ROLE_NAME", "required": true, "description": "The role name to create" }
@@ -10,13 +10,24 @@
     "constraints": [
         {
             "name": "{{ROLE_NAME}}-compliance-web-routes",
-            "description": "Allow navigation to compliance pages",
+            "description": "Allow navigation to compliance pages and the Databases list page (the exact /databases path, not the asset, upload, pipeline or workflow pages below it)",
             "objectType": "web",
             "criteriaAnd": [],
             "criteriaOr": [
                 { "field": "route__path", "operator": "starts_with", "value": "/compliance" },
-                { "field": "route__path", "operator": "starts_with", "value": "/databases" }
+                { "field": "route__path", "operator": "equals", "value": "/databases" }
             ],
+            "groupPermissions": [{ "action": "GET", "type": "allow" }]
+        },
+        {
+            "name": "{{ROLE_NAME}}-compliance-overview-web-route",
+            "description": "Allow navigation to the database compliance overview (/databases/{databaseId}/compliance) only",
+            "objectType": "web",
+            "criteriaAnd": [
+                { "field": "route__path", "operator": "starts_with", "value": "/databases/" },
+                { "field": "route__path", "operator": "ends_with", "value": "/compliance" }
+            ],
+            "criteriaOr": [],
             "groupPermissions": [{ "action": "GET", "type": "allow" }]
         },
         {

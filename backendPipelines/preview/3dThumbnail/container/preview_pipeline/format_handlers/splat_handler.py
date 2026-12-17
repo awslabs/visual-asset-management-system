@@ -31,7 +31,7 @@ Orientation: scenes trained with the original 3DGS code (COLMAP camera conventio
 handler turns every splat scene 180 degrees about Z, as SuperSplat does on load, so they render
 upright.
 
-``splat-transform`` is untrusted-input safe only within limits this module enforces (ARCC BSC1): it
+``splat-transform`` is untrusted-input safe only within limits this module enforces (input validation): it
 executes ``.mjs`` generator scripts and downloads ``http(s)://`` inputs, so it is only ever given a
 local regular file inside the job's work directory whose name ends in an allowlisted extension, is
 started with an argument list (no shell) and a minimal environment, and is killed after a timeout. An

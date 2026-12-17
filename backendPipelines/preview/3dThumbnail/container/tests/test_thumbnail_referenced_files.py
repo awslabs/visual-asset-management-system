@@ -5,7 +5,7 @@
 
 The container used to download only the input file (plus a .gltf's buffers and images), so a USD
 stage that composes other layers rendered empty and an OBJ rendered without its materials. One
-resolver now serves glTF, USD, OBJ/MTL and FBX. Every reference is untrusted (ARCC BSC1): it is
+resolver now serves glTF, USD, OBJ/MTL and FBX. Every reference is untrusted (input validation): it is
 accepted only as a relative path that stays inside the input's asset prefix, and the fetch is bounded
 by a file count, a byte total checked with HeadObject and free disk, and a recursion depth. A
 rejected or missing reference is skipped and never fails the run.
