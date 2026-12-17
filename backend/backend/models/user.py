@@ -31,7 +31,7 @@ class CreateCognitoUserRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('userId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate userId, email, and phone format"""
         # The normalized form is what gets validated and what the handler creates the user with,
@@ -83,7 +83,7 @@ class UpdateCognitoUserRequestModel(BaseModel, extra='ignore'):
     email: Optional[str] = Field(None, min_length=3, max_length=256)
     phone: Optional[str] = Field(None, min_length=10, max_length=20)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate that at least one field is provided and formats are correct"""
         email = values.get('email')

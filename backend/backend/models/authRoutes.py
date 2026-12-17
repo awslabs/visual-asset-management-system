@@ -23,7 +23,7 @@ class WebRouteCheckItemModel(BaseModel, extra='ignore'):
     method: str = Field(min_length=1, max_length=10)
     route__path: str = Field(min_length=1, max_length=512)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Constrain the method to a known HTTP action and the path to one line.
 
@@ -49,7 +49,7 @@ class CheckWebRoutesRequestModel(BaseModel, extra='ignore'):
     """Request model for POST /auth/routes (web route access checks)"""
     routes: List[WebRouteCheckItemModel] = Field(min_items=1)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate the route check list"""
         routes = values.get('routes') or []

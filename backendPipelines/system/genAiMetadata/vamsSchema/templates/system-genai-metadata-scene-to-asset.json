@@ -87,7 +87,7 @@
             "required": false,
             "default": 0,
             "label": "Video segment interval (seconds)",
-            "description": "Analyse a video in fixed time windows of this many seconds and publish one search vector per window, so a scene is found even when it fills only part of a long recording. 0 turns the per-window analysis off; a value of 2 or more turns it on (at most 360 windows per video, so a long video is sampled coarser). Each window sends three frames to the analysis model: about USD 0.005 per window with Claude Haiku 4.5 and about USD 2 per hour of video at a 10-second interval, plus one embedding call per window, which is why the default is off."
+            "description": "Analyse a video in fixed time windows of this many seconds and publish one search vector per window, so a scene is found even when it fills only part of a long recording. 0 turns the per-window analysis off; a value of 2 or more turns it on (at most 360 windows per video, so a long video is sampled coarser). Each window sends three frames to the analysis model: under USD 0.001 per window with Claude Haiku 5.5 and about USD 0.25 per hour of video at a 10-second interval, plus one embedding call per window, which is why the default is off."
         },
         {
             "tagKey": "CONTENT_CHUNKING",

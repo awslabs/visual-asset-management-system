@@ -9,8 +9,10 @@ import { AssetLinkMetadata as AssetLinkMetadataType, TreeNodeItem } from "../typ
 import { MetadataContainer } from "../../../metadataV2";
 import { useAllowedRoutes } from "../../../../features/orchestration/permissions/useAllowedRoutes";
 
-// Removing a stored field of an asset link, by row delete or by a bulk-edit save that leaves it out,
-// needs DELETE on this route.
+// Each write control follows its own method on this route: Add Row saves with POST, changing or
+// clearing a stored field and Bulk Edit save with PUT, and removing a stored field (by row delete
+// or by a bulk-edit save that leaves it out) needs DELETE. The listing answers this route for the
+// role, not per link; the API decides both linked assets when the change is saved.
 const ASSET_LINK_METADATA_ROUTE = "/asset-links/{assetLinkId}/metadata";
 
 interface AssetLinkMetadataProps {
@@ -44,6 +46,13 @@ export const AssetLinkMetadata: React.FC<AssetLinkMetadataProps> = ({
     initialMetadata = [],
 }) => {
     const { can } = useAllowedRoutes();
+    // A draft in the upload flow has nothing stored yet and is saved with the new link, so it keeps
+    // every control. While the route check loads or after it failed can() is false, so a stored
+    // link's metadata stays read-only.
+    const isDraft = mode === "upload";
+    const canAdd = isDraft || can("POST", ASSET_LINK_METADATA_ROUTE);
+    const canEdit = isDraft || can("PUT", ASSET_LINK_METADATA_ROUTE);
+    const canDelete = isDraft || can("DELETE", ASSET_LINK_METADATA_ROUTE);
     // Convert old format to new format if needed
     const convertedInitialData = initialMetadata.map((item) => ({
         metadataKey: item.metadataKey,
@@ -73,8 +82,10 @@ export const AssetLinkMetadata: React.FC<AssetLinkMetadataProps> = ({
             initialData={mode === "upload" ? convertedInitialData : undefined}
             onDataChange={mode === "upload" ? handleMetadataChange : undefined}
             restrictMetadataOutsideSchemas={restrictMetadataOutsideSchemas}
-            // A draft in the upload flow has nothing stored yet, so nothing to remove.
-            canDelete={mode === "upload" || can("DELETE", ASSET_LINK_METADATA_ROUTE)}
+            readOnly={!canAdd && !canEdit && !canDelete}
+            canAdd={canAdd}
+            canEdit={canEdit}
+            canDelete={canDelete}
         />
     );
 };

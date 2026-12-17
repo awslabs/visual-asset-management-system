@@ -31,6 +31,7 @@ from common.commentSubscriptionKeys import (
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action, log_authorization
 from common.dynamodb import validate_pagination_info
+from common.pagingToken import bind_request, issue_token, read_optional_token
 from common.snsTopicNames import asset_sns_topic_name
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 
@@ -123,12 +124,13 @@ def get_subscriptions(query_params, event=None):
     deserializer = TypeDeserializer()
     paginator = dynamodb_client.get_paginator('scan')
 
+    # The startingToken carries the paginator's own NextToken, sealed (common.pagingToken)
     page_iterator = paginator.paginate(
         TableName=subscription_table_name,
         PaginationConfig={
             'MaxItems': int(query_params['maxItems']),
             'PageSize': int(query_params['pageSize']),
-            'StartingToken': query_params['startingToken']
+            'StartingToken': read_optional_token(query_params.get('startingToken'))
         }
     ).build_full_result()
 
@@ -173,7 +175,7 @@ def get_subscriptions(query_params, event=None):
 
     result = {"Items": items}
     if 'NextToken' in page_iterator:
-        result['NextToken'] = page_iterator['NextToken']
+        result['NextToken'] = issue_token(page_iterator['NextToken'])
 
     if event is not None:
         log_action(event, "subscriptionList", item_count=len(result["Items"]),
@@ -542,6 +544,7 @@ def lambda_handler(event, context):
 
         global claims_and_roles
         claims_and_roles = request_to_claims(event)
+        bind_request(event, claims_and_roles)
 
         queryParameters = event.get('queryStringParameters', {})
         validate_pagination_info(queryParameters)
