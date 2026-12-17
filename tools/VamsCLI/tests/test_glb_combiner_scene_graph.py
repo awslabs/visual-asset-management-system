@@ -2,13 +2,17 @@
 
 import json
 import math
+import os
 import struct
+
+import pytest
 
 from vamscli.commands.industry.engineering.bom.Dynamic_BOM import (
     build_complete_export_from_bom,
     build_node_tree,
 )
 from vamscli.utils.glb_combiner import (
+    GLBCombineError,
     build_transform_tree_from_export,
     merge_glb_meshes_into_tree,
     read_glb_file,
@@ -240,3 +244,50 @@ class TestBomHierarchyKept:
         assert _bounds(result['points']) == _bounds(expected)
         assert len(result['placements']) == 9
         _assert_references_valid(result['gltf'])
+
+
+class TestDownloadedGlbLocation:
+    """The merge finds each GLB where the export downloads it, and fails on one it cannot find (#2779)."""
+
+    @staticmethod
+    def _prefixed_export(files):
+        """An export of one asset whose file keys start with the database id, as on a 2.7.0 asset bucket."""
+        assets = [{'assetid': 'root', 'assetname': 'Root', 'is_root_lookup_asset': True, 'files': []},
+                  {'assetid': 'part', 'assetname': 'Part',
+                   'files': [{'fileName': os.path.basename(f), 'relativePath': f'/{f}',
+                              'key': f'my-db/part/{f}'} for f in files]}]
+        relationships = [{'parentAssetId': 'root', 'childAssetId': 'part', 'assetLinkAliasId': '1',
+                          'metadata': {}}]
+        return {'assets': assets, 'relationships': relationships}
+
+    def test_a_database_prefixed_key_is_found_under_the_asset_id(self, tmp_path):
+        # The export writes <local path>/<asset id>/<relative path>; the key holds the database id too
+        (tmp_path / 'part' / 'sub').mkdir(parents=True)
+        _write_test_glb(tmp_path / 'part' / 'a.glb', [(1, 2, 3)])
+        _write_test_glb(tmp_path / 'part' / 'sub' / 'b.glb', [(4, 5, 6), (7, 8, 9)])
+
+        result = _combine(self._prefixed_export(['a.glb', 'sub/b.glb']), tmp_path, tmp_path / 'out.glb')
+
+        assert result['meshes'] == 3
+        assert len(result['placements']) == 3
+        _assert_references_valid(result['gltf'])
+
+    def test_a_glb_that_was_not_downloaded_fails_the_merge_and_is_named(self, tmp_path):
+        (tmp_path / 'part').mkdir()
+        _write_test_glb(tmp_path / 'part' / 'a.glb', [(1, 2, 3)])
+        tree = build_transform_tree_from_export(self._prefixed_export(['a.glb', 'missing.glb']))
+
+        with pytest.raises(GLBCombineError) as error:
+            merge_glb_meshes_into_tree(tree, str(tmp_path))
+
+        assert "'missing.glb' of asset 'part' was not found" in str(error.value)
+        assert not str(error.value).startswith('Failed to merge GLB meshes')
+
+    def test_a_key_that_is_a_path_under_the_folder_is_still_found(self, tmp_path):
+        # bomassemble copies its GLBs to the folder under their file name and uses that name as the key
+        _write_test_glb(tmp_path / 'a.glb', [(1, 2, 3)])
+        export = _link_export([('part', ['a.glb'], {})])
+
+        result = _combine(export, tmp_path, tmp_path / 'out.glb')
+
+        assert result['meshes'] == 1

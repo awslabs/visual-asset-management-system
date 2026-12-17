@@ -636,7 +636,6 @@ export const ExecuteWizardBody: React.FC<ExecuteWizardBodyProps> = ({
         if (workflowArity === "none" && inputFiles.length > 0) {
             setInputFiles([]);
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [workflowArity, inputFiles.length]);
 
     // Effective per-pipeline constraints for the input-selection check: the pipeline's own

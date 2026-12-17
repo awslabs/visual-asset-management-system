@@ -40,6 +40,7 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_DATABASE_ID_FROM_METADATA_KEY,
     VAMS_CHANGE_SOURCE_FILE_RELOCATE,
     VAMS_CHANGE_SOURCE_METADATA_KEY,
+    decode_metadata,
 )
 from customLogging.logger import safeLogger
 
@@ -178,7 +179,8 @@ def _named_source(s3_client, bucket: str, copy_key: str, version_id: str, databa
         if e.response.get("Error", {}).get("Code") in _GONE_ERROR_CODES:
             return None
         raise
-    metadata = head.get("Metadata") or {}
+    # Compared as text: a non-ASCII asset ID is stored encoded (encode_metadata)
+    metadata = decode_metadata(head.get("Metadata"))
     if (metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY) == VAMS_CHANGE_SOURCE_FILE_RELOCATE
             and metadata.get(VAMS_CHANGE_DATABASE_ID_FROM_METADATA_KEY) == database_id
             and metadata.get(VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY) == asset_id):

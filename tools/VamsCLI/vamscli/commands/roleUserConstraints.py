@@ -13,7 +13,7 @@ from ..utils.confirmation import confirm_destructive_action
 from ..utils.exceptions import (
     RoleNotFoundError, RoleAlreadyExistsError, RoleDeletionError, InvalidRoleDataError,
     ConstraintNotFoundError, ConstraintAlreadyExistsError, ConstraintDeletionError, InvalidConstraintDataError,
-    TemplateImportError
+    TemplateImportError, UserRolesListingNotReadyError
 )
 
 
@@ -1263,7 +1263,7 @@ role.add_command(user)
 
 
 @user.command('list')
-@click.option('--page-size', type=int, help='Number of items per page')
+@click.option('--page-size', type=int, help='Accepted, but has no effect on this command')
 @click.option('--max-items', type=int, help='Maximum total items to fetch (only with --auto-paginate, default: 10000)')
 @click.option('--starting-token', help='Token for pagination (manual pagination)')
 @click.option('--auto-paginate', is_flag=True, help='Automatically fetch all items')
@@ -1288,12 +1288,8 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
         # Auto-pagination with custom limit
         vamscli role user list --auto-paginate --max-items 5000
         
-        # Auto-pagination with custom page size
-        vamscli role user list --auto-paginate --page-size 500
-        
-        # Manual pagination with page size
-        vamscli role user list --page-size 200
-        vamscli role user list --starting-token "token123" --page-size 200
+        # Manual pagination with the NextToken of a previous response
+        vamscli role user list --starting-token "token123"
         
         # JSON output
         vamscli role user list --json-output
@@ -1324,6 +1320,7 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
         next_token = None
         total_fetched = 0
         page_count = 0
+        listing_not_ready = False
         
         while True:
             page_count += 1
@@ -1336,7 +1333,17 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
                 params['startingToken'] = next_token
             
             # Make API call (API client already unwraps message field)
-            page_result = api_client.list_user_roles(params)
+            try:
+                page_result = api_client.list_user_roles(params)
+            except UserRolesListingNotReadyError as e:
+                # The listing is still being prepared after the retries. Keep the pages read so far
+                # and return the token to resume from, instead of discarding them.
+                if page_count == 1:
+                    output_error(e, json_output, error_type="User Role Listing Not Ready")
+                    raise click.ClickException(str(e))
+                page_count -= 1
+                listing_not_ready = True
+                break
             
             # Get items
             items = page_result.get('Items', [])
@@ -1367,6 +1374,14 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
         
         if total_fetched >= max_total_items and has_more_items:
             result['note'] = f"Reached maximum of {max_total_items} items. More items may be available."
+        if listing_not_ready:
+            result['incomplete'] = True
+            result['NextToken'] = next_token
+            result['note'] = (
+                "The user role listing is still being prepared after an upgrade, so this list is "
+                "incomplete. Run the command again without --auto-paginate and with --starting-token "
+                "set to the NextToken of this result to read the next page (--auto-paginate cannot "
+                "be combined with --starting-token).")
         
     else:
         # Manual pagination mode: single API call
@@ -1380,12 +1395,16 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
             params['startingToken'] = starting_token
         
         # List user roles (API client already unwraps message field)
-        result = api_client.list_user_roles(params)
+        try:
+            result = api_client.list_user_roles(params)
+        except UserRolesListingNotReadyError as e:
+            output_error(e, json_output, error_type="User Role Listing Not Ready")
+            raise click.ClickException(str(e))
     
     def format_user_roles_list(data):
         """Format user roles list for CLI display."""
         user_roles = data.get('Items', [])
-        if not user_roles:
+        if not user_roles and not data.get('incomplete'):
             return "No user role assignments found."
         
         lines = []
@@ -1395,7 +1414,13 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
             lines.append(f"\nAuto-paginated: Retrieved {data.get('totalItems', 0)} items in {data.get('pageCount', 0)} page(s)")
             if data.get('note'):
                 lines.append(f"⚠️  {data['note']}")
+            if data.get('incomplete') and data.get('NextToken'):
+                lines.append(f"NextToken: {data['NextToken']}")
             lines.append("")
+        
+        if not user_roles:
+            lines.append("No user role assignments were found in the pages read.")
+            return '\n'.join(lines)
         
         lines.append(f"Found {len(user_roles)} user role assignment(s):")
         lines.append("-" * 80)
@@ -1420,6 +1445,8 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
         return '\n'.join(lines)
     
     output_result(result, json_output, cli_formatter=format_user_roles_list)
+    if result.get('incomplete'):
+        raise click.exceptions.Exit(1)
     return result
 
 

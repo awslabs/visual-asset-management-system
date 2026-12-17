@@ -12,6 +12,7 @@ import { Construct } from "constructs";
 import { Duration } from "aws-cdk-lib";
 import {
     suppressCdkNagErrorsByGrantReadWrite,
+    grantPagingTokenSecretRead,
     suppressCdkNagUnscopableResourceWildcard,
 } from "../helper/security";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
@@ -22,6 +23,7 @@ import * as Config from "../../config/config";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
+import { recordPassedRole } from "../helper/iamRoleBundle";
 import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     globalLambdaEnvironmentsAndPermissions,
@@ -175,6 +177,7 @@ export function buildPipelineServiceV2Function(
     storageResources.s3.artefactsBucket.grantRead(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     // Auto-provisioning permissions: pass the pipeline-execution role to the new function, create the
@@ -184,8 +187,13 @@ export function buildPipelineServiceV2Function(
             effect: iam.Effect.ALLOW,
             actions: ["iam:PassRole"],
             resources: [newPipelineLambdaRole.roleArn],
+            // The role is only ever handed to the Lambda function created by lambda:CreateFunction.
+            conditions: {
+                StringEquals: { "iam:PassedToService": Service("LAMBDA").PrincipalString },
+            },
         })
     );
+    recordPassedRole(fun.role, newPipelineLambdaRole);
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,

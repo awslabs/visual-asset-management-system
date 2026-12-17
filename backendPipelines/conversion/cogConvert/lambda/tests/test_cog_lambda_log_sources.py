@@ -174,7 +174,7 @@ class TestTheWorkflowExecutionIdTravels:
         assert sfn_input["workflowExecutionId"] == "E1"
         assert sfn_input["orchestrationEventPrefix"] == PREFIX
 
-    @pytest.mark.parametrize("source", ["vams", "vams.sbxq-us-west-2", "vams.prod.us-gov-west-1"])
+    @pytest.mark.parametrize("source", ["vams", "vams.test1-us-west-2", "vams.prod.us-gov-west-1"])
     def test_the_parse_reads_every_prefix_the_backend_builds(self, source):
         """Every prefix VAMS sends (executeWorkflow for the first step and its records, the interim
         tracking for later steps) comes from executionRecords.orchestration_event_prefix with the run's
