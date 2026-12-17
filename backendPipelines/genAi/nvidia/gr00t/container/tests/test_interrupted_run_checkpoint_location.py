@@ -82,7 +82,7 @@ class TestWhereAnInterruptedRunsCheckpointsLand:
         with pytest.raises(ValueError):
             # No model lands in the (empty) local dir, so it raises AFTER issuing the sync — which is
             # the command being inspected.
-            container.download_checkpoint_from_s3(ASSET, FOLDER, local)
+            container.download_checkpoint_from_s3(ASSET, FOLDER, local, [])
 
         sync = next(cmd for cmd in commands if cmd[:3] == ["aws", "s3", "sync"])
         assert sync[3] == f"{ASSET.rstrip('/')}/{FOLDER}/"

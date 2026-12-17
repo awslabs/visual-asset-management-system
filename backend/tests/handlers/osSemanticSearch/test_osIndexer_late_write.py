@@ -19,6 +19,7 @@ import types
 from unittest.mock import MagicMock, patch
 
 import pytest
+from tests.handlers.osSemanticSearch.bulkWriteShim import bulk_via_single_document_calls
 
 from backend.tests.ssmParametersStub import serve_parameters_from
 from botocore.exceptions import ClientError
@@ -114,6 +115,9 @@ class _Index:
 
     def delete(self, index=None, id=None, **_):
         return {"result": "deleted" if self.docs.pop(id, None) is not None else "not_found"}
+
+    def bulk(self, body=None, index=None, **_):
+        return bulk_via_single_document_calls(self, body, index)
 
 
 #######################

@@ -6,7 +6,7 @@ This directory contains the build configuration for the ThreeJS dynamic viewer p
 
 The ThreeJS viewer provides support for viewing 3D models in various formats including:
 
--   GLTF/GLB (GLTF 2.0)
+-   GLTF/GLB (GLTF 2.0), including Draco-compressed meshes (`KHR_draco_mesh_compression`)
 -   OBJ (Wavefront OBJ)
 -   FBX (Autodesk FBX)
 -   STL (Stereolithography)
@@ -21,7 +21,7 @@ The viewer loads the files a model references (textures, `.mtl` libraries, USD l
 
 ## Version and install
 
-`package.json` pins `three` to an exact version (0.187.0), and `package-lock.json` is generated with npm 11. This directory carries its own `.npmrc` with `min-release-age = 7`, because the nested `npm install` that `install.js` runs here does not read `web/.npmrc`. The bundle (`threejsInstall.js`) exports the core, the loaders (glTF, OBJ, MTL, FBX, STL, PLY, COLLADA, 3DS, 3MF, USD), `USDCParser`, `fflate` (`zipSync`, `unzipSync`) and the controls on `window.THREEBundle`.
+`package.json` pins `three` to an exact version (0.187.0), and `package-lock.json` is generated with npm 11. This directory carries its own `.npmrc` with `min-release-age = 7`, because the nested `npm install` that `install.js` runs here does not read `web/.npmrc`. The bundle (`threejsInstall.js`) exports the core, the loaders (glTF and its `DRACOLoader`, OBJ, MTL, FBX, STL, PLY, COLLADA, 3DS, 3MF, USD), `USDCParser`, `fflate` (`zipSync`, `unzipSync`) and the controls on `window.THREEBundle`. `install.js` also copies three's Draco decoder for glTF (`examples/jsm/libs/draco/gltf/`: `draco_wasm_wrapper.js` and `draco_decoder.wasm`, Google Draco, Apache-2.0) to `public/viewers/threejs/draco/`, where the viewer loads it from the web application's own origin, never a CDN. It runs in a Web Worker from a `blob:` URL and needs only the `'wasm-unsafe-eval'` and `worker-src blob:` sources the default Content Security Policy already has, and no cross-origin isolation headers.
 
 ## ⚠️ Browser Requirements for CAD Files
 

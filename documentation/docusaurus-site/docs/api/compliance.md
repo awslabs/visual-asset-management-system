@@ -5,7 +5,7 @@ The Compliance API registers compliance schemas, binds them to databases and ass
 All compliance endpoints live under the `/compliance` prefix. Identifiers follow the VAMS conventions: a `databaseId` or `schemaName` is 3-63 characters of letters, digits, hyphens and underscores (`GLOBAL` is accepted wherever a database is named), and an `assetId` follows the asset identifier rules.
 
 :::info[Authorization]
-All compliance endpoints require a valid credential in the `Authorization` header and are subject to two-tier authorization: API-level access to the `/compliance/*` route is checked first, followed by object-level Casbin enforcement on the compliance object types. Schema and sweep operations are enforced on a `complianceSchema` object (`complianceSchemaName`, and `databaseId`: the schema's scope, a database ID or `GLOBAL`); binding and unbinding on the `complianceBinding` object of the database (`databaseId`; an asset override uses the asset's database) and on a `GET` of the `complianceSchema` object of the schema bound or removed; evaluation, state, quarantine and audit operations on a `complianceEvaluation` object (`databaseId`, `complianceState`); cascade operations on a `complianceCascade` object (`cascadeId`, and `databaseId`: the database of the cascade's parent asset). Operations that reach into a database or asset are additionally enforced on that target: binding, unbinding and reading a database's bindings on a `GET` of the `database` object, binding and unbinding an asset override on a `GET` of the `asset` object, a sweep on the `complianceEvaluation` object of each bound database (assets in databases the caller may not evaluate are skipped and counted), and creating, approving, rejecting or reading a cascade on the `complianceEvaluation` object of the triggering asset's database. Every read or action on an asset's compliance data (its state, evaluations, quarantine, exception, audit entries and cascades, and the listings and counts that show them) also needs a `GET` of the `asset` object as stored, the check the asset routes make, for a caller whose permissions have any constraint on the `asset` object type; a caller with none (the `compliance-global-admin` template alone) is not asked it. A caller refused that check gets `403` on the asset's records and actions, the listings and counts leave the asset out, a cascade counts it in `unauthorizedNodes`, and a sweep or **Evaluate All** skips it (`skippedNotAuthorized`). The object action mirrors the HTTP method, except on the `database` and `asset` targets of a binding, which are always checked with `GET`: a binding changes compliance records only. Listings return only the items the caller may `GET`: the global audit trail and the pending-cascade listing return only rows whose database the caller may read, so a page can be empty while `NextToken` is present. The schema, cascade and quarantine listings carry a `permissions` object on each item: the actions the caller may take on it, computed by the service, so a client can hide what the caller cannot do.
+All compliance endpoints require a valid credential in the `Authorization` header and are subject to two-tier authorization: API-level access to the `/compliance/*` route is checked first, followed by object-level Casbin enforcement on the compliance object types. Schema and sweep operations are enforced on a `complianceSchema` object (`complianceSchemaName`, and `databaseId`: the schema's scope, a database ID or `GLOBAL`); binding and unbinding on the `complianceBinding` object of the database (`databaseId`; an asset override uses the asset's database) and on a `GET` of the `complianceSchema` object of the schema bound or removed; evaluation, state, quarantine and audit operations on a `complianceEvaluation` object (`databaseId`, `complianceState`); cascade operations on a `complianceCascade` object (`cascadeId`, and `databaseId`: the database of the cascade's parent asset). Operations that reach into a database or asset are additionally enforced on that target: binding, unbinding and reading a database's bindings on a `GET` of the `database` object, binding and unbinding an asset override on a `GET` of the `asset` object, a sweep on the `complianceEvaluation` object of each bound database (assets in databases the caller may not evaluate are skipped and counted), and creating, approving, rejecting or reading a cascade on the `complianceEvaluation` object of the triggering asset's database. Every read or action on an asset's compliance data (its state, evaluations, quarantine, exception, audit entries and cascades, and the listings and counts that show them) also needs a `GET` of the `asset` object as stored, the check the asset routes make, for a caller whose permissions have any constraint on the `asset` object type; a caller with none (the `compliance-global-admin` template alone) is not asked it. A caller refused that check gets `403` on the asset's records and actions, the listings and counts leave the asset out, a cascade counts it in `unauthorizedNodes`, and a sweep or **Evaluate All** skips it (`skippedNotAuthorized`). The object action mirrors the HTTP method, except on the `database` and `asset` targets of a binding, which are always checked with `GET`: the bind itself changes compliance records only. With automatic evaluation on (the default), a database bind queues an evaluation of each asset it reaches, and a change to an asset's binding queues one of that asset; each evaluation runs the schema's pipeline rules as described under [Authorization model](../concepts/compliance.md#authorization-model). Listings return only the items the caller may `GET`: the global audit trail and the pending-cascade listing return only rows whose database the caller may read, so a page can be empty while `NextToken` is present. The schema, cascade and quarantine listings carry a `permissions` object on each item: the actions the caller may take on it, computed by the service, so a client can hide what the caller cannot do.
 :::
 
 :::note[Error responses]
@@ -57,7 +57,7 @@ GET /compliance/schemas
         }
     ],
     "createScopes": ["survey-project"],
-    "NextToken": "eyJsYXRlc3RWZXJzaW9uIjoi..."
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 
@@ -762,9 +762,9 @@ POST /compliance/evaluate/{databaseId}
 
 ### Request body
 
-| Field           | Type   | Required | Description                                                                     |
-| --------------- | ------ | -------- | ------------------------------------------------------------------------------- |
-| `startingToken` | string | No       | The previous call's `NextToken`, to continue that evaluation; omit to start one |
+| Field           | Type   | Required | Description                                                                                                                                                                                                        |
+| --------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `startingToken` | string | No       | The previous call's `NextToken`, unmodified, to continue that evaluation; omit to start one. It is opaque, works only for the user it was issued to on the same database, and expires 24 hours after it was issued |
 
 ### Response
 
@@ -803,7 +803,7 @@ POST /compliance/evaluate/{databaseId}
 
 | Status | Description                                                                                                                                                            |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid `databaseId` or `startingToken`, or the database does not exist                                                                                                |
+| `400`  | Invalid `databaseId`, `Invalid pagination token` (a `startingToken` this evaluation did not issue to the caller, or an expired one), or the database does not exist    |
 | `403`  | Not authorized                                                                                                                                                         |
 | `409`  | The compliance data of a deleted database with this id is still being moved, or a binding change of the database is still being applied or stopped while being applied |
 | `500`  | Internal server error                                                                                                                                                  |
@@ -820,9 +820,9 @@ POST /compliance/sweep/{schemaName}
 
 ### Request body
 
-| Field           | Type   | Required | Description                                                                |
-| --------------- | ------ | -------- | -------------------------------------------------------------------------- |
-| `startingToken` | string | No       | The previous call's `NextToken`, to continue that sweep; omit to start one |
+| Field           | Type   | Required | Description                                                                                                                                                                                                 |
+| --------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `startingToken` | string | No       | The previous call's `NextToken`, unmodified, to continue that sweep; omit to start one. It is opaque, works only for the user it was issued to on the same schema, and expires 24 hours after it was issued |
 
 ### Response
 
@@ -862,11 +862,11 @@ POST /compliance/sweep/{schemaName}
 
 ### Error responses
 
-| Status | Description                                                           |
-| ------ | --------------------------------------------------------------------- |
-| `400`  | Invalid `schemaName` or `startingToken`, or the schema does not exist |
-| `403`  | Not authorized                                                        |
-| `500`  | Internal server error                                                 |
+| Status | Description                                                                                                                                                  |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid `schemaName`, `Invalid pagination token` (a `startingToken` this sweep did not issue to the caller, or an expired one), or the schema does not exist |
+| `403`  | Not authorized                                                                                                                                               |
+| `500`  | Internal server error                                                                                                                                        |
 
 ---
 
@@ -917,7 +917,7 @@ GET /compliance/evaluations/{databaseId}/{assetId}
             "completedAt": "2026-03-15T10:31:12+00:00"
         }
     ],
-    "NextToken": "eyJldmFsdWF0aW9uSWQiOiAiLi4uIn0="
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 
@@ -1034,7 +1034,7 @@ GET /compliance/state/{databaseId}
             "lastEvaluationStatus": "error"
         }
     ],
-    "NextToken": "eyJvZmZzZXQiOiAxfQ=="
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 
@@ -1253,7 +1253,7 @@ GET /compliance/cascades
             "executionOrder": "[]"
         }
     ],
-    "NextToken": "eyJjYXNjYWRlSWQiOiAiLi4uIn0="
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 

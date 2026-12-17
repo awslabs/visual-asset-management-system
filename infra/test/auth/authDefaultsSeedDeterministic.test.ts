@@ -104,7 +104,7 @@ describe.each(CELLS)("pinned default content, %s", (name, template) => {
             .createHash("sha256")
             .update(seedContent(synthTemplate(template)).join("\n"))
             .digest("hex");
-        // eslint-disable-next-line no-console
+
         console.log(`auth seed sha256 ${name}: ${digest}`);
         expect(AUTH_DEFAULTS_SEED_TIMESTAMP).toBe(PINNED[name].timestamp);
         expect(digest).toBe(PINNED[name].sha256);
