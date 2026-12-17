@@ -21,6 +21,7 @@ import { CosmosReasonConstruct } from "../../lib/nestedStacks/pipelines/genAi/nv
 import { CosmosTransferConstruct } from "../../lib/nestedStacks/pipelines/genAi/nvidia/cosmos/constructs/cosmosTransfer-construct";
 import { Gr00tFinetuneConstruct } from "../../lib/nestedStacks/pipelines/genAi/nvidia/gr00t/constructs/gr00tFinetune-construct";
 import { ImageTo3dConstruct } from "../../lib/nestedStacks/pipelines/genAi/imageTo3d/constructs/imageTo3d-construct";
+import { PointCloudLabelingConstruct } from "../../lib/nestedStacks/pipelines/analysis/pointCloudLabeling/constructs/pointCloudLabeling-construct";
 import { IsaacLabTrainingConstruct } from "../../lib/nestedStacks/pipelines/simulation/isaacLabTraining/constructs/isaacLabTraining-construct";
 import {
     ACCOUNT,
@@ -446,5 +447,90 @@ describe("simulation/isaacLabTraining executeBatchJob registration environment",
             template,
             path.join(PRODUCERS, "simulation", "isaacLabTraining", "lambda", "executeBatchJob.py")
         );
+    });
+});
+
+describe("analysis/pointCloudLabeling openPipeline registration environment", () => {
+    let template: Template;
+    let stackName: string;
+
+    beforeAll(() => {
+        const h = makePipelineHarness("PointCloudLabelingEnvStack", (c) => {
+            (c.app.pipelines as any).usePointCloudLabeling = {
+                enabled: true,
+                useCodeBuild: false,
+                autoRegisterWithVAMS: false,
+                autoRegisterAutoTriggerOnFileUpload: false,
+                instanceTypes: ["g5.2xlarge", "g6.2xlarge"],
+                maxVCpus: 96,
+                maxInputFileBytes: 17179869184,
+                weights: {
+                    existingBucketName: "",
+                    models: {
+                        fcaf3d_scannet: {
+                            key: "models/fcaf3d_scannet/model.pth",
+                            sha256: "0123456789abcdef".repeat(4),
+                            versionId: "",
+                        },
+                    },
+                },
+                pretrainedCheckpoints: {
+                    allowNonCommercial: false,
+                    acceptNonCommercialLicenseTerms: false,
+                },
+            };
+        });
+        stackName = `${h.config.name}_${h.config.app.baseStackName}`;
+        new PointCloudLabelingConstruct(h.stack, "PointCloudLabelingPipeline", {
+            config: h.config,
+            storageResources: h.storage,
+            vpc: h.vpc,
+            pipelineSubnets: h.subnets,
+            pipelineSecurityGroups: h.securityGroups,
+            lambdaCommonBaseLayer: h.lambdaCommonBaseLayer,
+            importGlobalPipelineWorkflowV2FunctionName: "importGlobalPipelineWorkflow",
+            codeBuildImage: h.codeBuildImage,
+        });
+        template = Template.fromStack(h.stack);
+    });
+
+    test("carries the Batch default log group and the GPU job definition's own name", () => {
+        const env = registeringLambdaEnv(template, "openPipeline.lambda_handler");
+        expectBatchLogGroupEnv(env);
+        const jobDefinitions = Object.values(
+            template.findResources("AWS::Batch::JobDefinition")
+        ) as any[];
+        expect(jobDefinitions).toHaveLength(1);
+        // The CfnJobDefinition is named, so the env is that literal name, never `.ref`.
+        expect(typeof env.BATCH_JOB_DEFINITION_NAME).toBe("string");
+        expect(env.BATCH_JOB_DEFINITION_NAME).toEqual(
+            jobDefinitions[0].Properties.JobDefinitionName
+        );
+        expect(env.BATCH_JOB_DEFINITION_NAME).toEqual(`PointCloudLabelingGpuJob-${stackName}`);
+        expect(env.BATCH_JOB_DEFINITION_NAME).not.toContain(":");
+    });
+
+    test("carries the state machine log group, ARN and the bus the producer registers against", () => {
+        const env = registeringLambdaEnv(template, "openPipeline.lambda_handler");
+        for (const key of [
+            "STATE_MACHINE_LOG_GROUP_NAME",
+            "STATE_MACHINE_LOG_GROUP_ARN",
+            "STATE_MACHINE_ARN",
+            "ORCHESTRATION_BUS_NAME",
+        ]) {
+            expect(env[key]).toBeDefined();
+        }
+    });
+
+    test("every stage name the producer declares is a state of the machine", () => {
+        const producer = path.join(
+            PRODUCERS,
+            "analysis",
+            "pointCloudLabeling",
+            "lambda",
+            "openPipeline.py"
+        );
+        expect(declaredStageNames(producer)).toContain("PointCloudLabelingBatchJob");
+        expectDeclaredStagesInAsl(template, producer);
     });
 });
