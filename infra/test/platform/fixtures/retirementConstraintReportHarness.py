@@ -29,6 +29,10 @@ class ReadTimeoutError(Exception):
     pass
 
 
+class ParamValidationError(Exception):
+    pass
+
+
 class Config:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
@@ -125,6 +129,7 @@ def _install_fakes():
     exceptions = types.ModuleType("botocore.exceptions")
     exceptions.ClientError = ClientError
     exceptions.ReadTimeoutError = ReadTimeoutError
+    exceptions.ParamValidationError = ParamValidationError
     botocore.config, botocore.exceptions = config, exceptions
     boto3 = types.ModuleType("boto3")
     boto3.Session = type("Session", (), {})

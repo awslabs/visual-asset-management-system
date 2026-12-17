@@ -80,8 +80,8 @@ Amazon DynamoDB tables emit streams and Amazon S3 buckets emit event notificatio
 a forwarder consolidates these onto three shared Amazon SNS "indexer" topics
 (file, asset, database). Any number of consumers can subscribe — VAMS search
 indexing is one, and an external-sync add-on is another. This is the mechanism
-behind the [Garnet Framework](../garnet-framework.md) and
-[Physna](../physna-integration.md) add-ons.
+behind the [Garnet Framework](../addon/garnet-framework.md) and
+[Physna](../addon/physna-integration.md) add-ons.
 
 A [pipeline](../../pipelines/custom-pipelines.md) is an alternative sync-out trigger
 when export should happen as part of processing or only on file upload. See
@@ -107,7 +107,7 @@ collection lands in — the sync-in analog to how the Physna add-on externalizes
 
 -   [Syncing Data Out](sync-out.md) — event-driven add-ons and pipeline export
 -   [Syncing Data In](sync-in.md) — CLI / API push and scheduled cron sync
--   [Garnet Framework Integration](../garnet-framework.md) — sync-out reference implementation
--   [Physna Integration](../physna-integration.md) — sync-out reference implementation
+-   [Garnet Framework Integration](../addon/garnet-framework.md) — sync-out reference implementation
+-   [Physna Integration](../addon/physna-integration.md) — sync-out reference implementation
 -   [CLI Automation and Scripting](../../cli/automation.md) — JSON output, pagination, CI/CD auth
 -   [Reindex Utility](../utilities/reindex.md) — back-fill downstream indexers for existing data

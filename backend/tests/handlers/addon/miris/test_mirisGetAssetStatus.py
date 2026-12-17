@@ -364,6 +364,22 @@ class TestAuthorization:
         assert (status, body["message"]) == (400, "Asset not found")
         table.get_item.assert_not_called()
 
+    def test_a_caller_who_may_not_read_gets_the_same_403_whether_or_not_the_asset_exists(
+            self, miris_api):
+        """Access is decided before existence, as the core download route decides it: the request's
+        ids stand in for a missing record."""
+        missing_enforcer = _enforcer(entity=False)
+        missing = _invoke(_event(), asset_table=_asset_table(found=False), enforcer=missing_enforcer)
+        refused = _invoke(_event(), enforcer=_enforcer(entity=False))
+
+        assert missing[:2] == refused[:2]
+        assert missing[0] == 403
+        stand_in, action = missing_enforcer.enforce.call_args.args
+        assert (stand_in, action) == (
+            {"databaseId": DATABASE_ID, "assetId": ASSET_ID, "object__type": "asset"}, "GET")
+        missing[2].get_item.assert_not_called()
+        assert miris_api.calls == []
+
     def test_non_get_is_rejected(self, miris_api):
         status, _, table = _invoke(_event(method="POST"))
         assert status == 400

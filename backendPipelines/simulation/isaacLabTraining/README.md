@@ -66,7 +66,7 @@ Training configs are used to train new RL policies from scratch.
     "maxIterations": number,  // Training iterations (policy updates)
     "rlLibrary": "string",    // RL library: "rsl_rl", "rl_games", or "skrl"
     "physics": "string",      // Optional: "newton_mjwarp" (default) or "isaacsim_physx"
-    "customEnvironmentPath": "string", // Optional: relative path to custom env package
+    "customEnvironmentPath": "string", // Optional: relative path to custom env package (saved template only)
     "stageAssetPaths": ["string"]      // Optional: asset files/folders downloaded before the run
   }
 }
@@ -163,7 +163,7 @@ The pipeline supports three methods to specify the checkpoint file (in priority 
     "checkpointPath": "checkpoints/model_300.pt"
     ```
 
-2. **`policyS3Uri`**: Full S3 URI to the checkpoint, which must name the executing asset's own bucket
+2. **`policyS3Uri`**: Full S3 URI to a checkpoint file of the executing asset itself, `s3://<asset bucket>/<asset folder>/<path>`
 
     ```json
     "policyS3Uri": "s3://asset-bucket/asset-123/checkpoints/model_300.pt"
@@ -243,7 +243,7 @@ to the config file and then to auto-discovery.
 | `trainingConfig.mode`            | string | Yes         | Must be `"evaluate"` for evaluation jobs                                                                                                                                                                                                                                                            |
 | `trainingConfig.task`            | string | Yes         | Isaac Lab task/environment name. Must match the task used during training                                                                                                                                                                                                                           |
 | `trainingConfig.checkpointPath`  | string | Recommended | Relative path to the trained model checkpoint within the asset (e.g., `"checkpoints/model_499.pt"`)                                                                                                                                                                                                 |
-| `trainingConfig.policyS3Uri`     | string | Optional    | Full S3 URI to a checkpoint inside the executing asset's own bucket                                                                                                                                                                                                                                 |
+| `trainingConfig.policyS3Uri`     | string | Optional    | Full S3 URI to a checkpoint file of the executing asset itself (`s3://<asset bucket>/<asset folder>/<path>`)                                                                                                                                                                                        |
 | `trainingConfig.numEnvs`         | number | Yes         | Number of parallel environments. **Keep low (1-16) for video recording to avoid out-of-memory errors**                                                                                                                                                                                              |
 | `trainingConfig.numEpisodes`     | number | Yes         | Number of evaluation episodes to run. Each episode generates video frames                                                                                                                                                                                                                           |
 | `trainingConfig.stepsPerEpisode` | number | Yes         | Simulation steps per episode. Task-dependent: Cartpole ~500, Ant ~900, Humanoid ~1000                                                                                                                                                                                                               |
@@ -291,7 +291,7 @@ The pipeline supports three methods to locate the checkpoint file:
 | Method         | Config Field     | Example                         | Use Case                                                      |
 | -------------- | ---------------- | ------------------------------- | ------------------------------------------------------------- |
 | Relative path  | `checkpointPath` | `"checkpoints/model_300.pt"`    | **Recommended** - reference checkpoints within the same asset |
-| Full S3 URI    | `policyS3Uri`    | `"s3://bucket/path/model.pt"`   | Absolute path inside the same asset's bucket                  |
+| Full S3 URI    | `policyS3Uri`    | `"s3://bucket/path/model.pt"`   | Absolute address of a file of the same asset                  |
 | Auto-discovery | (none)           | Place `.pt`/`.pth` in the asset | Legacy - backward compatibility                               |
 
 **Asset Directory Structure Example:**

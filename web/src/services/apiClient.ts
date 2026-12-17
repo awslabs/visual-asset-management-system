@@ -35,6 +35,11 @@ interface ApiClientOptions {
     signal?: AbortSignal;
     /** false: a 429 throws its ApiError at once instead of being retried once after Retry-After. */
     retryOnThrottle?: boolean;
+    /**
+     * How many times a 503 is asked again, each time after the server's Retry-After (default 2s).
+     * Only a request that names it waits: other 503s are surfaced at once.
+     */
+    retryUnavailable?: number;
 }
 
 type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
@@ -180,7 +185,8 @@ class ApiClient {
         method: HttpMethod,
         path: string,
         options?: ApiClientOptions,
-        retried = false
+        retried = false,
+        unavailableRetries = 0
     ): Promise<any> {
         let headers: Record<string, string>;
         try {
@@ -192,7 +198,7 @@ class ApiClient {
                 throw tokenError;
             }
             if (!retried) {
-                return this.request(method, path, options, true);
+                return this.request(method, path, options, true, unavailableRetries);
             }
             throw tokenError;
         }
@@ -215,9 +221,15 @@ class ApiClient {
                 if (!retried && options?.retryOnThrottle !== false) {
                     const retryAfterMs = parseRetryAfterMs(response.headers.get("Retry-After"));
                     await delay(retryAfterMs);
-                    return this.request(method, path, options, true);
+                    return this.request(method, path, options, true, unavailableRetries);
                 }
                 throw await parseErrorResponse(response);
+            }
+            if (response.status === 503 && unavailableRetries < (options?.retryUnavailable ?? 0)) {
+                const waitMs = parseRetryAfterMs(response.headers.get("Retry-After"));
+                // Up to 10 percent extra so tabs that hit the same 503 do not all ask again at once.
+                await delay(waitMs + Math.random() * waitMs * 0.1);
+                return this.request(method, path, options, retried, unavailableRetries + 1);
             }
             if (response.status === 401 || response.status === 403) {
                 // The REST authorizer answers a token it does not accept (expired, invalid or
@@ -235,7 +247,7 @@ class ApiClient {
                     // Re-issue once through request() so the Authorization header is rebuilt
                     // from the refreshed token rather than replaying the rejected one. Safe to
                     // repeat any verb: a 401 means the handler never ran.
-                    return this.request(method, path, options, true);
+                    return this.request(method, path, options, true, unavailableRetries);
                 }
                 // Alive: a denial or a block, not an expired session — surface it.
             }
