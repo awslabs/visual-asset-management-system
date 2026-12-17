@@ -11,6 +11,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from botocore.exceptions import ClientError
 
+from miris_upload_fakes import patch_inputs, run_manifest
+
 pytestmark = pytest.mark.unit
 
 os.environ.setdefault("AWS_REGION", "us-east-1")
@@ -122,23 +124,19 @@ def test_vams_execute_never_logs_the_token(monkeypatch, recorder, route):
         "vamsExecuteMirisUpload", monkeypatch,
         OPEN_PIPELINE_FUNCTION_NAME="open-fn",
         MIRIS_UPLOAD_GATE_FUNCTION_NAME="gate-fn",
-        ASSET_STORAGE_TABLE_NAME="asset-table",
     )
     resolved = {k: "" for k in (
         "inputS3AssetFilePath", "outputS3AssetFilesPath", "outputS3AssetPreviewPath",
         "outputS3AssetMetadataPath", "inputMetadataS3Location", "inputConfigurationS3Location",
         "orchestrationEventPrefix")}
     resolved.update(assetId="a1", databaseId="db1",
-                    inputFiles=[{"assetId": "a1", "bucket": "assets", "assetRootS3Key": "a1/"}],
+                    inputFiles=[{"assetId": "a1", "bucket": "assets", "assetRootS3Key": "a1/",
+                                 "assetRootBucket": "assets"}],
                     inputOutputS3AssetAuxiliaryFilesPath=AUX, manifestUsed=True)
-    table = MagicMock()
-    table.get_item.return_value = {"Item": {"assetName": "Pump"}}
-    table.query.return_value = {"Items": []}
-    resolve = (MagicMock(side_effect=Exception("manifest unreadable")) if route == "manifest_failed"
-               else MagicMock(return_value=resolved))
+    fetch = ({"side_effect": Exception("manifest unreadable")} if route == "manifest_failed"
+             else {"return_value": run_manifest()})
     with patch.object(mod, "logger", recorder), \
-            patch.object(mod.manifestHelper, "resolve_pipeline_inputs", resolve), \
-            patch.object(mod, "_asset_table", return_value=table), \
+            patch_inputs(mod, resolved, **fetch), \
             patch.object(mod, "sfn_client"), patch.object(mod, "s3_client"), \
             patch.object(mod, "lambda_client") as lc:
         lc.invoke.return_value = {

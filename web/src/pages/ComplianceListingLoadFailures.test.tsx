@@ -45,7 +45,7 @@ jest.mock("react-router", () => ({
 // as one who may call every route.
 let mockAllowAll = false;
 jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../features/orchestration/permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
         () => ({
             loading: false,
@@ -68,7 +68,7 @@ jest.mock("../services/ComplianceService", () => ({
 }));
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/ComplianceService");
 
 /** The heading's text of the page's table, with its counter. */

@@ -59,7 +59,10 @@ jest.mock("./components/CreateAssetVersionModal", () => ({
     CreateAssetVersionModal: ({ visible }: any) =>
         visible ? <div data-testid="create-version-modal" /> : null,
 }));
-jest.mock("./components/RevertVersionModal", () => ({ RevertVersionModal: () => null }));
+jest.mock("./components/RevertVersionModal", () => ({
+    ...jest.requireActual("./components/RevertVersionModal"),
+    RevertVersionModal: () => null,
+}));
 jest.mock("./components/EditVersionModal", () => ({ EditVersionModal: () => null }));
 jest.mock("./components/ArchiveVersionModal", () => ({ ArchiveVersionModal: () => null }));
 jest.mock("./AssetVersionComparison", () => ({

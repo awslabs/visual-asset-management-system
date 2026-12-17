@@ -282,6 +282,7 @@ class TestInterimPipelineTracking:
              patch.object(ipt.eo, "record_pipeline_output_files", MagicMock()), \
              patch.object(ipt.eo, "set_pipeline_status", MagicMock()), \
              patch.object(ipt.eo, "set_pipeline_status_running", run_status), \
+             patch.object(ipt, "_next_pipeline_override_used", return_value=None), \
              patch.object(ipt, "_get_original_input_entries", return_value=[]):
             ipt.lambda_handler(self._event(body), MagicMock())
         run_status.assert_called_once()

@@ -586,7 +586,15 @@ export class SplatToolboxConstruct extends Construct {
             [
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: "PipelineProcessingStateMachine uses default policy that contains wildcard",
+                    reason:
+                        "The state machine's default policy carries wildcards for KMS data keys, S3 " +
+                        "actions, Lambda version suffixes and Batch job definitions, plus batch:DescribeJobs " +
+                        "(no resource-level permissions) and batch:TerminateJob on '*'. This state " +
+                        "machine grants TerminateJob to itself for its own .sync Batch task: when an " +
+                        "execution stops, Step Functions cancels the Batch job that execution submitted, " +
+                        "and only that job. Batch job ids are generated at submit time, so no narrower " +
+                        "resource is known when the policy is written, and Batch resolves them in the " +
+                        "caller's own account and Region.",
                     appliesTo: [
                         "Resource::*",
                         "Action::kms:GenerateDataKey*",
