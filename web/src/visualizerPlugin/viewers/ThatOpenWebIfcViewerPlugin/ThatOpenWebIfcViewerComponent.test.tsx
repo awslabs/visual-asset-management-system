@@ -89,7 +89,7 @@ const cleanupSpy = jest.fn();
 jest.mock("./dependencies", () => ({
     ThatOpenWebIfcDependencyManager: {
         loadThatOpenWebIfc: () => Promise.resolve(),
-        // eslint-disable-next-line @typescript-eslint/no-use-before-define
+
         getBundle: () => currentBundle(),
         cleanup: (...args: any[]) => cleanupCall(...args),
     },

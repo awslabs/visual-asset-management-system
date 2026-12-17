@@ -636,8 +636,10 @@ export function addGatewayResponses(
  * definition, but leaves the deployment, and with it the stage, naming the deleted role. The role's
  * logical id, `RoleName` and `Path` decide its ARN, so they go into the deployment's logical id. They
  * are read from the role as rendered, after the IamRoleTransform aspect has set its name, and are
- * plain strings: an unchanged configuration keeps its deployment. A permissions boundary or policy
- * change updates the role in place, keeps its ARN and leaves the deployment as it is.
+ * plain strings: an unchanged configuration keeps its deployment. The value is not cached, so a
+ * resolve before the aspects run (the IAM role bundle reads logical ids before synthesis) does not fix
+ * the name at null. A permissions boundary or policy change updates the role in place, keeps its ARN
+ * and leaves the deployment as it is.
  *
  * The deployment also depends on the role and its policy, so the stage moves to a new deployment only
  * after the new role may invoke the authorizer.
@@ -652,7 +654,7 @@ export function addAuthorizerInvokeRoleToDeployment(
     if (!cdk.CfnResource.isCfnResource(cfnRole)) return;
     deployment.node.addDependency(role);
     deployment.addToLogicalId({
-        authorizerInvokeRole: cdk.Lazy.any({
+        authorizerInvokeRole: cdk.Lazy.uncachedAny({
             produce: () => {
                 // `_toCloudFormation()` is the resource as rendered, with the property overrides the
                 // aspect sets; the Deployment construct reads the RestApi resource the same way for

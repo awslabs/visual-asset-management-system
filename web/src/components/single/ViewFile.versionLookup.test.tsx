@@ -93,9 +93,9 @@ jest.mock("../../visualizerPlugin/components/DynamicViewer", () => ({
     ),
 }));
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const ViewFile = require("./ViewFile").default;
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { fetchFileInfo } = require("../../services/APIService");
 
 let go: ReturnType<typeof useNavigate> = () => undefined;

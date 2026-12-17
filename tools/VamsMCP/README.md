@@ -49,15 +49,20 @@ documentation site's **MCP Server** page
 
 ## Setup
 
-**1. Create a virtual environment and install vamscli, then the server** (vamscli is not on PyPI,
-so it goes first):
+**1. Create a virtual environment, build the vamscli and server wheels, and install both files**
+(the server reuses vamscli's APIClient and ProfileManager):
 
 ```bash
 # from tools/VamsMCP
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e ../VamsCLI     # provides the reused APIClient + ProfileManager
-pip install -e .
+pip install build
+python -m build --wheel ../VamsCLI
+python -m build --wheel .
+pip install ../VamsCLI/dist/vamscli-*-py3-none-any.whl dist/vams_mcp-*-py3-none-any.whl
 ```
+
+Windows PowerShell and the editable development install are on the **MCP Server** page. For
+development, `pip install -e ../VamsCLI` and then `pip install -e '.[dev]'` install both from source.
 
 **2. Point vamscli at your deployment and sign in:**
 
@@ -75,8 +80,20 @@ echo "$VAMS_API_KEY" | vamscli auth login --user-id you@example.com --token-over
 > Cognito user pool federated to SAML or OIDC, the user has no password in the pool. Sign in with a
 > token on stdin the same way, and the MCP server picks it up from the profile like any other login.
 
-**Upgrading from 2.6.x:** `git pull`, then `pip install -e ../VamsCLI` and
-`pip install --upgrade -e .` in the server's virtual environment, and restart the server in the
+**Upgrading:** in the server's virtual environment, from `tools/VamsMCP`:
+
+```bash
+git pull
+rm -rf ../VamsCLI/build ../VamsCLI/dist build dist
+pip install build
+python -m build --wheel ../VamsCLI
+python -m build --wheel .
+pip install --upgrade --force-reinstall ../VamsCLI/dist/vamscli-*-py3-none-any.whl dist/vams_mcp-*-py3-none-any.whl
+```
+
+Removing `build` keeps deleted files out of the new wheels, and `--force-reinstall` replaces both
+packages when the version has not changed. An editable install is upgraded with
+`pip install -e ../VamsCLI` and `pip install --upgrade -e .`. Then restart the server in the
 client. A client that caches the tool list needs it refreshed.
 
 ## Run
@@ -589,7 +606,7 @@ in a parameter position (for example `starts_with` `/database/projA/`), a route 
 be left out although calls on those concrete paths are allowed, or listed although
 they are refused with 403; constraints on literal segments are reflected exactly.
 Pass `database_id` (and `asset_id`, which needs `database_id`) to have every route
-with a `{databaseId}` segment decided for that database or asset. `search_assets` and `search_files` accept a `geo_search` filter
+with a `{databaseId}` segment, and `POST /assets`, decided for that database or asset. `search_assets` and `search_files` accept a `geo_search` filter
 (point + radius, bounding box, or GeoJSON) against the `geo_MD_location` field,
 plus `from_offset` for paging past `size` hits and `sort_field` / `sort_desc` for
 ordering by an indexed field instead of relevance (relevance order cannot answer
@@ -1050,7 +1067,7 @@ add-on tool: each add-on below lists the reads that are safe to add to it.
 
 The EDH Workstations add-on's tools manage its GPU virtual desktops, their images, the AMI recipes
 that build them and its container jobs. The add-on's guide is in
-`documentation/docusaurus-site/docs/developer/edh-workstations/`.
+`documentation/docusaurus-site/docs/developer/addon/edh-workstations/`.
 
 #### Read (always available)
 

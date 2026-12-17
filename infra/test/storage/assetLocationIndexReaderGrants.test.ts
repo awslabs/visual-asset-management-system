@@ -13,7 +13,7 @@
  * executeWorkflow started reading the nested locations. Which handlers reach the index is read from the
  * backend source by `backend/tests/common/locationIndexReaders.py` (a static call-graph reading), so a new
  * reader is covered without editing this file. The check runs on the commercial and GovCloud templates and on
- * a commercial template with the add-ons whose functions read the index turned on.
+ * commercial templates with the add-ons whose functions read the index turned on.
  */
 
 import { execFileSync } from "child_process";
@@ -27,6 +27,7 @@ import {
     statementsOf,
     synthTemplate,
 } from "../support/templateSynth";
+import { mirisWithUpload } from "../addon/mirisUploadHarness";
 
 jest.setTimeout(900_000);
 
@@ -68,6 +69,15 @@ const CELLS: [string, () => SynthResult][] = [
             synthTemplate("commercial", {
                 mutate: addonsOn,
                 mutateKey: "location-index-readers-addons",
+            }),
+    ],
+    // The Miris upload's file release function reads the nested locations of the asset it releases.
+    [
+        "commercial with the Miris add-on and its upload pipeline on",
+        () =>
+            synthTemplate("commercial", {
+                mutate: mirisWithUpload,
+                mutateKey: "miris-with-upload",
             }),
     ],
 ];

@@ -220,6 +220,8 @@ def _wire(existing=(), tokens=(_USER,), deny=None, denied_actions=(), known_role
     patches = [
         patch.object(userRolesService, "CasbinEnforcer", spy.factory),
         patch.object(userRolesService, "user_roles_table", user_roles_table),
+        # The low-level client the listing-key convergence after a write uses; no request leaves the test.
+        patch.object(userRolesService, "dynamodb_client", MagicMock()),
         patch.object(userRolesService, "log_auth_changes", audit),
         patch.object(
             userRolesService,
