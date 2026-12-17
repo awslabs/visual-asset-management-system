@@ -79,10 +79,52 @@ EDH_QUOTA_REACHED_API_MESSAGE = "The EDH quota for this operation has been reach
 # Asset Data Catalog
 FEATURE_ASSET_DATA_CATALOG_ADDON = "ASSET_DATA_CATALOG_ADDON"
 
+# Endpoint paths, one constant per ApiRoute in the backend's ADDON_ASSET_DATA_CATALOG_ROUTES group;
+# tests/test_constants_contract.py compares each string, path-parameter names included, against that registry.
+API_ADDON_DATA_CATALOG_ASSET_STATUS = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/status"
+API_ADDON_DATA_CATALOG_ASSET_SCHEMA = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/schema"
+API_ADDON_DATA_CATALOG_ASSET_REPROCESS = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess"
+API_ADDON_DATA_CATALOG_ASSET_QUERIES = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries"
+API_ADDON_DATA_CATALOG_DATABASE_SCHEMA = "/addon/data-catalog/database/{databaseId}/schema"
+API_ADDON_DATA_CATALOG_DATABASE_QUERIES = "/addon/data-catalog/database/{databaseId}/queries"
+API_ADDON_DATA_CATALOG_QUERY = "/addon/data-catalog/queries/{queryId}"
+API_ADDON_DATA_CATALOG_QUERY_RESULTS = "/addon/data-catalog/queries/{queryId}/results"
+API_ADDON_DATA_CATALOG_QUERY_RESOLVE = "/addon/data-catalog/queries/{queryId}/resolve"
+
+# The query limits the `data-catalog query start` shorthand checks before it sends anything. The API is the
+# authority: backend/backend/models/addon/assetDataCatalog.py holds each value, and
+# tests/addon/test_data_catalog.py compares them (TestLimitsMatchTheBackend), so a backend change fails the
+# test instead of leaving the CLI refusing or accepting the wrong thing.
+DATA_CATALOG_MAX_WHERE_ARGS = 20  # DataCatalogBoolPredicateModel.args max_items
+DATA_CATALOG_MAX_SELECT_COLUMNS = 64  # DataCatalogQueryRequestModel.select max_items
+DATA_CATALOG_MAX_QUERY_LIMIT = 10000  # MAX_QUERY_LIMIT
+DATA_CATALOG_MAX_PAGE_SIZE = 1000  # MAX_RESULTS_PAGE_SIZE
+DATA_CATALOG_IDENT_PATTERN = r"^[a-z_][a-z0-9_]{0,127}$"  # _DSL_IDENT, with `$` for `\Z`
+DATA_CATALOG_TABLE_PATTERN = r"^[a-z][a-z0-9_]{0,62}$"  # _DSL_TABLE, with `$` for `\Z`
+
+# The refusal a data-catalog command or MCP tool answers when its switch is absent from the profile's
+# login-time snapshot. Shared so both surfaces say the same thing.
+DATA_CATALOG_ADDON_DISABLED_MESSAGE = (
+    "The Asset Data Catalog add-on is not enabled for this deployment. If it was enabled after you "
+    "logged in, run 'vamscli auth login' again to refresh the feature switches."
+)
+
+# The add-on's two 429 refusal texts: backend/backend/models/addon/assetDataCatalog.py
+# DATA_CATALOG_ERROR_MESSAGES holds the source. Business refusals, not throttling: resending cannot
+# clear them until a running query ends or the next clock hour starts.
+DATA_CATALOG_CONCURRENCY_LIMIT_API_MESSAGE = "Too many concurrent queries. Retry later."
+DATA_CATALOG_BYTES_BUDGET_EXCEEDED_API_MESSAGE = (
+    "The hourly query scan budget is used up. Retry after the next hour."
+)
+
 # Every add-on's 429 bodies that are a business refusal rather than throttling. APIClient adds them to
 # its core ones (utils/api_client.py _BUSINESS_REFUSAL_429_MESSAGES), so such a 429 is sent once and
 # reaches the add-on's own status mapping instead of the throttling backoff.
-ADDON_BUSINESS_REFUSAL_429_MESSAGES = (EDH_QUOTA_REACHED_API_MESSAGE,)
+ADDON_BUSINESS_REFUSAL_429_MESSAGES = (
+    EDH_QUOTA_REACHED_API_MESSAGE,
+    DATA_CATALOG_CONCURRENCY_LIMIT_API_MESSAGE,
+    DATA_CATALOG_BYTES_BUDGET_EXCEEDED_API_MESSAGE,
+)
 
 # Miris Spatial Streaming
 FEATURE_MIRIS_ADDON = "MIRIS_ADDON"

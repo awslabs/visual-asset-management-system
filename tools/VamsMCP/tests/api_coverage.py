@@ -299,4 +299,15 @@ NOT_YET_EXPOSED = {
     "update_asset_link": "change an asset link's tags or alias",
     "update_asset_link_metadata_v2": "set an asset link's metadata",
     "delete_asset_link_metadata_v2": "delete an asset link's metadata keys",
+    # --- Asset Data Catalog add-on: Task 59 gives these their tools ---
+    "get_asset_data_catalog_status": "read an asset's catalog status and tables",
+    "get_asset_data_catalog_schema": "read an asset's catalog tables and columns",
+    "reprocess_asset_data_catalog": "queue a catalog rebuild for an asset or one of its files",
+    "query_asset_data_catalog": "start a JSON-DSL query on one asset's catalog tables",
+    "get_database_data_catalog_schema": "read the combined catalog schema of a database",
+    "query_database_data_catalog": "start a JSON-DSL query across a database's cataloged assets",
+    "get_data_catalog_query": "read a catalog query's status",
+    "cancel_data_catalog_query": "cancel a catalog query",
+    "get_data_catalog_query_results": "read one page of a succeeded catalog query's rows",
+    "resolve_data_catalog_query_files": "page the asset files a files-mode catalog query matched",
 }
