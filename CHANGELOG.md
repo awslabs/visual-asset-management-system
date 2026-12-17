@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### ⚠ BREAKING CHANGES
 
--   **Pipelines** `execution.outputs.json` is a reserved results file name: the process-output step reads it as the run's list of files the pipeline wrote into the output asset itself, and a file of that name that is not a valid list fails the execution. Custom pipelines using that name must rename the file. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **Pipelines** `execution.outputs.json` is a reserved results file name: the process-output step reads it as the run's list of files the pipeline wrote into the output asset itself, and a file of that name that is not a valid list is kept as an ordinary results file. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Pipelines** The SYSTEM GenAI metadata pipeline, its asset summary, their workflows and the upload trigger skip `/catalog/schema.json` and `/catalog/tables/*` at the asset root, in any letter case, for every asset whether or not the add-on is on. A file of your own at those paths no longer gets a GenAI run. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Pipelines** The SYSTEM GenAI metadata pipeline no longer analyzes `.parquet` files, which have no extractor. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **CDK** Two DynamoDB tables (dataset catalog state and dataset query records) are created in the storage stack on every deployment, with `RETAIN`. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))

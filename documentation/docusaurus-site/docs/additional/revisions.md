@@ -45,7 +45,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Breaking changes:**
 
--   **`execution.outputs.json` is a reserved results file name.** An object of that name directly under a pipeline's results prefix is read as the run's list of files the pipeline wrote into the output asset itself, and a file of that name that is not a valid list records the execution FAILED. Custom pipelines that use the name must rename the file. (issue #2530)
+-   **`execution.outputs.json` is a reserved results file name.** An object of that name directly under a pipeline's results prefix is read as the run's list of files the pipeline wrote into the output asset itself, and a file of that name that is not a valid list is kept as an ordinary results file; the execution does not fail. (issue #2530)
 -   **GenAI skips the catalog paths.** The SYSTEM GenAI metadata pipeline, its asset summary, their workflows and the upload trigger skip `/catalog/schema.json` and `/catalog/tables/*` at the asset root, in any letter case, for every asset whether or not the add-on is on. A file of your own at those paths no longer gets a GenAI run. (issue #2530)
 -   **`.parquet` files leave GenAI handling.** The SYSTEM GenAI metadata pipeline no longer analyzes `.parquet` files, which have no extractor. (issue #2530)
 -   **Two retained DynamoDB tables.** Two tables (dataset catalog state and dataset query records) are created in the storage stack on every deployment, with `RETAIN`. They are created empty and need no migration; delete them by hand after an uninstall. (issue #2530)
