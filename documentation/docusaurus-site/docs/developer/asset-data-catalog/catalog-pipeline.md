@@ -16,6 +16,68 @@ The SYSTEM GenAI metadata pipeline and its asset summary skip the catalog's own 
 
 Catalog runs are system runs under the trigger value `System-AssetDataCatalog`, and their execution groups are `ana-` followed by 16 hexadecimal characters. A launch that finds every concurrency slot in use waits in the launch queue and is tried again later. A launch for an asset whose bucket registration is disconnected is dropped as rejected, and the reconcile sweep catalogs the asset after an administrator reconnects the bucket. An execute answered 403 or 404 (a catalog workflow that is missing, or that the system user may not run) is retried like any other retryable answer until the message reaches the launcher's dead-letter queue. An alarm on that queue is planned.
 
+## The catalog pipeline
+
+The catalog is one system pipeline and one system workflow, both with the id `system-asset-data-catalog`, the pipeline name `SYSTEM - Asset Data Catalog Catalog` and the category `SYSTEM - Data Catalog`. Like every system record it is read-only through the API except its `enabled` switch. A disabled catalog workflow starts no run: a launch it refuses is retried like any other retryable refusal, and the reconcile sweep catalogs the asset after an administrator enables it again.
+
+The bundle sources are under `backendPipelines/system/assetDataCatalog/` (`vamsSchema/` and `lambda/`); the add-on's nested stack builds the pipeline's functions and state machine. The pipeline takes the whole asset as one input, requires a template and allows no custom template override, and has no trigger. The workflow allows one run per input file version at a time and writes into the input asset.
+
+The single default template, `system-asset-data-catalog-default`, renders `{"schemaVersion":1,"reason":"<reason>","runId":"<runId>"}` from two template tags:
+
+| Tag      | Type   | Default  | Meaning                                                                                                                               |
+| :------- | :----- | :------- | :------------------------------------------------------------------------------------------------------------------------------------ |
+| `reason` | enum   | `direct` | Why the run started: `upload`, `coalesced`, `schemaChange`, `catalogEdit`, `capabilityEnabled`, `reprocess`, `reconcile` or `direct`. |
+| `runId`  | string | empty    | The launcher's run id, 1 to 64 letters, digits, hyphens or underscores. Empty for a direct run.                                       |
+
+A launcher run carries its launch context (`{"v": 1, "reason", "runId", "chunk"}`) in the run manifest, where core writes it only for a system run the launcher started; the pipeline validates that context and takes the run's reason and run id from it, and from nothing else. A run started by hand or by another workflow has no launch context. Its template tags are not read, because a user can edit them and the permission of the route that matches a reason (reprocess, for one) was never checked for that caller: such a run is always `reason` `direct` with run id `direct`.
+
+The workflow's task starts the `vams` function of the pipeline, which reads the run manifest, takes the asset root, the file's path in the asset, its S3 version and the nested asset locations from the manifest as core wrote them (it never builds a root from an asset id), and invokes `openPipeline` once. `openPipeline` starts the pipeline's state machine on the same task token and registers the state machine's log group, each function's log group and, when the Fargate extractor is deployed, its container log group as log sources of the run. The last state reports the token: a caught error fails it, and every other end, including a failure the machine recorded, succeeds it so that the workflow does not retry a refusal.
+
+An asset bucket in another AWS Region is refused before any compute starts, with `DataCatalogAssetBucketCrossRegion`. A failure before the state machine starts fails the task token at once with `AssetDataCatalogPipelineError`; the workflow does not wait for its task timeout.
+
+The functions share one container image, installed from a hashed `requirements.txt` exported from `uv.lock` and run as a non-root user. Every client comes from one module, with the adaptive retry configuration; the one exception is the invoke of `openPipeline`, which makes a single attempt (the call starts a run and is not safe to repeat) and retries only a throttle the function never ran for. No function reads AWS Systems Manager Parameter Store, and none names an AWS Region: names and settings arrive as environment variables.
+
+## Gate checks
+
+The first step of every run reads the asset row, the asset's bucket registration and the asset's catalog-state record, and refuses the run at the first check that fails. The refusal is recorded as the run's outcome (a failure with one of the codes below and a fixed sentence that names no key or value) and the run ends without doing work. A run's reason and run id come from its launch context when the launcher started it, and are fixed (`direct`) when it was started by hand; a context value that is not valid is refused with `DataCatalogTemplateValueInvalid`.
+
+| Order | Check                                                                                                                                                                           | Code                                   |
+| :---- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------- |
+| 1     | The bucket registration is no longer active: the run ends with the skip `bucketNotConnected`, no failure, and no S3 call. The sweep launches the asset again after a reconnect. | none (a recorded skip)                 |
+| 2     | The bucket has S3 versioning `Enabled`.                                                                                                                                         | `DataCatalogAssetBucketNotVersioned`   |
+| 3     | The launch context, when the run has one, is valid.                                                                                                                             | `DataCatalogTemplateValueInvalid`      |
+| 4     | The live asset row carries the `dataCatalogued` capability.                                                                                                                     | `AssetNotSetForDataCatalog`            |
+| 5     | The catalog-state record is `enabling` or `enabled`. An absent record is created as `enabling`.                                                                                 | `AssetNotSetForDataCatalog`            |
+| 6     | No asset is stored inside this asset's `catalog/` folder.                                                                                                                       | `DataCatalogFolderConflict`            |
+| 7     | The `catalog/` folder is empty, or holds a valid `schema.json` and nothing but `tables/`.                                                                                       | `DataCatalogFolderConflict`            |
+| 8     | A bucket with KMS default encryption is one the deployment holds a key for.                                                                                                     | `DataCatalogBucketKeyNotConfigured`    |
+| 9     | The asset is stored in a folder location. An asset stored as a single object has no root and is refused.                                                                        | `DataCatalogAssetLocationNotSupported` |
+| 10    | The location the run was launched with is the asset's current location.                                                                                                         | `DataCatalogAssetLocationNotSupported` |
+| 11    | No other live asset is stored at the same location (the location index is queried only when the row carries its location attributes).                                           | `DataCatalogAssetLocationShared`       |
+| 12    | The location holds no character that the Athena location test recorded as unreadable. A root with a `_`- or `.`-leading folder name is supported.                               | `DataCatalogAssetLocationNotSupported` |
+
+An asset or database id that holds a `#` (a legacy id) is refused first, with `AssetNotSetForDataCatalog`, before any read or write: the catalog's keys never carry that character.
+
+A run that passes appends itself to the asset's open runs and records the generation it started at. The append fails when the list already holds 20 entries, whatever their age; that error is raised and not recorded, so the asset's record is left unchanged and the sweep removes stale entries.
+
+## Plan
+
+The second step resolves the schema (see below), lists the files of the run and plans the work. A whole-asset run lists the latest version of every object under the asset's root and pins each file to it; a single-file run reads only the version it was launched for. These are not files of the run: objects below the location of an asset nested in this asset's folder (they belong to that asset), `catalog/`, `.previewFile.` objects, reserved folders such as `pipelines/` and `temp-uploads/`, folder markers, and files whose path has an empty folder name (`//`). A path with an empty folder name, or with a `.` or `..` folder name (S3 accepts such keys), is reported as skipped with the reason `emptySegment` (the spec's one reason for a path that cannot be keyed) and is never cataloged; a single-file run for such a path plans nothing and a run never ends because of a key. A file the plan cannot process for a reason of its own key is reported with `unreadableFile`.
+
+Each remaining file gets one mode:
+
+| Mode           | When                                                                                                                                                                                                                       |
+| :------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `skip`         | The file's version is already catalogued under the current schema, or a file of another version has the same content (a checksum of the whole object, never the ETag). A reprocess, or a repair of that file, never skips. |
+| `reuse`        | The file's version was copied or moved from a catalogued version whose parts can still be read and whose content matches.                                                                                                  |
+| `extract`      | The file belongs to an `extract` table.                                                                                                                                                                                    |
+| `inPlaceCheck` | The file belongs to an `inPlace` table; it is checked against the declared columns and nothing is written. Files under `catalog/` are never files of the run, so a `catalog` table's files get no item.                    |
+| `indexOnly`    | Any other file: it gets a `file_index` row only.                                                                                                                                                                           |
+
+Folder exclusivity is checked again on every run. A user-declared `inPlace` table whose folder stops being exclusive (for example a `.previewFile.` object appears beside its data files) is left out of the run's planning document and reported with the reason `inPlaceLocationNotExclusive`; it is deregistered until the folder is fixed. In an inferred schema the table becomes an `extract` table. A column added to an `extract` table changes only that table's definition: the registered table is updated in place and files already catalogued under the previous schema are not extracted again. Any other change to a table's columns extracts its files again.
+
+The step writes five objects under the run's auxiliary prefix, in `catalog-plan/`: the plan items, the hint refreshes (rows whose change hints or schema hash are updated at commit without extracting), the skipped paths (at most 1,000, with the full count in the run's counts), the inference skips (files left out of an inferred schema and files no table matches, at most 1,000 and 10,000 entries, with totals) and the planning schema document. It reports whether `catalog/schema.json` has to be written; it does not write it.
+
 ## How a schema is chosen
 
 Each run resolves the schema of the asset in this order:

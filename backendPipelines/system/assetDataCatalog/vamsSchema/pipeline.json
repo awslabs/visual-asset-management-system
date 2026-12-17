@@ -1,0 +1,33 @@
+{
+    "pipelineName": "SYSTEM - Asset Data Catalog Catalog",
+    "category": "SYSTEM - Data Catalog",
+    "description": "Catalogs the structured data files of one asset set for Data Catalog: resolves the asset's catalog/schema.json (inferring one when the asset has none), reads each data file, and registers the asset's table so Amazon Athena can query it. The Asset Data Catalog add-on starts it as a system run when an asset's files change. A system pipeline: read-only through the API except its enabled switch.",
+    "isSystem": true,
+    "executionConfig": {
+        "executionType": "Lambda",
+        "waitForCallback": "Enabled",
+        "taskTimeout": "21600",
+        "taskHeartbeatTimeout": "",
+        "lambda": {}
+    },
+    "systemConfig": {
+        "inputFileArity": "one",
+        "assetScope": {
+            "wholeAsset": true
+        },
+        "requireTemplate": true,
+        "allowCustomTemplateOverride": false,
+        "inputFileFilters": {
+            "allow": ["*"],
+            "exclude": ["*.previewFile.*"]
+        },
+        "metadataInputs": {
+            "assetMetadata": false,
+            "fileMetadata": false,
+            "fileAttributes": false,
+            "databaseMetadata": false,
+            "assetFileMetadata": false,
+            "metadataSchema": false
+        }
+    }
+}

@@ -40,6 +40,18 @@ const ADDON_PIPELINE_BUILDERS: Record<string, string> = Object.fromEntries(
     ADDON_PIPELINES.map((p) => [p.backendPipelinesPath, p.dir])
 );
 
+/**
+ * Pipelines whose handlers exist before the CDK builder that creates their functions. The entry names the
+ * builder directory that will hold the grants; the stale-entry test below fails as soon as that directory
+ * grants SendTaskFailure to a handler of the pipeline, which is the moment to delete the entry.
+ */
+const PIPELINES_AWAITING_BUILDER: Record<string, { builderDir: string; reason: string }> = {
+    "system/assetDataCatalog": {
+        builderDir: path.join(REPO, "infra", "lib", "nestedStacks", "addon", "assetDataCatalog"),
+        reason: "The catalog pipeline's functions and their grants are built by the pipeline CDK slice (Task 35b).",
+    },
+};
+
 /** Recursively collect files matching a predicate, skipping build and cache directories. */
 function walk(dir: string, keep: (name: string) => boolean): string[] {
     const out: string[] = [];
@@ -231,6 +243,7 @@ export function buildTemplatedFunction(scope) {
         // directory serving four pipeline variants, so the match is on prefix rather than equality.
         const missing: string[] = [];
         for (const [pipeline, stems] of reporting) {
+            if (PIPELINES_AWAITING_BUILDER[pipeline] !== undefined) continue;
             const addonBuilderDir = ADDON_PIPELINE_BUILDERS[pipeline];
             const owningBuilders = builderFiles.filter((file) => {
                 if (addonBuilderDir !== undefined)
@@ -259,6 +272,21 @@ export function buildTemplatedFunction(scope) {
             }
         }
         expect(missing.sort()).toEqual([]);
+    });
+
+    it("a pipeline awaiting its builder still has no builder that grants its handlers", () => {
+        expect(Object.keys(PIPELINES_AWAITING_BUILDER).length).toBeGreaterThan(0);
+        for (const [pipeline, { builderDir }] of Object.entries(PIPELINES_AWAITING_BUILDER)) {
+            const stems = reporting.get(pipeline);
+            expect(stems).toBeDefined();
+            expect(stems!.size).toBeGreaterThan(0);
+            const granted = new Set<string>();
+            for (const file of walk(builderDir, (n) => n.endsWith(".ts"))) {
+                for (const stem of grantedHandlerStems(fs.readFileSync(file, "utf-8")))
+                    granted.add(stem);
+            }
+            expect([...stems!].filter((stem) => granted.has(stem))).toEqual([]);
+        }
     });
 
     /** Each `new iam.PolicyStatement({...})` that mentions a task-token action, as source text. */

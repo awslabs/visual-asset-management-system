@@ -26,7 +26,8 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(PIPELINE_ROOT)))
 # Modules of this pipeline that handlers import by bare name. Each is dropped from sys.modules before a load so
 # the copy under LAMBDA_DIR answers, not a same-named module another pipeline's suite loaded.
 _LOCAL_MODULES = ("catalogSchema", "catalogLayout", "dataCatalogGlueTypes", "dataCatalogKeys", "catalogInference",
-                  "catalogResolve", "folderExclusivity", "schemaEvolution", "dataCatalogPreflight")
+                  "catalogResolve", "folderExclusivity", "schemaEvolution", "dataCatalogPreflight",
+                  "catalogConstants", "catalogClients", "manifestHelper", "executionLogKeys", "workflowProvenance")
 
 DEFAULT_ENV: Dict[str, str] = {
     "AWS_DEFAULT_REGION": "us-east-1",

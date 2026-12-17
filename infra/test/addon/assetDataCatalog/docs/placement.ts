@@ -73,4 +73,9 @@ export const allowed: AddonDocsAllowance[] = [
         sections: ["#### Asset Data Catalog routes"],
         reason: "Registry: the permission model's route tables give every registered route's Tier 2 check, add-on routes included.",
     },
+    {
+        page: "pipelines/system-pipelines.md",
+        sections: ["## Shipped system pipelines"],
+        reason: "Registry: the catalog pipeline's row in the table of shipped system pipelines.",
+    },
 ];

@@ -86,3 +86,20 @@ def test_eligibility_location_constants_follow_the_s0a_record():
 def test_the_hidden_segment_rule_has_one_definition_on_both_sides(root):
     assert lane.has_hidden_root_segment(root) == catalogLayout.has_hidden_segment(root)
     assert not any(character in root for character in lane.UNSUPPORTED_LOCATION_CHARACTERS)
+
+
+def test_registration_is_active_agrees_with_the_backend_status_rule():
+    from common.bucketRegistrations import bucket_status
+
+    rows = [{}, {"source": "runtime", "status": "active"}, {"source": "runtime", "status": "pending"},
+            {"source": "runtime", "status": "disabled"}, {"source": "runtime"}, {"retired": True},
+            {"retired": True, "source": "runtime", "status": "active"}, {"status": "disabled"}]
+    results = [catalogLayout.registration_is_active(row) for row in rows]
+    assert results == [bucket_status(row) == "active" for row in rows]
+    assert len(set(results)) == 2  # the control: the rows distinguish the rule
+    assert catalogLayout.registration_is_active(None) is True
+    assert bucket_status(None) == "active"
+
+
+def test_unsupported_location_characters_follow_the_lane():
+    assert tuple(catalogLayout.UNSUPPORTED_LOCATION_CHARACTERS) == tuple(lane.UNSUPPORTED_LOCATION_CHARACTERS)

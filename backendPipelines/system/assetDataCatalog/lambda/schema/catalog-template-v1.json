@@ -1,0 +1,24 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Asset Data Catalog catalog template v1",
+    "description": "The rendered configuration body of a catalog run: why it started and its run id.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["schemaVersion", "reason", "runId"],
+    "properties": {
+        "schemaVersion": { "const": 1 },
+        "reason": {
+            "enum": [
+                "upload",
+                "coalesced",
+                "schemaChange",
+                "catalogEdit",
+                "capabilityEnabled",
+                "reprocess",
+                "reconcile",
+                "direct"
+            ]
+        },
+        "runId": { "type": "string", "pattern": "^$|^[-_a-zA-Z0-9]{1,64}$" }
+    }
+}
