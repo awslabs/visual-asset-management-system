@@ -83,7 +83,24 @@ export const useMetadataSchemas = (
                 fetchMetadataSchemas(dbId, backendEntityType as any)
             );
 
-            const results = await Promise.all(schemaPromises);
+            // A refused read for one database still leaves the other's schemas (for example the
+            // GLOBAL ones); the refusal is reported through `error` alongside them.
+            const settled = await Promise.allSettled(schemaPromises);
+            const results = settled
+                .filter(
+                    (
+                        outcome
+                    ): outcome is PromiseFulfilledResult<
+                        Awaited<ReturnType<typeof fetchMetadataSchemas>>
+                    > => outcome.status === "fulfilled"
+                )
+                .map((outcome) => outcome.value);
+            const refused = settled.find(
+                (outcome): outcome is PromiseRejectedResult => outcome.status === "rejected"
+            );
+            if (refused && results.length === 0) {
+                throw refused.reason;
+            }
 
             console.log("[useMetadataSchemas] Fetched schema results:", results);
 
@@ -221,6 +238,13 @@ export const useMetadataSchemas = (
                 fields: aggregatedFields,
                 schemaNames: schemaNames,
             });
+            if (refused) {
+                setError(
+                    refused.reason instanceof Error
+                        ? refused.reason.message
+                        : "Failed to fetch metadata schemas"
+                );
+            }
         } catch (err) {
             console.error("[useMetadataSchemas] Error fetching schemas:", err);
             setError(err instanceof Error ? err.message : "Failed to fetch metadata schemas");

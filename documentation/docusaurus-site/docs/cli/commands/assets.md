@@ -452,17 +452,19 @@ Revert an asset to a previous version, optionally including metadata.
 vamscli asset-version revert [OPTIONS]
 ```
 
-| Option                                       | Type | Required | Description                                     |
-| -------------------------------------------- | ---- | -------- | ----------------------------------------------- |
-| `-d`, `--database`                           | TEXT | Yes      | Database ID                                     |
-| `-a`, `--asset`                              | TEXT | Yes      | Asset ID                                        |
-| `-v`, `--version`                            | TEXT | Yes      | Version ID to revert to                         |
-| `--comment`                                  | TEXT | Yes\*    | Comment for the new version created by revert   |
-| `--revert-metadata` / `--no-revert-metadata` | Flag | No       | Revert metadata and attributes (default: false) |
-| `--json-input`                               | TEXT | No       | JSON string or file path with the request body  |
-| `--json-output`                              | Flag | No       | Output raw JSON response                        |
+| Option                                       | Type | Required | Description                                                                               |
+| -------------------------------------------- | ---- | -------- | ----------------------------------------------------------------------------------------- |
+| `-d`, `--database`                           | TEXT | Yes      | Database ID                                                                               |
+| `-a`, `--asset`                              | TEXT | Yes      | Asset ID                                                                                  |
+| `-v`, `--version`                            | TEXT | Yes      | Version ID to revert to                                                                   |
+| `--comment`                                  | TEXT | Yes\*    | Comment for the new version created by revert                                             |
+| `--revert-metadata` / `--no-revert-metadata` | Flag | No       | Revert metadata and attributes (default: false); needs the metadata delete permission\*\* |
+| `--json-input`                               | TEXT | No       | JSON string or file path with the request body                                            |
+| `--json-output`                              | Flag | No       | Output raw JSON response                                                                  |
 
 \*Not needed with `--json-input`, whose body carries `comment` instead. A request with no comment, or an empty one, is refused as a usage error before anything is sent.
+
+\*\*`--revert-metadata` (or `revertMetadata` in `--json-input`) needs `DELETE` on the asset metadata route (`/database/{databaseId}/assets/{assetId}/metadata`), and on the file metadata route (`/database/{databaseId}/assets/{assetId}/metadata/file`) when the version holds files, together with delete access to the asset. Without it the revert is refused with `Permission Denied` and nothing changes.
 
 ```bash
 vamscli asset-version revert -d my-db -a my-asset -v 1 --comment "Reverting to stable"

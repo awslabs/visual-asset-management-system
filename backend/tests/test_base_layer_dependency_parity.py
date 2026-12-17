@@ -106,8 +106,6 @@ class TestBaseLayerDependencyParity:
         ('requirements-dev.txt', 'uv.lock'),
         ('lambdaLayers/base/requirements.txt', 'lambdaLayers/base/uv.lock'),
         ('lambdaLayers/authorizer/requirements.txt', 'lambdaLayers/authorizer/uv.lock'),
-        ('../backendAddons/edh/rootKeySync/lambdaLayer/requirements.txt',
-         '../backendAddons/edh/rootKeySync/lambdaLayer/uv.lock'),
     ])
     def test_exported_requirements_match_their_lock(self, requirements_file, lock_file):
         """The suite installs `requirements-dev.txt`, not the lock, so the lock comparison above

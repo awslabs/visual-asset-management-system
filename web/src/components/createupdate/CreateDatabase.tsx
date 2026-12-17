@@ -201,7 +201,6 @@ export default function CreateDatabase({
         initState?.databaseId ? { ...initState } : null
     );
 
-    // eslint-disable-next-line no-mixed-operators
     const createOrUpdate = (initState && initState.databaseId && "Update") || "Create";
 
     const [selectedOptions, setSelectedOptions] = useState<MultiselectProps.Option[]>([]);

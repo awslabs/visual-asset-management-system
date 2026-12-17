@@ -4,7 +4,7 @@
  */
 
 /**
- * The EDH Workstations add-on is described on its seven pages (plus the MCP tools page) in `docs/developer/edh-workstations/`,
+ * The EDH Workstations add-on is described on its seven pages (plus the MCP tools page) in `docs/developer/addon/edh-workstations/`,
  * in its rule-mandated places (the add-on API reference, the OpenAPI document, the configuration
  * reference) and in hand-maintained steering, and nothing else ties those to the code: the feature
  * switches, object types and constraint fields, the add-on routes in both API sources, the web routes,
@@ -631,7 +631,7 @@ describe("EDH Workstations documentation matches the code it describes", () => {
             const mcpId = `${PAGE_DIR}/${MCP_PAGE}`;
             expect(sidebarCategoryItems("EDH Workstations")).toEqual([...ids, mcpId]);
             const addons = sidebarCategoryItems("Add-ons");
-            const physna = addons.indexOf("developer/physna-integration");
+            const physna = addons.indexOf("developer/addon/physna-integration");
             expect(physna).toBeGreaterThan(-1);
             expect(addons.slice(physna + 1, physna + 1 + ids.length + 1)).toEqual([...ids, mcpId]);
             expect(read(SIDEBARS).split(`"${ids[0]}"`)).toHaveLength(2);
@@ -665,10 +665,10 @@ describe("EDH Workstations documentation matches the code it describes", () => {
 
         test("the page links the API reference, the CLI page, the configuration reference and each other page", () => {
             const text = page(OVERVIEW);
-            expect(text).toContain("](../../api/addon.md#edh-workstations-add-on)");
+            expect(text).toContain("](../../../api/addon.md#edh-workstations-add-on)");
             expect(text).toContain("](./cli-commands.md)");
             expect(text).toContain(
-                "](../../deployment/configuration-reference.md#edh-workstations-appaddonsuseedhworkstations)"
+                "](../../../deployment/configuration-reference.md#edh-workstations-appaddonsuseedhworkstations)"
             );
             const intro = sectionOf(text, "# EDH Workstations Add-on").split("\n## ")[0];
             expect(

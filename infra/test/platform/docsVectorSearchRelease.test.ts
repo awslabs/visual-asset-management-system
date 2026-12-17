@@ -761,15 +761,15 @@ describe("pipelines/system-genai-metadata.md — the consolidated pipeline page"
             "360",
             "`t`",
             "10 digits",
-            "5,000 input tokens",
-            "$0.005",
-            "$2",
+            "6,500 input tokens",
+            "$0.001",
+            "$0.25",
             "`segments/<segmentKey>.failed.json`",
             "`BedrockSegmentError`",
             "`SegmentFramesUnavailable`",
             "`SegmentPublishError`",
             "`BedrockThrottled`",
-            "240,000",
+            "310,000",
             "skipped",
             "retried twice",
             "planned",
@@ -845,7 +845,7 @@ describe("pipelines/system-genai-metadata.md — the consolidated pipeline page"
         expect(template.configBody).toContain('"classificationVocabulary"');
         expect(tpl).toContain("`classificationVocabulary`");
         expect(tpl).toMatch(/^\| `VIDEO_SEGMENT_SECONDS`\s+\| integer/m); // control: the tag is a table row, so the two line-scoped matches below read that row
-        expect(tpl).toMatch(/`VIDEO_SEGMENT_SECONDS`[^\n]*\$0\.005[^\n]*\$2[^\n]*360/);
+        expect(tpl).toMatch(/`VIDEO_SEGMENT_SECONDS`[^\n]*\$0\.001[^\n]*\$0\.25[^\n]*360/);
         expect(tpl).toMatch(/`CONTENT_CHUNKING`[^\n]*`true`/);
     });
 

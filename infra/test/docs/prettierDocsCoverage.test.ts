@@ -37,7 +37,7 @@ interface PrettierFileInfo {
         options: { ignorePath: string }
     ): Promise<{ ignored: boolean; inferredParser: string | null }>;
 }
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const prettier: PrettierFileInfo = require("prettier");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");

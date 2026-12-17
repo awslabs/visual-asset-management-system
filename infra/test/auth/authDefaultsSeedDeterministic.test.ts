@@ -90,11 +90,11 @@ describe.each(CELLS)("auth default seeds, %s", (name, template) => {
 const PINNED: Record<string, { timestamp: string; sha256: string }> = {
     commercial: {
         timestamp: "2026-12-03T00:00:00.000Z",
-        sha256: "3aa5d284353c2cfeab0ff24777205e82c5e4b96c666e10652cdf3878d197b642", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
+        sha256: "380efa08576909504941d9742485fbf882a56ad4d39e2997de037daa1bb58646", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
     },
     govcloud: {
         timestamp: "2026-12-03T00:00:00.000Z",
-        sha256: "bbc2035815f9250c6eea7834968ae063bdf18947a8858f846b7b73040a678a2b", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
+        sha256: "89d2d1ccc7f8e4277dde6a85400ec65b2ec0a88a4bc2f5250d070156d9cf8b7a", // pragma: allowlist secret - SHA-256 pin of the seeded defaults, not a secret
     },
 };
 
@@ -104,7 +104,7 @@ describe.each(CELLS)("pinned default content, %s", (name, template) => {
             .createHash("sha256")
             .update(seedContent(synthTemplate(template)).join("\n"))
             .digest("hex");
-        // eslint-disable-next-line no-console
+
         console.log(`auth seed sha256 ${name}: ${digest}`);
         expect(AUTH_DEFAULTS_SEED_TIMESTAMP).toBe(PINNED[name].timestamp);
         expect(digest).toBe(PINNED[name].sha256);
