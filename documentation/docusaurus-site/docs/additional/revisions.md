@@ -91,6 +91,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 **Fixed:**
 
 -   **Registration prefixes checked for IAM characters** — An external asset bucket registration whose `baseAssetsPrefix` contains `*`, `?`, `${` (an IAM policy variable) or a control character is rejected during configuration validation, naming `baseAssetsPrefix`, because the prefix is used in IAM resource ARNs. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **Asset Data Catalog catalog pipeline** — The add-on's nested stack builds the catalog pipeline: a Step Functions state machine with ten Lambda functions (four from one container image), registered in VAMS as the system pipeline and workflow SYSTEM - Asset Data Catalog Catalog with its default template, and with `catalog.useFargateExtractor` an AWS Batch on Fargate extractor for large files. A KMS-encrypted asset bucket is catalogued only when its bucket registration carries the key. The extraction, commit and report steps follow in later changes, and so does the Fargate extractor's program: keep `catalog.useFargateExtractor` off until then (issue #2530).
+-   **Asset Data Catalog image build option** — the add-on option `catalog.useCodeBuild` (default `false`) builds the catalog pipeline's container image in AWS CodeBuild instead of with local Docker (issue #2530).
 **Release date:** TBD
 
 **Major changes:**
@@ -170,6 +172,10 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Install-source test** — The install-source test also catches an install by name written with prose or punctuation around it, a `#` inside a word, comments in a list or host configuration, template literals, `pip.main([...])`, an escaped or install-link host configuration, per-tool options, quoted installer paths, nested `requirements/` files, an inline conda `pip:` list, a `uv run --script` shebang, an `{include-group}` dependency group and fenced Markdown blocks. (issue #2566)
 
 **Known issues:**
+
+**Fixed:**
+
+-   **Registration prefixes checked for IAM characters** — An external asset bucket registration whose `baseAssetsPrefix` contains `*`, `?`, `${` (an IAM policy variable) or a control character is rejected during configuration validation, naming `baseAssetsPrefix`, because the prefix is used in IAM resource ARNs. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 
 ### 2.7.0
 
