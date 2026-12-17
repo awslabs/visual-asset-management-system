@@ -52,6 +52,7 @@ os.environ.setdefault("AWS_REGION", "us-east-1")
 # Table names the dataset catalog handlers read through ResourceKeys.
 os.environ.setdefault("DATASET_CATALOG_STATE_STORAGE_TABLE_NAME", "test-dataset-catalog-state-table")
 os.environ.setdefault("DATASET_QUERY_STORAGE_TABLE_NAME", "test-dataset-query-table")
+os.environ.setdefault("WORKFLOW_EXECUTION_INPUTS_STORAGE_TABLE_NAME", "test-workflow-execution-inputs-table")
 
 # Environment the five add-on functions carry (infra: assetDataCatalogFunctions.ts).
 os.environ.setdefault("ASSET_DATA_CATALOG_GLUE_DATABASE", "test_asset_data_catalog")
@@ -61,6 +62,8 @@ os.environ.setdefault("ASSET_DATA_CATALOG_ASSET_SYNC_QUEUE_URL", "https://sqs.us
 # Two different values, so a handler that reads the wrong name invokes the wrong function in its test.
 os.environ.setdefault("EXECUTION_ABORT_FUNCTION_NAME", "test-execution-abort")
 os.environ.setdefault("EXECUTION_DETAILS_FUNCTION_NAME", "test-execution-details")
+# The prune function asset sync invokes for a due deleteSuperseded message (Task 43 sets the real value).
+os.environ.setdefault("ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME", "assetDataCatalogPrune")
 # The configuration values (infra: dataCatalogConfigEnvironment).
 os.environ.setdefault("DATA_CATALOG_LAUNCHER_MAX_CONCURRENCY", "5")
 os.environ.setdefault("DATA_CATALOG_CATALOG_DISTRIBUTED_MAP_MAX_CONCURRENCY", "10")
@@ -133,3 +136,94 @@ def _no_leaked_query_module_patch():
     if rebound:
         pytest.fail(f"the test left these module attributes rebound: {sorted(rebound)}; undo every patch in "
                     "reverse order (one monkeypatch, or patch.object only when nothing patches on top)")
+
+
+# --------------------------------------------------------------------------------------------------------------
+# The file subscriber's fixtures (Tasks 41 to 45): a fake clock, a stand-in for the prune invoke, and one moto
+# world with the asset, bucket and catalog-state tables, two versioned buckets and the launcher queue.
+# --------------------------------------------------------------------------------------------------------------
+
+class Clock:
+    """The handlers' time: ``now`` in epoch seconds, moved by ``advance``."""
+
+    def __init__(self, now):
+        self.now = now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+class PruneStub:
+    """Replaces ``dataCatalogFileRouting.invoke_prune``: records each call and answers a committed prune."""
+
+    def __init__(self):
+        self.payloads = []
+        self.function_names = []
+        self._raise_next = []
+        self.outcome = "committed"
+
+    def raise_next(self, exc):
+        self._raise_next.append(exc)
+
+    def __call__(self, lambda_client, function_name, payload):
+        self.function_names.append(function_name)
+        self.payloads.append(payload)
+        if self._raise_next:
+            raise self._raise_next.pop(0)
+        return {"operation": payload["operation"], "outcome": self.outcome, "runKey": "000000000000"}
+
+
+_ROUTING = "backend.backend.handlers.addon.assetDataCatalog.dataCatalogFileRouting"
+_LAUNCHES = "backend.backend.handlers.addon.assetDataCatalog.dataCatalogLaunches"
+_FILE_SYNC = "backend.backend.handlers.addon.assetDataCatalog.assetDataCatalogFileSync"
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    import importlib
+    launches = importlib.import_module(_LAUNCHES)
+    fake = Clock(1794045600.0)  # 2026-11-07T10:00:00Z
+    monkeypatch.setattr(launches, "now_epoch", lambda: fake.now)
+    return fake
+
+
+@pytest.fixture
+def prune_stub(monkeypatch):
+    import importlib
+    routing = importlib.import_module(_ROUTING)
+    stub = PruneStub()
+    monkeypatch.setattr(routing, "invoke_prune", stub)
+    return stub
+
+
+@pytest.fixture
+def data_catalog_env(monkeypatch, clock, prune_stub):
+    import importlib
+
+    import boto3
+    from moto import mock_aws
+
+    from backend.tests.handlers.addon.assetDataCatalog import dataCatalogSubscriberHarness as h
+
+    with mock_aws():
+        region = os.environ["AWS_DEFAULT_REGION"]
+        h.install_world(monkeypatch, clock, importlib.import_module(_FILE_SYNC),
+                        importlib.import_module(_ROUTING), boto3.client("s3", region_name=region), region)
+        try:
+            yield h.ENV
+        finally:
+            h.ENV = None
+
+
+# --------------------------------------------------------------------------------------------------------------
+# The asset reconciler's fixture (Task 30a): the moto world of assetSyncWorld.py.
+# --------------------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def asset_sync(monkeypatch):
+    from moto import mock_aws
+
+    from backend.tests.handlers.addon.assetDataCatalog import assetSyncWorld
+
+    with mock_aws():
+        yield assetSyncWorld.install(monkeypatch, os.environ["AWS_DEFAULT_REGION"])

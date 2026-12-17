@@ -8,7 +8,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
-import { Annotations, Duration, Stack } from "aws-cdk-lib";
+import { Annotations, CustomResource, Duration, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
@@ -51,16 +51,15 @@ import { CatalogImageCodeBuildConstruct } from "../constructs/catalogImageCodeBu
 import {
     CATALOG_LAMBDA_DIR,
     DATA_CATALOG_CATALOG_WRITE_NAG_REASON,
-    dynamoStatement,
 } from "../lambdaBuilder/assetDataCatalogFunctions";
 import {
-    CATALOG_STATE_READ_WRITE,
+    CATALOG_AUX_OBJECTS,
     STATE_TIMEOUT_MARGIN_SECONDS,
     buildCatalogOpenPipelineFunction,
     buildCatalogStepFunctions,
     buildCatalogVamsExecuteFunction,
     catalogPipelineEnvironment,
-    grantAuxiliaryPipelines,
+    grantAuxiliaryRunObjects,
     grantCatalogKms,
 } from "../lambdaBuilder/catalogPipelineFunctions";
 
@@ -95,14 +94,34 @@ export const CATALOG_LAMBDA_RETRY_INTERVAL_SECONDS = 2;
 export const CATALOG_LAMBDA_RETRY_WAIT_SECONDS = 2 + 4 + 8;
 
 /**
+ * The replay retrier of CommitTask (live smoke E, D5). A step after the commit's guard that raises
+ * (`CommitReplayPending`) is run again from the commit intent, which is idempotent; the handler counts the replays
+ * and takes the commit back on the last one, so `CATALOG_COMMIT_REPLAY_ATTEMPTS` equals the handler's
+ * `REPLAY_MAX_RETRIES`. A replay does a fixed few DynamoDB, S3, Glue and SQS calls and raises its own name, never a
+ * timeout, so each is counted at `CATALOG_COMMIT_REPLAY_SECONDS` (its calls) plus its wait (10 s, doubling).
+ */
+export const CATALOG_COMMIT_REPLAY_ATTEMPTS = 2;
+export const CATALOG_COMMIT_REPLAY_INTERVAL_SECONDS = 10;
+export const CATALOG_COMMIT_REPLAY_SECONDS = 120;
+export const CATALOG_COMMIT_REPLAY_WAIT_SECONDS = 10 + 20;
+
+/**
  * The time the states outside the Map may take at worst, each bounded by its own `TimeoutSeconds` (its function's
  * timeout plus the 30 s margin) plus its service-error retrier's 14 s of waits: the gate 330, the schema step 930,
  * the commit 930 plus its `CommitLeaseHeld` retrier's waits (15 s doubling to the 300 s cap, 12 attempts: 2,565 s),
- * the report 930 and the pipeline end 930; 6,685 s in all.
+ * the report 930 and the pipeline end 930, and the commit's two replays (2 x 120 s of calls and 30 s of waits);
+ * 6,955 s in all.
  */
 export const CATALOG_NON_MAP_SECONDS =
-    330 + 930 + (930 + 2565) + 930 + 930 + 5 * CATALOG_LAMBDA_RETRY_WAIT_SECONDS;
-/** What is left of the machine timeout for the Map: 20,700 - 6,685 = 14,015 s. */
+    330 +
+    930 +
+    (930 + 2565) +
+    CATALOG_COMMIT_REPLAY_ATTEMPTS * CATALOG_COMMIT_REPLAY_SECONDS +
+    CATALOG_COMMIT_REPLAY_WAIT_SECONDS +
+    930 +
+    930 +
+    5 * CATALOG_LAMBDA_RETRY_WAIT_SECONDS;
+/** What is left of the machine timeout for the Map: 20,700 - 6,955 = 13,745 s. */
 export const CATALOG_MAP_BUDGET_SECONDS =
     CATALOG_STATE_MACHINE_TIMEOUT_SECONDS - CATALOG_NON_MAP_SECONDS;
 /**
@@ -125,10 +144,10 @@ export const CATALOG_ITEM_FARGATE_SECONDS =
  * `ceil(lambda / concurrency)` waves of 1,048 s after them (a slot holds at most one Fargate item, so greedy
  * dispatch ends by the longest Fargate item plus the Lambda waves), so
  *
- *     fargate > 0 ? 7,408 : 0  +  ceil(lambda / concurrency) x 1,048  <=  14,015 (the Map's budget).
+ *     fargate > 0 ? 7,408 : 0  +  ceil(lambda / concurrency) x 1,048  <=  13,745 (the Map's budget).
  *
- * Without the extractor: 10 x floor(14,015 / 1,048) = 130 at concurrency 10 (13 waves, 13,624 s). With it: 10
- * Fargate-routed items and 10 x floor((14,015 - 7,408) / 1,048) = 60 Lambda-routed items (7,408 + 6 x 1,048 =
+ * Without the extractor: 10 x floor(13,745 / 1,048) = 130 at concurrency 10 (13 waves, 13,624 s). With it: 10
+ * Fargate-routed items and 10 x floor((13,745 - 7,408) / 1,048) = 60 Lambda-routed items (7,408 + 6 x 1,048 =
  * 13,696 s). Every retrier's waits are inside these figures, so a run cannot reach the machine timeout (which would
  * end it TIMED_OUT, skipping every Catch). Files past the caps are left for a later run (`leftForLaterRun`), never
  * failed.
@@ -202,6 +221,10 @@ export interface AssetDataCatalogConstructProps {
 export class AssetDataCatalogConstruct extends Construct {
     public readonly stateMachine: sfn.StateMachine;
     public readonly vamsExecuteFunction: lambda.Function;
+    /** The image of one handler (local image asset, or the CodeBuild-built ECR image); the prune function uses it. */
+    public readonly imageCode: (handler: string) => lambda.DockerImageCode;
+    /** The CodeBuild image build, when `catalog.useCodeBuild` is on: every image function depends on it. */
+    public readonly imageBuild?: CustomResource;
 
     constructor(scope: Construct, id: string, props: AssetDataCatalogConstructProps) {
         super(scope, id);
@@ -243,6 +266,9 @@ export class AssetDataCatalogConstruct extends Construct {
                       cmd: [handler],
                       platform: ecrAssets.Platform.LINUX_AMD64,
                   });
+
+        this.imageCode = imageCode;
+        this.imageBuild = codeBuild?.imageBuild;
 
         const functionProps = {
             config,
@@ -321,6 +347,12 @@ export class AssetDataCatalogConstruct extends Construct {
             backoffRate: 2,
             maxDelay: Duration.seconds(300),
             maxAttempts: 12,
+        });
+        commitTask.addRetry({
+            errors: ["CommitReplayPending"],
+            interval: Duration.seconds(CATALOG_COMMIT_REPLAY_INTERVAL_SECONDS),
+            backoffRate: 2,
+            maxAttempts: CATALOG_COMMIT_REPLAY_ATTEMPTS,
         });
         const writeReportTask = invoke("WriteReportTask", fns.WriteReportTask);
         const pipelineEndTask = invoke("PipelineEndTask", fns.PipelineEndTask);
@@ -635,16 +667,21 @@ export class AssetDataCatalogConstruct extends Construct {
             config.env.region,
             DATA_CATALOG_CATALOG_WRITE_NAG_REASON
         );
-        jobRole.addToPrincipalPolicy(
-            dynamoStatement(CATALOG_STATE_READ_WRITE, [
-                storage.dynamo.datasetCatalogStateStorageTable.tableArn,
-            ])
+        // The job parses untrusted files: no DynamoDB, and in the auxiliary bucket only its item object and the
+        // planning document (read) and its result object (write); the result travels to CollectFargateResultTask.
+        grantAuxiliaryRunObjects(
+            jobRole,
+            storage.s3.assetAuxiliaryBucket,
+            ["s3:GetObject"],
+            [CATALOG_AUX_OBJECTS.fargateItem, CATALOG_AUX_OBJECTS.planningDocument]
         );
-        grantAuxiliaryPipelines(jobRole, storage.s3.assetAuxiliaryBucket, [
-            "s3:GetObject",
-            "s3:PutObject",
-        ]);
-        grantCatalogKms(jobRole, props.kmsKey, ["dynamodb", "s3"]);
+        grantAuxiliaryRunObjects(
+            jobRole,
+            storage.s3.assetAuxiliaryBucket,
+            ["s3:PutObject"],
+            [CATALOG_AUX_OBJECTS.fargateResult]
+        );
+        grantCatalogKms(jobRole, props.kmsKey, ["s3"]);
 
         const batchPipeline = new BatchFargatePipelineConstruct(this, "FargateExtract", {
             config,

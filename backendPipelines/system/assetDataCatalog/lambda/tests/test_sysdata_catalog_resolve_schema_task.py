@@ -175,7 +175,7 @@ def test_whole_asset_drops_nested_assets_and_empty_segments(world):
     with mock.patch.object(world.module, "infer_schema", side_effect=spy):
         result = world.run(world.state(excludeLocations=["a1/sub/b2/"]))
     assert [i["relativeFileKey"] for i in world.items()] == ["/sub/y.csv", "/x.csv"]
-    assert result["counts"] == {"considered": 2, "skippedAlreadyCatalogued": 0, "emptySegment": 1,
+    assert result["counts"] == {"considered": 2, "skippedAlreadyCatalogued": 0, "skippedPreviouslyFailed": 0, "emptySegment": 1,
                                 "inferenceSkipped": 0, "unmatched": 1, "leftForLaterRun": 0}
     assert world.read_json(PLAN + "listing-skips.json") == [{"relativeFileKey": "//x.csv", "reason": "emptySegment"}]
     assert seen == [["/sub/y.csv", "/x.csv"]] or sorted(seen[0]) == ["/sub/y.csv", "/x.csv"]
@@ -245,12 +245,12 @@ def test_schema_missing_plans_nothing(world):
     assert reprocess["itemCount"] == 1 and reprocess["schema"]["writeRequired"] is True
 
 
-def test_write_required_is_reported_not_written(world):
+def test_write_required_is_written_once(world):
     world.put("a1/data/x.csv", CSV)
     result = world.run()
     assert result["schema"]["writeRequired"] is True
-    assert not [c for c in world.events if c[1] == "put_object" and c[2].get("Bucket") == BUCKET]
-    assert world.raw.list_objects_v2(Bucket=BUCKET, Prefix="a1/catalog/").get("KeyCount", 0) == 0
+    puts = [c for c in world.events if c[1] == "put_object" and c[2].get("Bucket") == BUCKET]
+    assert [c[2]["Key"] for c in puts] == ["a1/catalog/schema.json"]
 
 
 def test_a_user_schema_is_used_and_not_rewritten(world):

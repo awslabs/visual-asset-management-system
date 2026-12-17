@@ -15,8 +15,11 @@ import * as s3 from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
 import * as Config from "../../../../../config/config";
 import { LAMBDA_PYTHON_RUNTIME } from "../../../../../config/config";
+import { SYSTEM_ASSET_DATA_CATALOG_CATALOG_PIPELINE_ID } from "../../../../../common/addonSystemPipelines";
 import {
     addIamNagSuppressions,
+    CATALOG_OBJECT_ACL,
+    catalogBasePrefix,
     catalogEligibleAssetBucketRecords,
     grantCatalogAccessToAllAssetBuckets,
     suppressCdkNagErrorsByGrantReadWrite,
@@ -31,10 +34,10 @@ import {
     CATALOG_HANDLERS,
     CATALOG_LAMBDA_DIR,
     DATA_CATALOG_CATALOG_WRITE_NAG_REASON,
+    DATA_CATALOG_GLUE_TABLE_NAG_REASON,
     buildCatalogImageFunction,
     dataCatalogConfigEnvironment,
     dynamoStatement,
-    grantAssetDataCatalogGlue,
     grantCatalogKms,
 } from "./assetDataCatalogFunctions";
 
@@ -56,21 +59,45 @@ export const CATALOG_CHILD_STEP_TIMEOUT = Duration.seconds(60);
 export const STATE_TIMEOUT_MARGIN_SECONDS = 30;
 
 /**
- * The Glue actions of the commit step (spec 3.5 "Catalog pipeline Lambdas": table and partition get, create,
- * update, batch and delete on the add-on database; Task 39 registers tables and swaps `file_index` partitions).
+ * The Glue actions of the commit step: exactly the calls `glueRegistration.py` makes (Task 39 registers tables and
+ * swaps `file_index` partitions), on the add-on database and its tables only. Each action and its resource types
+ * come from the AWS Service Reference for Glue; `planning/feature-2530-dc-p10b-commit-report/evidence/iam-derivation.md`
+ * records the derivation.
  */
-export const CATALOG_COMMIT_GLUE_ACTIONS = [
-    "GetDatabase",
+export const CATALOG_COMMIT_GLUE_TABLE_ACTIONS = [
+    // glueRegistration.py: register_table, swap_table_location, delete_table (spec 7.6 step 1), on the per-asset
+    // tables only (`table/<db>/a_*`).
     "GetTable",
-    "GetTables",
     "CreateTable",
     "UpdateTable",
     "DeleteTable",
-    "GetPartition",
-    "GetPartitions",
+];
+export const CATALOG_COMMIT_GLUE_PARTITION_ACTIONS = [
+    // swap_file_index_partition, delete_partition (spec 7.6 step 2; the superseded path), on `file_index` only.
     "BatchCreatePartition",
     "BatchUpdatePartition",
     "BatchDeletePartition",
+    // Actions Glue also authorises for the batch calls, which the Service Reference does not list
+    // (CATALOG_GLUE_DEPENDENT_ACTIONS).
+    "UpdatePartition",
+    "DeletePartition",
+];
+
+/**
+ * The actions Glue authorises besides the one a call is named for. `BatchUpdatePartition` also needs
+ * `glue:UpdatePartition`: proven on a live deployment (P10b smoke D2: clone roles with the commit policy were denied
+ * `glue:UpdatePartition` on the catalog; the same role with it succeeded). `BatchDeletePartition` is granted
+ * `glue:DeletePartition` by the same rule (not yet proven live: the smoke only met a missing partition, which answers
+ * EntityNotFound before the check). `BatchCreatePartition` needed nothing more live (smoke D W1). The pipeline test
+ * `test_sysdata_catalog_glue_grants.py` holds the same map and fails when a Glue call lacks a grant.
+ */
+export const CATALOG_GLUE_DEPENDENT_ACTIONS: Record<string, string[]> = {
+    BatchUpdatePartition: ["UpdatePartition"],
+    BatchDeletePartition: ["DeletePartition"],
+};
+export const CATALOG_COMMIT_GLUE_ACTIONS = [
+    ...CATALOG_COMMIT_GLUE_TABLE_ACTIONS,
+    ...CATALOG_COMMIT_GLUE_PARTITION_ACTIONS,
 ];
 
 /** The environment every catalog function and the Fargate extractor carry. */
@@ -249,6 +276,66 @@ function grantEligibleBuckets(
     }
 }
 
+/**
+ * The stamped `catalog/schema.json` write of ResolveSchemaTask (spec 5.4 step 4, 7.4): `s3:PutObject` and
+ * `s3:PutObjectAcl` (the write sets `bucket-owner-full-control`) on `*\/catalog/schema.json` of every eligible
+ * bucket, nothing else, and `kms:GenerateDataKey` through S3 on each key the deployment holds for them (a put of a
+ * KMS object needs it; `kms:Decrypt` is already granted for the reads).
+ */
+function grantSchemaFileWrite(fn: lambda.Function, region: string): void {
+    const records = catalogEligibleAssetBucketRecords(region);
+    if (records.length === 0) return;
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["s3:PutObject", "s3:PutObjectAcl"],
+            resources: records.map((record) =>
+                record.bucket.arnForObjects(
+                    `${catalogBasePrefix(record.prefix)}${CATALOG_SCHEMA_OBJECT_PATTERN}`
+                )
+            ),
+            conditions: { StringEquals: { "s3:x-amz-acl": CATALOG_OBJECT_ACL } },
+        })
+    );
+    addIamNagSuppressions(fn, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: "The schema step writes the stamped catalog/schema.json of the asset it catalogs. An asset's root is any folder of an asset bucket, so the object ARN names every asset's catalog/schema.json and no other key.",
+            // The registration's base prefix (literal: no `*` or `?`, so a wildcard prefix stays a finding) may sit
+            // between the bucket and the asset-root wildcard, as in security.ts's catalog-folder grants.
+            appliesTo: CATALOG_SCHEMA_NAG_APPLIES_TO,
+        },
+    ]);
+    const keys = eligibleBucketKeyArns(region);
+    if (keys.length > 0) {
+        fn.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["kms:GenerateDataKey"],
+                resources: keys,
+                conditions: { StringLike: { "kms:ViaService": "s3.*" } },
+            })
+        );
+    }
+}
+
+/** The object pattern of every asset's `catalog/schema.json`. */
+export const CATALOG_SCHEMA_OBJECT_PATTERN = "*/catalog/schema.json";
+
+/**
+ * The IAM5 findings the schema-file grant may carry: `<bucket>/[base prefix/]*\/catalog/schema.json`, for a bucket
+ * token or a literal ARN. The prefix is one or more literal segments; a `*` or `?` anywhere but the asset-root
+ * position stays a finding.
+ */
+export const CATALOG_SCHEMA_NAG_APPLIES_TO = [
+    {
+        regex: "/^Resource::<(?:[^<>/\\*?]+)?Bucket(?:[^<>/\\*?]+)?\\.Arn>/(?:[^\\*?]+/)?\\*/catalog/schema\\.json$/g",
+    },
+    {
+        regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/catalog/schema\\.json$/g",
+    },
+];
+
 /** Whether the default bucket is one of the eligible buckets (its objects are then already readable). */
 function runIoBucketIsEligible(region: string): boolean {
     const area = catalogRunIoArea();
@@ -285,24 +372,72 @@ function grantRunIo(fn: lambda.Function, write: boolean): void {
     ]);
 }
 
+/**
+ * The objects of every catalog run in the auxiliary bucket: `pipelines/{pipelineId}/{executionId}/` (the
+ * workflow builder's per-pipeline, per-execution prefix). A run's own execution id is not known to IAM, so the
+ * narrowest static scope is the catalog pipeline's prefix plus the object's name inside the run.
+ */
+export const CATALOG_AUX_RUN_PREFIX = `pipelines/${SYSTEM_ASSET_DATA_CATALOG_CATALOG_PIPELINE_ID}/*/`;
+/** Every catalog run object in the auxiliary bucket is under this prefix. */
+export const CATALOG_AUX_PIPELINE_PREFIX = `pipelines/${SYSTEM_ASSET_DATA_CATALOG_CATALOG_PIPELINE_ID}/`;
+/** What the Map child steps and the Fargate job touch under a run prefix. */
+export const CATALOG_AUX_OBJECTS = {
+    planningDocument: "catalog-plan/schema.json",
+    fargateItem: "catalog-fargate/*/item.json",
+    fargateResult: "catalog-fargate/*/result.json",
+};
+
+/**
+ * `actions` on named objects of the catalog runs (`CATALOG_AUX_RUN_PREFIX` + each of `names`): the roles that
+ * parse untrusted files read or write only these, never the plan, the Map results or another pipeline's prefix.
+ */
+export function grantAuxiliaryRunObjects(
+    grantee: iam.IGrantable & Construct,
+    aux: s3.IBucket,
+    actions: string[],
+    names: string[]
+): void {
+    grantee.grantPrincipal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions,
+            resources: names.map((name) => aux.arnForObjects(CATALOG_AUX_RUN_PREFIX + name)),
+        })
+    );
+    addIamNagSuppressions(grantee, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: "A catalog run's own objects in the auxiliary bucket: the execution id is a path segment IAM cannot name in advance.",
+            appliesTo: [
+                {
+                    regex: "/^Resource::.*\\/pipelines\\/system-asset-data-catalog\\/\\*\\/catalog-(plan|fargate)\\/.*$/g",
+                },
+            ],
+        },
+    ]);
+}
+
 /** `actions` on the auxiliary bucket's `pipelines/*` objects (the run's plan files and Map results). */
 export function grantAuxiliaryPipelines(
     grantee: iam.IGrantable & Construct,
     aux: s3.IBucket,
     actions: string[]
 ): void {
+    // The catalog runs' own prefix only (P10b review L3), not every pipeline's.
     grantee.grantPrincipal.addToPrincipalPolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             actions,
-            resources: [aux.arnForObjects("pipelines/*")],
+            resources: [aux.arnForObjects(CATALOG_AUX_PIPELINE_PREFIX + "*")],
         })
     );
     addIamNagSuppressions(grantee, [
         {
             id: "AwsSolutions-IAM5",
             reason: DATA_CATALOG_RUN_IO_NAG_REASON,
-            appliesTo: RUN_IO_APPLIES_TO,
+            appliesTo: [
+                { regex: "/^Resource::.*\\/pipelines\\/system-asset-data-catalog\\/\\*$/g" },
+            ],
         },
     ]);
 }
@@ -412,6 +547,16 @@ export function buildCatalogPipelineEndFunction(
     fun.addToRolePolicy(
         taskTokenStatement(fun, ["states:SendTaskSuccess", "states:SendTaskFailure"])
     );
+    // catalogClaims.release_run_claims on $.error (a Query of the asset's CLAIM# records and a conditional DeleteItem
+    // of each one the run holds, carry-forward hard requirement 3), and catalogState.stamp_open_run_ended on every
+    // end (a GetItem of the ASSET record and one conditional UpdateItem, spec 6.9 as amended 2026-12-14).
+    fun.addToRolePolicy(
+        dynamoStatement(
+            ["dynamodb:Query", "dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:UpdateItem"],
+            [props.storageResources.dynamo.datasetCatalogStateStorageTable.tableArn]
+        )
+    );
+    grantCatalogKms(fun, props.kmsKey, ["dynamodb"]);
     finishCatalogFunction(fun);
     return fun;
 }
@@ -529,6 +674,7 @@ export function buildCatalogStepFunctions(
         ["s3:GetObject", "s3:GetObjectVersion"]
     );
     grantAuxiliaryPipelines(resolve, aux, ["s3:PutObject"]);
+    grantSchemaFileWrite(resolve, region);
     resolve.addToRolePolicy(
         dynamoStatement(["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"], [state])
     );
@@ -563,22 +709,50 @@ export function buildCatalogStepFunctions(
         region,
         DATA_CATALOG_CATALOG_WRITE_NAG_REASON
     );
-    for (const fn of [claim, extract, collect, commit, report]) {
-        fn.addToRolePolicy(dynamoStatement(CATALOG_STATE_READ_WRITE, [state]));
-        fn.addToRolePolicy(dynamoStatement(["dynamodb:GetItem"], [asset]));
-        fn.addToRolePolicy(dynamoStatement(["dynamodb:Query"], [buckets]));
-        grantAuxiliaryPipelines(fn, aux, ["s3:GetObject", "s3:PutObject"]);
-    }
-    // A claim takeover reads the holder's execution status (spec 7.3).
+    // The commit (commitCatalog.py, guardedCommit.py, catalogCommit.py, catalogClaims.py, commitLease.py): every
+    // catalog-state call (BatchWriteItem from the row writes' batch writer), and the run's objects under
+    // pipelines/: the plan, the Map results (listed, so ListBucket on that prefix), the intent and the write list.
+    commit.addToRolePolicy(dynamoStatement(CATALOG_STATE_READ_WRITE, [state]));
+    grantAuxiliaryPipelines(commit, aux, ["s3:GetObject", "s3:PutObject"]);
+    commit.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["s3:ListBucket"],
+            resources: [aux.bucketArn],
+            conditions: { StringLike: { "s3:prefix": [CATALOG_AUX_RUN_PREFIX + "*"] } },
+        })
+    );
+    // The report (writeReport.py): reads the commit's write list and skips and the plan's listing skips under
+    // pipelines/, and records a failure code on the ASSET record (one conditional UpdateItem).
+    report.addToRolePolicy(dynamoStatement(["dynamodb:UpdateItem"], [state]));
+    grantAuxiliaryPipelines(report, aux, ["s3:GetObject"]);
+    // claimAndRoute (catalogClaims.take_claim): the conditional claim put and the holder reads, and the Fargate
+    // item object. No Query, UpdateItem or delete: releasing a run's claims is pipelineEnd's and the sweep's.
+    // dynamodb:LeadingKeys cannot narrow it further: the partition key is the asset's databaseId:assetId, a
+    // value of the run, not of the role.
+    claim.addToRolePolicy(dynamoStatement(["dynamodb:GetItem", "dynamodb:PutItem"], [state]));
     claim.addToRolePolicy(
         dynamoStatement(["dynamodb:GetItem"], [dynamo.workflowExecutionsStorageTableV2.tableArn])
     );
+    grantAuxiliaryRunObjects(claim, aux, ["s3:PutObject"], [CATALOG_AUX_OBJECTS.fargateItem]);
+    // extractFile and collectFargateResult parse untrusted bytes: no DynamoDB at all, and only the objects
+    // they read (the planning document; the Fargate result). Their results travel in the Map payload.
+    grantAuxiliaryRunObjects(
+        extract,
+        aux,
+        ["s3:GetObject"],
+        [CATALOG_AUX_OBJECTS.planningDocument]
+    );
+    grantAuxiliaryRunObjects(collect, aux, ["s3:GetObject"], [CATALOG_AUX_OBJECTS.fargateResult]);
     // The report and execution.outputs.json go to the run's results path.
     grantRunIo(report, true);
-    grantAssetDataCatalogGlue(commit, config, grants.glueDatabaseName, CATALOG_COMMIT_GLUE_ACTIONS);
+    grantCommitGlue(commit, grants.glueDatabaseName);
     grants.grantAssetSyncSend(commit);
-    for (const fn of [claim, extract, collect, report]) {
+    for (const fn of [claim, report]) {
         grantCatalogKms(fn, props.kmsKey, ["dynamodb", "s3"]);
+    }
+    for (const fn of [extract, collect]) {
+        grantCatalogKms(fn, props.kmsKey, ["s3"]);
     }
     grantCatalogKms(commit, props.kmsKey, ["dynamodb", "s3", "sqs"]);
 
@@ -598,6 +772,47 @@ export function buildCatalogStepFunctions(
         PipelineEndTask: end,
     };
 }
+
+/**
+ * The commit's Glue statements (P10b review L2): table get, create, update and delete only on the per-asset tables
+ * (`table/<db>/a_*`, the prefix `glueRegistration.glue_table_name` gives every name), and the partition calls only on
+ * the shared `file_index` table, so no single statement can both replace a per-asset table and every asset's
+ * partitions. Both name the add-on's catalog and database (the resource types the Service Reference lists).
+ */
+function grantCommitGlue(fn: lambda.Function, databaseName: string): void {
+    const stack = Stack.of(fn);
+    const arn = (resource: string, resourceName?: string) =>
+        stack.formatArn({ service: "glue", resource, resourceName });
+    const base = [arn("catalog"), arn("database", databaseName)];
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: CATALOG_COMMIT_GLUE_TABLE_ACTIONS.map((a) => `glue:${a}`),
+            resources: [...base, arn("table", `${databaseName}/a_*`)],
+        })
+    );
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: CATALOG_COMMIT_GLUE_PARTITION_ACTIONS.map((a) => `glue:${a}`),
+            resources: [...base, arn("table", `${databaseName}/${FILE_INDEX_TABLE_NAME}`)],
+        })
+    );
+    addIamNagSuppressions(fn, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: DATA_CATALOG_GLUE_TABLE_NAG_REASON,
+            appliesTo: [
+                {
+                    regex: `/^Resource::arn:<AWS::Partition>:glue:[^:]+:(?:[^:]+|<AWS::AccountId>):table\\/${databaseName}\\/a_\\*$/g`,
+                },
+            ],
+        },
+    ]);
+}
+
+/** The shared file-index table's name (equal to `catalogLayout.FILE_INDEX_TABLE`). */
+const FILE_INDEX_TABLE_NAME = "file_index";
 
 /** Catalog-state calls of the later steps (claims, file rows, commit lease and the guarded commit). */
 export const CATALOG_STATE_READ_WRITE = [

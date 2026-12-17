@@ -364,6 +364,25 @@ describe("CommitTask retries a held lease", () => {
                 },
             ])
         );
+        // The replay retrier (live smoke E, D5): a step after the guard that raised is run again, bounded, and the
+        // retrier names an error only the handler raises (never a timeout or States.ALL).
+        expect(commit.Retry).toEqual(
+            expect.arrayContaining([
+                {
+                    ErrorEquals: ["CommitReplayPending"],
+                    IntervalSeconds: 10,
+                    BackoffRate: 2,
+                    MaxAttempts: 2,
+                },
+            ])
+        );
+        const replayAt = commit.Retry.findIndex((r: any) =>
+            r.ErrorEquals.includes("CommitReplayPending")
+        );
+        const leaseAt = commit.Retry.findIndex((r: any) =>
+            r.ErrorEquals.includes("CommitLeaseHeld")
+        );
+        expect(replayAt).toBeGreaterThan(leaseAt);
         expect(commit.Parameters.Payload["state.$"]).toBe("$");
         expect(commit.Parameters.Payload["retryCount.$"]).toBe("$$.State.RetryCount");
         // The only Lambda task whose payload is not $.
@@ -580,6 +599,7 @@ describe("logging", () => {
 });
 
 const ASSET_BUCKET = /AssetBucket|assetBucket/;
+const AUX_RUN_OBJECT = /\/pipelines\/system-asset-data-catalog\/\*\/catalog-(plan|fargate)\//;
 const isTable = (name: string) => (r: string) => r.includes(name) && !r.includes("/index/");
 
 describe("least privilege of the five functions whose handlers exist", () => {
@@ -615,11 +635,19 @@ describe("least privilege of the five functions whose handlers exist", () => {
         ]) {
             expect(actions(sts).has(a)).toBe(true);
         }
-        // The plan files go to the auxiliary bucket's pipelines/ prefix only; no write on an asset bucket.
+        // The plan files go to the auxiliary bucket's pipelines/ prefix; the only asset-bucket write is the
+        // stamped catalog/schema.json (Task 37).
         const puts = sts.filter((st) => st.actions.includes("s3:PutObject"));
-        expect(puts).toHaveLength(1);
-        expect(puts[0].resources.every((r) => r.endsWith("/pipelines/*"))).toBe(true);
-        expect(JSON.stringify(puts[0].raw)).toContain("AssetAuxiliary");
+        expect(puts).toHaveLength(2);
+        const aux = puts.filter((st) => JSON.stringify(st.raw).includes("AssetAuxiliary"));
+        expect(aux).toHaveLength(1);
+        expect(
+            aux[0].resources.every((r) => r.endsWith("/pipelines/system-asset-data-catalog/*"))
+        ).toBe(true);
+        const schemaWrite = puts.filter((st) => st !== aux[0]);
+        expect(schemaWrite[0].resources.every((r) => r.endsWith("/*/catalog/schema.json"))).toBe(
+            true
+        );
         expect(actions(sts).has("s3:DeleteObjectVersion")).toBe(false);
         for (const a of ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"]) {
             expect(has(sts, a, isTable("DatasetCatalogStateStorageTable"))).toBe(true);
@@ -736,6 +764,9 @@ describe("the item cap bounds the Map below the machine timeout", () => {
         // No slack: the worst case is inside the machine timeout.
         expect(w.total).toBeLessThanOrEqual(def.TimeoutSeconds);
         expect([w.lambdaItems, w.fargateItems]).toEqual([130, 0]);
+        // Each of the commit's two replays does a few calls the ASL sum does not count (it counts the waits): at
+        // 120 s each they still fit inside the machine timeout with the cap's 13 waves.
+        expect(w.total + 2 * 120).toBeLessThanOrEqual(def.TimeoutSeconds);
         // Control: one more wave would not fit.
         expect(w.total + 1048).toBeGreaterThan(def.TimeoutSeconds);
         // Every Lambda state has the short service-error retrier, not CDK's default of 6 attempts.
@@ -814,7 +845,16 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
                 if (!st.actions.some((a) => ["s3:PutObject", "s3:DeleteObjectVersion"].includes(a)))
                     continue;
                 for (const r of st.resources) {
-                    expect(r.endsWith("/catalog/*") || r.endsWith("/pipelines/*")).toBe(true);
+                    const schemaFile =
+                        handler === "resolveSchema.lambda_handler" &&
+                        r.endsWith("/*/catalog/schema.json");
+                    expect(
+                        r.endsWith("/catalog/*") ||
+                            r.endsWith("/pipelines/*") ||
+                            r.endsWith("/pipelines/system-asset-data-catalog/*") ||
+                            AUX_RUN_OBJECT.test(r) ||
+                            schemaFile
+                    ).toBe(true);
                 }
             }
         }
@@ -856,7 +896,7 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
             for (const st of glue) {
                 for (const r of st.resources) {
                     expect(r).toMatch(
-                        /:glue:.*:(catalog|database\/vams_data_catalog_[a-z0-9]+|table\/vams_data_catalog_[a-z0-9]+\/\*)$/
+                        /:glue:.*:(catalog|database\/vams_data_catalog_[a-z0-9]+|table\/vams_data_catalog_[a-z0-9]+\/(a_\*|file_index))$/
                     );
                 }
             }
@@ -893,16 +933,32 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
                 for (const r of st.resources.filter((x) => ASSET_BUCKET.test(x))) {
                     // catalog/ parts, or the results path of the run-I/O area (WriteReportTask only).
                     const runIo = r.endsWith("pipelines/*");
-                    expect(r.endsWith("/catalog/*") || runIo).toBe(true);
+                    const schemaFile = r.endsWith("/*/catalog/schema.json");
+                    expect(r.endsWith("/catalog/*") || runIo || schemaFile).toBe(true);
                     if (runIo) expect(handler).toBe("writeReport.lambda_handler");
+                    if (schemaFile) expect(handler).toBe("resolveSchema.lambda_handler");
                 }
             }
         }
     });
+
+    test("resolveSchema writes only catalog/schema.json of an asset bucket, with its ACL", () => {
+        const sts = fnStatements(commercial, "resolveSchema.lambda_handler");
+        const writes = sts.filter(
+            (st) =>
+                st.actions.includes("s3:PutObject") &&
+                st.resources.some((r) => ASSET_BUCKET.test(r))
+        );
+        expect(writes.length).toBe(1);
+        expect([...writes[0].actions].sort()).toEqual(["s3:PutObject", "s3:PutObjectAcl"]);
+        for (const r of writes[0].resources)
+            expect(r.endsWith("/*/catalog/schema.json")).toBe(true);
+        expect(actions(sts).has("s3:DeleteObjectVersion")).toBe(false);
+    });
 });
 
 describe("the Fargate job role", () => {
-    test("catalogWrite, state table, auxiliary bucket; no token, queue or Glue action", () => {
+    test("catalogStage, its own run objects; no DynamoDB, token, queue or Glue action", () => {
         const jobDef = inAddon(fargate.ofType("AWS::Batch::JobDefinition"))[0];
         const roleId = jobDef.properties.ContainerProperties.JobRoleArn["Fn::GetAtt"][0];
         const sts = roleStatements(fargate, roleId);
@@ -912,10 +968,18 @@ describe("the Fargate job role", () => {
         const versions = sts.filter((st) => st.actions.includes("s3:ListBucketVersions"));
         expect(versions.length).toBeGreaterThan(0);
         expect(versions.every((st) => st.raw.Condition === undefined)).toBe(true);
-        for (const a of ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]) {
-            expect(has(sts, a, isTable("DatasetCatalogStateStorageTable"))).toBe(true);
-        }
-        expect(has(sts, "s3:PutObject", (r) => r.endsWith("/pipelines/*"))).toBe(true);
+        expect([...actions(sts)].filter((a) => a.startsWith("dynamodb:"))).toEqual([]);
+        const auxPuts = sts.filter(
+            (st) =>
+                st.actions.includes("s3:PutObject") &&
+                st.resources.some((r) => AUX_RUN_OBJECT.test(r))
+        );
+        expect(auxPuts.flatMap((st) => st.resources)).toEqual([
+            expect.stringMatching(
+                /\/pipelines\/system-asset-data-catalog\/\*\/catalog-fargate\/\*\/result\.json$/
+            ),
+        ]);
+        expect(has(sts, "s3:PutObject", (r) => r.endsWith("/pipelines/*"))).toBe(false);
         for (const a of ["states:SendTaskSuccess", "states:SendTaskFailure", "sqs:SendMessage"]) {
             expect(actions(sts).has(a)).toBe(false);
         }
@@ -923,15 +987,200 @@ describe("the Fargate job role", () => {
     });
 });
 
+describe("the commit, report and end roles hold exactly their handlers' calls (Tasks 39 and 40)", () => {
+    test("commit: the Glue calls glueRegistration.py makes and their dependents, add-on database only", () => {
+        const sts = fnStatements(commercial, "commitCatalog.lambda_handler");
+        const glue = [...actions(sts)].filter((a) => a.startsWith("glue:")).sort();
+        expect(glue).toEqual(
+            [
+                "glue:BatchCreatePartition",
+                "glue:BatchDeletePartition",
+                "glue:BatchUpdatePartition",
+                "glue:CreateTable",
+                "glue:DeletePartition",
+                "glue:DeleteTable",
+                "glue:GetTable",
+                "glue:UpdatePartition",
+                "glue:UpdateTable",
+            ].sort()
+        );
+        // The source reads no Glue action the role does not hold, and holds none it does not call.
+        const source = fs.readFileSync(
+            path.join(REPO, "backendPipelines/system/assetDataCatalog/lambda/glueRegistration.py"),
+            "utf-8"
+        );
+        const called = new Set(
+            [...source.matchAll(/glue\.([a-z_]+)\(/g)].map((m) =>
+                m[1].replace(/(^|_)([a-z])/g, (_x: string, _u: string, c: string) =>
+                    c.toUpperCase()
+                )
+            )
+        );
+        // Each call's own action plus the actions Glue also authorises for it (live smoke D2).
+        const DEPENDENT: Record<string, string[]> = {
+            BatchUpdatePartition: ["UpdatePartition"],
+            BatchDeletePartition: ["DeletePartition"],
+        };
+        const needed = new Set<string>();
+        for (const c of called) {
+            needed.add(`glue:${c}`);
+            for (const d of DEPENDENT[c] ?? []) needed.add(`glue:${d}`);
+        }
+        expect([...needed].sort()).toEqual(glue);
+    });
+
+    test("commit: table calls only on the per-asset tables, partition calls only on file_index (review L2)", () => {
+        const sts = fnStatements(commercial, "commitCatalog.lambda_handler");
+        const glue = sts.filter((st) => st.actions.some((a) => a.startsWith("glue:")));
+        expect(glue).toHaveLength(2);
+        const tables = glue.find((st) => st.actions.includes("glue:CreateTable"))!;
+        const partitions = glue.find((st) => st.actions.includes("glue:BatchCreatePartition"))!;
+        expect(tables.actions.some((a) => a.includes("Partition"))).toBe(false);
+        expect(partitions.actions.some((a) => a.endsWith("Table"))).toBe(false);
+        expect(tables.resources.filter((r) => r.includes(":table/"))).toEqual([
+            expect.stringMatching(/:table\/vams_data_catalog_[a-z0-9]+\/a_\*$/),
+        ]);
+        expect(partitions.resources.filter((r) => r.includes(":table/"))).toEqual([
+            expect.stringMatching(/:table\/vams_data_catalog_[a-z0-9]+\/file_index$/),
+        ]);
+    });
+
+    test("commit: lists only the catalog runs' prefix of the auxiliary bucket, and reads no asset row", () => {
+        const sts = fnStatements(commercial, "commitCatalog.lambda_handler");
+        const lists = sts.filter(
+            (st) =>
+                st.actions.includes("s3:ListBucket") &&
+                JSON.stringify(st.raw).includes("AssetAuxiliary")
+        );
+        expect(lists).toHaveLength(1);
+        expect(lists[0].raw.Condition.StringLike["s3:prefix"]).toEqual([
+            "pipelines/system-asset-data-catalog/*/*",
+        ]);
+        expect(has(sts, "dynamodb:GetItem", isTable("AssetStorageTable"))).toBe(false);
+        expect(has(sts, "dynamodb:Query", isTable("S3AssetBuckets"))).toBe(false);
+        for (const a of ["dynamodb:BatchWriteItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]) {
+            expect(has(sts, a, isTable("DatasetCatalogStateStorageTable"))).toBe(true);
+        }
+    });
+
+    test("report: one UpdateItem on the catalog state, reads under pipelines/, writes only the results", () => {
+        const sts = fnStatements(commercial, "writeReport.lambda_handler");
+        const dynamo = [...actions(sts)].filter((a) => a.startsWith("dynamodb:"));
+        expect(dynamo).toEqual(["dynamodb:UpdateItem"]);
+        expect(has(sts, "dynamodb:UpdateItem", isTable("DatasetCatalogStateStorageTable"))).toBe(
+            true
+        );
+        const auxPuts = sts.filter(
+            (st) =>
+                st.actions.includes("s3:PutObject") &&
+                JSON.stringify(st.raw).includes("AssetAuxiliary")
+        );
+        expect(auxPuts).toEqual([]);
+    });
+
+    test("pipelineEnd: the claim release and the openRuns end stamp on the catalog state, nothing more", () => {
+        const sts = fnStatements(commercial, "pipelineEnd.lambda_handler");
+        const dynamo = [...actions(sts)].filter((a) => a.startsWith("dynamodb:")).sort();
+        expect(dynamo).toEqual([
+            "dynamodb:DeleteItem",
+            "dynamodb:GetItem",
+            "dynamodb:Query",
+            "dynamodb:UpdateItem",
+        ]);
+        for (const st of sts.filter((x) => x.actions.some((a) => a.startsWith("dynamodb:")))) {
+            expect(st.resources.every(isTable("DatasetCatalogStateStorageTable"))).toBe(true);
+        }
+    });
+});
+
+describe("the roles that parse untrusted files (P10a review H2)", () => {
+    const PARSERS = ["extractFile.lambda_handler", "collectFargateResult.lambda_handler"];
+    test("hold no DynamoDB action and reach only their own run objects in the auxiliary bucket", () => {
+        for (const handler of PARSERS) {
+            const sts = fnStatements(commercial, handler);
+            expect([handler, [...actions(sts)].filter((a) => a.startsWith("dynamodb:"))]).toEqual([
+                handler,
+                [],
+            ]);
+            for (const st of sts) {
+                for (const r of st.resources.filter((x) => /AssetAuxiliary/.test(x))) {
+                    expect([handler, AUX_RUN_OBJECT.test(r)]).toEqual([handler, true]);
+                }
+            }
+        }
+        const extract = fnStatements(commercial, "extractFile.lambda_handler");
+        expect(
+            extract
+                .filter((st) => st.resources.some((r) => AUX_RUN_OBJECT.test(r)))
+                .map((st) => [
+                    st.actions,
+                    st.resources.map((r) => r.replace(/^.*\/pipelines\//, "")),
+                ])
+        ).toEqual([[["s3:GetObject"], ["system-asset-data-catalog/*/catalog-plan/schema.json"]]]);
+        const collect = fnStatements(commercial, "collectFargateResult.lambda_handler");
+        expect(
+            collect
+                .filter((st) => st.resources.some((r) => AUX_RUN_OBJECT.test(r)))
+                .map((st) => [
+                    st.actions,
+                    st.resources.map((r) => r.replace(/^.*\/pipelines\//, "")),
+                ])
+        ).toEqual([
+            [["s3:GetObject"], ["system-asset-data-catalog/*/catalog-fargate/*/result.json"]],
+        ]);
+    });
+
+    test("claimAndRoute holds exactly the claim calls and the Fargate item write", () => {
+        const sts = fnStatements(commercial, "claimAndRoute.lambda_handler");
+        const dynamo = sts.filter((st) => st.actions.some((a) => a.startsWith("dynamodb:")));
+        const byTable = dynamo.map((st) => [
+            [...st.actions].sort(),
+            st.resources.some((r) => r.includes("DatasetCatalogStateStorageTable"))
+                ? "state"
+                : "executions",
+        ]);
+        expect(byTable).toEqual(
+            expect.arrayContaining([
+                [["dynamodb:GetItem", "dynamodb:PutItem"], "state"],
+                [["dynamodb:GetItem"], "executions"],
+            ])
+        );
+        expect(dynamo).toHaveLength(2);
+        const puts = sts.filter((st) => st.actions.includes("s3:PutObject"));
+        expect(
+            puts.flatMap((st) => st.resources.map((r) => r.replace(/^.*\/pipelines\//, "")))
+        ).toEqual(["system-asset-data-catalog/*/catalog-fargate/*/item.json"]);
+    });
+
+    test("every PutObjectAcl and catalog-folder PutObject allows only bucket-owner-full-control", () => {
+        for (const handler of ALL_HANDLERS) {
+            for (const st of fnStatements(commercial, handler)) {
+                // The writes into an asset's catalog/ folder; writeReport's run-I/O results are not catalog objects.
+                const assetWrite =
+                    st.actions.includes("s3:PutObject") &&
+                    st.resources.some((r) => ASSET_BUCKET.test(r) && /\/catalog\//.test(r));
+                if (!st.actions.includes("s3:PutObjectAcl") && !assetWrite) continue;
+                expect([handler, st.raw.Condition]).toEqual([
+                    handler,
+                    { StringEquals: { "s3:x-amz-acl": "bucket-owner-full-control" } },
+                ]);
+            }
+        }
+    });
+});
+
 describe("the Fargate job carries the names its modules read at import", () => {
     test("every os.environ[...] read of a module the container runs is set on the job definition", () => {
         const dir = path.join(REPO, "backendPipelines/system/assetDataCatalog/lambda");
-        // The zip-only entry modules never run in the image's batch mode.
+        // The zip-only entry modules never run in the image's batch mode, and neither does the commit handler
+        // (an image function whose asset sync queue URL is set on its own function only; fargateExtract.py imports
+        // none of these).
         const ZIP_ONLY = new Set([
             "vamsExecuteAssetDataCatalogPipeline.py",
             "openPipeline.py",
             "pipelineEnd.py",
             "catalogImageBuildWait.py",
+            "commitCatalog.py",
         ]);
         const required = new Set<string>();
         for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".py") && !ZIP_ONLY.has(n))) {

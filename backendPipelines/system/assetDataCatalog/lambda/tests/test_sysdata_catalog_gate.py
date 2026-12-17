@@ -495,9 +495,10 @@ def test_gate_order(world):
 
 
 def test_open_runs_full_raises(world):
-    runs = [{"runId": f"r{n}", "runKey": f"k{n}", "executionId": f"e{n}", "startedAt": 1730000000 + n}
+    # Amended with spec 6.9 (2026-12-14): the cap counts runs still running; 20 of them refuse the gate.
+    now = int(time.time())
+    runs = [{"runId": f"r{n}", "runKey": f"k{n}", "executionId": f"e{n}", "startedAt": now - 100 + n}
             for n in range(20)]
-    runs[0]["startedAt"] = int(time.time()) - 50000
     world.put_asset_record(openRuns=runs)
     with pytest.raises(world.module.catalogState.OpenRunsFull):
         world.run()
@@ -505,8 +506,53 @@ def test_open_runs_full_raises(world):
     assert "failureReason" not in world.asset_record()
 
 
+def test_ended_runs_do_not_refuse_the_gate(world):
+    now = int(time.time())
+    runs = [{"runId": f"r{n}", "runKey": f"k{n}", "executionId": f"e{n}", "startedAt": now - 100,
+             "endedAt": now - 50} for n in range(25)]
+    world.put_asset_record(openRuns=runs)
+    assert "run" in world.run()
+    assert len(world.asset_record()["openRuns"]) == 26
+
+
 def test_no_log_line_holds_the_task_token(world):
     world.module.logger = mock.MagicMock()
     world.run()
     refused(world.run(world.state(assetRootS3Key="elsewhere/")), "DataCatalogAssetLocationNotSupported")
     assert "tok" not in " ".join(str(call) for call in world.module.logger.method_calls).replace("stateKeys", "")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# D9 (live smoke H): a single-file launch for a version that is already catalogued runs nothing
+# ---------------------------------------------------------------------------------------------------------------
+
+def file_row(world, key="/a.csv", version="v1", state="current", schema_hash="h1"):
+    record_key = load_local("dataCatalogKeys").file_record_key(key, version)
+    world.states.put_item(Item={"databaseId:assetId": "db1:a1", "recordKey": record_key, "relativeFileKey": key,
+                                "versionId": version, "state": state, "schemaHash": schema_hash})
+
+
+def file_launch(world, reason="upload", key="/a.csv", version="v1"):
+    context = {"v": 1, "reason": reason, "runId": "r-1", "chunk": 0}
+    return world.run(world.state(systemExecutionContext=context, relativeFileKey=key, inputVersionId=version))
+
+
+def test_a_launch_for_a_catalogued_version_is_a_recorded_skip_without_an_open_run(world):
+    world.put_asset_record(schemaHash="h1")
+    file_row(world)
+    for reason in ("upload", "coalesced"):
+        result = file_launch(world, reason)
+        assert result["outcome"] == {"status": "skipped", "reason": "alreadyCatalogued"}
+        assert "run" not in result
+    assert not world.asset_record().get("openRuns")
+
+
+@pytest.mark.parametrize("reason, key, version, row", [
+    ("reprocess", "/a.csv", "v1", {}), ("schemaChange", "/a.csv", "v1", {}), ("catalogEdit", "/a.csv", "v1", {}),
+    ("upload", "/a.csv", "v2", {}), ("upload", "/a.csv", "", {}), ("upload", "/", "v1", {}),
+    ("upload", "/a.csv", "v1", {"state": "archived"}), ("upload", "/a.csv", "v1", {"schema_hash": "old"})])
+def test_a_launch_that_has_work_to_do_still_runs(world, reason, key, version, row):
+    world.put_asset_record(schemaHash="h1")
+    file_row(world, **row)
+    result = file_launch(world, reason, key, version)
+    assert "outcome" not in result and result["run"]["reason"] == reason

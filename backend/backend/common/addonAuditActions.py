@@ -210,6 +210,9 @@ ADDON_AUDIT_SYSTEM_ACTIONS: Tuple[SystemAction, ...] = (
     SystemAction("handlers.addon.edh.edhSessionReconciler", spec("edhSessionReconcile", "workstation")),
     # Asset Data Catalog
     SystemAction("handlers.addon.assetDataCatalog.catalogLauncher", spec("assetDataCatalogLaunch", "execution")),
+    SystemAction("handlers.addon.assetDataCatalog.assetDataCatalogFileSync", spec("assetDataCatalogFileSync", "file")),
+    SystemAction("handlers.addon.assetDataCatalog.assetDataCatalogAssetSync", spec("assetDataCatalogAssetSync", "asset")),
+    SystemAction("handlers.addon.assetDataCatalog.assetDataCatalogReconcileSweep", spec("assetDataCatalogSweep", "asset")),
 )
 
 # Audit log groups an add-on adds to the registry in ``common/auditLogGroups.py``. Empty today: no

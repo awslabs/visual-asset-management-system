@@ -207,9 +207,52 @@ describe("the subscriber queues", () => {
                 expect(m.properties.BatchSize).toBe(10);
                 expect(m.properties.MaximumBatchingWindowInSeconds).toBe(3);
                 expect(m.properties.FunctionResponseTypes).toEqual(["ReportBatchItemFailures"]);
-                // Shells until the subscriber slice: the mappings exist but read nothing.
-                expect(m.properties.Enabled).toBe(false);
+                // The subscriber mappings read their queues by default (SUBSCRIBER_MAPPINGS_ENABLED = true).
+                expect(m.properties.Enabled).not.toBe(false);
             }
+        }
+    );
+});
+
+describe("the reconcile storm is bounded", () => {
+    // The sweep sends one reconcile body per asset when the add-on is switched on over existing assets. Asset
+    // sync calls Glue, S3 and DynamoDB for each, so its mapping caps the concurrent invocations; file sync, which
+    // follows user uploads, is not capped. Lambda's ScalingConfig on an SQS mapping is unconfirmed in GovCloud and
+    // EU Sovereign, so those templates carry none (the add-on is off there by default).
+    test.each(ALL_TEMPLATES)("the asset sync mapping's cap on %s", (name) => {
+        const s = assetDataCatalogSynth(name);
+        const mappingOf = (f: string) =>
+            only(
+                inAddon(s.ofType("AWS::Lambda::EventSourceMapping")).filter((m) =>
+                    refsTo(m.properties.FunctionName, fn(s, f).logicalId)
+                )
+            );
+        const restricted = configOf(name).app.govCloud.enabled;
+        const cap = mappingOf("assetDataCatalogAssetSync").properties.ScalingConfig;
+        if (restricted) {
+            expect(cap).toBeUndefined();
+        } else {
+            expect(cap.MaximumConcurrency).toBe(5);
+        }
+        expect(mappingOf("assetDataCatalogFileSync").properties.ScalingConfig).toBeUndefined();
+    });
+
+    test("control: the restricted templates are among the ones synthesized", () => {
+        expect(
+            ALL_TEMPLATES.filter((n) => configOf(n).app.govCloud.enabled).length
+        ).toBeGreaterThan(1);
+        expect(
+            ALL_TEMPLATES.filter((n) => !configOf(n).app.govCloud.enabled).length
+        ).toBeGreaterThan(0);
+    });
+
+    test.each(ALL_TEMPLATES)(
+        "the sweep is told whether the subscriber mappings are on, on %s",
+        (name) => {
+            const s = assetDataCatalogSynth(name);
+            expect(
+                env(fn(s, "assetDataCatalogReconcileSweep")).ASSET_DATA_CATALOG_SUBSCRIBERS_ENABLED
+            ).toBe("true");
         }
     );
 });
@@ -289,7 +332,7 @@ describe("the launcher instance", () => {
             )
         );
         expect(esm.properties.ScalingConfig.MaximumConcurrency).toBe(5);
-        // The launcher mapping stays enabled while the subscriber mappings are not.
+        // The launcher mapping is always enabled.
         expect(esm.properties.Enabled).not.toBe(false);
     });
 });

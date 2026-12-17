@@ -366,3 +366,15 @@ def test_delete_partition_retries_unprocessed_items(table):
         table.meta.client = real
     assert len(calls) == 2
     assert st.query_partition_items(table, DB, ASSET) == []
+
+
+
+def test_delete_partition_removes_the_pipeline_records_too(table):
+    """Deregistration (asset delete, capability off) removes the pipeline's own records with the rest: failed-file
+    markers, claims and reprocess markers (P10a round 3)."""
+    _seed_asset(table)
+    for record_key in ("FAILED#" + "a" * 40 + "#v1", "CLAIM#" + "b" * 40 + "#v1#" + "c" * 64,
+                       "REPROCESS#" + "d" * 40, "FILE#" + "e" * 40 + "#v1"):
+        table.put_item(Item={**st.catalog_state_key(DB, ASSET, record_key), "expiresAt": 1})
+    assert st.delete_partition(table, DB, ASSET) == 5
+    assert st.query_partition_items(table, DB, ASSET) == []

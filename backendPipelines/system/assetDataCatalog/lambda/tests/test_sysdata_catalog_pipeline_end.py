@@ -77,3 +77,118 @@ def test_the_token_is_never_logged():
     m.lambda_handler({"externalSfnTaskToken": "tok-secret", "error": {"Error": "E", "Cause": "c"}}, None)
     m.lambda_handler({"externalSfnTaskToken": "tok-secret", "outcome": {"status": "committed"}}, None)
     assert "tok-secret" not in " ".join(str(c) for c in m.logger.method_calls)
+
+
+def test_a_caught_error_releases_the_claims_before_the_token():
+    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    order = []
+    m.sfn = MagicMock()
+    m.sfn.send_task_failure.side_effect = lambda **k: order.append("token")
+    m.catalogClaims = MagicMock()
+    m.catalogClaims.release_run_claims.side_effect = lambda *a: order.append(("release",) + a[1:]) or 2
+    m.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1",
+                      "workflowExecutionId": "exec-1", "error": {"Error": "E", "Cause": "c"}}, None)
+    assert order == [("release", "db1", "a1", "exec-1"), "token"]
+
+
+def test_a_failed_release_still_reports_the_token():
+    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    m.sfn = MagicMock()
+    m.catalogClaims = MagicMock()
+    m.catalogClaims.release_run_claims.side_effect = ClientError({"Error": {"Code": "ProvisionedThroughputExceeded",
+                                                                           "Message": "x"}}, "Query")
+    m.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1",
+                      "workflowExecutionId": "exec-1", "error": {"Error": "E", "Cause": "c"}}, None)
+    m.sfn.send_task_failure.assert_called_once()
+
+
+def test_a_recorded_outcome_releases_nothing():
+    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    m.sfn = MagicMock()
+    m.catalogClaims = MagicMock()
+    m.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1",
+                      "workflowExecutionId": "exec-1", "outcome": {"status": "failed", "error": "x"}}, None)
+    m.catalogClaims.release_run_claims.assert_not_called()
+    m.sfn.send_task_success.assert_called_once()
+
+
+def _end_with_state_table():
+    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    m.sfn = MagicMock()
+    m.catalogClaims = MagicMock()
+    m.catalogState = MagicMock()
+    return m
+
+
+ERROR_STATE = {"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1", "workflowExecutionId": "exec-1",
+               "error": {"Error": "States.TaskFailed", "Cause": "x"}}
+
+
+def test_a_caught_error_records_the_generic_failure_code_and_ends_the_run():
+    # D21: the record stayed `enabling` with no failureReason, so A1 showed `building` for good.
+    m = _end_with_state_table()
+    m.lambda_handler(dict(ERROR_STATE), None)
+    m.catalogState.set_failure_reason.assert_called_once_with(m.state_table, "db1", "a1", "DataCatalogRunFailed",
+                                                              keep_existing=True)
+    m.catalogState.stamp_open_run_ended.assert_called_once_with(m.state_table, "db1", "a1", "exec-1")
+    m.sfn.send_task_failure.assert_called_once()
+
+
+def test_a_failure_to_record_the_code_still_reports_the_token():
+    m = _end_with_state_table()
+    m.catalogState.set_failure_reason.side_effect = ClientError({"Error": {"Code": "Throttling", "Message": "x"}},
+                                                                "UpdateItem")
+    m.lambda_handler(dict(ERROR_STATE), None)
+    m.sfn.send_task_failure.assert_called_once()
+    m.catalogState.stamp_open_run_ended.assert_called_once()
+
+
+def test_no_error_records_no_failure_code():
+    m = _end_with_state_table()
+    m.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1",
+                      "outcome": {"status": "failed", "error": "DataCatalogFolderConflict"}}, None)
+    m.catalogState.set_failure_reason.assert_not_called()
+
+
+def test_the_generic_code_is_a_catalog_code():
+    assert load_handler("pipelineEnd").ERROR_CATALOG_RUN_FAILED in load_handler("executionStatus").CATALOG_ERROR_CODES
+
+
+RUN_STATE = dict(ERROR_STATE, run={"runId": "run-9", "executionId": "exec-1"})
+
+
+def test_a_caught_error_removes_the_pending_markers_of_its_run():
+    # D22: the marker stayed, so A1 said building and the next enable event believed a run was on its way.
+    m = _end_with_state_table()
+    m.lambda_handler(dict(RUN_STATE), None)
+    m.catalogState.clear_pending_whole_asset_run.assert_called_once_with(m.state_table, "db1", "a1", "run-9")
+
+
+def test_a_recorded_failure_removes_the_pending_markers_of_its_run():
+    m = _end_with_state_table()
+    m.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1",
+                      "run": {"runId": "run-9"}, "outcome": {"status": "failed", "error": "DataCatalogFolderConflict"}},
+                     None)
+    m.catalogState.clear_pending_whole_asset_run.assert_called_once_with(m.state_table, "db1", "a1", "run-9")
+
+
+def test_a_run_that_did_not_fail_keeps_its_pending_markers():
+    m = _end_with_state_table()
+    m.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1", "run": {"runId": "run-9"},
+                      "outcome": {"status": "committed"}}, None)
+    m.catalogState.clear_pending_whole_asset_run.assert_not_called()
+
+
+def test_the_run_id_can_come_from_the_system_execution_context():
+    m = _end_with_state_table()
+    m.lambda_handler(dict(ERROR_STATE, systemExecutionContext={"runId": "run-7"}), None)
+    m.catalogState.clear_pending_whole_asset_run.assert_called_once_with(m.state_table, "db1", "a1", "run-7")
+
+
+def test_a_failure_to_clear_the_pending_markers_still_reports_the_token():
+    m = _end_with_state_table()
+    m.catalogState.clear_pending_whole_asset_run.side_effect = ClientError(
+        {"Error": {"Code": "Throttling", "Message": "x"}}, "UpdateItem")
+    m.lambda_handler(dict(RUN_STATE), None)
+    m.sfn.send_task_failure.assert_called_once()
+    m.catalogState.stamp_open_run_ended.assert_called_once()
