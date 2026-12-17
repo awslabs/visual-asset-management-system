@@ -131,8 +131,8 @@ describe("Asset Data Catalog external producers page matches the code", () => {
 
     it("is listed in the Asset Data Catalog sidebar category", () => {
         const items = sidebarCategoryItems("Add-ons", read(SIDEBARS));
-        expect(items).toContain("developer/asset-data-catalog/overview"); // control: found the add-on's category
-        expect(items).toContain("developer/asset-data-catalog/external-producers");
+        expect(items).toContain("developer/addon/asset-data-catalog/overview"); // control: found the add-on's category
+        expect(items).toContain("developer/addon/asset-data-catalog/external-producers");
     });
 
     it("says how catalog runs are observed", () => {

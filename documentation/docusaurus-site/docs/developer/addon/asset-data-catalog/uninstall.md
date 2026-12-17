@@ -4,21 +4,15 @@ sidebar_label: Uninstall
 
 # Uninstall the Asset Data Catalog Add-on
 
-:::note In development
-
-This page is a stub for the Asset Data Catalog add-on, which is in development and ships with that add-on. Nothing it names (configuration keys, routes, commands, tools) is available in this release.
-
-:::
-
 Disabling the add-on leaves its data behind. The Amazon Athena query-results bucket is retained and auto-named, so each time the add-on is disabled one such bucket is left to delete, and enabling the add-on again creates another.
 
-The add-on's two tables, `DatasetCatalogStateStorageTable` and `DatasetQueryStorageTable`, belong to the core storage stack and are retained and auto-named. They exist in every deployment, so disabling the add-on never deletes them. Back up and delete them with the other DynamoDB tables in [Uninstall VAMS](../../deployment/uninstall.md), Step 3.
+The add-on's two tables, `DatasetCatalogStateStorageTable` and `DatasetQueryStorageTable`, belong to the core storage stack and are retained and auto-named. They exist in every deployment, so disabling the add-on never deletes them. Back up and delete them with the other DynamoDB tables in [Uninstall VAMS](../../../deployment/uninstall.md), Step 3.
 
 ## Pre-uninstall steps
 
 Turning the add-on off deletes the Glue database, the `file_index` table, every registered partition and every per-asset table the catalog pipeline registered (they live in that database). The `catalog/` objects stay in the asset buckets, and enabling the add-on again starts with an empty file index. The asset's state records stay. An asset whose record names the deleted database has the status `building` (not `ready`: its last commit is older than the new database) after the add-on is switched on again, and queries answer `Unknown table` until the asset sync function registers the asset's tables in the new database from the kept records. The reconcile sweep finds every such asset on its next pass (daily by default) and sends it the reconcile body that makes asset sync do this, so no operator step is needed; asset sync then checks the asset with the coverage diff and starts a run only for files that changed. To see the result at once, invoke the sweep (`{"operation": "enqueue"}`) or reprocess the asset. The retained results bucket keeps its bucket policy (the TLS-only deny), so it still refuses non-TLS requests until you delete it.
 
-Each earlier disable of the add-on left one retained query results bucket. Find them by the `aws:cloudformation:logical-id` tag, which starts with `AssetDataCatalogQueryResultsBucket`, and delete the ones the current stack does not own. The bucket the current stack owns goes with the other retained buckets in [Uninstall VAMS](../../deployment/uninstall.md), Step 2.
+Each earlier disable of the add-on left one retained query results bucket. Find them by the `aws:cloudformation:logical-id` tag, which starts with `AssetDataCatalogQueryResultsBucket`, and delete the ones the current stack does not own. The bucket the current stack owns goes with the other retained buckets in [Uninstall VAMS](../../../deployment/uninstall.md), Step 2.
 
 ## Clean up after teardown
 

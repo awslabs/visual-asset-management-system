@@ -5,7 +5,7 @@
 
 /**
  * Where the core documentation may name the Asset Data Catalog add-on's internals. The add-on's pages are
- * those in `docs/developer/asset-data-catalog/`; a core page names the identifiers below only in a
+ * those in `docs/developer/addon/asset-data-catalog/`; a core page names the identifiers below only in a
  * registry that lists every add-on or on a page a documentation rule requires them on.
  * infra/test/docs/coreDocsAddonPlacement.test.ts applies this descriptor to every core page.
  */
@@ -14,7 +14,7 @@ import type { AddonDocsAllowance } from "../../../docs/support/addonDocsPlacemen
 
 export const addon = "Asset Data Catalog";
 
-export const pageDir = "developer/asset-data-catalog";
+export const pageDir = "developer/addon/asset-data-catalog";
 
 export const identifiers: RegExp[] = [
     // API routes: /addon/data-catalog/...

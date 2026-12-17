@@ -14,7 +14,7 @@ through ``VamsClient.paginate`` by the real list field of each response (``rows`
 
 The tool descriptions are written for the agent and held to a budget (Mandatory Rules 11 and 12 of
 ``tools/VamsMCP/CLAUDE.md``); the add-on's guide is
-``documentation/docusaurus-site/docs/developer/asset-data-catalog/``.
+``documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/``.
 """
 
 from typing import Any, Callable, Dict, List, Optional

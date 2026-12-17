@@ -1451,7 +1451,7 @@ status, or a build whose stack cannot be found, is refused (409).
 
 The Asset Data Catalog add-on's tools read the catalog of an asset or a database, run queries on its tables,
 page the results and resolve the files a query matched. The add-on's guide is in
-`documentation/docusaurus-site/docs/developer/asset-data-catalog/`, and the tools are in
+`documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/`, and the tools are in
 `vams_mcp/addon_tools/data_catalog.py`. They form the `data-catalog` tool set.
 
 #### Read (always available)

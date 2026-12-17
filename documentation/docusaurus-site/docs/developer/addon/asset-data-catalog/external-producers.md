@@ -4,12 +4,6 @@ sidebar_label: External Producers
 
 # Asset Data Catalog External Producers
 
-:::note In development
-
-This page describes the Asset Data Catalog add-on, which is in development and ships with that add-on. Nothing it names (configuration keys, routes, commands, tools) is available in this release.
-
-:::
-
 An external producer is any system outside VAMS that puts dataset files into VAMS assets for the add-on to catalog, such as an IoT data-lake ingestion pipeline. The add-on has no ingestion pipeline of its own. A producer writes the files into the asset's folder in the asset bucket, and the add-on treats them exactly as it treats a user's files.
 
 A producer needs a VAMS identity for the VAMS API and, for direct writes, IAM write access to the asset bucket. It calls no add-on interface to deliver data. A direct write is outside VAMS authorization, so the operator scopes the producer's IAM policy to the asset folders it owns.
@@ -51,7 +45,7 @@ In this build the two subscriber event source mappings are created disabled. Whi
 
 ### Existing deployments
 
-Run the `assetLocationIndex` step of the v2.6 to v2.7 migration before you enable the add-on, as [Update the Solution](../../deployment/update-the-solution.md) describes. Until the step has run, a direct write or removal under an asset stored outside its derived folder can go unnoticed until the next reconcile sweep. After it, such a write reaches the catalog like any other.
+Run the `assetLocationIndex` step of the v2.6 to v2.7 migration before you enable the add-on, as [Update the Solution](../../../deployment/update-the-solution.md) describes. Until the step has run, a direct write or removal under an asset stored outside its derived folder can go unnoticed until the next reconcile sweep. After it, such a write reaches the catalog like any other.
 
 ### Enabling
 

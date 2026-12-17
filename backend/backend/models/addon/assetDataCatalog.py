@@ -297,10 +297,10 @@ class DataCatalogTableModel(BaseModel, extra="ignore"):
             raise ValueError("match entries must be unique")
         return value
 
-    @root_validator(skip_on_failure=False, allow_reuse=True)
+    @root_validator(skip_on_failure=True, allow_reuse=True)
     def _conditionals(cls, values):
-        """The ``allOf`` rules of the JSON Schema. ``values`` lacks a field that failed its own check, which
-        leaves its conditions false, as in the JSON Schema."""
+        """The ``allOf`` rules of the JSON Schema. A field that failed its own check refuses the table with
+        that error alone, so the rules run only on a table whose fields all passed."""
         source = values.get("source")
         fmt = values.get("format")
         location = values.get("location")
@@ -631,7 +631,7 @@ class DataCatalogAggregateProjectionModel(BaseModel, extra="ignore"):
     ref: Optional[DataCatalogColumnRefModel] = None
     as_: Alias = Field(..., alias="as")
 
-    @root_validator(allow_reuse=True)
+    @root_validator(skip_on_failure=True, allow_reuse=True)
     def _only_count_omits_ref(cls, values):
         if values.get("ref") is None and values.get("fn") not in (None, "count"):
             raise ValueError("only count may omit ref")
@@ -781,7 +781,7 @@ class DataCatalogOrderKeyModel(BaseModel, extra="ignore"):
     direction: Literal["asc", "desc"]
     nulls: Optional[Literal["first", "last"]] = None
 
-    @root_validator(allow_reuse=True)
+    @root_validator(skip_on_failure=True, allow_reuse=True)
     def _exactly_one_of_ref_and_alias(cls, values):
         if (values.get("ref") is None) == (values.get("alias") is None):
             raise ValueError("exactly one of ref and alias is required")

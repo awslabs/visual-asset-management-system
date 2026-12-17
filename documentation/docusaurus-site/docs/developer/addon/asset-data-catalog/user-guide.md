@@ -4,23 +4,11 @@ sidebar_label: User Guide
 
 # Asset Data Catalog User Guide
 
-:::note In development
-
-This page is a stub for the Asset Data Catalog add-on, which is in development and ships with that add-on. Nothing it names (configuration keys, routes, commands, tools) is available in this release.
-
-:::
-
 This page documents the Data tab, the database data catalog page and querying.
 
 ## The Data Catalog capability
 
 An asset opts in to the catalog with the **Data Catalog** capability (`dataCatalogued`). It appears in the asset capability controls of the web app, the CLI and the MCP server while the add-on is on, with the helper text the registry carries: what it builds, which files it considers, what it produces and what removing it does.
-
-:::note In development
-
-Turning the capability on is accepted and stored, and the asset carries it. In this release nothing acts on it: no catalog run starts, no catalog is built and no table is registered, and the `/addon/data-catalog/` routes still answer 404 to a caller who holds the route. The pipeline that acts on the capability ships with a later part of the add-on.
-
-:::
 
 With the add-on off, the capability is still listed by `/secure-config` with `available` false, so the web app can label a capability an asset already carries as not available in this deployment; nothing offers it for turning on.
 
@@ -123,7 +111,7 @@ A request the API cannot accept answers 400 `DATA_CATALOG_QUERY_INVALID` with a 
 
 A query reads one asset or one database. The API decides the scope on every call from the caller's permissions; nothing in the request widens it.
 
--   **Asset scope.** The caller needs `GET` on the asset (see [permissions model](../../concepts/permissions-model.md)), and the asset must be live, not archived, and carry the Data Catalog capability. A missing asset and an asset the caller may not read get the same answer. A removed capability hides the asset from an asset query at once, before its catalog is deregistered. A database query reads asset rows with an eventually consistent read, so a removed capability, an archive or a changed tag reaches it within seconds.
+-   **Asset scope.** The caller needs `GET` on the asset (see [permissions model](../../../concepts/permissions-model.md)), and the asset must be live, not archived, and carry the Data Catalog capability. A missing asset and an asset the caller may not read get the same answer. A removed capability hides the asset from an asset query at once, before its catalog is deregistered. A database query reads asset rows with an eventually consistent read, so a removed capability, an archive or a changed tag reaches it within seconds.
 -   **Database scope.** The caller needs `GET` on the database. The API then classifies the caller's asset `GET` permissions on that database: **FULL** (every asset), **NONE** (no asset, a 403) or **PARTIAL** (some assets, or the policy cannot be decided in advance). FULL checks each candidate only for being live, not archived and carrying the capability. PARTIAL also checks each candidate with the caller's asset permissions, so a role limited by tag, name or type sees only the assets it may read. A role whose asset permission is written as `databaseId equals <database>` is classified PARTIAL, so its database queries check each asset.
 -   **Cap and budget.** A database query covers at most 5,000 assets (`maxAssetsPerDatabaseQuery`), counted over live assets the caller may read, and the list is read within 5 seconds. Above either limit an `aggregate` query answers 400 `DATA_CATALOG_SCOPE_TOO_LARGE`. A `rows` or `files` query for a FULL caller reads the whole database and drops rows of assets that are no longer live or no longer carry the capability, page by page. For a PARTIAL caller it covers the first 5,000 readable assets in asset id order and carries the warning `truncated:assets`. A page that dropped rows carries `truncated:rows`.
 -   **When nothing is readable.** A database query over no readable asset answers 200 with the status `SUCCEEDED` and no rows. No Athena query runs, no slot is taken and nothing is scanned.

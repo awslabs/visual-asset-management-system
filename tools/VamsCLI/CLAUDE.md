@@ -969,7 +969,7 @@ An add-on's commands use an add-on lane that mirrors the fork lane above. Upstre
 -   `DataCatalogAPIClientMixin` (`utils/addon/data_catalog_api_client.py`) passes `raise_http_errors=True`, builds every path with `route_path`, and maps a non-2xx response by the body's `code` (`_api_error_code`) through `DATA_CATALOG_ERROR_CLASSES`; the add-on's two 429 refusal texts are in `ADDON_BUSINESS_REFUSAL_429_MESSAGES` (`addon_constants.py`), so a query refused for the concurrency limit or the scan budget is sent once and reaches that mapping.
 -   The exceptions (`utils/addon/data_catalog_exceptions.py`) carry `json_fields` `{"code"}`, plus `retryAfterSeconds` on the two 429 classes; the class names are the `error_type` that `--json-output` and the MCP tools report.
 -   The `--where` shorthand compiles to the query DSL locally, and no command sends SQL; `--json-output` prints the body unchanged, and no code path converts a result number (`float`, `parse_float`), so large integers keep every digit.
--   Tests: `tests/addon/test_data_catalog.py`, `tests/addon/test_data_catalog_client.py` and `tests/addon/test_data_catalog_help_listing.py`; option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/asset-data-catalog/cli-commands.md` and `cli-troubleshooting.md`.
+-   Tests: `tests/addon/test_data_catalog.py`, `tests/addon/test_data_catalog_client.py` and `tests/addon/test_data_catalog_help_listing.py`; option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/cli-commands.md` and `cli-troubleshooting.md`.
 
 ### Adding a New Exception Class
 
