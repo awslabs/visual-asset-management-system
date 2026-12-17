@@ -29,6 +29,7 @@ const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled"> = {
         maxLambdaExtractFileSizeMb: 2048,
         useFargateExtractor: false,
         reconcileSweepIntervalHours: 24,
+        useCodeBuild: false,
     },
     query: {
         bytesScannedCutoffPerQuery: 10737418240,
@@ -70,6 +71,8 @@ export interface ConfigAssetDataCatalog {
         maxLambdaExtractFileSizeMb: number;
         useFargateExtractor: boolean;
         reconcileSweepIntervalHours: number;
+        /** Build the catalog container image in AWS CodeBuild instead of with local Docker. */
+        useCodeBuild: boolean;
     };
     query: {
         bytesScannedCutoffPerQuery: number;
@@ -167,6 +170,13 @@ export function validateAssetDataCatalogConfig(config: Config): void {
                 `true or false (a JSON boolean). Received: ${JSON.stringify(
                     catalog.useFargateExtractor
                 )}`
+        );
+    }
+
+    if (typeof catalog.useCodeBuild !== "boolean") {
+        throw new Error(
+            "Configuration Error: app.addons.useAssetDataCatalog.catalog.useCodeBuild must be " +
+                `true or false (a JSON boolean). Received: ${JSON.stringify(catalog.useCodeBuild)}`
         );
     }
 

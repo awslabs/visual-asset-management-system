@@ -38,6 +38,7 @@ import {
     VAMS_STACK_NAME_TAG_KEY,
 } from "../../lib/nestedStacks/pipelines/constructs/pipelineJobTags";
 import { StateTimeoutBatchSubmitJob } from "../../lib/nestedStacks/pipelines/constructs/stateTimeoutBatchSubmitJob";
+import { ADDON_PIPELINE_TAG_VALUES } from "../../common/addonPipelineTagValues";
 import { newTestApp } from "../support/testApp";
 
 const ACCOUNT = "123456789012";
@@ -45,6 +46,15 @@ const REGION = "us-east-1";
 const REPO_ROOT = path.join(__dirname, "..", "..", "..");
 const PIPELINES_DIR = path.join(REPO_ROOT, "infra", "lib", "nestedStacks", "pipelines");
 const BACKEND_PIPELINES_DIR = path.join(REPO_ROOT, "backendPipelines");
+/**
+ * Add-on pipelines that predate the add-on scan and still submit an untagged Batch job. Reported for its own
+ * fix (it needs its own add-on lane value); the catalog pipeline is not here.
+ */
+const KNOWN_UNTAGGED_ADDON_SUBMITS = [
+    "infra/lib/nestedStacks/addon/miris/upload/constructs/mirisUpload-construct.ts",
+];
+/** Add-on stacks build pipelines too (an add-on's system pipeline), so the source scans read them. */
+const ADDON_DIR = path.join(REPO_ROOT, "infra", "lib", "nestedStacks", "addon");
 
 const createMockConfig = (): Config.Config => {
     const config = JSON.parse(JSON.stringify(commercialTemplate)) as Config.Config;
@@ -87,11 +97,15 @@ const relative = (file: string): string => path.relative(REPO_ROOT, file);
 const UNTAGGED_BATCH_SUBMIT = /\b(?:new|extends)\s+(?:\w+\.)?BatchSubmitJob\b/;
 
 describe("every pipeline job submit carries the pipeline job tags", () => {
-    const cdkSources = sourcesUnder(PIPELINES_DIR, (name) => name.endsWith(".ts"));
+    const cdkSources = [
+        ...sourcesUnder(PIPELINES_DIR, (name) => name.endsWith(".ts")),
+        ...sourcesUnder(ADDON_DIR, (name) => name.endsWith(".ts")),
+    ];
     const pythonSources = sourcesUnder(BACKEND_PIPELINES_DIR, (name) => name.endsWith(".py"));
 
     test("the trees are being read", () => {
         expect(cdkSources.length).toBeGreaterThan(20);
+        expect(cdkSources.some((file) => file.startsWith(ADDON_DIR + path.sep))).toBe(true);
         expect(pythonSources.length).toBeGreaterThan(20);
     });
 
@@ -124,7 +138,11 @@ describe("every pipeline job submit carries the pipeline job tags", () => {
             .filter((file) => !file.endsWith(path.join("constructs", "pipelineJobTags.ts")))
             .filter((file) => UNTAGGED_BATCH_SUBMIT.test(codeOf(file)))
             .map(relative);
-        expect(offenders).toEqual([]);
+        expect(offenders.filter((file) => !KNOWN_UNTAGGED_ADDON_SUBMITS.includes(file))).toEqual(
+            []
+        );
+        // Stale-entry control: an entry leaves the list as soon as its construct tags its jobs.
+        for (const known of KNOWN_UNTAGGED_ADDON_SUBMITS) expect(offenders).toContain(known);
     });
 
     test("every construct with a tagged Batch state suppresses the tagging grant's wildcards", () => {
@@ -225,8 +243,26 @@ describe("pipeline job tag values", () => {
         );
     });
 
+    test("the add-on lane holds the catalog value", () => {
+        expect(ADDON_PIPELINE_TAG_VALUES.assetDataCatalog).toBe("assetDataCatalog");
+        expect(
+            pipelineJobTags(createMockConfig(), ADDON_PIPELINE_TAG_VALUES.assetDataCatalog)[
+                "vams:pipeline"
+            ]
+        ).toBe("assetDataCatalog");
+    });
+
+    test("the core list names no add-on", () => {
+        for (const value of Object.values(VAMS_PIPELINE_TAG_VALUES)) {
+            expect(value).not.toMatch(/data.?catalog/i);
+        }
+    });
+
     test("every pipeline value is unique and a valid Kubernetes label value", () => {
-        const values = Object.values(VAMS_PIPELINE_TAG_VALUES);
+        const values = [
+            ...Object.values(VAMS_PIPELINE_TAG_VALUES),
+            ...Object.values(ADDON_PIPELINE_TAG_VALUES),
+        ];
         expect(new Set(values).size).toBe(values.length);
         for (const value of values) {
             expect(value).toMatch(/^[A-Za-z0-9]{1,63}$/);

@@ -199,7 +199,9 @@ function comparable(r: Resource, syncLogicalId: string): string {
         props.Roles = props.Roles.filter((x: unknown) => !JSON.stringify(x).includes(syncPrefix));
     }
     if (props.PolicyDocument?.Statement) {
-        const mentionsSync = (value: unknown) => JSON.stringify(value).includes(syncLogicalId);
+        // A NotResource statement (another add-on's Deny) has no Resource.
+        const mentionsSync = (value: unknown) =>
+            (JSON.stringify(value) ?? "").includes(syncLogicalId);
         props.PolicyDocument.Statement = props.PolicyDocument.Statement.map((st: any) =>
             Array.isArray(st.Resource)
                 ? { ...st, Resource: st.Resource.filter((x: unknown) => !mentionsSync(x)) }

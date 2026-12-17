@@ -1,7 +1,8 @@
 /*
  * Asset Data Catalog add-on nested stack: the data plane (Glue database and file index table, Athena
  * workgroup, query results bucket and the vended log groups) and the compute around it (five backend
- * functions, the catalog launcher, the two subscriber queues, two schedules, nine routes and five alarms).
+ * functions, the catalog launcher, the catalog pipeline, the two subscriber queues, two schedules, nine routes
+ * and five alarms).
  *
  * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  * SPDX-License-Identifier: Apache-2.0
@@ -18,7 +19,6 @@ import * as glue from "aws-cdk-lib/aws-glue";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
-import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as subscriptions from "aws-cdk-lib/aws-sns-subscriptions";
@@ -45,8 +45,10 @@ import {
     assetDataCatalogStateMachineLogGroupName,
     assetDataCatalogWorkGroupName,
 } from "./assetDataCatalogNames";
+import { AssetDataCatalogConstruct } from "./catalogPipeline/assetDataCatalog-construct";
 import { CatalogLauncherConstruct } from "./constructs/catalogLauncher-construct";
 import {
+    addCatalogSqsEventSource,
     AssetDataCatalogFunctionProps,
     buildAssetDataCatalogAssetSyncFunction,
     buildAssetDataCatalogFileSyncFunction,
@@ -54,6 +56,7 @@ import {
     buildAssetDataCatalogServiceFunction,
     buildDataCatalogQueryServiceFunction,
     grantAssetDataCatalogFunctions,
+    grantCatalogQueueConsume,
 } from "./lambdaBuilder/assetDataCatalogFunctions";
 import { FileIndexPartitionIndexConstruct } from "./customResources/fileIndexPartitionIndex";
 import { FILE_INDEX_COLUMNS, FILE_INDEX_PARTITION_KEYS } from "./fileIndexColumns";
@@ -110,6 +113,8 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
     public readonly kmsKey?: kms.IKey;
     public readonly stateMachineLogGroup: logs.LogGroup;
     public readonly fargateExtractLogGroup?: logs.LogGroup;
+    /** The catalog system pipeline (state machine, functions, registration). */
+    public catalogPipeline!: AssetDataCatalogConstruct;
 
     constructor(parent: Construct, name: string, props: AssetDataCatalogBuilderNestedStackProps) {
         super(parent, name);
@@ -364,6 +369,23 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             },
         });
 
+        // The catalog system pipeline: built here, after the log groups and the asset sync queue exist.
+        this.catalogPipeline = new AssetDataCatalogConstruct(this, "AssetDataCatalogPipeline", {
+            config,
+            storageResources: storage,
+            lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
+            vpc: props.vpc,
+            isolatedSubnets: props.isolatedSubnets,
+            vpceSecurityGroup: props.vpceSecurityGroup,
+            kmsKey: this.kmsKey,
+            importGlobalPipelineWorkflowV2FunctionName:
+                props.importGlobalPipelineWorkflowV2FunctionName,
+            glueDatabaseName: this.glueDatabaseName,
+            assetSyncQueue,
+            stateMachineLogGroup: this.stateMachineLogGroup,
+            fargateExtractLogGroup: this.fargateExtractLogGroup,
+        });
+
         grantAssetDataCatalogFunctions(this, {
             config,
             storageResources: storage,
@@ -402,9 +424,9 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
                 (esm.node.defaultChild as lambda.CfnEventSourceMapping).addPropertyDeletionOverride(
                     "Tags"
                 );
-                queue.grantConsumeMessages(fn);
+                grantCatalogQueueConsume(fn, queue);
             } else {
-                fn.addEventSource(new eventsources.SqsEventSource(queue, settings));
+                addCatalogSqsEventSource(fn, queue, settings);
             }
         };
         consume("AssetDataCatalogFileSync", fileSyncQueue, fileSync);

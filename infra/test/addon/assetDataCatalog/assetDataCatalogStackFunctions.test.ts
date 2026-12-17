@@ -85,7 +85,7 @@ describe("the functions", () => {
     test("functions carry the synth-time configuration", () => {
         const s = assetDataCatalogSynth("commercial");
         const expected = dataCatalogConfigEnvironment(configOf("commercial"));
-        expect(Object.keys(expected)).toHaveLength(13);
+        expect(Object.keys(expected)).toHaveLength(14);
         expect(expected.DATA_CATALOG_QUERY_MAX_QUERY_RUNTIME_SECONDS).toBe("600");
         expect(expected.DATA_CATALOG_CATALOG_USE_FARGATE_EXTRACTOR).toBe("false");
         const glueName = only(s.ofType("AWS::Glue::Database")).properties.DatabaseInput.Name;

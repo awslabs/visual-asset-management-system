@@ -30,7 +30,8 @@ import catalogState
 import dataCatalogKeys
 import executionLogKeys
 import manifestHelper
-from catalogConstants import (ERROR_CATALOG_FOLDER_CONFLICT, LISTING_SKIPS_MAX, SKIP_EMPTY_SEGMENT,
+from catalogConstants import (ERROR_CATALOG_FOLDER_CONFLICT, LISTING_SKIPS_MAX, RUN_ITEMS_MAX_DEFAULT,
+                              SKIP_EMPTY_SEGMENT, SKIP_LEFT_FOR_LATER_RUN,
                               TASK_FAILURE_ERROR)
 from catalogInference import infer_schema, match_table
 from catalogOutcome import recorded_failure
@@ -42,6 +43,15 @@ logger = safeLogger(service="ResolveSchema")
 AUXILIARY_BUCKET_NAME = os.environ["ASSET_AUXILIARY_BUCKET_NAME"]
 ASSET_TABLE_NAME = os.environ["ASSET_STORAGE_TABLE_NAME"]
 STATE_TABLE_NAME = os.environ["DATASET_CATALOG_STATE_STORAGE_TABLE_NAME"]
+# The most Map items one run plans (the state machine's ItemReader caps at the same value). The CDK derives it from the
+# Map concurrency so the Map ends well inside the 20,700 s machine timeout; files past it are left for a later run.
+RUN_ITEMS_MAX = max(1, int(os.environ.get("DATA_CATALOG_RUN_ITEMS_MAX") or RUN_ITEMS_MAX_DEFAULT))
+# With the Fargate extractor: the most Fargate-routed items (files above the Lambda size limit) one run plans; they
+# take the Map's first wave. 0 without the extractor.
+RUN_FARGATE_ITEMS_MAX = max(0, int(os.environ.get("DATA_CATALOG_RUN_FARGATE_ITEMS_MAX") or 0))
+FARGATE_SIZE_LIMIT_BYTES = (
+    int(os.environ.get("DATA_CATALOG_CATALOG_MAX_LAMBDA_EXTRACT_FILE_SIZE_MB") or 2048) * 1024 * 1024
+    if os.environ.get("DATA_CATALOG_CATALOG_USE_FARGATE_EXTRACTOR") == "true" else None)
 
 s3 = catalogClients.client("s3")
 state_table = catalogClients.table(STATE_TABLE_NAME)
@@ -52,6 +62,7 @@ ITEMS_NAME = "items.json"
 HINT_REFRESH_NAME = "hint-refresh.json"
 LISTING_SKIPS_NAME = "listing-skips.json"
 INFERENCE_SKIPS_NAME = "inference-skips.json"
+LATER_RUN_NAME = "left-for-later-run.json"
 UNMATCHED_MAX = 10000
 CAUSE_PLAN_FAILED = "The catalog plan could not be built."
 SCHEMA_NAME = "schema.json"
@@ -380,7 +391,10 @@ def lambda_handler(state, context=None):
         planS3Key=plan_prefix + ITEMS_NAME, mapResultPrefix=plan_prefix + MAP_RESULTS_FOLDER,
         hintRefreshS3Key=plan_prefix + HINT_REFRESH_NAME, listingSkipsS3Key=plan_prefix + LISTING_SKIPS_NAME,
         inferenceSkipsS3Key=plan_prefix + INFERENCE_SKIPS_NAME,
-        planBucket=aux_bucket, planKey=plan_key + ITEMS_NAME)
+        planBucket=aux_bucket, planKey=plan_key + ITEMS_NAME,
+        # Bucket-relative: the state machine's ItemReader takes a key and its ResultWriter a prefix in the
+        # auxiliary bucket it names statically, so neither can take the s3:// URIs above.
+        mapResultKeyPrefix=plan_key + MAP_RESULTS_FOLDER)
 
     if resolution.status == catalogResolve.STATUS_SCHEMA_MISSING:
         # A user schema was removed: the last registration stays, and nothing is planned.
@@ -409,8 +423,9 @@ def lambda_handler(state, context=None):
         carry_from = dataCatalogKeys.schema_hash(previous) if classification.additive_only and previous else None
 
         lookup = S3ReuseLookup(s3, bucket, root, state_table, asset_table)
+        file_rows = _file_rows(database_id, asset_id)
         plan = catalogPlan.build_plan(
-            files, planning, planning_hash, _file_rows(database_id, asset_id), reason,
+            files, planning, planning_hash, file_rows, reason,
             state["relativeFileKey"] if single_file else None, lookup,
             additive_carry_from=carry_from, context={"databaseId": database_id, "assetId": asset_id},
             tables_to_deregister=exclusivity.tables_to_deregister, column_changes=classification.column_changes)
@@ -426,14 +441,26 @@ def lambda_handler(state, context=None):
         "skippedTotal": resolution.skipped_total + sum(entry.get("moreSkipped", 1) for entry in plan.skipped),
         "unmatched": unmatched[:UNMATCHED_MAX], "unmatchedTotal": len(unmatched)})
 
+    # The run plans at most RUN_ITEMS_MAX Lambda-routed and RUN_FARGATE_ITEMS_MAX Fargate-routed items, files that
+    # failed before last; the rest are left for a later run, never failed. The list names the first
+    # LISTING_SKIPS_MAX of them, with the total.
+    items, later = catalogPlan.cap_run_items(plan.items, file_rows, RUN_ITEMS_MAX, RUN_FARGATE_ITEMS_MAX,
+                                             FARGATE_SIZE_LIMIT_BYTES)
+    _put_json(aux_bucket, plan_key + LATER_RUN_NAME, {
+        "skipped": [{"relativeFileKey": item["relativeFileKey"], "reason": SKIP_LEFT_FOR_LATER_RUN}
+                    for item in later[:LISTING_SKIPS_MAX]],
+        "skippedTotal": len(later)})
+    if later:
+        logger.info("Left files for a later run", planned=len(items), leftForLaterRun=len(later))
+
     document_key = plan_key + SCHEMA_NAME
     _put_json(aux_bucket, document_key, planning)
-    _put_json(aux_bucket, plan_key + ITEMS_NAME, plan.items)
+    _put_json(aux_bucket, plan_key + ITEMS_NAME, items)
     _put_json(aux_bucket, plan_key + HINT_REFRESH_NAME, plan.hint_refresh)
 
     result.update(
-        itemCount=len(plan.items),
-        counts={"considered": plan.counts["considered"],
+        itemCount=len(items), leftForLaterRun=len(later), laterRunS3Key=plan_prefix + LATER_RUN_NAME,
+        counts={"considered": plan.counts["considered"], "leftForLaterRun": len(later),
                 "skippedAlreadyCatalogued": plan.counts["skippedAlreadyCatalogued"],
                 "emptySegment": len(empty_segment),
                 "inferenceSkipped": resolution.skipped_total + len(plan.skipped), "unmatched": len(unmatched)},

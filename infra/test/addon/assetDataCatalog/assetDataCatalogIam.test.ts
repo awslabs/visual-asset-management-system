@@ -475,31 +475,127 @@ describe("cross-calls and the sweep's self-invoke", () => {
 });
 
 describe("KMS grants", () => {
-    const kmsStatements = (s: SynthResult, name: FunctionName) =>
-        statementsOf(s, name).filter((st) => st.actions.some((a) => a.startsWith("kms:")));
+    /** Every Allow statement on a `kms:` action in the add-on stack, with the role (or roles) it is attached to. */
+    function addonKmsStatements(s: SynthResult): { roles: string; st: any }[] {
+        const out: { roles: string; st: any }[] = [];
+        for (const p of inAddon([
+            ...s.ofType("AWS::IAM::Policy"),
+            ...s.ofType("AWS::IAM::ManagedPolicy"),
+        ])) {
+            for (const st of (p.properties.PolicyDocument?.Statement ?? []) as any[]) {
+                out.push({ roles: JSON.stringify(p.properties.Roles ?? []), st });
+            }
+        }
+        for (const r of inAddon(s.ofType("AWS::IAM::Role"))) {
+            for (const policy of (r.properties.Policies ?? []) as any[]) {
+                for (const st of (policy.PolicyDocument?.Statement ?? []) as any[]) {
+                    out.push({ roles: r.logicalId, st });
+                }
+            }
+        }
+        return out.filter(
+            ({ st }) =>
+                st.Effect === "Allow" &&
+                ([] as string[]).concat(st.Action ?? []).some((a) => a.startsWith("kms:"))
+        );
+    }
+    const viaOf = (st: any): string[] =>
+        ([] as string[]).concat(st.Condition?.StringLike?.["kms:ViaService"] ?? []);
 
-    test("appear only with the shared CMK, as the core statement on every function", () => {
-        const on = assetDataCatalogSynth("govcloud", {
-            mutate: (c: any) => (c.app.useKmsCmkEncryption.enabled = true),
-            mutateKey: "kmsOn",
-        });
+    const kmsOn = (c: any) => (c.app.useKmsCmkEncryption.enabled = true);
+    const cells: [string, TemplateName, (c: any) => void][] = [
+        ["commercial key on", "commercial", kmsOn],
+        ["govcloud key on", "govcloud", kmsOn],
+        [
+            "commercial key on, VPC, Fargate extractor, CodeBuild",
+            "commercial",
+            (c: any) => {
+                kmsOn(c);
+                c.app.useGlobalVpc.enabled = true;
+                c.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
+                c.app.addons.useAssetDataCatalog.catalog.useCodeBuild = true;
+            },
+        ],
+    ];
+
+    test.each(cells)(
+        "%s: no Allow on a key without kms:ViaService (no direct key call), Encrypt only via DynamoDB",
+        (label, template, mutate) => {
+            const s = assetDataCatalogSynth(template, {
+                mutate,
+                mutateKey: `kmsVia-${label.replace(/[^a-z]/gi, "")}`,
+            });
+            const statements = addonKmsStatements(s);
+            // Control: the key statements were found (six backend roles alone hold 18 of them).
+            expect(statements.length).toBeGreaterThanOrEqual(18);
+            // One exemption, not an add-on role: CDK's BucketDeployment singleton of the core
+            // `VamsSchemaRegistration` construct (shared by every registering pipeline, unchanged here) copies the
+            // bundle into the auxiliary bucket at deploy and holds that bucket's key through CDK's own grant.
+            const bucketDeployment = /CustomCDKBucketDeployment[0-9A-F]+ServiceRole/;
+            const unconditioned = statements
+                .filter(({ st }) => viaOf(st).length === 0)
+                .map(({ roles, st }) => [roles, st.Action]);
+            expect(unconditioned.filter(([roles]) => !bucketDeployment.test(roles))).toEqual([]);
+            expect(unconditioned.length).toBeLessThanOrEqual(1);
+            for (const { roles, st } of statements) {
+                if (bucketDeployment.test(roles)) continue;
+                const actions = ([] as string[]).concat(st.Action);
+                const via = viaOf(st);
+                for (const service of via) {
+                    expect(service).toMatch(/^(dynamodb|s3|sqs|events|athena)\.\*$/);
+                }
+                if (actions.some((a) => a === "kms:Encrypt" || a === "kms:ReEncrypt*")) {
+                    expect([roles, via]).toEqual([roles, ["dynamodb.*"]]);
+                }
+                if (actions.includes("kms:CreateGrant")) {
+                    expect([
+                        roles,
+                        actions,
+                        st.Condition.Bool?.["kms:GrantIsForAWSResource"],
+                    ]).toEqual([roles, ["kms:CreateGrant"], "true"]);
+                }
+                for (const a of actions) {
+                    expect([roles, a]).not.toEqual([roles, "kms:ListKeys"]);
+                    expect([roles, a]).not.toEqual([roles, "kms:ListAliases"]);
+                }
+            }
+        }
+    );
+
+    test("the six backend and launcher roles hold the key only through the services their handlers use", () => {
+        const on = assetDataCatalogSynth("govcloud", { mutate: kmsOn, mutateKey: "kmsOn" });
         const off = assetDataCatalogSynth("commercial", {
             mutate: (c: any) => (c.app.useKmsCmkEncryption.enabled = false),
             mutateKey: "kmsOff",
         });
-        for (const name of FUNCTIONS) {
-            expect([name, kmsStatements(off, name)]).toEqual([name, []]);
-            // The add-on adds no narrower grant: each function holds the core shared-key statement, which
-            // includes Encrypt, GenerateDataKey* and CreateGrant (so service and file sync hold them too).
-            const actions = kmsStatements(on, name).flatMap((st) => st.actions);
-            for (const action of [
-                "kms:Decrypt",
-                "kms:Encrypt",
-                "kms:GenerateDataKey*",
-                "kms:CreateGrant",
-            ]) {
-                expect([name, action, actions.includes(action)]).toEqual([name, action, true]);
-            }
+        const expected: Record<string, string[]> = {
+            assetDataCatalogService: ["dynamodb.*", "s3.*", "sqs.*"],
+            dataCatalogQueryService: ["athena.*", "dynamodb.*", "s3.*"],
+            assetDataCatalogFileSync: ["dynamodb.*", "s3.*", "sqs.*"],
+            assetDataCatalogAssetSync: ["dynamodb.*", "s3.*", "sqs.*"],
+            assetDataCatalogReconcileSweep: ["dynamodb.*", "s3.*", "sqs.*"],
+            catalogLauncher: ["dynamodb.*", "sqs.*"],
+        };
+        for (const [name, services] of Object.entries(expected)) {
+            const fn = inAddon(on.ofType("AWS::Lambda::Function")).find(
+                (f) => f.properties.Handler === `${HANDLER_PREFIX}${name}.lambda_handler`
+            )!;
+            const roleId = fn.properties.Role["Fn::GetAtt"][0];
+            const mine = addonKmsStatements(on).filter(({ roles }) =>
+                roles.includes(`"${roleId}"`)
+            );
+            const via = [...new Set(mine.flatMap(({ st }) => viaOf(st)))].sort();
+            expect([name, via]).toEqual([name, services]);
+            // Every statement is conditioned (no unconditioned Decrypt, Encrypt, GenerateDataKey or CreateGrant).
+            expect([name, mine.filter(({ st }) => viaOf(st).length === 0)]).toEqual([name, []]);
+            const offFn = inAddon(off.ofType("AWS::Lambda::Function")).find(
+                (f) => f.properties.Handler === `${HANDLER_PREFIX}${name}.lambda_handler`
+            )!;
+            const offRole = offFn.properties.Role["Fn::GetAtt"][0];
+            expect([
+                name,
+                addonKmsStatements(off).filter(({ roles }) => roles.includes(`"${offRole}"`)),
+            ]).toEqual([name, []]);
         }
     });
 });

@@ -26,10 +26,11 @@ pytestmark = [pytest.mark.unit,
 
 SERVICE = {routes.API_ADDON_DATA_CATALOG_ASSET_STATUS, routes.API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
            routes.API_ADDON_DATA_CATALOG_ASSET_REPROCESS, routes.API_ADDON_DATA_CATALOG_DATABASE_SCHEMA}
-# The query lifecycle handler (A4, A6, A7) replaced its shell: A4 and A6 answer 400 to an event with no path
-# parameters, A7 answers its own 404 for an id that is not a query id. A8 and A9 are still shells.
+# The query handler (A4 and A6 to A9) replaced its shell: A4 and A6 answer 400 to an event with no path
+# parameters; A7, A8 and A9 answer their own 404 for an id that is not a query id.
 QUERY_START = {routes.API_ADDON_DATA_CATALOG_ASSET_QUERIES, routes.API_ADDON_DATA_CATALOG_DATABASE_QUERIES}
-QUERY_STATUS = {routes.API_ADDON_DATA_CATALOG_QUERY}
+QUERY_STATUS = {routes.API_ADDON_DATA_CATALOG_QUERY, routes.API_ADDON_DATA_CATALOG_QUERY_RESULTS,
+                routes.API_ADDON_DATA_CATALOG_QUERY_RESOLVE}
 PAIRS = [(route, method) for route in routes.ADDON_ASSET_DATA_CATALOG_ROUTES for method in route.methods]
 
 
@@ -66,7 +67,7 @@ def test_a_role_holding_the_route_reaches_the_shell_or_handler(route, method, te
         assert response["statusCode"] == 404
         assert json.loads(response["body"]) == {"message": "Query not found",
                                                 "code": "DATA_CATALOG_QUERY_NOT_FOUND"}
-    else:
+    else:  # a queue or sweep shell has no route here
         assert response["statusCode"] == 404
         assert json.loads(response["body"]) == {"message": "Not Found"}
     assert audit.call_args[0][1] is True

@@ -81,7 +81,17 @@ STATE_DEREGISTERING = "deregistering"
 STATE_DEREGISTERED = "deregistered"
 CATALOG_LIST_PARTITION = "assetCatalog"
 OPEN_RUNS_MAX = 20
-CLAIM_TTL_SECONDS = 41400
+# A file's extraction claim outlives the longest run that can hold it: the state machine's 20,700 s timeout plus 900 s
+# (equal to the bundle's 21,600 s task timeout). A run that ends TIMED_OUT skips every Catch, so nothing releases its
+# claims; the expiry is what lets a retry take the files again, after at most 6 h instead of 11.5 h.
+CATALOG_STATE_MACHINE_TIMEOUT_SECONDS = 20700
+CLAIM_TTL_SECONDS = CATALOG_STATE_MACHINE_TIMEOUT_SECONDS + 900
+# The most Lambda-routed Map items one run plans when the deployment passes no DATA_CATALOG_RUN_ITEMS_MAX (the CDK
+# always passes one, derived from catalog.distributedMapMaxConcurrency; this default is its value at the default
+# concurrency of 10 without the Fargate extractor: 10 slots x 13 waves of 1,048 s inside the Map's 14,015 s).
+RUN_ITEMS_MAX_DEFAULT = 130
+# The report's reason for a file planned for a later run because this run reached its item cap (never a failure).
+SKIP_LEFT_FOR_LATER_RUN = "leftForLaterRun"
 COMMIT_LEASE_SECONDS = 960
 
 # The S0a record (2026-12-11): a root with a "_"- or "."-leading segment reads, so the hidden-root-segment refusal is

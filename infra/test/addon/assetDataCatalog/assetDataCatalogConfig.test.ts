@@ -94,6 +94,7 @@ const DEFAULTS = {
         maxLambdaExtractFileSizeMb: 2048,
         useFargateExtractor: false,
         reconcileSweepIntervalHours: 24,
+        useCodeBuild: false,
     },
     query: {
         bytesScannedCutoffPerQuery: 10737418240,

@@ -37,6 +37,7 @@ export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
             maxLambdaExtractFileSizeMb: 2048,
             useFargateExtractor: false,
             reconcileSweepIntervalHours: 24,
+            useCodeBuild: false,
         },
         query: {
             bytesScannedCutoffPerQuery: 10737418240,
@@ -198,6 +199,15 @@ export const ASSET_DATA_CATALOG_FIELDS: FieldMeta[] = [
         section: "addons",
         advanced: true,
         help: "Extract files too large for Lambda on AWS Batch (Fargate). Requires app.useGlobalVpc.enabled.",
+        visibleWhen: enabled,
+    },
+    {
+        path: `${BLOCK}.catalog.useCodeBuild`,
+        label: "Data Catalog: build the image in CodeBuild",
+        input: "boolean",
+        section: "addons",
+        advanced: true,
+        help: "Build the catalog pipeline's container image in AWS CodeBuild instead of with local Docker.",
         visibleWhen: enabled,
     },
 ];
