@@ -52,6 +52,7 @@ from common.compliance.assetAccess import (
 )
 from common.compliance.knownDatabase import database_not_found
 from common.dynamodb import query_all_items
+from common.pagingToken import bind_request
 from common.resourceNames import ResourceKeys, get_table_name
 from common.validators import validate
 from common.compliance.routeAudit import (
@@ -127,6 +128,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
 def _handle_request(event) -> APIGatewayProxyResponseV2:
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
 
     try:
         method = event["requestContext"]["http"]["method"]

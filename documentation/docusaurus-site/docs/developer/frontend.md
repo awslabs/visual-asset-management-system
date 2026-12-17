@@ -167,7 +167,7 @@ import create from "zustand";
 
 VAMS clients (both the web application and the VAMS CLI) reach the backend through **two distinct paths**, and understanding the split matters for deployment fronting and CORS:
 
--   **Bootstrap only — the base (static-website) domain `/api/*`:** The single request the web app makes to its own origin is `GET /api/amplify-config`, fetched from `window.location.origin` (the Amazon CloudFront distribution or ALB domain). This is the one endpoint that must be reachable through the web front. The response includes the `api` field — the API Gateway invoke URL (stage-inclusive).
+-   **Bootstrap only — the base (static-website) domain `/api/*`:** The web app makes two requests to its own origin, both fetched from `window.location.origin` (the Amazon CloudFront distribution or ALB domain) with no `Authorization` header: `GET /api/amplify-config` at startup, and `GET /api/version`, which the signed-in shell's page footer reads to show the backend version. These are the endpoints that must be reachable through the web front. The amplify-config response includes the `api` field — the API Gateway invoke URL (stage-inclusive).
 -   **Everything else — directly to Amazon API Gateway:** After bootstrap, `apiClient` sets its base URL to that `api` value (`config.api`, stored in `localStorage.api_path`) and sends **all** subsequent calls straight to the API Gateway endpoint — including `secure-config`, `auth/*`, `database/*`, and every data operation. These never traverse the web front.
 
 The **VAMS CLI works the same way**: `vamscli setup` fetches `/api/amplify-config` from the base URL you provide, extracts the API Gateway URL, and issues all later commands directly against API Gateway.
@@ -175,7 +175,7 @@ The **VAMS CLI works the same way**: `vamscli setup` fetches `/api/amplify-confi
 ```mermaid
 graph LR
     subgraph "Base domain (CloudFront / ALB)"
-        AC["GET /api/amplify-config<br/>(bootstrap only)"]
+        AC["GET /api/amplify-config<br/>GET /api/version<br/>(bootstrap only)"]
     end
     subgraph "Amazon API Gateway (execute-api)"
         REST["secure-config, auth/*,<br/>database/*, all data APIs"]
@@ -185,7 +185,7 @@ graph LR
 ```
 
 :::info[Why this matters for ALB deployments and CORS]
-Under an ALB deployment the front does **not** proxy `/api/*` — it issues an HTTP redirect to the API Gateway host. Because only the bootstrap `amplify-config` request uses the front, only that one endpoint is fetched cross-origin (front origin → API Gateway host) and needs an `Access-Control-Allow-Origin` header on its response. All other calls go directly to API Gateway from the start, where the REST API's CORS (the OPTIONS preflight MOCK method and per-response CORS headers) applies uniformly. This keeps the fronting layer thin and avoids routing bulk API traffic (and CORS preflights) through the ALB redirect.
+Under an ALB deployment the front does **not** proxy `/api/*` — it issues an HTTP redirect to the API Gateway host. Because only the `amplify-config` and `version` requests use the front, only those two endpoints are fetched cross-origin (front origin → API Gateway host) and need an `Access-Control-Allow-Origin` header on their responses. All other calls go directly to API Gateway from the start, where the REST API's CORS (the OPTIONS preflight MOCK method and per-response CORS headers) applies uniformly. This keeps the fronting layer thin and avoids routing bulk API traffic (and CORS preflights) through the ALB redirect.
 :::
 
 ### The Return Tuple Pattern
@@ -508,7 +508,7 @@ const isPreview = fileName.includes(PREVIEW_FILE_PATTERN);
 const isAllowed = previewFileFormats.includes(fileExt);
 ```
 
-For a file-level preview file the extension is everything **after** the `.previewFile.` marker, not the text after the last dot: `model.gltf.previewFile.p.png` has the extension `.p.png`. `utils/fileExtensionValidation.ts` exposes `getPreviewFileExtension()` and `isPreviewExtensionAllowed()` for this, and `validateFiles()` applies them to every preview file whether or not the database restricts extensions. Use those helpers rather than `getFileExtension()`, which reads the last dot and would accept a name the API rejects.
+For a file-level preview file each extension is the text **after** a `.previewFile.` marker, up to the next marker, not the text after the last dot: `model.gltf.previewFile.p.png` has the extension `.p.png`, and `m.glb.previewFile.png.previewFile.webp` has `.png` and `.webp`. Every one must be an allowed preview extension, so the last one, which the file itself carries, always is. `utils/fileExtensionValidation.ts` exposes `getPreviewFileExtension()` and `isPreviewExtensionAllowed()` for this, and `validateFiles()` applies them to every preview file whether or not the database restricts extensions. Use those helpers rather than `getFileExtension()`, which reads the last dot and would accept a name the API rejects.
 
 `constants/uploadLimits.ts` re-exports `previewFileFormats` as `ALLOWED_PREVIEW_EXTENSIONS` alongside the upload limit values, so upload code can import everything from one place.
 
@@ -606,7 +606,7 @@ Browsers ignore `'unsafe-inline'` whenever a hash source is also present, so the
 
 ### `app.webUi.allowUnsafeEvalFeatures`
 
-Controls whether `'unsafe-eval'` is added to `script-src`. Some viewer plugins depend on WebAssembly runtimes that compile JavaScript at runtime and require this relaxation — notably the Needle USD WASM viewer, the SuperSplat Editor, the ThatOpen IFC BIM viewer, the Three.js CAD viewer for STEP/IGES/BREP files, and the Miris Spatial Streaming viewer. When this flag is `false` (the default), those viewers will not initialize. Enable only if your security posture allows it.
+Controls whether `'unsafe-eval'` is added to `script-src`. Some viewer plugins depend on WebAssembly runtimes that compile JavaScript at runtime and require this relaxation — notably the Needle USD WASM viewer, the SuperSplat Editor, the ThatOpen IFC BIM viewer, the Three.js CAD viewer for STEP/IGES/BREP files, and add-on viewers that need it (see the [Add-ons Overview](addons-overview.md)). When this flag is `false` (the default), those viewers will not initialize. Enable only if your security posture allows it.
 
 ### `worker-src` and viewer web workers
 
@@ -614,7 +614,7 @@ The base policy sets `worker-src 'self' blob: data:`. A viewer that decodes in a
 
 ### Add-on origins
 
-When add-ons that embed external content are enabled, CSP is extended dynamically. For example, with the Physna add-on enabled the configured `apiBaseEndpoint` origin is added to both `frame-src` (so the Physna hosted viewer can be loaded in an iframe) and `connect-src` (so any auxiliary fetches to Physna succeed). With the Miris Spatial Streaming add-on enabled, `https://*.miris.com`, `wss://*.miris.com` and `https://*.miris-content.com` (asset content) are added to `connect-src` and `blob:` to `script-src`, from which the Miris web SDK loads part of its engine. Add-on sources come from `addonCspSources()` in `infra/lib/nestedStacks/addon/addonCsp.ts`. See `generateContentSecurityPolicy()` in `infra/lib/helper/security.ts` for the full set of conditional rules.
+When add-ons that embed external content are enabled, CSP is extended dynamically. For example, with the Physna add-on enabled the configured `apiBaseEndpoint` origin is added to both `frame-src` (so the Physna hosted viewer can be loaded in an iframe) and `connect-src` (so any auxiliary fetches to Physna succeed). Each other add-on lists the sources it adds on its own pages (see the [Add-ons Overview](addons-overview.md)). Add-on sources come from `addonCspSources()` in `infra/lib/nestedStacks/addon/addonCsp.ts`. See `generateContentSecurityPolicy()` in `infra/lib/helper/security.ts` for the full set of conditional rules.
 
 ## Anti-Patterns
 

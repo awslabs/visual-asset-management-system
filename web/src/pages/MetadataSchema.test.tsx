@@ -64,7 +64,7 @@ const SCHEMAS = [
 const COLUMN = "File Type Restriction";
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/MetadataSchemaService");
 
 const openTab = async (label: RegExp) => {

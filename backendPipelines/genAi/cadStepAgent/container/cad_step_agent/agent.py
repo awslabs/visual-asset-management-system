@@ -22,7 +22,7 @@ OPENAI_SECRET_JSON_KEYS = ("apiKey", "OPENAI_API_KEY", "api_key", "key")
 
 MAX_TOKENS = 8192
 # No temperature is sent: some models refuse the parameter (the commercial default
-# global.anthropic.claude-sonnet-5-5 answers "`temperature` is deprecated for this model"), and
+# global.anthropic.claude-opus-5-5 answers "`temperature` is deprecated for this model"), and
 # leaving it out is valid for every model, which then uses its own default.
 
 SYSTEM_PROMPT = """You are a mechanical CAD engineer who produces STEP files by writing CadQuery (Python) scripts.
