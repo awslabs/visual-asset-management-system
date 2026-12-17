@@ -18,7 +18,7 @@ import traceback
 
 from . import ingest, preflight, weights as weights_module
 from .definition import PipelineDefinition, build_definition, params_from_argv
-from .errors import (EXIT_OK, DefinitionError, PclError, UpstreamContractError,
+from .errors import (EXIT_OK, UPSTREAM_MESSAGE, DefinitionError, PclError, UpstreamContractError,
                      classify_exception)
 from .report import Reporter, scrub
 from .s3io import S3Access
@@ -42,11 +42,13 @@ def run(params, work_root=WORK_ROOT, environ=None, s3=None, reporter=None):
     stage = definition.stages.pop(0) if definition.stages else None
 
     work_dir = None
+    input_name = None
     token = definition.externalSfnTaskToken
     try:
         if s3 is None:
             s3 = S3Access(bucket_regions=definition.bucketRegions if isinstance(definition.bucketRegions, dict) else {})
         launch = build_definition(definition, stage)
+        input_name = launch.input_key
         if reporter is None:
             reporter = Reporter(token, s3, launch.results_bucket, launch.results_dir)
         reporter.install_sigterm_handler()
@@ -55,7 +57,7 @@ def run(params, work_root=WORK_ROOT, environ=None, s3=None, reporter=None):
         reporter.success()
         return EXIT_OK
     except Exception as exc:
-        failure = classify_exception(exc)
+        failure = classify_exception(exc, input_name)
         if not isinstance(exc, PclError):
             logger.error("Unexpected failure: %s", scrub(traceback.format_exc(), (token,)))
         if reporter is None:
@@ -103,7 +105,7 @@ def _execute(launch, work_dir, s3, reporter, environ):
     os.makedirs(output_dir, exist_ok=True)
 
     planning_config = ingest.build_config(config_module.PipelineConfig, options, weights_path, output_dir, None)
-    route = ingest.plan_route(pipeline_module, planning_config, input_path)
+    route = ingest.plan_route(pipeline_module, planning_config, input_path, launch.input_key)
     if route == ingest.ROUTE_WHOLE:
         config = ingest.build_config(
             config_module.PipelineConfig, options, weights_path, output_dir, options.max_points)
@@ -186,9 +188,10 @@ def self_check(work_root=WORK_ROOT):
                                   (mmdet3d_module, "_find_mmdet3d_configs_dir"),
                                   (config_module, "PipelineConfig")):
             if not hasattr(module, attribute):
-                raise UpstreamContractError(f"The upstream detector has no {module.__name__}.{attribute}.")
+                logger.error("The upstream detector has no %s.%s.", module.__name__, attribute)
+                raise UpstreamContractError(UPSTREAM_MESSAGE)
         if not issubclass(VamsDetectionBackend, mmdet3d_module.MMDet3DDetectionBackend):
-            raise UpstreamContractError("The VAMS backend does not extend the upstream backend.")
+            raise UpstreamContractError(UPSTREAM_MESSAGE)
         ingest.build_config(config_module.PipelineConfig, RunOptions(), "pretrained", work_dir, None)
         report["upstreamNames"] = "ok"
         report["weightsOnly"] = os.environ.get(preflight.WEIGHTS_ONLY_ENV)

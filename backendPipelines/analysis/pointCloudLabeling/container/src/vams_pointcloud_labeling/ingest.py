@@ -8,7 +8,8 @@ import os
 import re
 import shutil
 
-from .errors import InputConfinementError, InputFormatError, InputTooLargeError, OutputPathError, PclError
+from .errors import (InputConfinementError, InputFormatError, InputTooLargeError, OutputPathError, PclError,
+                     format_mismatch_message, input_too_large_message, unsupported_format_message)
 
 logger = logging.getLogger("vams_pointcloud_labeling")
 
@@ -46,8 +47,9 @@ def input_extension(key):
     """The lower-case extension of an input key when it is an allowed point cloud type."""
     extension = os.path.splitext(key.rsplit("/", 1)[-1])[1].lower()
     if extension not in ALLOWED_EXTENSIONS:
+        shown = re.sub(r"[^A-Za-z0-9.]", "", extension)[:16]
         raise InputFormatError(
-            f"The input file type {extension or '(none)'} is not supported. Supported: {', '.join(ALLOWED_EXTENSIONS)}.")
+            f"The input file type {shown or '(none)'} is not supported. Supported: {', '.join(ALLOWED_EXTENSIONS)}.")
     return extension
 
 
@@ -96,22 +98,24 @@ def source_asset_path(relative_path, subdir, name):
     return "/" + subdir + name
 
 
-def plan_route(pipeline_module, config, input_path):
+def plan_route(pipeline_module, config, input_path, input_name=None):
     """Ask the upstream planner which route the file takes, without the user's point cap.
 
     Returns ``ROUTE_STREAMING`` or ``ROUTE_WHOLE``. A PLY over the memory budget becomes exit 14, and an
     extension and content that disagree become exit 13.
+    The messages name the selected file by ``input_name``; upstream's text carries the container path and is
+    not copied.
     """
     from pointcloud_detect import io_readers  # pyright: ignore[reportMissingImports]
 
     try:
         use_streaming, _, _ = pipeline_module._plan_ingest(input_path, config)
     except io_readers.FormatMismatchError as error:
-        raise InputFormatError(str(error)[:500], error_name="FormatMismatchError") from error
+        raise InputFormatError(format_mismatch_message(input_name), error_name="FormatMismatchError") from error
     except io_readers.UnsupportedFormatError as error:
-        raise InputFormatError(str(error)[:500], error_name="UnsupportedFormatError") from error
+        raise InputFormatError(unsupported_format_message(input_name), error_name="UnsupportedFormatError") from error
     except ValueError as error:
-        raise InputTooLargeError(str(error)[:500], error_name="InputTooLarge") from error
+        raise InputTooLargeError(input_too_large_message(input_name), error_name="InputTooLarge") from error
     return ROUTE_STREAMING if use_streaming else ROUTE_WHOLE
 
 

@@ -396,3 +396,105 @@ def test_pcl_plumbing_run(job):
     values = {m["metadataKey"]: m["metadataValue"] for m in attributes["metadata"]}
     assert values["pcl_detectionCount"] == "2" and values["pcl_status"] == "ok"
     print("plumbing test, not a quality test")
+
+
+# -- user-facing failure text: no container paths, buckets, keys or upstream text ------------------
+
+LEAK = "/tmp/pcl-528onj02/input.ply"
+
+
+def _cause(job):
+    return job.sfn.failures[0]["cause"]
+
+
+def test_a_format_mismatch_names_the_file_not_the_container_path(job, up):
+    job.params["stages"][0]["inputFile"]["objectKey"] = "assets/asset1/folder/scan.ply"
+    job.store[("asset-bucket", "assets/asset1/folder/scan.ply")] = b"garbage"
+    up.plan_error = up.io_readers.FormatMismatchError(
+        f"{LEAK} has the extension '.ply' but its content carries no ply signature. Refusing to parse it as either.")
+    assert job.run() == 13
+    cause = _cause(job)
+    assert "scan.ply" in cause and "/tmp" not in cause and "pcl-" not in cause and "as either" not in cause
+    assert "assets/asset1" not in cause and "asset-bucket" not in cause
+
+
+def test_an_unsupported_format_from_the_reader_names_the_file_only(job, up):
+    up.plan_error = up.io_readers.UnsupportedFormatError(f"cannot read {LEAK}")
+    assert job.run() == 13
+    cause = _cause(job)
+    assert "/tmp" not in cause and "pcl-" not in cause and ".ply" in cause
+
+
+def test_a_format_mismatch_raised_while_running_is_also_clean(job, up):
+    up.run_error = up.io_readers.FormatMismatchError(f"{LEAK} is not what it says")
+    assert job.run() == 13
+    cause = _cause(job)
+    assert "/tmp" not in cause and "scan.laz" in cause
+
+
+def test_an_over_budget_input_names_the_file_not_upstream_text(job, up):
+    up.plan_error = ValueError(f"{LEAK} is 99 bytes, more than tiling.memory_budget_gb allows")
+    assert job.run() == 14
+    cause = _cause(job)
+    assert "/tmp" not in cause and "tiling.memory_budget_gb" not in cause and "too large" in cause
+
+
+def test_an_unexpected_exception_text_is_not_copied_into_the_cause(job, up):
+    up.run_error = FileNotFoundError(2, "No such file", f"{LEAK}")
+    assert job.run() == 1
+    cause = _cause(job)
+    assert "FileNotFoundError" in cause and "/tmp" not in cause and "No such file" not in cause
+
+
+def test_a_runtime_failure_text_is_not_copied_into_the_cause(job, up):
+    up.run_error = OSError(f"{LEAK}: libcudart.so.12: cannot open shared object file")
+    assert job.run() == 12
+    cause = _cause(job)
+    assert "/tmp" not in cause and "libcudart" not in cause
+
+
+def test_a_client_error_shows_its_code_but_not_the_bucket_or_key(job, up):
+    class ClientError(Exception):
+        response = {"Error": {"Code": "AccessDenied", "Message": "s3://weights-bucket/models/model.pth denied"}}
+
+    up.run_error = ClientError("An error occurred (AccessDenied): s3://weights-bucket/models/model.pth")
+    assert job.run() == 1
+    cause = _cause(job)
+    assert "AccessDenied" in cause and "weights-bucket" not in cause and "models/model.pth" not in cause
+
+
+def test_a_truncated_download_does_not_name_the_bucket_or_key(job, up):
+    class Body:
+        def iter_chunks(self, size):
+            yield b"abc"
+
+    class Client:
+        def get_object(self, **kwargs):
+            return {"Body": Body(), "ContentLength": 10}
+
+    s3 = pcl("s3io").S3Access()
+    s3.client_for = lambda bucket: Client()
+    with pytest.raises(IOError) as caught:
+        s3.download("asset-bucket", "assets/asset1/scan.laz", str(job.weights_file.parent / "x.bin"))
+    assert "asset-bucket" not in str(caught.value) and "assets/asset1" not in str(caught.value)
+
+
+def test_an_upstream_mismatch_gives_the_administrator_message_without_module_names(job, up):
+    del up.pipeline.create_detection_backend
+    assert job.run() == 1
+    cause = _cause(job)
+    assert "rebuild the pipeline image" in cause and "create_detection_backend" not in cause
+    assert "pointcloud_detect" not in cause
+
+
+def test_a_hostile_file_name_is_stripped_of_control_characters(job, up):
+    errors = pcl("errors")
+    assert "\n" not in errors.format_mismatch_message("a/b/evil\nname.ply")
+    assert len(errors.display_file_name("x" * 1000)) == 128
+
+
+def test_an_unsupported_extension_message_shows_only_a_short_clean_extension():
+    ingest = pcl("ingest")
+    with pytest.raises(pcl("errors").InputFormatError) as caught:
+        ingest.input_extension("a/b.x\nyz" + "q" * 100)
+    assert "\n" not in caught.value.message and len(caught.value.message) < 150
