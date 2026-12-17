@@ -55,32 +55,6 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Backend** The permission templates `asset-data-catalog-readonly.json` and `asset-data-catalog-user.json` hold the add-on's routes. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Pipelines** The SYSTEM Asset Data Catalog pipeline (`system-asset-data-catalog`) reads Parquet, CSV, JSON Lines, MCAP and ROS 1 bag files into per-asset tables, in place where it can, with a guarded commit and a run report. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **CLI** `vamscli data-catalog` commands: `status`, `schema`, `reprocess`, `query start` (with `--wait`), `query status`, `query cancel`, `query results` and `query resolve`. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
-
-### Bug Fixes
-
--   **Configuration** An `externalAssetBuckets` entry whose `baseAssetsPrefix` contains `*`, `?`, `${` (an IAM policy variable) or a control character is now rejected during configuration validation, naming `baseAssetsPrefix`. The prefix is used in IAM resource ARNs; a wildcard failed later at synth, and a policy variable reached the grants. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
--   **Backend** Reverting an asset to an earlier version records each restored file as a file revert in its change source, so a file subscriber sees it as a change. ([#2006](https://github.com/awslabs/visual-asset-management-system/issues/2006))
-
-### Chores
-
--   **Docs** Asset Data Catalog documentation, steering and Kiro mirrors, the viewer, permission, configuration and API pages, the agent scenarios and the v2.7 to v2.8 upgrade notes. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
-
-### Known Outstanding Issues
-
--   Prices for the Asset Data Catalog add-on in AWS GovCloud (US) and the AWS European Sovereign Cloud are unverified. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
--   Amazon S3 conditional copies (`If-None-Match: *`) are unverified in AWS GovCloud (US) and the AWS European Sovereign Cloud; without them a commit rebuilds every table it touches. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
--   Files of rosbag2 SQLite (`.db3`) bags are listed in the file index but not extracted. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
--   After a re-minted link, the Robotics Data viewer starts from the beginning instead of the current playback time. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
-
-## [2.7.0] (2026-12-18)
-## [2.8.0] (TBD)
-
-### Major Change Summary:
-
-### ⚠ BREAKING CHANGES
-
-### Features
-
 -   **CDK** The Amazon SNS topic policy that carries Amazon S3 events of an external asset bucket with a configured `bucketAccountId` lets the S3 service principal publish only for that bucket and that account (`aws:SourceArn` and `aws:SourceAccount`). S3 events of an external bucket reach VAMS only when its `bucketAccountId` names the account that owns the bucket.
 -   **Backend** A bucket registration without a `bucketRegion` is routed by the Region Amazon S3 reports for the bucket (`x-amz-bucket-region`, cached for ten minutes; a failed read is retried after 30 seconds and is never remembered as the deployment Region), so presigned URLs of a bucket outside the deployment Region work. A stored `bucketRegion` is used as it is and is not checked against S3.
 -   **CDK** The EKS cluster creation role of the RapidPipeline EKS pipeline may create service-linked roles only for `eks.amazonaws.com` and `eks-nodegroup.amazonaws.com` (`iam:AWSServiceName`, the same names in every partition); the PassRole statements are unchanged.
@@ -96,6 +70,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Configuration** An `externalAssetBuckets` entry whose `baseAssetsPrefix` contains `*`, `?`, `${` (an IAM policy variable) or a control character is now rejected during configuration validation, naming `baseAssetsPrefix`. The prefix is used in IAM resource ARNs; a wildcard failed later at synth, and a policy variable reached the grants. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **Backend** Reverting an asset to an earlier version records each restored file as a file revert in its change source, so a file subscriber sees it as a change. ([#2006](https://github.com/awslabs/visual-asset-management-system/issues/2006))
 -   **CLI** `vamscli industry spatial glbassetcombine` and `vamscli industry engineering bom bomassemble` read a downloaded GLB only from inside their download folder: a GLB whose path in the asset has a `..` segment, an asset ID with one, or a path or symlink leading out of the folder is reported as not found instead of being read into the combined GLB.
 -   **Backend** An asset request that Amazon S3 refuses with `AccessDenied` because the VAMS role lacks a bucket or AWS KMS key permission (and the registered bucket owner is correct) answers `403` with the fixed message `The storage encryption key or bucket permission is not available. Contact an administrator.` on upload initialization, file copy and move (the source check and the base-file copy), and the file check before a download URL, instead of a bare `500` or a generic `400`; no download URL is issued for a file whose check is refused. The message names no role, key or bucket.
 -   **CDK** The queue policies of the file-upload workflow trigger buffer and the vector indexer queue let the Amazon EventBridge service principal send only for the one rule that targets the queue, in the deployment's account (`aws:SourceArn` and `aws:SourceAccount`); the dispatcher also drops a buffered event whose source is not the deployment's trigger source or whose account is not its own.
@@ -150,12 +126,19 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Chores
 
+-   **Docs** Asset Data Catalog documentation, steering and Kiro mirrors, the viewer, permission, configuration and API pages, the agent scenarios and the v2.7 to v2.8 upgrade notes. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Security** Dependency update: `dompurify` 3.5.1 (`web/`, the Cesium 3D Tileset viewer install in `web/customInstalls/cesium`, and the documentation site) and `ws` 8.23.1 (`web/` test tooling and the documentation site's dev server). Lockfiles only.
 -   **CLI** The install-source test (`tools/VamsCLI/tests/test_install_sources.py`) also catches an install by name written with prose or punctuation around it, a `#` inside a word, comments in a list or host configuration, template literals, `pip.main([...])`, an escaped or install-link host configuration, per-tool options, quoted installer paths, nested `requirements/` files, an inline conda `pip:` list, a `uv run --script` shebang, an `{include-group}` dependency group and fenced Markdown blocks; each form is a planted test case. ([#2566](https://github.com/awslabs/visual-asset-management-system/issues/2566))
 
 ### Known Outstanding Issues
 
+-   Prices for the Asset Data Catalog add-on in AWS GovCloud (US) and the AWS European Sovereign Cloud are unverified. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   Amazon S3 conditional copies (`If-None-Match: *`) are unverified in AWS GovCloud (US) and the AWS European Sovereign Cloud; without them a commit rebuilds every table it touches. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   Files of rosbag2 SQLite (`.db3`) bags are listed in the file index but not extracted. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   After a re-minted link, the Robotics Data viewer starts from the beginning instead of the current playback time. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+
 ### Troubleshooting
+
 
 ## [2.7.0] (2026-12-16)
 

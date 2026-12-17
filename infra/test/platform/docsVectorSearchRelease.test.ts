@@ -1555,9 +1555,8 @@ describe("user guide", () => {
 });
 
 describe("changelog, revision history, and notices", () => {
-    // Pinned to the 2.7.0 release these notes describe. Development already carries the dated
-    // `## [2.8.0] (2027-02-26)` section that feature work for the next release adds its lines to, while
-    // the package version stays 2.7.0 until the version roll; the roll moves this pin.
+    // Pinned to the 2.7.0 release these notes describe. The package version is 2.7.0 or a later release:
+    // the 2.8.0 roll moved it, and the dated `## [2.8.0] (2027-02-26)` section sits above the 2.7.0 one.
     const RELEASE_NOTES_VERSION = "2.7.0";
     const version = RELEASE_NOTES_VERSION;
     const packageVersion = (JSON.parse(readRepo("package.json")) as { version: string }).version;
@@ -1573,15 +1572,17 @@ describe("changelog, revision history, and notices", () => {
         const headings = [...changelog.matchAll(/^## \[(\d+\.\d+\.\d+)\] \(([^)]*)\)/gm)];
         const dated = headings.filter((heading) => /^\d{4}-\d{2}-\d{2}$/.test(heading[2]));
         expect(dated.length).toBeGreaterThan(1);
-        expect(packageVersion).toBe(version);
+        const asNumber = (v: string) => v.split(".").map(Number);
+        const rank = (v: string) => {
+            const [a, b, c] = asNumber(v);
+            return a * 1e6 + b * 1e3 + c;
+        };
+        expect(rank(packageVersion)).toBeGreaterThanOrEqual(rank(version));
         const shipped = headings.findIndex((heading) => heading[1] === version);
         expect(shipped).toBeGreaterThanOrEqual(0);
         expect(headings[shipped][2]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-        const asNumber = (v: string) => v.split(".").map(Number);
         for (const heading of headings.slice(0, shipped)) {
-            const [a, b, c] = asNumber(heading[1]);
-            const [x, y, z] = asNumber(version);
-            expect(a * 1e6 + b * 1e3 + c).toBeGreaterThan(x * 1e6 + y * 1e3 + z);
+            expect(rank(heading[1])).toBeGreaterThan(rank(version));
         }
         const release = section(changelog, `## [${version}]`);
         expect(release).toContain("### Major Change Summary:");
