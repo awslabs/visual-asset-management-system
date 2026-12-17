@@ -44,11 +44,6 @@ ADDON_ASSET_CAPABILITIES = [
     },
 ]
 
-# The facts the create and update handlers build once per request from core data only (the key the
-# asset is or will be stored at and what the location index says about it). A check reads nothing else.
-AssetLocationFacts = Dict[str, Any]
-
-
 # Location rules of the Asset Data Catalog (spec 7.3 and 17.2). The catalog's key arithmetic works on a
 # folder root only, so a location is refused when it is not stored, is a single file, is being moved or is
 # shared with another asset. The S0a Athena Location sandbox (2026-12-11, us-east-1, engine version 3) settled the
@@ -68,7 +63,7 @@ def has_hidden_root_segment(location: str) -> bool:
     return any(segment.startswith(("_", ".")) for segment in location.split("/"))
 
 
-def data_catalog_location_refusal(facts: AssetLocationFacts) -> Optional[str]:
+def data_catalog_location_refusal(facts: Dict[str, Any]) -> Optional[str]:
     """The first reason the Data Catalog cannot use the asset's location, or None. Pure: it reads only
     ``facts`` and makes no AWS call."""
     location = facts["location"]
@@ -91,6 +86,6 @@ def data_catalog_location_refusal(facts: AssetLocationFacts) -> Optional[str]:
 
 # Capability id -> a pure function of the facts. It returns None to pass or a reason to refuse. It reads
 # no table and makes no AWS call. Core treats the reason as opaque text, logs it and never returns it.
-ADDON_ASSET_CAPABILITY_LOCATION_CHECKS: Dict[str, Callable[[AssetLocationFacts], Optional[str]]] = {
+ADDON_ASSET_CAPABILITY_LOCATION_CHECKS: Dict[str, Callable[[Dict[str, Any]], Optional[str]]] = {
     DATA_CATALOG_INDEXABLE_CAPABILITY_ID: data_catalog_location_refusal,
 }
