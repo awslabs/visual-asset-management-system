@@ -19,7 +19,7 @@ fileMatchPattern:
         "tools/VamsCLI/tests/addon/test_data_catalog*",
         "tools/VamsMCP/vams_mcp/addon_tools/data_catalog*",
         "tools/VamsMCP/tests/addon/test_data_catalog*",
-        "documentation/docusaurus-site/docs/developer/asset-data-catalog/**",
+        "documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/**",
         "documentation/docusaurus-site/src/components/ConfigBuilder/addon/assetDataCatalog*",
         "documentation/permissionsTemplates/asset-data-catalog-*",
     ]
@@ -36,7 +36,7 @@ Steering for the Asset Data Catalog add-on across backend, CDK, web, CLI, MCP an
 | Web           | `web/src/addons/assetDataCatalog/`                                 | `web/src/addons/assetDataCatalog/`               |
 | CLI           | `tools/VamsCLI/vamscli/commands/addon/`                            | `tools/VamsCLI/tests/addon/`                     |
 | MCP           | `tools/VamsMCP/vams_mcp/addon_tools/`                              | `tools/VamsMCP/tests/addon/`                     |
-| Documentation | `documentation/docusaurus-site/docs/developer/asset-data-catalog/` | `infra/test/addon/assetDataCatalog/docs/`        |
+| Documentation | `documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/` | `infra/test/addon/assetDataCatalog/docs/`        |
 
 ## Backend
 
@@ -188,7 +188,7 @@ This section records the catalog system pipeline the add-on stack builds from `b
 -   **Timeouts.** openPipeline runs for at most 300 s and vamsExecute for 900 s, so the vamsExecute invoke client's 910 s read timeout never decides a call. claimAndRoute and collectFargateResult run for 60 s. A claim (`CLAIM_TTL_SECONDS`, `catalogConstants.py` and `dataCatalogState.py`) expires after 21,600 s, the machine timeout plus 900 s: it outlives every run that can hold it, and a run that ends `TIMED_OUT` (which skips every Catch, so nothing releases its claims) blocks a retry for at most 6 h.
 -   **Image build.** By default the image builds with local Docker (`DockerImageCode.fromImageAsset`, `ecs.AssetImage`). With `catalog.useCodeBuild` it builds in AWS CodeBuild (`constructs/catalogImageCodeBuild-construct.ts`, the core `*CodeBuild` pattern with the shared build trigger and the CAD STEP agent's wait handler vendored as `lambda/catalogImageBuildWait.py`) into the repository `{name}-{baseStackName}-datacatalog[-kms]`; the four image functions and the Fargate job definition depend on the build, because Lambda validates the image at create. The source is `lambda/` with its `buildspec.yml`. Timeouts: project 45 min, wait provider 55 min, custom resource 60 min (CloudFormation's limit). The repository policy's only Lambda statement allows the pull with `aws:SourceAccount` and `aws:SourceArn` (functions of this account and Region); the image functions get `lambdaImageRepository`, a reference whose CDK grant adds nothing, so CDK's unconditioned service-principal grant never lands.
 -   **Registration.** `VamsSchemaRegistration` from the add-on stack imports the bundle through the V2 import function on every deploy (`idOverrides` with the system ids and `GLOBAL`, `resourceOverrides.lambdaName` the vamsExecute function). Turning the add-on off archives the records; turning it on again re-asserts them.
--   The page that documents it is `docs/developer/asset-data-catalog/catalog-pipeline.md`.
+-   The page that documents it is `docs/developer/addon/asset-data-catalog/catalog-pipeline.md`.
 
 ### AWS WAF
 
@@ -209,7 +209,7 @@ Two tables are core-placed under that exception: `DatasetCatalogStateStorageTabl
 -   **Compute** (`buildCompute` in the stack): the five backend functions and the launcher instance `AssetDataCatalogLauncher`; the file and asset queues (`AssetDataCatalogFileSyncQueue`, `AssetDataCatalogAssetSyncQueue`) with their DLQs (auto-named, 960 s visibility, 3 receives, 14-day DLQ retention, `AwsSolutions-SQS3` suppressed on the DLQs) subscribed to the file and asset indexer topics, each with one mapping (batch 10, 3 s window, item failures; the restricted-partition branch builds the L1 and deletes `Tags`); the sweep rule (`rate(catalog.reconcileSweepIntervalHours)`, `{"operation":"both"}`; CDK renders 24 hours as `rate(1 day)`) and the reaper rule (`rate(5 minutes)`, `reapQueries`); ten route-method registrations through `attachFunctionToApi`; five action-less alarms through `queueBacklogAlarm` and `functionMetricAlarm`. Nothing is provisioned or always on. The stack grants the functions only queue consumption: the data plane, queue send and function invoke grants are a later slice. The file and asset subscriber mappings are created enabled (`subscribersEnabled`, default `SUBSCRIBER_MAPPINGS_ENABLED = true` in the nested stack); with them off a default deploy catalogs nothing, so `false` is only a test or debugging override and no config option exists. The launcher mapping is always enabled. The asset sync mapping carries `maxConcurrency` `ASSET_SYNC_MAX_CONCURRENCY` (5) so the sweep's reconcile bodies at add-on switch-on start a bounded number of invocations, except in GovCloud and EU Sovereign (`config.app.govCloud.enabled`), where `ScalingConfig` on an SQS mapping is unconfirmed and the mapping carries none; the file sync mapping has no cap (`assetDataCatalogStackFunctions.test.ts` pins both). Each schedule rule has a fixed name (`assetDataCatalogRuleName`, `Names.uniqueResourceName` of the rule, hash suffix, at most 64 characters, unique per deployment because the path starts at the top-level stack name) and its invoke permission names the rule by an ARN built from that name with `Stack.formatArn` (partition-aware), so the rule can depend on the permission without a cycle (the CDK default names the rule by `GetAtt`, which makes that dependency a cycle that only CloudFormation's change set reports). `infra/test/support/templateCycles.ts` finds such cycles and `assetDataCatalogTemplateCycles.test.ts` runs it over every stack of the full-app synth.
 -   `VamsAwsCustomResourceRole` of the add-on stack, holding the one statement with `glue:CreatePartitionIndex` and `glue:UpdateTable` (the Service Authorization Reference lists the second as a dependent action; synth cannot prove IAM, a live deploy did).
 -   Turning the add-on off deletes the Glue database, `file_index` and its partitions (a re-enable starts empty); the partition index is not rebuilt if `FILE_INDEX_PARTITION_KEYS` changes.
--   Documented on `docs/developer/asset-data-catalog/resources.md`, `uninstall.md` and `cli-troubleshooting.md`.
+-   Documented on `docs/developer/addon/asset-data-catalog/resources.md`, `uninstall.md` and `cli-troubleshooting.md`.
 
 ### Deploy checks
 
@@ -325,13 +325,13 @@ This section records the data catalog MCP tool set and its registration.
 
 This section records where the CLI and MCP tests live and the invariant each pins.
 
--   Tests: `tests/addon/test_data_catalog.py`, `tests/addon/test_data_catalog_client.py` and `tests/addon/test_data_catalog_help_listing.py`; option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/asset-data-catalog/cli-commands.md` and `cli-troubleshooting.md`.
+-   Tests: `tests/addon/test_data_catalog.py`, `tests/addon/test_data_catalog_client.py` and `tests/addon/test_data_catalog_help_listing.py`; option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/cli-commands.md` and `cli-troubleshooting.md`.
 -   MCP tests: `tools/VamsMCP/tests/addon/test_data_catalog_tools.py` (gates, tiers, requests, paging, errors, descriptions, README and docs page); `tools/VamsMCP/tests/api_coverage.py` maps the ten client methods to their tools.
 
 ## Documentation
 
-This section records the add-on's pages under `docs/developer/asset-data-catalog/` and the tests that hold them.
+This section records the add-on's pages under `docs/developer/addon/asset-data-catalog/` and the tests that hold them.
 
-The add-on's source folders `infra/lib/nestedStacks/addon/assetDataCatalog/`, `backend/backend/handlers/addon/assetDataCatalog/` and `backend/backend/models/addon/assetDataCatalog.py` map to `docs/developer/asset-data-catalog/`; the configuration reference section is `docs/deployment/configuration-reference.md`.
+The add-on's source folders `infra/lib/nestedStacks/addon/assetDataCatalog/`, `backend/backend/handlers/addon/assetDataCatalog/` and `backend/backend/models/addon/assetDataCatalog.py` map to `docs/developer/addon/asset-data-catalog/`; the configuration reference section is `docs/deployment/configuration-reference.md`.
 
-The producer page `docs/developer/asset-data-catalog/external-producers.md` states the rules and limits of `dataCatalogFileRouting.py` (the key skips, the Region gate, provenance, the empty-segment rule), the burst constants of `dataCatalogLaunches.py` (`DATA_CATALOG_BURST_WINDOW_SECONDS`, `DATA_CATALOG_BURST_COALESCE_THRESHOLD`), the trigger value of `catalogLaunch.py` and the core upload and key limits (`MAX_FILES_PER_UPLOAD_REQUEST` in `models/assetsV3.py`, `MAX_S3_OBJECT_KEY_BYTES` in `common/validators.py`, and `RESERVED_S3_PREFIX_FOLDERS` and the upload staging-key overhead in `common/s3PathPatterns.py`). `infra/test/addon/assetDataCatalog/docs/assetDataCatalogProducerDocs.test.ts` holds the page to those values, and `backend/tests/handlers/addon/assetDataCatalog/test_external_producer_contract.py` pins each rule the subscriber enforces, one test per rule. Change a value in code and the page in the same commit.
+The producer page `docs/developer/addon/asset-data-catalog/external-producers.md` states the rules and limits of `dataCatalogFileRouting.py` (the key skips, the Region gate, provenance, the empty-segment rule), the burst constants of `dataCatalogLaunches.py` (`DATA_CATALOG_BURST_WINDOW_SECONDS`, `DATA_CATALOG_BURST_COALESCE_THRESHOLD`), the trigger value of `catalogLaunch.py` and the core upload and key limits (`MAX_FILES_PER_UPLOAD_REQUEST` in `models/assetsV3.py`, `MAX_S3_OBJECT_KEY_BYTES` in `common/validators.py`, and `RESERVED_S3_PREFIX_FOLDERS` and the upload staging-key overhead in `common/s3PathPatterns.py`). `infra/test/addon/assetDataCatalog/docs/assetDataCatalogProducerDocs.test.ts` holds the page to those values, and `backend/tests/handlers/addon/assetDataCatalog/test_external_producer_contract.py` pins each rule the subscriber enforces, one test per rule. Change a value in code and the page in the same commit.

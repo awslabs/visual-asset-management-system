@@ -39,7 +39,7 @@ The following options appear on nearly every command and are not repeated in ind
 | `industry engineering bom`, `industry engineering plm`, `industry spatial`                   | BOM assembly, PLM XML import, and spatial GLB combination                                                | [Industry](commands/industry.md)                                        |
 | `version`                                                                                    | Print the installed VamsCLI version (`vamscli version`, or `vamscli --version`); needs no setup or login | This page                                                               |
 | `edh workstation`, `edh catalog`, `edh admin`, `edh container`                               | EDH Workstations add-on: workstations, images, administration, AMI recipes, and container jobs           | [EDH Workstations](../developer/addon/edh-workstations/cli-commands.md) |
-| `data-catalog status`, `data-catalog schema`, `data-catalog reprocess`, `data-catalog query` | Asset Data Catalog add-on: catalog status and schemas, reprocessing, queries and results                 | [Asset Data Catalog](../developer/asset-data-catalog/cli-commands.md)   |
+| `data-catalog status`, `data-catalog schema`, `data-catalog reprocess`, `data-catalog query` | Asset Data Catalog add-on: catalog status and schemas, reprocessing, queries and results                 | [Asset Data Catalog](../developer/addon/asset-data-catalog/cli-commands.md)   |
 
 ---
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The rules of the external producer contract that the subscriber enforces, one test per rule. The page
-`docs/developer/asset-data-catalog/external-producers.md` states these rules; this module holds the code to them."""
+`docs/developer/addon/asset-data-catalog/external-producers.md` states these rules; this module holds the code to them."""
 
 import json
 

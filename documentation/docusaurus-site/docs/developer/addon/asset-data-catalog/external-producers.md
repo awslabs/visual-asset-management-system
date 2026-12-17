@@ -45,7 +45,7 @@ In this build the two subscriber event source mappings are created disabled. Whi
 
 ### Existing deployments
 
-Run the `assetLocationIndex` step of the v2.6 to v2.7 migration before you enable the add-on, as [Update the Solution](../../deployment/update-the-solution.md) describes. Until the step has run, a direct write or removal under an asset stored outside its derived folder can go unnoticed until the next reconcile sweep. After it, such a write reaches the catalog like any other.
+Run the `assetLocationIndex` step of the v2.6 to v2.7 migration before you enable the add-on, as [Update the Solution](../../../deployment/update-the-solution.md) describes. Until the step has run, a direct write or removal under an asset stored outside its derived folder can go unnoticed until the next reconcile sweep. After it, such a write reaches the catalog like any other.
 
 ### Enabling
 

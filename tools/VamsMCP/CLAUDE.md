@@ -793,7 +793,7 @@ import ...`): the reads directly in its body, write tools under `if config.enabl
 -   The CLI's `DataCatalogAPIClientMixin` exceptions carry `code` and `retryAfterSeconds` in
     `json_fields`, which `@tool_result` passes through.
 -   Tests: `tests/addon/test_data_catalog_tools.py`. The tools are listed on
-    `docs/developer/asset-data-catalog/mcp-tools.md`.
+    `docs/developer/addon/asset-data-catalog/mcp-tools.md`.
 
 ## Upstream Dependency on the CLI
 

@@ -1315,7 +1315,7 @@ Both routes enforce Tier 1 on the route (`objectType: "api"`) and Tier 2 `GET` o
 
 ## Asset Data Catalog add-on
 
-The Asset Data Catalog add-on keeps a queryable catalog of an opted-in asset's tabular and robotics files; see the [Asset Data Catalog](../developer/asset-data-catalog/overview.md) developer guide. The routes below are only deployed when `app.addons.useAssetDataCatalog.enabled` is `true`. Each route needs Tier 1 access to the route and Tier 2 access on the asset (or the database), so a role without it receives `403` before any other answer, and the asset capability is checked on the live asset record on every call.
+The Asset Data Catalog add-on keeps a queryable catalog of an opted-in asset's tabular and robotics files; see the [Asset Data Catalog](../developer/addon/asset-data-catalog/overview.md) developer guide. The routes below are only deployed when `app.addons.useAssetDataCatalog.enabled` is `true`. Each route needs Tier 1 access to the route and Tier 2 access on the asset (or the database), so a role without it receives `403` before any other answer, and the asset capability is checked on the live asset record on every call.
 
 ### Common error responses
 
@@ -1388,7 +1388,7 @@ Needs `GET` on the database and on at least one asset in it. Returns the `file_i
 
 ### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/queries
 
-Needs `GET` on the asset and the capability. The body is a query in the [query DSL](../developer/asset-data-catalog/user-guide.md#querying-dsl-reference) for one table of the asset or `file_index`. The call returns at once and never waits for Athena.
+Needs `GET` on the asset and the capability. The body is a query in the [query DSL](../developer/addon/asset-data-catalog/user-guide.md#querying-dsl-reference) for one table of the asset or `file_index`. The call returns at once and never waits for Athena.
 
 ```json
 { "queryId": "<32 hex>", "status": "QUEUED", "catalogStatus": "ready", "warnings": [] }

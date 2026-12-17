@@ -79,7 +79,7 @@ class TestFailureCodeDocs:
         codes = [node.value.value for node in ast.parse(constants.read_text(encoding="utf-8")).body
                  if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
                  and node.targets[0].id.startswith("ERROR_") and isinstance(node.value, ast.Constant)]
-        page = (root / "documentation/docusaurus-site/docs/developer/asset-data-catalog/cli-troubleshooting.md"
+        page = (root / "documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/cli-troubleshooting.md"
                 ).read_text(encoding="utf-8")
         assert len(codes) == 14
         for code in codes:
