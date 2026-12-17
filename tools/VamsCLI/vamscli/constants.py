@@ -465,6 +465,22 @@ ZIP_DOWNLOAD_PROGRESS_STEP_BYTES = 64 * 1024 * 1024
 # `code` of the 400 body execute answers with when a concurrency restriction refuses the launch
 ERROR_CODE_EXECUTION_LOCK_CONFLICT = "EXECUTION_LOCK_CONFLICT"
 
+# `code` values of the 400 bodies asset and database create/update answer with when an asset capability
+# is refused (the same strings as backend/backend/models/common.py). The CLI prints the code beside the
+# server's message and carries it in the --json-output error document as `code`.
+ERROR_CODE_CAPABILITY_NOT_AVAILABLE = "CAPABILITY_NOT_AVAILABLE"
+ERROR_CODE_CAPABILITY_NOT_ALLOWED_IN_DATABASE = "CAPABILITY_NOT_ALLOWED_IN_DATABASE"
+ERROR_CODE_CAPABILITY_NOT_AVAILABLE_FOR_ASSET = "CAPABILITY_NOT_AVAILABLE_FOR_ASSET"
+ERROR_CODE_CAPABILITY_NOT_AVAILABLE_FOR_DATABASE = "CAPABILITY_NOT_AVAILABLE_FOR_DATABASE"
+ERROR_CODE_CAPABILITY_DEFAULT_NOT_ALLOWED = "CAPABILITY_DEFAULT_NOT_ALLOWED"
+CAPABILITY_ERROR_CODES = frozenset({
+    ERROR_CODE_CAPABILITY_NOT_AVAILABLE,
+    ERROR_CODE_CAPABILITY_NOT_ALLOWED_IN_DATABASE,
+    ERROR_CODE_CAPABILITY_NOT_AVAILABLE_FOR_ASSET,
+    ERROR_CODE_CAPABILITY_NOT_AVAILABLE_FOR_DATABASE,
+    ERROR_CODE_CAPABILITY_DEFAULT_NOT_ALLOWED,
+})
+
 # What an administrator does with a request the deployment's AWS WAF web ACL blocked.
 WAF_ADMIN_HINT = (
     "Ask the VAMS administrator to find the request in the web ACL's sampled requests, or in its "

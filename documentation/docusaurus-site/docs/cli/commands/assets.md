@@ -24,6 +24,8 @@ vamscli assets create [OPTIONS]
 | `--description`                          | TEXT | Conditional | Asset description (required unless using `--json-input`)                                    |
 | `--distributable` / `--no-distributable` | Flag | Conditional | Whether the asset is distributable                                                          |
 | `--tags`                                 | TEXT | No          | Asset tags (can be used multiple times)                                                     |
+| `--capability`                           | TEXT | No          | Capability ID to turn on (can be used multiple times); see [Capabilities](#capabilities)    |
+| `--no-default-capabilities`              | Flag | No          | Create the asset with no capabilities, skipping the database's defaults                     |
 | `--bucket-key`                           | TEXT | No          | Existing Amazon S3 folder key, ending in `/`, to create the asset on; a file key is refused |
 | `--json-input`                           | TEXT | No          | JSON input file path or JSON string                                                         |
 | `--json-output`                          | Flag | No          | Output raw JSON response                                                                    |
@@ -32,10 +34,21 @@ vamscli assets create [OPTIONS]
 vamscli assets create -d my-database --name "My Asset" --description "Asset description"
 vamscli assets create -d my-database --name "Tagged Asset" --description "With tags" --tags tag1 --tags tag2 --distributable
 vamscli assets create -d my-database --json-input '{"assetName":"test","description":"desc","isDistributable":true}'
+vamscli assets create -d my-database --name "Capable Asset" --description "With capabilities" --distributable --capability capA --capability capB
+vamscli assets create -d my-database --name "Plain Asset" --description "No defaults" --distributable --no-default-capabilities
 vamscli assets create -d my-database --name "Site Scan" --description "Scan files already in S3" --distributable --bucket-key scans/site-7/
 ```
 
 `--bucket-key` (`bucketExistingKey` in `--json-input`) names a folder that already holds the asset's files. A key without the trailing `/` is accepted when nothing is stored at the key itself and objects are stored under it. A key that names a file is refused with `The specified bucketExistingKey names a file. It must name a folder (a key ending in /) that holds the asset's files.` and the command exits with status 1. On a bucket with the `{databaseId}/{assetId}` layout, the key names a folder inside the database's own folder (for `-d my-database`, `my-database/scans/site-7/`); another key is refused with `The specified bucketExistingKey must name a folder inside this database's own folder (the folder named after the database ID) in the database default S3 bucket location.` and the command exits with status 1.
+
+### Capabilities
+
+A capability is an optional behaviour that can be turned on for an asset; the API registry decides which ones exist, and `GET /secure-config` lists them. The CLI names none and sends the ids you give it unchanged.
+
+-   `assets create --capability ID` (repeatable) turns the listed capabilities on. Without `--capability` the database's default capabilities apply. `--no-default-capabilities` creates the asset with none (sends an empty list); it cannot be combined with `--capability` (`Cannot use both --capability and --no-default-capabilities`, exit status 2).
+-   `assets update --capability ID` (repeatable) replaces the asset's capabilities with the listed ones. `--clear-capabilities` turns every capability off (sends an empty list) and counts as a field for the at-least-one rule. The two cannot be combined (`Cannot use both --capability and --clear-capabilities`, exit status 2).
+-   With `--json-input`, a capability option overrides `assetCapabilities` in the JSON.
+-   A refusal carries a `code`, shown in brackets after the server's message and in the `--json-output` error document as `code`: `CAPABILITY_NOT_AVAILABLE` (the id is unknown, retired or switched off on this deployment; the message names no id), `CAPABILITY_NOT_ALLOWED_IN_DATABASE` (the asset's database does not allow it) or `CAPABILITY_NOT_AVAILABLE_FOR_ASSET` (this asset's bucket or location does not meet the capability's rules), all with HTTP 400. HTTP 403 means you lack access to the route the capability needs.
 
 ---
 
@@ -80,7 +93,7 @@ vamscli assets get <ASSET_ID> [OPTIONS]
 | `--show-archived`     | Flag | No       | Include archived assets           |
 | `--json-output`       | Flag | No       | Output raw JSON response          |
 
-The output prints a `Bucket Status` line when the asset's bucket registration is not `active`; a `disconnected` registration answers `409` to file and workflow actions on the asset. `--json-output` carries `bucketStatus` when the API returns it.
+The output prints a `Capabilities:` line (`None` when no capability is on); `--json-output` carries `assetCapabilities`. The output prints a `Bucket Status` line when the asset's bucket registration is not `active`; a `disconnected` registration answers `409` to file and workflow actions on the asset. `--json-output` carries `bucketStatus` when the API returns it.
 
 :::note[Two meanings of `assetLocation`]
 In the asset JSON, `assetLocation.Key` (printed as `S3 Location`) is a key counted from the bucket root. In the results of `sync file push` and `sync file pull`, and in the `--asset-location` options of `file upload` and `sync`, `assetLocation` is a folder path inside the asset (`/textures/`). The sync results also carry that path as `assetPath`; use it when a script compares the two.
@@ -96,16 +109,25 @@ Update an existing asset.
 vamscli assets update <ASSET_ID> [OPTIONS]
 ```
 
-| Option                                   | Type | Required | Description                         |
-| ---------------------------------------- | ---- | -------- | ----------------------------------- |
-| `ASSET_ID`                               | TEXT | Yes      | Asset ID to update (positional)     |
-| `-d`, `--database-id`                    | TEXT | Yes      | Database ID containing the asset    |
-| `--name`                                 | TEXT | No       | New asset name                      |
-| `--description`                          | TEXT | No       | New asset description               |
-| `--distributable` / `--no-distributable` | Flag | No       | Update distributable flag           |
-| `--tags`                                 | TEXT | No       | New tags (replaces existing)        |
-| `--json-input`                           | TEXT | No       | JSON input file path or JSON string |
-| `--json-output`                          | Flag | No       | Output raw JSON response            |
+| Option                                   | Type | Required | Description                                              |
+| ---------------------------------------- | ---- | -------- | -------------------------------------------------------- |
+| `ASSET_ID`                               | TEXT | Yes      | Asset ID to update (positional)                          |
+| `-d`, `--database-id`                    | TEXT | Yes      | Database ID containing the asset                         |
+| `--name`                                 | TEXT | No       | New asset name                                           |
+| `--description`                          | TEXT | No       | New asset description                                    |
+| `--distributable` / `--no-distributable` | Flag | No       | Update distributable flag                                |
+| `--tags`                                 | TEXT | No       | New tags (replaces existing)                             |
+| `--capability`                           | TEXT | No       | Capability ID to turn on (repeatable; replaces existing) |
+| `--clear-capabilities`                   | Flag | No       | Turn off every capability                                |
+| `--json-input`                           | TEXT | No       | JSON input file path or JSON string                      |
+| `--json-output`                          | Flag | No       | Output raw JSON response                                 |
+
+```bash
+vamscli assets update my-asset -d my-database --capability capA --capability capB
+vamscli assets update my-asset -d my-database --clear-capabilities
+```
+
+See [Capabilities](#capabilities) for the codes a refused change returns.
 
 ---
 
