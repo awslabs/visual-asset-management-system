@@ -32,11 +32,15 @@ Response body (200, `Cache-Control: no-cache, no-store`):
 
 Errors:
 
-    400  invalid request, missing asset, or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)
+    400  invalid request, missing asset, the asset is not distributable or is quarantined,
+         `miris_asset_uuid` is not a UUID (`state: invalidUuid`), or the core stream route's
+         extension and content-type blocklist refuses the version the key streams
     403  Tier 1 or Tier 2 denial, or the Miris asset is missing or lacks the asset's binding tags
          (`state: notBound`)
-    404  the file is archived or does not exist (`state: fileNotFound`), or it records no Miris
-         stream (`state: notStreamed`)
+    404  the file is archived or does not exist (`state: fileNotFound`), it records no Miris
+         stream (`state: notStreamed`), or the version its stream was built from is not at the
+         file's key (`state: sourceVersionNotFound`)
+    409  the asset's storage bucket registration is not connected to this deployment
     500  the key could not be recorded (the minted key is deleted from Miris), or misconfiguration
     502  Miris could not be read or did not create the key
     503  the Integration Key secret or the Miris API base URL is not configured
@@ -63,11 +67,11 @@ from common.compliance.quarantineGuard import (
     check_quarantine_block,
     quarantine_refusal,
 )
-from common.downloadEligibility import require_distributable_asset
+from common.downloadEligibility import MSG_FILE_TYPE_NOT_ALLOWED, require_distributable_asset
 from common.addonResourceNames import AddonResourceKeys
 from common.resourceNames import ResourceKeys, get_table_name
-from common.s3 import region_routing_s3_client
-from customLogging.auditLogging import audited_handler, log_auth_other
+from common.s3 import region_routing_s3_client, validateUnallowedFileExtensionAndContentType
+from customLogging.auditLogging import audited_handler, log_auth_other, log_file_download_streamed
 from customLogging.logger import safeLogger
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
@@ -84,10 +88,12 @@ from models.common import (
     validation_error_message,
 )
 from models.addon.miris import (
+    MIRIS_SOURCE_VERSION_ID_KEY,
     STATE_FILE_NOT_FOUND,
     STATE_INVALID_UUID,
     STATE_NOT_BOUND,
     STATE_NOT_STREAMED,
+    STATE_SOURCE_VERSION_NOT_FOUND,
     MirisViewerKeyRequestModel,
     MirisViewerKeyResponseModel,
 )
@@ -95,7 +101,8 @@ from models.addon.miris import (
 from . import mirisIntegration
 from .streamMetadata import (
     asset_bucket_name,
-    current_file_is_live,
+    current_live_file,
+    file_version_head,
     file_path_for_asset,
     load_readable_asset,
     read_stream_metadata,
@@ -247,7 +254,7 @@ def _handle_post(event, context):
         return refused
 
     file_path = file_path_for_asset(asset, asset_id, request_model.filePath)
-    missing = _file_check_refusal(asset, file_path, event)
+    missing, live_file = _file_check_refusal(asset, file_path, event)
     if missing:
         return missing
 
@@ -270,6 +277,12 @@ def _handle_post(event, context):
             event=event,
         )
 
+    source_version_id = _source_version_id(stream_metadata)
+    object_key = live_file[1]
+    blocked = _streamed_version_refusal(live_file, source_version_id, event)
+    if blocked:
+        return blocked
+
     try:
         ttl_minutes = _viewer_key_ttl_minutes()
     except ValueError:
@@ -282,7 +295,7 @@ def _handle_post(event, context):
         return unbound
 
     return _mint_key(event, context, deadline, ttl_minutes, database_id, asset_id, file_path,
-                     miris_asset_uuid)
+                     miris_asset_uuid, object_key, source_version_id)
 
 
 def _distribution_refusal(asset, database_id, asset_id, event):
@@ -303,21 +316,64 @@ def _file_check_refusal(asset, file_path, event):
     """The core stream route's checks of the asset's bucket and of a file's latest version: the
     bucket registration is connected (409 otherwise, as `require_connected` answers it), and the
     file's current object exists and is not archived. A file archived or removed keeps its
-    `miris_*` metadata, so without this check its Miris copy would still stream. Returns None for a
-    live file, else the refusal. A failed S3 call raises, so the request fails rather than reading
-    the file as live."""
+    `miris_*` metadata, so without this check its Miris copy would still stream. Returns (None,
+    (bucket name, the file's S3 key, the current object's HeadObject response)) for a live file, else
+    (the refusal, None). A failed S3 call raises, so the request fails rather than reading the file
+    as live."""
     try:
         bucket_name = asset_bucket_name(buckets_table, asset)
     except BucketNotConnectedError as refusal:
-        return bucket_not_connected_error(refusal, event)
+        return bucket_not_connected_error(refusal, event), None
     if not bucket_name:
-        return general_error(body={"message": "Asset location not found"}, event=event)
-    if not current_file_is_live(s3, bucket_name, asset, file_path):
-        return general_error(
-            status_code=404,
-            body={"message": "File not found", "state": STATE_FILE_NOT_FOUND},
-            event=event,
-        )
+        return general_error(body={"message": "Asset location not found"}, event=event), None
+    live = current_live_file(s3, bucket_name, asset, file_path)
+    if live is None:
+        return _file_not_found(event), None
+    object_key, head = live
+    return None, (bucket_name, object_key, head)
+
+
+def _file_not_found(event):
+    return general_error(
+        status_code=404,
+        body={"message": "File not found", "state": STATE_FILE_NOT_FOUND},
+        event=event,
+    )
+
+
+def _source_version_id(stream_metadata: dict) -> str:
+    """The S3 version the file's Miris asset was built from (`miris_source_version_id`), or '' when
+    the stream metadata records none."""
+    value = stream_metadata.get(MIRIS_SOURCE_VERSION_ID_KEY)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _streamed_version_refusal(live_file, source_version_id, event):
+    """The core stream route's extension and content-type blocklist, applied to the version the key
+    streams. The Miris asset was built from the source version, so its HeadObject decides when the
+    stream metadata names one, as the stream route heads a version it is asked for. The file itself
+    is live (checked before), so a source version that is not at its key, or is a delete marker,
+    answers 404 `state: sourceVersionNotFound`, not `fileNotFound`: a move or rename copies the
+    metadata to the new key, where the old key's version does not exist. Without a source version,
+    the current object's head decides. A missing ContentType is read as application/octet-stream,
+    as the stream route reads it. Returns None when the version passes, else the refusal (400 with
+    the stream route's message). A failed S3 call raises."""
+    bucket_name, object_key, head = live_file
+    if source_version_id:
+        head = file_version_head(s3, bucket_name, object_key, source_version_id)
+        if head is None:
+            return general_error(
+                status_code=404,
+                body={
+                    "message": "The file's Miris stream was made from a version that is not at "
+                               "this path. Upload the file to Miris again.",
+                    "state": STATE_SOURCE_VERSION_NOT_FOUND,
+                },
+                event=event,
+            )
+    if not validateUnallowedFileExtensionAndContentType(
+            object_key, head.get("ContentType", "application/octet-stream")):
+        return validation_error(body={"message": MSG_FILE_TYPE_NOT_ALLOWED}, event=event)
     return None
 
 
@@ -358,8 +414,9 @@ def _binding_failure(miris_asset_uuid, database_id, asset_id, deadline, event):
 
 
 def _mint_key(event, context, deadline, ttl_minutes, database_id, asset_id, file_path,
-              miris_asset_uuid):
-    """Create, record and return a viewer key for a bound asset."""
+              miris_asset_uuid, object_key, source_version_id):
+    """Create, record and return a viewer key for a bound asset. The key streams the file's content,
+    so it is also recorded as the core stream route records a stream it serves."""
     now = datetime.now(timezone.utc).replace(microsecond=0)
     expires_at = now + timedelta(minutes=ttl_minutes)
     name = mirisIntegration.viewer_key_name(database_id, asset_id, int(time.time() * 1000))
@@ -415,6 +472,19 @@ def _mint_key(event, context, deadline, ttl_minutes, database_id, asset_id, file
             "mirisAssetUuid": miris_asset_uuid,
             "mirisViewerKeyId": minted.key_id,
             "expiresAt": minted.expires_at,
+        },
+    )
+    # The file-download-streamed record the core stream route writes for a file it serves.
+    log_file_download_streamed(
+        event,
+        database_id,
+        asset_id,
+        object_key,
+        {
+            "streamType": "mirisViewerKey",
+            "versionId": source_version_id or None,
+            "mirisAssetUuid": miris_asset_uuid,
+            "mirisViewerKeyId": minted.key_id,
         },
     )
 

@@ -14,6 +14,7 @@ import {
     globalLambdaEnvironmentsAndPermissions,
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
+    grantPagingTokenSecretRead,
 } from "../helper/security";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
 
@@ -120,6 +121,8 @@ export function buildCommentService(
     storageResources.dynamo.commentStorageTable.grantReadWriteData(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    // The comment list reads the startingToken it is sent as a listing continuation token.
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
 

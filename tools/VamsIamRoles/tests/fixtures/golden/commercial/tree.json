@@ -1,0 +1,197 @@
+{
+  "version": "tree-0.1",
+  "tree": {
+    "id": "App",
+    "path": "",
+    "constructInfo": {
+      "fqn": "aws-cdk-lib.App",
+      "version": "2.278.0"
+    },
+    "children": {
+      "vams-core-example-us-east-1": {
+        "id": "vams-core-example-us-east-1",
+        "path": "vams-core-example-us-east-1",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.Stack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/AddonBuilder": {
+        "id": "AddonBuilder",
+        "path": "vams-core-example-us-east-1/AddonBuilder",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/ApiBuilder": {
+        "id": "ApiBuilder",
+        "path": "vams-core-example-us-east-1/ApiBuilder",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/ApiBuilder2": {
+        "id": "ApiBuilder2",
+        "path": "vams-core-example-us-east-1/ApiBuilder2",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/ApiBuilder3": {
+        "id": "ApiBuilder3",
+        "path": "vams-core-example-us-east-1/ApiBuilder3",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/AuthBuilder": {
+        "id": "AuthBuilder",
+        "path": "vams-core-example-us-east-1/AuthBuilder",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/CustomBuilder": {
+        "id": "CustomBuilder",
+        "path": "vams-core-example-us-east-1/CustomBuilder",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/CustomFeatureEnabledConfig": {
+        "id": "CustomFeatureEnabledConfig",
+        "path": "vams-core-example-us-east-1/CustomFeatureEnabledConfig",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/LambdaLayers": {
+        "id": "LambdaLayers",
+        "path": "vams-core-example-us-east-1/LambdaLayers",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/LocationService": {
+        "id": "LocationService",
+        "path": "vams-core-example-us-east-1/LocationService",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/PipelineBuilder": {
+        "id": "PipelineBuilder",
+        "path": "vams-core-example-us-east-1/PipelineBuilder",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/PipelineBuilder/Conversion3dBasicNestedStack": {
+        "id": "Conversion3dBasicNestedStack",
+        "path": "vams-core-example-us-east-1/PipelineBuilder/Conversion3dBasicNestedStack",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/PipelineBuilder/Conversion3dBasicNestedStack/Conversion3dBasicPipeline": {
+        "id": "Conversion3dBasicPipeline",
+        "path": "vams-core-example-us-east-1/PipelineBuilder/Conversion3dBasicNestedStack/Conversion3dBasicPipeline",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/PipelineBuilder/SystemGenAiMetadataNestedStack": {
+        "id": "SystemGenAiMetadataNestedStack",
+        "path": "vams-core-example-us-east-1/PipelineBuilder/SystemGenAiMetadataNestedStack",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/PipelineBuilder/SystemGenAiMetadataNestedStack/SystemGenAiMetadataPipeline": {
+        "id": "SystemGenAiMetadataPipeline",
+        "path": "vams-core-example-us-east-1/PipelineBuilder/SystemGenAiMetadataNestedStack/SystemGenAiMetadataPipeline",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/ResourceNamesBuilder": {
+        "id": "ResourceNamesBuilder",
+        "path": "vams-core-example-us-east-1/ResourceNamesBuilder",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/RestApi": {
+        "id": "RestApi",
+        "path": "vams-core-example-us-east-1/RestApi",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/SearchBuilder": {
+        "id": "SearchBuilder",
+        "path": "vams-core-example-us-east-1/SearchBuilder",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/StaticWeb": {
+        "id": "StaticWeb",
+        "path": "vams-core-example-us-east-1/StaticWeb",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-core-example-us-east-1/StorageResourcesBuilder": {
+        "id": "StorageResourcesBuilder",
+        "path": "vams-core-example-us-east-1/StorageResourcesBuilder",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.NestedStack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-origin-verify-example-us-east-1": {
+        "id": "vams-origin-verify-example-us-east-1",
+        "path": "vams-origin-verify-example-us-east-1",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.Stack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-waf-example-us-east-1": {
+        "id": "vams-waf-example-us-east-1",
+        "path": "vams-waf-example-us-east-1",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.Stack",
+          "version": "2.278.0"
+        }
+      },
+      "vams-waf-regional-example-us-east-1": {
+        "id": "vams-waf-regional-example-us-east-1",
+        "path": "vams-waf-regional-example-us-east-1",
+        "constructInfo": {
+          "fqn": "aws-cdk-lib.Stack",
+          "version": "2.278.0"
+        }
+      }
+    }
+  }
+}

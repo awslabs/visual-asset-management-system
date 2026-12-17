@@ -12,6 +12,7 @@ import {
     globalLambdaEnvironmentsAndPermissions,
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
+    grantPagingTokenSecretRead,
 } from "../helper/security";
 import * as Config from "../../config/config";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
@@ -47,6 +48,7 @@ export function buildUserRolesService(
     storageResources.dynamo.userRolesStorageTable.grantReadWriteData(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     return fun;

@@ -4,7 +4,6 @@
 import os
 import boto3
 import json
-import base64
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -47,6 +46,13 @@ from common.assetLocationConversion import (
 )
 from common.fileAttribution import nested_locations_of_asset
 from common import zipDownloads as zd
+from common.pagingToken import (
+    bind_request,
+    issue_token,
+    read_token,
+    InvalidPagingTokenError,
+    PagingTokenUnavailableError,
+)
 from common.assetHistory import (
     CHANGE_SOURCE_EDIT,
     CHANGE_SOURCE_ARCHIVE,
@@ -693,11 +699,14 @@ def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, 
             return key, None, False, True
 
     def _remove_marker(entry):
+        """True when the delete marker was removed."""
         key, marker_version_id = entry
         try:
             s3.delete_object(Bucket=bucket, Key=key, VersionId=marker_version_id)
+            return True
         except Exception as e:
             logger.exception(f"Failed removing the delete marker of {key} after a failed archive: {e}")
+            return False
 
     def _record_marker(entry):
         # Provenance for the created delete marker (best-effort), so a later unarchive restores only what this
@@ -731,10 +740,14 @@ def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, 
         markers = [(key, marker) for key, marker, is_marker, failed in results if not failed and marker and is_marker]
         logger.error(f"Archive of {len(failed_keys)} of {len(files)} file(s) failed; "
                      f"removing {len(markers)} delete marker(s) this archive created")
+        markers_left = 0
         if markers:
             with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(markers))) as executor:
-                list(executor.map(_remove_marker, markers))
-        raise AssetFilesNotArchivedError(f"{len(failed_keys)} of {len(files)} file(s) could not be archived")
+                markers_left = len([removed for removed in executor.map(_remove_marker, markers) if not removed])
+        message = f"{len(failed_keys)} of {len(files)} file(s) could not be archived"
+        if markers_left:
+            message += f"; {markers_left} delete marker(s) could not be removed, so the asset may be partly archived"
+        raise AssetFilesNotArchivedError(message)
 
     if asset_file_version_history_table and database_id and asset_id and created:
         with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(created))) as executor:
@@ -1220,16 +1233,11 @@ def get_assets(databaseId, query_params, showArchived=False):
     # maxItems is the per-response ceiling and pageSize the per-query batch size
     page_size = _listing_limit(query_params)
 
-    # A token is the LastEvaluatedKey of one partition. The listing resumes in that partition,
-    # and any partition before it was already read to the end.
+    # A token carries the LastEvaluatedKey of one partition (common.pagingToken). The listing
+    # resumes in that partition, and any partition before it was already read to the end.
     exclusive_start_key = None
     if query_params.get('startingToken'):
-        try:
-            decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-            exclusive_start_key = json.loads(decoded_token)
-        except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-            logger.exception(f"Invalid startingToken format: {e}")
-            raise VAMSGeneralErrorResponse("Invalid pagination token")
+        exclusive_start_key = read_token(query_params['startingToken'])
         token_db_id = None
         if isinstance(exclusive_start_key, dict) and isinstance(exclusive_start_key.get('databaseId'), dict):
             token_db_id = exclusive_start_key['databaseId'].get('S')
@@ -1289,10 +1297,11 @@ def get_assets(databaseId, query_params, showArchived=False):
             
             # A partition that stopped at the Limit ends the page; its key is the next token
             if 'LastEvaluatedKey' in response:
-                json_str = json.dumps(response['LastEvaluatedKey'])
-                next_token = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+                next_token = issue_token(response['LastEvaluatedKey'])
                 break
                 
+        except PagingTokenUnavailableError:
+            raise
         except Exception as e:
             logger.exception(f"Error querying assets for database {db_id}: {e}")
             raise VAMSGeneralErrorResponse(f"Error retrieving assets.")
@@ -1344,12 +1353,7 @@ def get_all_assets(query_params, showArchived=False):
         
         # Add ExclusiveStartKey if startingToken provided
         if query_params.get('startingToken'):
-            try:
-                decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-                scan_params['ExclusiveStartKey'] = json.loads(decoded_token)
-            except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-                logger.exception(f"Invalid startingToken format: {e}")
-                raise VAMSGeneralErrorResponse("Invalid pagination token")
+            scan_params['ExclusiveStartKey'] = read_token(query_params['startingToken'])
         
         # Single scan call with pagination
         response = dynamodb_client.scan(**scan_params)
@@ -1379,17 +1383,18 @@ def get_all_assets(query_params, showArchived=False):
         # Build response with nextToken
         result = {'Items': items}
 
-        # Return LastEvaluatedKey as nextToken if present (base64 encoded)
+        # Return LastEvaluatedKey as nextToken if present (common.pagingToken)
         if 'LastEvaluatedKey' in response:
             # More assets remain; expose a truncation indicator so callers that do
             # not follow NextToken can detect the result is incomplete.
-            json_str = json.dumps(response['LastEvaluatedKey'])
-            result['NextToken'] = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+            result['NextToken'] = issue_token(response['LastEvaluatedKey'])
             result['truncated'] = True
             logger.warning("Asset listing truncated; more results available via NextToken")
 
         return result
         
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        raise
     except Exception as e:
         logger.exception(f"Error scanning all assets: {e}")
         raise VAMSGeneralErrorResponse(f"Error retrieving all assets.")
@@ -1667,6 +1672,10 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
         )
     except BucketNotConnectedError:
         raise
+    except AssetFilesNotArchivedError as e:
+        # The text carries only counts, never keys, so the caller can see whether the asset may be partly archived
+        logger.exception(f"Error archiving asset: {e}")
+        raise VAMSGeneralErrorResponse(f"Error archiving asset: {e}")
     except Exception as e:
         logger.exception(f"Error archiving asset: {e}")
         raise VAMSGeneralErrorResponse(f"Error archiving asset.")
@@ -2397,6 +2406,14 @@ def handle_get_request(event):
                 logger.exception(f"Validation error in query parameters: {v}")
                 return validation_error(body={'message': validation_error_message(v)}, event=event)
 
+            # A listing scoped to one database answers only a caller who may read that database. It is
+            # decided on the id alone, before any read, so an unknown id gets the same refusal.
+            if len(claims_and_roles["tokens"]) == 0:
+                return authorization_error()
+            if not CasbinEnforcer(claims_and_roles).enforce(
+                    {"object__type": "database", "databaseId": path_parameters['databaseId']}, "GET"):
+                return authorization_error()
+
             # Get the assets
             assets_result = get_assets(path_parameters['databaseId'], query_params, show_archived)
             log_action(event, "assetList", database_id=path_parameters['databaseId'],
@@ -2700,6 +2717,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     global claims_and_roles
     record_invocation_context(context)
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     try:
         # Parse request

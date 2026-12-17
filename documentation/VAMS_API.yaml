@@ -1,11 +1,11 @@
 openapi: "3.0.1"
 info:
     title: "Amazon Visual Asset Management System API"
-    description: "REST API (v1) for the Visual Asset Management System (VAMS). All endpoints are secured by a custom Lambda authorizer that validates JWT tokens from Amazon Cognito or external OAuth providers, and enforces two-tier ABAC/RBAC authorization. Surrounding whitespace is removed from a submitted `description` or version `comment` before any length constraint is applied and before the value is stored, so the value returned by a subsequent read is the trimmed one; a padded value whose trimmed length falls below the declared minLength is rejected. This applies to asset, asset version, database, tag, tag type, role, permission constraint and API key requests, and to compliance requests, whose schema names, database and asset ids, descriptions and reasons are trimmed the same way. Pipeline, pipeline template and workflow descriptions are stored as submitted. File paths, S3 keys, echoed upload tokens and search terms are never trimmed, because a surrounding space is part of the key or changes which rows match. With AWS WAF enabled (`app.useWaf`), any operation can answer `403` before the request reaches VAMS when the deployment's web ACL blocks it at the API Gateway stage; that answer is the `RequestBlocked` response (`#/components/responses/RequestBlocked`), whose body carries `message`, `blockedBy: waf` and `requestId`, API Gateway's extended request ID, while a `403` from an authorization denial carries no `blockedBy`. Any authenticated operation answers `401` (the `Unauthorized` response, `#/components/responses/Unauthorized`) when the custom authorizer does not accept the credential (missing, expired or invalid token; unknown, disabled or expired API key, or an API key record with an unreadable expiration date or no user ID), and `403` when it accepts the credential and refuses the request (source IP not allowed, an API key whose user has no roles)."
+    description: "REST API (v1) for the Visual Asset Management System (VAMS). All endpoints are secured by a custom Lambda authorizer that validates JWT tokens from Amazon Cognito or external OAuth providers, and enforces two-tier ABAC/RBAC authorization. Surrounding whitespace is removed from a submitted `description` or version `comment` before any length constraint is applied and before the value is stored, so the value returned by a subsequent read is the trimmed one; a padded value whose trimmed length falls below the declared minLength is rejected. This applies to asset, asset version, database, tag, tag type, role, permission constraint and API key requests, and to compliance requests, whose schema names, database and asset ids, descriptions and reasons are trimmed the same way. Pipeline, pipeline template and workflow descriptions are stored as submitted. File paths, S3 keys, echoed upload tokens and search terms are never trimmed, because a surrounding space is part of the key or changes which rows match. With AWS WAF enabled (`app.useWaf`), any operation can answer `403` before the request reaches VAMS when the deployment's web ACL blocks it at the API Gateway stage; that answer is the `RequestBlocked` response (`#/components/responses/RequestBlocked`), whose body carries `message`, `blockedBy: waf` and `requestId`, API Gateway's extended request ID, while a `403` from an authorization denial carries no `blockedBy`. A request for an asset whose storage bucket Amazon S3 refuses on the registered `bucketAccountId` (the bucket is owned by another account) answers `403` with the fixed message `Access to the asset's storage location was denied. Contact an administrator.` on every route that reads or writes the asset's bucket, in place of that route's own `400` or `404`; the message names no bucket and no account. A request that Amazon S3 refuses because the role lacks a bucket or AWS KMS key permission (upload initialization, file copy and move, and the file check before a download URL) answers `403` with the fixed message `The storage encryption key or bucket permission is not available. Contact an administrator.`. Any authenticated operation answers `401` (the `Unauthorized` response, `#/components/responses/Unauthorized`) when the custom authorizer does not accept the credential (missing, expired or invalid token; unknown, disabled or expired API key, or an API key record with an unreadable expiration date or no user ID), and `403` when it accepts the credential and refuses the request (source IP not allowed, an API key whose user has no roles)."
     version: "2.7.0"
 servers:
     - url: "{apiGatewayUrl}"
-      description: "Amazon API Gateway REST API invoke URL, including the fixed `api` stage path: `https://{restApiId}.execute-api.{region}.amazonaws.com/api`, with the domain suffix of the deployment's partition. Every path in this document is relative to it, so `/assets` is requested at `.../api/assets` and `/api/amplify-config` at `.../api/api/amplify-config`. The URL is the same whether the web application is served through Amazon CloudFront, through an Application Load Balancer (ALB), or not deployed. The CloudFront web application URL reaches every path as well: its `/api/*` behavior forwards `/api/amplify-config` and `/api/version` to the stage under their own path and every other path without the `/api` prefix, so `https://{web-domain}/api/assets` is the same request as `.../api/assets`. The ALB answers `/api*` and `/secure-config*` with a 302 redirect to the stage. When the deployment enables `app.api.apiGatewayRest.customDomain`, `https://{api-domain}/api` serves every path in this document as well. A `PRIVATE` endpoint is reachable only through an execute-api VPC interface endpoint, either one VAMS created or one supplied through `optionalExternalPrivateApigVPCEId`. `GET /api/amplify-config` returns the base URL the clients use, with a trailing slash, in `api`. Stage Path Fronting in the VAMS networking architecture documentation describes how each front maps the web application's paths onto the stage."
+      description: "Amazon API Gateway REST API invoke URL, including the fixed `api` stage path: `https://{restApiId}.execute-api.{region}.amazonaws.com/api`, with the domain suffix of the deployment's partition. Every path in this document is relative to it, so `/assets` is requested at `.../api/assets` and `/api/amplify-config` at `.../api/api/amplify-config`. The URL is the same whether the web application is served through Amazon CloudFront, through an Application Load Balancer (ALB), or not deployed. The CloudFront web application URL reaches every path as well: its `/api/*` behavior forwards `/api/amplify-config` and `/api/version` to the stage under their own path and every other path without the `/api` prefix, so `https://{web-domain}/api/assets` is the same request as `.../api/assets`. The ALB web application URL answers the same paths with a temporary (302) redirect to the same stage URL: `/api/amplify-config` and `/api/version` with the stage prepended, every other `/api/*` path unchanged, so `https://{web-domain}/api/assets` redirects to `.../api/assets`, and `/secure-config*` to the stage's `/secure-config`. The redirect keeps the query string. A client that follows the redirect sends a `POST` again as a `GET` without its body, and a browser drops the `Authorization` header when it follows a redirect to another origin, so authenticated and non-`GET` requests use the base URL that `GET /api/amplify-config` returns. When the deployment enables `app.api.apiGatewayRest.customDomain`, `https://{api-domain}/api` serves every path in this document as well. A `PRIVATE` endpoint is reachable only through an execute-api VPC interface endpoint, either one VAMS created or one supplied through `optionalExternalPrivateApigVPCEId`. `GET /api/amplify-config` returns the base URL the clients use, with a trailing slash, in `api`. Stage Path Fronting in the VAMS networking architecture documentation describes how each front maps the web application's paths onto the stage."
       variables:
           apiGatewayUrl:
               default: "https://abc123.execute-api.us-east-1.amazonaws.com/api"
@@ -886,7 +886,7 @@ paths:
             security:
             -   DefaultCognitoAuthorizer: []
         post:
-            summary: "Update login profile for particular user. Primary API call to trigger updating profiles from JWT or organizational logic. Body contents (optional) may get overriden internally by organizational specific profile. "
+            summary: "Update login profile for particular user. Primary API call to trigger updating profiles from JWT or organizational logic. Body contents (optional) may get overriden internally by organizational specific profile. When the request has no `email`, the profile keeps the email it already stores, unless the caller's token carries an `email` claim, which replaces it."
             requestBody:
                 required: false
                 content:
@@ -1063,11 +1063,11 @@ paths:
     /auth/routes/api/allowed:
         get:
             summary: "List the API routes the current user is authorized to call."
-            description: "Retrieve the API routes (and the HTTP methods on each) that the requesting user is authorized to call based on their authorization constraints. Routes with no allowed methods are omitted, and the routes of an add-on the deployment has not enabled, or of a core feature it has turned off (audit log search, natural-language search), are not evaluated. Each {param} path segment is evaluated with the placeholder value 'vams:any', so a route__path criterion that names a concrete value in a parameter position (for example starts_with '/database/projA/') never matches a templated route on this check: under an allow with a positive operator, or a deny with does_not_contain or is_not_one_of, the route is left out although calls on the matching concrete paths are allowed; under a deny with a positive operator, or an allow with does_not_contain or is_not_one_of, the route is listed although those calls are refused with 403. Constraints whose values name only literal segments (for example starts_with '/database/') are reflected exactly. With databaseId (and optionally assetId), every route with a {databaseId} segment is decided for those ids instead: the route's path with {databaseId} (and {assetId}) filled in (the asset id in the form the web interface sends it on that route), and the authorization checks the route's handler runs on that database or asset, evaluated from the ids alone (no record is read). A check that depends on more than the database id (a rule on an asset's name, type or tags, or on a record the request does not name) leaves that route with its unscoped answer unless the path check for the scope refuses it. {workflowDatabaseId} and {pipelineDatabaseId} are not filled in: they name a workflow's or pipeline's own database. Without a parameter the response is unchanged."
+            description: "Retrieve the API routes (and the HTTP methods on each) that the requesting user is authorized to call based on their authorization constraints. Routes with no allowed methods are omitted, and the routes of an add-on the deployment has not enabled, or of a core feature it has turned off (audit log search, natural-language search), are not evaluated. Each {param} path segment is evaluated with the placeholder value 'vams:any', so a route__path criterion that names a concrete value in a parameter position (for example starts_with '/database/projA/') never matches a templated route on this check: under an allow with a positive operator, or a deny with does_not_contain or is_not_one_of, the route is left out although calls on the matching concrete paths are allowed; under a deny with a positive operator, or an allow with does_not_contain or is_not_one_of, the route is listed although those calls are refused with 403. Constraints whose values name only literal segments (for example starts_with '/database/') are reflected exactly. With databaseId (and optionally assetId), every route with a {databaseId} segment is decided for those ids instead: the route's path with {databaseId} (and {assetId}) filled in (the asset id in the form the web interface sends it on that route), and the authorization checks the route's handler runs on that database or asset, evaluated from the ids alone (no record is read). A check that depends on more than the database id (a rule on an asset's name, type or tags, or on a record the request does not name) leaves that route with its unscoped answer unless the path check for the scope refuses it. POST /assets, whose request body names the database, is decided for databaseId too: listed only when the route and the create's check on the new asset (PUT on an asset of that database) allow it, never for GLOBAL or a database id shorter than four characters, and with its unscoped answer under a rule on any other field of the new asset, such as its name, type or tags. {workflowDatabaseId} and {pipelineDatabaseId} are not filled in: they name a workflow's or pipeline's own database. Without a parameter the response is unchanged."
             parameters:
                 - name: databaseId
                   in: query
-                  description: "Decide each route with a {databaseId} segment for this database. GLOBAL is accepted when assetId is not given."
+                  description: "Decide each route with a {databaseId} segment, and POST /assets, for this database. GLOBAL is accepted when assetId is not given."
                   required: false
                   schema:
                       $ref: "#/components/schemas/id_regex"
@@ -1174,7 +1174,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid parameters, user already exists, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid parameters, user already exists, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -1211,7 +1211,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid parameters, no fields provided for update, the user does not exist, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid parameters, no fields provided for update, the user does not exist, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -1248,7 +1248,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid userId parameter, the user does not exist, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid userId parameter, the user does not exist, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -1292,7 +1292,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid parameters, confirmation not provided, the user does not exist, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid parameters, confirmation not provided, the user does not exist, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -1357,7 +1357,7 @@ paths:
                 "200":
                     description: OK
                 "400":
-                    description: Invalid database, asset, comment or asset version ID, or an invalid body.
+                    description: "Invalid database, asset, comment or asset version ID, an invalid body, or any `startingToken` (`Invalid pagination token`)."
                     content:
                         application/json:
                             schema:
@@ -1415,7 +1415,12 @@ paths:
                     minimum: 1
                     maximum: 10000
                     default: 10000
-              - $ref: "#/components/parameters/startingTokenParam"
+              - name: startingToken
+                in: query
+                description: "Not used: this listing returns no NextToken, so any value is refused with 400 Invalid pagination token"
+                schema:
+                    type: string
+                allowEmptyValue: true
               - $ref: "#/components/parameters/showArchivedAssetParam"
             security:
               - DefaultCognitoAuthorizer: []
@@ -1914,7 +1919,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized.
+                    description: "Not authorized, or the caller may not read the database (the same answer for an unknown databaseId)."
                     content:
                         application/json:
                             schema:
@@ -3546,7 +3551,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/fileOperationResponse"
                 "400":
-                    description: Invalid parameters, file already exists at destination, source file is archived, the source or the destination is the top-level asset folder (`/`, or a path that resolves to the asset's location folder or to a single-object asset's companion folder), a file's destination ends in `/` (a folder entry), the source is the file of a single-file asset (it cannot be moved or renamed), the destination file name has a blocked extension, or the destination name carries the `.previewFile.` marker reserved for preview files (message "The destination file name is reserved for preview files."). A missing source file also answers 400.
+                    description: Invalid parameters, file already exists at destination, source file is archived, the source or the destination is the top-level asset folder (`/`, or a path that resolves to the asset's location folder or to a single-object asset's companion folder), a file's destination ends in `/` (a folder entry), the source is the file of a single-file asset (it cannot be moved or renamed), the destination file name has a blocked extension, or the destination name carries the `.previewFile.` marker reserved for preview files (message "The destination file name is reserved for preview files."). A missing source file also answers 400. A move or rename whose destination object metadata would be over the 2 KB Amazon S3 limit answers the message that names the object metadata limit (it begins 'The file could not be stored'), and the source stays where it was.
                     content:
                         application/json:
                             schema:
@@ -3599,7 +3604,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/fileOperationResponse"
                 "400":
-                    description: Invalid parameters, file already exists at destination, the destination is the destination asset's top-level folder (`/`, or a path that resolves to its location folder or to a single-object asset's companion folder), a file's destination ends in `/` (a folder entry), the destination file name has a blocked extension, or the destination name carries the `.previewFile.` marker reserved for preview files (message "The destination file name is reserved for preview files."). A missing source file also answers 400. With app.compliance.quarantineBlocksDownload, a copy to another asset or database of a file whose asset is quarantined without an exception answers "Asset is quarantined and its files cannot be copied to another asset".
+                    description: Invalid parameters, file already exists at destination, the destination is the destination asset's top-level folder (`/`, or a path that resolves to its location folder or to a single-object asset's companion folder), a file's destination ends in `/` (a folder entry), the destination file name has a blocked extension, or the destination name carries the `.previewFile.` marker reserved for preview files (message "The destination file name is reserved for preview files."). A missing source file also answers 400. A copy whose destination object metadata would be over the 2 KB Amazon S3 limit answers the message that names the object metadata limit (it begins 'The file could not be stored'). With app.compliance.quarantineBlocksDownload, a copy to another asset or database of a file whose asset is quarantined without an exception answers "Asset is quarantined and its files cannot be copied to another asset".
                     content:
                         application/json:
                             schema:
@@ -5391,7 +5396,7 @@ paths:
                                                 type: string
                                                 nullable: true
                 "403":
-                    description: Not authorized.
+                    description: "Not authorized, or the caller may not read the database (the same answer for an unknown databaseId)."
                     content:
                         application/json:
                             schema:
@@ -5647,6 +5652,12 @@ paths:
                                                 type: string
                                                 nullable: true
                                                 description: "Continuation token, present only when more triggers remain."
+                "400":
+                    description: "Invalid path parameters, or `Invalid pagination token` (a token from before the upgrade, from another user or another workflow's listing, edited, or older than 24 hours)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
                 "403":
                     description: Not authorized.
                     content:
@@ -6636,7 +6647,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to list metadata schemas.
+                    description: "Not authorized, or the caller may not read the database (the same answer for an unknown databaseId). Applies when databaseId names a database."
                     content:
                         application/json:
                             schema:
@@ -6826,7 +6837,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to list pipelines.
+                    description: "Not authorized, or the caller may not read the database (the same answer for an unknown databaseId)."
                     content:
                         application/json:
                             schema:
@@ -8024,7 +8035,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /user-roles:
         get:
             summary: "List all user roles."
-            description: "Retrieve a paginated list of all user-role assignments grouped by user. Returns users with their assigned roles. Only returns user roles the requesting user is authorized to view based on Casbin policies."
+            description: "Retrieve a paginated list of all user-role assignments grouped by user. Returns users with their assigned roles. Only returns user roles the requesting user is authorized to view based on Casbin policies. Users come back in a fixed order, and a user's `createdOn` is that of the first role in its `roleName`. A page holds up to `maxItems` users (default 30000); `pageSize` does not apply to this listing. While more users follow, the response carries `NextToken`; a call with it as `startingToken` returns the users after the last one returned, so each user appears once in a walk. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued."
             responses:
                 "200":
                     description: User roles retrieved successfully.
@@ -8033,7 +8044,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/getUserRolesResponse'
                 "400":
-                    description: Invalid pagination parameters.
+                    description: "Invalid pagination parameters, or `Invalid pagination token` (a token from before the upgrade, from another user or listing, edited, or older than 24 hours)."
                     content:
                         application/json:
                             schema:
@@ -8046,6 +8057,17 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: '#/components/schemas/error'
                 "500":
                     description: Error processing request.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The user role listing is still being prepared after an upgrade (`The user role listing is being prepared after an upgrade. Try again in 10 seconds; each attempt prepares more of it.`). The answer carries a `Retry-After` header of 10 seconds; ask again."
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before asking again.
+                            schema:
+                                type: integer
                     content:
                         application/json:
                             schema:
@@ -8182,7 +8204,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/initializeUploadResponse"
                 "400":
-                    description: "Invalid parameters, or the request is over a per-request limit: more than 1000 files, more than 1500 total parts, or an estimated presigned-URL response over 5 MiB, which is refused with 'Upload request too large; split the files across several requests'. Long keys of non-ASCII characters can reach the response limit below 1500 parts. A file whose key (its asset's location followed by its relativeKey) is over the upload bound, 998 bytes of UTF-8 in a bucket registered at its root and the length of the bucket's base prefix less than that otherwise, is refused with 'VAMS General Error: File key is too long to upload: a file key, including its asset location, may be at most N bytes', where N is the bound for the asset's bucket; no multipart upload is created for any file in the request. A missing asset also answers 400."
+                    description: "Invalid parameters, or the request is over a per-request limit: more than 1000 files, more than 1500 total parts, or an estimated presigned-URL response over 5 MiB, which is refused with 'Upload request too large; split the files across several requests'. Long keys of non-ASCII characters can reach the response limit below 1500 parts. A file whose key (its asset's location followed by its relativeKey) is over the upload bound, 998 bytes of UTF-8 in a bucket registered at its root and the length of the bucket's base prefix less than that otherwise, is refused with 'VAMS General Error: File key is too long to upload: a file key, including its asset location, may be at most N bytes', where N is the bound for the asset's bucket; no multipart upload is created for any file in the request. A request whose Amazon S3 object metadata (database ID, asset ID and user ID, non-ASCII values sent as RFC 2047 encoded words) would be over the 2 KB limit is refused with a message containing 'The file could not be stored: its asset ID, file path or user name is too long for the object metadata Amazon S3 allows', also before any multipart upload exists. A missing asset also answers 400."
                     content:
                         application/json:
                             schema:
@@ -9978,7 +10000,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisAssetStatusResponse'
                 "400":
-                    description: "Invalid query parameters, or the asset does not exist."
+                    description: "Invalid query parameters, or, for a caller allowed to read the asset, the asset does not exist ('Asset not found'); a caller refused the asset gets 403 whether or not it exists."
                     content:
                         application/json:
                             schema:
@@ -10000,7 +10022,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /addon/miris/viewer-key:
         post:
             summary: "Get a Miris viewer key that can stream an asset file's Miris asset."
-            description: "Returns a viewer key for the Miris asset recorded in the file's `miris_asset_uuid` metadata, after the asset distribution rule of the core download routes (distributable, and not quarantined while `app.compliance.quarantineBlocksDownload` is on) and the binding tag check the status route makes. VAMS creates a key for the one Miris asset that expires after `viewerKeyTtlMinutes` and records its key ID in the add-on's viewer key table. The key material is never stored, logged, or audited; each mint writes an `AUTHOTHER` audit record (`mirisViewerKeyMint`). Responses carry `Cache-Control: no-cache, no-store`. Enforces Tier 1 `POST` on the route and Tier 2 `GET` on the asset. Deployed only when `app.addons.useMirisStreaming.enabled` is true."
+            description: "Returns a viewer key for the Miris asset recorded in the file's `miris_asset_uuid` metadata, after the asset distribution rule of the core download routes (distributable, and not quarantined while `app.compliance.quarantineBlocksDownload` is on) and the binding tag check the status route makes. VAMS creates a key for the one Miris asset that expires after `viewerKeyTtlMinutes` and records its key ID in the add-on's viewer key table. The version the key streams must pass the extension and content-type blocklist of the core stream route: the version the Miris asset was built from (`miris_source_version_id`), else the file's current object. The key material is never stored, logged, or audited; each mint writes an `AUTHOTHER` audit record (`mirisViewerKeyMint`) and a `FILEDOWNLOAD-STREAMED` record (`fileStream`, `streamType` `mirisViewerKey`) for the file, as the core stream route records a file it serves. Responses carry `Cache-Control: no-cache, no-store`. Enforces Tier 1 `POST` on the route and Tier 2 `GET` on the asset. Deployed only when `app.addons.useMirisStreaming.enabled` is true."
             requestBody:
                 required: true
                 content:
@@ -10015,7 +10037,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisViewerKeyResponse'
                 "400":
-                    description: "Invalid request body, the asset does not exist, the asset's storage bucket is not registered (`Asset location not found`), the asset is not distributable (`Asset not distributable`) or is quarantined (`Asset is quarantined and cannot be downloaded`), or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)."
+                    description: "Invalid request body, the asset does not exist (for a caller allowed to read it; a caller refused the asset gets 403 whether or not it exists), the asset's storage bucket is not registered (`Asset location not found`), the asset is not distributable (`Asset not distributable`) or is quarantined (`Asset is quarantined and cannot be downloaded`), the file's extension or content type is on the blocklist (`Unallowed file extension or content type in asset file`), or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)."
                     content:
                         application/json:
                             schema:
@@ -10027,7 +10049,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisStreamError'
                 "404":
-                    description: "The file is archived or no longer exists (`state: fileNotFound`), or it records no Miris stream (`state: notStreamed`)."
+                    description: "The file is archived or no longer exists (`state: fileNotFound`); it records no Miris stream (`state: notStreamed`); or the version in `miris_source_version_id` is not at the file's key, as after a move or rename (`state: sourceVersionNotFound`)."
                     content:
                         application/json:
                             schema:
@@ -16294,6 +16316,7 @@ components:
                         - invalidUuid
                         - notBound
                         - fileNotFound
+                        - sourceVersionNotFound
             required:
                 - message
         mirisViewerKeyRequest:
@@ -19758,7 +19781,7 @@ components:
                 revertMetadata:
                     type: boolean
                     default: false
-                    description: "Whether to revert metadata and attributes to the target version state. When true, replaces the asset-level metadata and the metadata/attributes of the files the revert restores with the target version's; other files keep theirs. Requires the metadata delete permission: the DELETE method on the asset's metadata route and delete access to the asset. Without it the request is refused with 403 before anything is written."
+                    description: "Whether to revert metadata and attributes to the target version state. When true, replaces the asset-level metadata and the metadata/attributes of the files the revert restores with the target version's; other files keep theirs. Requires the metadata delete permission: the DELETE method on the asset's metadata route, and on its file metadata route when the version holds files, and delete access to the asset. Without it the request is refused with 403 before anything is written."
         
         bucket:
             type: object
@@ -20837,7 +20860,7 @@ components:
                 primaryTypeOther:
                     type: string
                     maxLength: 30
-                    description: "Custom primary type when primaryType is 'other'"
+                    description: "Custom primary type when primaryType is 'other'. A value holding a control character, or '=?' followed later by '?=' (the RFC 2047 encoded-word form), is refused with 400."
             required:
                 - filePath
                 - primaryType
@@ -23167,8 +23190,8 @@ components:
             properties:
                 startingToken:
                     type: string
-                    maxLength: 1024
-                    description: "The previous call's `NextToken`, to continue that sweep or evaluation; omit it to start one."
+                    maxLength: 4096
+                    description: "The previous call's `NextToken`, unmodified, to continue that sweep or evaluation; omit it to start one. It is opaque, works only for the user it was issued to on the same schema or database, and expires 24 hours after it was issued."
         sweepSchemaResponse:
             type: object
             properties:

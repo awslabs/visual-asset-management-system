@@ -395,6 +395,8 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
                         setStreamInfo(null);
                         setError({ kind: "FILE_NOT_AVAILABLE" });
                     } else if (keyStatus === 404) {
+                        // No stream, or a stream built from a version that is not at the file's key
+                        // (`sourceVersionNotFound`, as after a move or rename): offer the upload.
                         setStreamInfo(null);
                         setNotStreamed({ filePath: status.filePath });
                         setLoading(false);

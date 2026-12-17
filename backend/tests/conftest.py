@@ -195,6 +195,17 @@ _abc_module = _s3mk_importlib_util.module_from_spec(_abc_spec)
 _abc_spec.loader.exec_module(_abc_module)
 sys.modules['common.auxBaseCollisions'] = _abc_module
 sys.modules['common'].auxBaseCollisions = _abc_module
+# storageAccessDenied is the one answer for a bucket or AWS KMS key grant S3 refuses; it builds no client and
+# imports only bucketOwnerMismatch (also pure) and models.common, so load both REAL modules by path.
+for _name in ('bucketOwnerMismatch', 'storageAccessDenied'):
+    _sad_spec = _s3mk_importlib_util.spec_from_file_location(
+        'common.' + _name,
+        os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', _name + '.py')
+    )
+    _sad_module = _s3mk_importlib_util.module_from_spec(_sad_spec)
+    sys.modules['common.' + _name] = _sad_module
+    _sad_spec.loader.exec_module(_sad_module)
+    setattr(sys.modules['common'], _name, _sad_module)
 # assetLocationConversion reads a v2.6 to v2.7 move's record from the asset row and deletes the old versions
 # it left through the S3 client its caller passes; it builds no client, so load the REAL module by path,
 # after assetLocations and s3MetadataKeys, which it imports.
@@ -243,6 +254,15 @@ _ts_module = _s3mk_importlib_util.module_from_spec(_ts_spec)
 _ts_spec.loader.exec_module(_ts_module)
 sys.modules['common.timestamps'] = _ts_module
 sys.modules['common'].timestamps = _ts_module
+# userRoleListing is the pure key helper of the user-role listing index (stdlib only), loaded real.
+_url_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.userRoleListing',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'userRoleListing.py')
+)
+_url_module = _s3mk_importlib_util.module_from_spec(_url_spec)
+_url_spec.loader.exec_module(_url_module)
+sys.modules['common.userRoleListing'] = _url_module
+sys.modules['common'].userRoleListing = _url_module
 # dynamoDbMetadataKeys is pure constants (no AWS deps), so load the REAL module
 # by path rather than a MagicMock (same approach as s3MetadataKeys above).
 _ddbmk_spec = _s3mk_importlib_util.spec_from_file_location(
@@ -701,6 +721,17 @@ sys.modules['common.notificationRecipients'] = _nr_module
 _nr_spec.loader.exec_module(_nr_module)
 sys.modules['common'].notificationRecipients = _nr_module
 
+# snsSubject holds the SNS subject rules sendEmail and the compliance notifications share (stdlib
+# only), so load the REAL module by path: a MagicMock would build subjects no test could compare.
+_sns_subject_spec = _importlib_util.spec_from_file_location(
+    'common.snsSubject',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'snsSubject.py')
+)
+_sns_subject_module = _importlib_util.module_from_spec(_sns_subject_spec)
+sys.modules['common.snsSubject'] = _sns_subject_module
+_sns_subject_spec.loader.exec_module(_sns_subject_module)
+sys.modules['common'].snsSubject = _sns_subject_module
+
 # ssmParameters is the bounded, cached single-parameter lookup that search, the indexers and the
 # secure-config handler import at module level. Its SSM client is built on first read, so the REAL
 # module loads with no AWS access; tests that read through it give it a fake client
@@ -713,6 +744,29 @@ _ssmp_module = _importlib_util.module_from_spec(_ssmp_spec)
 sys.modules['common.ssmParameters'] = _ssmp_module
 _ssmp_spec.loader.exec_module(_ssmp_module)
 sys.modules['common'].ssmParameters = _ssmp_module
+
+# boundedCall is the stdlib-only wall-clock deadline pagingToken and originVerify put around their
+# Secrets Manager reads, so load the REAL module by path before either.
+_bc_spec = _importlib_util.spec_from_file_location(
+    'common.boundedCall',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'boundedCall.py')
+)
+_bc_module = _importlib_util.module_from_spec(_bc_spec)
+sys.modules['common.boundedCall'] = _bc_module
+_bc_spec.loader.exec_module(_bc_module)
+sys.modules['common'].boundedCall = _bc_module
+
+# pagingToken seals the continuation tokens of every API listing. Its Secrets Manager client is built
+# on first read of the key, and the autouse fixture below gives each test a fixed key, so the REAL
+# module loads with no AWS access. Loaded after customLogging (it builds a safeLogger at import).
+_pt_spec = _importlib_util.spec_from_file_location(
+    'common.pagingToken',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'pagingToken.py')
+)
+_pt_module = _importlib_util.module_from_spec(_pt_spec)
+sys.modules['common.pagingToken'] = _pt_module
+_pt_spec.loader.exec_module(_pt_module)
+sys.modules['common'].pagingToken = _pt_module
 
 # deployTimeValues resolves the OpenSearch, web URL and map key values from the resource names, and
 # reads the parameters that held them before through ssmParameters when the names do not carry them
@@ -875,6 +929,19 @@ def _isolated_location_attribution_caches():
     _clear_location_attribution_caches()
     yield
     _clear_location_attribution_caches()
+
+
+@pytest.fixture(autouse=True)
+def _paging_token_test_key_and_binding():
+    """Listing continuation tokens (common.pagingToken) are sealed with a key read from Secrets
+    Manager and bound to the request a handler records. Each test gets a fixed test key and a
+    default binding, so a test that calls a listing function directly can issue and read tokens; a
+    test that calls lambda_handler gets the binding of its own event. Cleared after each test."""
+    from common import pagingToken
+    pagingToken._state.update(key=b"\x07" * 32, aead=None, aead_key=None, client=None,
+                              binding={"u": "test-user", "m": "GET", "p": "/test", "q": {}})
+    yield
+    pagingToken._state.update(key=None, aead=None, aead_key=None, client=None, binding=None, failure=None)
 
 
 @pytest.fixture(scope="function")
