@@ -103,6 +103,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **OpenSearch service-linked role grant limited to its service** — With provisioned Amazon OpenSearch Service, the custom resource role that creates the OpenSearch service-linked role is allowed `iam:CreateServiceLinkedRole` only with `iam:AWSServiceName` set to the OpenSearch service principal; the policy updates in place and the role is created as before.
 -   **File versions actions readable on a laptop screen** — The file versions table's Download, View and Revert To are icon buttons in each row, where at about 1280 px their labels wrapped one letter per line; each is still disabled for the same reasons and still says why. (issue #2322)
 -   **Combined GLBs read only downloaded files** — `glbassetcombine` and `bomassemble` read a GLB only from inside their download folder; a path with a `..` segment, or an absolute path or symlink leading out of the folder, is treated as not found.
+-   **Guardrail screening paced to the quota** — The SYSTEM GenAI metadata pipeline's embedding step paces its `ApplyGuardrail` calls to 25 text units per second, so the content chunks of one file no longer exceed the default quota on their own; the pipeline page documents the Region quotas and the reindexer for files a bulk upload left without metadata.
 
 **Other changes:**
 
