@@ -9,6 +9,7 @@ registration this directory depends on lives in `conftest.py`, which pytest load
 
 import base64
 import contextlib
+import copy
 import importlib.util
 import json
 import os
@@ -296,8 +297,39 @@ def stored_id_checks(live_object, action):
     return [(live_object, action), (archived_object, action)]
 
 
+def request_binding(event, user=USER):
+    """The caller and request a listing ties its tokens to on `event` (`pagingToken.bind_request`):
+    `user`, the method, the stage-relative path and the query parameters other than the paging
+    controls, as keyword arguments of `token_for` / `cursor_of`."""
+    from common import pagingToken
+    normalized = normalize_event(copy.deepcopy(event))
+    http = normalized["requestContext"]["http"]
+    return {"user": user, "method": http["method"], "path": http["path"],
+            "query": pagingToken._query_scope(normalized)}
+
+
+def sealed_token(cursor, event, user=USER):
+    """The token the listing on `event` would issue `user` to resume at `cursor`."""
+    from backend.tests.pagingTokenAssertions import token_for
+    return token_for(cursor, **request_binding(event, user))
+
+
+def token_cursor(token, event, user=USER):
+    """The cursor in a token the listing on `event` issued `user`."""
+    from backend.tests.pagingTokenAssertions import cursor_of
+    return cursor_of(token, **request_binding(event, user))
+
+
+def with_starting_token(event, cursor, user=USER):
+    """`event` sending, as `startingToken`, the token the listing would issue `user` for `cursor`."""
+    event["queryStringParameters"] = dict(event.get("queryStringParameters") or {},
+                                          startingToken=sealed_token(cursor, event, user))
+    return event
+
+
 def encode_token(value):
-    """A pagination token as the handlers emit one: Base64 of the JSON value."""
+    """A pagination token in the earlier, plain form: Base64 of the JSON value (the schema binding
+    listing's offset token still uses it; the other listings refuse it)."""
     return base64.b64encode(json.dumps(value).encode("utf-8")).decode("utf-8")
 
 

@@ -5,41 +5,41 @@ This page provides an overview of all VamsCLI command groups with links to detai
 :::info[Common Options]
 The following options appear on nearly every command and are not repeated in individual pages:
 
--   `--json-output` -- Output raw JSON response instead of formatted CLI display
--   `--json-input` -- Provide parameters as a JSON string or file path (where supported)
--   `--auto-paginate` -- Automatically fetch all pages of results
--   `--page-size` -- Number of items per API page
--   `--max-items` -- Maximum total items to fetch (used with `--auto-paginate`, default: 10,000)
--   `--starting-token` -- Pagination token for manual page navigation
-    :::
+- `--json-output` -- Output raw JSON response instead of formatted CLI display
+- `--json-input` -- Provide parameters as a JSON string or file path (where supported)
+- `--auto-paginate` -- Automatically fetch all pages of results
+- `--page-size` -- Number of items per API page
+- `--max-items` -- Maximum total items to fetch (used with `--auto-paginate`, default: 10,000)
+- `--starting-token` -- Pagination token for manual page navigation
+  :::
 
 ---
 
 ## Command Groups
 
-| Command Group                                                                                | Description                                                                                              | Detailed Reference                                                    |
-| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `setup`, `auth`, `features`, `profile`                                                       | Initial configuration, authentication, feature switches, and profile management                          | [Setup and Authentication](commands/setup-and-auth.md)                |
-| `database`                                                                                   | Create, update, delete, and list databases and bucket configurations                                     | [Database](commands/database.md)                                      |
-| `assets`, `asset-version`, `asset-links`, `assets export`, `assets download`                 | Asset CRUD, version management, relationship links, export, and download                                 | [Assets](commands/assets.md)                                          |
-| `zip-download`                                                                               | Create, list, get, download, cancel, and delete background zip, tar, and tar.gz archives                 | [Zip Downloads](commands/zip-downloads.md)                            |
-| `file`                                                                                       | Upload, list, info, create-folder, move, copy, archive, unarchive, delete, revert, set-primary           | [Files](commands/files.md)                                            |
-| `sync file`                                                                                  | Push/pull directory synchronization with an asset, transferring only changed files                       | [Sync](commands/sync.md)                                              |
-| `tag`, `tag-type`                                                                            | Tag and tag type management for asset categorization                                                     | [Tags](commands/tags.md)                                              |
-| `metadata`, `metadata-schema`                                                                | Metadata CRUD for assets, files, links, and databases; schema inspection                                 | [Metadata](commands/metadata.md)                                      |
-| `comment`, `subscription`                                                                    | Review comments on an asset version, and asset event subscriptions                                       | [Comments and Subscriptions](commands/comments-and-subscriptions.md)  |
-| `search`                                                                                     | Search assets and files using Amazon OpenSearch Service                                                  | [Search](commands/search.md)                                          |
-| `pipeline`, `pipeline template`, `pipeline tag-schema`                                       | Pipeline definitions, configuration templates, and template tag schemas                                  | [Pipelines](commands/pipelines.md)                                    |
-| `workflow`, `workflow trigger`, `workflow execute`                                           | Workflow CRUD, file-upload triggers, and asset-less multi-file execution                                 | [Workflows](commands/workflows.md)                                    |
-| `execution`                                                                                  | Global execution list, details, paged detail metadata, logs, abort, re-run, and permanent delete         | [Executions](commands/executions.md)                                  |
-| `role`, `role constraint`, `role user`                                                       | Role management, permission constraints, user-role assignments, and template import                      | [Permissions](commands/permissions.md)                                |
-| `user cognito`, `api-key`                                                                    | Amazon Cognito user management and API key management                                                    | [Users and API Keys](commands/users-and-keys.md)                      |
-| `compliance`, `compliance schema`, `compliance quarantine`, `compliance cascade`             | Compliance schemas, bindings, evaluation, quarantine, cascades, and the audit trail                      | [Compliance](commands/compliance.md)                                  |
-| `audit`                                                                                      | Search the audit logs: groups, search, results, show, stop, and CSV or NDJSON export                     | [Audit Log Search](commands/audit.md)                                 |
-| `industry engineering bom`, `industry engineering plm`, `industry spatial`                   | BOM assembly, PLM XML import, and spatial GLB combination                                                | [Industry](commands/industry.md)                                      |
-| `version`                                                                                    | Print the installed VamsCLI version (`vamscli version`, or `vamscli --version`); needs no setup or login | This page                                                             |
-| `edh workstation`, `edh catalog`, `edh admin`, `edh container`                               | EDH Workstations add-on: workstations, images, administration, AMI recipes, and container jobs           | [EDH Workstations](../developer/edh-workstations/cli-commands.md)     |
-| `data-catalog status`, `data-catalog schema`, `data-catalog reprocess`, `data-catalog query` | Asset Data Catalog add-on: catalog status and schemas, reprocessing, queries and results                 | [Asset Data Catalog](../developer/asset-data-catalog/cli-commands.md) |
+| Command Group                                                                                | Description                                                                                              | Detailed Reference                                                      |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `setup`, `auth`, `features`, `profile`                                                       | Initial configuration, authentication, feature switches, and profile management                          | [Setup and Authentication](commands/setup-and-auth.md)                  |
+| `database`                                                                                   | Create, update, delete, and list databases and bucket configurations                                     | [Database](commands/database.md)                                        |
+| `assets`, `asset-version`, `asset-links`, `assets export`, `assets download`                 | Asset CRUD, version management, relationship links, export, and download                                 | [Assets](commands/assets.md)                                            |
+| `zip-download`                                                                               | Create, list, get, download, cancel, and delete background zip, tar, and tar.gz archives                 | [Zip Downloads](commands/zip-downloads.md)                              |
+| `file`                                                                                       | Upload, list, info, create-folder, move, copy, archive, unarchive, delete, revert, set-primary           | [Files](commands/files.md)                                              |
+| `sync file`                                                                                  | Push/pull directory synchronization with an asset, transferring only changed files                       | [Sync](commands/sync.md)                                                |
+| `tag`, `tag-type`                                                                            | Tag and tag type management for asset categorization                                                     | [Tags](commands/tags.md)                                                |
+| `metadata`, `metadata-schema`                                                                | Metadata CRUD for assets, files, links, and databases; schema inspection                                 | [Metadata](commands/metadata.md)                                        |
+| `comment`, `subscription`                                                                    | Review comments on an asset version, and asset event subscriptions                                       | [Comments and Subscriptions](commands/comments-and-subscriptions.md)    |
+| `search`                                                                                     | Search assets and files using Amazon OpenSearch Service                                                  | [Search](commands/search.md)                                            |
+| `pipeline`, `pipeline template`, `pipeline tag-schema`                                       | Pipeline definitions, configuration templates, and template tag schemas                                  | [Pipelines](commands/pipelines.md)                                      |
+| `workflow`, `workflow trigger`, `workflow execute`                                           | Workflow CRUD, file-upload triggers, and asset-less multi-file execution                                 | [Workflows](commands/workflows.md)                                      |
+| `execution`                                                                                  | Global execution list, details, paged detail metadata, logs, abort, re-run, and permanent delete         | [Executions](commands/executions.md)                                    |
+| `role`, `role constraint`, `role user`                                                       | Role management, permission constraints, user-role assignments, and template import                      | [Permissions](commands/permissions.md)                                  |
+| `user cognito`, `api-key`                                                                    | Amazon Cognito user management and API key management                                                    | [Users and API Keys](commands/users-and-keys.md)                        |
+| `compliance`, `compliance schema`, `compliance quarantine`, `compliance cascade`             | Compliance schemas, bindings, evaluation, quarantine, cascades, and the audit trail                      | [Compliance](commands/compliance.md)                                    |
+| `audit`                                                                                      | Search the audit logs: groups, search, results, show, stop, and CSV or NDJSON export                     | [Audit Log Search](commands/audit.md)                                   |
+| `industry engineering bom`, `industry engineering plm`, `industry spatial`                   | BOM assembly, PLM XML import, and spatial GLB combination                                                | [Industry](commands/industry.md)                                        |
+| `version`                                                                                    | Print the installed VamsCLI version (`vamscli version`, or `vamscli --version`); needs no setup or login | This page                                                               |
+| `edh workstation`, `edh catalog`, `edh admin`, `edh container`                               | EDH Workstations add-on: workstations, images, administration, AMI recipes, and container jobs           | [EDH Workstations](../developer/addon/edh-workstations/cli-commands.md) |
+| `data-catalog status`, `data-catalog schema`, `data-catalog reprocess`, `data-catalog query` | Asset Data Catalog add-on: catalog status and schemas, reprocessing, queries and results                 | [Asset Data Catalog](../developer/asset-data-catalog/cli-commands.md)   |
 
 ---
 
@@ -153,6 +153,6 @@ vamscli industry spatial glbassetcombine -d my-db -a root-asset-id
 
 ## Additional Resources
 
--   [Getting Started](getting-started.md) -- First-time setup and authentication
--   [Installation and Profile Management](installation.md) -- Detailed installation and profiles
--   [Automation and Scripting](automation.md) -- JSON output, scripting patterns, and CI/CD integration
+- [Getting Started](getting-started.md) -- First-time setup and authentication
+- [Installation and Profile Management](installation.md) -- Detailed installation and profiles
+- [Automation and Scripting](automation.md) -- JSON output, scripting patterns, and CI/CD integration

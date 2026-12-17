@@ -32,7 +32,7 @@ vamscli comment list [OPTIONS]
 | `-v`, `--asset-version-id` | TEXT    | No       | Restrict the listing to one asset version |
 | `--page-size`              | INTEGER | No       | Number of items read per page             |
 | `--max-items`              | INTEGER | No       | Maximum total items to return             |
-| `--starting-token`         | TEXT    | No       | Token to resume from                      |
+| `--starting-token`         | TEXT    | No       | Not used by this listing (see below)      |
 | `--show-archived`          | FLAG    | No       | Also find an archived asset               |
 | `--json-output`            | FLAG    | No       | Output raw JSON response                  |
 
@@ -44,7 +44,7 @@ vamscli comment list -d my-database -a my-archived-asset --show-archived
 ```
 
 :::note[The listing returns no continuation token]
-`--page-size` and `--max-items` bound how much is read, and a token supplied to `--starting-token` is honoured, but the listing returns no token in its response. There is therefore no value to pass back to `--starting-token`, and a listing that stops at `--max-items` cannot be resumed from where it ended. Raise `--max-items` to read further.
+`--page-size` and `--max-items` bound how much is read, but the listing returns no token in its response. There is therefore no value to pass to `--starting-token`: any value is refused with `Invalid request (400): VAMS General Error: Invalid pagination token`. A listing that stops at `--max-items` cannot be resumed from where it ended. Raise `--max-items` to read further.
 
 Soft-deleted comments are not listed.
 :::
