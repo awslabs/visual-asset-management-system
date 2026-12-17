@@ -12071,7 +12071,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/DataCatalogQueryStartResponse"
                 "400":
-                    description: "A path identifier is malformed, the asset is not set for Data Catalog (`DATA_CATALOG_NOT_ENABLED_FOR_ASSET`, also for a deregistered catalog), the table is unknown or the body is invalid (`DATA_CATALOG_QUERY_INVALID`), the compiled statement is too large (`DATA_CATALOG_SCOPE_TOO_LARGE`), or the asset is quarantined."
+                    description: "A path identifier is malformed, the asset is not set for Data Catalog (`DATA_CATALOG_NOT_ENABLED_FOR_ASSET`, also for a deregistered catalog), the table is unknown or the body is invalid (`DATA_CATALOG_QUERY_INVALID`), the asset keeps a record of the table but its tables are not registered in AWS Glue (`DATA_CATALOG_TABLES_NOT_REGISTERED`, after an unarchive without files), the compiled statement is too large (`DATA_CATALOG_SCOPE_TOO_LARGE`), or the asset is quarantined."
                     content:
                         application/json:
                             schema:
@@ -16889,6 +16889,7 @@ components:
                     enum:
                         - DATA_CATALOG_NOT_ENABLED_FOR_ASSET
                         - DATA_CATALOG_CATALOG_FOLDER_CONFLICT
+                        - DATA_CATALOG_TABLES_NOT_REGISTERED
                         - DATA_CATALOG_QUERY_INVALID
                         - DATA_CATALOG_SCOPE_TOO_LARGE
                         - DATA_CATALOG_QUERY_NOT_FOUND

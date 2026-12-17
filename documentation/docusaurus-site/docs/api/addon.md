@@ -1331,10 +1331,11 @@ The Asset Data Catalog add-on keeps a queryable catalog of an opted-in asset's t
 
 Error bodies that carry a `code` use these UPPER_SNAKE values:
 
-| `code`                                 | HTTP | Message                                                              |
-| -------------------------------------- | ---- | -------------------------------------------------------------------- |
-| `DATA_CATALOG_NOT_ENABLED_FOR_ASSET`   | 400  | Asset is not set for Data Catalog                                    |
-| `DATA_CATALOG_CATALOG_FOLDER_CONFLICT` | 400  | The asset has a catalog/ folder without a valid catalog/schema.json. |
+| `code`                                 | HTTP | Message                                                                                              |
+| -------------------------------------- | ---- | ---------------------------------------------------------------------------------------------------- |
+| `DATA_CATALOG_NOT_ENABLED_FOR_ASSET`   | 400  | Asset is not set for Data Catalog                                                                    |
+| `DATA_CATALOG_CATALOG_FOLDER_CONFLICT` | 400  | The asset has a catalog/ folder without a valid catalog/schema.json.                                 |
+| `DATA_CATALOG_TABLES_NOT_REGISTERED`   | 400  | The asset's tables are not registered yet. Restore the asset's files so that the catalog is rebuilt. |
 
 The remaining codes belong to the query routes. The 409 answer is the one core answer for a disconnected bucket, `{"message": "The storage bucket of this asset is not connected to this deployment. ..."}`, returned by the asset schema and reprocess routes after the object-tier check and before any bucket read or write. The status and database schema routes read no bucket and keep answering for such an asset.
 
