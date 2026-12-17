@@ -235,6 +235,8 @@ def lambda_handler(event, context):
         "inputRelativePath": event.get("inputRelativePath", ""),
         "inputAssetRootS3Key": event.get("inputAssetRootS3Key", ""),
         "inputAssetRootBucket": event.get("inputAssetRootBucket", ""),
+        # The step's manifest, read by the container for the run asset's nested locations.
+        "inputManifestS3Location": event.get("inputManifestS3Location", ""),
         "outputBucketRegion": event.get("outputBucketRegion", ""),
         "inputMetadataS3Location": input_metadata_s3_location,
         "inputConfigurationS3Location": input_configuration_s3_location,

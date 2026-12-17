@@ -46,7 +46,10 @@
             "optionalExternalIsolatedSubnetIds": null,
             "optionalExternalPrivateSubnetIds": null,
             "optionalExternalPublicSubnetIds": null,
-            "vpcCidrRange": "10.1.0.0/16"
+            "vpcCidrRange": "10.1.0.0/16",
+            "isolatedSubnetCidrMask": 23,
+            "privateSubnetCidrMask": 26,
+            "publicSubnetCidrMask": 26
         },
         "openSearch": {
             "useServerless": {
@@ -142,14 +145,14 @@
                 "useFargateRenderer": false,
                 "useGenAiAnalysis": true,
                 "bedrockModels": {
-                    "analysisModelId": "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                    "analysisModelId": "us-gov.anthropic.claude-haiku-5-5",
                     "textModelId": "",
                     "analysisModelSupportsImages": true,
                     "embeddingModelId": "amazon.titan-embed-text-v2:0",
                     "embeddingDimensions": 1024,
                     "inference": {
                         "maxTokens": 2048,
-                        "temperature": 0.2
+                        "temperature": null
                     }
                 },
                 "lambdaLimits": {
@@ -184,7 +187,7 @@
                 "useCodeBuild": true,
                 "autoRegisterWithVAMS": true,
                 "autoRegisterAutoTriggerOnFileUpload": false,
-                "bedrockModelId": "",
+                "bedrockModelId": "us-gov.anthropic.claude-opus-5-5",
                 "openAi": {
                     "modelId": "",
                     "apiKeySecretArn": ""

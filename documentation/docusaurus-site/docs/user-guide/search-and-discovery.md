@@ -262,7 +262,7 @@ In Assets mode, you can select multiple assets using the checkboxes and perform 
 | **Unarchive Selected** | Restore a single archived asset. This button appears when exactly one archived asset is selected.                                                                                                                                         |
 | **Create Asset**       | Navigate to the upload page to create a new asset. From a database's asset page, the upload page opens with that database selected.                                                                                                       |
 
-The same actions appear in the **Asset list** view. Each is offered according to your role: an action your role does not allow, such as **Unarchive Selected** for a role built from the `database-user` or `database-readonly` template, is shown disabled with the reason, and VAMS still checks every request.
+The same actions appear in the **Asset list** view. Each is offered according to your role: an action your role does not allow, such as **Unarchive Selected** for a role built from the `database-user` or `database-readonly` template, is shown disabled with the reason, and VAMS still checks every request. On a database's asset page, **Create Asset** is offered only when your role may create assets in that database; on the page for all databases it is offered when your role includes asset creation, and the API decides for the database you choose when you submit.
 
 :::warning
 Permanently deleting an archived asset cannot be undone. The asset and all its files are removed from the system.

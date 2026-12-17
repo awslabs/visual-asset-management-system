@@ -3,10 +3,13 @@
 
 import boto3
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from common.timestamps import utc_now
 from boto3.dynamodb.conditions import Key
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.config import Config
+from botocore.exceptions import ClientError
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.constants import STANDARD_JSON_RESPONSE
@@ -14,7 +17,23 @@ from common.resourceNames import get_table_name, ResourceKeys
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
+from common.userRoleListing import (
+    USER_ROLE_LIST_INDEX_NAME,
+    USER_ROLE_LIST_KEY_ATTRIBUTE,
+    USER_ROLE_LIST_PARTITION,
+    USER_ROLE_LIST_PARTITION_ATTRIBUTE,
+    USER_ROLE_LIST_PRIVATE_ATTRIBUTES,
+    SEED_USER_LIST_KEY_TIME,
+    key_for_user_rows,
+    split_user_list_key,
+    user_list_key,
+    with_list_attributes,
+)
 from customLogging.auditLogging import log_action, log_auth_changes, audited_handler
+from common.pagingToken import (
+    bind_request, issue_token, read_optional_token, InvalidPagingTokenError,
+    PagingTokenUnavailableError,
+)
 from models.common import (
     validation_error_message,
     APIGatewayProxyResponseV2,
@@ -23,6 +42,7 @@ from models.common import (
     validation_error,
     general_error,
     authorization_error,
+    service_unavailable,
     VAMSGeneralErrorResponse
 )
 from models.roleConstraints import (
@@ -94,11 +114,12 @@ class AuthorizationDenied(Exception):
 # Utility Functions
 #######################
 
-def get_all_roles_for_user(user_id):
+def get_all_roles_for_user(user_id, consistent=False):
     """Get all roles for a specific user
     
     Args:
         user_id: The user ID
+        consistent: read with strong consistency (sees every write acknowledged before the read)
         
     Returns:
         List of role items from DynamoDB
@@ -107,12 +128,70 @@ def get_all_roles_for_user(user_id):
         resp = dynamodb_client.query(
             TableName=user_roles_table_name,
             KeyConditionExpression='userId = :id',
-            ExpressionAttributeValues={':id': {'S': user_id}}
+            ExpressionAttributeValues={':id': {'S': user_id}},
+            **({'ConsistentRead': True} if consistent else {})
         )
         return resp.get('Items', [])
     except Exception as e:
         logger.exception(f"Error getting roles for user {user_id}: {e}")
         raise VAMSGeneralErrorResponse(f"Error retrieving user roles.")
+
+
+def _plain_rows(items):
+    """DynamoDB-typed user-role rows as plain dicts."""
+    deserializer = TypeDeserializer()
+    return [{k: deserializer.deserialize(v) for k, v in item.items()} for item in items]
+
+
+def _in_list_index(row):
+    """Whether a plain row carries both listing index attributes, so the index holds it."""
+    return (row.get(USER_ROLE_LIST_PARTITION_ATTRIBUTE) == USER_ROLE_LIST_PARTITION
+            and bool(row.get(USER_ROLE_LIST_KEY_ATTRIBUTE)))
+
+
+def _converge_list_key(user_id):
+    """Give every row of `user_id` the user's one listing key (the smallest its rows carry).
+
+    Two requests that create the first rows of the same user at the same moment each derive a key
+    from their own clock, and the deploy-time seed writes its row with its own key whatever key the
+    user's other rows carry. Each writer runs this after its write, and the listing runs it for the
+    seeded users, with a strongly consistent read, so the read that comes last sees every row and moves
+    each one to the same key; the others agree on the same smallest key. A row without a key, or without
+    the index partition value, gets both too. Failure is logged, not raised: the roles are written.
+
+    Returns (key, rows): the key the user's rows now carry and the rows as read (with that key), or
+    (None, None) when the user could not be read or converged.
+    """
+    try:
+        rows = _plain_rows(get_all_roles_for_user(user_id, consistent=True))
+        target = key_for_user_rows(rows, user_id, "")
+        kept = []
+        for row in rows:
+            if _in_list_index(row) and row[USER_ROLE_LIST_KEY_ATTRIBUTE] == target:
+                kept.append(row)
+                continue
+            try:
+                dynamodb_client.update_item(
+                    TableName=user_roles_table_name,
+                    Key={"userId": {"S": row["userId"]}, "roleName": {"S": row["roleName"]}},
+                    UpdateExpression="SET #p = :p, #k = :k",
+                    ConditionExpression="attribute_exists(userId)",
+                    ExpressionAttributeNames={"#p": USER_ROLE_LIST_PARTITION_ATTRIBUTE,
+                                              "#k": USER_ROLE_LIST_KEY_ATTRIBUTE},
+                    ExpressionAttributeValues={":p": {"S": USER_ROLE_LIST_PARTITION},
+                                               ":k": {"S": target}},
+                )
+            except ClientError as e:
+                if e.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                    raise
+                continue    # deleted since it was read
+            row[USER_ROLE_LIST_PARTITION_ATTRIBUTE] = USER_ROLE_LIST_PARTITION
+            row[USER_ROLE_LIST_KEY_ATTRIBUTE] = target
+            kept.append(row)
+        return target, kept
+    except Exception as e:
+        logger.warning(f"Could not converge the listing key of a user ({type(e).__name__})")
+        return None, None
 
 
 def get_role(role_name):
@@ -305,12 +384,14 @@ def create_user_roles(request_model: CreateUserRolesRequestModel, claims_and_rol
     if is_any_user_role_already_existing(existing_items, user_id, role_names):
         raise VAMSGeneralErrorResponse("One or more roles already exist for this user")
 
+    created_on = utc_now().isoformat()
+    list_key = key_for_user_rows(_plain_rows(existing_items), user_id, created_on)
     items_to_insert = [
-        {
+        with_list_attributes({
             'userId': user_id,
             'roleName': role,
-            'createdOn': utc_now().isoformat()
-        }
+            'createdOn': created_on
+        }, list_key)
         for role in role_names
     ]
 
@@ -319,6 +400,7 @@ def create_user_roles(request_model: CreateUserRolesRequestModel, claims_and_rol
         with user_roles_table.batch_writer() as batch:
             for item in items_to_insert:
                 batch.put_item(Item=item)
+        _converge_list_key(user_id)
         
         timestamp = utc_now().isoformat()
         return UserRoleOperationResponseModel(
@@ -396,6 +478,8 @@ def update_user_roles(request_model: UpdateUserRolesRequestModel, claims_and_rol
     # Authorize every named row, collecting the ones that do not yet exist for the write
     roles_to_create_set = set(roles_to_create)
     user_roles_to_create = []
+    now_iso = utc_now().isoformat()
+    list_key = key_for_user_rows(_plain_rows(items), user_id, now_iso)
     for role in named_role_names:
         named_user_role = {
             'userId': user_id,
@@ -406,10 +490,8 @@ def update_user_roles(request_model: UpdateUserRolesRequestModel, claims_and_rol
         enforce_user_role(named_user_role, "POST", claims_and_roles)
 
         if role in roles_to_create_set:
-            user_roles_to_create.append(dict(
-                named_user_role,
-                createdOn=utc_now().isoformat()
-            ))
+            user_roles_to_create.append(with_list_attributes(
+                dict(named_user_role, createdOn=now_iso), list_key))
 
     # Prepare roles to delete with authorization checks
     user_roles_to_delete = []
@@ -452,6 +534,7 @@ def update_user_roles(request_model: UpdateUserRolesRequestModel, claims_and_rol
                 batch.put_item(Item=item)
             for keys in user_roles_to_delete:
                 batch.delete_item(Key=keys)
+        _converge_list_key(user_id)
 
         timestamp = utc_now().isoformat()
         return UserRoleOperationResponseModel(
@@ -539,105 +622,440 @@ def delete_user_roles(request_model: DeleteUserRolesRequestModel, claims_and_rol
         raise VAMSGeneralErrorResponse(f"Error deleting user roles.")
 
 
+def _read_user_roles_cursor(starting_token):
+    """The (createdOn, userId) of the last user a previous page returned, or None for page one.
+
+    The startingToken is a sealed token (common.pagingToken) this listing issued to this caller;
+    anything else, or a sealed cursor of another shape, raises InvalidPagingTokenError (400).
+    """
+    cursor = read_optional_token(starting_token)
+    if cursor is None:
+        return None
+    if not (isinstance(cursor, list) and len(cursor) == 2 and all(isinstance(part, str) for part in cursor)):
+        logger.warning("Refused a pagination token: not a user-role cursor")
+        raise InvalidPagingTokenError()
+    return tuple(cursor)
+
+
+#: Rows one listing request reads from the index before it returns what it has with a NextToken.
+#: Rows the caller may not read still cost a decision each, so the bound is on rows, not users.
+USER_LIST_MAX_ROWS_PER_REQUEST = 5000
+#: Rows one index Query asks for.
+USER_LIST_QUERY_PAGE_ROWS = 1000
+#: How long a container trusts a completed check that every row carries the index attributes.
+USER_LIST_VERIFY_TTL_SECONDS = 3600
+#: Rows one table Scan of that check evaluates; the time one request may spend on the check; the
+#: users healed together, and the threads that heal them.
+USER_LIST_VERIFY_PAGE_ROWS = 10000
+USER_LIST_VERIFY_BUDGET_SECONDS = 10
+USER_LIST_HEAL_BATCH = 64
+#: Below the 10 connections the module's DynamoDB client pools (botocore's default).
+USER_LIST_HEAL_THREADS = 8
+#: The largest table listed by scan while rows without the index attributes may remain. A larger
+#: table is not listed until the check has verified the index (the request answers 503 and heals), as
+#: a scan of it can outlast the API timeout and the index would leave users out.
+USER_LIST_HEALED_SCAN_MAX_ROWS = 10000
+
+#: What the check of the listing index reports.
+INDEX_COMPLETE = "complete"    # every row is known to be in the index
+INDEX_HEALED = "healed"        # this request healed a small table; the index may not show the rows yet
+INDEX_PARTIAL = "partial"      # rows without attributes remain; the check resumes on the next request
+
+# Per-container progress of the check that every row is in the listing index (_check_index_coverage).
+_index_check = {"verified_at": None, "scan_position": None}
+
+
+class ListIndexUnavailable(Exception):
+    """The listing index cannot answer this request; the caller lists by scanning the table."""
+
+
+LISTING_NOT_READY_RETRY_AFTER_SECONDS = 10
+
+
+class ListingNotReady(Exception):
+    """Rows of a large table still lack the index attributes; the request healed some and answers 503."""
+
+
+def _query_list_index(**kwargs):
+    """One Query of the listing index. A missing or not yet active index raises ListIndexUnavailable."""
+    try:
+        return dynamodb_client.query(TableName=user_roles_table_name,
+                                     IndexName=USER_ROLE_LIST_INDEX_NAME, **kwargs)
+    except ClientError as e:
+        code = e.response.get("Error", {}).get("Code")
+        if code in ("ValidationException", "ResourceNotFoundException"):
+            logger.warning(f"User role listing index cannot be queried ({code}); listing by scan")
+            raise ListIndexUnavailable()
+        raise
+
+
+def _heal_user(user_id):
+    """Give every row of `user_id` that lacks the index attributes the user's key.
+
+    The write is conditional on the row still existing without the attribute, so a row deleted since
+    it was read is not recreated and a row written meanwhile is not overwritten. A user whose rows carry
+    more than one key, or a key without the index partition value, is instead moved onto one key
+    (`_converge_list_key`). Returns whether it changed a row.
+    """
+    rows = get_all_roles_for_user(user_id)
+    plain = _plain_rows(rows)
+    list_key = key_for_user_rows(plain, user_id, "")
+    keys = {row[USER_ROLE_LIST_KEY_ATTRIBUTE] for row in plain if row.get(USER_ROLE_LIST_KEY_ATTRIBUTE)}
+    keyed_out_of_index = any(row.get(USER_ROLE_LIST_KEY_ATTRIBUTE) and not _in_list_index(row) for row in plain)
+    if len(keys) > 1 or keyed_out_of_index:
+        if _converge_list_key(user_id)[0] is None:
+            raise VAMSGeneralErrorResponse("Error preparing the user role listing.")
+        return True
+    changed = False
+    for row in rows:
+        if USER_ROLE_LIST_KEY_ATTRIBUTE in row:
+            continue
+        try:
+            dynamodb_client.update_item(
+                TableName=user_roles_table_name,
+                Key={"userId": row["userId"], "roleName": row["roleName"]},
+                UpdateExpression="SET #p = :p, #k = :k",
+                ConditionExpression="attribute_exists(userId) AND attribute_not_exists(#k)",
+                ExpressionAttributeNames={"#p": USER_ROLE_LIST_PARTITION_ATTRIBUTE,
+                                          "#k": USER_ROLE_LIST_KEY_ATTRIBUTE},
+                ExpressionAttributeValues={":p": {"S": USER_ROLE_LIST_PARTITION},
+                                           ":k": {"S": list_key}},
+            )
+            changed = True
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+    return changed
+
+
+def _check_index_coverage():
+    """Whether the listing index is known to hold every user-role row; rows it lacks are healed.
+
+    Rows written before the index existed, or by an older release while it was being deployed,
+    carry no index attributes and so are not in the index; rows written outside VAMS can also leave a
+    user's rows on two keys. This check scans the table for both and gives each such user's rows the
+    user's one key, in batches on several threads, until the scan ends or
+    USER_LIST_VERIFY_BUDGET_SECONDS has passed. A container that has found none from the start to the
+    end of one scan trusts that for USER_LIST_VERIFY_TTL_SECONDS (every writer sets the attributes and
+    converges the user's key).
+
+    Returns INDEX_COMPLETE; INDEX_HEALED when this request gave rows their attributes and scanned the
+    whole table, of at most USER_LIST_HEALED_SCAN_MAX_ROWS rows (the index takes a moment to show the
+    healed rows, so the request lists by scan); or INDEX_PARTIAL otherwise. The scan resumes where it
+    stopped on the container's next request.
+
+    The index is listed from only on INDEX_COMPLETE, so a listing never leaves a user out. While the
+    answer is INDEX_PARTIAL the caller answers 503 (try again): each such request heals more rows, so
+    a table of 65,000 users takes a handful of retries once after the upgrade.
+    """
+    now = time.monotonic()
+    verified_at = _index_check["verified_at"]
+    if verified_at is not None and now - verified_at < USER_LIST_VERIFY_TTL_SECONDS:
+        return INDEX_COMPLETE
+
+    deadline = now + USER_LIST_VERIFY_BUDGET_SECONDS
+    healed_any = False
+    whole_table = _index_check["scan_position"] is None
+    rows_scanned = 0
+    with ThreadPoolExecutor(max_workers=USER_LIST_HEAL_THREADS) as pool:
+        while True:
+            scan_kwargs = {
+                "TableName": user_roles_table_name,
+                "ExpressionAttributeNames": {"#k": USER_ROLE_LIST_KEY_ATTRIBUTE,
+                                             "#p": USER_ROLE_LIST_PARTITION_ATTRIBUTE},
+                "ProjectionExpression": "userId, #k, #p",
+                "Limit": USER_LIST_VERIFY_PAGE_ROWS,
+            }
+            resumed = bool(_index_check["scan_position"])
+            if resumed:
+                scan_kwargs["ExclusiveStartKey"] = _index_check["scan_position"]
+            response = dynamodb_client.scan(**scan_kwargs)
+            rows_scanned += response.get("ScannedCount", 0)
+            keys_by_user = {}
+            for item in response.get("Items", []):
+                in_index = (item.get(USER_ROLE_LIST_PARTITION_ATTRIBUTE, {}).get("S") == USER_ROLE_LIST_PARTITION
+                            and item.get(USER_ROLE_LIST_KEY_ATTRIBUTE, {}).get("S"))
+                keys_by_user.setdefault(item["userId"]["S"], set()).add(
+                    item[USER_ROLE_LIST_KEY_ATTRIBUTE]["S"] if in_index else None)
+            # A user with a row the index does not hold, or with rows on two keys; and the users at the
+            # page's edges, whose other rows may sit on the next or the previous page (the heal reads them all).
+            to_heal = [user for user, keys in keys_by_user.items() if None in keys or len(keys) > 1]
+            edges = list(keys_by_user)
+            if edges and resumed:
+                to_heal.append(edges[0])
+            if edges and "LastEvaluatedKey" in response:
+                to_heal.append(edges[-1])
+            to_heal = list(dict.fromkeys(to_heal))
+            for start in range(0, len(to_heal), USER_LIST_HEAL_BATCH):
+                if healed_any and time.monotonic() >= deadline:
+                    # This page is looked at again: users already healed no longer match.
+                    return INDEX_PARTIAL
+                if any(list(pool.map(_heal_user, to_heal[start:start + USER_LIST_HEAL_BATCH]))):
+                    healed_any = True
+            if "LastEvaluatedKey" not in response:
+                _index_check["scan_position"] = None
+                if healed_any:
+                    small = whole_table and rows_scanned <= USER_LIST_HEALED_SCAN_MAX_ROWS
+                    return INDEX_HEALED if small else INDEX_PARTIAL
+                _index_check["verified_at"] = time.monotonic()
+                return INDEX_COMPLETE
+            _index_check["scan_position"] = response["LastEvaluatedKey"]
+            if time.monotonic() >= deadline:
+                return INDEX_PARTIAL
+
+
+def _seeded_users():
+    """{userId: (key, rows)} of every user with a row under the deploy-time seed's listing key.
+
+    The seed writes the `admin` role of SYSTEM_USER and `app.adminUserId` without reading the user's other
+    rows (`SEED_USER_LIST_KEY_TIME`), so such a user's rows can carry two keys: after `app.adminUserId` is
+    moved to a user who already holds roles, or after the seeded role was removed and the seed ran again,
+    or when a row was written outside VAMS. Each listing request finds these few users in the index,
+    moves their rows onto one key and lists them from the rows it read here, so neither a split nor the
+    index's short delay in showing the moved rows can list such a user twice or with roles missing.
+    """
+    kwargs = {
+        "KeyConditionExpression": "#p = :p AND begins_with(#k, :s)",
+        "ExpressionAttributeNames": {"#p": USER_ROLE_LIST_PARTITION_ATTRIBUTE,
+                                     "#k": USER_ROLE_LIST_KEY_ATTRIBUTE},
+        "ExpressionAttributeValues": {":p": {"S": USER_ROLE_LIST_PARTITION},
+                                      ":s": {"S": f"{SEED_USER_LIST_KEY_TIME}#"}},
+        "ProjectionExpression": "userId",
+    }
+    user_ids = []
+    while True:
+        response = _query_list_index(**kwargs)
+        user_ids.extend(item["userId"]["S"] for item in response.get("Items", []))
+        if "LastEvaluatedKey" not in response:
+            break
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+    seeded = {}
+    for user_id in dict.fromkeys(user_ids):
+        key, rows = _converge_list_key(user_id)
+        if key is not None:
+            seeded[user_id] = (key, rows)
+    return seeded
+
+
+def _row_authorization_object(row):
+    """The userRole object a row is evaluated as: its stored fields without the index attributes."""
+    document = {k: v for k, v in row.items() if k not in USER_ROLE_LIST_PRIVATE_ATTRIBUTES}
+    document["object__type"] = "userRole"
+    return document
+
+
+def _list_users_from_index(cursor, max_items, casbin_enforcer):
+    """One page of users read from the listing index, in (createdOn, userId) order.
+
+    The index holds one entry per row, and the entries of a user are adjacent (they share the sort
+    value), so a user is complete when the next entry has another value. Every row is still decided
+    by Casbin, only for the rows the page reads; a user with no readable row is not listed and does
+    not count toward `max_items`. The page stops after `max_items` users plus one more readable user
+    (which makes the NextToken exact), or after USER_LIST_MAX_ROWS_PER_REQUEST rows with the cursor at
+    the last complete user.
+
+    The seeded users (`_seeded_users`) are listed at their one key from the rows read for them, and their
+    index entries under any other key are skipped. A user's `createdOn` in the answer is that of the first
+    role the answer lists for it; the order and the NextToken follow the stored key.
+    """
+    deserializer = TypeDeserializer()
+    seeded = _seeded_users()
+    names = {"#p": USER_ROLE_LIST_PARTITION_ATTRIBUTE}
+    values = {":p": {"S": USER_ROLE_LIST_PARTITION}}
+    condition = "#p = :p"
+    if cursor is not None:
+        # DynamoDB refuses a name or value the expression does not use, so these go in only here.
+        condition += " AND #k > :c"
+        names["#k"] = USER_ROLE_LIST_KEY_ATTRIBUTE
+        values[":c"] = {"S": user_list_key(cursor[0], cursor[1])}
+    query_kwargs = {
+        "KeyConditionExpression": condition,
+        "ExpressionAttributeNames": names,
+        "ExpressionAttributeValues": values,
+        "Limit": USER_LIST_QUERY_PAGE_ROWS,
+    }
+
+    users = []              # ({"userId", "roleName", "createdOn"}, (createdOn, userId) of its key)
+    group = None            # the user whose rows are being read: {"key", "userId", "rows"}
+    last_complete = None    # (createdOn, userId) of the last user fully read, readable or not
+    rows_read = 0
+    truncated = False
+
+    def close_group():
+        nonlocal group, last_complete
+        position = split_user_list_key(group["key"], group["userId"])
+        last_complete = position
+        if group["userId"] in seeded:
+            readable = [row for row in seeded[group["userId"]][1]
+                        if casbin_enforcer.enforce(_row_authorization_object(row), "GET")]
+        else:
+            readable = group["rows"]
+        if readable:
+            # The index returns a user's rows in no set order (they share the sort value); the
+            # table, and so the scan listing, returns them by role name.
+            users.append((_listed_user(group["userId"], readable), position))
+        group = None
+
+    while True:
+        response = _query_list_index(**query_kwargs)
+        for raw in response.get("Items", []):
+            row = {k: deserializer.deserialize(v) for k, v in raw.items()}
+            key = row.get(USER_ROLE_LIST_KEY_ATTRIBUTE)
+            if key is None:
+                continue
+            if row["userId"] in seeded and key != seeded[row["userId"]][0]:
+                # A seeded user's row on a key it has been moved off.
+                # shortcut: a seeded user moved onto a key behind the cursor of a walk already in
+                # progress (a seed run between two pages) is missing from the rest of that walk, and the
+                # next walk lists it; a cursor that named the users already returned would close that.
+                continue
+            if group is not None and group["key"] != key:
+                close_group()
+                if len(users) > max_items or rows_read >= USER_LIST_MAX_ROWS_PER_REQUEST:
+                    truncated = True
+                    break
+            rows_read += 1
+            if group is None:
+                group = {"key": key, "userId": row["userId"], "rows": []}
+            if row["userId"] not in seeded and casbin_enforcer.enforce(_row_authorization_object(row), "GET"):
+                group["rows"].append(row)
+        if truncated:
+            break
+        if "LastEvaluatedKey" not in response:
+            if group is not None:
+                close_group()
+            break
+        query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+    result = {"Items": [user for user, _ in users[:max_items]]}
+    if len(users) > max_items:
+        result["NextToken"] = issue_token(list(users[max_items - 1][1]))
+    elif truncated and last_complete is not None:
+        result["NextToken"] = issue_token(list(last_complete))
+    return result
+
+
+def _listed_user(user_id, readable_rows):
+    """The answer's entry for `user_id` from the rows of it the caller may read.
+
+    Its `createdOn` is that of the first role it lists (by role name), `""` when that row has none.
+    """
+    readable_rows = sorted(readable_rows, key=lambda row: row["roleName"])
+    return {"userId": user_id,
+            "roleName": [row["roleName"] for row in readable_rows],
+            "createdOn": readable_rows[0].get("createdOn") or ""}
+
+
+def _list_users_by_scan(cursor, max_items, casbin_enforcer):
+    """One page of users built from a scan of the whole table (the listing without the index)."""
+    deserializer = TypeDeserializer()
+    paginator = dynamodb_client.get_paginator('scan')
+
+    raw_user_roles = []
+    page_iterator = paginator.paginate(
+        TableName=user_roles_table_name,
+        PaginationConfig={
+            'MaxItems': 1000,
+            'PageSize': 1000,
+        }
+    ).build_full_result()
+
+    if len(page_iterator["Items"]) > 0:
+        raw_user_roles.extend(page_iterator["Items"])
+        while "NextToken" in page_iterator:
+            page_iterator = paginator.paginate(
+                TableName=user_roles_table_name,
+                PaginationConfig={
+                    'MaxItems': 1000,
+                    'PageSize': 1000,
+                    'StartingToken': page_iterator["NextToken"]
+                }
+            ).build_full_result()
+            if len(page_iterator["Items"]) > 0:
+                raw_user_roles.extend(page_iterator["Items"])
+
+    # Group every row first: a user's createdOn is the one its listing key carries, whichever rows
+    # the caller may read, which is what the index orders by (key_for_user_rows).
+    rows_by_user = {}
+    for user_role in raw_user_roles if casbin_enforcer is not None else []:
+        deserialized_document = {k: deserializer.deserialize(v) for k, v in user_role.items()}
+        rows_by_user.setdefault(deserialized_document["userId"], []).append(deserialized_document)
+
+    users = []
+    for user_id, user_rows in rows_by_user.items():
+        # The position is the user's key, whichever rows the caller may read. A user whose rows hold
+        # no createdOn (pre-V2 or hand-inserted) sorts first, under "".
+        position = split_user_list_key(key_for_user_rows(user_rows, user_id, ""), user_id)
+        # Check that the current user has permissions to GET the User Roles
+        readable = [row for row in sorted(user_rows, key=lambda row: row["roleName"])
+                    if casbin_enforcer.enforce(_row_authorization_object(row), "GET")]
+        if readable:
+            users.append((_listed_user(user_id, readable), position))
+
+    # The position is not unique in its createdOn part, so userId breaks the tie and makes the order
+    # total, which is what keeps the page boundaries identical between requests.
+    users.sort(key=lambda entry: entry[1])
+
+    # Resume strictly after the last user the previous page returned. That user need not
+    # still exist: the walk continues with the users that follow it in the order.
+    if cursor is not None:
+        users = [entry for entry in users if entry[1] > cursor]
+
+    result = {"Items": [user for user, _ in users[:max_items]]}
+    if len(users) > max_items:
+        result["NextToken"] = issue_token(list(users[max_items - 1][1]))
+    return result
+
+
 def get_user_roles(query_params):
     """Get all user roles with pagination
-    
+
+    Users the caller may read, each with the roles the caller may read, ordered by (createdOn,
+    userId). A page is the next `maxItems` users after the cursor; `pageSize` does not apply. The
+    NextToken seals the (createdOn, userId) of the page's last user, and the next page starts strictly
+    after it, so users that share a createdOn are each returned once.
+
+    The page is read from the listing index (UserRolesByCreatedOnGSI), so its cost follows the page
+    and not the table. While rows without the index attributes may exist (a table from before the
+    index), or when the index cannot be queried, the listing is built by scanning the whole table
+    instead, with the same order, the same tokens and the same authorization.
+
     Args:
         query_params: Query parameters for pagination
         
     Returns:
         Dictionary with Items and optional NextToken
     """
-    deserializer = TypeDeserializer()
-    paginator = dynamodb_client.get_paginator('scan')
-    
-    # Scan all user roles
-    try:
-        raw_user_roles = []
-        page_iterator = paginator.paginate(
-            TableName=user_roles_table_name,
-            PaginationConfig={
-                'MaxItems': 1000,
-                'PageSize': 1000,
-            }
-        ).build_full_result()
-        
-        if len(page_iterator["Items"]) > 0:
-            raw_user_roles.extend(page_iterator["Items"])
-            while "NextToken" in page_iterator:
-                page_iterator = paginator.paginate(
-                    TableName=user_roles_table_name,
-                    PaginationConfig={
-                        'MaxItems': 1000,
-                        'PageSize': 1000,
-                        'StartingToken': page_iterator["NextToken"]
-                    }
-                ).build_full_result()
-                if len(page_iterator["Items"]) > 0:
-                    raw_user_roles.extend(page_iterator["Items"])
-        
-        # Group by userId
-        grouped_data = {"Items": []}
-        
-        for user_role in raw_user_roles:
-            deserialized_document = {k: deserializer.deserialize(v) for k, v in user_role.items()}
-            
-            # Add Casbin Enforcer to check if the current user has permissions to GET the User Roles
-            deserialized_document.update({"object__type": "userRole"})
-            
-            if len(claims_and_roles["tokens"]) > 0:
-                casbin_enforcer = CasbinEnforcer(claims_and_roles)
-                if casbin_enforcer.enforce(deserialized_document, "GET"):
-                    user_id_exists = False
-                    for item in grouped_data["Items"]:
-                        if item["userId"] == deserialized_document["userId"]:
-                            # Found record so just add the roleName to the existing record
-                            item["roleName"].append(deserialized_document["roleName"])
-                            user_id_exists = True
-                            break
-                    
-                    if not user_id_exists:
-                        grouped_data["Items"].append({
-                            "userId": deserialized_document["userId"],
-                            "roleName": [deserialized_document["roleName"]],
-                            # createdOn is also the pagination token below, so a row stored
-                            # without it takes a CONSTANT default. A computed one (a timestamp
-                            # of now) differs on every request, so the token a client received
-                            # for one page would match nothing on the next and the page would
-                            # come back empty.
-                            "createdOn": deserialized_document.get("createdOn") or ""
-                        })
+    # Read the token before any table read: a refused token answers 400 Invalid pagination token.
+    cursor = _read_user_roles_cursor(query_params.get("startingToken"))
+    max_items = int(query_params["maxItems"])
 
-        # Sort the list results by createdOn for pagination. createdOn is not unique -- the
-        # grouping keeps the first row's value per userId -- so userId breaks the tie and makes
-        # the order total, which is what keeps the page boundaries identical between requests.
-        grouped_data["Items"].sort(key=lambda x: (x["createdOn"], x["userId"]))
-        
-        # Custom pagination
-        if "startingToken" in query_params and query_params["startingToken"]:
-            for item in grouped_data["Items"][:]:
-                if item["createdOn"] != query_params["startingToken"]:
-                    grouped_data["Items"].remove(item)
-                else:
-                    break
-        
-        # Prepare records for next page
-        next_is_token = False
-        start_removing_records = False
-        record_count = 0
-        for item in grouped_data["Items"][:]:
-            record_count += 1
-            if next_is_token:
-                grouped_data['NextToken'] = item["createdOn"]
-                next_is_token = False
-                start_removing_records = True
-            if start_removing_records:
-                grouped_data["Items"].remove(item)
-            if record_count == int(query_params["maxItems"]):
-                next_is_token = True
-        
-        return grouped_data
-        
+    try:
+        # One enforcer decides every row of the request.
+        casbin_enforcer = CasbinEnforcer(claims_and_roles) if len(claims_and_roles["tokens"]) > 0 else None
+        if casbin_enforcer is None:
+            return {"Items": []}
+
+        try:
+            coverage = _check_index_coverage()
+        except Exception as e:
+            logger.warning(f"User role listing index check failed ({type(e).__name__}); listing by scan")
+            coverage = INDEX_HEALED
+        if coverage == INDEX_PARTIAL:
+            # Some users may still lack the index attributes, and the table is too large to list by
+            # scan inside the API timeout: no answer is better than one that leaves users out.
+            raise ListingNotReady()
+        if coverage == INDEX_COMPLETE:
+            try:
+                return _list_users_from_index(cursor, max_items, casbin_enforcer)
+            except ListIndexUnavailable:
+                pass
+        return _list_users_by_scan(cursor, max_items, casbin_enforcer)
+
+    except (InvalidPagingTokenError, PagingTokenUnavailableError, ListingNotReady):
+        # A token that cannot be issued is a server error; the catch-all below would turn it
+        # into a 400.
+        raise
     except Exception as e:
         logger.exception(f"Error getting user roles: {e}")
         raise VAMSGeneralErrorResponse(f"Error retrieving user roles.")
@@ -680,6 +1098,12 @@ def handle_get_request(event):
     except ValidationError as v:
         logger.exception(f"Validation error in query parameters: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except ListingNotReady:
+        return service_unavailable(
+            body={"message": "The user role listing is being prepared after an upgrade. "
+                             f"Try again in {LISTING_NOT_READY_RETRY_AFTER_SECONDS} seconds; each attempt prepares more of it."},
+            event=event,
+            retry_after_seconds=LISTING_NOT_READY_RETRY_AFTER_SECONDS)
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": str(e)}, event=event)
     except Exception as e:
@@ -861,6 +1285,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for user roles service APIs"""
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     try:
         # Parse request

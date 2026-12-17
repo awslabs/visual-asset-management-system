@@ -2,8 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import re
+import unicodedata
 from customLogging.logger import safeLogger
 from common.validators import (
+    has_dot_dot_segment,
     bucket_existing_key_pattern,
     filename_pattern,
     id_pattern,
@@ -101,8 +104,14 @@ MAX_KEYS_PER_DOWNLOAD_REQUEST = 1500
 # Budget for the serialized bulk download response, counted as sent: the JSON body
 # escaped once more inside the Lambda proxy envelope. It leaves 64 KiB of headroom
 # under the 6 MiB Lambda response limit for the envelope's status code and headers,
-# which add a few hundred bytes, so 1,500 keys of letters and digits at the
-# 1,024-byte S3 key limit still fit.
+# which add a few hundred bytes. How many keys at the 1,024-byte S3 key limit fit
+# depends on the rest of each presigned URL (bucket name, Region, credential,
+# session token and version id): with the 1,200-character session token the unit
+# tests sign with, all 1,500 keys of letters and digits fit; with a 1,700-character
+# token, the full 1,500 are refused and about 1,440 fit (1,449 with a 32-character
+# version id per key, 1,475 without one). Two deployed tests fitted 1,486 and 1,480
+# (#2736): the count moves by a few keys between runs, because a signed URL's
+# length varies, so count on about 1,440 rather than an exact figure.
 MAX_DOWNLOAD_RESPONSE_BYTES = 6 * 1024 * 1024 - 64 * 1024
 
 # S3 caps an object key at 1024 UTF-8 bytes. An asset-relative path is combined
@@ -343,7 +352,7 @@ class CreateAssetRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         #Validate fields that require more scrutiny past the basic data type (str, bool, etc.) or custom validation logic
         logger.info("Validating custom parameters")
@@ -359,7 +368,7 @@ class CreateAssetRequestModel(BaseModel, extra='ignore'):
 
         # Reject path traversal sequences in bucketExistingKey (defense-in-depth)
         bucket_existing_key = values.get('bucketExistingKey', None)
-        if bucket_existing_key and '..' in bucket_existing_key:
+        if bucket_existing_key and has_dot_dot_segment(bucket_existing_key):
             message = "bucketExistingKey cannot contain path traversal sequences"
             logger.error(message)
             raise ValueError(message)
@@ -396,7 +405,7 @@ class UploadFileModel(BaseModel, extra='ignore'):
         return validate_asset_file_path('relativeKey', v, new_object=True, file_only=True)
     num_parts: Optional[int] = Field(None, ge=0, le=MAX_PARTS_PER_FILE)  # Allow 0 parts for zero-byte files; S3 max parts per object
     
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_size_or_parts(cls, values):
         """Ensure either file_size or num_parts is provided and validate part sizes"""
         if values.get('file_size') is None and values.get('num_parts') is None:
@@ -437,7 +446,7 @@ class InitializeUploadRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('assetId', 'databaseId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -542,7 +551,7 @@ class GetUploadStatusRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('assetId', 'databaseId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
         return values
@@ -575,7 +584,7 @@ class CompleteUploadRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('assetId', 'databaseId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -665,7 +674,7 @@ class CompleteExternalUploadRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('assetId', 'databaseId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -883,7 +892,7 @@ class CopyFileRequestModel(BaseModel, extra='ignore'):
         # destinationPath is the key this copy creates; sourcePath is an object that already exists.
         return validate_asset_file_path(field.name, v, new_object=(field.name == 'destinationPath'))
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         logger.info("Validating CopyFileRequestModel parameters")
         validate_asset_identifiers(values)
@@ -938,6 +947,15 @@ class RevertFileVersionResponseModel(BaseModel, extra='ignore'):
     revertedFromVersionId: str
     newVersionId: str
 
+# Amazon S3 decodes an RFC 2047 encoded word in a user-metadata value on write, so a primary type typed in that
+# form is not stored as typed and can carry control characters once decoded.
+_ENCODED_WORD_FORM = re.compile(r"=\?.*\?=", re.DOTALL)
+
+
+def _has_control_character(value: str) -> bool:
+    return any(unicodedata.category(ch) == 'Cc' for ch in value)
+
+
 class SetPrimaryFileRequestModel(BaseModel, extra='ignore'):
     """Request model for setting a file's primary type metadata"""
     filePath: str = Field(min_length=1, max_length=MAX_S3_KEY_LENGTH)
@@ -948,7 +966,7 @@ class SetPrimaryFileRequestModel(BaseModel, extra='ignore'):
     def validate_file_path(cls, v):
         return validate_asset_file_path('filePath', v)
     
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # Convert primaryType to lowercase
         primary_type = values.get('primaryType', '').lower()
@@ -971,6 +989,15 @@ class SetPrimaryFileRequestModel(BaseModel, extra='ignore'):
         if primary_type != 'other' and values.get('primaryTypeOther'):
             raise ValueError("primaryTypeOther should only be provided when primaryType is 'other'")
         
+        # Refuse a value S3 would not store as typed, without echoing it
+        primary_type_other = values.get('primaryTypeOther')
+        if primary_type_other:
+            if _has_control_character(primary_type_other):
+                raise ValueError("primaryTypeOther must not contain control characters")
+            if _ENCODED_WORD_FORM.search(primary_type_other):
+                raise ValueError("primaryTypeOther must not contain '=?' followed by '?=' "
+                                 "(the RFC 2047 encoded-word form)")
+
         # Validate primaryTypeOther length
         if values.get('primaryTypeOther'):
             (valid, message) = validate({
@@ -1032,7 +1059,7 @@ class IngestAssetInitializeRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -1098,7 +1125,7 @@ class IngestAssetCompleteRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -1363,7 +1390,7 @@ class UpdateAssetVersionRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('comment', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         comment = values.get('comment')
         version_alias = values.get('versionAlias')
@@ -1481,7 +1508,7 @@ class DownloadAssetRequestModel(BaseModel, extra='ignore'):
             return v
         return validate_asset_file_path('key', v)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         download_type = values.get('downloadType')
         version_id = values.get('versionId')
