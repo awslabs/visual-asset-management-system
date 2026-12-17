@@ -104,6 +104,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **File versions actions readable on a laptop screen** — The file versions table's Download, View and Revert To are icon buttons in each row, where at about 1280 px their labels wrapped one letter per line; each is still disabled for the same reasons and still says why. (issue #2322)
 -   **Combined GLBs read only downloaded files** — `glbassetcombine` and `bomassemble` read a GLB only from inside their download folder; a path with a `..` segment, or an absolute path or symlink leading out of the folder, is treated as not found.
 -   **Uninstall guide selects only its own deployment** — The uninstall guide reads the tables, repositories, user pool and OpenSearch domain to delete from the stack's AWS CloudFormation record and computes the OpenSearch Serverless names, rather than matching names with `contains()`, which also selected other deployments' resources. (issue #2766)
+-   **Uninstall guide deletes only its own deployment's buckets** — The uninstall guide reads the S3 buckets to back up, empty and delete from the stack's AWS CloudFormation record and prints the list before the delete loop, rather than selecting every bucket whose name contains the stack name, which also emptied and deleted other deployments' buckets (issue #2805).
 
 **Other changes:**
 
