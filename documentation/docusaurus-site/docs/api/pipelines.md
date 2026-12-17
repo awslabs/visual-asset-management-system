@@ -126,11 +126,11 @@ Same structure as [List all pipelines](#list-all-pipelines).
 
 ### Error responses
 
-| Status | Description                 |
-| ------ | --------------------------- |
-| `400`  | Invalid `databaseId` format |
-| `403`  | Not authorized              |
-| `500`  | Internal server error       |
+| Status | Description                                                                                           |
+| ------ | ----------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid `databaseId` format                                                                           |
+| `403`  | Not authorized, or the caller may not read the database (the same answer for an unknown `databaseId`) |
+| `500`  | Internal server error                                                                                 |
 
 ---
 
@@ -847,6 +847,8 @@ default template for this pipeline.
 ```
 
 A workflow step that names the template as its `defaultTemplateId` is reported the same way, in the same `warnings` array: runs of that workflow that use the step's default template fail until the workflow names a different default template for this pipeline.
+
+A workflow is named in a warning only when the caller may read it (GET on the workflow). Any other referencing workflow is counted instead, as `and N other workflow(s) not shown`. This changes only the text of the warnings; the delete is allowed or refused exactly as before.
 
 #### Error responses
 

@@ -1,4 +1,5 @@
 const path = require("path");
+const webpack = require("webpack");
 const CopyPlugin = require("copy-webpack-plugin");
 const fs = require("fs");
 
@@ -22,7 +23,13 @@ if (occtInstalled) {
         })
     );
 } else {
-    console.log("OCCT not installed - CAD format support will be unavailable");
+    console.log(
+        "OCCT not installed (optional dependency) - CAD format support will be unavailable"
+    );
+    // The optional require of occt-import-js in threejsInstall.js resolves to webpack's throwing
+    // missing-module stub, which threejsInstall.js catches at runtime; ignoring the module keeps
+    // webpack from reporting it as unresolved.
+    plugins.push(new webpack.IgnorePlugin({ resourceRegExp: /^occt-import-js$/ }));
 }
 
 module.exports = {
@@ -46,6 +53,19 @@ module.exports = {
             path: false,
             crypto: false,
         },
+    },
+    module: {
+        rules: [
+            {
+                // DRACOLoader names its default decoder files with `new URL(..., import.meta.url)`,
+                // which webpack would emit into dist as hashed copies of both decoder builds. The
+                // viewer sets its own decoder path (install.js copies the glTF build to draco/), so
+                // these defaults are never requested: keep their URLs, emit no files.
+                test: /[\\/]three[\\/]examples[\\/]jsm[\\/]libs[\\/]draco[\\/]/,
+                type: "asset/resource",
+                generator: { emit: false },
+            },
+        ],
     },
     plugins: plugins,
     optimization: {

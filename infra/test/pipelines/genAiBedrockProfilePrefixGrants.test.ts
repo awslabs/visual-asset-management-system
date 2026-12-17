@@ -22,7 +22,7 @@
 import { ACCOUNT, SynthResult, synthTemplate } from "../support/templateSynth";
 
 const MODEL = "anthropic.claude-sonnet-4-5-20250929-v1:0";
-const PREFIXES = ["jp", "au", "in"] as const;
+const PREFIXES = ["jp", "au", "in", "ca"] as const;
 
 /** Enable the three pipelines (and nothing else that grants Bedrock) with `modelId`. */
 function threePipelines(modelId: string) {
