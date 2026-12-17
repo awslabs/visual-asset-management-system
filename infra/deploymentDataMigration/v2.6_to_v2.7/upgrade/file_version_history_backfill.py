@@ -192,8 +192,8 @@ def marker_after(entries: List[Dict], version_id: str) -> Optional[str]:
 def change_fields(metadata: Optional[Dict]) -> Dict[str, str]:
     """The change fields a version's own metadata names (common.s3MetadataKeys.change_fields_from_metadata); a
     relocated version (``fileRelocate``) also gets ``relocatedBy``, as assetLocationFileToFolder writes it for a
-    copy whose source had no row."""
-    metadata = metadata or {}
+    copy whose source had no row. An encoded value (a non-ASCII user ID, asset ID or file path) is read as text."""
+    metadata = {key: file_to_folder.decode_metadata_value(value) for key, value in (metadata or {}).items()}
     source = metadata.get(CHANGE_SOURCE_METADATA_KEY) or CHANGE_SOURCE_DIRECT
     fields = {'changeSource': source}
     if source != CHANGE_SOURCE_DIRECT:

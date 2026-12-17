@@ -45,6 +45,7 @@ from common.s3MetadataKeys import (
     VAMS_STATUS_ARCHIVED,
     VAMS_STATUS_DELETED,
 )
+from common.storageAccessDenied import raise_if_storage_access_denied
 from common.validators import exceeds_s3_object_key_limit
 from customLogging.logger import safeLogger
 from models.common import VAMSGeneralErrorResponse
@@ -426,6 +427,7 @@ def check_file_eligibility(database_id: str, asset_id: str, s3_client, asset_buc
         if e.response['Error']['Code'] in ('405', 'MethodNotAllowed'):
             # This version is a delete marker
             raise VAMSGeneralErrorResponse(MSG_VERSION_ARCHIVED, status_code=STATUS_VERSION_ARCHIVED)
+        raise_if_storage_access_denied(e, "a download check")
         logger.exception(f"Error checking file: {e}")
         raise VAMSGeneralErrorResponse(MSG_FILE_CHECK_FAILED)
     if not is_allowed(final_key, head.get('ContentType', '')):

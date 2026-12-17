@@ -17,6 +17,17 @@ VAMS supports four pipeline execution types. Each type determines how the pipeli
 VAMS validates the form of the target a pipeline names -- an AWS Lambda function ARN or function name, an Amazon SQS queue URL, an Amazon EventBridge bus ARN -- and does not check that the resource exists or that it belongs to the deployment. IAM is the boundary. The shared VAMS workflow role that the generated AWS Step Functions state machines assume allows `lambda:InvokeFunction` and `sqs:SendMessage` on functions and queues in the deployment's own account and Region whose names contain the top-level `name` configuration value (default `vams`), plus Lambda functions matching `vams-*`, and `events:PutEvents` on event buses matching the same name pattern together with the account's `default` bus. A target outside those patterns is accepted when the pipeline is saved and the execution fails at invoke time with an access-denied error. A deployment may also allow exact cross-account targets by listing them in `app.pipelines.externalPipelineBridges[].invokeTargets`; those ARNs are added to the role verbatim (see [Externally owned pipelines](#externally-owned-pipelines-bridge-pattern)). Treat creating and updating pipelines as an administrator-equivalent capability and grant those routes only to roles trusted with that reach -- see [Pipeline permissions](../concepts/pipelines-and-workflows.md#pipeline-permissions).
 :::
 
+### Naming rule for pipelines outside the deployment
+
+A workflow can invoke a pipeline that VAMS did not create only when the target name passes the shared workflow role's allow-list. The pipeline is saved either way, and a target that fails the rule is refused at run time with an access-denied error.
+
+| Execution type | Target                              | Allowed when                                                                                                                                                                          |
+| -------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Lambda`       | Function name or ARN                | The function is in the deployment's account and Region and its name contains the top-level `name` configuration value (default `vams`), or starts with `vams-`.                       |
+| `SQS`          | Queue in the deployment's account   | The queue name contains the top-level `name` configuration value (default `vams`).                                                                                                    |
+| `EventBridge`  | Event bus                           | The bus name contains the top-level `name` configuration value, or the target is the account's `default` bus.                                                                         |
+| Any            | Resource that does not match a rule | List its exact ARN in `app.pipelines.externalPipelineBridges[].invokeTargets` (see [Externally owned pipelines](#externally-owned-pipelines-bridge-pattern)), or rename the resource. |
+
 :::tip[Job tags]
 The VAMS-deployed pipelines tag every AWS Batch job and Amazon ECS task they start with `vams:stackname` and `vams:pipeline`, ahead of tag-scoped job permissions in a later release. A custom pipeline that starts its own jobs may use the same tags. See [Job tags](overview.md#job-tags).
 :::
@@ -502,7 +513,7 @@ resolved["inputOutputS3AssetAuxiliaryFilesPath"]    # temporary working files
 resolved["inputVersionId"]                          # S3 version of the first input file ("" for none)
 ```
 
-Four behaviors are worth knowing:
+Seven behaviors are worth knowing:
 
 -   **Read the input at its recorded version.** Each manifest input file carries the S3 `versionId` the
     run reads it at: the version selected at launch, or the one current when the run started.
@@ -541,6 +552,33 @@ Four behaviors are worth knowing:
     downstream of the pipeline that must resolve the registered bucket row itself -- the vector
     indexer does, from the embedding event a pipeline publishes -- and is `""` only on an entry no
     asset row produced.
+-   **`assetNestedLocations` lists the assets stored inside each input asset.** VAMS writes it into
+    every step's manifest when the step starts: one record per input asset root in which other assets are
+    stored, `{"bucket", "assetRootS3Key", "locations"}`, matching an entry's `assetRootBucket` and
+    `assetRootS3Key`. A root with no record has none. `locations` is `null` when VAMS cannot list them
+    (the asset location index is not ready or cannot be read, or the manifest would list more than 2,000,
+    in which case the root that passes the bound and every later root are `null`).
+    The field is optional and most pipelines ignore it. A pipeline that reads a file of the run's asset
+    named by a run setting, rather than by an input, uses it to accept only the asset's own files: it
+    refuses a key one of the locations holds, and refuses every such file when the field, the root's
+    record or its `locations` cannot be read. The NVIDIA Cosmos control paths work this way. Read it
+    from the manifest only, never from the run's settings.
+-   **`inputAssets` names each input asset and whether VAMS would hand out its content.** VAMS writes
+    it into every step's manifest when the step starts: one record per distinct input asset,
+    `{"databaseId", "assetId", "assetName", "isDistributable", "quarantineBlocked"}`.
+    `quarantineBlocked` is `true` when `app.compliance.quarantineBlocksDownload` is on and the asset is
+    quarantined without a granted exception, and always `false` while the block is off. A value VAMS
+    could not read is `null`, and an asset that is no longer in VAMS has no record. A pipeline that
+    sends an asset's files out of VAMS refuses the run unless `isDistributable` is `true` and
+    `quarantineBlocked` is `false`, and refuses it when the field or the asset's record is missing. Take
+    the asset's name and state from here rather than from VAMS tables: a pipeline reads no VAMS table.
+-   **`customTemplateOverrideUsed` says whether the step's configuration is the pipeline's saved
+    template.** VAMS writes it into every step's manifest when the step starts: `true` when the run
+    supplied a custom template override for the step, and `false` otherwise (the configuration is the
+    chosen saved template with its tags filled in, or the step has none). The field is optional and most pipelines ignore
+    it. A pipeline that takes a setting only from its saved template, as the NVIDIA Isaac Lab custom
+    environment package settings are, refuses the setting when the field is `true` or missing. Read it
+    from the manifest only, never from the run's settings.
 
 ### The metadata envelope
 

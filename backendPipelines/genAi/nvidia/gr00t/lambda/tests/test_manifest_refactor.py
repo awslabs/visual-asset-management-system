@@ -209,6 +209,7 @@ class TestVamsExecuteGr00tFinetunePipeline:
         return {
             "inputFiles": [{"bucket": "abkt", "key": "xidM/asset/", "assetId": "xidM", "databaseId": "dbM",
                             "assetRootS3Key": "xidM/", "auxPreviewPrefix": "dbM/xidM/asset/preview"}],
+            "assetNestedLocations": [{"bucket": "abkt", "assetRootS3Key": "xidM/", "locations": []}],
             "outputs": {"bucket": "abkt", "files": "pipelines/p1/MJOB/output/E1/files/"},
             "auxBucket": "aux",
             "auxTempPrefix": "pipelines/gr00t/E1/",
@@ -280,11 +281,16 @@ class TestVamsExecuteGr00tFinetunePipeline:
             mod.lambda_handler({"body": json.dumps(self._body())}, MagicMock())
         cfg_from_s3 = json.loads(json.loads(invoke_a.call_args.kwargs["Payload"].decode("utf-8"))["gr00tConfig"])
 
-        # (b) read from inline payload (no manifest, S3 raises so fetch_* return {} -> inline used)
+        # (b) read from inline payload (only the manifest is readable, which the run needs to list the
+        # assets nested in its asset; the metadata and configuration reads fail so inline is used)
         s3_b = MagicMock()
-        s3_b.get_object.side_effect = Exception("no S3")
+
+        def manifest_only(Bucket, Key):  # noqa: N803 - boto3 kwarg names
+            if Key.endswith("manifest.json"):
+                return s3_a.get_object(Bucket=Bucket, Key=Key)
+            raise Exception("no S3")
+        s3_b.get_object.side_effect = manifest_only
         body_inline = self._body()
-        body_inline.pop("inputManifestS3Location")
         body_inline.pop("inputConfigurationS3Location")  # force inline inputParameters fallback
         invoke_b = MagicMock(return_value={"StatusCode": 200})
         with patch.object(mod, "s3_client", s3_b), patch.object(mod.lambda_client, "invoke", invoke_b):
@@ -299,31 +305,24 @@ class TestVamsExecuteGr00tFinetunePipeline:
         assert cfg_from_inline == expected
         assert cfg_from_s3 == cfg_from_inline
 
-    def test_legacy_fallback_without_manifest(self):
+    def test_legacy_fallback_without_manifest_is_refused(self):
+        # Without a manifest the run cannot list the assets stored inside its asset, and the container
+        # downloads the whole asset: the launch fails through the task token instead of queueing the job.
         mod = self._load()
         s3 = MagicMock()
         s3.get_object.side_effect = Exception("no manifest / no files")
         invoke = MagicMock(return_value={"StatusCode": 200})
+        sfn = MagicMock()
         body = self._body()
         body.pop("inputManifestS3Location")
         body.pop("inputConfigurationS3Location")
-        with patch.object(mod, "s3_client", s3), patch.object(mod.lambda_client, "invoke", invoke):
+        with patch.object(mod, "s3_client", s3), patch.object(mod, "sfn_client", sfn), \
+                patch.object(mod.lambda_client, "invoke", invoke):
             resp = mod.lambda_handler({"body": json.dumps(body)}, MagicMock())
-        assert resp["statusCode"] == 200
-        payload = json.loads(invoke.call_args.kwargs["Payload"].decode("utf-8"))
-        # No manifest -> legacy input path (asset-level path gets a trailing slash). assetId /
-        # databaseId no longer fall back to the SFN body; without a manifest they are empty.
-        assert payload["inputS3AssetPath"] == "s3://abkt/legacy/asset/"
-        assert payload["assetId"] == "" and payload["databaseId"] == ""
-        assert payload["outputS3AssetFilesPath"] == "s3://abkt/legacy/files/"
-        # The merge still happens on the legacy fallback path, with the same precedence: the input
-        # configuration overrides asset metadata, and metadata fills what it omits.
-        merged = json.loads(payload["gr00tConfig"])
-        assert merged["maxSteps"] == 100             # input configuration overrides metadata's 9999
-        assert merged["baseModelPath"] == "/m/base"  # metadata supplies what config omits
-        assert merged["batchSize"] == 8              # input configuration only
-        assert "inputMetadata" not in payload
-        assert "inputParameters" not in payload
+        assert resp["statusCode"] == 500
+        assert "could not list the assets stored inside" in resp["body"]
+        invoke.assert_not_called()
+        assert sfn.send_task_failure.call_count == 1
 
     def test_missing_task_token_errors(self):
         mod = self._load()

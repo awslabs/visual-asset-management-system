@@ -38,18 +38,22 @@ import {
     SYSTEM_GENAI_MIN_MAX_TOKENS,
     embeddingFamilySummary,
     embeddingModelFamily,
+    bedrockModelRejectsTemperature,
     bedrockProfilePrefixIssue,
     systemGenAiModelIdIssue,
 } from "./fields/bedrockModelFormats";
 import {
     g,
+    INTERNAL_ENDPOINT_HOST_MESSAGE,
     isAbsent,
     isBlank,
+    isInternalHostname,
     isUnset,
     isValidUrl,
     PARTITION_DNS_SUFFIXES,
     partitionForRegionName,
     SECRETSMANAGER_ARN_PATTERN,
+    urlHostname,
 } from "./ruleHelpers";
 import type { VpcRequiringFeature } from "./ruleHelpers";
 import { ADDON_RULES, ADDON_VPC_REQUIRING_FEATURES } from "./addon";
@@ -1107,7 +1111,7 @@ function bedrockProfilePrefixRules(
             severity: "error",
             fieldPaths: [path, "env.region"],
             appliesWhen: (c) => issue(c) === "foreign-prefix",
-            message: `${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp." and "in." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
+            message: `${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp.", "in." and "ca." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
         },
         {
             id: `${idPrefix}-prefix-unverified`,
@@ -2969,6 +2973,90 @@ const CORE_RULES: Rule[] = [
             "app.useAlb.certificateArn must be the ARN of an ACM certificate in the deployment's partition and Region. Replace any <...> placeholder from the configuration template with real values.",
     },
 
+    // ----- VPC subnet masks (config.ts: validateSubnetSizing, #2581) -----
+    // Mirrors the range, imported-VPC and ALB rules. The "subnets fit vpcCidrRange" rule is not
+    // mirrored: getConfig() computes the layout from the enabled features and the zone count.
+    {
+        id: "vpc-subnet-mask-range",
+        severity: "error",
+        fieldPaths: [
+            "app.useGlobalVpc.isolatedSubnetCidrMask",
+            "app.useGlobalVpc.privateSubnetCidrMask",
+            "app.useGlobalVpc.publicSubnetCidrMask",
+        ],
+        appliesWhen: (c) =>
+            [
+                "app.useGlobalVpc.isolatedSubnetCidrMask",
+                "app.useGlobalVpc.privateSubnetCidrMask",
+                "app.useGlobalVpc.publicSubnetCidrMask",
+            ].some((path) => {
+                const v = g(c, path);
+                return (
+                    v !== undefined &&
+                    v !== null &&
+                    (typeof v !== "number" || !Number.isInteger(v) || v < 16 || v > 28)
+                );
+            }),
+        message:
+            "Each subnet mask (isolatedSubnetCidrMask, privateSubnetCidrMask, publicSubnetCidrMask) must be a whole number from 16 to 28.",
+    },
+    {
+        id: "vpc-subnet-mask-external-vpc",
+        severity: "error",
+        fieldPaths: [
+            "app.useGlobalVpc.isolatedSubnetCidrMask",
+            "app.useGlobalVpc.privateSubnetCidrMask",
+            "app.useGlobalVpc.publicSubnetCidrMask",
+        ],
+        appliesWhen: (c) =>
+            hasExternalVpc(c) &&
+            [
+                ["app.useGlobalVpc.isolatedSubnetCidrMask", 23],
+                ["app.useGlobalVpc.privateSubnetCidrMask", 26],
+                ["app.useGlobalVpc.publicSubnetCidrMask", 26],
+            ].some(([path, dflt]) => {
+                const v = g(c, path as string);
+                return v !== undefined && v !== null && v !== dflt;
+            }),
+        message:
+            "The subnet masks size the subnets of a VPC that VAMS creates and cannot be combined with an imported VPC (optionalExternalVpcId). Set them back to 23, 26 and 26, or size the subnets in the VPC you import.",
+    },
+    {
+        id: "vpc-public-subnet-mask-alb",
+        severity: "error",
+        fieldPaths: ["app.useGlobalVpc.publicSubnetCidrMask"],
+        appliesWhen: (c) => {
+            const v = g(c, "app.useGlobalVpc.publicSubnetCidrMask");
+            return (
+                !!g(c, "app.useGlobalVpc.enabled") &&
+                !!g(c, "app.useAlb.enabled") &&
+                !!g(c, "app.useAlb.usePublicSubnet") &&
+                typeof v === "number" &&
+                v > 27
+            );
+        },
+        message:
+            "An Application Load Balancer in the public subnets needs subnets of /27 or larger. Use a publicSubnetCidrMask of 27 or lower.",
+    },
+
+    {
+        id: "vpc-isolated-subnet-mask-alb",
+        severity: "error",
+        fieldPaths: ["app.useGlobalVpc.isolatedSubnetCidrMask"],
+        appliesWhen: (c) => {
+            const v = g(c, "app.useGlobalVpc.isolatedSubnetCidrMask");
+            return (
+                !!g(c, "app.useGlobalVpc.enabled") &&
+                !!g(c, "app.useAlb.enabled") &&
+                !g(c, "app.useAlb.usePublicSubnet") &&
+                typeof v === "number" &&
+                v > 27
+            );
+        },
+        message:
+            "An internal Application Load Balancer (usePublicSubnet false) is placed in the isolated subnets and needs subnets of /27 or larger. Use an isolatedSubnetCidrMask of 27 or lower.",
+    },
+
     // ----- Stack name (config.ts: "app.baseStackName is required") -----
     // The builder has no CDK context or STACK_NAME environment to fall back to, so the field itself
     // must carry the value.
@@ -3863,7 +3951,7 @@ const CORE_RULES: Rule[] = [
             g(c, "app.authProvider.useCognito.enabled") &&
             g(c, "app.authProvider.useCognito.retainLegacyGroupsAttribute") == undefined,
         message:
-            "useCognito.retainLegacyGroupsAttribute is not set, so it defaults to true and the user pool keeps declaring the custom:groups attribute that existing deployments' user pools carry. Leave it unset or true for an existing deployment. A new deployment must set it to false, or creating the user pool fails with Amazon Cognito's attribute name error.",
+            "useCognito.retainLegacyGroupsAttribute is not set, so it defaults to true and the user pool declares the custom:groups attribute. That is right only for a user pool first created before v2.6.6, which already declares it. A deployment created on v2.6.6 or later, and a new deployment, must set it to false, because Amazon Cognito rejects the attribute name: adding it to a user pool created without it fails the update, and creating a user pool with it fails.",
     },
     ...additionalTokenAudienceRules(
         "app.authProvider.useCognito",
@@ -4167,7 +4255,7 @@ const CORE_RULES: Rule[] = [
                 severity: "error",
                 fieldPaths: [path, "env.region"],
                 appliesWhen: (c) => issue(c) === "foreign-prefix",
-                message: `pipelines.useSystemGenAiMetadata.bedrockModels.${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp." and "in." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
+                message: `pipelines.useSystemGenAiMetadata.bedrockModels.${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp.", "in." and "ca." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
             },
             {
                 id: `system-genai-${name}-model-prefix-unverified`,
@@ -4270,6 +4358,34 @@ const CORE_RULES: Rule[] = [
         },
         message:
             "pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature must be a number between 0 and 1, or null in config.json to send no temperature (for a model that rejects the parameter).",
+    },
+    // (config.ts: "a model that refuses a temperature") ----- With the GenAI layer on, a number with an
+    // analysis or text model in BEDROCK_MODELS_WITHOUT_TEMPERATURE fails every analysis request.
+    // applyDerived() writes null over the preset's 0.2 or a cleared field when such a model is chosen,
+    // so this catches any other number.
+    {
+        id: "system-genai-temperature-refused-by-model",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature",
+            "app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelId",
+            "app.pipelines.useSystemGenAiMetadata.bedrockModels.textModelId",
+        ],
+        appliesWhen: (c) =>
+            !!g(c, "app.pipelines.useSystemGenAiMetadata.enabled") &&
+            g(c, "app.pipelines.useSystemGenAiMetadata.useGenAiAnalysis") !== false &&
+            typeof g(
+                c,
+                "app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature"
+            ) === "number" &&
+            (bedrockModelRejectsTemperature(
+                g(c, "app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelId")
+            ) ||
+                bedrockModelRejectsTemperature(
+                    g(c, "app.pipelines.useSystemGenAiMetadata.bedrockModels.textModelId")
+                )),
+        message:
+            'The analysis or text model refuses a temperature (Amazon Bedrock answers "`temperature` is deprecated for this model", so every analysis request fails). Clear pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature (the builder then writes null) or set it to null in config.json.',
     },
     ...(
         [
@@ -4843,7 +4959,7 @@ const CORE_RULES: Rule[] = [
             "useGenAiCadStepAgent.maxRunSeconds cannot exceed agentCore.maxLifetimeSeconds when the runtime is agentcore.",
     },
 
-    // ----- Physna outbound endpoints (config.ts: "must use https, or the credentials VAMS sends to it travel in cleartext") -----
+    // ----- Physna outbound endpoints (outboundEndpoint.ts: "must use https, or the credentials VAMS sends to it travel in cleartext", "must name an external service") -----
     ...(
         [
             ["api-base", "app.addons.usePhysnaSync.apiBaseEndpoint", "apiBaseEndpoint"],
@@ -4878,27 +4994,10 @@ const CORE_RULES: Rule[] = [
             if (!g(c, "app.addons.usePhysnaSync.enabled")) return false;
             const value = String(g(c, path) ?? "");
             if (isBlank(value)) return false;
-            let host: string;
-            try {
-                host = new URL(value).hostname.toLowerCase().replace(/^\[|\]$/g, "");
-            } catch {
-                return false;
-            }
-            return (
-                host === "localhost" ||
-                host.endsWith(".localhost") ||
-                host.endsWith(".local") ||
-                host.endsWith(".internal") ||
-                host === "::1" ||
-                /^127\./.test(host) ||
-                /^169\.254\./.test(host) ||
-                /^10\./.test(host) ||
-                /^192\.168\./.test(host) ||
-                /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-                /^(fc|fd)[0-9a-f]{2}:/.test(host)
-            );
+            const host = urlHostname(value);
+            return host !== undefined && isInternalHostname(host);
         },
-        message: `usePhysnaSync.${label} points at a loopback, link-local, or private address. It is called by a Lambda that can read the VAMS asset buckets, so it must name an external service.`,
+        message: `usePhysnaSync.${label} ${INTERNAL_ENDPOINT_HOST_MESSAGE}`,
     })),
 
     // ----- Download as Zip
