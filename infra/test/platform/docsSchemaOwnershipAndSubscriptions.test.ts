@@ -301,7 +301,7 @@ describe("FIX-087: built-in ownership is documented where an operator will look"
         expect(text).toContain("### Step 4: Deploy the update");
         // The sibling caveat this one is placed next to; if it disappears, the placement claim changes.
         expect(text).toContain(
-            ":::warning[Default roles and constraints are rewritten when a release changes them]"
+            ":::warning[Default roles and constraints are rewritten when the seed content changes]"
         );
         expect(text).toContain(REREGISTER_TITLE);
     });

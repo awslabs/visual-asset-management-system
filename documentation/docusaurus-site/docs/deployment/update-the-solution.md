@@ -99,15 +99,16 @@ npx cdk diff
 
 :::
 
-:::warning[Default roles and constraints are rewritten when a release changes them]
+:::warning[Default roles and constraints are rewritten when the seed content changes]
 The seeded authorization defaults are an exception to the "unchanged resources are left untouched" rule
-above. When a release changes the shipped seed, which a version upgrade can do, the deployment — in-place
-or A/B — writes the defaults back to Amazon DynamoDB, replacing each record in full and re-creating any
+above. When a release or a configuration change changes the seed content, such as enabling an add-on that
+adds constraints or changing `app.adminUserId`, the deployment — in-place or A/B — writes the affected
+defaults back to Amazon DynamoDB, replacing each record in full and re-creating any
 that were deleted. This is intentional: read-only role constraints are added and adjusted between
 releases, and rewriting is how an existing deployment receives those changes without a migration step. A
-later redeploy of the same release does not rewrite them again.
+redeploy that leaves the seed content unchanged does not rewrite them again.
 
-After upgrading, re-check any edits made to the seeded `admin` and `basicReadOnly` roles and to the
+After upgrading or changing such configuration, re-check any edits made to the seeded `admin` and `basicReadOnly` roles and to the
 default constraints.
 
 The records rewritten are:
@@ -118,7 +119,7 @@ The records rewritten are:
 -   The user records for `app.adminUserId` (with `app.adminEmailAddress`) and `SYSTEM_USER`.
 
 Because each record is replaced in full, **a hand-edit to a default role, one of its constraints, or a
-seeded user record can be replaced when a release changes the seed**, including removed grants,
+seeded user record can be replaced when a release or a configuration change changes the seed**, including removed grants,
 attributes added to it, and an `mfaRequired` value changed through the web interface. Customize permissions in a separate role carrying
 its own constraints rather than by editing a default one; roles, user-role assignments, and constraints
 created through the web interface, the API, or the CLI are not touched by a deployment. See
@@ -680,7 +681,7 @@ only control available, and in v2.6 it is an administrator grant: the `database-
 seeded default administrator role carry it, while the `database-user`, `database-readonly`, and
 `global-readonly` templates and the seeded `basicReadOnly` role do not.
 
-The seeded default constraints are rewritten when a release changes them, so the `basicReadOnly` role loses the
+The seeded default constraints are rewritten when a release or a configuration change changes them, so the `basicReadOnly` role loses the
 grant when the update runs. **Constraints already stored in the deployment are not reconciled**: a role
 authored by hand or from an earlier copy of a template keeps its `/buckets` grant until that constraint
 is re-authored or the updated template is re-imported. Nothing reports the difference, so review the
