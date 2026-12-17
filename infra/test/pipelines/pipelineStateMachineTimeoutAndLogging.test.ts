@@ -33,6 +33,8 @@ import { SplatToolboxConstruct } from "../../lib/nestedStacks/pipelines/3dRecon/
 import { IsaacLabTrainingConstruct } from "../../lib/nestedStacks/pipelines/simulation/isaacLabTraining/constructs/isaacLabTraining-construct";
 import commercialTemplate from "../../config/config.template.commercial.json";
 import { newTestApp } from "../support/testApp";
+import { PointCloudLabelingConstruct } from "../../lib/nestedStacks/pipelines/analysis/pointCloudLabeling/constructs/pointCloudLabeling-construct";
+import { makePipelineHarness } from "../support/pipelineConstructHarness";
 
 const ACCOUNT = "123456789012";
 const REGION = "us-east-1";
@@ -331,5 +333,109 @@ describe("Isaac Lab training state machine", () => {
             expect(parentSeconds).toBeGreaterThan(0);
             expect(internalSeconds).toBeLessThan(parentSeconds);
         }
+    });
+});
+
+const PCL_BLOCK = {
+    enabled: true,
+    useCodeBuild: false,
+    autoRegisterWithVAMS: false,
+    autoRegisterAutoTriggerOnFileUpload: false,
+    instanceTypes: ["g5.2xlarge", "g6.2xlarge"],
+    maxVCpus: 96,
+    maxInputFileBytes: 17179869184,
+    weights: {
+        existingBucketName: "",
+        models: {
+            fcaf3d_scannet: {
+                key: "models/fcaf3d_scannet/model.pth",
+                sha256: "0123456789abcdef".repeat(4),
+                versionId: "",
+            },
+        },
+    },
+    pretrainedCheckpoints: { allowNonCommercial: false, acceptNonCommercialLicenseTerms: false },
+};
+
+/** The Point Cloud Labeling construct alone, on the shared pipeline harness. */
+const buildPointCloudLabeling = (id: string): Template => {
+    const h = makePipelineHarness(id, (c) => {
+        (c.app.pipelines as any).usePointCloudLabeling = PCL_BLOCK;
+    });
+    new PointCloudLabelingConstruct(h.stack, "PointCloudLabelingPipeline", {
+        config: h.config,
+        storageResources: h.storage,
+        vpc: h.vpc,
+        pipelineSubnets: h.subnets,
+        pipelineSecurityGroups: h.securityGroups,
+        lambdaCommonBaseLayer: h.lambdaCommonBaseLayer,
+        importGlobalPipelineWorkflowV2FunctionName: "importGlobalPipelineWorkflow",
+        codeBuildImage: h.codeBuildImage,
+    });
+    return Template.fromStack(h.stack);
+};
+
+describe("Point Cloud Labeling state machine", () => {
+    let template: Template;
+
+    beforeAll(() => {
+        template = buildPointCloudLabeling("PclTimeoutLoggingStack");
+    });
+
+    test("state machine, Batch state and job attempt nest strictly: attempt < state < machine", () => {
+        const { properties } = getStateMachine(template);
+        const asl = parseAsl(properties);
+
+        const jobDefinitions = Object.values(
+            template.findResources("AWS::Batch::JobDefinition")
+        ) as any[];
+        expect(jobDefinitions).toHaveLength(1);
+        expect(jobDefinitions[0].Properties.Timeout.AttemptDurationSeconds).toBe(7200);
+
+        expect(stateTimeouts(asl).PointCloudLabelingBatchJob).toBe(9900);
+        expect(asl.TimeoutSeconds).toBe(10800);
+
+        // The container sends the task-token callback, so each outer clock must outlive the inner.
+        expect(9900).toBeGreaterThan(7200);
+        expect(asl.TimeoutSeconds).toBeGreaterThan(stateTimeouts(asl).PointCloudLabelingBatchJob);
+        const notEnveloped = Object.entries(stateTimeouts(asl))
+            .filter(([, seconds]) => seconds >= asl.TimeoutSeconds)
+            .map(([name, seconds]) => `${name}=${seconds}s vs execution=${asl.TimeoutSeconds}s`);
+        expect(notEnveloped).toEqual([]);
+    });
+
+    test("logs ALL events without execution data to its own vended log group", () => {
+        const { properties } = getStateMachine(template);
+        expect(properties.LoggingConfiguration.Level).toEqual("ALL");
+        expect(properties.LoggingConfiguration.IncludeExecutionData).toBe(false);
+
+        const logGroupLogicalId =
+            properties.LoggingConfiguration.Destinations[0].CloudWatchLogsLogGroup.LogGroupArn[
+                "Fn::GetAtt"
+            ][0];
+        expect(logGroupLogicalId).toContain("PointCloudLabelingProcessingStateMachineLogGroup");
+        const logGroup = template.findResources("AWS::Logs::LogGroup")[logGroupLogicalId];
+        expect(logGroup).toBeDefined();
+        expect(logGroup.Properties.LogGroupName).toMatch(
+            /^\/aws\/vendedlogs\/VAMSstateMachine-PointCloudLabeling/
+        );
+    });
+
+    test("openPipeline receives the log group name and ARN it registers", () => {
+        const functions = Object.values(template.findResources("AWS::Lambda::Function")).filter(
+            (fn: any) => fn.Properties.Handler === "openPipeline.lambda_handler"
+        ) as any[];
+        expect(functions).toHaveLength(1);
+        const variables = functions[0].Properties.Environment.Variables;
+        expect(variables.STATE_MACHINE_LOG_GROUP_NAME).toBeDefined();
+        expect(variables.STATE_MACHINE_LOG_GROUP_ARN).toBeDefined();
+        expect(variables.ORCHESTRATION_BUS_NAME).toBeDefined();
+    });
+
+    test("state machine role can describe and terminate the .sync Batch job it submitted", () => {
+        const actions = roleActions(template, "StateMachineRoleDefaultPolicy");
+        expect(actions).toContain("batch:SubmitJob");
+        expect(actions).toContain("batch:DescribeJobs");
+        expect(actions).toContain("batch:TerminateJob");
     });
 });

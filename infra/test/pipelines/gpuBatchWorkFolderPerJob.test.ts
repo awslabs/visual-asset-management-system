@@ -15,6 +15,7 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import { BatchGpuPipelineConstruct } from "../../lib/nestedStacks/pipelines/constructs/batch-gpu-pipeline";
 import { SplatToolboxConstruct } from "../../lib/nestedStacks/pipelines/3dRecon/splatToolbox/constructs/splatToolbox-construct";
 import { makePipelineHarness } from "../support/pipelineConstructHarness";
+import { PointCloudLabelingConstruct } from "../../lib/nestedStacks/pipelines/analysis/pointCloudLabeling/constructs/pointCloudLabeling-construct";
 
 /** The single job definition's ContainerProperties. */
 const containerProperties = (template: Template): any => {
@@ -104,5 +105,75 @@ describe("GPU Batch construct without the workspace volume", () => {
         expect(tmpVolumes(props)).toHaveLength(0);
         // The shared memory mount is the one that remains.
         expect(props.MountPoints.map((mount: any) => mount.ContainerPath)).toEqual(["/dev/shm"]);
+    });
+});
+
+const PCL_BLOCK = {
+    enabled: true,
+    useCodeBuild: false,
+    autoRegisterWithVAMS: false,
+    autoRegisterAutoTriggerOnFileUpload: false,
+    instanceTypes: ["g5.2xlarge", "g6.2xlarge"],
+    maxVCpus: 96,
+    maxInputFileBytes: 17179869184,
+    weights: {
+        existingBucketName: "",
+        models: {
+            fcaf3d_scannet: {
+                key: "models/fcaf3d_scannet/model.pth",
+                sha256: "0123456789abcdef".repeat(4),
+                versionId: "",
+            },
+        },
+    },
+    pretrainedCheckpoints: { allowNonCommercial: false, acceptNonCommercialLicenseTerms: false },
+};
+
+/** The Point Cloud Labeling construct alone, on the shared pipeline harness. */
+const buildPointCloudLabeling = (id: string): Template => {
+    const h = makePipelineHarness(id, (c) => {
+        (c.app.pipelines as any).usePointCloudLabeling = PCL_BLOCK;
+    });
+    new PointCloudLabelingConstruct(h.stack, "PointCloudLabelingPipeline", {
+        config: h.config,
+        storageResources: h.storage,
+        vpc: h.vpc,
+        pipelineSubnets: h.subnets,
+        pipelineSecurityGroups: h.securityGroups,
+        lambdaCommonBaseLayer: h.lambdaCommonBaseLayer,
+        importGlobalPipelineWorkflowV2FunctionName: "importGlobalPipelineWorkflow",
+        codeBuildImage: h.codeBuildImage,
+    });
+    return Template.fromStack(h.stack);
+};
+
+describe("Point Cloud Labeling job work folder", () => {
+    let template: Template;
+
+    beforeAll(() => {
+        template = buildPointCloudLabeling("PclWorkFolderStack");
+    });
+
+    test("has one job definition and mounts a volume of the job's own at /tmp", () => {
+        const props = containerProperties(template);
+        const volumes = tmpVolumes(props);
+        expect(volumes).toHaveLength(1);
+        expect(volumes[0]).toBeDefined();
+        expect(volumes[0].Host).toBeUndefined();
+    });
+
+    test("no instance start-up script prepares a shared work folder", () => {
+        const templates = Object.values(
+            template.findResources("AWS::EC2::LaunchTemplate")
+        ) as any[];
+        expect(templates.length).toBeGreaterThan(0);
+        for (const launchTemplate of templates) {
+            const userData = launchTemplate.Properties.LaunchTemplateData.UserData;
+            const script =
+                typeof userData === "string"
+                    ? Buffer.from(userData, "base64").toString("utf8")
+                    : JSON.stringify(userData ?? "");
+            expect(script).not.toContain("/mnt/workspace");
+        }
     });
 });
