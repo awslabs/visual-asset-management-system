@@ -8,7 +8,7 @@
 Hardened XML parsing for the XML-based mesh formats (3MF, COLLADA).
 
 Every input is untrusted. A document is parsed with the standard library's expat parser, hardened the
-way ``defusedxml`` hardens it (ARCC BSC12, secure XML parsing): a document type declaration, an entity
+way ``defusedxml`` hardens it (secure XML parsing): a document type declaration, an entity
 declaration or an external entity reference aborts the parse, and parameter entities are never read.
 Neither format needs a DTD, so no legitimate file is refused, and no entity expansion ("billion
 laughs") or external fetch (XXE: local files, URLs) can happen. The tree is built with

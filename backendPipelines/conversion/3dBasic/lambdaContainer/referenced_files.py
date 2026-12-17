@@ -7,7 +7,7 @@ material library and the ``map_Kd`` textures it names, a PLY ``TextureFile``) fr
 before the model is loaded, and give the loader those files and nothing else.
 
 Every reference is untrusted input. This function's role can read every asset bucket, so a reference
-must not pull another asset's content into the converted model (ARCC BSC1, input validation by
+must not pull another asset's content into the converted model (input validation by
 allowlist). A reference is accepted only when it is a relative path that, normalised against the
 referring file's directory, stays inside the input's asset prefix; absolute paths, ``..`` escapes,
 URI schemes (``s3:``, ``http(s):``, ``file:``, a Windows drive), control characters and over-long
