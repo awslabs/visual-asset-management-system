@@ -71,7 +71,7 @@ describe("newTestApp disables asset staging", () => {
 });
 
 describe("jest.config.js bounds the worker pool", () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const config = require("../../jest.config.js");
 
     test("maxWorkers is set, and is a small number that does not scale with the core count", () => {

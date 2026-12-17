@@ -307,7 +307,7 @@ describe("govcloud with the custom domain on", () => {
         const csp = albCsp(s);
         expect(csp).toContain(`https://${longHost}`);
         const bytes = deployedBytes(csp);
-        // eslint-disable-next-line no-console
+
         console.log(`[alb csp] govcloud with a 60-character API domain: ${bytes} bytes of 1024`);
         expect(bytes).toBeLessThan(1024);
     });

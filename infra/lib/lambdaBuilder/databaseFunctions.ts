@@ -18,6 +18,7 @@ import {
     globalLambdaEnvironmentsAndPermissions,
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
+    grantPagingTokenSecretRead,
 } from "../helper/security";
 import {
     VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV,
@@ -125,6 +126,7 @@ export function buildDatabaseService(
     storageResources.sqs.complianceJobDLQ.grantSendMessages(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
 

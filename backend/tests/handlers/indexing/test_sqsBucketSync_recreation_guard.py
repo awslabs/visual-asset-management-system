@@ -174,6 +174,16 @@ class TestProcessS3RecordCreateGuard:
         m.create_new_asset.assert_not_called()
         assert success is True and should_index is True
 
+    def test_resolves_no_database_when_object_gone(self):
+        # The existence check runs before the database is resolved, which can create the registration's
+        # auto-generated database: a stale event leaves no empty database behind (#2709).
+        m = _load()
+        self._wire_create_branch(m, object_exists=False)
+        m.get_or_create_fallback_database = MagicMock(return_value="db-1")
+        m.process_s3_record(self._record())
+        m.get_or_create_database_for_bucket.assert_not_called()
+        m.get_or_create_fallback_database.assert_not_called()
+
     def test_creates_when_object_present(self):
         m = _load()
         self._wire_create_branch(m, object_exists=True)

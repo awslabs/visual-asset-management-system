@@ -39,6 +39,8 @@ from common.compliance.quarantineGuard import (
     QuarantineBlockedResponse, check_quarantine_block, quarantine_refusal,
 )
 from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.storageAccessDenied import raise_if_storage_access_denied
+from botocore.exceptions import ClientError
 from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.assetsV3 import (
@@ -196,21 +198,26 @@ def resolve_and_sign_file_key(databaseId, assetId, asset_bucket, asset_base_key,
     def check_key_quarantine(final_key, version_pinned):
         check_quarantine_block(databaseId, assetId, object_key=None if version_pinned else final_key)
 
-    final_key, version_id = check_file_eligibility(
-        databaseId, assetId, s3, asset_bucket, asset_base_key, raw_key,
-        version_id=version_id,
-        asset_version_id=asset_version_id,
-        asset_version_alias=asset_version_alias,
-        resolve_file_version=resolve_file_version_from_asset_version,
-        resolve_alias=resolve_asset_version_id_from_alias,
-        max_workers=MAX_PARALLEL_S3_WORKERS,
-        list_objects=list_all_objects,
-        is_allowed=validateUnallowedFileExtensionAndContentType,
-        object_exists=check_s3_object_exists,
-        check_key_quarantine=check_key_quarantine if check_quarantine_for_key else None,
-        nested=nested_locations_of_asset(asset_table, buckets_table, None, asset_bucket, asset_base_key,
-                                         asset_table_name=asset_storage_table_name),
-    )
+    try:
+        final_key, version_id = check_file_eligibility(
+            databaseId, assetId, s3, asset_bucket, asset_base_key, raw_key,
+            version_id=version_id,
+            asset_version_id=asset_version_id,
+            asset_version_alias=asset_version_alias,
+            resolve_file_version=resolve_file_version_from_asset_version,
+            resolve_alias=resolve_asset_version_id_from_alias,
+            max_workers=MAX_PARALLEL_S3_WORKERS,
+            list_objects=list_all_objects,
+            is_allowed=validateUnallowedFileExtensionAndContentType,
+            object_exists=check_s3_object_exists,
+            check_key_quarantine=check_key_quarantine if check_quarantine_for_key else None,
+            nested=nested_locations_of_asset(asset_table, buckets_table, None, asset_bucket, asset_base_key,
+                                             asset_table_name=asset_storage_table_name),
+        )
+    except ClientError as e:
+        # No URL is issued for a file the role cannot read
+        raise_if_storage_access_denied(e, "a download check")
+        raise
 
     # Generate presigned URL
     try:
@@ -273,6 +280,23 @@ def bulk_response_bytes(response):
     """
     return len(json.dumps(json.dumps(response.dict())))
 
+def estimate_bulk_response_bytes(keys):
+    """A lower bound on the size of the bulk response for these keys, from the keys alone.
+
+    Counts, per key, its entry in the file list, encoded the way bulk_response_bytes measures it.
+    The file list carries every requested key, whether its URL is signed or not. A key's URL is
+    left out, because a key that does not exist or cannot be downloaded gets no URL, and so is
+    everything else in the response (URL host, prefix, signature, disposition, error messages).
+    A request refused on this figure would therefore also be refused by the exact check after
+    signing, whichever of its keys sign.
+    """
+    total = 0
+    for entry in keys:
+        raw_key = entry['key']
+        # json.dumps(json.dumps(k)) adds a 6-character wrapper that the whole response only pays once
+        total += len(json.dumps(json.dumps(raw_key))) - 6
+    return total
+
 def download_asset_files_bulk(databaseId, assetId, request_model):
     """Generate download URLs for multiple files of the same asset
 
@@ -290,6 +314,19 @@ def download_asset_files_bulk(databaseId, assetId, request_model):
         DownloadAssetResponseModel instance with per-file entries
     """
     asset_bucket, asset_base_key = get_distributable_asset_context(databaseId, assetId)
+
+    # Refuse a request whose file list alone is over the budget before any URL is signed. The exact
+    # check after signing stays as the backstop. This one counts only what the response carries for
+    # every key, so it cannot refuse a request that would fit, even when some keys do not sign.
+    # shortcut: within the 1,024-byte key limit and the 1,500-key cap, only keys of control characters
+    # reach the budget from the file list alone; any other over-budget request is signed in full and
+    # refused by the exact check. Upgrade if signing work on doomed requests matters (check eligibility
+    # for all keys first, estimate with the URL share of the eligible keys, then sign).
+    if estimate_bulk_response_bytes(request_model.keys) > MAX_DOWNLOAD_RESPONSE_BYTES:
+        logger.warning("Bulk download request over the response budget; request refused",
+                       extra={'keyCount': len(request_model.keys)})
+        raise VAMSGeneralErrorResponse(
+            "Download request too large; split the keys across several requests")
 
     def _sign_one(entry):
         # entry is {'key': str, 'versionId': Optional[str]} (normalized in the model)

@@ -29,7 +29,7 @@ jest.mock("../services/ComplianceService", () => ({
 }));
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/ComplianceService");
 
 const CASCADE_ID = "0f6f9c1e-1111-4222-8333-444455556666";
