@@ -18,6 +18,7 @@ import { IAMArn } from "../../../../helper/service-helper";
 import { storageResources } from "../../../storage/storageBuilder-nestedStack";
 import {
     addCatalogSqsEventSource,
+    capConcurrencyWithReservation,
     grantCatalogQueueConsume,
     grantCatalogQueueSend,
 } from "../lambdaBuilder/assetDataCatalogFunctions";
@@ -143,10 +144,11 @@ export class CatalogLauncherConstruct extends Construct {
 
         // One event source mapping. GovCloud and EU Sovereign Lambda reject `Tags` on a mapping, so the
         // restricted branch builds the L1 and deletes the property CDK's tag propagation would set.
+        // The concurrency cap is the mapping's `ScalingConfig` everywhere except the restricted partitions, where
+        // it is the function's reserved concurrency instead (the asset-sync mapping follows the same rule).
         const settings = {
             batchSize: 1,
             reportBatchItemFailures: true,
-            maxConcurrency,
         };
         if (config.app.govCloud.enabled) {
             const esm = new lambda.EventSourceMapping(this, "CatalogLaunchSqsEventSource", {
@@ -154,11 +156,12 @@ export class CatalogLauncherConstruct extends Construct {
                 target: this.function,
                 ...settings,
             });
+            capConcurrencyWithReservation(this.function, maxConcurrency);
             (esm.node.defaultChild as lambda.CfnEventSourceMapping).addPropertyDeletionOverride(
                 "Tags"
             );
         } else {
-            addCatalogSqsEventSource(this.function, this.queue, settings);
+            addCatalogSqsEventSource(this.function, this.queue, { ...settings, maxConcurrency });
         }
 
         NagSuppressions.addResourceSuppressions(

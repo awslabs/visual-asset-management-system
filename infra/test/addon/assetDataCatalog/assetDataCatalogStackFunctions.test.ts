@@ -218,7 +218,8 @@ describe("the reconcile storm is bounded", () => {
     // The sweep sends one reconcile body per asset when the add-on is switched on over existing assets. Asset
     // sync calls Glue, S3 and DynamoDB for each, so its mapping caps the concurrent invocations; file sync, which
     // follows user uploads, is not capped. Lambda's ScalingConfig on an SQS mapping is unconfirmed in GovCloud and
-    // EU Sovereign, so those templates carry none (the add-on is off there by default).
+    // EU Sovereign, so the launcher and asset-sync mappings carry none there and the same number is the function's
+    // reserved concurrency instead (the restricted-partition validation decides whether ScalingConfig works there).
     test.each(ALL_TEMPLATES)("the asset sync mapping's cap on %s", (name) => {
         const s = assetDataCatalogSynth(name);
         const mappingOf = (f: string) =>
@@ -229,13 +230,42 @@ describe("the reconcile storm is bounded", () => {
             );
         const restricted = configOf(name).app.govCloud.enabled;
         const cap = mappingOf("assetDataCatalogAssetSync").properties.ScalingConfig;
+        const reserved = (f: string) => fn(s, f).raw.Properties.ReservedConcurrentExecutions;
         if (restricted) {
             expect(cap).toBeUndefined();
+            expect(reserved("assetDataCatalogAssetSync")).toBe(5);
         } else {
             expect(cap.MaximumConcurrency).toBe(5);
+            expect(reserved("assetDataCatalogAssetSync")).toBeUndefined();
         }
         expect(mappingOf("assetDataCatalogFileSync").properties.ScalingConfig).toBeUndefined();
+        expect(reserved("assetDataCatalogFileSync")).toBeUndefined();
     });
+
+    test.each(ALL_TEMPLATES)(
+        "the launcher mapping and function carry the same cap rule on %s",
+        (name) => {
+            const s = assetDataCatalogSynth(name);
+            const launcher = only(
+                inAddon(s.ofType("AWS::Lambda::Function")).filter(
+                    (r) =>
+                        r.properties.Handler === `${HANDLER_PREFIX}catalogLauncher.lambda_handler`
+                )
+            );
+            const esm = only(
+                inAddon(s.ofType("AWS::Lambda::EventSourceMapping")).filter((m) =>
+                    refsTo(m.properties.FunctionName, launcher.logicalId)
+                )
+            );
+            if (configOf(name).app.govCloud.enabled) {
+                expect(esm.properties.ScalingConfig).toBeUndefined();
+                expect(launcher.properties.ReservedConcurrentExecutions).toBe(5);
+            } else {
+                expect(esm.properties.ScalingConfig.MaximumConcurrency).toBe(5);
+                expect(launcher.properties.ReservedConcurrentExecutions).toBeUndefined();
+            }
+        }
+    );
 
     test("control: the restricted templates are among the ones synthesized", () => {
         expect(
@@ -331,7 +361,7 @@ describe("the launcher instance", () => {
                 refsTo(m.properties.FunctionName, launcher.logicalId)
             )
         );
-        expect(esm.properties.ScalingConfig.MaximumConcurrency).toBe(5);
+        expect(esm.properties.ScalingConfig.MaximumConcurrency).toBe(5); // commercial template
         // The launcher mapping is always enabled.
         expect(esm.properties.Enabled).not.toBe(false);
     });

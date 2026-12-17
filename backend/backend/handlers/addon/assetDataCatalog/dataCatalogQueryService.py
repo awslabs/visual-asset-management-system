@@ -67,6 +67,7 @@ from common.compliance.quarantineGuard import QuarantineBlockedResponse, quarant
 from common.dynamodb import batch_get_items, get_asset_record
 from common.eventLogSummary import event_log_summary
 from common.fileAttribution import nested_locations_of_asset
+from common.addonResourceNames import AddonResourceKeys
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import s3_client_for_bucket
 from common.validators import validate
@@ -401,7 +402,7 @@ try:
     asset_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)))
     buckets_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)))
     catalog_state_table = gated(_dynamodb_resource.Table(catalog_state_table_name()))
-    query_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.DATASET_QUERY_STORAGE_TABLE)))
+    query_table = gated(_dynamodb_resource.Table(get_table_name(AddonResourceKeys.ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE)))
 except Exception:
     logger.exception("Failed loading resource names")
     raise

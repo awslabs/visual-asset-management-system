@@ -34,8 +34,6 @@ export const RESOURCE_PARAM_KEYS = {
         assetFileVersionHistoryStorage: "dynamoTables/assetFileVersionHistoryStorage",
         assetHistoryStorage: "dynamoTables/assetHistoryStorage",
         syncTrackingOutboundStorage: "dynamoTables/syncTrackingOutboundStorage",
-        datasetCatalogStateStorage: "dynamoTables/datasetCatalogStateStorage",
-        datasetQueryStorage: "dynamoTables/datasetQueryStorage",
         assetFileMetadataVersionsStorage: "dynamoTables/assetFileMetadataVersionsStorage",
         assetFileMetadataStorage: "dynamoTables/assetFileMetadataStorage",
         authEntitiesStorage: "dynamoTables/authEntitiesStorage",

@@ -12,6 +12,7 @@
 import { ADDON_RESOURCE_PARAM_KEYS } from "../../../common/addonResourceParamKeys";
 import { DEFAULT_EXECUTION_LOG_READ_PREFIXES } from "../../../config/config";
 import { generateUniqueNameHash } from "../../../lib/helper/security";
+import { assetDataCatalogPartitionIndexName } from "../../../lib/nestedStacks/addon/assetDataCatalog/assetDataCatalogNames";
 import {
     ALL_TEMPLATES,
     Resource,
@@ -137,6 +138,15 @@ describe("the Glue database and file_index", () => {
         expect(input.StorageDescriptor.Location).toBeDefined();
     });
 
+    test("a changed partition key list names a new index", () => {
+        expect(assetDataCatalogPartitionIndexName(["db_key", "asset_key"])).not.toBe(
+            assetDataCatalogPartitionIndexName(["db_key", "asset_key", "extra"])
+        );
+        expect(assetDataCatalogPartitionIndexName(["a", "b"])).toBe(
+            assetDataCatalogPartitionIndexName(["a", "b"])
+        );
+    });
+
     test("the partition index is created idempotently and never deleted", () => {
         const s = assetDataCatalogSynth("commercial");
         const [call] = s.where("Custom::AWS", (r) => /FileIndexPartitionIndex/.test(r.logicalId));
@@ -146,9 +156,10 @@ describe("the Glue database and file_index", () => {
             expect(body.action).toBe("createPartitionIndex");
             expect(body.service).toBe("Glue");
             expect(body.parameters.PartitionIndex).toEqual({
-                IndexName: "db_asset_idx",
+                IndexName: assetDataCatalogPartitionIndexName(["db_key", "asset_key"]),
                 Keys: ["db_key", "asset_key"],
             });
+            expect(body.parameters.PartitionIndex.IndexName).toMatch(/^db_asset_idx_[0-9a-f]{8}$/);
             expect(body.ignoreErrorCodesMatching).toBe("AlreadyExistsException");
         }
         expect(call.properties.Delete).toBeUndefined();

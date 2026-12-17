@@ -431,13 +431,19 @@ describe("[control] the detectors", () => {
         }
     );
 
-    test.each([
-        "DatasetCatalogStateStorageTable",
-        "DatasetQueryStorageTable",
-        "CatalogedAssetsByDatabaseGSI",
-    ])("the asset data catalog detector passes over %s", (text) => {
-        expect(DATA_CATALOG_NAME.test(text)).toBe(false);
-    });
+    test.each(["CatalogedAssetsByDatabaseGSI"])(
+        "the asset data catalog detector passes over %s",
+        (text) => {
+            expect(DATA_CATALOG_NAME.test(text)).toBe(false);
+        }
+    );
+
+    test.each(["AssetDataCatalogStateStorageTable", "AssetDataCatalogQueryStorageTable"])(
+        "the asset data catalog detector finds the add-on table %s",
+        (text) => {
+            expect(DATA_CATALOG_NAME.test(text)).toBe(true);
+        }
+    );
 
     test("the asset data catalog detector finds useAssetDataCatalog", () => {
         expect(DATA_CATALOG_NAME.test("useAssetDataCatalog")).toBe(true);

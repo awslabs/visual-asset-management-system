@@ -252,7 +252,15 @@ describe.each(CELLS)("CatalogLauncherConstruct ($name)", (cell) => {
         const props = mappings[0].Properties;
         expect(props.BatchSize).toBe(1);
         expect(props.FunctionResponseTypes).toEqual(["ReportBatchItemFailures"]);
-        expect(props.ScalingConfig.MaximumConcurrency).toBe(5);
+        if (cell.govCloud) {
+            expect(props.ScalingConfig).toBeUndefined();
+            const launcherFn = Object.values(template.findResources("AWS::Lambda::Function")).find(
+                (f: any) => f.Properties.Environment?.Variables?.LAUNCHER_QUEUE_URL
+            ) as any;
+            expect(launcherFn.Properties.ReservedConcurrentExecutions).toBe(5);
+        } else {
+            expect(props.ScalingConfig.MaximumConcurrency).toBe(5);
+        }
         if (cell.govCloud) {
             expect(props).not.toHaveProperty("Tags");
         } else {
@@ -346,6 +354,7 @@ describe("CatalogLauncherConstruct maxConcurrency", () => {
             template.findResources("AWS::Lambda::EventSourceMapping")
         )[0] as any;
         expect(mapping.Properties.ScalingConfig.MaximumConcurrency).toBe(value);
+        expect(fn.Properties.ReservedConcurrentExecutions).toBeUndefined();
     });
 });
 

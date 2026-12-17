@@ -46,7 +46,7 @@ import {
 } from "../../../pipelines/constructs/pipelineJobTags";
 import { StateTimeoutBatchSubmitJob } from "../../../pipelines/constructs/stateTimeoutBatchSubmitJob";
 import { VamsSchemaRegistration } from "../../../pipelines/constructs/vamsSchemaRegistration-construct";
-import { storageResources } from "../../../storage/storageBuilder-nestedStack";
+import { CatalogStorageResources } from "../assetDataCatalogTables";
 import { CatalogImageCodeBuildConstruct } from "../constructs/catalogImageCodeBuild-construct";
 import {
     CATALOG_LAMBDA_DIR,
@@ -196,7 +196,7 @@ const STATE_MACHINE_ROLE_NAG_REASON =
 
 export interface AssetDataCatalogConstructProps {
     config: Config.Config;
-    storageResources: storageResources;
+    storageResources: CatalogStorageResources;
     lambdaCommonBaseLayer: LayerVersion;
     vpc: ec2.IVpc;
     isolatedSubnets: ec2.ISubnet[];

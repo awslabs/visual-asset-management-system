@@ -49,6 +49,7 @@ from common.batchItemFailures import batch_item_identifier, failed_records_log_l
 from common.eventLogSummary import event_log_summary, exception_log_summary
 from common.indexing.envelopeWalker import walk_with_failures
 from common.indexing.fileEnumeration import is_excluded_s3_key, is_folder_marker
+from common.addonResourceNames import AddonResourceKeys
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import s3_asset_client
 from common.validators import id_pattern, validate_asset_id
@@ -77,7 +78,7 @@ invoke_config = Config(retries={"total_max_attempts": 1}, read_timeout=120, conn
 
 try:
     asset_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
-    state_table_name = get_table_name(ResourceKeys.DATASET_CATALOG_STATE_STORAGE_TABLE)
+    state_table_name = get_table_name(AddonResourceKeys.ASSET_DATA_CATALOG_STATE_STORAGE_TABLE)
     inputs_table_name = get_table_name(ResourceKeys.WORKFLOW_EXECUTION_INPUTS_STORAGE_TABLE)
     bucket_table_name = get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)
 except Exception as error:

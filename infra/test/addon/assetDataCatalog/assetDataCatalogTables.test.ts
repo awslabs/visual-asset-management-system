@@ -4,27 +4,29 @@
  */
 
 /**
- * T1 tier: the two dataset catalog tables across every shipped config template.
+ * T1 tier: the two Asset Data Catalog tables across every shipped config template.
  *
- * Both are created unconditionally in the storage stack (so their records survive an add-on disable),
- * follow the storage builder's shared table settings (retained, auto-named, on-demand, point-in-time
- * recovery, the VAMS customer managed key when `app.useKmsCmkEncryption.enabled`), carry TTL on
- * `expiresAt`, have no stream, and publish their names as resource-name SSM parameters.
+ * Both live in the add-on stack, so a deployment with the add-on off holds neither. They follow the add-on
+ * table settings (retained, auto-named, on-demand, point-in-time recovery, the VAMS customer managed key
+ * when `app.useKmsCmkEncryption.enabled`), carry TTL on `expiresAt`, have no stream, and publish their names
+ * under the add-on resource-name keys.
  */
 
-import { RESOURCE_PARAM_KEYS } from "../../common/resourceParamKeys";
+import { ADDON_RESOURCE_PARAM_KEYS } from "../../../common/addonResourceParamKeys";
+import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import {
     CATALOGED_ASSETS_BY_DATABASE_INDEX,
-    DEREGISTERED_ASSETS_INDEX,
     CATALOGED_ASSETS_INDEX,
-} from "../../lib/nestedStacks/storage/storageBuilder-nestedStack";
+    DEREGISTERED_ASSETS_INDEX,
+} from "../../../lib/nestedStacks/addon/assetDataCatalog/assetDataCatalogTables";
 import {
     ALL_TEMPLATES,
     RESTRICTED_TEMPLATES,
     Resource,
     SynthResult,
     synthTemplate,
-} from "../support/templateSynth";
+} from "../../support/templateSynth";
+import { assetDataCatalogSynth, disableAssetDataCatalog } from "./support/assetDataCatalogSynth";
 
 jest.setTimeout(600_000);
 
@@ -47,10 +49,10 @@ const sortedAttrs = (r: Resource) =>
     );
 const TTL = { AttributeName: "expiresAt", Enabled: true };
 
-describe("dataset catalog storage tables", () => {
+describe("Asset Data Catalog tables", () => {
     test.each(ALL_TEMPLATES)("%s: the catalog-state table, its keys and TTL", (name) => {
-        const table = catalogTable(synthTemplate(name));
-        expect(table.logicalId).toMatch(/^DatasetCatalogStateStorageTable/);
+        const table = catalogTable(assetDataCatalogSynth(name));
+        expect(table.logicalId).toMatch(/^AssetDataCatalogStateStorageTable/);
         expect(sortedAttrs(table)).toEqual(
             [
                 "allListPartition",
@@ -67,7 +69,7 @@ describe("dataset catalog storage tables", () => {
     });
 
     test.each(ALL_TEMPLATES)("%s: its three indexes", (name) => {
-        const table = catalogTable(synthTemplate(name));
+        const table = catalogTable(assetDataCatalogSynth(name));
         const gsis = [...(table.properties.GlobalSecondaryIndexes as any[])].sort((a, b) =>
             a.IndexName.localeCompare(b.IndexName)
         );
@@ -108,8 +110,8 @@ describe("dataset catalog storage tables", () => {
     });
 
     test.each(ALL_TEMPLATES)("%s: the query table", (name) => {
-        const table = queryTable(synthTemplate(name));
-        expect(table.logicalId).toMatch(/^DatasetQueryStorageTable/);
+        const table = queryTable(assetDataCatalogSynth(name));
+        expect(table.logicalId).toMatch(/^AssetDataCatalogQueryStorageTable/);
         expect(table.properties.AttributeDefinitions).toEqual([
             { AttributeName: "queryKey", AttributeType: "S" },
         ]);
@@ -121,7 +123,7 @@ describe("dataset catalog storage tables", () => {
     test.each(ALL_TEMPLATES)(
         "%s: both retained on delete and replace, no TableName, on-demand, point-in-time recovery",
         (name) => {
-            const s = synthTemplate(name);
+            const s = assetDataCatalogSynth(name);
             for (const table of [catalogTable(s), queryTable(s)]) {
                 expect(table.raw.DeletionPolicy).toBe("Retain");
                 expect(table.raw.UpdateReplacePolicy).toBe("Retain");
@@ -137,7 +139,7 @@ describe("dataset catalog storage tables", () => {
     test.each(RESTRICTED_TEMPLATES)(
         "%s: both encrypted with the VAMS customer managed key",
         (name) => {
-            const s = synthTemplate(name);
+            const s = assetDataCatalogSynth(name);
             for (const table of [catalogTable(s), queryTable(s)]) {
                 expect(table.properties.SSESpecification?.SSEEnabled).toBe(true);
                 expect(table.properties.SSESpecification?.SSEType).toBe("KMS");
@@ -149,35 +151,56 @@ describe("dataset catalog storage tables", () => {
     );
 
     test("commercial ships the customer managed key off, so neither table names a key", () => {
-        const s = synthTemplate("commercial");
+        const s = assetDataCatalogSynth("commercial");
         for (const table of [catalogTable(s), queryTable(s)]) {
             expect(table.properties.SSESpecification?.KMSMasterKeyId).toBeUndefined();
         }
     });
 
-    test("the SSM keys are the section 4.1 paths", () => {
-        expect(RESOURCE_PARAM_KEYS.dynamoTables.datasetCatalogStateStorage).toBe(
-            "dynamoTables/datasetCatalogStateStorage"
+    test("the SSM keys sit in the add-on lane and not in the core lane", () => {
+        expect(ADDON_RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogStateStorage).toBe(
+            "addon/dynamoTables/assetDataCatalogStateStorage"
         );
-        expect(RESOURCE_PARAM_KEYS.dynamoTables.datasetQueryStorage).toBe(
-            "dynamoTables/datasetQueryStorage"
+        expect(ADDON_RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogQueryStorage).toBe(
+            "addon/dynamoTables/assetDataCatalogQueryStorage"
+        );
+        expect(Object.keys(RESOURCE_PARAM_KEYS.dynamoTables).join(" ")).not.toMatch(
+            /assetDataCatalog|dataset/i
         );
     });
 });
 
-describe("ResourceNamesBuilder publishes both table names", () => {
+describe("the add-on publishes both table names", () => {
     const paramsEndingWith = (s: SynthResult, suffix: string) =>
         s.where("AWS::SSM::Parameter", (r) =>
-            SynthResult.flatten(r.properties.Name).endsWith(`/resourceNames/${suffix}`)
+            SynthResult.flatten(r.properties.Name).endsWith(`/${suffix}`)
         );
 
     test.each(ALL_TEMPLATES)("%s: exactly one parameter per table key", (name) => {
-        const s = synthTemplate(name);
+        const s = assetDataCatalogSynth(name);
         for (const key of [
-            RESOURCE_PARAM_KEYS.dynamoTables.datasetCatalogStateStorage,
-            RESOURCE_PARAM_KEYS.dynamoTables.datasetQueryStorage,
+            ADDON_RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogStateStorage,
+            ADDON_RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogQueryStorage,
         ]) {
             expect(paramsEndingWith(s, key)).toHaveLength(1);
         }
+    });
+});
+
+describe("the add-on off creates no catalog table", () => {
+    test.each(ALL_TEMPLATES)("%s: no catalog table, index or parameter", (name) => {
+        const s = synthTemplate(name, {
+            mutate: disableAssetDataCatalog,
+            mutateKey: "assetDataCatalogOff",
+        });
+        expect(
+            s.where("AWS::DynamoDB::Table", (r) => keyNames(r) === "databaseId:assetId,recordKey")
+        ).toEqual([]);
+        expect(s.where("AWS::DynamoDB::Table", (r) => keyNames(r) === "queryKey")).toEqual([]);
+        expect(s.grep("AssetDataCatalogStateStorage")).toEqual([]);
+        expect(s.grep("AssetDataCatalogQueryStorage")).toEqual([]);
+        expect(s.grep("assetDataCatalogStateStorage")).toEqual([]);
+        expect(s.grep("assetDataCatalogQueryStorage")).toEqual([]);
+        expect(s.grep("CatalogedAssetsGSI")).toEqual([]);
     });
 });

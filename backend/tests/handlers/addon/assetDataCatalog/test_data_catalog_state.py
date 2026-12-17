@@ -108,7 +108,7 @@ def test_current_catalog_instance_id_reads_the_glue_database():
 
 
 def test_the_table_name_comes_from_the_resource_name_lookup(monkeypatch):
-    monkeypatch.setenv("DATASET_CATALOG_STATE_STORAGE_TABLE_NAME", "from-the-lookup")
+    monkeypatch.setenv("ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME", "from-the-lookup")
     assert st.catalog_state_table_name() == "from-the-lookup"
     source = open(st.__file__, encoding="utf-8").read()
     # The one place the name is read is the lookup; no literal name or table construction sits in the module.

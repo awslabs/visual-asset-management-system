@@ -1384,7 +1384,7 @@ export function catalogBasePrefix(prefix: string | undefined): string {
  * | --- | --- | --- | --- | --- |
  * | queryRead | GetObject, GetObjectVersion | ListBucket, GetBucketLocation | none | Decrypt, DescribeKey |
  * | catalogWrite | GetObject, GetObjectVersion | ListBucket, GetBucketLocation, GetBucketVersioning, GetEncryptionConfiguration, ListBucketVersions | PutObject, PutObjectAcl, DeleteObjectVersion, AbortMultipartUpload | Decrypt, GenerateDataKey*, DescribeKey |
- * | catalogStage | GetObject, GetObjectVersion | ListBucket, GetBucketLocation, ListBucketVersions | PutObject, PutObjectAcl, AbortMultipartUpload | Decrypt, GenerateDataKey*, DescribeKey |
+ * | catalogStage | GetObject, GetObjectVersion | ListBucket, GetBucketLocation, ListBucketVersions | PutObject, PutObjectAcl, AbortMultipartUpload on `<base prefix>*` + `/catalog/tables/*` only | Decrypt, GenerateDataKey*, DescribeKey |
  * | subscriberRead | GetObject, GetObjectVersion | ListBucketVersions, ListBucket, GetBucketLocation | none | Decrypt, DescribeKey |
  *
  * `s3:ListBucketVersions` is granted on the bucket ARN with no prefix condition, as `ListObjectVersions` is
@@ -1427,8 +1427,12 @@ export function grantCatalogAccessToAllAssetBuckets(
         })
     );
     if (write) {
+        // catalogStage (the extractor Lambda and the Fargate job, which parse untrusted files) writes only the
+        // staged parts, which the handlers put under `catalog/tables/<table>/<run>/`; the other write modes keep
+        // the whole `catalog/` segment (the commit also writes the file index and copies, the prune deletes).
+        const catalogSegment = mode === "catalogStage" ? "/catalog/tables/*" : "/catalog/*";
         const catalogObjects = records.map((record) =>
-            record.bucket.arnForObjects(`${catalogBasePrefix(record.prefix)}*/catalog/*`)
+            record.bucket.arnForObjects(`${catalogBasePrefix(record.prefix)}*${catalogSegment}`)
         );
         principal.addToPrincipalPolicy(
             new iam.PolicyStatement({
@@ -1484,8 +1488,12 @@ export function grantCatalogAccessToAllAssetBuckets(
         if (write) {
             appliesTo.push(
                 // The base prefix is literal (no `*` or `?`), so a wildcard prefix stays a finding.
-                { regex: "/^Resource::<.*Bucket.*\\.Arn>/(?:[^\\*?]+/)?\\*/catalog/\\*$/g" },
-                { regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/catalog/\\*$/g" }
+                {
+                    regex: "/^Resource::<.*Bucket.*\\.Arn>/(?:[^\\*?]+/)?\\*/catalog/(?:tables/)?\\*$/g",
+                },
+                {
+                    regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/catalog/(?:tables/)?\\*$/g",
+                }
             );
         }
         addIamNagSuppressions(grantee as Construct, [

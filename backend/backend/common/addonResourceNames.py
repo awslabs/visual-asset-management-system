@@ -25,3 +25,6 @@ class AddonResourceKeys:
     MIRIS_VIEWER_KEY_STORAGE_TABLE = ResourceParamKey("addon/dynamoTables/mirisViewerKeyStorage", ("MIRIS_VIEWER_KEY_STORAGE_TABLE_NAME",))
     # Asset Data Catalog: the query results bucket
     ASSET_DATA_CATALOG_QUERY_RESULTS_BUCKET = ResourceParamKey("addon/s3Buckets/assetDataCatalogQueryResults", ("ASSET_DATA_CATALOG_QUERY_RESULTS_BUCKET_NAME",))
+    # Asset Data Catalog: the per-asset catalog state table and the query records table
+    ASSET_DATA_CATALOG_STATE_STORAGE_TABLE = ResourceParamKey("addon/dynamoTables/assetDataCatalogStateStorage", ("ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME",))
+    ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE = ResourceParamKey("addon/dynamoTables/assetDataCatalogQueryStorage", ("ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE_NAME",))

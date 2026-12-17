@@ -6,7 +6,7 @@
 ``SWEEP_GRANTS`` mirrors ``RECONCILE_SWEEP_DYNAMO_CALLS`` in
 ``infra/lib/nestedStacks/addon/assetDataCatalog/lambdaBuilder/assetDataCatalogFunctions.ts`` (the statements
 ``reconcileSweepDynamoStatements`` names, pinned by ``infra/test/addon/assetDataCatalog/assetDataCatalogIam.test.ts``):
-its keys are ``datasetCatalogState``, ``datasetCatalogStateIndexes``, ``asset``, ``assetLocationIndex``,
+its keys are ``assetDataCatalogState``, ``assetDataCatalogStateIndexes``, ``asset``, ``assetLocationIndex``,
 ``s3AssetBuckets`` and ``s3AssetBucketsByName``. The state table is never put to or batch-written, and its three
 indexes are only queried.
 The sweep attributes no key to an asset, so it has no ``assetIdGSI`` entry.
