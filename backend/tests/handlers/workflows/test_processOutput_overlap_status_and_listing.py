@@ -3,7 +3,7 @@
 
 """[in-dev D2] Overlapping process-output attempts finish the run SUCCEEDED (#1271).
 
-Live (demo24, TimeoutSeconds=35, 604 outputs): attempt 1 settled its rows `ingested` and then spent
+Live (a test deployment, TimeoutSeconds=35, 604 outputs): attempt 1 settled its rows `ingested` and then spent
 about 14 s deleting the staged versions; attempt 2 listed the staging prefix meanwhile, a HEAD on a key
 attempt 1 had just deleted answered 404, the whole listing failed, attempt 2 recorded the run FAILED
 ("Listing the pipeline file output failed."), and attempt 1's SUCCEEDED write was then skipped by the

@@ -40,7 +40,11 @@ def _load_by_path(module_name, path):
 def shipped(monkeypatch):
     monkeypatch.setenv("AWS_REGION", "us-west-2")
     monkeypatch.delenv("VAMS_LAMBDAS_IN_VPC", raising=False)
-    return _load_by_path("_shipped_common_s3_regions", os.path.join(BACKEND, "common", "s3.py"))
+    module = _load_by_path("_shipped_common_s3_regions", os.path.join(BACKEND, "common", "s3.py"))
+    # The buckets table carries none of the names a test does not register (deployment Region); a test
+    # of the lookup sets its own table.
+    module._buckets_table = MagicMock(**{"query.return_value": {"Items": []}})
+    return module
 
 
 @pytest.fixture
@@ -121,7 +125,8 @@ class TestBucketRegionHelpers:
         assert shipped.bucket_region({}) == "us-west-2"
         assert shipped.bucket_region(None) == "us-west-2"
 
-    def test_bucket_region_fields_shape(self, shipped):
+    def test_bucket_region_fields_shape(self, shipped, monkeypatch):
+        monkeypatch.setattr(shipped, "discover_bucket_region", lambda name: None)  # S3 reports none
         assert shipped.bucket_region_fields(
             {"bucketName": "b", "bucketRegion": "eu-west-1", "bucketAccountId": "222222222222"}
         ) == {"bucketRegion": "eu-west-1", "bucketAccountId": "222222222222"}
@@ -131,7 +136,8 @@ class TestBucketRegionHelpers:
         shipped.bucket_region_fields({"bucketName": "remote-b", "bucketRegion": "eu-west-1"})
         assert shipped.bucket_region_for_name("remote-b") == "eu-west-1"
 
-    def test_s3_client_for_bucket_uses_the_details_region(self, shipped):
+    def test_s3_client_for_bucket_uses_the_details_region(self, shipped, monkeypatch):
+        monkeypatch.setattr(shipped, "discover_bucket_region", lambda name: None)  # S3 reports none
         client = shipped.s3_client_for_bucket({"bucketName": "remote-b", "bucketRegion": "eu-west-1"})
         assert client.meta.region_name == "eu-west-1"
         assert shipped.s3_client_for_bucket({"bucketName": "local-b"}).meta.region_name == "us-west-2"

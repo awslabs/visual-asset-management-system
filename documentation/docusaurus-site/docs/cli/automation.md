@@ -361,6 +361,8 @@ fi
 `--auto-paginate` and `--starting-token` are mutually exclusive. Use one or the other, not both.
 :::
 
+On the listings that seal their token (see [Pagination](../api/overview.md#pagination)), a `NextToken` is opaque and works only for the profile's user, on the same command with the same filter options, for 24 hours. Such a token from before an upgrade to v2.7.0 is refused with `Invalid pagination token`; run the command again without `--starting-token`.
+
 ## JSON Input Files
 
 Several commands accept complex input through `--json-input`. This parameter accepts either an inline JSON string or a file path.

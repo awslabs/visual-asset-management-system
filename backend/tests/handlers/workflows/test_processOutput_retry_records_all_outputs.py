@@ -339,7 +339,7 @@ def _run(first_attempt, with_preview=False, with_large=False, old_code_first=Fal
             record.side_effect = record_or_die
         if first_attempt == "before_hand_off_record":
             # The engine accepted the large output; the attempt is killed before it records the
-            # hand-off (its row stays `moving`), as on demo22 (combined smoke D1).
+            # hand-off (its row stays `moving`), as on a test deployment (combined smoke D1).
             def mark_or_die(*args, **kwargs):
                 if attempt[0] == 0:
                     raise _Killed()

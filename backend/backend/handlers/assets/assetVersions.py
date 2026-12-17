@@ -19,7 +19,7 @@ from common.constants import STANDARD_JSON_RESPONSE
 from common.apiRoutes import (
     API_CREATE_ASSET_VERSION, API_REVERT_ASSET_VERSION,
     API_GET_ASSET_VERSIONS, API_GET_ASSET_VERSION, API_ASSET_VERSION_BY_ID,
-    API_ASSET_VERSION_ARCHIVE, API_ASSET_VERSION_UNARCHIVE, API_ASSET_METADATA,
+    API_ASSET_VERSION_ARCHIVE, API_ASSET_VERSION_UNARCHIVE, API_ASSET_METADATA, API_FILE_METADATA,
 )
 from common.validators import validate, parse_show_archived, SHOW_ARCHIVED_INVALID_MESSAGE
 from handlers.authz import CasbinEnforcer
@@ -40,6 +40,11 @@ from common.assetLocations import (
     viewer_data_scope,
 )
 from common.fileAttribution import nested_locations_of_asset
+from common.s3MetadataKeys import (
+    CHANGE_PROVENANCE_METADATA_KEYS, VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY,
+    VAMS_CHANGE_SOURCE_FILE_REVERT, VAMS_CHANGE_SOURCE_METADATA_KEY, VAMS_CHANGE_USER_ID_METADATA_KEY,
+    replace_metadata_copy_args, UserMetadataTooLargeError,
+)
 from common.s3 import is_object_version_archived, list_all_object_versions, region_routing_s3_client, region_routing_s3_resource, bucket_region_fields
 from models.assetsV3 import (
     AssetFileVersionItemModel, CreateAssetVersionRequestModel, RevertAssetVersionRequestModel,
@@ -552,20 +557,35 @@ def validate_s3_files_exist(bucket: str, prefix: str, files: List[AssetFileVersi
     return invalid_files
 
 def copy_s3_object_version(source_bucket: str, source_key: str, source_version_id: str, 
-                          dest_bucket: str, dest_key: str) -> Optional[str]:
+                          dest_bucket: str, dest_key: str, change_user_id: Optional[str] = None) -> Optional[str]:
     """Copy a specific version of an S3 object
     
+    The new version keeps the source version's metadata and is stamped as a file revert
+    (fileRevert, the acting user and the source version), so its history does not show the
+    change source of the version it was copied from.
+
     Args:
         source_bucket: Source bucket name
         source_key: Source object key
         source_version_id: Source object version ID
         dest_bucket: Destination bucket name
         dest_key: Destination object key
+        change_user_id: Acting user id; None records SYSTEM_USER_ID
         
     Returns:
         New version ID if successful, None otherwise
     """
     try:
+        source_head = s3_client.head_object(Bucket=source_bucket, Key=source_key, VersionId=source_version_id)
+        # Every provenance key is restated, so none of the source version's values carry forward
+        metadata = dict(source_head.get('Metadata') or {})
+        metadata.update({key: "" for key in CHANGE_PROVENANCE_METADATA_KEYS})
+        metadata.update({
+            VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_FILE_REVERT,
+            VAMS_CHANGE_USER_ID_METADATA_KEY: change_user_id or SYSTEM_USER_ID,
+            VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY: source_version_id,
+        })
+
         # Copy the object with the specified version using managed transfer for large files
         s3_resource.meta.client.copy(
             CopySource={
@@ -575,15 +595,21 @@ def copy_s3_object_version(source_bucket: str, source_key: str, source_version_i
             },
             Bucket=dest_bucket,
             Key=dest_key,
-            # Grant the bucket owner full control so a version written into a
-            # cross-account asset bucket is owned/readable by that account.
-            ExtraArgs={'ACL': 'bucket-owner-full-control'}
+            ExtraArgs={
+                **replace_metadata_copy_args(source_head, metadata),
+                # Grant the bucket owner full control so a version written into a
+                # cross-account asset bucket is owned/readable by that account.
+                'ACL': 'bucket-owner-full-control'
+            }
         )
         
         # Get the new version ID by checking the object after copy
         response = s3_client.head_object(Bucket=dest_bucket, Key=dest_key)
         return response.get('VersionId')
         
+    except UserMetadataTooLargeError as e:
+        logger.warning(f"Error copying S3 object version: {e}")
+        return None
     except Exception as e:
         logger.exception(f"Error copying S3 object version: {e}")
         return None
@@ -1992,14 +2018,23 @@ def create_asset_version(databaseId: str, assetId: str, request_model: CreateAss
         skippedFiles=skipped_files if skipped_files else None
     )
 
+def metadata_route_event(event: Dict, route, databaseId: str, assetId: str) -> Dict:
+    """The request event with its path set to one of this asset's metadata routes, for that route's
+    check."""
+    path = route.path.replace('{databaseId}', databaseId).replace('{assetId}', assetId)
+    request_context = event.get('requestContext') or {}
+    return {**event, 'requestContext': {
+        **request_context, 'http': {**(request_context.get('http') or {}), 'path': path}}}
+
+
 def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAssetVersionRequestModel,
-                        claims_and_roles: Dict) -> AssetVersionOperationResponseModel:
+                        claims_and_roles: Dict, event: Optional[Dict] = None) -> AssetVersionOperationResponseModel:
     """Revert to a previous asset version (see `_revert_asset_version`). A revert that fails after it
     recorded its start closes that record with a best-effort stamp and re-raises its own error, so the
     compliance trigger evaluates what the revert copied instead of holding it back."""
     progress = {'marked': False}
     try:
-        return _revert_asset_version(databaseId, assetId, request_model, claims_and_roles, progress)
+        return _revert_asset_version(databaseId, assetId, request_model, claims_and_roles, progress, event)
     except BaseException:
         if progress['marked']:
             close_failed_asset_version_revert(asset_table, databaseId, assetId)
@@ -2007,7 +2042,8 @@ def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAss
 
 
 def _revert_asset_version(databaseId: str, assetId: str, request_model: RevertAssetVersionRequestModel,
-                          claims_and_roles: Dict, progress: Dict) -> AssetVersionOperationResponseModel:
+                          claims_and_roles: Dict, progress: Dict,
+                          event: Optional[Dict] = None) -> AssetVersionOperationResponseModel:
     """Revert to a previous asset version
     
     Args:
@@ -2015,6 +2051,8 @@ def _revert_asset_version(databaseId: str, assetId: str, request_model: RevertAs
         assetId: The asset ID
         request_model: The request model with version details
         claims_and_roles: The claims and roles from the request
+        event: The request event, for the file metadata route check a revert that restores the
+            metadata of files makes; without it such a revert is refused
         
     Returns:
         AssetVersionOperationResponseModel with the result
@@ -2043,6 +2081,18 @@ def _revert_asset_version(databaseId: str, assetId: str, request_model: RevertAs
     if not target_version:
         # Create an empty target_version structure if none exists
         target_version = {'files': []}
+
+    # Restoring metadata also replaces the metadata and attributes of every file the version holds (the
+    # files its version list counts), which is what the file metadata route's DELETE does: that route's
+    # check decides it too, before any write
+    if request_model.revertMetadata and count_version_files(
+            f.get('relativeKey') for f in target_version.get('files', [])):
+        file_metadata_delete_allowed = False
+        if event is not None and len(claims_and_roles.get("tokens", [])) > 0:
+            file_metadata_delete_allowed = bool(CasbinEnforcer(claims_and_roles).enforceAPI(
+                metadata_route_event(event, API_FILE_METADATA, databaseId, assetId), 'DELETE'))
+        if not file_metadata_delete_allowed:
+            raise VAMSAuthorizationDeniedResponse()
     
     #Get user of request
     username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
@@ -2089,7 +2139,7 @@ def _revert_asset_version(databaseId: str, assetId: str, request_model: RevertAs
             # Copy the file version to make it current
             new_version_id = copy_s3_object_version(
                 bucket, full_key, source_version_id,
-                bucket, full_key
+                bucket, full_key, change_user_id=username
             )
 
             if not new_version_id:
@@ -2583,14 +2633,12 @@ def handle_revert_version(event, context) -> APIGatewayProxyResponseV2:
             revertMetadata=body.get('revertMetadata', False)
         )
 
-        # A revert that restores metadata removes metadata keys: the metadata route's DELETE is needed too.
-        # The same route check decides it (and records the denial).
+        # A revert that restores metadata removes metadata keys: the asset metadata route's DELETE is
+        # needed too. The same route check decides it (and records the denial). The file metadata route's
+        # DELETE is checked once the version's files are read, before any write.
         if request_model.revertMetadata:
-            metadata_path = API_ASSET_METADATA.path.replace(
-                '{databaseId}', path_params['databaseId']).replace('{assetId}', path_params['assetId'])
-            request_context = event.get('requestContext') or {}
-            metadata_event = {**event, 'requestContext': {
-                **request_context, 'http': {**(request_context.get('http') or {}), 'path': metadata_path}}}
+            metadata_event = metadata_route_event(
+                event, API_ASSET_METADATA, path_params['databaseId'], path_params['assetId'])
             if not CasbinEnforcer(claims_and_roles).enforceAPI(metadata_event, 'DELETE'):
                 return authorization_error(event=event)
         
@@ -2601,7 +2649,8 @@ def handle_revert_version(event, context) -> APIGatewayProxyResponseV2:
             path_params['databaseId'],
             path_params['assetId'],
             request_model,
-            claims_and_roles
+            claims_and_roles,
+            event=event
         )
         
         log_action(event, "assetVersionRevert", database_id=path_params['databaseId'],

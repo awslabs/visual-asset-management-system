@@ -1,11 +1,11 @@
 {
     "metadata": {
         "name": "Data Classification Schema",
-        "description": "Enforces data classification labeling and handling instructions on assets. Suitable for environments with regulatory requirements around data sensitivity.",
+        "description": "Requires classification, handling-instruction and data-steward metadata on every asset, and records dissemination markings. It checks that the fields are present, not their values.",
         "version": "2.0.0"
     },
     "schemaName": "data-classification",
-    "description": "Enforces classification labeling and handling instructions for regulated data environments.",
+    "description": "Checks that classification, handling-instruction and data-steward metadata are present, and records whether dissemination markings are. The values are not checked.",
     "schemaBody": {
         "schemaFormat": "vams-rules-v1",
         "rules": {

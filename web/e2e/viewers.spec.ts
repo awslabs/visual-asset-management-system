@@ -1102,6 +1102,29 @@ test.describe("viewer render proof (seeded samples)", () => {
                     ).toBeGreaterThan(POTREE_MIN_POINT_SHARE);
                 }).toPass({ timeout: 30_000 });
                 console.log(`[viewers] ${c.sample} potree point share ${share.toFixed(4)}`);
+                // Potree blocks the browser context menu on each annotation label (the viewer always
+                // has its root annotation) with a listener the CSP allows, not an inline handler it
+                // refuses; the CSP check at the end of the case reports any refusal.
+                const menuBlocked = await page.evaluate(() =>
+                    Array.from(document.querySelectorAll("#potree_render_area .annotation")).map(
+                        (element) => {
+                            const event = new MouseEvent("contextmenu", {
+                                bubbles: true,
+                                cancelable: true,
+                            });
+                            element.dispatchEvent(event);
+                            return event.defaultPrevented;
+                        }
+                    )
+                );
+                expect(
+                    menuBlocked.length,
+                    `${fileName}: Potree created no annotation`
+                ).toBeGreaterThan(0);
+                expect(
+                    menuBlocked.every(Boolean),
+                    `${fileName}: an annotation label lets the browser context menu open`
+                ).toBe(true);
             } else if (c.kind === "supersplat") {
                 // The editor mounts as one iframe on the self-hosted build, handed this file.
                 const editor = page.locator('iframe[title="SuperSplat Editor"]');
