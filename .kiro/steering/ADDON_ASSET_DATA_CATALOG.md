@@ -29,13 +29,13 @@ fileMatchPattern:
 
 Steering for the Asset Data Catalog add-on across backend, CDK, web, CLI, MCP and documentation. It is kept in step with the add-on's `CLAUDE.md` files: `backend/backend/handlers/addon/assetDataCatalog/CLAUDE.md`, `infra/lib/nestedStacks/addon/assetDataCatalog/CLAUDE.md` and `web/src/addons/assetDataCatalog/CLAUDE.md`, and the Asset Data Catalog subsections of `tools/VamsCLI/CLAUDE.md` and `tools/VamsMCP/CLAUDE.md`. A change to one is made in the other in the same change (root `CLAUDE.md` Rule 11).
 
-| Component     | Source                                                             | Tests                                            |
-| ------------- | ------------------------------------------------------------------ | ------------------------------------------------ |
-| Backend       | `backend/backend/handlers/addon/assetDataCatalog/`                 | `backend/tests/handlers/addon/assetDataCatalog/` |
-| CDK           | `infra/lib/nestedStacks/addon/assetDataCatalog/`                   | `infra/test/addon/assetDataCatalog/`             |
-| Web           | `web/src/addons/assetDataCatalog/`                                 | `web/src/addons/assetDataCatalog/`               |
-| CLI           | `tools/VamsCLI/vamscli/commands/addon/`                            | `tools/VamsCLI/tests/addon/`                     |
-| MCP           | `tools/VamsMCP/vams_mcp/addon_tools/`                              | `tools/VamsMCP/tests/addon/`                     |
+| Component     | Source                                                                   | Tests                                            |
+| ------------- | ------------------------------------------------------------------------ | ------------------------------------------------ |
+| Backend       | `backend/backend/handlers/addon/assetDataCatalog/`                       | `backend/tests/handlers/addon/assetDataCatalog/` |
+| CDK           | `infra/lib/nestedStacks/addon/assetDataCatalog/`                         | `infra/test/addon/assetDataCatalog/`             |
+| Web           | `web/src/addons/assetDataCatalog/`                                       | `web/src/addons/assetDataCatalog/`               |
+| CLI           | `tools/VamsCLI/vamscli/commands/addon/`                                  | `tools/VamsCLI/tests/addon/`                     |
+| MCP           | `tools/VamsMCP/vams_mcp/addon_tools/`                                    | `tools/VamsMCP/tests/addon/`                     |
 | Documentation | `documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/` | `infra/test/addon/assetDataCatalog/docs/`        |
 
 ## Backend
