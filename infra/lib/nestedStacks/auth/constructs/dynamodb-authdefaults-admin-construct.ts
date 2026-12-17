@@ -261,7 +261,7 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                 "VAMS:AuthDefaults:bootstrapAdminMfaNotRequired",
                 `The seeded "${roleNameAdmin}" role is created with mfaRequired false, so the ` +
                     `bootstrap administrator "${props.config.app.adminUserId}" is not MFA ` +
-                    `protected. This role is rewritten when a release changes the shipped seed, so change it by ` +
+                    `protected. This role is rewritten when a release or a configuration change changes the seed, so change it by ` +
                     `registering an MFA factor for that user and setting mfaRequired on a separate ` +
                     `role that carries the administrative permissions.`
             );

@@ -60,12 +60,12 @@ for their database (administration and read-only respectively).
 In the web interface a user without execution-log access still sees the **Logs** tab on an execution,
 and the tab reports that the logs are not viewable.
 
-:::warning[Default roles are rewritten when a release changes them]
-When a release changes the shipped seed, which a version upgrade can do, the deployment rewrites `admin`,
+:::warning[Default roles are rewritten when the seed content changes]
+When a release or a configuration change (for example enabling an add-on) changes the seed content, the deployment rewrites `admin`,
 `basicReadOnly`, and their `initial_*` constraints. Edits to these records, including removed grants and
 added attributes, can be replaced, and deleted ones, including deletions made from the **Roles** and
 **Constraints** lists, are re-created. The editors show a notice when you open one of them. Put
-customizations on a separate role with its own constraints, and after an upgrade re-check any edits made
+customizations on a separate role with its own constraints, and after an upgrade or such a configuration change re-check any edits made
 to the seeded roles and default constraints.
 :::
 
