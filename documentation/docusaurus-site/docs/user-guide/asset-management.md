@@ -39,7 +39,7 @@ The details pane is the top section and displays the asset's core properties alo
 
 ### Action Buttons
 
-The buttons follow what your role may do. **Delete** and **Subscribe** are shown disabled, with the reason on hover or focus, when your role does not include the action. On a live asset, **Edit** is always offered, because a role may be allowed to update the assets of one database only; when the API refuses the save, the update asset modal stays open and shows the reason. The API checks every request, so a button that is enabled can still be refused for one asset. If the permission check could not run, the buttons say so and are checked again when you select one or return to the page. A server error while loading the asset says to try again in a moment.
+The buttons follow what your role may do. **Edit**, **Delete** and **Subscribe** are shown disabled, with the reason on hover or focus, when your role does not include the action. They are decided for this asset and its database, so a role allowed to update the assets of one database only is offered **Edit** there. A rule on the asset's name, type or tags cannot be decided that way: for a role with such a rule, **Edit** follows the role's route permissions alone, so it can be disabled for an asset the role may update, or enabled for one it may not. When the API refuses a save, the update asset modal stays open and shows the reason. The API checks every request, so a button that is enabled can still be refused for one asset. If the permission check could not run, the buttons say so and are checked again when you select one or return to the page. A server error while loading the asset says to try again in a moment.
 
 The details pane header includes three action buttons:
 
@@ -171,19 +171,20 @@ Archiving a version moves it to a lower-cost storage tier while retaining it in 
 To restore an archived version:
 
 1. Find the archived version in the version list.
-2. Select the **Unarchive** action.
-3. Confirm the unarchive operation. The version becomes fully accessible again.
+2. Select the **Unarchive** action. The version becomes fully accessible again.
+
+In the version list, **Edit**, **Download**, **Archive** and **Unarchive** are greyed out, with the reason, when your role does not allow that action. **Download** needs your role to be allowed both to read the version's files and to download them. When the API refuses an unarchive, a message above the list says that the version was not unarchived and why.
 
 ### Reverting to a Previous Version
 
-In the file versions list, **Revert To** and **Download** are disabled, with the reason, when your role does not allow them. **Download** is also disabled when the asset is not marked as distributable.
+In the file versions list, each version's actions are icon buttons named for the version, for screen readers and in their tooltip: a download icon (**Download version**), an external-link icon (**View version**) and an undo icon (**Revert to version**). **Revert to version** and **Download version** are disabled, with the reason, when your role does not allow them. **Download version** is also disabled when the asset is not marked as distributable.
 
 To restore the asset to the state of a previous version:
 
 1. Select the **Versions** tab.
 2. Find the target version and select the **Revert** action.
 3. Choose whether to include metadata restoration:
-    - **With metadata** -- Restores both files and metadata to the selected version's state.
+    - **With metadata** -- Restores both files and metadata to the selected version's state. The option is greyed, with the reason, when your role may not remove the asset's metadata, or the file metadata of a version that holds files.
     - **Without metadata** -- Restores only files; current metadata is preserved.
 4. Confirm the revert operation. A new version is created that reflects the reverted state.
 

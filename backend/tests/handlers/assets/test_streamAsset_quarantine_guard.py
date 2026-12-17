@@ -256,7 +256,7 @@ class TestQuarantineGuardRunsAfterAuthorization:
         # (API Gateway drops a HEAD answer's body; the Lambda's is checked for both methods).
         assert_is_the_quarantine_refusal(response)
         # The read happened, and only after both authorization tiers passed.
-        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET})
+        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET}, ConsistentRead=True)
         enforcer.return_value.enforceAPI.assert_called_once()
         enforcer.return_value.enforce.assert_called_once()
         assert not _s3_touched(mock_s3)

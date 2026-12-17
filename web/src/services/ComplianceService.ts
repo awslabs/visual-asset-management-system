@@ -1105,6 +1105,14 @@ export interface EvaluateDatabaseResponse {
 const sweepBody = (startingToken?: string) => (startingToken ? { startingToken } : {});
 
 /**
+ * Whether a failed sweep or database-evaluation call was refused for its `startingToken` (one that
+ * expired, or was issued before an upgrade). Only then does the next call start over; after any
+ * other failure (a 409 while a binding change applies, a 5xx, no reply) it goes on with the token.
+ */
+export const isRefusedSweepToken = (result: unknown): boolean =>
+    typeof result === "string" && result.includes("Invalid pagination token");
+
+/**
  * Evaluates every tracked asset of one database, each against its own bound schema (the database
  * binding or the asset's override); no other database is evaluated. Bounded like a sweep: while
  * any asset remains the response carries `NextToken`, also when `assetsRemaining` is 0, and a call

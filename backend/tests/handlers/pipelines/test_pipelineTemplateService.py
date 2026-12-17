@@ -1019,6 +1019,9 @@ class TestDeleteTemplateTriggerReferenceWarnings:
                 patch(f"{MOD}._templates_table", return_value=templates_table), \
                 patch(f"{MOD}._triggers_table",
                       return_value=self._triggers_table(referenced_template_id)), \
+                patch(f"{MOD}._workflow_table", return_value=MagicMock(
+                    get_item=MagicMock(return_value={"Item": {"workflowName": "W"}}),
+                    scan=MagicMock(return_value={"Items": []}))), \
                 patch(f"{MOD}._tag_schema_table",
                       return_value=MagicMock(query=MagicMock(return_value={"Items": []}))):
             return lambda_handler(_event("DELETE", self.PATH, self.PARAMS), MagicMock())

@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from miris_upload_fakes import claim_held_by
+from miris_upload_fakes import claim_held_by, patch_inputs
 
 pytestmark = pytest.mark.unit
 
@@ -23,7 +23,6 @@ FP = "f" * 64
 def handler(monkeypatch):
     monkeypatch.setenv("OPEN_PIPELINE_FUNCTION_NAME", "open-fn")
     monkeypatch.setenv("MIRIS_UPLOAD_GATE_FUNCTION_NAME", "gate-fn")
-    monkeypatch.setenv("ASSET_STORAGE_TABLE_NAME", "asset-table")
     import importlib
     import vamsExecuteMirisUpload
     return importlib.reload(vamsExecuteMirisUpload)
@@ -42,20 +41,13 @@ def _resolved(**overrides):
         "inputMetadataS3Location": "",
         "inputConfigurationS3Location": "s3://b/cfg.json",
         "orchestrationEventPrefix": "",
-        "inputFiles": [{"assetId": "a1", "bucket": "b", "assetRootS3Key": "vams/data/a1"}],
+        "inputFiles": [{"assetId": "a1", "bucket": "b", "assetRootS3Key": "vams/data/a1",
+                        "assetRootBucket": "b"}],
         "manifestUsed": True,
         "inputVersionId": "",
     }
     resolved.update(overrides)
     return resolved
-
-
-def _asset_table_mock(asset_name="Pump Housing", distributable=True):
-    table = MagicMock()
-    table.get_item.return_value = {"Item": {"assetName": asset_name, "isDistributable": distributable}}
-    # The location index lists no asset nested in this one.
-    table.query.return_value = {"Items": []}
-    return table
 
 
 def _gate_says(gate="proceed", fingerprint=FP):
@@ -78,21 +70,29 @@ def _configuration(body):
 
 
 def _run(handler, resolved=None, s3=None, executing_user="SYSTEM_USER", gate=None,
-         open_result=None):
+         open_result=None, body_extra=None):
     """Run the handler; returns (response, gate body, open payload or None, lambda invoke mock)."""
-    with patch.object(handler.manifestHelper, "resolve_pipeline_inputs",
-                      return_value=resolved or _resolved()), \
-         patch.object(handler, "_asset_table", return_value=_asset_table_mock()), \
+    with patch_inputs(handler, resolved or _resolved()), \
          patch.object(handler, "s3_client", s3 or _configuration(None)), \
          patch.object(handler, "sfn_client"), \
          patch.object(handler, "lambda_client") as lc:
         lc.invoke.side_effect = [gate or _gate_says(), open_result or {"StatusCode": 200}]
         resp = handler.lambda_handler({"body": json.dumps(
-            {"TaskToken": "tok-1", "executingUserName": executing_user})}, None)
+            {"TaskToken": "tok-1", "executingUserName": executing_user, **(body_extra or {})})}, None)
     calls = lc.invoke.call_args_list
     gate_body = json.loads(json.loads(calls[0].kwargs["Payload"].decode())["body"]) if calls else None
     open_payload = json.loads(calls[1].kwargs["Payload"].decode()) if len(calls) > 1 else None
     return resp, gate_body, open_payload, lc.invoke
+
+
+@pytest.mark.parametrize("body_extra, expected", [
+    ({"workflowExecutionId": "0123456789abcdef0123456789abcdef"}, "0123456789abcdef0123456789abcdef"),  # pragma: allowlist secret - test fixture, a made-up execution id (hex digits in order), not a secret
+    ({}, ""),
+], ids=["execution", "absent"])
+def test_the_workflow_execution_id_reaches_open_pipeline(handler, body_extra, expected):
+    """The task body's workflowExecutionId, which the file release checks the run against."""
+    _, _, open_payload, _ = _run(handler, body_extra=body_extra)
+    assert open_payload["workflowExecutionId"] == expected
 
 
 def test_missing_task_token_reports_nothing_and_500s(handler):
@@ -104,8 +104,7 @@ def test_missing_task_token_reports_nothing_and_500s(handler):
 def test_manifest_failure_sends_task_failure_and_releases_nothing(handler):
     with patch.object(handler, "sfn_client") as sfn, \
          patch.object(handler, "s3_client") as s3, \
-         patch.object(handler.manifestHelper, "resolve_pipeline_inputs",
-                      side_effect=Exception("manifest unreadable")):
+         patch_inputs(handler, None, side_effect=Exception("manifest unreadable")):
         resp = handler.lambda_handler(
             {"body": json.dumps({"TaskToken": "tok-1"})}, None)
 
@@ -153,9 +152,7 @@ def test_failure_after_claim_releases_it(handler):
     {"databaseId": ""},
 ], ids=["no-input-file", "no-root", "no-database"])
 def test_a_run_without_an_asset_root_or_identity_fails_before_the_gate(handler, overrides):
-    with patch.object(handler.manifestHelper, "resolve_pipeline_inputs",
-                      return_value=_resolved(**overrides)), \
-         patch.object(handler, "_asset_table", return_value=_asset_table_mock()), \
+    with patch_inputs(handler, _resolved(**overrides)), \
          patch.object(handler, "s3_client", _configuration(None)), \
          patch.object(handler, "sfn_client") as sfn, \
          patch.object(handler, "lambda_client") as lc:
@@ -191,15 +188,14 @@ def test_the_manual_flag_reaches_the_gate(handler, configuration, executing_user
 def _regional(input_region="", output_region=""):
     return _resolved(
         inputFiles=[{"assetId": "a1", "bucket": "b", "assetRootS3Key": "vams/data/a1",
-                     "bucketRegion": input_region}],
+                     "assetRootBucket": "b", "bucketRegion": input_region}],
         outputBucketRegion=output_region)
 
 
 def _refused(handler, monkeypatch, deployment_region, resolved):
     """Run the handler on `resolved`; returns (response, send_task_failure mock, invoke mock, s3)."""
     monkeypatch.setenv("AWS_REGION", deployment_region)
-    with patch.object(handler.manifestHelper, "resolve_pipeline_inputs", return_value=resolved), \
-         patch.object(handler, "_asset_table", return_value=_asset_table_mock()), \
+    with patch_inputs(handler, resolved), \
          patch.object(handler, "s3_client", _configuration(None)) as s3, \
          patch.object(handler, "sfn_client") as sfn, \
          patch.object(handler, "lambda_client") as lc:
@@ -282,8 +278,7 @@ def test_a_miris_root_file_over_the_s3_key_limit_fails_before_the_gate(handler, 
     s3.get_object.side_effect = lambda Bucket, Key: {"Body": io.BytesIO(json.dumps(bodies[Key]).encode())}
     resolved = _resolved(inputConfigurationS3Location="s3://b/cfg.json",
                          inputMetadataS3Location="s3://b/metadata.json")
-    with patch.object(handler.manifestHelper, "resolve_pipeline_inputs", return_value=resolved), \
-         patch.object(handler, "_asset_table", return_value=_asset_table_mock()), \
+    with patch_inputs(handler, resolved), \
          patch.object(handler, "s3_client", s3), \
          patch.object(handler, "sfn_client") as sfn, \
          patch.object(handler, "lambda_client") as lc:
@@ -317,8 +312,7 @@ def test_an_unreadable_input_metadata_file_fails_the_run_before_the_gate(handler
     s3.get_object.side_effect = get_object
     resolved = _resolved(inputConfigurationS3Location="s3://b/cfg.json",
                          inputMetadataS3Location="s3://b/metadata.json")
-    with patch.object(handler.manifestHelper, "resolve_pipeline_inputs", return_value=resolved), \
-         patch.object(handler, "_asset_table", return_value=_asset_table_mock()), \
+    with patch_inputs(handler, resolved), \
          patch.object(handler, "s3_client", s3), \
          patch.object(handler, "sfn_client") as sfn, \
          patch.object(handler, "lambda_client") as lc:
@@ -335,75 +329,3 @@ def test_the_results_path_reaches_the_pipeline(handler):
     _, _, open_payload, _ = _run(handler, resolved=_resolved(outputS3AssetResultsPath=results))
 
     assert open_payload["outputS3AssetResultsPath"] == results
-
-
-def _compliance_table(state="quarantined", exception_granted=False):
-    table = MagicMock()
-    table.get_item.return_value = {"Item": {
-        "databaseId": "db1", "assetId": "a1", "complianceState": state,
-        "exceptionGranted": exception_granted}}
-    return table
-
-
-def _run_against(handler, asset_table, compliance_table=None):
-    """Run the handler with the given asset and compliance state tables; returns
-    (response, lambda invoke mock, Step Functions client mock)."""
-    with patch.object(handler.manifestHelper, "resolve_pipeline_inputs", return_value=_resolved()), \
-         patch.object(handler, "_asset_table", return_value=asset_table), \
-         patch.object(handler, "_compliance_asset_state_table",
-                      return_value=compliance_table or _compliance_table()), \
-         patch.object(handler, "s3_client", _configuration(None)), \
-         patch.object(handler, "sfn_client") as sfn, \
-         patch.object(handler, "lambda_client") as lc:
-        lc.invoke.side_effect = [_gate_says(), {"StatusCode": 200}]
-        resp = handler.lambda_handler({"body": json.dumps(
-            {"TaskToken": "tok-1", "executingUserName": "SYSTEM_USER"})}, None)
-    return resp, lc.invoke, sfn
-
-
-def _failure_cause(sfn):
-    sfn.send_task_failure.assert_called_once()
-    return sfn.send_task_failure.call_args.kwargs["cause"]
-
-
-@pytest.mark.parametrize("asset_table, reason", [
-    (_asset_table_mock(distributable=False), "not distributable"),
-    (MagicMock(get_item=MagicMock(return_value={})), "not found"),
-    (MagicMock(get_item=MagicMock(side_effect=Exception("throttled"))), "throttled"),
-], ids=["not-distributable", "missing-record", "unreadable-record"])
-def test_an_asset_that_may_not_be_served_fails_before_anything_is_claimed(handler, asset_table, reason):
-    resp, invoke, sfn = _run_against(handler, asset_table)
-    assert resp["statusCode"] == 500
-    invoke.assert_not_called()
-    assert reason in _failure_cause(sfn)
-
-
-def test_a_quarantined_asset_fails_before_anything_is_claimed_while_the_block_is_on(handler, monkeypatch):
-    monkeypatch.setattr(handler, "COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD", True)
-    compliance = _compliance_table()
-    resp, invoke, sfn = _run_against(handler, _asset_table_mock(), compliance)
-    assert resp["statusCode"] == 500
-    invoke.assert_not_called()
-    assert "quarantined" in _failure_cause(sfn)
-    compliance.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "a1"})
-
-
-@pytest.mark.parametrize("compliance", [
-    _compliance_table(exception_granted=True),
-    _compliance_table(state="compliant"),
-    MagicMock(get_item=MagicMock(return_value={})),
-], ids=["exception-granted", "other-state", "no-row"])
-def test_an_asset_the_block_allows_reaches_the_gate(handler, monkeypatch, compliance):
-    monkeypatch.setattr(handler, "COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD", True)
-    resp, invoke, sfn = _run_against(handler, _asset_table_mock(), compliance)
-    assert resp["statusCode"] == 200
-    assert invoke.call_count == 2
-    sfn.send_task_failure.assert_not_called()
-
-
-def test_with_the_block_off_no_compliance_state_is_read(handler):
-    assert handler.COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD is False
-    compliance = _compliance_table()
-    resp, _, _ = _run_against(handler, _asset_table_mock(), compliance)
-    assert resp["statusCode"] == 200
-    compliance.get_item.assert_not_called()

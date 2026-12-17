@@ -86,9 +86,9 @@ than writing a separate artifact. A container that reads `output` writes to the 
 leaves the source untouched.
 
 Before running a same-format conversion (for example `vntana-model-ops-to-glb` on a `.glb` input) on
-assets you care about, determine your container's behaviour on data you do not. The check in
-`tools/smoketest/v260/suite_deploy_residuals.py`, section `modelops-container-output-contract`, does this
-on a purpose-created disposable asset and reports which block your build honours. Conversions between
+assets you care about, determine your container's behaviour on data you do not: run the conversion on
+an asset created for the purpose and list its files afterwards. A new version of the source file means
+your build reads `state`; a new file in the `optimized` folder means it reads `output`. Conversions between
 **different** formats are unaffected, because the output object has a different key from its source
 whichever block is used.
 :::

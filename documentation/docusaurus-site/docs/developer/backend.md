@@ -292,7 +292,7 @@ class CreateItemRequestModel(BaseModel, extra='ignore'):
     _trim_names = validator('databaseId', 'itemName', pre=True, allow_reuse=True)(trim_name)
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'tags': {
@@ -391,32 +391,35 @@ your_table.update_item(
 
 ### Pagination Pattern
 
-VAMS uses Base64-encoded `NextToken` pagination:
+VAMS listings return an opaque `NextToken` built by `common.pagingToken`, which the asset, database, bucket, metadata schema, pipeline, workflow, workflow trigger, workflow execution, role, user role, subscription, tag, tag type and compliance listings, the compliance sweep and Evaluate All, and the asset export use; the asset comment listing returns no `NextToken` and reads `startingToken` through the same helper, so it refuses any token; other listings, for example asset files, asset versions, asset history, pipeline templates, execution details, Download as Zip jobs, API keys, constraints, metadata, compliance schema bindings, audit log search and Cognito users, keep their own token formats. A new listing uses `common.pagingToken`. The token is sealed (AES-256-GCM, per-deployment key), tied to the caller and the request, and expires after 24 hours:
 
 ```python
-import base64
+from common.pagingToken import bind_request, issue_token, read_token
 
-def get_paginated_items(event, query_params):
+# In lambda_handler, right after request_to_claims:
+#     bind_request(event, claims_and_roles)
+
+def get_paginated_items(query_params):
     max_items = int(query_params.get('maxItems', '100'))
-    next_token = query_params.get('NextToken')
+    starting_token = query_params.get('startingToken')
 
     scan_kwargs = {'Limit': max_items}
 
-    if next_token:
-        decoded = json.loads(base64.b64decode(next_token).decode('utf-8'))
-        scan_kwargs['ExclusiveStartKey'] = decoded
+    if starting_token:
+        # Any token this deployment did not issue for this caller and request is a 400
+        scan_kwargs['ExclusiveStartKey'] = read_token(starting_token)
 
     response = your_table.scan(**scan_kwargs)
     items = response.get('Items', [])
 
     result = {'Items': items}
     if 'LastEvaluatedKey' in response:
-        result['NextToken'] = base64.b64encode(
-            json.dumps(response['LastEvaluatedKey']).encode('utf-8')
-        ).decode('utf-8')
+        result['NextToken'] = issue_token(response['LastEvaluatedKey'])
 
     return success(body=result)
 ```
+
+The Lambda that serves the listing also needs `grantPagingTokenSecretRead(fun, storageResources)` in its CDK builder, which gives it `PAGING_TOKEN_SECRET_ARN` and read access to that one secret.
 
 ## Input Validation
 
@@ -482,7 +485,7 @@ System-owned key names, path prefixes, and file-name patterns are defined once i
 
 | Module                    | Defines                                                                                                                                                                             |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `s3MetadataKeys.py`       | S3 object user-metadata keys (`assetid`, `databaseid`, `vams-*` status and change-provenance keys)                                                                                  |
+| `s3MetadataKeys.py`       | S3 object user-metadata keys (`assetid`, `databaseid`, `vams-*` status and change-provenance keys); stores a non-ASCII value as an RFC 2047 encoded word and decodes it on read     |
 | `s3PathPatterns.py`       | Reserved S3 prefix folders, the `.previewFile.` marker, allowed preview extensions, write prefixes, and `select_newest_preview_file` (the preview attached when a file has several) |
 | `dynamoDbMetadataKeys.py` | Special DynamoDB metadata keys (`REINDEX_METADATA_RECORD`) and internal field prefixes (`VAMS_`, `_`)                                                                               |
 
@@ -774,6 +777,8 @@ Three properties follow, and all are worth knowing before extending these handle
 :::
 
 Before every publish to an asset's topic, the publisher checks the recipients with `clear_recipients()` in `common/notificationRecipients.py`. Two publishers call it: `handlers/sendEmail/sendEmail.py` (asset change) and `_publish()` in `handlers/compliance/complianceNotifications.py` (quarantine, cascade pending, cascade completed). It reads the asset's subscription row and, as each subscriber who has a user record or a role assignment, decides both tiers of the asset `GET` on one enforcer: the API route `GET /database/{databaseId}/assets/{assetId}` (Tier 1) and the asset object on its stored record (Tier 2), with all of the subscriber's assigned roles (roles that require MFA included, since an email reaches no session). For a subscriber either check refuses, it removes the topic subscriptions whose endpoint is the stored value or the profile email, ignoring case, across every page of `ListSubscriptionsByTopic`; a subscription still pending confirmation is left, as it receives nothing and has no ARN to remove, an `Unsubscribe` answered `NotFound` (another send removed it first) counts as removed, and an endpoint subscribed under an earlier profile email is removed by the sweep below. Only subscriptions of the `email` protocol (the one the subscribe path creates) are removed for a denied subscriber, and the sweep covers the `email` and `email-json` protocols only, so an SQS, Lambda, HTTPS or application subscription on the topic is never touched. The same listing also removes every confirmed email endpoint that no listed subscriber resolves to (the stored value or the profile email; one confirmed after its subscriber unsubscribed, or left from before a profile email change), unless a listed subscriber has no profile email and is not email-only, because `get_userProfile_Email` may have subscribed that subscriber under the email of their Amazon Cognito user, which the function does not read; the sweep is then skipped. At most `MAX_TOPIC_PAGES` pages are read: past the cap the send is refused when a subscriber was denied and goes on otherwise. A listing that fails or is throttled (after the client's adaptive retries) refuses the send, so `sendEmail` answers 500 and a compliance notice is logged and not sent. The subscription row is not changed, so the subscriber is added back to the topic only by unsubscribing and subscribing again. An email-shaped value with neither a user record nor a role assignment is an address-only recipient and is not checked, while a value that is not email-shaped is always checked; the user record is written by the web interface's sign-in (`POST /auth/loginProfile`), so an API-only user whose roles are all removed falls in this case. Any error in the check, including a policy that could not be read or built (`CasbinEnforcer.policy_unavailable()`), means no notification is sent for that event (it is not retried), and nothing is published when no subscriber remains or the asset has no subscription row. A refusal writes one authorization audit record for the subscriber, marked `"recipientCheck": "assetNotification"` (see [Audit logging](./audit-logging.md#notification-recipient-records)).
+
+Both publishers build their Amazon SNS `Subject` with `common/snsSubject.py`: `clean_subject_text()` makes each run of whitespace, line break, control and format characters one ASCII space and keeps every other character, and `cut_subject()` cuts to `SNS_SUBJECT_MAX_LENGTH` (99), counted in UTF-16 code units by `subject_length()`, only between whole characters. A new publisher uses the same helpers rather than its own folding or slicing.
 
 ## Anti-Patterns
 

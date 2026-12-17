@@ -148,3 +148,19 @@ def test_the_preflight_warnings_location_reaches_the_container(construct, uri, l
     stage = _stage(construct.lambda_handler(_event(preflightWarningsReportS3Uri=uri), None))
 
     assert stage["preflightWarningsReport"] == location
+
+
+@pytest.mark.parametrize("overrides, expected", [
+    ({"executingUserName": "alice@example.com"}, "alice@example.com"),
+    ({}, ""),
+], ids=["user", "absent"])
+def test_the_executing_user_reaches_the_container(construct, overrides, expected):
+    assert _stage(construct.lambda_handler(_event(**overrides), None))["executingUserName"] == expected
+
+
+@pytest.mark.parametrize("overrides, expected", [
+    ({"workflowExecutionId": "0123456789abcdef0123456789abcdef"}, "0123456789abcdef0123456789abcdef"),  # pragma: allowlist secret - test fixture, a made-up execution id (hex digits in order), not a secret
+    ({}, ""),
+], ids=["execution", "absent"])
+def test_the_workflow_execution_id_reaches_the_container(construct, overrides, expected):
+    assert _stage(construct.lambda_handler(_event(**overrides), None))["workflowExecutionId"] == expected

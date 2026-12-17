@@ -1,0 +1,238 @@
+<mxfile host="Electron" agent="VAMS docs generator" version="29.2.9">
+  <diagram name="Page-1" id="security_authFlow">
+    <mxGraphModel dx="0" dy="0" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="cloud-1" value="AWS Cloud" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;container=0;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_aws_cloud_alt;strokeColor=#232F3E;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#232F3E;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="0" y="110" width="1000" height="710" as="geometry" />
+        </mxCell>
+        <mxCell id="existing-2" value="&lt;font color=&quot;#000000&quot;&gt;&lt;b&gt;AWS VAMS (Existing)&lt;/b&gt;&lt;/font&gt;" style="fillColor=none;strokeColor=#000000;dashed=1;verticalAlign=top;fontStyle=0;fontColor=#147EBA;whiteSpace=wrap;html=1;dashPattern=1 2;" vertex="1" parent="1">
+          <mxGeometry x="30" y="150" width="940" height="650" as="geometry" />
+        </mxCell>
+        <mxCell id="usr" value="Web, CLI, MCP&lt;br&gt;and API Users" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3D;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=1;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.users;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="76" y="0" width="58" height="58" as="geometry" />
+        </mxCell>
+        <mxCell id="box-3" value="External OAuth IdP&lt;br&gt;(optional)" style="fillColor=none;strokeColor=#232F3E;dashed=1;dashPattern=4 4;verticalAlign=top;align=center;spacingLeft=8;spacingRight=8;spacingTop=2;fontStyle=1;fontSize=12;fontColor=#232F3E;whiteSpace=wrap;html=1;rounded=0;arcSize=4;" vertex="1" parent="1">
+          <mxGeometry x="740" y="5" width="190" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="apigw" value="Amazon API Gateway&lt;br&gt;VAMS REST API" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.api_gateway;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="80" y="230" width="50" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="auz" value="AWS Lambda&lt;br&gt;Custom Authorizer" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="330" y="230" width="50" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="cog" value="Amazon Cognito&lt;br&gt;User Pool" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#DD344C;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.cognito;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="580" y="230" width="50" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="dyn" value="Amazon DynamoDB&lt;br&gt;User Roles, Constraints&lt;br&gt;and API Key Tables" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#C925D1;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.dynamodb;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="580" y="440" width="50" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="han" value="AWS Lambda&lt;br&gt;VAMS Handlers" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="80" y="440" width="50" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="cc" value="AWS Lambda&lt;br&gt;Workflow Launchers, Zip&lt;br&gt;Download and Compliance" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=top;verticalAlign=bottom;align=center;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="840" y="440" width="50" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="box-4" value="&lt;b&gt;Tier 1: API route&lt;/b&gt;&lt;br&gt;object types api and web" style="fillColor=#ffffff;strokeColor=#232F3E;dashed=0;verticalAlign=top;align=center;spacingLeft=8;spacingRight=8;spacingTop=2;fontStyle=1;fontSize=12;fontColor=#232F3E;whiteSpace=wrap;html=1;rounded=0;arcSize=4;" vertex="1" parent="1">
+          <mxGeometry x="200" y="425" width="220" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="box-5" value="&lt;b&gt;Tier 2: data object&lt;/b&gt;&lt;br&gt;for example database, asset, pipeline, workflow, role, compliance types, bucket and auditLog" style="fillColor=#ffffff;strokeColor=#232F3E;dashed=0;verticalAlign=top;align=center;spacingLeft=8;spacingRight=8;spacingTop=2;fontStyle=1;fontSize=12;fontColor=#232F3E;whiteSpace=wrap;html=1;rounded=0;arcSize=4;" vertex="1" parent="1">
+          <mxGeometry x="200" y="580" width="300" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="data" value="Amazon S3 and&lt;br&gt;Amazon DynamoDB&lt;br&gt;VAMS data" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#7AA116;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="640" y="600" width="50" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="e-6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;dashed=1;" edge="1" parent="1" source="usr" target="box-3">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-6-l" value="sign in" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-6">
+          <mxGeometry x="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=1;exitY=0.9;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="usr" target="cog">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="605" y="52" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-7-l" value="sign in" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-7">
+          <mxGeometry x="-0.4" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="usr" target="apigw">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-8-l" value="request with a token&lt;br&gt;or an API key" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-8">
+          <mxGeometry x="0.75" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="apigw" target="auz">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-9-l" value="authorizer&lt;br&gt;request" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-9">
+          <mxGeometry x="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="auz" target="cog">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-10-l" value="token keys" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-10">
+          <mxGeometry x="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-11" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="auz" target="dyn">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="355" y="370" />
+              <mxPoint x="605" y="370" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-11-l" value="roles, API key hash" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-11">
+          <mxGeometry x="-0.2" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-12" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="apigw" target="han">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-12-l" value="proxy with&lt;br&gt;authorizer context" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-12">
+          <mxGeometry x="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-13" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="han" target="box-4">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-14" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="box-4" target="box-5">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-14-l" value="allow, then the&lt;br&gt;object is loaded" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-14">
+          <mxGeometry x="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-15" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="box-5" target="data">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-15-l" value="allow" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-15">
+          <mxGeometry x="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-16" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;dashed=1;" edge="1" parent="1" source="box-4" target="dyn">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-16-l" value="policy from roles&lt;br&gt;and constraints" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-16">
+          <mxGeometry x="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-17" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;dashed=1;" edge="1" parent="1" source="cc" target="han">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="865" y="750" />
+              <mxPoint x="105" y="750" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-17-l" value="lambdaCrossCall:&lt;br&gt;no token, SYSTEM_USER" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-17">
+          <mxGeometry x="0.2" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n-18" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;1&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="550" y="222" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="n-19" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;2&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="50" y="222" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="n-20" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;3&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="300" y="222" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="n-21" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;4&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="550" y="432" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="n-22" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;5&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="50" y="432" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="n-23" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;6&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="425" y="417" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="n-24" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;7&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="505" y="572" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="n-25" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;8&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="895" y="473" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="panel-26" value="" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f2f2f2;dashed=1;dashPattern=1 2;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="110" width="760" height="838" as="geometry" />
+        </mxCell>
+        <mxCell id="n-27" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;1&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="1058" y="159.5" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="panel-t-28" value="A person signs in to the &lt;b&gt;Amazon Cognito&lt;/b&gt; user pool or to the external OAuth identity provider and receives a JWT. A machine caller presents a VAMS API key instead, which VAMS stores only as a SHA-256 hash." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="132" width="684" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="n-29" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;2&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="1058" y="245.5" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="panel-t-30" value="The client sends the request to &lt;b&gt;Amazon API Gateway&lt;/b&gt; with the credential in the &lt;code&gt;Authorization&lt;/code&gt; header." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="230" width="684" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="n-31" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;3&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="1058" y="343.5" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="panel-t-32" value="The custom authorizer (&lt;b&gt;AWS Lambda&lt;/b&gt;) checks the client IP against the configured ranges, verifies the JWT against the issuer&#x27;s keys or the API key&#x27;s hash, and resolves MFA status. A credential that is not accepted gets &lt;code&gt;401&lt;/code&gt;. A request naming &lt;code&gt;SYSTEM_USER&lt;/code&gt; is refused." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="304" width="684" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n-33" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;4&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="1058" y="453.5" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="panel-t-34" value="The authorizer reads the caller&#x27;s roles from the user roles table (&lt;b&gt;Amazon DynamoDB&lt;/b&gt;), and a caller with no roles or from a disallowed IP gets &lt;code&gt;403&lt;/code&gt;. It returns the user, roles and MFA status to API Gateway as the request context." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="426" width="684" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="n-35" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;5&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="1058" y="551.5" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="panel-t-36" value="The handler (&lt;b&gt;AWS Lambda&lt;/b&gt;) converts the context into claims. Casbin builds the user&#x27;s policy from the role and constraint tables and caches it for 60 seconds." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="524" width="684" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="n-37" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;6&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="1058" y="637.5" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="panel-t-38" value="Tier 1 decides whether the caller&#x27;s roles may call this route and method (object types &lt;code&gt;api&lt;/code&gt; and &lt;code&gt;web&lt;/code&gt;). A denial is &lt;code&gt;403&lt;/code&gt;." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="622" width="684" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="n-39" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;7&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="1058" y="735.5" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="panel-t-40" value="Tier 2 decides per data object, after the object is loaded. The &lt;code&gt;bucket&lt;/code&gt; type applies on the bucket routes only. Audit log search checks the &lt;code&gt;/audit&lt;/code&gt; route, then the &lt;code&gt;auditLog&lt;/code&gt; type once per requested log group, and answers every refusal with one generic &lt;code&gt;403&lt;/code&gt;." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="696" width="684" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n-41" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;8&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="1058" y="857.5" width="25" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="panel-t-42" value="Internal Lambda-to-Lambda calls, such as the workflow launchers, the zip download service and the compliance functions, carry no token. They pass &lt;code&gt;lambdaCrossCall&lt;/code&gt; with a user, &lt;code&gt;SYSTEM_USER&lt;/code&gt; by default, and IAM permission to invoke the function is the boundary." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="818" width="684" height="104" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
