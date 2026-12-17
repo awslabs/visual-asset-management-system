@@ -50,8 +50,8 @@ sequenceDiagram
 ## Sync Mapping Configuration
 
 A sync integration should never hardcode where data goes. Just as the
-[Physna add-on](../physna-integration.md) externalizes its target `tenantId` (and the
-[Garnet add-on](../garnet-framework.md) its ingestion queue URL) as configuration rather
+[Physna add-on](../addon/physna-integration.md) externalizes its target `tenantId` (and the
+[Garnet add-on](../addon/garnet-framework.md) its ingestion queue URL) as configuration rather
 than embedding it in code, a sync-in integration keeps a small **mapping configuration**
 that translates source-system identifiers into VAMS destinations. Externalizing these
 values lets the same script run against staging and production, or route different source

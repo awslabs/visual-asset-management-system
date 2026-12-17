@@ -281,6 +281,77 @@ class TestSharedAssetPathCases:
             assert al.object_key_for_path(location, path) == key
 
 
+_MARKER = ".previewFile."
+# Single-file locations whose keys the marker grid is built around: under a folder, at the bucket root, a file
+# named like a preview, a file named like a preview stem, a file named .previewFile.x, one in a folder named
+# like a preview, and an upper-case name.
+MARKER_GRID_LOCATIONS = ("p/m.glb", "m.glb", "p/x.previewFile.png", "p/x.previewFile", "p/.previewFile.x",
+                         "p/a.previewFile.png/m.glb", "p/M.GLB")
+_MARKER_TAILS = ("", "png", "webp", "previewFile", _MARKER, "previewFile.z", "png" + _MARKER + "webp", "x/y",
+                 "PNG", "png/x")
+
+
+def _marker_grid_keys(location):
+    """Keys of a single-file location built from its name: the companion chain, other companion entries, and
+    the .previewFile. marker after each of them once, twice, overlapping, at the end and before a '/'."""
+    name = location.rsplit("/", 1)[-1]
+    bases = (location, f"{location}/{name}", f"{location}/{name}/{name}", f"{location}/sub", f"{location}/",
+             f"{location}//{name}", f"{location}/{name}/sub", f"{location}/{name}{_MARKER}png")
+    keys = {f"{location}/{_MARKER}x", f"{location}.PreviewFile.png", f"{location}/{name}.PREVIEWFILE.png"}
+    for base in bases:
+        keys.add(base)
+        for first in _MARKER_TAILS:
+            keys.add(base + _MARKER + first)
+            for second in _MARKER_TAILS:
+                keys.add(base + _MARKER + first + _MARKER + second)
+                keys.add(f"{base}/{first}{_MARKER}{second}")
+                keys.add(f"{base}/{name}{_MARKER}{first}{_MARKER}{second}")
+    return sorted(keys)
+
+
+@pytest.mark.unit
+class TestPreviewExtensionsHoldingTheMarker:
+    """#2504: a preview's extension may itself hold '.previewFile.' ('{key}.previewFile.png.previewFile.webp').
+    Every key such a location holds still has one path, with its leading '/', that names it again."""
+
+    @pytest.mark.parametrize("location", MARKER_GRID_LOCATIONS)
+    def test_each_held_key_has_one_path_that_names_it(self, location):
+        held = [key for key in _marker_grid_keys(location) if al.contains(location, key)]
+        assert len(held) > 100, "the grid must reach the location's keys"
+        owner_of_path = {}
+        for key in held:
+            path = al.relative_path_in(location, key)
+            assert path.startswith("/"), (key, path)
+            assert owner_of_path.setdefault(path, key) == key, f"{key} and {owner_of_path[path]} share {path}"
+            if path != "/":
+                assert al.object_key_for_path(location, path) == key, (key, path)
+                assert al.object_key_for_request(location, path) == key, (key, path)
+
+    @pytest.mark.parametrize("location", MARKER_GRID_LOCATIONS)
+    def test_each_held_key_is_listed_under_its_folder_path(self, location):
+        """A folder path's listing prefix reaches every key whose path is under that folder."""
+        for key in _marker_grid_keys(location):
+            path = al.relative_path_in(location, key)
+            if path is None:
+                continue
+            folder = path[1:].rsplit("/", 1)[0] if "/" in path[1:] else ""
+            if not folder or "" in folder.split("/"):
+                continue
+            assert key.startswith(al.folder_listing_prefix(location, f"/{folder}/")), (key, path)
+            assert al.in_folder(location, f"/{folder}/", key) is True
+
+    @pytest.mark.parametrize("key,path", [
+        ("p/m.glb.previewFile.png.previewFile.webp", "/m.glb.previewFile.png.previewFile.webp"),
+        ("p/m.glb.previewFile.previewFile.z", "/m.glb.previewFile.previewFile.z"),
+        ("p/m.glb/m.glb.previewFile.png.previewFile.webp", "/m.glb/m.glb.previewFile.png.previewFile.webp"),
+        ("p/m.glb/.previewFile.png.previewFile.webp", "/.previewFile.png.previewFile.webp"),
+    ])
+    def test_the_issue_keys(self, key, path):
+        assert al.contains("p/m.glb", key) is True
+        assert al.relative_path_in("p/m.glb", key) == path
+        assert al.object_key_for_path("p/m.glb", path) == key
+
+
 @pytest.mark.unit
 class TestFolderPaths:
     @pytest.mark.parametrize("location,folder,prefix", [

@@ -90,23 +90,91 @@ function isEvalBlockedError(error: any): boolean {
 }
 
 /**
+ * Where the Draco mesh decoder is served: the Three.js viewer's own folder on the web origin, as
+ * `web/customInstalls/threejs/install.js` copies it (#924). Never a CDN, so Draco-compressed glTF
+ * opens under the default Content Security Policy and in deployments without internet access.
+ */
+export const DRACO_DECODER_PATH = "/viewers/threejs/draco/";
+
+/**
+ * The two decoder files in DRACO_DECODER_PATH, named explicitly. With explicit files DRACOLoader
+ * has no pure-JavaScript fallback to request, which is not served: in a browser without
+ * WebAssembly it reports that WebAssembly is required instead.
+ */
+export const DRACO_DECODER_FILES = {
+    js: `${DRACO_DECODER_PATH}draco_wasm_wrapper.js`,
+    wasm: `${DRACO_DECODER_PATH}draco_decoder.wasm`,
+};
+
+/**
+ * The reason a loader's error callback was given. Three's loaders pass an Error; DRACOLoader passes
+ * its worker's message object, `{ type: "error", id, error: "<reason>" }`. Always returns text and
+ * never throws, so the load's promise settles whatever value the callback receives.
+ */
+export function loaderErrorReason(error: unknown): string {
+    try {
+        if (error instanceof Error) {
+            return typeof error.message === "string" && error.message
+                ? error.message
+                : String(error);
+        }
+        if (error && typeof error === "object") {
+            const { error: reason, message } = error as { error?: unknown; message?: unknown };
+            if (typeof reason === "string" && reason) {
+                return reason;
+            }
+            const nested =
+                reason && typeof reason === "object"
+                    ? (reason as { message?: unknown }).message
+                    : undefined;
+            if (typeof nested === "string" && nested) {
+                return nested;
+            }
+            if (typeof message === "string" && message) {
+                return message;
+            }
+            const json = JSON.stringify(error);
+            if (json && json !== "{}") {
+                return json;
+            }
+        }
+        return String(error);
+    } catch {
+        return "unknown error";
+    }
+}
+
+/**
  * Load GLTF/GLB file
  * Note: For .gltf files, dependencies should be pre-loaded using preloadGLTFDependencies
  * For .glb files, everything is embedded so no pre-loading needed
+ *
+ * With the bundle's `DRACOLoader`, meshes compressed with KHR_draco_mesh_compression are decoded
+ * (#924). The Draco loader gets three's default manager, not `manager`: it fetches only its own
+ * decoder (DRACO_DECODER_FILES), and only for a file that uses the extension, while `manager`
+ * answers every URL that is not a blob or data URL with a placeholder. It is disposed when the
+ * parse settles, so no decoder worker outlives the load.
  */
 export async function loadGLTF(
     arrayBuffer: ArrayBuffer,
     fileName: string,
     GLTFLoader: any,
-    manager?: any
+    manager?: any,
+    DRACOLoader?: any
 ): Promise<LoaderResult> {
     return new Promise((resolve, reject) => {
         const loader = new GLTFLoader(manager);
+        const dracoLoader = DRACOLoader ? new DRACOLoader() : null;
+        if (dracoLoader) {
+            dracoLoader.setDecoderPath(DRACO_DECODER_FILES);
+            loader.setDRACOLoader(dracoLoader);
+        }
 
         loader.parse(
             arrayBuffer,
             "", // Empty base path since we pre-load dependencies with blob URLs
             (gltf: any) => {
+                dracoLoader?.dispose();
                 console.log(
                     `GLTF loaded: ${fileName}, animations: ${gltf.animations?.length || 0}`
                 );
@@ -115,8 +183,9 @@ export async function loadGLTF(
                     animations: gltf.animations || [],
                 });
             },
-            (error: any) => {
-                reject(new Error(`Failed to load GLTF: ${error.message || error}`));
+            (error: unknown) => {
+                dracoLoader?.dispose();
+                reject(new Error(`Failed to load GLTF: ${loaderErrorReason(error)}`));
             }
         );
     });
@@ -496,6 +565,7 @@ export async function loadFile(
     const {
         THREE,
         GLTFLoader,
+        DRACOLoader,
         OBJLoader,
         FBXLoader,
         STLLoader,
@@ -512,7 +582,7 @@ export async function loadFile(
     switch (extension) {
         case "gltf":
         case "glb":
-            return loadGLTF(arrayBuffer, fileName, GLTFLoader, loadingManager);
+            return loadGLTF(arrayBuffer, fileName, GLTFLoader, loadingManager, DRACOLoader);
         case "obj":
             return loadOBJ(arrayBuffer, fileName, OBJLoader, loadingManager, options.materials);
         case "fbx":

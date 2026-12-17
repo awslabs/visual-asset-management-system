@@ -14,12 +14,13 @@ calling it rather than by assuming a constant.
 
 executionService resolves its table names at import (mirrors test_executionService_wb53.py)."""
 
-import base64
 import json
 import os
 
 import pytest
 from unittest.mock import MagicMock, patch
+
+from backend.tests.pagingTokenAssertions import cursor_of
 
 os.environ.setdefault("ASSET_STORAGE_TABLE_NAME", "t-assets")
 os.environ.setdefault("WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME", "t-exec-v2")
@@ -287,7 +288,7 @@ class TestEntityResolutionBound:
         assert "NextToken" in message, (
             "a bounded page with no LastEvaluatedKey must still be continuable, "
             "or the withheld executions are unreachable")
-        key = json.loads(base64.b64decode(message["NextToken"]))
+        key = cursor_of(message["NextToken"])
         assert set(key) == {"allListPartition", "executionStartDate",
                             "workflowExecutionId", "workflowDatabaseId:workflowId"}, (
             "a GSI continuation must name the index keys AND the base-table keys")

@@ -1,0 +1,30 @@
+{
+  "Resources": {
+    "AOSSOSCollectionF7745F2C": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/SearchBuilder/AOSS/OSCollection"
+      },
+      "Properties": {
+        "Name": "collectione1c0dbba91"
+      },
+      "Type": "AWS::OpenSearchServerless::Collection"
+    },
+    "AssetIndexerSqsQueue13459530": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/SearchBuilder/AssetIndexerSqsQueue/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_27"
+            }
+          ]
+        }
+      },
+      "Properties": {
+        "QueueName": "vams-example-us-east-1-assetIndexer"
+      },
+      "Type": "AWS::SQS::Queue"
+    }
+  }
+}

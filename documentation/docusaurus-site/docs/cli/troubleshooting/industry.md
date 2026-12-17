@@ -109,13 +109,13 @@ Review extreme values against the asset's coordinate system units before re-runn
 
 **Symptoms:**
 
--   `Warning: glbassetcombine failed for component_name: Failed to combine GLB files`
--   `Warning: No geometry found for node node_id: component_name`
+-   `InvalidAssetDataError: No GLB files found in asset hierarchy. At least one GLB file is required to use this command.`
+-   `GLBCombineError: Failed to merge GLB meshes: GLB file 'file_name.glb' of asset 'asset_id' was not found among the downloaded files in <folder>`
 -   `GLB Combine Error: Failed to read GLB file: Invalid GLB header`
 
 **Cause:**
 
-Per-node GLB retrieval relies on the spatial GLB combine step (see [Spatial GLB Combine](#spatial-glb-combine)). The component asset has no GLB files, or a GLB file is corrupt.
+Per-node GLB retrieval relies on the spatial GLB combine step (see [Spatial GLB Combine](#spatial-glb-combine)). The component asset has no GLB files, a GLB file cannot be found among the downloaded files, or a GLB file is corrupt. `bomassemble` stops at the first component that fails this step, with exit code 1, and writes no assembly.
 
 **Resolution:**
 

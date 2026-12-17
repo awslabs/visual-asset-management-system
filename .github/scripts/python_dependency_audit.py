@@ -28,7 +28,9 @@ The allowlist is validated first: every entry needs `id`, `package`, `reason`, a
 (ISO, not in the past) and `projects`, the uv project directories it applies to (each one a directory
 with a tracked uv.lock). An entry silences its advisory only in the projects it names. An entry that
 matches no current finding in one of its projects is stale for that project and also fails the run.
-A pip-audit run that cannot reach the advisory service fails the run; it never passes silently.
+A pip-audit run that cannot reach the advisory service is retried once after a short pause. If it still
+fails, the run fails with one error naming the project, and the stale-entry check is skipped for that
+project (a project with no result would otherwise report every allowlist entry as stale). It never passes silently.
 
 Only package names, versions and advisory ids are printed or written to the job summary.
 Standard library only. Needs `uv` on PATH and the environment variable PIP_AUDIT_VERSION.
@@ -43,6 +45,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 
 ALLOWLIST_PATH = ".github/python-audit-allowlist.json"
 EXEMPTIONS_PATH = ".github/python-lock-exemptions.json"
@@ -92,6 +95,19 @@ def last_line(text):
     """The last non-empty line of a tool's stderr: the error, without the traceback above it."""
     lines = [line.strip() for line in str(text).splitlines() if line.strip()]
     return lines[-1] if lines else "(no output)"
+
+
+class AuditUnavailable(AuditError):
+    """pip-audit gave no result after a retry (network or timeout); the project was not audited."""
+
+
+# Seconds to wait before the one retry of a pip-audit run that failed on the network. Tests set it to 0.
+RETRY_BACKOFF_SECONDS = 5
+NETWORK_FAILURE = re.compile(
+    r"timed? ?out|timeout|connection (?:error|reset|aborted|refused)|temporary failure|name resolution|"
+    r"max retries exceeded|\b50[234]\b|service unavailable|remote end closed",
+    re.IGNORECASE,
+)
 
 
 def run(command, cwd, check=True):
@@ -568,13 +584,25 @@ def audit_export(root, rel_path, pip_audit):
 
 def _audit_file(root, read_path, rel_path, pip_audit, expected=None):
     command = pip_audit + ["-r", read_path, "-f", "json"] + PIP_AUDIT_STRICT_ARGS
-    result = run(command, root, check=False)
-    try:
-        report = json.loads(result.stdout)
-    except ValueError:
-        raise AuditError(
+    report = None
+    for attempt in (1, 2):
+        result = run(command, root, check=False)
+        try:
+            report = json.loads(result.stdout)
+        except ValueError:
+            report = None
+        network = bool(NETWORK_FAILURE.search(result.stderr or ""))
+        if report is not None and not (result.returncode not in (0, 1) and network):
+            break
+        if attempt == 1 and network:
+            print(f"pip-audit gave no result for {rel_path}; retrying once: {last_line(result.stderr)}", file=sys.stderr)
+            time.sleep(RETRY_BACKOFF_SECONDS)
+            continue
+        break
+    if report is None or (result.returncode not in (0, 1) and network):
+        raise AuditUnavailable(
             f"pip-audit gave no readable result for {rel_path} (exit {result.returncode}); "
-            f"the advisory service may be unreachable: {last_line(result.stderr)}"
+            f"the advisory service may be unreachable, so this project was not audited: {last_line(result.stderr)}"
         )
     findings = []
     seen = set()
@@ -638,6 +666,7 @@ def audit():
         return 1
 
     all_findings = []  # (project, package, version, ids)
+    unaudited = set()  # projects with no complete pip-audit result: no stale-entry check for them
     for project in lock_dirs:
         project_dir = os.path.join(root, project)
         print(f"::group::{escape_data(project)}")
@@ -698,11 +727,14 @@ def audit():
                 os.unlink(temp_export)
         except AuditError as exc:
             errors.append(str(exc))
+            if isinstance(exc, AuditUnavailable):
+                unaudited.add(project)
             error(f"Python audit ({project})", exc)
         print("::endgroup::")
 
     # Apply the allowlist; an entry that matches nothing in one of its projects is stale there.
     blocking, stale = apply_allowlist(allowlist, all_findings)
+    stale = [(entry, project) for entry, project in stale if project not in unaudited]
 
     summary = [
         "## Python dependency audit",
