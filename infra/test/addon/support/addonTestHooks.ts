@@ -8,6 +8,7 @@
  * and an add-on that contributes to what the test checks adds its own step here.
  */
 
+import { enableAssetDataCatalog } from "../assetDataCatalog/support/assetDataCatalogSynth";
 import { enableEdhContainers } from "../edh/support/edhSynth";
 
 /**
@@ -43,4 +44,7 @@ export function enableRouteContributingAddons(c: any): void {
         miris.apiKeySecretArn =
             "arn:aws:secretsmanager:us-east-1:123456789012:secret:synth-only-miris-key-AbCdEf";
     }
+    // The Asset Data Catalog add-on registers the /addon/data-catalog/* routes. It ships enabled in the
+    // commercial template and disabled in the GovCloud and EU Sovereign ones, so the hook turns it on.
+    enableAssetDataCatalog(c);
 }

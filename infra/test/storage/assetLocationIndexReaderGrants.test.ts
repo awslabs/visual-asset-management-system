@@ -27,6 +27,7 @@ import {
     statementsOf,
     synthTemplate,
 } from "../support/templateSynth";
+import { enableAssetDataCatalog } from "../addon/assetDataCatalog/support/assetDataCatalogSynth";
 import { mirisWithUpload } from "../addon/mirisUploadHarness";
 
 jest.setTimeout(900_000);
@@ -51,6 +52,7 @@ function indexReaders(): Set<string> {
 }
 
 const addonsOn = (c: any) => {
+    enableAssetDataCatalog(c);
     c.app.addons.usePhysnaSync.enabled = true;
     c.app.addons.usePhysnaSync.tenantId = "11111111-2222-3333-4444-555555555555";
     c.app.addons.useGarnetFramework.enabled = true;
@@ -64,7 +66,7 @@ const CELLS: [string, () => SynthResult][] = [
     ["commercial", () => synthTemplate("commercial" as TemplateName)],
     ["govcloud", () => synthTemplate("govcloud" as TemplateName)],
     [
-        "commercial with Physna and Garnet on",
+        "commercial with Physna, Garnet and Asset Data Catalog on",
         () =>
             synthTemplate("commercial", {
                 mutate: addonsOn,

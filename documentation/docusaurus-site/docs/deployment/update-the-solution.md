@@ -1500,6 +1500,7 @@ The notes in this section apply only to a stack deployed from a `development` bu
 ### v2.7 to v2.8
 
 -   `execution.outputs.json` directly under a pipeline's results prefix is now read as the run's list of direct writes, so a pipeline that already writes a results file of that name renames it.
+-   **The Asset Data Catalog add-on is on by default in the commercial templates.** A configuration from 2.7 that has no block for it gets the add-on on from 2.8: a nested stack and new API routes, and with `app.useGlobalVpc.useForAllLambdas` also Amazon Athena and AWS Glue interface endpoints. To keep today's footprint, set the add-on's `enabled` setting to `false` before you deploy; the key and the other settings are in the [Asset Data Catalog configuration reference](configuration-reference.md#asset-data-catalog-appaddonsuseassetdatacatalog).
 
 ## Breaking changes checklist
 

@@ -120,14 +120,22 @@ const byConstraint = (items: ConstraintItem[], constraintId: string): Constraint
 };
 
 describe("read-only POST constraint add-on lane", () => {
-    it.each(TEMPLATE_NAMES)("contributes no criterion from the %s template", (name) => {
-        expect(
-            AddonDefaultRoutes.addonReadOnlyApiPostRouteCriteria(templateConfig(name), "basicro")
-        ).toEqual([]);
-    });
+    // The commercial template ships the Asset Data Catalog add-on on, and it contributes its own POST
+    // criteria (assetDataCatalogReadOnlyRoutes.test.ts), so the "no add-on" case turns it off.
+    it.each(TEMPLATE_NAMES)(
+        "contributes no criterion from the %s template without add-ons",
+        (name) => {
+            const config = templateConfig(name);
+            config.app.addons.useAssetDataCatalog.enabled = false;
+            expect(AddonDefaultRoutes.addonReadOnlyApiPostRouteCriteria(config, "basicro")).toEqual(
+                []
+            );
+        }
+    );
 
     describe("with a stand-in add-on criterion", () => {
         const config = templateConfig("commercial");
+        config.app.addons.useAssetDataCatalog.enabled = false;
         let baseline: ConstraintItem[];
         let injected: ConstraintItem[];
 

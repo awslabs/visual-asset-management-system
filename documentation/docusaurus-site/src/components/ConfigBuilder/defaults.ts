@@ -23,7 +23,7 @@
 
 import type { ConfigShape, Profile } from "./types";
 import { cloneConfig } from "./pathUtils";
-import { ADDON_DEFAULTS } from "./addon";
+import { ADDON_DEFAULTS, applyAddonRestrictedPartitionDefaults } from "./addon";
 
 /** Cosmos model trees are identical across both profiles — share one literal. */
 const COSMOS_DEFAULT = {
@@ -590,6 +590,8 @@ function buildGovCloud(): ConfigShape {
     // Off in the restricted partitions; Amazon Bedrock model access there is a manual, two-account step.
     cfg.app.vectorSearch.enabled = false;
     cfg.app.pipelines.useSystemGenAiMetadata.enabled = false;
+    // Add-ons that are on by default in the commercial preset ship off here.
+    applyAddonRestrictedPartitionDefaults(cfg);
     // Amazon Bedrock Guardrails is offered in AWS GovCloud (US), and getConfig() refuses a pipeline that
     // calls Amazon Bedrock with no guardrail, so the deployment creates one there as in commercial.
     cfg.app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.enabled = true;

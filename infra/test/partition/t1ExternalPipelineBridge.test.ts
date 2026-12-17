@@ -419,8 +419,15 @@ describe("SSM integration surface", () => {
         // Service, the map key ARN), plus one reindexer name per enabled search engine.
         const searchOffCount = searchOff ? 1 : 0;
         const deployTimeValues = locationOff ? 4 : 5;
-        expect(names.length).toBeGreaterThanOrEqual(83 + deployTimeValues - searchOffCount);
-        expect(names.length).toBeLessThanOrEqual(85 + deployTimeValues - searchOffCount);
+        // The Asset Data Catalog add-on ships on in the commercial template and publishes the name of
+        // its query results bucket.
+        const addonNames = name === "commercial" ? 1 : 0;
+        expect(names.length).toBeGreaterThanOrEqual(
+            83 + deployTimeValues + addonNames - searchOffCount
+        );
+        expect(names.length).toBeLessThanOrEqual(
+            85 + deployTimeValues + addonNames - searchOffCount
+        );
     });
 
     test.each(ALL_TEMPLATES)("%s binds the workflow role ARN parameter to the role", (name) => {

@@ -34,6 +34,8 @@ export const identifiers: RegExp[] = [
     /\bSystem-AssetDataCatalog\b/,
     // CLI command group.
     /\bvamscli data-catalog\b/,
+    // Permission templates: asset-data-catalog-readonly.json, asset-data-catalog-user.json.
+    /\basset-data-catalog-[a-z-]+\.json\b/,
     // Links into the add-on's pages (/\basset-data-catalog\//) join with the registry row, which holds the
     // first such link.
 ];
@@ -51,5 +53,14 @@ export const allowed: AddonDocsAllowance[] = [
         page: "deployment/uninstall.md",
         sections: ["## Step 3: Delete DynamoDB tables"],
         reason: "Rule-mandated: the retained core tables a teardown deletes, named where the page deletes DynamoDB tables.",
+    },
+    {
+        page: "deployment/configuration-reference.md",
+        sections: [
+            "### Asset Data Catalog (`app.addons.useAssetDataCatalog`)",
+            "#### Subnet Requirements",
+            "### AWS GovCloud deployment",
+        ],
+        reason: "Rule-mandated: the add-on's configuration section, and the subnet and VPC rows its validation drives.",
     },
 ];

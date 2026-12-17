@@ -12,6 +12,8 @@ This page is a stub for the Asset Data Catalog add-on, which is in development a
 
 The Asset Data Catalog add-on makes the tabular and robotics files of an opted-in asset queryable: a subscriber and the catalog system pipeline keep a catalog of those files current in the AWS Glue Data Catalog, and queries run in Amazon Athena. It is configured with `app.addons.useAssetDataCatalog`, deploys under `AddonBuilder`, publishes the `ASSET_DATA_CATALOG_ADDON` feature switch and serves the `/addon/data-catalog/*` API. Its code is in `backend/backend/handlers/addon/assetDataCatalog/`, `infra/lib/nestedStacks/addon/assetDataCatalog/` and `web/src/addons/assetDataCatalog/`.
 
+The add-on uses the AWS Glue Data Catalog in IAM-only mode. Accounts where AWS Lake Formation permissions are enforced on the catalog are not supported.
+
 -   [Enable](enable.md)
 -   [User Guide](user-guide.md)
 -   [Resources](resources.md)
