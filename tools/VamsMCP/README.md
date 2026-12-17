@@ -235,6 +235,7 @@ secrets** — just the command:
                 "list_buckets",
                 "list_assets",
                 "get_asset",
+                "list_asset_capabilities",
                 "list_asset_files",
                 "get_file_info",
                 "get_file_metadata",
@@ -315,7 +316,7 @@ call it, or why none does, or that it is not exposed yet.
 
 `vams_status`, `list_features`, `list_allowed_api_routes`, `list_api_routes`,
 `list_constraint_permission_objects`, `list_databases`, `get_database`, `list_buckets`,
-`list_assets`, `get_asset`, `list_asset_files`, `get_file_info`, `get_file_metadata`,
+`list_assets`, `get_asset`, `list_asset_capabilities`, `list_asset_files`, `get_file_info`, `get_file_metadata`,
 `get_asset_metadata`, `get_database_metadata`, `list_asset_versions`, `get_asset_version`,
 `get_asset_history`, `get_asset_links`, `get_asset_link_metadata`, `export_asset`,
 `search_assets`, `search_files`, `search_nlp`, `get_search_fields`, `list_workflows`,
@@ -1479,8 +1480,9 @@ The reads that are safe to add to the sample's `autoApprove`:
 ]
 ```
 
-`query_asset_data_catalog` and `query_database_data_catalog` change no stored data, but each runs an Amazon
-Athena query billed for the data it scans, so neither is in the `autoApprove` addition above.
+`query_asset_data_catalog` and `query_database_data_catalog` are not read-only: each creates a short-lived query
+record and runs an Amazon Athena query billed for the data it scans, so neither is in the `autoApprove` addition
+above and both carry `readOnlyHint: false`.
 
 #### Write (require `VAMS_ENABLE_WRITES=true`)
 

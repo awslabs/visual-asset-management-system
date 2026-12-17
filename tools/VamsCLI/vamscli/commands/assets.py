@@ -367,7 +367,7 @@ def create(ctx: click.Context, database_id: str, name: Optional[str],
                 'assetName': name,
                 'description': description,
                 'isDistributable': distributable,
-                'tags': parse_tags_input(__builtins__['list'](tags))
+                'tags': parse_tags_input(builtin_list(tags))
             }
             
             if bucket_key:
@@ -375,7 +375,7 @@ def create(ctx: click.Context, database_id: str, name: Optional[str],
 
         # A capability option overrides a value in --json-input; no option leaves the payload as it is
         if capabilities:
-            asset_data['assetCapabilities'] = __builtins__['list'](capabilities)
+            asset_data['assetCapabilities'] = builtin_list(capabilities)
         elif no_default_capabilities:
             asset_data['assetCapabilities'] = []
         
@@ -810,7 +810,7 @@ def update(ctx: click.Context, asset_id: str, database_id: str, name: Optional[s
             update_data = parse_json_input(json_input)
             # A capability option overrides a value in the JSON, as --database-id does on create
             if capabilities:
-                update_data['assetCapabilities'] = __builtins__['list'](capabilities)
+                update_data['assetCapabilities'] = builtin_list(capabilities)
             elif clear_capabilities:
                 update_data['assetCapabilities'] = []
         else:
@@ -824,9 +824,9 @@ def update(ctx: click.Context, asset_id: str, database_id: str, name: Optional[s
             if distributable is not None:
                 update_data['isDistributable'] = distributable
             if tags:
-                update_data['tags'] = parse_tags_input(__builtins__['list'](tags))
+                update_data['tags'] = parse_tags_input(builtin_list(tags))
             if capabilities:
-                update_data['assetCapabilities'] = __builtins__['list'](capabilities)
+                update_data['assetCapabilities'] = builtin_list(capabilities)
             elif clear_capabilities:
                 update_data['assetCapabilities'] = []
             
@@ -880,6 +880,56 @@ def update(ctx: click.Context, asset_id: str, database_id: str, name: Optional[s
     except InvalidAssetDataError as e:
         output_error(e, json_output, error_type="Invalid Update Data")
         raise click.ClickException(str(e))
+
+
+def format_asset_capabilities_output(data: Dict[str, Any]) -> str:
+    """Text form of the `assets capabilities` answer: one block per capability the deployment offers."""
+    entries = data.get('assetCapabilities') or []
+    if not entries:
+        return "This deployment offers no asset capabilities."
+    lines = ["Asset capabilities this deployment offers:", ""]
+    for entry in entries:
+        available = "available" if entry.get('available') else "not available"
+        lines.append(f"{entry.get('id')}  ({entry.get('kind')}, {available})")
+        if entry.get('label'):
+            lines.append(f"  Label: {entry['label']}")
+        if entry.get('description'):
+            lines.append(f"  Description: {entry['description']}")
+        if entry.get('removalEffect'):
+            lines.append(f"  If removed: {entry['removalEffect']}")
+        lines.append("")
+    lines.append("Use an id with 'vamscli assets create --capability <id>'. A capability that is not available "
+                 "is refused by the API.")
+    return "\n".join(lines)
+
+
+@assets.command()
+@click.option('--json-output', is_flag=True, help='Output raw JSON response')
+@click.pass_context
+@requires_setup_and_auth
+def capabilities(ctx: click.Context, json_output: bool):
+    """
+    List the asset capabilities this deployment offers.
+
+    Reads the same list the web app reads from the deployment's /secure-config answer: each entry has an id
+    (the value of 'assets create --capability'), a kind (optIn or optOut), a label, a description, and whether
+    it is available on this deployment. The API decides what is available and whether you may use it; this
+    command only shows the list.
+
+    Examples:
+        vamscli assets capabilities
+        vamscli assets capabilities --json-output
+    """
+    profile_manager = get_profile_manager_from_context(ctx)
+    config = profile_manager.load_config()
+    api_client = APIClient(config['api_gateway_url'], profile_manager)
+
+    output_status("Retrieving the asset capabilities this deployment offers...", json_output)
+    secure_config = api_client.get_secure_config()
+    entries = secure_config.get('assetCapabilities') if isinstance(secure_config, dict) else None
+    result = {'assetCapabilities': entries if isinstance(entries, builtin_list) else []}
+    output_result(result, json_output, cli_formatter=format_asset_capabilities_output)
+    return result
 
 
 @assets.command()

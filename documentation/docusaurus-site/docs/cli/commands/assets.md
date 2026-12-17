@@ -43,7 +43,7 @@ vamscli assets create -d my-database --name "Site Scan" --description "Scan file
 
 ### Capabilities
 
-A capability is an optional behaviour that can be turned on for an asset; the API registry decides which ones exist, and `GET /secure-config` lists them. The CLI names none and sends the ids you give it unchanged.
+A capability is an optional behaviour that can be turned on for an asset; the API registry decides which ones exist, and `GET /secure-config` lists them. The CLI names none and sends the ids you give it unchanged. `vamscli assets capabilities` prints the list the deployment offers.
 
 -   `assets create --capability ID` (repeatable) turns the listed capabilities on. Without `--capability` the database's default capabilities apply. `--no-default-capabilities` creates the asset with none (sends an empty list); it cannot be combined with `--capability` (`Cannot use both --capability and --no-default-capabilities`, exit status 2).
 -   `assets update --capability ID` (repeatable) replaces the asset's capabilities with the listed ones. `--clear-capabilities` turns every capability off (sends an empty list) and counts as a field for the at-least-one rule. The two cannot be combined (`Cannot use both --capability and --clear-capabilities`, exit status 2).
@@ -98,6 +98,22 @@ The output prints a `Capabilities:` line (`None` when no capability is on); `--j
 :::note[Two meanings of `assetLocation`]
 In the asset JSON, `assetLocation.Key` (printed as `S3 Location`) is a key counted from the bucket root. In the results of `sync file push` and `sync file pull`, and in the `--asset-location` options of `file upload` and `sync`, `assetLocation` is a folder path inside the asset (`/textures/`). The sync results also carry that path as `assetPath`; use it when a script compares the two.
 :::
+
+---
+
+## assets capabilities
+
+List the asset capabilities this deployment offers: the `assetCapabilities` list of `GET /secure-config`, the same one the web app reads.
+
+```bash
+vamscli assets capabilities [OPTIONS]
+```
+
+| Option          | Type | Required | Description              |
+| --------------- | ---- | -------- | ------------------------ |
+| `--json-output` | Flag | No       | Output raw JSON response |
+
+Each entry has an `id` (the value `assets create --capability` takes), a `kind` (`optIn` or `optOut`), a `label`, a `description`, `filesConsidered`, `produces`, `removalEffect` and `available`. `available` is `false` when the capability is switched off or retired on this deployment, and the API refuses its id there. The list says what exists, not what you may use: the API decides that on each call. `--json-output` prints `{"assetCapabilities": [...]}`; a deployment that lists none prints an empty list.
 
 ---
 

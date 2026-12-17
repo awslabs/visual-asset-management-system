@@ -36,7 +36,7 @@ REPO_ROOT = Path(server.__file__).resolve().parents[3]
 README_TEXT = (REPO_ROOT / "tools" / "VamsMCP" / "README.md").read_text(encoding="utf-8")
 STEERING_TEXT = (REPO_ROOT / "tools" / "VamsMCP" / "CLAUDE.md").read_text(encoding="utf-8")
 DOCS_PAGE = (
-    REPO_ROOT / "documentation" / "docusaurus-site" / "docs" / "developer" / "asset-data-catalog" / "mcp-tools.md"
+    REPO_ROOT / "documentation" / "docusaurus-site" / "docs" / "developer" / "addon" / "asset-data-catalog" / "mcp-tools.md"
 )
 
 READ_TOOLS = (
@@ -141,7 +141,9 @@ def test_the_gates(client):
 def test_titles_and_tiers(client):
     mcp = _recorded(client, enable_writes=True)
     for name in READ_TOOLS:
-        assert mcp.annotations[name] is annotations.READ, name
+        # A query creates a short-lived query record and is billed, so it is not read-only.
+        expected = annotations.BILLED_QUERY if name in QUERY_TOOLS else annotations.READ
+        assert mcp.annotations[name] is expected, name
     for name in WRITE_TOOLS:
         assert mcp.annotations[name] is annotations.COMPUTE, name
     assert mcp.titles == TITLES
@@ -150,6 +152,8 @@ def test_titles_and_tiers(client):
 def test_the_module_declares_its_switch_and_outcome_checks():
     assert data_catalog.FEATURE == FEATURE_ASSET_DATA_CATALOG_ADDON
     assert data_catalog.OUTCOME_CHECKS == (
+        ("query_asset_data_catalog", "get_data_catalog_query"),
+        ("query_database_data_catalog", "get_data_catalog_query"),
         ("data_catalog_query", "get_data_catalog_query"),
         ("asset_data_catalog", "get_asset_data_catalog_status"),
     )
