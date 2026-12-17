@@ -19,7 +19,6 @@ exception once a different schema or a newer version is evaluated. Revoking clea
 fields and returns the asset to the state of its last evaluation.
 """
 
-import base64
 import json
 from datetime import datetime, timezone
 
@@ -38,6 +37,7 @@ from common.compliance import executionFailureAccess as failure_access
 from common.compliance import listing
 from common.compliance.assetAccess import AssetAccess, flush_denials
 from common.compliance.knownDatabase import database_not_found
+from common.pagingToken import bind_request
 from common.validators import validate
 from common.compliance.routeAudit import (
     audit_outcome, failure_outcome, request_parameters, response_count,
@@ -73,10 +73,9 @@ COMPLIANCE_EVALUATION_OBJECT_TYPE = "complianceEvaluation"
 MAX_QUARANTINE_REASON_LENGTH = 1024
 DEFAULT_QUARANTINE_REASON = "Compliance evaluation failed"
 
-# The GSI the listing pages: PK complianceState, SK databaseId, projection ALL. A page token is the
-# index's LastEvaluatedKey, which carries the index keys plus the table keys.
+# The GSI the listing pages: PK complianceState, SK databaseId, projection ALL. A page token
+# carries, sealed (`listing.encode_token`), the index keys plus the table keys of where it resumes.
 COMPLIANCE_STATE_INDEX = "ComplianceStateIndex"
-COMPLIANCE_STATE_INDEX_KEY_ATTRIBUTES = ("complianceState", "databaseId", "assetId")
 
 # Page bounds for the quarantine listing. The Casbin list filter applies to the page after the
 # read, so an authz-filtered page may be empty while NextToken is present.
@@ -102,6 +101,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
 def _handle_request(event) -> APIGatewayProxyResponseV2:
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
 
     try:
         method = event["requestContext"]["http"]["method"]
@@ -240,29 +240,6 @@ def _validate_database_and_asset(database_id, asset_id):
         "databaseId": {"value": database_id, "validator": "ID", "allowGlobalKeyword": True},
         "assetId": {"value": asset_id, "validator": "ASSET_ID"},
     })
-
-
-#######################
-# Paging helpers
-#######################
-
-def _decode_key_token(token):
-    """The ComplianceStateIndex key a token carries, or None when the token is malformed — not
-    Base64 JSON, not an object, or missing one of the index's key attributes (a key from another
-    listing would otherwise reach DynamoDB and fail the request as an internal error)."""
-    try:
-        decoded = json.loads(base64.b64decode(token, validate=True).decode("utf-8"))
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(decoded, dict):
-        return None
-    if any(not isinstance(decoded.get(name), str) for name in COMPLIANCE_STATE_INDEX_KEY_ATTRIBUTES):
-        return None
-    return {name: decoded[name] for name in COMPLIANCE_STATE_INDEX_KEY_ATTRIBUTES}
-
-
-def _encode_key_token(last_evaluated_key):
-    return base64.b64encode(json.dumps(last_evaluated_key, default=str).encode("utf-8")).decode("utf-8")
 
 
 #######################

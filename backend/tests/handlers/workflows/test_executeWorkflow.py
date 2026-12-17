@@ -1889,6 +1889,16 @@ class TestRenderOutputPathExtension:
             ewv2._render_output_path_extension(
                 "/{{firstAssetFileFileName}}/", manifest, {})
 
+    @pytest.mark.parametrize("name", [".. .glb", " ...glb", "..\u00a0.glb"])
+    def test_rendered_padded_traversal_is_rejected(self, name):
+        # The rendered value is held to the same '..' segment rule the output completion applies to
+        # each file key, so a launch that completion would refuse is refused here instead.
+        manifest = {"inputFiles": [{"relativePath": f"/{name}", "key": f"a1/{name}", "bucket": "b"}],
+                    "outputs": {}, "outputTarget": {}, "auxBucket": "", "auxTempPrefix": ""}
+        with pytest.raises(ewv2.VAMSGeneralErrorResponse, match="invalid path"):
+            ewv2._render_output_path_extension(
+                "/{{firstAssetFileFileNameNoExt}}/", manifest, {})
+
 
 @pytest.mark.unit
 class TestPersistFailureStopsExecution:

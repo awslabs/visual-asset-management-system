@@ -1063,10 +1063,10 @@ def archive_head(s3_client, bucket: str, key: str) -> Tuple[bool, Optional[int]]
 
 
 # ---------------------------------------------------------------------------
-# Delayed sweep (#1125 D16, the #1123 D5 rule after the demo21 recheck)
+# Delayed sweep (#1125 D16, the #1123 D5 rule after the test-deployment recheck)
 # ---------------------------------------------------------------------------
 #
-# An abort's immediate answer is not final: on demo21 S3 answered an abort, ListParts right after it
+# An abort's immediate answer is not final: on a test deployment S3 answered an abort, ListParts right after it
 # answered NoSuchUpload, and the upload was listed again 2 to 8 minutes later with a part accepted
 # before the stop. So every stopper of a zip job (the user's cancel, the read-time reconcile, the
 # delete of a job) also starts the job's delayed sweep: an execution of the

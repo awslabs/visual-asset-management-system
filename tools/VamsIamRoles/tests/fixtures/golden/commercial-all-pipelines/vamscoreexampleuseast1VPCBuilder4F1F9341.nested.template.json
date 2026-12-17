@@ -1,0 +1,37 @@
+{
+  "Resources": {
+    "CloudWatchVAMSVpcDEAE5376": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/VPCBuilder/CloudWatchVAMSVpc/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_158"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_66"
+            }
+          ]
+        }
+      },
+      "Properties": {
+        "LogGroupName": "/aws/vendedlogs/VAMSCloudWatchVPCLogsbec8e4d07e"
+      },
+      "Type": "AWS::Logs::LogGroup"
+    },
+    "VpcprivatesubnetSubnet1Subnet6F6079EF": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/VPCBuilder/Vpc/private-subnetSubnet1/Subnet"
+      },
+      "Type": "AWS::EC2::Subnet"
+    },
+    "VpcprivatesubnetSubnet2Subnet194E352F": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/VPCBuilder/Vpc/private-subnetSubnet2/Subnet"
+      },
+      "Type": "AWS::EC2::Subnet"
+    }
+  }
+}

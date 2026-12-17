@@ -144,6 +144,12 @@ class APIError(BusinessLogicError):
     pass
 
 
+class UserRolesListingNotReadyError(APIError):
+    """Raised when GET /user-roles still answers 503 (the listing is being prepared after an upgrade)
+    after the bounded retries."""
+    pass
+
+
 class RouteNotDeployedError(APIError):
     """Raised when no deployed API route matches the request (HTTP 403 from API Gateway): the
     deployment is older than this CLI, or the add-on that serves the route is not deployed. Final:
