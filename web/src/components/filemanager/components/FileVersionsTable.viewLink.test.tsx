@@ -31,6 +31,9 @@ jest.mock("../../../features/orchestration/permissions/useAllowedRoutes", () => 
 
 const { fetchFileVersions } = require("../../../services/AssetVersionService");
 
+// The older row's View button. The current version has no View.
+const OLDER_ROW_VIEW = "View version v-old";
+
 const version = (versionId: string, isLatest: boolean) => ({
     versionId,
     lastModified: "2026-09-12T15:30:18+00:00",
@@ -86,7 +89,8 @@ function renderTable(filePath: string, linkFilePath?: string) {
 }
 
 async function openOlderVersion() {
-    await userEvent.click(await screen.findByText("View"));
+    // The older row's View is an icon button in that row (#2322).
+    await userEvent.click(await screen.findByRole("button", { name: OLDER_ROW_VIEW }));
     return JSON.parse((await screen.findByTestId("file-page")).textContent || "{}");
 }
 

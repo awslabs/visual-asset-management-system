@@ -15,6 +15,17 @@ const npmRepoSourceDestDir = "./customInstalls/threejs/node_modules";
 const bundleSourceDir = "./customInstalls/threejs/dist";
 const destinationDir = "./public/viewers/threejs";
 
+// The Draco mesh decoder that DRACOLoader runs for KHR_draco_mesh_compression glTF files (#924). It
+// is served from the viewer's own folder, so the viewer never fetches it from a CDN: deployments
+// without internet access (GovCloud, EU Sovereign Cloud, air-gapped) decode the same way. This is
+// three's glTF build of the decoder (the Draco branch the glTF extension targets). Only the
+// WebAssembly decoder and its wrapper are copied; the viewer names both files, so DRACOLoader
+// never requests the pure-JavaScript draco_decoder.js. The folder must match DRACO_DECODER_PATH
+// in web/src/visualizerPlugin/viewers/ThreeJSViewerPlugin/utils/fileLoaders.ts.
+const dracoSourceDir = path.join(npmRepoSourceDestDir, "three/examples/jsm/libs/draco/gltf");
+const dracoDestinationDir = path.join(destinationDir, "draco");
+const dracoDecoderFiles = ["draco_wasm_wrapper.js", "draco_decoder.wasm"];
+
 // Function to cleanup previous builds
 const previousCleanUp = async () => {
     try {
@@ -87,6 +98,18 @@ const copyBundledFiles = async () => {
             console.log(
                 "ThreeJS: No WASM files found (OCCT not installed - CAD formats will be unavailable)"
             );
+        }
+
+        // The Draco decoder (see dracoSourceDir). A missing file fails the install rather than
+        // leaving Draco-compressed glTF files to fail in the browser.
+        await fs.mkdir(dracoDestinationDir, { recursive: true });
+        for (const dracoFile of dracoDecoderFiles) {
+            const source = path.join(dracoSourceDir, dracoFile);
+            if (!(await fs.pathExists(source))) {
+                throw new Error("Draco decoder file not found: " + source);
+            }
+            await fs.copy(source, path.join(dracoDestinationDir, dracoFile));
+            console.log(`ThreeJS: Copied Draco decoder ${dracoFile}`);
         }
 
         console.log("ThreeJS: Files copied to destination directory");

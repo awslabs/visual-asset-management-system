@@ -199,7 +199,7 @@ class TestDownloadQuarantineBlockAfterAuthorization:
         # D169: the whole body is the documented sentence, with no "VAMS General Error: " prefix.
         assert_is_the_quarantine_refusal(response)
         assert _SIGNED_URL not in response["body"]
-        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET})
+        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET}, ConsistentRead=True)
         enforcer.return_value.enforce.assert_called_once()
         s3.generate_presigned_url.assert_not_called()
         m.log_file_download.assert_not_called()
@@ -216,7 +216,7 @@ class TestDownloadQuarantineBlockAfterAuthorization:
                 _event(keys=["/model.glb", "/texture.png"]), MagicMock())
 
         assert_is_the_quarantine_refusal(response)
-        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET})
+        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET}, ConsistentRead=True)
         s3.generate_presigned_url.assert_not_called()
         m.log_file_download_bulk.assert_not_called()
 
