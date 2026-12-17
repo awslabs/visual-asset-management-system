@@ -37,7 +37,8 @@ from customLogging import auditLogging
 from handlers.auth import request_to_claims, CLAIMS_CHECK_FAILED
 from common.auth.scopedListingChecks import (
     ARCHIVED_DATABASE_ID_SUFFIX, RECORD_ARCHIVED, RECORD_LIVE, RECORD_LIVE_AND_ARCHIVED, RECORD_UNKNOWN,
-    SCOPED_TIER_TWO_CHECKS, WHEN_GLOBAL_DATABASE, WHEN_POLICY_HAS_ASSET_LINES, ScopedCheck,
+    SCOPED_BODY_DATABASE_CHECKS, SCOPED_TIER_TWO_CHECKS, WHEN_GLOBAL_DATABASE, WHEN_NOT_GLOBAL_DATABASE,
+    WHEN_POLICY_HAS_ASSET_LINES, ScopedCheck,
 )
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
@@ -211,6 +212,11 @@ class _ScopedRouteDecider:
     both the scoped Tier 1 path check and the unscoped listing allow it: the scope never offers a
     method the unscoped listing withholds, and withdraws one on a check it cannot decide only when
     the scoped path check refuses it. A check that is decided and refused withdraws the method. Denials are recorded through the listing's batched probe audit.
+
+    A route whose path names no database is decided here only for the methods
+    ``SCOPED_BODY_DATABASE_CHECKS`` lists, whose handler takes the database from the request body: as a
+    request for the scope's database (``_body_database_allows``). Its other methods keep their
+    unscoped answer.
     """
 
     def __init__(self, scope, casbin_enforcer, denial_audit):
@@ -221,10 +227,17 @@ class _ScopedRouteDecider:
         self._determinable = {}
 
     @staticmethod
-    def applies_to(route) -> bool:
+    def _names_database(route) -> bool:
         return "{databaseId}" in route.path.split("/")
 
+    @classmethod
+    def applies_to(cls, route) -> bool:
+        return cls._names_database(route) or any(
+            (route.path, method) in SCOPED_BODY_DATABASE_CHECKS for method in route.methods)
+
     def allowed_methods(self, route):
+        if not self._names_database(route):
+            return [method for method in route.methods if self._body_database_allows(route, method)]
         scoped_request = {"object__type": "api", "route__path": _route_probe_path(route.path, self._scope)}
         allowed = []
         for method in route.methods:
@@ -242,9 +255,29 @@ class _ScopedRouteDecider:
             allowed.append(method)
         return allowed
 
+    def _body_database_allows(self, route, method) -> bool:
+        """Whether a method of a route whose path names no database is listed. Tier 1 on the route as
+        it is; then, for a method ``SCOPED_BODY_DATABASE_CHECKS`` lists, a scope database the handler's
+        request model refuses is not listed, and each of the handler's checks runs on an object built
+        from the scope's database. A check the scope cannot decide keeps the Tier 1 answer, which is
+        the unscoped one."""
+        request = {"object__type": "api", "route__path": _route_probe_path(route.path)}
+        if not self._denial_audit.enforce(request, method):
+            return False
+        entry = SCOPED_BODY_DATABASE_CHECKS.get((route.path, method))
+        if entry is None:
+            return True
+        database_id = self._scope.database_id
+        if (database_id == "GLOBAL" and not entry.accepts_global) or \
+                len(database_id) < entry.min_database_id_length:
+            return False
+        return False not in [self._decide(check) for check in entry.checks if self._applies(check)]
+
     def _applies(self, check: ScopedCheck) -> bool:
         if check.when == WHEN_GLOBAL_DATABASE:
             return self._scope.database_id == "GLOBAL"
+        if check.when == WHEN_NOT_GLOBAL_DATABASE:
+            return self._scope.database_id != "GLOBAL"
         if check.when == WHEN_POLICY_HAS_ASSET_LINES:
             return self._casbin_enforcer.policy_has_object_type("asset")
         return True
@@ -449,8 +482,9 @@ def get_allowed_api_routes(event, scope: Optional[ListingScope] = None):
     authorizer (``unauthenticated=True``) are always included. Routes with no
     allowed methods are omitted. The ``path`` returned is the route template.
 
-    With a ``scope``, a route whose template names the scope's database (and asset) is decided
-    for those ids instead (``_scoped_methods``); every other route is decided as without one.
+    With a ``scope``, a route whose template names the scope's database (and asset), and a method
+    whose request body names the database (``SCOPED_BODY_DATABASE_CHECKS``), is decided for those ids
+    instead (``_ScopedRouteDecider``); every other route is decided as without one.
     """
     casbin_enforcer = CasbinEnforcer(claims_and_roles)
     denial_audit = _DenialAuditBatch(

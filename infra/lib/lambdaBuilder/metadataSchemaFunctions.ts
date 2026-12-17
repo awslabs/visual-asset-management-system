@@ -18,6 +18,7 @@ import {
     globalLambdaEnvironmentsAndPermissions,
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
+    grantPagingTokenSecretRead,
 } from "../helper/security";
 
 export function buildMetadataSchemaService(
@@ -50,6 +51,7 @@ export function buildMetadataSchemaService(
     storageResources.dynamo.metadataSchemaStorageTableV2.grantReadWriteData(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
 

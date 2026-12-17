@@ -41,6 +41,7 @@ from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
 import pytest
+from tests.handlers.osSemanticSearch.bulkWriteShim import bulk_via_single_document_calls
 
 from backend.tests.pagingStub import Pager, PagingLoopDidNotTerminate
 from backend.tests.ssmParametersStub import serve_parameters_from
@@ -203,6 +204,9 @@ class _SelectiveClient:
     def delete(self, index=None, id=None, **kwargs):
         self.deleted.append(id)
         return {"result": "deleted"}
+
+    def bulk(self, body=None, index=None, **kwargs):
+        return bulk_via_single_document_calls(self, body, index)
 
 
 def _lookup_stubs(module, os_client, links_table=None, metadata_table=None, missing_assets=()):

@@ -348,9 +348,9 @@ class TestGuardrail:
     def test_a_configured_guardrail_is_applied_and_the_untrusted_content_is_guarded(self, monkeypatch):
         """The asset name, the file path and the whole video's genai_* values come from the file and its
         metadata and travel in a guardContent block; the instruction, the file-type phrase, the window sentence
-        and the frame note stay in the plain block; every frame follows in a guardContent block of its own, since
-        the guardrail evaluates only the tagged blocks of a message. The same lines reach the model as without a
-        guardrail."""
+        and the frame note stay in the plain block; every frame follows as a plain image block, because Amazon
+        Bedrock refuses a guardContent image block in a Region whose guardrails do not evaluate images (#2778).
+        The same lines reach the model as without a guardrail."""
         s3 = _seed(FakeS3())
         bedrock = FakeBedrockRuntime([_reply()])
         module = _load(monkeypatch, s3, bedrock, FakeEvents(), env=GUARDRAIL_ENV)
@@ -360,8 +360,7 @@ class TestGuardrail:
         call = bedrock.calls[0]
         assert call["guardrailConfig"] == {"guardrailIdentifier": "gr-abc123", "guardrailVersion": "2", "trace": "enabled"}
         content = call["messages"][0]["content"]
-        assert [list(block) for block in content] == [["text"], ["guardContent"], ["guardContent"], ["guardContent"],
-                                                      ["guardContent"]]
+        assert [list(block) for block in content] == [["text"], ["guardContent"], ["image"], ["image"], ["image"]]
         plain = content[0]["text"]
         guarded = content[1]["guardContent"]["text"]
         assert guarded["qualifiers"] == ["guard_content"]
@@ -371,10 +370,10 @@ class TestGuardrail:
         for fragment in ("video (footage)", f"Segment {_LABEL} of 1 min 32 s", "3 frames"):
             assert fragment in plain and fragment not in guarded["text"], fragment
         for block in content[2:]:
-            image = block["guardContent"]["image"]
-            assert list(block["guardContent"]) == ["image"] and image["format"] == "png"
-            assert image["source"]["bytes"].startswith(b"\x89PNG")
-        assert not any("image" in block for block in content), "an untagged frame bypasses the input assessment"
+            image = block["image"]
+            assert image["format"] == "png" and image["source"]["bytes"].startswith(b"\x89PNG")
+        assert not any("image" in block.get("guardContent", {}) for block in content), \
+            "a guardContent image block is refused where the guardrail does not evaluate images"
         bedrock_plain = FakeBedrockRuntime([_reply()])
         unguarded = _load(monkeypatch, _seed(FakeS3()), bedrock_plain, FakeEvents())
         _run(unguarded)

@@ -65,7 +65,7 @@ jest.mock("../../visualizerPlugin/components/DynamicViewer", () => ({
     default: () => <div data-testid="viewer" />,
 }));
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const ViewFile = require("./ViewFile").default;
 
 const openFile = async (name: string) => {
