@@ -102,7 +102,9 @@ tools/VamsIamRoles/
     locally when none is found, a failure on CI). The every-pipeline cell plans with exit 0 too: EFS file system and access
     point ids (`fs-*`, `fsap-*`), the AgentCore runtime ARN (`runtime/<literal name>-??????????`; a runtime without a literal
     name is an error) and the `ecs:RunTask` six-token resource (`Resolver._token_resource` branch 5: the action `ecs:RunTask`
-    alone, the literal `Family` of the one task definition next to the role) each have a rule. The `[object Object]` form of older reports is scoped the same way as
+    alone, the literal `Family` of the one task definition next to the role) each have a rule. Branches 1, 2, 3 and 5
+    tell what a token is from the statement's actions, so they apply only with `named_actions` (an `Action` and no
+    `NotAction`); a `NotAction` statement with such a token is exit 3. The `[object Object]` form of older reports is scoped the same way as
     `AWS::StackId`, for CloudFormation reads named in full only. The stack names come from the manifest keys and must be
     CloudFormation stack names (`bundle.STACK_NAME_RE`, exit 2).
 4.  **The trust guard is not optional** and has no switch to turn it off. It accepts only IAM role ARNs of the plan's account and partition as AWS principals, service principal names of the plan's partition as Service principals (`service_principal_ok`: lower-case DNS labels and the partition's suffix from `SERVICE_PRINCIPAL_SUFFIXES`, which follows the principal column of `infra/lib/helper/const.ts`), the partition's own Cognito host as the federated principal with its `aud` under plain `StringEquals` (IAM reads condition key names without regard to case, so the guard checks the value under every spelling of the `aud` key and the fake's oracle reads them all), Effect Allow, and the `sts:AssumeRole` family of actions. Any change to `trust.py` needs a test for the case
@@ -168,7 +170,9 @@ tools/VamsIamRoles/
 16. **Generated names follow the CloudFormation rule per type, never `<stack name>-*` for all.** CloudFormation cuts the
     stack name part of Lambda, SQS and S3 generated names (`GENERATED_NAME_FLOOR` in `resolver.py`: 25, 33, 25
     characters); tables, topics and log groups keep it whole; state machines are `<logical id>-*`; a generated secret name is the logical id (CDK hash removed) cut to
-    `SECRET_LOGICAL_KEEP` = 27 characters plus `*`, a literal `Name` is kept with `-??????`. A change to these
+    `SECRET_LOGICAL_KEEP` = 27 characters plus `*`, a literal `Name` is kept with `-??????` when it fits `SECRET_NAME_RE`
+    (the characters Secrets Manager allows) and a `Name` that is not a literal is exit 3; `finalize.exact_arns` matches
+    the secret's ARN by that cut, so `finalize` replaces the pattern by the exact ARN. A change to these
     rules needs a check against `tests/fixtures/corpus/physical-names.json` (real physical names, base name `corpus`;
     `tests/test_generated_names.py`). The live proof (D3) failed a first deploy on the old rule.
 17. **The export directory is a view plus the plan.** `export` copies `plan.json`, its manifest, mapping and review byte for

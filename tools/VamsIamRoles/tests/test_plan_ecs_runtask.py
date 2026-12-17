@@ -68,6 +68,20 @@ class EcsRunTaskPlanTests(TempDirCase):
             self.assertEqual(code, 3, actions)
             self.assertIn("unresolved CDK token in a resource of", err)
 
+    def test_a_not_action_statement_is_refused(self):
+        """`NotAction` names what the statement does not allow, so it says nothing about the resource: never resolved."""
+        cases = {
+            "NotAction": {"NotAction": "ecs:RunTask", "Effect": "Allow", "Resource": TOKENS},
+            "NotAction as a list": {"NotAction": ["ecs:RunTask"], "Effect": "Allow", "Resource": TOKENS},
+            "Action and NotAction": {"Action": "ecs:RunTask", "NotAction": "ecs:StopTask", "Effect": "Allow", "Resource": TOKENS},
+        }
+        for label, statement in cases.items():
+            code, err, plan = self.plan([statement])
+            self.assertEqual(code, 3, label)
+            self.assertIsNone(plan, label)
+            self.assertIn("unresolved CDK token in a resource of", err, label)
+            self.assertNotIn("task-definition/", err, label)
+
     def test_only_the_exact_six_token_shape_is_resolved(self):
         shapes = {
             "five tokens": "arn:${Token[TOKEN.1]}:${Token[TOKEN.2]}:${Token[TOKEN.3]}:${Token[TOKEN.4]}:task-definition/${Token[TOKEN.5]}:*",
