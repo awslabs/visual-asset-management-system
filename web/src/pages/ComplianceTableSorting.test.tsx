@@ -60,7 +60,7 @@ jest.mock("../services/APIService", () => ({
 }));
 
 jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../features/orchestration/permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
         () => ({ loading: false, can: () => true })
     )
@@ -71,7 +71,7 @@ jest.mock("../hooks/useAssetPageAccess", () => ({
 }));
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/ComplianceService");
 
 // Three timestamps whose display order (10/1, 2/1, 9/15 as text) differs from their value order.

@@ -4,7 +4,8 @@ VAMS Gr00t Fine-Tuning Container Wrapper
 Orchestrates the full pipeline:
 1. Load pipeline definition from sys.argv[1]
 2. Ensure base model cached (EFS -> S3 -> HuggingFace)
-3. Download asset files from S3 (excluding gr00tOutput_* folders)
+3. Download asset files from S3 (excluding gr00tOutput_* folders and the files of assets stored
+   inside the run's asset)
 4. Resolve config: the asset's own gr00t_config.json (1st) > the template's configuration body (2nd)
    > GROOT_* asset metadata (3rd) > defaults
 5. Run fine-tuning via gr00t FinetuneWorkflow
@@ -17,6 +18,7 @@ SFN task callbacks handled by pipelineEnd Lambda.
 import json
 import logging
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -144,18 +146,229 @@ def parse_s3_uri(s3_uri: str) -> Tuple[str, str]:
     return bucket, key
 
 
-def resolve_checkpoint_folder(s3_asset_path: str, requested: str) -> str:
+# The preview file marker, `{file}.previewFile.{ext}` (the backend's `s3PathPatterns`).
+PREVIEW_FILE_PATTERN = ".previewFile."
+
+
+# `normalize_location`, `_is_preview_of` and `contains` repeat the backend's location rule
+# (`common/assetLocations.py`), because pipeline code cannot import `backend/`;
+# `backendPipelines/tests/test_gr00t_location_rule_matches_core.py` holds them to it.
+def normalize_location(key: Optional[str]) -> str:
+    """The location key in its stored S3 form: no leading ``/``; empty for no location."""
+    return (key or "").lstrip("/")
+
+
+def _is_preview_of(base_key: str, object_key: str) -> bool:
+    """Whether ``object_key`` is ``{base_key}.previewFile.{ext}``, a preview directly beside the base key."""
+    stem = base_key + PREVIEW_FILE_PATTERN
+    if not object_key.startswith(stem):
+        return False
+    extension = object_key[len(stem):]
+    return bool(extension) and "/" not in extension
+
+
+def contains(location: Optional[str], object_key: Optional[str]) -> bool:
+    """Whether an S3 object key belongs to an asset location.
+
+    A folder location contains every key that starts with it, the folder marker
+    itself included. A single-file location contains its own key, every key under
+    ``{file key}/`` and its own previews. An empty location contains nothing.
+    """
+    loc = normalize_location(location)
+    if not loc or not object_key:
+        return False
+    if loc.endswith("/"):
+        return object_key.startswith(loc)
+    return object_key == loc or object_key.startswith(loc + "/") or _is_preview_of(loc, object_key)
+
+
+def nested_locations_of_root(manifest, bucket, root):
+    """The stored locations of other assets nested in the run asset's location (``root`` in ``bucket``),
+    from the manifest's ``assetNestedLocations``, which VAMS writes when the execution starts: ``[]`` when
+    none are. None when the manifest does not say (no such field, or a record VAMS could not complete), so
+    a file of the asset named by a run setting cannot be shown to be the asset's own."""
+    records = manifest.get("assetNestedLocations") if isinstance(manifest, dict) else None
+    if not isinstance(records, list) or not bucket or not normalize_location(root):
+        return None
+    root = normalize_location(root)
+    for record in records:
+        if (isinstance(record, dict) and record.get("bucket") == bucket
+                and normalize_location(record.get("assetRootS3Key")) == root):
+            locations = record.get("locations")
+            if not isinstance(locations, list) or not all(isinstance(loc, str) for loc in locations):
+                return None
+            return locations
+    return []
+
+
+def held_by_nested(nested_locations, object_key) -> bool:
+    """Whether a location of another asset nested in the run asset's holds ``object_key``: the key is
+    that asset's file."""
+    return any(contains(location, object_key) for location in nested_locations or ())
+
+
+NESTED_LOCATIONS_UNKNOWN = (
+    "The run cannot start: VAMS could not list the assets stored inside the run's asset, and their files "
+    "must be left out. The asset location index may not be ready (run the assetLocationIndex migration "
+    "step), the read failed (run again), or more than 2,000 are stored there.")
+
+
+def run_nested_locations(definition: Dict):
+    """The stored locations of other assets nested in the run's asset root, from the step's manifest
+    (``inputManifestS3Location``, an ``s3://`` location VAMS wrote): ``[]`` when none are, None when the
+    manifest cannot be read or does not list them. Never read from the definition itself."""
+    location = definition.get("inputManifestS3Location") or ""
+    if not isinstance(location, str) or not location.startswith("s3://"):
+        return None
+    return nested_locations_of_root(
+        manifest_io._get_json(location),
+        (definition.get("inputAssetRootBucket") or "").strip(),
+        (definition.get("inputAssetRootS3Key") or "").strip())
+
+
+def require_nested_locations(definition: Dict, s3_path: str):
+    """The locations of other assets stored inside the run's asset that hold keys under ``s3_path``'s
+    bucket (``[]`` for a path in another bucket, such as a step's staged output, which holds no asset),
+    or raise when the run cannot list them. The run stops here, before the model restore or any download."""
+    nested_locations = run_nested_locations(definition)
+    if nested_locations is None:
+        raise RuntimeError(NESTED_LOCATIONS_UNKNOWN)
+    root_bucket = (definition.get("inputAssetRootBucket") or "").strip()
+    if parse_s3_uri(s3_path)[0] != root_bucket:
+        return []
+    return nested_locations
+
+
+_ENCODED_PATH_SYNTAX = re.compile(r"%(2e|2f|5c)", re.IGNORECASE)
+# S3 object keys are at most 1,024 bytes.
+MAX_CHECKPOINT_FOLDER_BYTES = 1024
+
+
+def _s3_prefix_of(s3_path: str) -> str:
+    """The key prefix of ``s3_path`` in its stored form: no leading ``/``, ``/``-terminated, empty for a bucket root."""
+    prefix = normalize_location(parse_s3_uri(s3_path)[1])
+    return prefix.rstrip("/") + "/" if prefix else ""
+
+
+def _glob_literal(text: str) -> str:
+    """``text`` as an AWS CLI filter pattern that matches only itself (``*``, ``?`` and ``[`` escaped)."""
+    return re.sub(r"([*?\[])", r"[\1]", text)
+
+
+def nested_exclude_args(s3_source: str, nested_locations) -> Tuple[list, int]:
+    """The ``aws s3 sync`` arguments that leave out the files of assets stored inside ``s3_source``, and
+    how many locations they cover. Raises when the source itself lies inside such an asset.
+
+    The CLI matches ``--exclude`` patterns against the key below the source, and ``*`` also matches ``/``.
+    A folder location keeps its trailing ``/`` (``a/b/*``), so a sibling that shares its name as a prefix
+    (``a/b2/x``) is not matched. A single-file location excludes its own key, the keys under it and its
+    previews, as the core rule does.
+
+    shortcut: one pattern set per location, so the cost grows with locations times files; the backend
+    lists at most 2,000 per asset, and ``remove_nested_files`` is the control that does not depend on
+    how the CLI reads a pattern. Move to list-and-filter if a run with that many locations is too slow.
+    """
+    source_prefix = _s3_prefix_of(s3_source)
+    if held_by_nested(nested_locations, source_prefix):
+        raise ValueError(
+            "The folder to download is stored inside another asset, so it cannot be read through this "
+            "asset. Run the pipeline on that asset instead.")
+    args, covered = [], 0
+    for location in nested_locations or ():
+        location = normalize_location(location)
+        if not location or not location.startswith(source_prefix):
+            continue
+        relative = _glob_literal(location[len(source_prefix):])
+        covered += 1
+        if location.endswith("/"):
+            patterns = [relative + "*"]
+        else:
+            # shortcut: `*` also matches `/`, so `{file}.previewFile.*` also leaves out a key whose "extension"
+            # holds a `/`, which the core rule does not hold; harmless over-exclusion, the check below still
+            # applies the exact rule.
+            patterns = [relative, relative + "/*", relative + PREVIEW_FILE_PATTERN + "*"]
+        for pattern in patterns:
+            args += ["--exclude", pattern]
+    return args, covered
+
+
+def remove_nested_files(local_dir: Path, s3_source: str, nested_locations) -> int:
+    """Delete from ``local_dir`` every downloaded file that a location of another asset holds (the key
+    is ``s3_source``'s prefix plus the path below ``local_dir``) and return how many. The exclusion
+    patterns above are the first control; this one reads the downloaded tree with the core rule itself,
+    so it holds whatever the CLI did with a pattern. Empty folders that a location holds are removed too."""
+    source_prefix = _s3_prefix_of(s3_source)
+    removed = 0
+    for current, dirs, files in os.walk(local_dir, topdown=False):
+        relative = os.path.relpath(current, local_dir)
+        folder_key = source_prefix if relative == "." else f"{source_prefix}{relative.replace(os.sep, '/')}/"
+        for name in files:
+            if held_by_nested(nested_locations, folder_key + name):
+                os.remove(os.path.join(current, name))
+                removed += 1
+        if relative != "." and held_by_nested(nested_locations, folder_key) and not os.listdir(current):
+            os.rmdir(current)
+    return removed
+
+
+def sync_without_nested(s3_source: str, local_dir: Path, nested_locations, extra_args=()) -> None:
+    """``aws s3 sync`` ``s3_source`` into ``local_dir`` without the files of assets stored inside it, then
+    check the downloaded tree. Never writes to S3. Logs counts only, never a location."""
+    local_dir.mkdir(parents=True, exist_ok=True)
+    exclude_args, covered = nested_exclude_args(s3_source, nested_locations)
+    logger.info(f"Leaving out the files of {covered} asset location(s) stored inside the source")
+    result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
+        ["aws", "s3", "sync", s3_source, str(local_dir), *extra_args, *exclude_args,
+         *manifest_io.s3_region_args(s3_source)],
+        capture_output=True, text=True
+    )  # nosemgrep: dangerous-subprocess-use-audit
+    if result.returncode != 0:
+        raise RuntimeError(f"S3 download failed: {result.stderr}")
+    removed = remove_nested_files(local_dir, s3_source, nested_locations)
+    if removed:
+        raise RuntimeError(
+            f"{removed} downloaded file(s) belong to assets stored inside the run's asset and were removed; "
+            "the run is stopped.")
+
+
+def validate_checkpoint_folder(value: str) -> str:
+    """``checkpointFolder`` as a plain folder path within the asset, or raise. The value is joined onto
+    the asset's S3 prefix, and it can come from the run's template, asset metadata or the asset's own
+    ``gr00t_config.json``. The percent-decoded form is held to the same test, as for ``datasetPath``."""
+    text = value.strip().strip("/")
+    if len(text.encode("utf-8")) > MAX_CHECKPOINT_FOLDER_BYTES:
+        raise ValueError(f"checkpointFolder is longer than {MAX_CHECKPOINT_FOLDER_BYTES} bytes.")
+    if _ENCODED_PATH_SYNTAX.search(text):
+        raise ValueError(
+            "checkpointFolder contains an encoded '.', '/' or '\\'. It must name a folder within the asset.")
+    for candidate in dict.fromkeys((text, unquote(text))):
+        _reject_unusable_relative_path(candidate, "checkpointFolder")
+        if any(ord(char) < 32 or ord(char) == 127 for char in candidate):
+            raise ValueError("checkpointFolder contains a control character.")
+        if any(segment in ("", ".", "..") for segment in candidate.split("/")):
+            raise ValueError(
+                "checkpointFolder contains an empty, '.' or '..' segment. "
+                "It must name a folder within the asset.")
+    return text
+
+
+def resolve_checkpoint_folder(s3_asset_path: str, requested: str, nested_locations) -> str:
     """The gr00tOutput_* folder to evaluate. An explicit name wins; otherwise the NEWEST one is used.
 
     Newest-by-default is what lets an evaluation step follow a training step without the operator
     copying a folder name across: training names its output with a UTC timestamp
     (gr00tOutput_{model}_trainingjob_{YYYYmmddTHHMMSS}_{job}), so lexical ordering is chronological.
     """
-    if requested:
-        return requested.strip().strip("/")
-
     bucket, prefix = parse_s3_uri(s3_asset_path)
     prefix = prefix.rstrip("/") + "/" if prefix else ""
+    if requested and requested.strip().strip("/"):
+        folder = validate_checkpoint_folder(requested)
+        if held_by_nested(nested_locations, prefix + folder + "/"):
+            raise ValueError(
+                "checkpointFolder names a folder stored inside another asset. Run the evaluation on that "
+                "asset instead, or put the checkpoint in this asset.")
+        return folder
+
     result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
         ["aws", "s3api", "list-objects-v2", "--bucket", bucket, "--prefix", prefix,
          "--delimiter", "/", "--query", "CommonPrefixes[].Prefix", "--output", "json",
@@ -169,9 +382,10 @@ def resolve_checkpoint_folder(s3_asset_path: str, requested: str) -> str:
         prefixes = json.loads(result.stdout or "[]") or []
     except json.JSONDecodeError:
         prefixes = []
+    # A folder that a location of another asset stored inside this one holds is not this asset's checkpoint.
     folders = sorted(
         p[len(prefix):].rstrip("/") for p in prefixes
-        if p[len(prefix):].startswith("gr00tOutput_")
+        if p[len(prefix):].startswith("gr00tOutput_") and not held_by_nested(nested_locations, p)
     )
     if not folders:
         raise ValueError(
@@ -181,23 +395,18 @@ def resolve_checkpoint_folder(s3_asset_path: str, requested: str) -> str:
     return folders[-1]
 
 
-def download_checkpoint_from_s3(s3_asset_path: str, checkpoint_folder: str, local_dir: Path) -> str:
+def download_checkpoint_from_s3(s3_asset_path: str, checkpoint_folder: str, local_dir: Path,
+                                nested_locations) -> str:
     """Download ONE gr00tOutput_* folder. Deliberately separate from the asset sync, which excludes
     these folders so a training run does not re-download every previous checkpoint.
 
     Prefers the folder ROOT (where training writes the final model) over its checkpoint-N
-    subdirectories, which are intermediate saves.
+    subdirectories, which are intermediate saves. Files of assets stored inside the folder are left out
+    and a folder that one holds is refused, as for the asset download.
     """
-    local_dir.mkdir(parents=True, exist_ok=True)
     source = f"{s3_asset_path.rstrip('/')}/{checkpoint_folder}/"
     logger.info(f"Downloading checkpoint: {source} -> {local_dir}")
-
-    result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-        ["aws", "s3", "sync", source, str(local_dir), *manifest_io.s3_region_args(source)],
-        capture_output=True, text=True,
-    )  # nosemgrep: dangerous-subprocess-use-audit
-    if result.returncode != 0:
-        raise RuntimeError(f"Checkpoint download failed: {result.stderr}")
+    sync_without_nested(source, local_dir, nested_locations)
 
     # The final model sits at the folder root; fall back to the highest-numbered checkpoint-N when a
     # run was interrupted before the final save.
@@ -215,31 +424,39 @@ def download_checkpoint_from_s3(s3_asset_path: str, checkpoint_folder: str, loca
         "root and no checkpoint-N subdirectory).")
 
 
-def download_asset_from_s3(s3_asset_path: str, local_dir: Path) -> None:
+def download_asset_from_s3(s3_asset_path: str, local_dir: Path, nested_locations) -> None:
     """
-    Download asset files from S3, excluding previous gr00tOutput_* folders.
+    Download asset files from S3, excluding previous gr00tOutput_* folders and the files of assets
+    stored inside this asset (``nested_locations``, from ``require_nested_locations``).
     Only excludes locally -- never deletes from S3.
     """
-    local_dir.mkdir(parents=True, exist_ok=True)
-
     logger.info(f"Downloading asset from S3: {s3_asset_path} -> {local_dir}")
     logger.info("Excluding gr00tOutput_* folders from download")
 
-    result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-        [
-            "aws", "s3", "sync",
-            s3_asset_path, str(local_dir),
-            "--exclude", "gr00tOutput_*/*",
-            "--exclude", "gr00tOutput_*",
-            *manifest_io.s3_region_args(s3_asset_path),
-        ],
-        capture_output=True, text=True
-    )  # nosemgrep: dangerous-subprocess-use-audit
-
-    if result.returncode != 0:
-        raise RuntimeError(f"S3 asset download failed: {result.stderr}")
+    sync_without_nested(
+        s3_asset_path, local_dir, nested_locations,
+        extra_args=("--exclude", "gr00tOutput_*/*", "--exclude", "gr00tOutput_*"))
 
     logger.info(f"Asset downloaded to {local_dir}")
+
+
+def require_dataset_outside_nested(s3_asset_path: str, dataset_path, nested_locations) -> None:
+    """Refuse a dataset folder that a location of another asset stored inside the run's asset holds, with
+    the reason, before any training time is spent (the check runs once the asset's own ``gr00t_config.json``,
+    which has the last word on ``datasetPath``, has been read). ``dataset_path`` is relative to the asset. A nested
+    asset inside the dataset folder is left out of the download; the run goes on and says so."""
+    folder = posixpath.normpath(normalize_location(str(dataset_path or "").strip()) or ".").strip("/")
+    folder = "" if folder == "." else folder
+    key = _s3_prefix_of(s3_asset_path) + (folder + "/" if folder else "")
+    if held_by_nested(nested_locations, key):
+        raise ValueError(
+            "datasetPath names a folder of an asset stored inside this asset. Run the pipeline on that "
+            "asset instead, or move the dataset into this asset.")
+    inside = sum(1 for location in nested_locations or () if normalize_location(location).startswith(key))
+    if inside:
+        logger.warning(
+            f"{inside} asset location(s) stored inside the dataset folder are left out of the download; "
+            "the dataset may be incomplete.")
 
 
 def upload_output_to_s3(local_dir: Path, s3_output_path: str, output_folder_name: str) -> str:
@@ -649,6 +866,10 @@ def main():
         logger.info(f"Batch Job ID: {batch_job_id}")
         logger.info(f"HF_HOME: {hf_home}")
 
+        # The files of assets stored inside the run's asset are left out of every download below, so the
+        # run stops here, before the model restore, when VAMS cannot list them.
+        nested_locations = require_nested_locations(definition, input_s3_asset_path)
+
         # Step 1: Ensure base model cached
         logger.info("=" * 80)
         logger.info("Step 1: Ensuring base model is cached")
@@ -673,7 +894,7 @@ def main():
         logger.info("Step 2: Downloading asset files from S3")
         logger.info("=" * 80)
 
-        download_asset_from_s3(input_s3_asset_path, INPUT_DIR)
+        download_asset_from_s3(input_s3_asset_path, INPUT_DIR, nested_locations)
 
         # Step 3: Resolve training config (3-tier priority)
         logger.info("=" * 80)
@@ -686,6 +907,8 @@ def main():
         # Resolve dataset path, confined to the asset the run was given
         dataset_dir = resolve_asset_relative_path(INPUT_DIR, config["datasetPath"], "datasetPath")
         dataset_path = str(dataset_dir)
+        require_dataset_outside_nested(
+            input_s3_asset_path, os.path.relpath(dataset_dir, os.path.realpath(str(INPUT_DIR))), nested_locations)
         if not dataset_dir.exists():
             raise ValueError(f"Dataset directory '{config['datasetPath']}' was not found in the asset. "
                            "Expected a LeRobot dataset at that folder within the asset.")
@@ -709,10 +932,10 @@ def main():
             logger.info("=" * 80)
 
             checkpoint_folder = resolve_checkpoint_folder(
-                input_s3_asset_path, str(config.get("checkpointFolder", "") or ""))
+                input_s3_asset_path, str(config.get("checkpointFolder", "") or ""), nested_locations)
             logger.info(f"Evaluating checkpoint folder: {checkpoint_folder}")
             checkpoint_path = download_checkpoint_from_s3(
-                input_s3_asset_path, checkpoint_folder, CHECKPOINT_DIR)
+                input_s3_asset_path, checkpoint_folder, CHECKPOINT_DIR, nested_locations)
 
             metrics = run_evaluation(
                 config=config,

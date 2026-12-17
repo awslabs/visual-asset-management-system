@@ -456,6 +456,14 @@ export class CognitoWebNativeConstructStack extends Construct {
             true
         );
 
+        // The user pool only (no children): `mfa: cognito.Mfa.OPTIONAL` above is the posture this states.
+        NagSuppressions.addResourceSuppressions(userPool, [
+            {
+                id: "AwsSolutions-COG2",
+                reason: "MFA is optional so that each deployment chooses its own MFA policy. Users can register a TOTP or SMS second factor, and a VAMS role can require one with mfaRequired. The posture is documented in documentation/docusaurus-site/docs/concepts/permissions-model.md.",
+            },
+        ]);
+
         NagSuppressions.addResourceSuppressions(
             fun,
             [

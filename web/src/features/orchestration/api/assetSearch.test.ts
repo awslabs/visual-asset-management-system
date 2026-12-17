@@ -127,6 +127,14 @@ describe("searchAssetsPaged", () => {
         expect(typeof err).toBe("string");
     });
 
+    it("names the listing's refusal when the database listing is refused", async () => {
+        api().searchAssets.mockRejectedValue(new Error("down"));
+        api().fetchDatabaseAssets.mockResolvedValue("Not Authorized");
+        const [ok, err] = await searchAssetsPaged("x", "db1");
+        expect(ok).toBe(false);
+        expect(err).toBe("Not Authorized");
+    });
+
     it("treats an unreadable config as search-available rather than stranding the picker", async () => {
         cache().getItem.mockImplementation(() => {
             throw new Error("no config");

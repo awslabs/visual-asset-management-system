@@ -67,7 +67,6 @@ describe("storedKeyPathInAsset", () => {
 
     it("gives the asset's folder itself as /", () => {
         expect(storedKeyPathInAsset("/fr-t1/db1/x1/", "fr-t1/db1/x1/")).toBe("/");
-        expect(storedKeyPathInAsset("/fr-t1/db1/x1", "fr-t1/db1/x1/")).toBe("/");
     });
 
     it("reads a single-file asset's object and its companion files", () => {
@@ -84,6 +83,8 @@ describe("storedKeyPathInAsset", () => {
         expect(storedKeyPathInAsset("/fr-t1/x1/top.obj", "")).toBeNull();
         expect(storedKeyPathInAsset("/fr-t1/x10/top.obj", "fr-t1/x1/")).toBeNull();
         expect(storedKeyPathInAsset("/x1/top.obj", "fr-t1/x1/")).toBeNull();
+        // The folder's name without its trailing "/" is another key, as the backend answers.
+        expect(storedKeyPathInAsset("/fr-t1/db1/x1", "fr-t1/db1/x1/")).toBeNull();
     });
 });
 
@@ -120,10 +121,17 @@ describe("previewPathInAsset", () => {
         );
         // A key with an empty segment right after the location ("A1//x") keeps it
         expect(previewPathInAsset("//x", "A1//x.previewFile.png")).toBe("//x.previewFile.png");
-        // The last marker is the preview's: a file named like a preview has one of its own
+        // A file named like a preview has previews of its own
         expect(
             previewPathInAsset("/a.previewFile.b.glb", "A1/a.previewFile.b.glb.previewFile.png")
         ).toBe("/a.previewFile.b.glb.previewFile.png");
+        // A preview's extension may itself hold the marker: the marker after the file's key decides (#2504)
+        expect(
+            previewPathInAsset("/sub/x.glb", "db1/a1/sub/x.glb.previewFile.png.previewFile.webp")
+        ).toBe("/sub/x.glb.previewFile.png.previewFile.webp");
+        expect(previewPathInAsset("/x.glb", "A1/x.glb.previewFile.previewFile.z")).toBe(
+            "/x.glb.previewFile.previewFile.z"
+        );
     });
 
     it("keeps a preview path that is already one", () => {

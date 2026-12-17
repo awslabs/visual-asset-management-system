@@ -14,7 +14,7 @@ import pytest
 
 from backend.tests.handlers.compliance._harness import (
     ASSET, DB, USER, body_of, claims_for, database_table_with, enforcer, live_only_asset_table,
-    rest_event,
+    rest_event, token_cursor, with_starting_token,
 )
 from backend.tests.pagingStub import Pager
 from common.compliance import listing
@@ -58,12 +58,9 @@ def _date_key(entry_id, timestamp):
     return {"entryId": entry_id, "allListPartition": LIST_PARTITION, "timestamp": timestamp}
 
 
-def _token(value):
+def _plain_token(value):
+    """A token in the earlier form, Base64 of the JSON value, which the listings refuse."""
     return base64.b64encode(json.dumps(value).encode()).decode()
-
-
-def _decode(token):
-    return json.loads(base64.b64decode(token))
 
 
 def _partition_of(query_kwargs):
@@ -280,25 +277,25 @@ class TestValidation:
     ], ids=["listing-token", "event-type-key", "missing-table-key", "non-string-key",
             "another-assets-key"])
     def test_an_asset_history_token_from_another_listing_is_rejected_before_any_read(self, token):
-        response, table = _run(rest_event("GET", ASSET_PATH, ASSET_PARAMS,
-                                          query_params={"startingToken": _token(token)}))
+        response, table = _run(with_starting_token(rest_event("GET", ASSET_PATH, ASSET_PARAMS),
+                                                   token))
         assert response["statusCode"] == 400
         assert body_of(response)["message"] == "Invalid pagination token"
         table.query.assert_not_called()
 
     def test_the_listing_of_one_asset_rejects_another_assets_token_before_any_read(self):
         token = {"entryId": "e", "databaseId:assetId": f"{DB}:another-asset", "timestamp": "t"}
-        response, table = _run(rest_event("GET", LIST_PATH, query_params={
-            "databaseId": DB, "assetId": ASSET, "startingToken": _token(token)}))
+        response, table = _run(with_starting_token(rest_event("GET", LIST_PATH, query_params={
+            "databaseId": DB, "assetId": ASSET}), token))
         assert response["statusCode"] == 400
         assert body_of(response)["message"] == "Invalid pagination token"
         table.query.assert_not_called()
 
     @pytest.mark.parametrize("path,params", [(LIST_PATH, None), (ASSET_PATH, ASSET_PARAMS)])
-    @pytest.mark.parametrize("token", [_token([1]), _token("key"), _token({}), _token(None)],
+    @pytest.mark.parametrize("token", [[1], "key", {}, None],
                              ids=["list", "string", "empty-object", "null"])
     def test_a_token_that_is_not_an_object_is_rejected(self, path, params, token):
-        response, table = _run(rest_event("GET", path, params, query_params={"startingToken": token}))
+        response, table = _run(with_starting_token(rest_event("GET", path, params), token))
         assert response["statusCode"] == 400
         assert body_of(response)["message"] == "Invalid pagination token"
         table.query.assert_not_called()
@@ -319,7 +316,7 @@ class TestValidation:
         """A token shaped for the per-asset or per-event-type listing, or one carrying a partition
         plus key, never reaches ExclusiveStartKey, where DynamoDB would fail it as an internal
         error."""
-        response, table = _run(rest_event("GET", LIST_PATH, query_params={"startingToken": _token(token)}))
+        response, table = _run(with_starting_token(rest_event("GET", LIST_PATH), token))
         assert response["statusCode"] == 400
         assert body_of(response)["message"] == "Invalid pagination token"
         table.query.assert_not_called()
@@ -345,12 +342,24 @@ class TestValidation:
         """A token naming a partition other than the filter, lacking the partition shape, or
         carrying a key that is not the EventTypeIndex's never reaches ExclusiveStartKey."""
         other_partition = token.get("partition") if token.get("partition") != "compliance_check" else None
-        response, table = _run(rest_event("GET", LIST_PATH, query_params={
-            "eventType": "compliance_check", "startingToken": _token(token)}))
+        response, table = _run(with_starting_token(rest_event("GET", LIST_PATH, query_params={
+            "eventType": "compliance_check"}), token))
         assert response["statusCode"] == 400
         assert body_of(response)["message"] == "Invalid pagination token"
         if other_partition:
             assert other_partition not in response["body"]
+        table.query.assert_not_called()
+
+    @pytest.mark.parametrize("path,params,token", [
+        (LIST_PATH, None, {"entryId": "e", "allListPartition": LIST_PARTITION, "timestamp": "t"}),
+        (ASSET_PATH, ASSET_PARAMS, {"entryId": "e", "databaseId:assetId": f"{DB}:{ASSET}",
+                                    "timestamp": "t"}),
+    ], ids=["listing", "asset"])
+    def test_a_key_in_the_earlier_plain_form_is_rejected_before_any_read(self, path, params, token):
+        response, table = _run(rest_event("GET", path, params,
+                                          query_params={"startingToken": _plain_token(token)}))
+        assert response["statusCode"] == 400
+        assert body_of(response)["message"] == "Invalid pagination token"
         table.query.assert_not_called()
 
     def test_the_page_size_is_clamped(self):
@@ -373,10 +382,10 @@ class TestAssetHistoryPaging:
 
     def test_the_token_round_trips(self):
         last_key = {"databaseId:assetId": f"{DB}:{ASSET}", "timestamp": "t1", "entryId": "e1"}
-        response, _ = _run(rest_event("GET", ASSET_PATH, ASSET_PARAMS, query_params={"limit": "1"}),
-                           pages=[{"Items": [_entry()], "LastEvaluatedKey": last_key}])
+        event = rest_event("GET", ASSET_PATH, ASSET_PARAMS, query_params={"limit": "1"})
+        response, _ = _run(event, pages=[{"Items": [_entry()], "LastEvaluatedKey": last_key}])
         token = body_of(response)["NextToken"]
-        assert _decode(token) == last_key
+        assert token_cursor(token, event) == last_key
         response, table = _run(
             rest_event("GET", ASSET_PATH, ASSET_PARAMS,
                        query_params={"limit": "1", "startingToken": token}),
@@ -445,10 +454,11 @@ class TestCrossAssetListing:
         pager = Pager({"Items": entries[:2], "LastEvaluatedKey": last_key},
                       {"Items": entries[2:]}, name="AuditByDateGSI")
 
-        response, _ = _run(rest_event("GET", LIST_PATH, query_params={"limit": "2"}), pages=pager)
+        event = rest_event("GET", LIST_PATH, query_params={"limit": "2"})
+        response, _ = _run(event, pages=pager)
         page_one = body_of(response)
         assert [e["entryId"] for e in page_one["entries"]] == ["e0", "e1"]
-        assert _decode(page_one["NextToken"]) == last_key
+        assert token_cursor(page_one["NextToken"], event) == last_key
 
         response, _ = _run(
             rest_event("GET", LIST_PATH,
@@ -465,9 +475,9 @@ class TestCrossAssetListing:
     def test_a_token_carrying_extra_attributes_resumes_from_the_index_key_alone(self):
         last_key = _date_key("e1", "t1")
         pager = Pager({"Items": [_entry()], "LastEvaluatedKey": last_key}, {"Items": []})
-        token = _token(dict(last_key, eventType="compliance_check", databaseId=DB))
-        response, _ = _run(rest_event("GET", LIST_PATH, query_params={"startingToken": token}),
-                           pages=pager)
+        event = with_starting_token(rest_event("GET", LIST_PATH),
+                                    dict(last_key, eventType="compliance_check", databaseId=DB))
+        response, _ = _run(event, pages=pager)
         assert response["statusCode"] == 200
         assert last_key in pager.resumed_from
         assert all(resumed == last_key for resumed in pager.resumed_from)
@@ -494,25 +504,24 @@ class TestCrossAssetListing:
         # The page is full at its one entry: the token resumes right after it.
         last_key = {"eventType": "compliance_check", "timestamp": "t1",
                     "entryId": "compliance_check-db1"}
-        response, table = _run(
-            rest_event("GET", LIST_PATH, query_params={"eventType": "compliance_check", "limit": "1"}),
-            pages=[{"Items": [_entry()], "LastEvaluatedKey": last_key}])
+        event = rest_event("GET", LIST_PATH, query_params={"eventType": "compliance_check",
+                                                           "limit": "1"})
+        response, table = _run(event, pages=[{"Items": [_entry()], "LastEvaluatedKey": last_key}])
         assert table.query.call_count <= 1
         query = table.query.call_args.kwargs
         assert query["IndexName"] == "EventTypeIndex"
         assert query["ScanIndexForward"] is False
         assert 1 < query["Limit"] <= listing.FILTERED_READ_LIMIT
         assert _partition_of(query) == "compliance_check"
-        assert _decode(body_of(response)["NextToken"]) == {
+        assert token_cursor(body_of(response)["NextToken"], event) == {
             "partition": "compliance_check", "key": last_key}
 
     def test_a_filtered_listing_token_resumes_its_partition_from_its_key(self):
         last_key = {"eventType": "exception_granted", "timestamp": "t", "entryId": "e"}
-        token = _token({"partition": "exception_granted", "key": last_key})
-        response, table = _run(
-            rest_event("GET", LIST_PATH,
-                       query_params={"eventType": "exception_granted", "startingToken": token}),
-            pages=[{"Items": [_entry("exception_granted")]}])
+        event = with_starting_token(
+            rest_event("GET", LIST_PATH, query_params={"eventType": "exception_granted"}),
+            {"partition": "exception_granted", "key": last_key})
+        response, table = _run(event, pages=[{"Items": [_entry("exception_granted")]}])
         assert response["statusCode"] == 200
         assert "NextToken" not in body_of(response)
         assert table.query.call_count <= 1
@@ -522,11 +531,10 @@ class TestCrossAssetListing:
         assert query["ExclusiveStartKey"] == last_key
 
     def test_a_filtered_listing_token_without_a_key_starts_its_partition_from_the_top(self):
-        token = _token({"partition": "exception_granted", "key": None})
-        response, table = _run(
-            rest_event("GET", LIST_PATH,
-                       query_params={"eventType": "exception_granted", "startingToken": token}),
-            pages=[{"Items": []}])
+        event = with_starting_token(
+            rest_event("GET", LIST_PATH, query_params={"eventType": "exception_granted"}),
+            {"partition": "exception_granted", "key": None})
+        response, table = _run(event, pages=[{"Items": []}])
         assert response["statusCode"] == 200
         assert "ExclusiveStartKey" not in table.query.call_args.kwargs
 
@@ -553,7 +561,7 @@ class TestTheListingReadsOnlyWhatThePageCanShow:
                 patch(f"{MOD}.CasbinEnforcer", return_value=instance), \
                 patch(f"{MOD}.audit_table", table), \
                 patch(f"{MOD}.database_table", database_table_with(*(databases or self.MANY))):
-            response = svc.lambda_handler(rest_event("GET", LIST_PATH, query_params=query),
+            response = svc.lambda_handler(rest_event("GET", LIST_PATH, query_params=dict(query)),
                                           MagicMock())
         return response, [call.kwargs for call in table.query.call_args_list]
 
@@ -600,7 +608,9 @@ class TestTheListingReadsOnlyWhatThePageCanShow:
         assert body["entries"] == []
         assert calls
         assert len(calls) <= len(allowed) + listing.DEFAULT_READ_BUDGET - 1
-        assert set(_decode(body["NextToken"])["databases"]) == allowed
+        cursor = token_cursor(body["NextToken"],
+                              rest_event("GET", LIST_PATH, query_params={"text": "nothing"}))
+        assert set(cursor["databases"]) == allowed
 
     def test_an_error_other_than_a_building_index_is_not_hidden(self):
         from botocore.exceptions import ClientError

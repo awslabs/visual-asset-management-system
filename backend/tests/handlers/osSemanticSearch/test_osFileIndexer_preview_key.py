@@ -126,3 +126,41 @@ class TestThePreviewKeyIsTheFilesOwnPreview:
         _put(client, FILE)
 
         assert module.find_preview_file_key(BUCKET, FILE) == ""
+
+
+@pytest.mark.unit
+class TestThePreviewKeyCarriesAllowedExtensions:
+    """The extension after each `.previewFile.` marker must be an allowed preview extension
+    (`common.s3PathPatterns.preview_file_has_allowed_extension`), as for the uploads, the file listings
+    and the export, so an object stored under a name whose last extension is not an image is not
+    recorded as the file's preview."""
+
+    @pytest.mark.parametrize("key", [
+        "p/model.glb.previewFile.png.previewFile.html",
+        "p/model.glb.previewFile.PNG.previewFile.Html",
+        "p/model.glb.previewFile.png.previewFile.",
+        "p/model.glb.previewFile.png.previewFile.webp.previewFile.txt",
+        "p/model.glb.previewFile.pdf",
+    ])
+    def test_a_key_with_a_non_image_extension_is_not_the_preview(self, indexer, key):
+        module, client = indexer
+        _put(client, FILE, key)
+
+        assert module.find_preview_file_key(BUCKET, FILE) == ""
+
+    def test_such_a_key_sorting_first_gives_way_to_the_own_preview(self, indexer):
+        module, client = indexer
+        _put(client, FILE, "p/model.glb.previewFile.gif.previewFile.html", OWN_PREVIEW)
+
+        assert module.find_preview_file_key(BUCKET, FILE) == OWN_PREVIEW
+
+    @pytest.mark.parametrize("key", [
+        "p/model.glb.previewFile.gif",
+        "p/model.glb.previewFile.JPG",
+        "p/model.glb.previewFile.png.previewFile.webp",
+    ])
+    def test_ordinary_pipeline_and_two_marker_previews_are_recorded(self, indexer, key):
+        module, client = indexer
+        _put(client, FILE, key)
+
+        assert module.find_preview_file_key(BUCKET, FILE) == key

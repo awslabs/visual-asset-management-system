@@ -30,6 +30,7 @@ from aws_lambda_powertools.utilities.parser import ValidationError
 from common.validators import validate
 from common.resourceNames import get_table_name, ResourceKeys
 from common.dynamodb import validate_pagination_info
+from common.pagingToken import bind_request, issue_token, read_optional_token
 from common.auth.apiEvent import normalize_event
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
@@ -441,14 +442,16 @@ def _pagination_config(query_params):
     """Boto3 paginator config from the validated query params (validate_pagination_info fills
     maxItems/pageSize/startingToken). Both sizes are clamped to MAX_LIST_PAGE_ITEMS so a caller
     cannot ask one request to accumulate the whole partition; the remainder is reachable through
-    NextToken. Mirrors workflowService._pagination_config, so a token minted here is the same
-    opaque encoding every other workflow-domain listing produces."""
+    NextToken. Mirrors workflowService._pagination_config.
+
+    The caller's startingToken is an opaque token (common.pagingToken); the paginator gets the
+    cursor it carries."""
     max_items = min(int(query_params["maxItems"]), MAX_LIST_PAGE_ITEMS)
     page_size = min(int(query_params["pageSize"]), max_items)
     return {
         "MaxItems": max_items,
         "PageSize": page_size,
-        "StartingToken": query_params["startingToken"],
+        "StartingToken": read_optional_token(query_params["startingToken"]),
     }
 
 
@@ -458,8 +461,8 @@ def list_triggers(database_id, workflow_id, query_params):
     A workflow may carry several triggers of one base type, each with its own inputFileFilters and
     defaultTemplateIds, so the row set can outgrow both a single query page and a synchronous
     response. The page is served through the botocore paginator, which reads past DynamoDB's own
-    1 MB boundary to fill it and encodes the resume position as the opaque string the
-    startingToken parameter accepts.
+    1 MB boundary to fill it. Its resume position reaches the caller sealed in an opaque NextToken
+    (common.pagingToken), which the startingToken parameter accepts.
 
     ``query_params`` has already been through validate_pagination_info, which is where the
     maxItems/pageSize/startingToken defaults come from."""
@@ -475,7 +478,7 @@ def list_triggers(database_id, workflow_id, query_params):
     result = GetTriggersResponseModel(
         Items=[_row_to_response(row) for row in page.get("Items", [])])
     if "NextToken" in page:
-        result.NextToken = page["NextToken"]
+        result.NextToken = issue_token(page["NextToken"])
     return result
 
 
@@ -676,6 +679,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         method = event["requestContext"]["http"]["method"]
 
         claims_and_roles = request_to_claims(event)
+        bind_request(event, claims_and_roles)
         allowed = False
         if len(claims_and_roles["tokens"]) > 0:
             if CasbinEnforcer(claims_and_roles).enforceAPI(event):
