@@ -13,7 +13,6 @@ import { kmsKeyPolicyStatementGenerator } from "../../helper/security";
 import { SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT } from "../../helper/seedCustomResource";
 import { vamsAwsCustomResource } from "../../helper/customResourceRole";
 
-/* eslint-disable @typescript-eslint/no-empty-interface */
 export interface CustomFeatureEnabledConfigNestedStackProps {
     appFeatureEnabledTable: dynamodb.Table;
     featuresEnabled: string[];

@@ -5,14 +5,15 @@
 
 /**
  * Core spec for the controls the asset page offers by route decision (#1886, #2146, #1162, #1037,
- * #2207), and for Edit, which it offers to every role (#2451).
+ * #2207, #943), and for a database's assets page Create Asset (#943).
  *
  * Every allow or deny the page shows comes from `GET /auth/routes/api/allowed` through
  * `useAllowedRoutes`; the API still authorizes each call. A gated case withdraws one route from the
- * answer (`denyApiRoutes`) and expects the control disabled with its reason. Edit stays ungated by the
- * owner's choice for #2451 (the unscoped listing cannot report a PUT granted for one database), so the
- * Edit case expects the button enabled for every role, also with the route withdrawn. Run the suite as
- * the administrator, a `database-readonly` role and a `database-user` role.
+ * answer (`denyApiRoutes`) and expects the control disabled with its reason. Edit follows PUT on the
+ * asset route in the listing scoped to the asset, and a database's Create Asset follows POST /assets in
+ * the listing scoped to that database: those cases read the same listing (`allowedApiRoutes` with the
+ * page's scope) and expect the control enabled exactly when it allows the route. Run the suite as the
+ * administrator, a `database-readonly` role and a `database-user` role.
  *
  * Data (Rule 1): the asset comes from `findAssetsWithFiles`; a case skips with the reason when the
  * environment holds none. Nothing is created or changed (Rule 2): dialogs are opened and dismissed.
@@ -21,14 +22,20 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
     actionDisabledReason,
+    allowedApiRoutes,
     apiContext,
     findAssetsWithFiles,
     openFileManager,
+    routeAllowed,
     type AssetFileRef,
 } from "./support/fixtures";
 import { denyApiRoutes } from "./support/routeDecision";
 
 const ASSET_ROUTE = "/database/{databaseId}/assets/{assetId}";
+const CREATE_ROUTE = "/assets";
+const EDIT_DENIED_REASON = /does not allow editing this/i;
+// A database's assets page names the database the create was decided for.
+const CREATE_DENIED_REASON = /does not allow creating .+ in this /i;
 const EXECUTE_ROUTE = "/workflows/{workflowDatabaseId}/{workflowId}/execute";
 const FILE_METADATA_ROUTE = "/database/{databaseId}/assets/{assetId}/metadata/file";
 const REVERT_ROUTE = "/database/{databaseId}/assets/{assetId}/revertFileVersion/{versionId}";
@@ -50,17 +57,29 @@ async function openAssetPage(page: Page, asset: AssetFileRef): Promise<void> {
     await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible({ timeout: 60_000 });
 }
 
-test.describe("Asset page: Edit is offered to every role (#2451)", () => {
-    test("Edit is enabled for the signed-in role", async ({ page }) => {
+test.describe("Asset page: Edit follows the asset's update route (#943)", () => {
+    test("Edit is enabled exactly when the listing for the asset allows PUT on it", async ({
+        page,
+    }) => {
         const asset = await someAsset(page);
+        const routes = await allowedApiRoutes(page, {
+            databaseId: asset.databaseId,
+            assetId: asset.assetId,
+        });
+        test.skip(!routes, "The route listing for the asset could not be read");
         await openAssetPage(page, asset);
         const edit = page.getByRole("button", { name: "Edit", exact: true });
         await expect(edit).toBeVisible({ timeout: 30_000 });
-        await expect(edit).toBeEnabled();
-        expect(await actionDisabledReason(edit)).toBe("");
+        const reason = await actionDisabledReason(edit);
+        if (routeAllowed(routes!, "PUT", ASSET_ROUTE)) {
+            await expect(edit).toBeEnabled();
+            expect(reason).toBe("");
+        } else {
+            expect(reason).toMatch(EDIT_DENIED_REASON);
+        }
     });
 
-    test("Edit stays enabled, and opens its dialog, when the decision withdraws the update route", async ({
+    test("Edit is disabled, with its reason, when the decision withdraws the update route", async ({
         page,
     }) => {
         const asset = await someAsset(page);
@@ -68,11 +87,30 @@ test.describe("Asset page: Edit is offered to every role (#2451)", () => {
         await openAssetPage(page, asset);
         const edit = page.getByRole("button", { name: "Edit", exact: true });
         await expect(edit).toBeVisible({ timeout: 30_000 });
-        await expect(edit).toBeEnabled();
-        expect(await actionDisabledReason(edit)).toBe("");
-        await edit.click();
-        await expect(page.getByRole("dialog")).toBeVisible();
-        await page.keyboard.press("Escape");
+        expect(await actionDisabledReason(edit)).toMatch(EDIT_DENIED_REASON);
+        await expect(edit).toHaveAttribute("aria-disabled", "true");
+    });
+});
+
+test.describe("A database's assets page: Create Asset follows the database's create decision (#943)", () => {
+    test("Create Asset is enabled exactly when the listing for the database allows POST /assets", async ({
+        page,
+    }) => {
+        const asset = await someAsset(page);
+        const routes = await allowedApiRoutes(page, { databaseId: asset.databaseId });
+        test.skip(!routes, "The route listing for the database could not be read");
+        await page.goto(`/#/databases/${asset.databaseId}/assets/`, {
+            waitUntil: "domcontentloaded",
+        });
+        const create = page.getByRole("button", { name: /^Create / }).first();
+        await expect(create).toBeVisible({ timeout: 60_000 });
+        const reason = await actionDisabledReason(create);
+        if (routeAllowed(routes!, "POST", CREATE_ROUTE)) {
+            await expect(create).toBeEnabled();
+            expect(reason).toBe("");
+        } else {
+            expect(reason).toMatch(CREATE_DENIED_REASON);
+        }
     });
 });
 
@@ -177,11 +215,17 @@ test.describe("File versions: Revert To and Download follow their routes (#2146,
         });
         const revert = page.getByRole("button", { name: "Revert To" });
         await expect(revert.first()).toBeVisible({ timeout: 30_000 });
-        for (const button of await revert.all()) {
+        // Each locator must find its buttons: a locator that matches nothing loops over
+        // nothing, and passes without checking a single one.
+        const revertButtons = await revert.all();
+        expect(revertButtons.length).toBeGreaterThan(0);
+        for (const button of revertButtons) {
             expect(await actionDisabledReason(button)).toMatch(/does not allow reverting/i);
         }
-        const download = page.getByRole("button", { name: "Download", exact: true });
-        for (const button of await download.all()) {
+        const download = page.getByRole("button", { name: /^Download version / });
+        const downloadButtons = await download.all();
+        expect(downloadButtons.length).toBeGreaterThan(0);
+        for (const button of downloadButtons) {
             expect(await actionDisabledReason(button)).toMatch(/does not allow downloading/i);
         }
     });

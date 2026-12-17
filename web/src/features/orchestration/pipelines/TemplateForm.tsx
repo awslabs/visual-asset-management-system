@@ -152,6 +152,7 @@ const TemplateForm: React.FC<TemplateFormProps> = ({ mode, databaseId, pipelineI
         JSON.stringify(tagSchema) !== JSON.stringify(initial?.tagSchema || []);
 
     const cancel = () => {
+        // eslint-disable-next-line no-alert -- outside #2586; asks before discarding unsaved changes
         if (dirty && !confirm("Discard the unsaved changes to this template?")) return;
         done();
     };

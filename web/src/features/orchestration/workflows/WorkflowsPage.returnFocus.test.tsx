@@ -28,7 +28,7 @@ jest.mock("../api/queries", () => ({
     useWorkflow: jest.fn(() => ({ data: undefined, isError: false })),
 }));
 jest.mock("../permissions/useAllowedRoutes", () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(jest.fn())
 );
 
