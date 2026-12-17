@@ -156,27 +156,26 @@ class TestAssetWriteBackPath:
         assert kw["execution_status"] == "SUCCEEDED"
         assert len(_direct_rows(kw)) == 1
 
-    def test_a_larger_manifest_fails_the_run(self):
+    def test_a_larger_file_is_an_ordinary_results_file_and_the_run_succeeds(self):
         kw, _r, _n = _run_with_manifest(_with_manifest(self._padded(8 * 1024 * 1024 + 1)))
-        assert kw["execution_status"] == "FAILED"
-        assert po.EXECUTION_OUTPUTS_MANIFEST_FAILURE in kw["execution_error"]
+        assert kw["execution_status"] == "SUCCEEDED"
         assert _direct_rows(kw) == []
 
-    def test_a_malformed_manifest_fails_the_run(self):
+    def test_a_malformed_file_is_an_ordinary_results_file_and_the_run_succeeds(self):
         kw, _r, _n = _run_with_manifest(_with_manifest(b"{"))
-        assert kw["execution_status"] == "FAILED"
-        assert po.EXECUTION_OUTPUTS_MANIFEST_FAILURE in kw["execution_error"]
+        assert kw["execution_status"] == "SUCCEEDED"
         assert _direct_rows(kw) == []
 
-    def test_a_pipelines_own_file_of_the_reserved_name_fails_with_a_message_that_says_what_to_do(self):
-        """A pipeline written before the name was reserved, writing its own report under it, is told which file
-        is reserved and to rename it."""
-        kw, _r, _n = _run_with_manifest(_with_manifest(json.dumps({"triangles": 18204, "status": "ok"}).encode()))
-        assert kw["execution_status"] == "FAILED"
-        error = kw["execution_error"]
-        assert "execution.outputs.json" in error
-        assert "reserved" in error
-        assert "rename it" in error
+    def test_a_pipelines_own_file_of_the_reserved_name_is_an_ordinary_results_file(self):
+        """A pipeline written before the name was reserved, writing its own report under it, keeps working: the
+        run does not fail and the report is recorded as a results row."""
+        body = json.dumps({"triangles": 18204, "status": "ok"}).encode()
+        kw, _r, _n = _run_with_manifest(_with_manifest(body))
+        assert kw["execution_status"] == "SUCCEEDED"
+        assert not kw.get("execution_error")
+        assert _direct_rows(kw) == []
+        rows = {r["relativeFilePath"]: r for r in kw["output_results"]}
+        assert json.loads(rows["/" + EXECUTION_OUTPUTS_RESULTS_FILENAME]["resultsContent"]) == json.loads(body)
 
     def test_the_manifest_is_still_recorded_as_a_results_row(self):
         body = _manifest({"relativeFileKey": "/a.json", "versionId": "v1"})
