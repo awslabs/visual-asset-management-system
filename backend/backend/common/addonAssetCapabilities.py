@@ -23,10 +23,6 @@ from typing import Any, Callable, Dict, Optional
 ADDON_ASSET_CAPABILITIES = [
 ]
 
-# The facts the create and update handlers build once per request from core data only (the key the
-# asset is or will be stored at and what the location index says about it). A check reads nothing else.
-AssetLocationFacts = Dict[str, Any]
-
 # Capability id -> a pure function of the facts. It returns None to pass or a reason to refuse. It reads
 # no table and makes no AWS call. Core treats the reason as opaque text, logs it and never returns it.
-ADDON_ASSET_CAPABILITY_LOCATION_CHECKS: Dict[str, Callable[[AssetLocationFacts], Optional[str]]] = {}
+ADDON_ASSET_CAPABILITY_LOCATION_CHECKS: Dict[str, Callable[[Dict[str, Any]], Optional[str]]] = {}
