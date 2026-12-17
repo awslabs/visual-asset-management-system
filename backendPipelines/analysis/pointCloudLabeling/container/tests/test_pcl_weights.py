@@ -215,3 +215,24 @@ def test_detect_moves_the_box_centre_from_the_bottom_to_the_middle(up, monkeypat
 
     detector._model_key = "another_model"
     assert [list(d.center) for d in detector.detect(None)] == [[1.0, 2.0, 0.0]]
+
+
+def test_detect_samples_the_same_points_on_every_tile(up, monkeypatch):
+    import numpy
+
+    from vams_pointcloud_labeling import backend as vams_backend
+
+    picks = []
+
+    def sampling_detect(self, tile):
+        picks.append(list(numpy.random.choice(1000, 5)))
+        return []
+
+    monkeypatch.setattr(vams_backend.MMDet3DDetectionBackend, "detect", sampling_detect)
+    detector = vams_backend.VamsDetectionBackend(device="cpu")
+    detector._model_key = "fcaf3d_scannet"
+    numpy.random.seed(12345)
+    detector.detect(None)
+    numpy.random.seed(54321)
+    detector.detect(None)
+    assert picks[0] == picks[1]
