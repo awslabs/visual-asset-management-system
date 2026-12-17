@@ -226,7 +226,7 @@ describe("DynamicTagForm field presentation", () => {
         );
         const box = screen.getByRole("checkbox", { name: /Fast mode/ });
         const guidance = screen.getByText("Skips the slow passes.");
-        // eslint-disable-next-line no-bitwise
+
         expect(
             box.compareDocumentPosition(guidance) & Node.DOCUMENT_POSITION_FOLLOWING
         ).toBeTruthy();

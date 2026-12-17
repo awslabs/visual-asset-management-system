@@ -74,7 +74,7 @@ const nameOf = (g: Resource): string => SynthResult.flatten(g.properties.LogGrou
 describe("FIX-093: every emitted log group carries the one-year retention", () => {
     test.each(ALL_TEMPLATES)("%s emits its expected log-group inventory", (name) => {
         const groups = logGroups(synth(name));
-        // eslint-disable-next-line no-console
+
         console.log(
             `[T1] ${name}: ${groups.length} log group(s) — ` +
                 groups
