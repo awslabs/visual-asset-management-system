@@ -243,3 +243,53 @@ describe("workflowTriggerDispatch SQS event source mapping", () => {
         }
     });
 });
+
+describe("workflowTriggerDispatch backlog alarms", () => {
+    const alarms = (template: Template) => template.findResources("AWS::CloudWatch::Alarm");
+
+    test.each([false, true])(
+        "creates the queue-age and dead-letter alarms (govCloud=%s)",
+        (govCloud) => {
+            const template = synthDispatchFunction(govCloud);
+            const queues = template.findResources("AWS::SQS::Queue");
+            const bySuffix = (suffix: string) =>
+                Object.values(alarms(template)).filter((a: any) =>
+                    String(a.Properties.AlarmName).endsWith(suffix)
+                ) as any[];
+
+            const [age] = bySuffix("workflowTriggerDispatchQueueAge");
+            const [dlq] = bySuffix("workflowTriggerDispatchDlq");
+            expect(bySuffix("workflowTriggerDispatchQueueAge")).toHaveLength(1);
+            expect(bySuffix("workflowTriggerDispatchDlq")).toHaveLength(1);
+
+            expect(age.Properties.MetricName).toBe("ApproximateAgeOfOldestMessage");
+            expect(age.Properties.Namespace).toBe("AWS/SQS");
+            expect(age.Properties.Statistic).toBe("Maximum");
+            expect(age.Properties.Threshold).toBe(900);
+            expect(age.Properties.ComparisonOperator).toBe("GreaterThanThreshold");
+            expect(age.Properties.EvaluationPeriods).toBe(2);
+            expect(age.Properties.TreatMissingData).toBe("notBreaching");
+
+            expect(dlq.Properties.MetricName).toBe("ApproximateNumberOfMessagesVisible");
+            expect(dlq.Properties.Statistic).toBe("Maximum");
+            expect(dlq.Properties.Threshold).toBe(0);
+            expect(dlq.Properties.ComparisonOperator).toBe("GreaterThanThreshold");
+            expect(dlq.Properties.TreatMissingData).toBe("notBreaching");
+
+            // Each alarm watches the right queue: the age alarm the source queue (the one that redrives),
+            // the dead-letter alarm the queue that does not.
+            const queueOf = (alarm: any) => JSON.stringify(alarm.Properties.Dimensions[0].Value);
+            const sourceId = Object.keys(queues).find((id) => queues[id].Properties.RedrivePolicy);
+            const dlqId = Object.keys(queues).find((id) => !queues[id].Properties.RedrivePolicy);
+            expect(sourceId).toBeDefined();
+            expect(dlqId).toBeDefined();
+            expect(queueOf(age)).toContain(String(sourceId));
+            expect(queueOf(dlq)).toContain(String(dlqId));
+
+            // No notification target: the alarms are visible and composable, and create no SNS topic.
+            expect(age.Properties.AlarmActions).toBeUndefined();
+            expect(dlq.Properties.AlarmActions).toBeUndefined();
+            template.resourceCountIs("AWS::SNS::Topic", 0);
+        }
+    );
+});
