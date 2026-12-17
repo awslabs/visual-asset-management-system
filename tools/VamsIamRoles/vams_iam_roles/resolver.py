@@ -149,6 +149,7 @@ class _Ctx:
     anchor_lambda: str = ""  # Lambda names: CloudFormation shortens the stack name part (see GENERATED_NAME_FLOOR)
     anchor_sqs: str = ""  # SQS names: the same, with the 80 character limit
     anchor_bucket: str = ""  # S3 names: shortened and lower case (63 character limit)
+    name_given: bool = False  # the template sets the name property, as a literal or not
 
 
 def _arn(c: _Ctx, service: str, rest: str, *, region: bool = True, account: bool = True) -> str:
@@ -209,8 +210,11 @@ def _agent_runtime_arn(c: _Ctx) -> str | None:
 # stack: `ImageTo3dPipelineImageTo3dH-C63izihcTS2K` for a longer logical id), and Secrets Manager appends `-` and 6
 # characters to the name inside the ARN. The pattern keeps at most the first SECRET_LOGICAL_KEEP characters of the
 # logical id (without the 8 character CDK hash, which may be cut away); a shorter id stays whole. A literal `Name`
-# property is kept as is, followed by the 6 character suffix.
+# property is kept as is, followed by the 6 character suffix, when it uses only the characters Secrets Manager allows
+# in a name (CreateSecret `Name`: 1 to 512 of `A-Za-z0-9/_+=.@-`), so it never carries a wildcard. A `Name` that is a
+# token or an intrinsic (`Ref`, `Fn::Join`) gives nothing certain to scope to: no rule applies.
 SECRET_LOGICAL_KEEP = 27
+SECRET_NAME_RE = re.compile(r"[A-Za-z0-9/_+=.@-]{1,512}")
 
 
 def secret_name_pattern(logical_id: str | None) -> str:
@@ -218,9 +222,12 @@ def secret_name_pattern(logical_id: str | None) -> str:
     return re.sub(r"[0-9A-F]{8}$", "", logical_id or "")[:SECRET_LOGICAL_KEEP] + "*"
 
 
-def _secret_arn(c: _Ctx) -> str:
-    name = f"{c.literal}-??????" if c.literal is not None else secret_name_pattern(c.logical_id)
-    return _arn(c, "secretsmanager", f"secret:{name}")
+def _secret_arn(c: _Ctx) -> str | None:
+    if c.literal is not None:
+        return _arn(c, "secretsmanager", f"secret:{c.literal}-??????") if SECRET_NAME_RE.fullmatch(c.literal) else None
+    if c.name_given:
+        return None
+    return _arn(c, "secretsmanager", f"secret:{secret_name_pattern(c.logical_id)}")
 
 
 # (CloudFormation type, attribute) -> builder. A builder returns the ARN (or bare name or id), or None when the
@@ -318,7 +325,9 @@ class Resolver:
         stack = self.bundle.stack_for(path)
         found = self._resource(path)
         literal = None
+        name_given = False
         if found and found.type in NAME_PROPERTY:
+            name_given = NAME_PROPERTY[found.type] in found.properties
             value = found.properties.get(NAME_PROPERTY[found.type])
             if isinstance(value, str) and value and not TOKEN_RE.search(value):
                 literal = value
@@ -334,6 +343,7 @@ class Resolver:
             anchor_lambda=short(GENERATED_NAME_FLOOR["lambda"]),
             anchor_sqs=short(GENERATED_NAME_FLOOR["sqs"]),
             anchor_bucket=short(GENERATED_NAME_FLOOR["s3"], True),
+            name_given=name_given,
         )
 
     def _record_type_wide(self, role_path: str, path: str, attribute: str, fragment: str) -> None:
@@ -428,11 +438,16 @@ class Resolver:
 
     # ---- tokens --------------------------------------------------------------------------------------
 
-    def _token_resource(self, role_path: str, value: str, resources: list, actions: list, siblings: list, where: str) -> str | None:
-        """Resolve one Resource value that carries a token; None drops the value."""
+    def _token_resource(self, role_path: str, value: str, resources: list, actions: list, siblings: list, where: str, named_actions: bool) -> str | None:
+        """Resolve one Resource value that carries a token; None drops the value.
+
+        Rules 1, 2, 3 and 5 tell what the token stands for from the statement's actions, so they apply only when the
+        statement lists them in `Action` (and has no `NotAction`): a `NotAction` list names what the statement does not
+        allow, which says nothing about the resource. A `NotAction` statement with such a token is an error (exit 3).
+        """
         lowered = [a.lower() for a in actions]
         # 1. DynamoDB grant: [tableArn, Lazy(hasIndex ? tableArn/index/* : NO_VALUE)]
-        if TOKEN_RE.fullmatch(value) and all(a.startswith("dynamodb:") for a in lowered):
+        if named_actions and TOKEN_RE.fullmatch(value) and all(a.startswith("dynamodb:") for a in lowered):
             tables = []
             for other in resources:
                 m = isinstance(other, str) and re.fullmatch(r"\(([^()\s]+)\.Arn\)", other)
@@ -446,12 +461,12 @@ class Resolver:
                 return f"({tables[0]}.Arn)/index/*"
             return None  # an index-less table: the grant adds no index resource
         # 2. SNS publish to the asset topics: an ARN built from a token
-        if TOKEN_RE.fullmatch(value) and all(a.startswith("sns:") for a in lowered):
+        if named_actions and TOKEN_RE.fullmatch(value) and all(a.startswith("sns:") for a in lowered):
             stack = self.bundle.stack_for(role_path)
             self.notes.append((role_path, -1, "sns-asset-topic", "an sns resource that is a CDK token was scoped to the AssetTopic* topics of this account and Region: check that the role publishes to nothing else"))
             return f"arn:{self.partition}:sns:{stack.region}:{stack.account}:AssetTopic*"
         # 3. Step Functions .sync child: execution:<child state machine name>*
-        if ":states:" in value and ":execution:" in value and all(a.startswith("states:") for a in lowered):
+        if named_actions and ":states:" in value and ":execution:" in value and all(a.startswith("states:") for a in lowered):
             names = []
             for other in siblings:
                 other_actions = other.get("Action", [])
@@ -479,7 +494,7 @@ class Resolver:
         # 5. Step Functions `ecs:RunTask` on the task definition: CDK builds `arn:<partition>:ecs:<region>:<account>:
         # task-definition/<family>:*` from six tokens. The task definition is the one built next to the role
         # (the pipeline's own); its family is a literal in the template and the revision is the wildcard.
-        if ECS_RUN_TASK_TOKEN_RE.fullmatch(value) and lowered == ["ecs:runtask"]:
+        if named_actions and ECS_RUN_TASK_TOKEN_RE.fullmatch(value) and lowered == ["ecs:runtask"]:
             family = self._nearest_literal(role_path, "AWS::ECS::TaskDefinition", "Family")
             if family is not None and ECS_FAMILY_RE.fullmatch(family):
                 stack = self.bundle.stack_for(role_path)
@@ -561,6 +576,7 @@ class Resolver:
         stmt = copy.deepcopy(stmt)
         actions = stmt.get("Action", stmt.get("NotAction", []))
         actions = actions if isinstance(actions, list) else [actions]
+        named_actions = "Action" in stmt and "NotAction" not in stmt
         if "Resource" in stmt:
             resources = stmt["Resource"] if isinstance(stmt["Resource"], list) else [stmt["Resource"]]
             kept = []
@@ -581,11 +597,11 @@ class Resolver:
                     kept.append(f"arn:{self.partition}:cloudformation:{stack.region}:{stack.account}:stack/{anchor}/*")
                     self.notes.append((role_path, index, "object-placeholder", "a nested stack id that the report prints as an object was scoped to the stacks of this deployment"))
                 elif isinstance(value, str) and PSEUDO_TOKEN_ANY_RE.search(value):
-                    replaced = self._pseudo_resource(role_path, value, actions, "Action" in stmt and "NotAction" not in stmt, managed, where)
+                    replaced = self._pseudo_resource(role_path, value, actions, named_actions, managed, where)
                     if replaced is not None:
                         kept.append(replaced)
                 elif isinstance(value, str) and TOKEN_RE.search(value):
-                    replaced = self._token_resource(role_path, value, resources, actions, siblings, where)
+                    replaced = self._token_resource(role_path, value, resources, actions, siblings, where, named_actions)
                     if replaced is not None:
                         kept.append(replaced)
                 else:

@@ -13,8 +13,11 @@ import fnmatch
 import json
 import re
 
+from fakeaws import World
 from helpers import FIXTURES, TempDirCase, load, role, run_cli, write_bundle
-from vams_iam_roles.resolver import GENERATED_NAME_FLOOR, STATE_MACHINE_LOGICAL_LIMIT, generated_prefix
+from vams_iam_roles import cli
+from vams_iam_roles.finalize import exact_arns, rewrite_statements
+from vams_iam_roles.resolver import GENERATED_NAME_FLOOR, STATE_MACHINE_LOGICAL_LIMIT, generated_prefix, secret_name_pattern
 
 CORPUS = json.loads((FIXTURES / "corpus" / "physical-names.json").read_text(encoding="utf-8"))
 ROOT = "vams-core-corpus-us-east-1"
@@ -223,3 +226,98 @@ class SecretNameTests(CorpusPlanCase):
         self.assertEqual(patterns, [f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:vams/hf-token-??????"])
         self.assertTrue(iam_match(patterns[0], f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:vams/hf-token-a1B2c3"))
         self.assertFalse(iam_match(patterns[0], f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:vams/hf-token2-a1B2c3"))
+
+    def test_every_secret_name_character_is_kept(self):
+        name = "aZ09/_+=.@-" + "n" * 501  # every character Secrets Manager allows, 512 in all
+        self.assertEqual(self.name_patterns("TokenSecretABCD1234", {"Name": name}), [f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:{name}-??????"])
+
+    def plan_code(self, properties: dict) -> tuple[int, str]:
+        path = f"{ROOT}/Nested/TokenSecretABCD1234"
+        report_role = role(f"{ROOT}/Role", [{"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": f"({path}.Ref)"}])
+        bundle = write_bundle(self.tmp / f"bad-{abs(hash(json.dumps(properties, sort_keys=True)))}", [report_role], {f"{path}/Resource": {"Type": "AWS::SecretsManager::Secret", "id": "TokenSecretABCD1234", "Properties": properties}}, stack=ROOT)
+        out = self.tmp / "bad.json"
+        code, _o, err = run_cli("plan", str(bundle), "--out", str(out))
+        return code, err
+
+    def test_a_name_outside_the_secret_name_characters_or_not_literal_is_refused(self):
+        """A literal `Name` with a wildcard would widen the scope, and a name that is a token or an intrinsic gives nothing
+        certain to scope to: both are exit 3 (no rule applies)."""
+        cases = {
+            "a wildcard": {"Name": "vams/*"},
+            "a question mark": {"Name": "vams/hf-?"},
+            "a space": {"Name": "vams hf"},
+            "a colon": {"Name": "vams:hf"},
+            "513 characters": {"Name": "n" * 513},
+            "an empty name": {"Name": ""},
+            "a token": {"Name": "${Token[TOKEN.12]}"},
+            "a token inside a literal": {"Name": "vams/${Token[TOKEN.12]}"},
+            "a Ref": {"Name": {"Ref": "AWS::StackName"}},
+            "a Fn::Join": {"Name": {"Fn::Join": ["", [{"Ref": "AWS::StackName"}, "-hf-token"]]}},
+        }
+        for label, properties in cases.items():
+            with self.subTest(case=label):
+                code, err = self.plan_code(properties)
+                self.assertEqual(code, 3, label)
+                self.assertIn("AWS::SecretsManager::Secret attribute Ref needs a literal name", err)
+        self.assertEqual(self.plan_code({"Description": "no Name"})[0], 0, "a secret without a Name keeps the generated-name pattern")
+
+
+class SecretFinalizeTests(TempDirCase):
+    """`finalize` replaces the generated secret name pattern by the deployed secret's ARN (follow-up of #2773).
+
+    The pattern keeps the logical id cut to 27 characters, so a logical id longer than that (the Hugging Face token
+    secrets of the GPU pipelines are 47 characters) is not in the pattern: the cut is what `finalize` matches it by.
+    """
+
+    LOGICAL = "ImageTo3dPipelineImageTo3dHfTokenSecret0F1E2D3C"  # 47 characters, the corpus secret
+    OWN = f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:ImageTo3dPipelineImageTo3dH-C63izihcTS2K-ap2puv"
+    OTHER_DEPLOYMENT = f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:ImageTo3dPipelineImageTo3dH-Q9wErTyUiOpA-Zx81cV"
+
+    def pattern(self) -> str:
+        return f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:{secret_name_pattern(self.LOGICAL)}"
+
+    def test_the_logical_id_is_47_characters_and_the_pattern_matches_both_deployments(self):
+        self.assertEqual(len(self.LOGICAL), 47)
+        self.assertTrue(iam_match(self.pattern(), self.OWN))
+        self.assertTrue(iam_match(self.pattern(), self.OTHER_DEPLOYMENT), "before finalize the pattern also reaches another deployment's secret")
+
+    def test_finalize_replaces_the_pattern_by_the_deployed_secret_only(self):
+        resources = [{"type": "AWS::SecretsManager::Secret", "logical": self.LOGICAL, "physical": self.OWN, "region": "us-east-1"}]
+        statements = [{"Effect": "Allow", "Action": ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"], "Resource": self.pattern()}]
+        new, count = rewrite_statements(statements, exact_arns(resources, ACCOUNT, "aws"))
+        self.assertEqual(count, 1)
+        self.assertEqual(new[0]["Resource"], self.OWN)
+        self.assertFalse(iam_match(new[0]["Resource"], self.OTHER_DEPLOYMENT))
+
+    def test_a_secret_whose_cut_differs_or_of_another_account_is_not_used(self):
+        pattern = self.pattern()
+        for label, resource in {
+            "another logical id": {"type": "AWS::SecretsManager::Secret", "logical": "CosmosPredictPipelineCosmosHfTokenSecret4B5A6978", "physical": f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:CosmosPredictPipelineCosmos-kehOnbNC5ngX-H81pZS", "region": "us-east-1"},
+            "a physical id of another partition": {"type": "AWS::SecretsManager::Secret", "logical": self.LOGICAL, "physical": self.OWN.replace("arn:aws:", "arn:aws-us-gov:"), "region": "us-east-1"},
+            "a physical id that is no ARN": {"type": "AWS::SecretsManager::Secret", "logical": self.LOGICAL, "physical": "ImageTo3dPipelineImageTo3dH-C63izihcTS2K", "region": "us-east-1"},
+            "another type": {"type": "AWS::SSM::Parameter", "logical": self.LOGICAL, "physical": self.OWN, "region": "us-east-1"},
+        }.items():
+            with self.subTest(case=label):
+                new, count = rewrite_statements([{"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": pattern}], exact_arns([resource], ACCOUNT, "aws"))
+                self.assertEqual(count, 0, label)
+                self.assertEqual(new[0]["Resource"], pattern)
+
+    def test_finalize_narrows_the_secret_pattern_of_a_plan_end_to_end(self):
+        stack = "vams-core-example-us-east-1"
+        path = f"{stack}/PipelineBuilder/ImageTo3d/{self.LOGICAL[:-8]}"
+        report_role = role(f"{stack}/PipelineBuilder/ImageTo3d/Task/Role", [{"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": f"({path}.Ref)"}])
+        bundle = write_bundle(self.tmp / "b", [report_role], {f"{path}/Resource": {"Type": "AWS::SecretsManager::Secret", "id": self.LOGICAL}}, stack=stack)
+        plan_path = self.tmp / "plan.json"
+        code, _o, err = run_cli("plan", str(bundle), "--out", str(plan_path))
+        self.assertEqual(code, 0, err)
+        self.assertIn(self.pattern(), json.dumps(load(plan_path)))
+        world = World(cfn={stack: [("AWS::SecretsManager::Secret", self.LOGICAL, self.OWN)]})
+        cli.AWS_FACTORY = world.factory
+        self.addCleanup(setattr, cli, "AWS_FACTORY", None)
+        final_path = self.tmp / "final.json"
+        code, out, err = run_cli("finalize", str(plan_path), "--out", str(final_path), "--stack", stack, "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["patternsReplaced"], 1)
+        (statement,) = load(final_path)["roles"][0]["statements"]
+        self.assertEqual(statement["Resource"], self.OWN)
+        self.assertEqual(world.iam.calls, [])

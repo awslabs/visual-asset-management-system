@@ -129,7 +129,8 @@ review when synthesis succeeds but the permissions changed.
     25 characters of the stack name and SQS queues the first 33 (the whole `<stack name>-*` when the name is shorter);
     DynamoDB tables, SNS topics and log groups keep it whole (`<stack name>-*`); state machines are `<logical id>-*`;
     a generated secret name is the first 27 characters of the logical id plus `*` (a literal `Name` keeps its value,
-    plus the 6 character suffix Secrets Manager adds).
+    plus the 6 character suffix Secrets Manager adds; a `Name` with characters other than `A-Za-z0-9/_+=.@-`, or one
+    that is a token or an intrinsic, is exit 3).
     The rule table is in `resolver.py` (`GENERATED_NAME_FLOOR`) and a test checks every name of a deployed stack tree.
     Two deployments whose base names share their first characters up to the cut (about 15 characters of the base name)
     can match each other's functions and buckets: give them base names that differ early. A `<stack name>-*` pattern
@@ -238,9 +239,10 @@ vams-iam-roles audit plan.narrowed.json
 `finalize` rewrites a generated-name pattern only when it carries the logical id of the resource it was made for and
 replaces it only by ARNs that the pattern already matches, so a statement never gets wider. A deliberately broad
 pattern such as `stateMachine:vams-*` stays, and so does every pattern without a logical id, such as `<stack name>-*`
-and the CloudFormation stack patterns.
+and the CloudFormation stack patterns. A generated secret name pattern carries the logical id cut to 27 characters,
+and `finalize` replaces it by the deployed secret's exact ARN.
 
-`plan` also resolves four references that earlier versions refused with exit 3, each to a pattern in the deployment's own partition, account and Region: an EFS file system id (`Ref`, `fs-*`) and ARN (`file-system/fs-*`), an EFS access point id (`Ref`, `fsap-*`, written in a condition value), an AgentCore runtime ARN (`runtime/<AgentRuntimeName>-??????????`, plus its `runtime-endpoint/*`; the name must be a literal in the template) and the task definition of the Step Functions `ecs:RunTask` token (`task-definition/<family>:*`, for the action `ecs:RunTask` alone; the family is the literal `Family` of the one task definition built next to the role).
+`plan` also resolves four references that earlier versions refused with exit 3, each to a pattern in the deployment's own partition, account and Region: an EFS file system id (`Ref`, `fs-*`) and ARN (`file-system/fs-*`), an EFS access point id (`Ref`, `fsap-*`, written in a condition value), an AgentCore runtime ARN (`runtime/<AgentRuntimeName>-??????????`, plus its `runtime-endpoint/*`; the name must be a literal in the template) and the task definition of the Step Functions `ecs:RunTask` token (`task-definition/<family>:*`, for the action `ecs:RunTask` alone, listed under `Action`; the family is the literal `Family` of the one task definition built next to the role). A token rule that reads the statement's actions (this one, and the DynamoDB index, SNS topic and Step Functions execution rules) never applies to a `NotAction` statement, which is exit 3.
 
 A scope for every resource of a type needs a person until `finalize` has run. `finalize` replaces `key/*`, `userpool/<Region>_*`, `domain/*`, `collection/*`, `repository/*`, `guardrail/*`, `distribution/*`, `*/webacl/*`, CodeBuild project, Batch job queue, subnet and EFS file system scopes by the exact ARN of the construct the plan recorded for them (`typeWideRefs` of each role), built from the physical id CloudFormation reports and kept only when the old scope matches it. `validate --approve` and `apply` refuse a statement that gives a KMS, Cognito, OpenSearch, ECR, Bedrock, CloudFront or WAF action such a scope until `validate <plan> --approve --accept-type-wide` has printed it and recorded its SHA-256 (`acceptedTypeWide`, covered by the plan hash). `validate --fail-on-wildcard` counts every review finding of that kind, accepted or not.
 

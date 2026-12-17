@@ -907,9 +907,9 @@ def list_allowed_api_routes(
     database_id: Optional[str] = None,
     asset_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Use to see what this user may do: allowed API routes and methods; a missing route is
-    refused with 403. With database_id (and asset_id) {databaseId} routes are decided for those
-    ids; without, each {param} is 'vams:any', hiding routes granted only on a concrete path."""
+    """Use to see what this user may do: allowed API routes and methods; others answer 403.
+    database_id (and asset_id) decides {databaseId} routes and POST /assets for those ids;
+    without, each {param} is 'vams:any', hiding routes granted only on a concrete path."""
     if asset_id and not database_id:
         raise ValueError("asset_id requires database_id")
     return CLIENT.api.list_allowed_api_routes(database_id=database_id, asset_id=asset_id)

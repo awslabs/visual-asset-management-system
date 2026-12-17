@@ -21,7 +21,7 @@ from .canon import same_doc
 from .errors import EXIT_DRIFT, EXIT_OK, InputError, TrustGuardError, UsageError
 from .layout import build_layout
 from .live import OWNER_TAG_KEY, audiences, deployment_stack, guarded_trust, owner_tag_value, trust_audit
-from .resolver import Finding, codebuild_name_pattern, statement_findings
+from .resolver import Finding, codebuild_name_pattern, secret_name_pattern, statement_findings
 from .trust import COGNITO_AUDIENCE_KEYS, PLACEHOLDER_RE
 
 MAX_EXACT_PER_PATTERN = 50
@@ -243,6 +243,12 @@ def exact_arns(resources: list[dict], account: str, partition: str) -> list[tupl
                 f"arn:{partition}:codebuild:{r['region']}:{account}:report-group/{name}-*",
             ):
                 arns.add((arn, base))
+        if r["type"] == "AWS::SecretsManager::Secret" and r["physical"]:
+            # A generated secret name keeps only the first characters of the logical id: the pattern carries that cut,
+            # not the whole logical id, so the cut is the base it is matched by.
+            arn = _arn_physical(partition, r["region"], account, r["physical"])
+            if arn:
+                arns.add((arn, secret_name_pattern(r["logical"])[:-1]))
     return sorted(arns)
 
 
