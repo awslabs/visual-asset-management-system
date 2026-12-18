@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file. See [standa
 ### Chores
 
 -   **Security** Dependency update to resolve a security advisory: `vite` 8.3.7 (`web/` build tooling and development server; GHSA-p4f5-76q4-ffq7), with its `postcss` and `source-map-js` dependencies. Lockfile and exact pin only. (issue #2819)
+-   **Tests** The backend unit tests send no real AWS request: the root test setup refuses every request that neither moto nor a stub answered and fails the test that sent it, and the module-level clients that handler tests reach without stubbing answer as for a missing resource, so a run gives the same result with or without AWS credentials. ([#2761](https://github.com/awslabs/visual-asset-management-system/pull/2761), [#2767](https://github.com/awslabs/visual-asset-management-system/pull/2767))
 
 ### Known Outstanding Issues
 
