@@ -13,6 +13,9 @@ export const featuresEnabled = {
     // Audit Log Search (the /audit API, page, CLI commands and MCP tools); present unless
     // app.auditLogging.search.enabled is false (off in the EU Sovereign template)
     AUDITLOGSEARCH: "AUDITLOGSEARCH",
+    // Point Cloud Labeling (the pipeline and the Point Cloud Labels Viewer); present only when
+    // app.pipelines.usePointCloudLabeling.enabled
+    POINTCLOUDLABELING: "POINTCLOUDLABELING",
 };
 
 /**

@@ -147,7 +147,7 @@ The AWS Deadline Cloud execution type is available when the deployment sets
 | Gaussian Splat Toolbox   | GPU instance required                    | `g6e.2xlarge` or `g5.xlarge`                                                                                             |
 | Point Cloud Labeling     | Input file size                          | `maxInputFileBytes`: 16 GiB by default, 1 GiB to 100 GiB, refused before the download                                    |
 | Point Cloud Labeling     | Job resources                            | One GPU, 4 vCPU, 28,000 MiB of memory                                                                                    |
-| Point Cloud Labeling     | Compute environment size                 | `maxVCpus`: 192 by default, 4 to 1,024                                                                                   |
+| Point Cloud Labeling     | Compute environment size                 | `maxVCpus`: 192 by default, 4 to 1,024. With 4-vCPU instance types, 192 allows 48 single-GPU instances at once           |
 | Point Cloud Labeling     | Points loaded on the in-memory route     | `MAX_POINTS`: 20,000,000 by default, 1,000,000 to 50,000,000                                                             |
 | Point Cloud Labeling     | Workflow task time out                   | 4 hours (14,400 seconds)                                                                                                 |
 | GenAI CAD STEP agent     | Script attempts per run (`MAX_ATTEMPTS`) | 1-10, default 4; a value outside the range is clamped                                                                    |

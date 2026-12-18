@@ -6,6 +6,7 @@
 import { parseTileIndex } from "./labelsContract";
 import { makeIndex, makeTileBytes } from "./labelsFixtures.testdata";
 import {
+    MAX_PLANNED_TILES,
     POINT_BUDGET,
     TileFormatError,
     parseTile,
@@ -137,6 +138,25 @@ describe("planTiles", () => {
 
     it("states the budget the viewer holds", () => {
         expect(POINT_BUDGET).toBe(5_000_000);
+    });
+});
+
+describe("planTiles request bound", () => {
+    it("plans no more than MAX_PLANNED_TILES tiles to load and counts the rest as skipped", () => {
+        const tiles = Array.from({ length: MAX_PLANNED_TILES + 30 }, (_, position) => ({
+            tileId: `t${position}`,
+            level: position === 0 ? 0 : 1,
+            file: `t${position}.bin`,
+            pointCount: 1,
+            boundsMin: [0, 0, 0],
+            boundsMax: [1, 1, 1],
+        }));
+        const plan = planTiles(parseTileIndex(makeIndex({ tiles })));
+        expect(plan.filter((entry) => entry.withinBudget)).toHaveLength(MAX_PLANNED_TILES);
+        expect(plannedLoad(plan).tiles).toHaveLength(MAX_PLANNED_TILES);
+        // The overview is first, so it is always among the tiles that load.
+        expect(plan[0].withinBudget).toBe(true);
+        expect(plan.filter((entry) => !entry.withinBudget && !entry.overLimit)).toHaveLength(30);
     });
 });
 

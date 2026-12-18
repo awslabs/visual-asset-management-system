@@ -67,8 +67,12 @@ export const VAMS_OWNED_CONTAINER_PATHS: readonly string[] = [
 ];
 
 /**
- * Dockerfile sources the pin audit records as unpinned. Empty: the upstream Dockerfile fetches its
- * one git dependency by commit and checks it, and its one download carries a checksum.
+ * Dockerfile sources the pin audit records as unpinned. Empty: the audit looks at base images, git
+ * fetches and downloads, and the upstream Dockerfile pins its one git dependency by commit and
+ * checks it, and its one download carries a checksum. The audit does not look at pip installs.
+ * The Dockerfile installs torch, the OpenMMLab packages and a few others by version without
+ * hashes, and their transitive packages resolve at image build time (the upstream header says so),
+ * so two builds of one commit can differ in those packages.
  */
 export const RECORDED_UNPINNED_SOURCES_POINT_CLOUD_LABELING: readonly string[] = [];
 

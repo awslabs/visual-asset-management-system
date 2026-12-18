@@ -23,6 +23,9 @@ import { POINT_FORMAT_STRIDE, PointFormat, TileEntry, TileIndex } from "./labels
  */
 export const POINT_BUDGET = 5_000_000;
 
+/** The most tiles one index makes the viewer request: the overview and its detail tiles. */
+export const MAX_PLANNED_TILES = 64;
+
 /** The most points the pipeline puts in one tile, by level (the overview is level 0). */
 export const OVERVIEW_POINT_LIMIT = 1_000_000;
 export const DETAIL_POINT_LIMIT = 500_000;
@@ -145,11 +148,15 @@ export function planTiles(index: TileIndex, budget: number = POINT_BUDGET): Tile
     const detail = index.tiles.filter((tile) => tile.level !== 0);
     const plan: TilePlan[] = [];
     let held = 0;
+    let loaded = 0;
     for (const tile of [...overview, ...detail]) {
         const overLimit = tile.pointCount > tilePointLimit(tile);
-        const fits = !overLimit && held + tile.pointCount <= budget;
+        const fits = !overLimit && loaded < MAX_PLANNED_TILES && held + tile.pointCount <= budget;
         plan.push({ tile, withinBudget: fits, overLimit });
-        if (fits) held += tile.pointCount;
+        if (fits) {
+            held += tile.pointCount;
+            loaded += 1;
+        }
     }
     return plan;
 }

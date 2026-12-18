@@ -554,8 +554,8 @@ describe("Point Cloud Labels Viewer registration", () => {
         expect(labels.dependencies).toEqual(byId("threejs-viewer").dependencies);
     });
 
-    it("has no feature switch: the pipeline has none, and the viewer explains an unlabeled file", () => {
-        expect(labels.featuresEnabledRestriction ?? []).toEqual([]);
+    it("is gated on the pipeline's feature switch, and explains an unlabeled file", () => {
+        expect(labels.featuresEnabledRestriction).toEqual(["POINTCLOUDLABELING"]);
         expect(labels.enabled).toBe(true);
     });
 

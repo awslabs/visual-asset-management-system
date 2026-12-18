@@ -313,6 +313,7 @@ Most values come from `config.json` (`infra/config/config.json`), with defaults 
 | `VECTORSEARCH`                  | Natural-language (vector) search enabled; the search page shows the natural-language toggle and `POST /search/nlp` exists |
 | `ZIPDOWNLOADS`                  | Download as Zip enabled (`app.pipelines.useZipDownloads.enabled`)                                                         |
 | `AUDITLOGSEARCH`                | Audit Log Search deployed (`app.auditLogging.search.enabled`, default `true`)                                             |
+| `POINTCLOUDLABELING`            | Point Cloud Labeling enabled (`app.pipelines.usePointCloudLabeling.enabled`)                                              |
 
 An enabled add-on adds feature flags of its own, which are listed on the add-on's pages. See [Add-ons Overview](../developer/addons-overview.md).
 

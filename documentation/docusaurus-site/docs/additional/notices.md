@@ -290,7 +290,7 @@ These points call for a note:
 -   `plyfile` (GPL-3.0-or-later) and `lyft-dataset-sdk` (CC BY-NC-SA 4.0) are installed as requirements of `mmdet3d` and removed from the image in the same build. The image does not ship them.
 -   `pye57` bundles libE57Format (Boost Software License 1.0) and Apache Xerces-C (Apache-2.0) in its wheel.
 
-The per-package list is in the repository's `NOTICE.md`.
+The per-package list is in the repository's `NOTICE.md`. It names the packages the upstream lock file and the Dockerfile name. The transitive packages of mmcv, mmengine, mmdet and mmdet3d resolve when the image builds and are not all listed; list the full set from a built image before you distribute that image.
 
 ### Point Cloud Labels Viewer Notice
 

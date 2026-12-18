@@ -455,6 +455,11 @@ export class CoreVAMSStack extends cdk.Stack {
                 this.enabledFeatures.push(VAMS_APP_FEATURES.ZIPDOWNLOADS);
             }
 
+            // Point Cloud Labeling: the pipeline and the web viewer that shows its boxes.
+            if (props.config.app.pipelines.usePointCloudLabeling?.enabled) {
+                this.enabledFeatures.push(VAMS_APP_FEATURES.POINTCLOUDLABELING);
+            }
+
             // Build the API stack last (after all registrars have contributed routes).
             //
             // A CloudFront deployment forwards API requests with the origin verification header, which

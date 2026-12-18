@@ -904,6 +904,8 @@ The pipeline builds the [sample-point-cloud-object-detection-on-aws](https://git
 | watchfiles        | 1.2.0                                          | MIT                                                |
 | websockets        | 16.1.1                                         | BSD-3-Clause                                       |
 
+The packages of mmcv, mmengine, mmdet and mmdet3d are installed with their own dependencies (for example open3d, opencv-python, scipy, numba, shapely and matplotlib), which resolve when the image builds. This list names the ones the upstream lock file and `Dockerfile.gpu` name, not every transitive package. List the full set from a built image before you distribute that image.
+
 **Point Cloud Labeling Pipeline Packages Removed From the Image**
 
 | Name                          | Version    | License                              | Notes                                                                                     |
