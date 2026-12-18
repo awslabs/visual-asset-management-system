@@ -726,6 +726,7 @@ export class SystemGenAiMetadataConstruct extends NestedStack {
                     workflowDatabaseId: SYSTEM_WORKFLOW_DATABASE_ID,
                 },
                 triggerEnabled: pipelineConfig.autoRegisterAutoTriggerOnFileUpload === true,
+                launchRate: pipelineConfig.launchRate,
             });
         }
 

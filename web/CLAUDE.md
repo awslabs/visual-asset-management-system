@@ -78,7 +78,8 @@ web/
                             #   checked only for shape by `excludeCapabilitiesProblem`: the API decides, and a system
                             #   trigger's list is read-only: the form passes `disabled` to each `StringListInput`, which then shows
                             #   the entries with no remove button and disables the input and Add)
-                            #   WorkflowSystemConfigFields.tsx DagPreview.tsx
+                            #   WorkflowSystemConfigFields.tsx (the 'Launch limits for triggers' inputs are `systemConfig.launchRate`, built by
+                            #   launchRate.ts: empty means unlimited and omits the key) DagPreview.tsx
                             #   WorkflowValidationPanel.tsx workflowValidation.ts
       executions/           # ExecutionsBoard.tsx ExecutionDetailPage.tsx ExecutionLogViewer.tsx
                             #   ExecutionQuickView.tsx ExecutionRowActions.tsx
