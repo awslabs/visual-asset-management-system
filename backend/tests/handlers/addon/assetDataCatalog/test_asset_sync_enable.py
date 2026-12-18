@@ -595,6 +595,8 @@ def test_d11_an_asset_unarchived_without_its_files_is_enabled_empty_and_launches
     assert record["state"] == "enabled" and "deregisterCause" not in record and "failureReason" not in record
     assert launches(enable) == [] and "pendingWholeAssetRunId" not in record
     assert not enable.glue.create_table.called
+    # stored table rows with nothing registered in Glue: A1 reads this marker (C-M1)
+    assert record["tablesNotRegisteredAt"] and not dataCatalogState.tables_are_registered(record)
     # the stored rows stay for the run a restored file starts
     assert {r["recordKey"] for r in enable.partition()} >= {"TABLE#file_index", "TABLE#imu"}
 
@@ -949,3 +951,24 @@ def test_the_asset_sync_log_names_no_key(enable, caplog):
     enable.module.run_preflight.return_value = PreflightResult(False, "catalogFolderConflict")
     enable.module.reconcile_asset("db1", "a1")
     assert ROOT not in caplog.text
+
+def test_a_new_asset_enabled_empty_has_no_table_rows_and_no_not_registered_marker(enable):
+    enable.seed_record(state="deregistered", generation=5)
+    enable.script.listing = [page()]
+    assert enable.module.reconcile_asset("db1", "a1") == "enabledEmpty"
+    assert "tablesNotRegisteredAt" not in enable.record()
+
+
+@pytest.mark.parametrize("record,registered", [
+    (None, False),
+    ({"state": "enabled"}, True),
+    ({"state": "enabled", "tablesNotRegisteredAt": "2026-12-01T10:00:00Z"}, False),
+    ({"state": "enabled", "tablesNotRegisteredAt": "2026-12-01T10:00:00Z",
+      "lastCatalogCompletedAt": "2026-12-01T09:00:00Z"}, False),
+    ({"state": "enabled", "tablesNotRegisteredAt": "2026-12-01T10:00:00Z",
+      "lastCatalogCompletedAt": "2026-12-01T11:00:00Z"}, True),
+    ({"state": "enabled", "tablesNotRegisteredAt": "2026-12-01T10:00:00Z",
+      "tablesRegisteredAt": "2026-12-01T12:00:00Z"}, True),
+])
+def test_tables_are_registered_follows_the_marker_and_the_later_commit_or_registration(record, registered):
+    assert dataCatalogState.tables_are_registered(record) is registered

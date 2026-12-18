@@ -110,3 +110,41 @@ describe("TriggerForm stored default template the pipeline no longer has", () =>
         expect(screen.queryByText(/Missing template/)).not.toBeInTheDocument();
     });
 });
+
+describe("TriggerForm excluded asset capabilities", () => {
+    it("adds an id to the draft's list", async () => {
+        const { onChange, draft } = renderForm();
+
+        const input = screen.getByLabelText("Add excluded asset capability");
+        await userEvent.type(input, "testCapA{Enter}");
+
+        expect(onChange).toHaveBeenCalledWith({ ...draft, excludeAssetCapabilities: ["testCapA"] });
+    });
+
+    it("shows a malformed id's problem beside the field", () => {
+        renderForm({
+            draft: { ...emptyDraft("fileUpload"), excludeAssetCapabilities: ["Bad-id"] },
+        });
+
+        expect(screen.getByText(/starts with a lower-case letter/)).toBeInTheDocument();
+    });
+
+    it("shows no problem for valid ids", () => {
+        renderForm({
+            draft: { ...emptyDraft("fileUpload"), excludeAssetCapabilities: ["testCapA"] },
+        });
+
+        expect(screen.queryByText(/lower-case letter/)).not.toBeInTheDocument();
+    });
+
+    it("renders the capability exclusion list read-only on a locked (system) trigger", () => {
+        renderForm({
+            locked: true,
+            draft: { ...emptyDraft("fileUpload"), excludeAssetCapabilities: ["exampleCapability"] },
+        });
+        expect(screen.getByText("exampleCapability")).toBeInTheDocument();
+        expect(screen.queryByLabelText("Remove exampleCapability")).not.toBeInTheDocument();
+        expect(screen.getByLabelText("Add excluded asset capability")).toBeDisabled();
+        screen.getAllByText("Add").forEach((b) => expect(b).toBeDisabled());
+    });
+});

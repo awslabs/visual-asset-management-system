@@ -50,3 +50,51 @@ def test_the_generic_code_equals_the_pipelines():
     text = (root / "backendPipelines/system/assetDataCatalog/lambda/catalogConstants.py").read_text(encoding="utf-8")
     assert re.search(r'^ERROR_CATALOG_RUN_FAILED = "([^"]+)"', text, re.M).group(1) == \
         assetDataCatalogAssetSync.FAILURE_RUN_FAILED
+
+
+# --------------------------------------------------------------------------------------------------------------
+# The cool-down after a failed whole-asset run (C-M2): an asset-table write starts no new run for a while
+# --------------------------------------------------------------------------------------------------------------
+
+def failed_ago(world, seconds):
+    from backend.backend.handlers.addon.assetDataCatalog import dataCatalogState
+    seed_failed(world, lastRunFailedAt=dataCatalogState.iso_at(world.module._now_epoch() - seconds))
+
+
+def test_an_asset_table_write_right_after_a_failed_run_starts_no_run(enable):
+    failed_ago(enable, 60)
+    before = enable.record()
+    assert enable.module.reconcile_asset("db1", "a1", cool_down=True) == "coolingDown"
+    assert launches(enable) == [] and enable.record() == before
+
+
+def test_a_write_after_the_cool_down_starts_a_run(enable):
+    failed_ago(enable, assetDataCatalogAssetSync.RUN_FAILED_COOLDOWN_SECONDS + 60)
+    assert enable.module.reconcile_asset("db1", "a1", cool_down=True) == "launched"
+    assert [reason for reason, _ in launches(enable)] == ["capabilityEnabled"]
+
+
+def test_the_sweep_and_a_sent_reconcile_body_retry_at_once(enable):
+    failed_ago(enable, 60)
+    assert enable.module.reconcile_asset("db1", "a1") == "launched"
+    assert [reason for reason, _ in launches(enable)] == ["capabilityEnabled"]
+
+
+def test_a_record_with_no_failure_time_is_not_cooled_down(enable):
+    seed_failed(enable)
+    assert enable.module.reconcile_asset("db1", "a1", cool_down=True) == "launched"
+
+
+def test_the_stream_path_asks_for_the_cool_down(enable, monkeypatch):
+    calls = []
+    monkeypatch.setattr(enable.module, "reconcile_asset",
+                        lambda database_id, asset_id, deregister_pass=1, cool_down=False:
+                        calls.append(cool_down) or "unchanged")
+    monkeypatch.setattr(enable.module, "_modify_agrees_with_record", lambda *args: False)
+    message = {"eventSourceARN": "arn:aws:dynamodb:us-east-1:111122223333:table/" + enable.module.asset_table_name
+               + "/stream/x", "dynamodb": {"Keys": {"databaseId": {"S": "db1"}, "assetId": {"S": "a1"}}}}
+    enable.module.process_stream_record(message)
+    assert calls == [True]
+    enable.module._on_reconcile({"reconcileType": "asset", "databaseId": "db1", "assetId": "a1"})
+    assert calls == [True, False]
+

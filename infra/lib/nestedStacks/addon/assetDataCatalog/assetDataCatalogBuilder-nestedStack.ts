@@ -34,6 +34,11 @@ import {
     SYSTEM_WORKFLOW_DATABASE_ID,
 } from "../../../../common/addonSystemPipelines";
 import { functionMetricAlarm, queueBacklogAlarm } from "../../../helper/operationalAlarms";
+import { catalogBacklogAlarms } from "./assetDataCatalogBacklogAlarms";
+import {
+    SELF_WRITER_PRINCIPALS_ENV,
+    selfWriterPrincipals,
+} from "./assetDataCatalogSelfWriteFilter";
 import { requireTLSAndAdditionalPolicyAddToResourcePolicy } from "../../../helper/security";
 import { RouteRegistry, attachFunctionToApi } from "../../apiLambda/apiRouteRegistry";
 import { storageResources } from "../../storage/storageBuilder-nestedStack";
@@ -49,6 +54,7 @@ import { AssetDataCatalogConstruct } from "./catalogPipeline/assetDataCatalog-co
 import { CatalogLauncherConstruct } from "./constructs/catalogLauncher-construct";
 import {
     addCatalogSqsEventSource,
+    capConcurrencyWithReservation,
     AssetDataCatalogFunctionProps,
     buildAssetDataCatalogAssetSyncFunction,
     buildAssetDataCatalogFileSyncFunction,
@@ -120,6 +126,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
     public readonly workGroupName: string;
     public readonly fileIndexTable: glue.CfnTable;
     public readonly resultsBucket: s3.Bucket;
+    /** The add-on's own DynamoDB tables (catalog state, query records). */
     public readonly kmsKey?: kms.IKey;
     public readonly stateMachineLogGroup: logs.LogGroup;
     public readonly fargateExtractLogGroup?: logs.LogGroup;
@@ -139,6 +146,8 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             config.app.useKmsCmkEncryption.enabled && sharedKmsKey
                 ? kms.Key.fromKeyArn(this, "AssetDataCatalogKmsKeyRef", sharedKmsKey.keyArn)
                 : undefined;
+
+        // The state and query tables are core storage resources (infra/CLAUDE.md "Add-on state tables in core").
 
         // Glue database. databaseInput.name only: databaseName is not portable across partitions.
         this.glueDatabaseName = assetDataCatalogGlueDatabaseName(config);
@@ -352,6 +361,10 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         };
         const commonEnvironment = {
             ASSET_DATA_CATALOG_GLUE_DATABASE: this.glueDatabaseName,
+            ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME:
+                storage.dynamo.assetDataCatalogStateStorageTable.tableName,
+            ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE_NAME:
+                storage.dynamo.assetDataCatalogQueryStorageTable.tableName,
             ASSET_DATA_CATALOG_WORKGROUP: this.workGroupName,
             ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL: launcher.queue.queueUrl,
             ASSET_DATA_CATALOG_ASSET_SYNC_QUEUE_URL: assetSyncQueue.queueUrl,
@@ -421,6 +434,11 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         for (const caller of [fileSync, assetSync, sweep]) {
             grantPruneInvoke(caller, prune);
         }
+        // The file subscriber skips the catalog's own object creations before any read (item 7, round 2).
+        fileSync.addEnvironment(
+            SELF_WRITER_PRINCIPALS_ENV,
+            selfWriterPrincipals([...this.catalogPipeline.writerFunctions, prune], config)
+        );
 
         grantAssetDataCatalogFunctions(this, {
             config,
@@ -455,7 +473,6 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
                 batchSize: 10,
                 maxBatchingWindow: cdk.Duration.seconds(3),
                 reportBatchItemFailures: true,
-                ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
             };
             if (config.app.govCloud.enabled) {
                 const esm = new lambda.EventSourceMapping(this, `${idPrefix}SqsEventSource`, {
@@ -467,22 +484,24 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
                     "Tags"
                 );
                 grantCatalogQueueConsume(fn, queue);
+                if (maxConcurrency !== undefined) {
+                    capConcurrencyWithReservation(fn, maxConcurrency);
+                }
             } else {
-                addCatalogSqsEventSource(fn, queue, settings);
+                addCatalogSqsEventSource(fn, queue, {
+                    ...settings,
+                    ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
+                });
             }
         };
         consume("AssetDataCatalogFileSync", fileSyncQueue, fileSync);
         // Asset sync is the consumer of the sweep's reconcile bodies, which arrive in thousands when the add-on is
         // switched on over existing assets. Each one calls Glue, S3 and DynamoDB, so the mapping caps the
-        // concurrent invocations (the minimum a mapping accepts is 2). The cap is not set in GovCloud and EU
-        // Sovereign: Lambda's `ScalingConfig` on an SQS mapping is unconfirmed in those partitions (the add-on is
-        // off there by default and the stack must still deploy), so the restricted templates carry none.
-        consume(
-            "AssetDataCatalogAssetSync",
-            assetSyncQueue,
-            assetSync,
-            config.app.govCloud.enabled ? undefined : ASSET_SYNC_MAX_CONCURRENCY
-        );
+        // concurrent invocations (the minimum a mapping accepts is 2). In GovCloud and EU Sovereign
+        // Lambda's `ScalingConfig` on an SQS mapping is unconfirmed (the add-on is off there by default and the
+        // stack must still deploy), so the launcher and asset-sync mappings carry none there and the same number
+        // is the function's reserved concurrency instead.
+        consume("AssetDataCatalogAssetSync", assetSyncQueue, assetSync, ASSET_SYNC_MAX_CONCURRENCY);
 
         // Schedules. The sweep and the query reaper are handlers; neither runs a pipeline.
         const sweepRule = new events.Rule(this, "AssetDataCatalogReconcileSweepSchedule", {
@@ -552,7 +571,8 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             attachFunctionToApi(this, fn, { routePath, method, registry: props.registry });
         }
 
-        // Alarms: five, with no action. VAMS has no notification topic; operators attach their own.
+        // Alarms: eight, with no action (the three launch backlog and lag alarms are in assetDataCatalogBacklogAlarms.ts).
+        // VAMS has no notification topic; operators attach their own.
         const next =
             "Inspect the function's CloudWatch Logs; redrive the DLQ after the cause is fixed.";
         queueBacklogAlarm(this, {
@@ -585,6 +605,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             fn: assetSync,
             metricName: "RecursiveInvocationsDropped",
         });
+        catalogBacklogAlarms(this, config, launcher.queue, this.catalogPipeline?.commitFunction);
         functionMetricAlarm(this, {
             config,
             id: "AssetDataCatalogReconcileSweepErrorsAlarm",

@@ -37,6 +37,15 @@ const EXPECTED: Record<string, string[]> = {
 const LAUNCHER: Record<string, string[]> = {
     VectorIndexingsystemWorkflowLauncherServiceRole: ["dynamodb:BatchGetItem"],
 };
+// The same read by an add-on's system-pipeline launcher before it calls executeWorkflow (the Asset Data Catalog's,
+// throughput item 4). Present where that add-on is on.
+const ADDON_LAUNCHER: Record<string, string[]> = {
+    AssetDataCatalogLaunchercatalogLauncherServiceRole: ["dynamodb:BatchGetItem"],
+};
+const addonLauncherDeployed = (synth: SynthResult): boolean =>
+    synth
+        .ofType("AWS::IAM::Role")
+        .some((role) => role.logicalId.startsWith(Object.keys(ADDON_LAUNCHER)[0]));
 const HOLDER_INDEX = "WorkflowExecutionLocksByHolderGSI";
 
 const actionsOf = (statements: any[]): string[] =>
@@ -139,11 +148,16 @@ describe.each(LOCK_CELLS)("concurrency lock table grants ($label template)", (ce
         const byPrefix: Record<string, string[]> = {};
         for (const [roleId, actions] of grants) {
             const prefix =
-                Object.keys({ ...EXPECTED, ...LAUNCHER }).find((p) => roleId.startsWith(p)) ??
-                roleId;
+                Object.keys({ ...EXPECTED, ...LAUNCHER, ...ADDON_LAUNCHER }).find((p) =>
+                    roleId.startsWith(p)
+                ) ?? roleId;
             byPrefix[prefix] = actions;
         }
-        expect(byPrefix).toEqual({ ...EXPECTED, ...(launcherDeployed(synth) ? LAUNCHER : {}) });
+        expect(byPrefix).toEqual({
+            ...EXPECTED,
+            ...(launcherDeployed(synth) ? LAUNCHER : {}),
+            ...(addonLauncherDeployed(synth) ? ADDON_LAUNCHER : {}),
+        });
     });
 
     test("Query on the lock table reaches the holder index only, never the table itself", () => {
@@ -208,7 +222,9 @@ describe.each(LOCK_CELLS)("concurrency lock table grants ($label template)", (ce
             )
             .map((r) => ({ logicalId: r.logicalId, type: r.type }));
         expect(holders).toHaveLength(
-            Object.keys(EXPECTED).length + (launcherDeployed(synth) ? 1 : 0)
+            Object.keys(EXPECTED).length +
+                (launcherDeployed(synth) ? 1 : 0) +
+                (addonLauncherDeployed(synth) ? 1 : 0)
         );
         // Each is a role-inline AWS::IAM::Policy (the lock policy), never an AWS::IAM::ManagedPolicy,
         // so CDK's overflow, which only splits a role's default policy, cannot move its statements.

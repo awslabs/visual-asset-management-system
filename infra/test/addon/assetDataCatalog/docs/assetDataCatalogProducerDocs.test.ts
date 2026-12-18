@@ -31,14 +31,16 @@ const str = (source: string, name: string): string =>
     new RegExp(`^${name}\\s*=\\s*"([^"]*)"`, "m").exec(source)?.[1] ?? "";
 
 describe("Asset Data Catalog external producers page matches the code", () => {
-    it("states the burst rule from the code constants", () => {
+    it("states the batching and the repair burst rule from the code constants", () => {
         const source = read(`${HANDLER_DIR}/dataCatalogLaunches.py`);
         const threshold = num(source, "DATA_CATALOG_BURST_COALESCE_THRESHOLD");
         const window = num(source, "DATA_CATALOG_BURST_WINDOW_SECONDS");
-        expect([threshold, window]).toEqual([20, 60]);
-        expect(producers()).toContain(
-            `more than ${threshold} single-file launches for one asset within a ${window} s window`
-        );
+        const batching = num(source, "DEFAULT_BATCHING_WINDOW_SECONDS");
+        expect([threshold, window, batching]).toEqual([20, 60, 60]);
+        const text = producers();
+        expect(text).toContain(`more than ${threshold} of them in a ${window} s window`);
+        expect(text).toContain(`\`launcher.batchingWindowSeconds\` (${batching} s by default)`);
+        expect(text).toContain("at most one run in flight and one waiting");
     });
 
     it("states the upload and key limits", () => {

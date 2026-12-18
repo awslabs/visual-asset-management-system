@@ -1017,6 +1017,17 @@ def get_asset(database_id: str, asset_id: str, include_archived: bool = False) -
     return CLIENT.api.get_asset(database_id, asset_id, show_archived=include_archived)
 
 
+@mcp.tool(title="List asset capabilities", annotations=READ)
+@tool_result
+def list_asset_capabilities() -> results.AssetCapabilities:
+    """Use to see which asset capabilities this deployment offers (`assetCapabilities`: id, kind, label,
+    removalEffect, available), the list the web app reads. An id goes in create_asset's asset_capabilities;
+    the API decides whether you may use it."""
+    secure_config = CLIENT.api.get_secure_config()
+    entries = secure_config.get("assetCapabilities") if isinstance(secure_config, dict) else None
+    return {"assetCapabilities": entries if isinstance(entries, list) else []}
+
+
 @mcp.tool(title="List asset files", annotations=READ)
 @tool_result
 def list_asset_files(
@@ -3326,8 +3337,8 @@ if CONFIG.enable_writes:
     ) -> Dict[str, Any]:
         """Use to create or replace a workflow trigger (PUT-idempotent). `trigger_type` is the trigger KEY:
         the bare type for the first trigger of a type, 'type#triggerId' for another (a NEW id creates
-        one). `body` takes enabled plus settings such as inputFileFilters. Refused with 400: a
-        match-everything exclude, an archived workflow, an extra trigger under perAsset, or an extra one
+        one). `body` takes enabled, inputFileFilters, excludeAssetCapabilities ([] clears). Refused with
+        400: a match-everything exclude, an archived workflow, an extra trigger under perAsset, or one
         with the same defaultTemplateIds. A system workflow (isSystem) changes only {"enabled"}."""
         return CLIENT.unwrap_message(CLIENT.api.set_workflow_trigger(database_id, workflow_id, trigger_type, body))
 

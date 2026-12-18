@@ -23,6 +23,7 @@ from vamscli.utils.addon.data_catalog_exceptions import (
     DataCatalogConcurrencyLimitError,
     DataCatalogConflictError,
     DataCatalogNotEnabledError,
+    DataCatalogTablesNotRegisteredError,
     DataCatalogQueryError,
     DataCatalogQueryNotFoundError,
     DataCatalogScopeTooLargeError,
@@ -132,6 +133,7 @@ class TestDataCatalogErrorMapping:
     @pytest.mark.parametrize("status,code,error_class", [
         (400, "DATA_CATALOG_NOT_ENABLED_FOR_ASSET", DataCatalogNotEnabledError),
         (400, "DATA_CATALOG_CATALOG_FOLDER_CONFLICT", DataCatalogConflictError),
+        (400, "DATA_CATALOG_TABLES_NOT_REGISTERED", DataCatalogTablesNotRegisteredError),
         (400, "DATA_CATALOG_QUERY_INVALID", DataCatalogQueryError),
         (400, "DATA_CATALOG_SCOPE_TOO_LARGE", DataCatalogScopeTooLargeError),
         (404, "DATA_CATALOG_QUERY_NOT_FOUND", DataCatalogQueryNotFoundError),
@@ -151,9 +153,10 @@ class TestDataCatalogErrorMapping:
         assert excinfo.value.json_fields["code"] == code
         assert error_type_name(excinfo.value) == error_class.__name__
 
-    def test_the_mapping_names_exactly_the_seven_codes(self):
+    def test_the_mapping_names_exactly_the_eight_codes(self):
         assert set(DATA_CATALOG_ERROR_CLASSES) == {
             "DATA_CATALOG_NOT_ENABLED_FOR_ASSET", "DATA_CATALOG_CATALOG_FOLDER_CONFLICT",
+            "DATA_CATALOG_TABLES_NOT_REGISTERED",
             "DATA_CATALOG_QUERY_INVALID", "DATA_CATALOG_SCOPE_TOO_LARGE", "DATA_CATALOG_QUERY_NOT_FOUND",
             "DATA_CATALOG_CONCURRENCY_LIMIT", "DATA_CATALOG_BYTES_BUDGET_EXCEEDED"}
 

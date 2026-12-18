@@ -205,6 +205,14 @@ class Features(ToolResult):
     note: Optional[str] = None
 
 
+class AssetCapabilities(ToolResult):
+    assetCapabilities: Optional[List[Any]] = Field(
+        None,
+        description="The capabilities this deployment offers: id, kind (optIn or optOut), label, description, "
+        "filesConsidered, produces, removalEffect and available.",
+    )
+
+
 class MetadataPage(Page):
     Items: Optional[List[Any]] = Field(
         None, description="Metadata rows: metadataKey, metadataValue, metadataValueType."

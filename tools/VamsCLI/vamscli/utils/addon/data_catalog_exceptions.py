@@ -34,6 +34,13 @@ class DataCatalogConflictError(DataCatalogAPIError):
     error_code = "DATA_CATALOG_CATALOG_FOLDER_CONFLICT"
 
 
+class DataCatalogTablesNotRegisteredError(DataCatalogAPIError):
+    """The asset keeps a record of the table but its tables are not registered in AWS Glue (an unarchive without
+    files). Restore the asset's files."""
+
+    error_code = "DATA_CATALOG_TABLES_NOT_REGISTERED"
+
+
 class DataCatalogQueryError(DataCatalogAPIError):
     """The query body or its table or columns were refused."""
 
@@ -77,6 +84,7 @@ DATA_CATALOG_ERROR_CLASSES = {
     for cls in (
         DataCatalogNotEnabledError,
         DataCatalogConflictError,
+        DataCatalogTablesNotRegisteredError,
         DataCatalogQueryError,
         DataCatalogScopeTooLargeError,
         DataCatalogQueryNotFoundError,

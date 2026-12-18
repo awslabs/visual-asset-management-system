@@ -6,7 +6,7 @@ sidebar_label: Uninstall
 
 Disabling the add-on leaves its data behind. The Amazon Athena query-results bucket is retained and auto-named, so each time the add-on is disabled one such bucket is left to delete, and enabling the add-on again creates another.
 
-The add-on's two tables, `DatasetCatalogStateStorageTable` and `DatasetQueryStorageTable`, belong to the core storage stack and are retained and auto-named. They exist in every deployment, so disabling the add-on never deletes them. Back up and delete them with the other DynamoDB tables in [Uninstall VAMS](../../../deployment/uninstall.md), Step 3.
+The add-on's two tables, `AssetDataCatalogStateStorageTable` and `AssetDataCatalogQueryStorageTable`, are created by the core storage stack in every deployment (an idle on-demand table costs nothing), and are retained and auto-named, so disabling the add-on or deleting a stack never deletes them. Back up and delete them even when the add-on was never enabled. Back up and delete them with the other DynamoDB tables in [Uninstall VAMS](../../../deployment/uninstall.md), Step 3.
 
 ## Pre-uninstall steps
 
@@ -18,7 +18,7 @@ Each earlier disable of the add-on left one retained query results bucket. Find 
 
 -   **Results bucket.** Delete it with the other retained buckets in core Step 2.
 -   **Log groups.** The add-on's two named log groups and the log group of each of its six Lambda functions are created by the stack or by Lambda. Core Step 4 selects log groups from the AWS CloudFormation record of the deleted stack and its nested stacks, never by name prefix.
--   **Alarms.** The five alarms are named `{name}-{baseStackName}-assetDataCatalog...` (see [Resources](resources.md#amazon-cloudwatch-alarms)) and are deleted with the stack. A copy left by a failed deletion blocks re-creation on the next deploy; delete it with `aws cloudwatch delete-alarms`.
+-   **Alarms.** The eight alarms are named `{name}-{baseStackName}-assetDataCatalog...` (see [Resources](resources.md#amazon-cloudwatch-alarms)) and are deleted with the stack. A copy left by a failed deletion blocks re-creation on the next deploy; delete it with `aws cloudwatch delete-alarms`.
 -   **Catalog pipeline.** The state machine, its functions and, with the Fargate extractor, the Batch compute environment, queue and job definition are deleted with the stack. The pipeline, workflow and template records are archived, not deleted, and are restored when the add-on is enabled again. The container image stays in the deployment's CDK asset repository with the other images.
 -   **Parameter.** The Systems Manager parameter is deleted with the stack. Core Step 6 removes it if a deletion fails partway.
 -   **Glue database and workgroup.** Both are deleted with the stack. A failed deletion can leave them behind, and the next deploy then fails because their names are fixed. Check for them, and delete any that remain:
@@ -32,7 +32,7 @@ Delete each orphan with `aws glue delete-database --name <name>` and `aws athena
 
 ## Verification
 
-A copy of the Glue database, the workgroup, either named log group, any of the five alarms or the Systems Manager parameter left by a failed deletion blocks re-creation on the next deploy. Run the two commands above and delete what they list before you enable the add-on again.
+A copy of the Glue database, the workgroup, either named log group, any of the eight alarms or the Systems Manager parameter left by a failed deletion blocks re-creation on the next deploy. Run the two commands above and delete what they list before you enable the add-on again.
 
 ## Cost impact after uninstall
 

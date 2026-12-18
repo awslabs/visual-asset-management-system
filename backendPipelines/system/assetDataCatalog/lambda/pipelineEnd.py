@@ -21,6 +21,7 @@ the token is still reported: the claims then expire, or the reconcile sweep rele
 
 import json
 import os
+from datetime import datetime, timezone
 
 from botocore.exceptions import ClientError
 
@@ -34,7 +35,7 @@ from customLogging.logger import safeLogger
 logger = safeLogger(service="PipelineEnd-AssetDataCatalog")
 
 sfn = catalogClients.client("stepfunctions")
-STATE_TABLE_NAME = os.environ.get("DATASET_CATALOG_STATE_STORAGE_TABLE_NAME", "")
+STATE_TABLE_NAME = os.environ.get("ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME", "")
 state_table = catalogClients.table(STATE_TABLE_NAME) if STATE_TABLE_NAME else None
 
 GENERIC_CAUSE = "See AWS cloudwatch logs for error cause."
@@ -86,7 +87,8 @@ def _record_failure(state) -> None:
         return
     try:
         catalogState.set_failure_reason(state_table, database_id, asset_id, ERROR_CATALOG_RUN_FAILED,
-                                        keep_existing=True)
+                                        keep_existing=True,
+                                        failed_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     except Exception as error:  # never keeps the token from being reported; the sweep ends the run's entry instead
         logger.warning("Recording the run's failure failed", errorType=type(error).__name__)
 

@@ -1893,6 +1893,18 @@ def _ignored_template_tag_warnings(pipeline_records, pipeline_exec_params, resol
     return warnings
 
 
+def _unused_pipeline_parameter_warnings(pipeline_records, pipeline_exec_params):
+    """Non-blocking warnings for a pipelineExecutionParameters key that names no pipeline of the
+    workflow. Parameters are read only by the id of each of the workflow's pipelines, so a mistyped key,
+    or the workflow id used where the pipeline id belongs, would start the run with the template
+    defaults and no sign that the options were dropped (#2667). One message per such key, in request
+    order; the run still starts."""
+    pipeline_ids = {record.get("pipelineId", "") for record in pipeline_records}
+    return [f"pipelineExecutionParameters names '{key}', which is not a pipeline of this workflow; "
+            "its parameters were not used."
+            for key in (pipeline_exec_params or {}) if key not in pipeline_ids]
+
+
 #######################
 # Input key resolution + existence
 #######################
@@ -3575,6 +3587,7 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
         metadata_source_databases) + capture_notices
     warnings = _ignored_template_tag_warnings(
         pipeline_records, pipeline_exec_params, resolved_configs) + warnings
+    warnings = _unused_pipeline_parameter_warnings(pipeline_records, pipeline_exec_params) + warnings
     try:
         execution_id = _launch_workflow(
             workflow=workflow, pipeline_records=pipeline_records, resolved_configs=resolved_configs,

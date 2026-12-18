@@ -39,7 +39,7 @@ MAX_DESCRIPTION_CHARS = 1200
 # character budget a client reads at the start of a session holds per tool set
 # (toolsets.MAX_DESCRIPTION_CHARS_PER_SET, tests/test_toolsets.py); this ceiling only keeps the full
 # surface from growing unnoticed.
-MAX_CORE_TOTAL_CHARS = 32000
+MAX_CORE_TOTAL_CHARS = 32250
 # The compliance tools (`vams_mcp/server.py` "Compliance" sections) are core tools with a total of
 # their own, so adding them did not take the room of the other core tools: together within this.
 MAX_COMPLIANCE_TOTAL_CHARS = 18700
@@ -242,6 +242,10 @@ async def test_every_annotation_matches_the_gate_block_it_is_registered_in(every
             # Registered with the reads (the `audit` set is its only gate), but it stops the caller's own
             # search, so it is not read-only; it removes no data.
             expected = dict(readOnlyHint=False, destructiveHint=False)
+        if name in {"query_asset_data_catalog", "query_database_data_catalog"}:
+            # Registered with the reads (the add-on's feature switch is its gate), but each call creates a
+            # short-lived query record and a billed Athena query, so neither is read-only.
+            expected = dict(readOnlyHint=False, destructiveHint=False)
         expected["openWorldHint"] = name in COMPUTE_TOOLS
         actual = {key: hints.get(key) for key in expected}
         if actual != expected:
@@ -256,7 +260,7 @@ def test_the_compute_tools_are_the_ones_the_steering_names():
         return constant.model_dump(by_alias=True)["openWorldHint"]
 
     assert open_world(tool_annotations.COMPUTE) and open_world(tool_annotations.DESTRUCTIVE_COMPUTE)
-    for name in ("READ", "WRITE", "DESTRUCTIVE"):
+    for name in ("READ", "WRITE", "DESTRUCTIVE", "BILLED_QUERY"):
         assert open_world(getattr(tool_annotations, name)) is False, name
 
 

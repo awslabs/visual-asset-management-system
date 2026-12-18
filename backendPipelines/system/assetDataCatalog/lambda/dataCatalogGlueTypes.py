@@ -24,7 +24,7 @@ SCALAR_TYPES = frozenset(
     ("boolean", "tinyint", "smallint", "int", "bigint", "float", "double", "string", "binary", "date",
      "timestamp"))
 
-_FIELD_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,127}$")
+_FIELD_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,127}\Z")
 _DECIMAL = re.compile(r"decimal\(([1-9][0-9]?),([0-9]{1,2})\)")
 
 

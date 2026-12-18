@@ -18,10 +18,12 @@ import { IAMArn } from "../../../../helper/service-helper";
 import { storageResources } from "../../../storage/storageBuilder-nestedStack";
 import {
     addCatalogSqsEventSource,
+    capConcurrencyWithReservation,
     grantCatalogQueueConsume,
     grantCatalogQueueSend,
 } from "../lambdaBuilder/assetDataCatalogFunctions";
 import { buildCatalogLauncherFunction } from "../lambdaBuilder/catalogLauncherFunctions";
+import { attachExecutionLockPolicy } from "../../../../lambdaBuilder/workflowFunctions";
 
 /** What a launch that meets a held lock does: end, or wait in the queue and try again (a bounded number of times). */
 export type CatalogConflictPolicy = "drop" | "defer";
@@ -141,12 +143,33 @@ export class CatalogLauncherConstruct extends Construct {
             });
         }
 
+        // The launcher's own checks before it calls executeWorkflow (throughput items 2 to 5): one consistent
+        // GetItem of the asset's catalog-state ASSET record (the asset gate), UpdateItem on it (promoting the
+        // next run, releasing a dead-lettered launch's marker), and one consistent BatchGetItem of the workflow's
+        // slot rows on the execution locks table (no slot free: the launch waits without an executeWorkflow call).
+        // Exact actions on the two table ARNs; no Scan, Query or index.
+        iam.Grant.addToPrincipal({
+            grantee: this.function,
+            actions: ["dynamodb:GetItem", "dynamodb:UpdateItem"],
+            resourceArns: [storageResources.dynamo.assetDataCatalogStateStorageTable.tableArn],
+        });
+        // The lock-table statement sits in the function's own ExecutionLockPolicy, as every lock handler's does
+        // (test/security/workflowExecutionLockGrants.test.ts).
+        attachExecutionLockPolicy(this.function, [
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["dynamodb:BatchGetItem"],
+                resources: [storageResources.dynamo.workflowExecutionLocksStorageTable.tableArn],
+            }),
+        ]);
+
         // One event source mapping. GovCloud and EU Sovereign Lambda reject `Tags` on a mapping, so the
         // restricted branch builds the L1 and deletes the property CDK's tag propagation would set.
+        // The concurrency cap is the mapping's `ScalingConfig` everywhere except the restricted partitions, where
+        // it is the function's reserved concurrency instead (the asset-sync mapping follows the same rule).
         const settings = {
             batchSize: 1,
             reportBatchItemFailures: true,
-            maxConcurrency,
         };
         if (config.app.govCloud.enabled) {
             const esm = new lambda.EventSourceMapping(this, "CatalogLaunchSqsEventSource", {
@@ -154,11 +177,12 @@ export class CatalogLauncherConstruct extends Construct {
                 target: this.function,
                 ...settings,
             });
+            capConcurrencyWithReservation(this.function, maxConcurrency);
             (esm.node.defaultChild as lambda.CfnEventSourceMapping).addPropertyDeletionOverride(
                 "Tags"
             );
         } else {
-            addCatalogSqsEventSource(this.function, this.queue, settings);
+            addCatalogSqsEventSource(this.function, this.queue, { ...settings, maxConcurrency });
         }
 
         NagSuppressions.addResourceSuppressions(

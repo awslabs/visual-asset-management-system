@@ -33,11 +33,14 @@ import {
 import { IAMArn } from "../../../../helper/service-helper";
 import {
     ASSET_LOCATION_INDEX,
-    CATALOGED_ASSETS_BY_DATABASE_INDEX,
-    CATALOGED_ASSETS_INDEX,
-    DEREGISTERED_ASSETS_INDEX,
     storageResources,
 } from "../../../storage/storageBuilder-nestedStack";
+import {
+    CATALOGED_ASSETS_BY_DATABASE_INDEX,
+    CATALOGED_ASSETS_INDEX,
+    CatalogStorageResources,
+    DEREGISTERED_ASSETS_INDEX,
+} from "../assetDataCatalogTables";
 import { ASSET_DATA_CATALOG_FILE_INDEX_TABLE } from "../assetDataCatalogNames";
 import { dataCatalogRecursiveLoop } from "./catalogLauncherFunctions";
 
@@ -212,6 +215,17 @@ export function addCatalogSqsEventSource(
 }
 
 /**
+ * Caps a queue consumer's concurrent invocations where the event source mapping carries no `ScalingConfig`: the
+ * restricted partitions (`govCloud.enabled`, which includes the EU Sovereign templates), where the mapping's
+ * `ScalingConfig.MaximumConcurrency` is not confirmed. The cap is the function's own reserved concurrency, so the
+ * same number bounds the consumer. Whether those partitions accept `ScalingConfig` is decided by the restricted
+ * partition validation; until then neither catalog queue mapping sets it there.
+ */
+export function capConcurrencyWithReservation(fn: lambda.Function, maxConcurrency: number): void {
+    (fn.node.defaultChild as lambda.CfnFunction).reservedConcurrentExecutions = maxConcurrency;
+}
+
+/**
  * The add-on's form of the core `setupSecurityAndLoggingEnvironmentAndPermissions` (which stays as it is for every
  * other VAMS function): read on the authorization tables (constraints, user roles, roles) without their key, and the
  * audit log write grant.
@@ -241,7 +255,7 @@ export function grantCatalogAuthorizationTables(
 /** What every builder takes. `environment` is merged over the configuration environment. */
 export interface AssetDataCatalogFunctionProps {
     config: Config.Config;
-    storageResources: storageResources;
+    storageResources: CatalogStorageResources;
     lambdaCommonBaseLayer: LayerVersion;
     vpc?: ec2.IVpc;
     subnets?: ec2.ISubnet[];
@@ -282,7 +296,7 @@ export function dataCatalogConfigEnvironment(config: Config.Config): Record<stri
  */
 export function quarantineEnvironment(
     config: Config.Config,
-    storageResources: storageResources
+    storageResources: CatalogStorageResources
 ): Record<string, string> {
     const on = config.app.compliance.quarantineBlocksDownload;
     return {
@@ -552,7 +566,7 @@ export const DYNAMO_STATE_WRITE_CALLS = [
  * The backend tests that record each handler's calls compare against this constant.
  */
 export const ASSET_SYNC_DYNAMO_CALLS = {
-    datasetCatalogState: DYNAMO_STATE_WRITE_CALLS,
+    assetDataCatalogState: DYNAMO_STATE_WRITE_CALLS,
     asset: ["dynamodb:GetItem"],
     assetLocationIndex: ["dynamodb:Query"],
     s3AssetBuckets: ["dynamodb:Query"],
@@ -568,14 +582,14 @@ export const ASSET_SYNC_DYNAMO_CALLS = {
  * buckets table is read by key and by `bucketId`, never scanned.
  */
 export const RECONCILE_SWEEP_DYNAMO_CALLS = {
-    datasetCatalogState: [
+    assetDataCatalogState: [
         "dynamodb:GetItem",
         "dynamodb:Query",
         "dynamodb:UpdateItem",
         "dynamodb:DeleteItem",
         "dynamodb:Scan",
     ],
-    datasetCatalogStateIndexes: ["dynamodb:Query"],
+    assetDataCatalogStateIndexes: ["dynamodb:Query"],
     asset: ["dynamodb:GetItem", "dynamodb:Scan"],
     assetLocationIndex: ["dynamodb:Query"],
     s3AssetBuckets: ["dynamodb:GetItem", "dynamodb:Query"],
@@ -584,12 +598,12 @@ export const RECONCILE_SWEEP_DYNAMO_CALLS = {
 
 /** Asset sync's statements: one per table or index, in the order of `ASSET_SYNC_DYNAMO_CALLS`. */
 export function assetSyncDynamoStatements(
-    storageResources: storageResources
+    storageResources: CatalogStorageResources
 ): iam.PolicyStatement[] {
     const dynamo = storageResources.dynamo;
     return [
-        dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.datasetCatalogState, [
-            dynamo.datasetCatalogStateStorageTable.tableArn,
+        dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.assetDataCatalogState, [
+            dynamo.assetDataCatalogStateStorageTable.tableArn,
         ]),
         dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.asset, [dynamo.assetStorageTable.tableArn]),
         dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.assetLocationIndex, [
@@ -609,13 +623,13 @@ export function assetSyncDynamoStatements(
 
 /** The reconcile sweep's statements, in the order of `RECONCILE_SWEEP_DYNAMO_CALLS`. */
 export function reconcileSweepDynamoStatements(
-    storageResources: storageResources
+    storageResources: CatalogStorageResources
 ): iam.PolicyStatement[] {
     const dynamo = storageResources.dynamo;
-    const state = dynamo.datasetCatalogStateStorageTable.tableArn;
+    const state = dynamo.assetDataCatalogStateStorageTable.tableArn;
     return [
-        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.datasetCatalogState, [state]),
-        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.datasetCatalogStateIndexes, [
+        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.assetDataCatalogState, [state]),
+        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.assetDataCatalogStateIndexes, [
             `${state}/index/${CATALOGED_ASSETS_INDEX}`,
             `${state}/index/${CATALOGED_ASSETS_BY_DATABASE_INDEX}`,
             `${state}/index/${DEREGISTERED_ASSETS_INDEX}`,
@@ -641,7 +655,7 @@ export function reconcileSweepDynamoStatements(
  */
 export interface AssetDataCatalogGrantProps {
     config: Config.Config;
-    storageResources: storageResources;
+    storageResources: CatalogStorageResources;
     glueDatabaseName: string;
     workGroupName: string;
     resultsBucket: s3.IBucket;
@@ -755,12 +769,12 @@ export function grantAssetDataCatalogFunctions(
     // and the table has no index. Exact statements, so no wildcard needs a justification.
     fns.dataCatalogQueryService.addToRolePolicy(
         dynamoStatement(QUERY_FUNCTION_QUERY_TABLE_CALLS, [
-            dynamo.datasetQueryStorageTable.tableArn,
+            dynamo.assetDataCatalogQueryStorageTable.tableArn,
         ])
     );
     grantCatalogTable(
         fns.dataCatalogQueryService,
-        dynamo.datasetCatalogStateStorageTable.tableArn,
+        dynamo.assetDataCatalogStateStorageTable.tableArn,
         { indexes: true }
     );
     grantCatalogTable(fns.dataCatalogQueryService, dynamo.assetStorageTable.tableArn, {
@@ -779,13 +793,16 @@ export function grantAssetDataCatalogFunctions(
 
     grantCatalogTable(
         fns.assetDataCatalogService,
-        dynamo.datasetCatalogStateStorageTable.tableArn,
+        dynamo.assetDataCatalogStateStorageTable.tableArn,
         {
             indexes: true,
         }
     );
     fns.assetDataCatalogService.addToRolePolicy(
-        dynamoStatement(["dynamodb:UpdateItem"], [dynamo.datasetCatalogStateStorageTable.tableArn])
+        dynamoStatement(
+            ["dynamodb:UpdateItem"],
+            [dynamo.assetDataCatalogStateStorageTable.tableArn]
+        )
     );
     grantCatalogTable(fns.assetDataCatalogService, dynamo.assetStorageTable.tableArn, {
         indexes: true,
@@ -816,7 +833,7 @@ export function grantAssetDataCatalogFunctions(
 
     grantCatalogTable(
         fns.assetDataCatalogFileSync,
-        dynamo.datasetCatalogStateStorageTable.tableArn,
+        dynamo.assetDataCatalogStateStorageTable.tableArn,
         { indexes: true, write: true }
     );
     grantCatalogTable(fns.assetDataCatalogFileSync, dynamo.assetStorageTable.tableArn, {
@@ -993,7 +1010,7 @@ export const CATALOG_PRUNE_STATE_CALLS = [
 
 /** What `buildAssetDataCatalogPruneFunction` takes. */
 export interface CatalogPruneFunctionProps {
-    storageResources: storageResources;
+    storageResources: CatalogStorageResources;
     vpc: ec2.IVpc;
     isolatedSubnets: ec2.ISubnet[];
     kmsKey?: kms.IKey;
@@ -1033,8 +1050,8 @@ export function buildAssetDataCatalogPruneFunction(
         timeout: Duration.seconds(900),
         environment: {
             ...dataCatalogConfigEnvironment(config),
-            DATASET_CATALOG_STATE_STORAGE_TABLE_NAME:
-                dynamo.datasetCatalogStateStorageTable.tableName,
+            ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME:
+                dynamo.assetDataCatalogStateStorageTable.tableName,
             ASSET_STORAGE_TABLE_NAME: dynamo.assetStorageTable.tableName,
             S3_ASSET_BUCKETS_STORAGE_TABLE_NAME: dynamo.s3AssetBucketsStorageTable.tableName,
             ASSET_DATA_CATALOG_GLUE_DATABASE: props.glueDatabaseName,
@@ -1050,7 +1067,7 @@ export function buildAssetDataCatalogPruneFunction(
     );
     fn.addToRolePolicy(
         dynamoStatement(CATALOG_PRUNE_STATE_CALLS, [
-            dynamo.datasetCatalogStateStorageTable.tableArn,
+            dynamo.assetDataCatalogStateStorageTable.tableArn,
         ])
     );
     fn.addToRolePolicy(dynamoStatement(["dynamodb:GetItem"], [dynamo.assetStorageTable.tableArn]));

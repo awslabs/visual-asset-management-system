@@ -10,6 +10,7 @@
  * the value is frozen once a deployment exists.
  */
 
+import { createHash } from "crypto";
 import * as Config from "../../../../config/config";
 import { generateUniqueNameHash } from "../../../helper/security";
 
@@ -36,8 +37,18 @@ export function assetDataCatalogWorkGroupName(config: Config.Config): string {
 /** The name of the one table CloudFormation creates in the database. */
 export const ASSET_DATA_CATALOG_FILE_INDEX_TABLE = "file_index";
 
-/** The partition index of the file index table, over the two partition keys. */
+/** The name stem of the partition index of the file index table. */
 export const ASSET_DATA_CATALOG_FILE_INDEX_PARTITION_INDEX = "db_asset_idx";
+
+/**
+ * The partition index name for a list of partition keys: the stem and the first 8 hex characters of a SHA-256 of
+ * the key names in order. A changed key list therefore names a new index, so `CreatePartitionIndex` is not
+ * answered with `AlreadyExists` for an index over the old keys.
+ */
+export function assetDataCatalogPartitionIndexName(keyNames: string[]): string {
+    const digest = createHash("sha256").update(keyNames.join("\u0000")).digest("hex").slice(0, 8);
+    return `${ASSET_DATA_CATALOG_FILE_INDEX_PARTITION_INDEX}_${digest}`;
+}
 
 /** Name of the vended state-machine log group, shared with the catalog pipeline of a later slice. */
 export function assetDataCatalogStateMachineLogGroupName(config: Config.Config): string {
