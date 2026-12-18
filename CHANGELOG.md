@@ -13,10 +13,12 @@ All notable changes to this project will be documented in this file. See [standa
 ### Bug Fixes
 
 -   **Documentation** The NVIDIA GR00T fine-tuning pipeline page, `NOTICE.md` and the Notices page name the `nvidia/GR00T-N1.5-3B` base model's license as the NVIDIA License, link its `LICENSE` file and state its limits: research or evaluation use only for the model and the checkpoints fine-tuned from it, and redistribution only with a copy of the license. ([#2763](https://github.com/awslabs/visual-asset-management-system/issues/2763))
+-   **Documentation** The uninstall guide selects the DynamoDB tables, Amazon ECR repositories, Amazon Cognito user pool and provisioned OpenSearch domain from the AWS CloudFormation record of the stack, and computes the exact OpenSearch Serverless collection, collection group and security policy names, instead of matching names with `contains()`, which also selected the resources of other deployments whose names contain the stack name. ([#2766](https://github.com/awslabs/visual-asset-management-system/issues/2766))
 
 ### Chores
 
 -   **Security** Dependency update to resolve a security advisory: `vite` 8.3.7 (`web/` build tooling and development server; GHSA-p4f5-76q4-ffq7), with its `postcss` and `source-map-js` dependencies. Lockfile and exact pin only. (issue #2819)
+-   **Tests** The backend unit tests send no real AWS request: the root test setup refuses every request that neither moto nor a stub answered and fails the test that sent it, and the module-level clients that handler tests reach without stubbing answer as for a missing resource, so a run gives the same result with or without AWS credentials. ([#2761](https://github.com/awslabs/visual-asset-management-system/pull/2761), [#2767](https://github.com/awslabs/visual-asset-management-system/pull/2767))
 
 ### Known Outstanding Issues
 
