@@ -6,7 +6,7 @@
 /**
  * `launchRate` in the 3D preview, media preview and GenAI metadata pipeline blocks: the limits of the
  * shipped workflows those blocks register. Absent means unlimited (0), a value must be a whole number from
- * 0 to 100000, and the ConfigBuilder mirrors the rule.
+ * 0 to 6000, and the ConfigBuilder mirrors the rule.
  */
 
 import * as fs from "fs";
@@ -91,12 +91,12 @@ describe("launchRate validation", () => {
     const BAD: Array<[string, unknown]> = [
         ["negative", -1],
         ["fractional", 2.5],
-        ["above the maximum", 100001],
+        ["above the maximum", 6001],
         ["a string", "5"],
         ["a boolean", true],
     ];
 
-    test.each(BLOCKS)("%s refuses a value that is not a whole number from 0 to 100000", (block) => {
+    test.each(BLOCKS)("%s refuses a value that is not a whole number from 0 to 6000", (block) => {
         for (const [, bad] of BAD) {
             const c = config((cfg) => {
                 cfg.app.pipelines[block].launchRate = { perAssetPerMinute: bad };
@@ -147,7 +147,7 @@ describe("launchRate validation", () => {
             violations(
                 config((cfg) => {
                     cfg.app.pipelines.usePreview3dThumbnail.launchRate = {
-                        perAssetPerMinute: 100000,
+                        perAssetPerMinute: 6000,
                         perWorkflowPerMinute: 0,
                     };
                 })

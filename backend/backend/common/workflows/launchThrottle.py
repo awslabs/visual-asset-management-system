@@ -45,7 +45,7 @@ PER_WORKFLOW_FIELD = "perWorkflowPerMinute"
 LAUNCH_RATE_FIELDS = (PER_ASSET_FIELD, PER_WORKFLOW_FIELD)
 # Upper bound of a configured rate. Far above what a deployment launches in a minute, and small enough
 # that a typo (a 1 followed by many zeros) is refused rather than read as "unlimited in practice".
-MAX_LAUNCH_RATE = 100000
+MAX_LAUNCH_RATE = 6000
 
 LOCK_KEY_ATTRIBUTE = "lockKey"
 SCOPE_ATTRIBUTE = "lockScope"

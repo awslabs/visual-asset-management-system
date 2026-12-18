@@ -171,3 +171,68 @@ class TestLimiter:
                 raise RuntimeError("throttled")
         with pytest.raises(RuntimeError):
             lt.LaunchRateLimiter(Broken(), Clock()).acquire(WORKFLOW, "db:a1", lt.LaunchRate(1, None))
+
+
+class _SerializedTable:
+    """DynamoDB applies an UpdateItem to one item atomically, condition included. moto does not lock
+    around its check and write, so this wrapper gives the fake the same per-call atomicity; what is under
+    test is the limiter's logic across interleaved callers (two scopes, give-backs)."""
+
+    def __init__(self, table):
+        self._table = table
+        self._lock = threading.Lock()
+        self.calls = []
+
+    def update_item(self, **kwargs):
+        with self._lock:
+            self.calls.append(kwargs)
+            return self._table.update_item(**kwargs)
+
+
+@pytest.mark.unit
+class TestConditionalCounterUnderConcurrency:
+    """The cap holds because each counter is raised with one conditional UpdateItem: the request carries
+    the condition, and callers on separate limiters sharing one table and minute never pass either cap."""
+
+    def test_every_raise_carries_the_cap_condition(self, table):
+        wrapped = _SerializedTable(table)
+        lt.LaunchRateLimiter(wrapped, Clock()).acquire(WORKFLOW, "db:a1", lt.LaunchRate(3, 9))
+        raises = [c for c in wrapped.calls if ":cap" in c.get("ExpressionAttributeValues", {})]
+        assert len(raises) == 2
+        for call in raises:
+            condition = call["ConditionExpression"]
+            assert "launchCount" in condition and ":cap" in condition and "<" in condition
+        assert {c["ExpressionAttributeValues"][":cap"] for c in raises} == {3, 9}
+
+    def test_both_scopes_hold_their_caps_with_give_backs_under_contention(self, table):
+        wrapped = _SerializedTable(table)
+        clock = Clock()
+        rate = lt.LaunchRate(per_asset=7, per_workflow=40)
+        allowed = []
+        lock = threading.Lock()
+
+        def worker(index):
+            limiter = lt.LaunchRateLimiter(wrapped, clock)
+            for n in range(25):
+                asset = f"db:a{(index + n) % 9}"
+                decision = limiter.acquire(WORKFLOW, asset, rate)
+                with lock:
+                    allowed.append((asset, decision.allowed))
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(10)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert len(allowed) == 250
+        taken = [asset for asset, ok in allowed if ok]
+        assert len(taken) == 40  # the workflow cap is reached and never passed
+        assert all(taken.count(asset) <= 7 for asset in set(taken))
+        # the stored counters equal what was allowed: every refused attempt gave its count back
+        counts = {i["lockKey"]: int(i["launchCount"]) for i in table.scan()["Items"]}
+        workflow_count = next(v for k, v in counts.items() if "|workflow|" in k)
+        assert workflow_count == len(taken)
+        for key, count in counts.items():
+            if "|asset|" in key:
+                asset = key.split("|asset|")[1].rsplit("|", 1)[0]
+                assert count == taken.count(asset)

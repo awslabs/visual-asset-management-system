@@ -1805,7 +1805,7 @@ const CORE_RULES: Rule[] = [
         message: "usePreview3dThumbnail.largeTierThresholdGiB must be a positive number of GiB.",
     },
 
-    // Launch limits of the shipped workflows (config.ts normalizeLaunchRate): a whole number from 0 to 100000.
+    // Launch limits of the shipped workflows (config.ts normalizeLaunchRate): a whole number from 0 to 6000.
     ...(
         [
             "app.pipelines.usePreview3dThumbnail.launchRate",
@@ -1825,13 +1825,13 @@ const CORE_RULES: Rule[] = [
                         typeof value !== "number" ||
                         !Number.isInteger(value) ||
                         value < 0 ||
-                        value > 100000
+                        value > 6000
                     );
                 },
                 message: `${block.replace(
                     "app.",
                     ""
-                )}.${field} must be a whole number from 0 (unlimited) to 100000.`,
+                )}.${field} must be a whole number from 0 (unlimited) to 6000.`,
             })
         )
     ),

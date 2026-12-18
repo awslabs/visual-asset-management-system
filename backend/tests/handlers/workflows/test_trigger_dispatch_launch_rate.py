@@ -145,14 +145,15 @@ def _rate(**fields):
     return {"launchRate": fields}
 
 
-def _drain_and_account(h, total):
-    """Run to idle, redrive the dead-letter queue until it is empty, and check nothing was lost."""
+def _drain_and_account(h, total, redrives=1):
+    """Run to idle, redrive the dead-letter queue (once by default), and check nothing was lost: after the
+    redrive the queue and the dead-letter queue are empty and every upload launched exactly once."""
     assert h.run_until_idle()
-    rounds = 0
-    while h.dlq and rounds < 10:
+    for _ in range(redrives):
+        if not h.dlq:
+            break
         h.redrive()
         assert h.run_until_idle()
-        rounds += 1
     assert not h.dlq and not h.queue
     assert len(h.launches) == total  # every upload launched exactly once
 
@@ -211,25 +212,44 @@ class TestLoadShapes:
             by_asset[a] += 1
         assert set(by_asset.values()) == {12}
 
-    def test_s4_recovery_leaves_no_backlog_and_a_redrive_clears_the_dead_letters(self, table):
-        h = Harness(table, _rate(perWorkflowPerMinute=20), seed=11)
-        batch_total = 0
+    def test_s4_recovery_one_redrive_launches_the_dead_lettered_backlog_within_the_cap(self, table):
+        """Writes stop; the launches that ran out of deferrals sit in the dead-letter queue. One redrive
+        gives each a fresh budget, and the backlog launches subject only to the cap."""
+        h = Harness(table, _rate(perWorkflowPerMinute=5), seed=11)
+        total = 0
         for second in range(30):
-            batch = [h.upload_message("a1", f"f{batch_total + i}.glb") for i in range(10)]
-            batch_total += 10
+            batch = [h.upload_message("a1", f"f{total + i}.glb") for i in range(10)]
+            total += 10
             h.step(batch)
         assert h.run_until_idle()
         parked = len(h.dlq)
+        assert parked > 0, "the overload must reach the dead-letter queue for this shape to prove the redrive"
+        before = len(h.launches)
         h.redrive()
         assert h.run_until_idle()
-        # after recovery the queue and the dead-letter queue are empty and every upload launched once
-        assert not h.queue
-        while h.dlq:
-            h.redrive()
-            assert h.run_until_idle()
-        assert len(h.launches) == batch_total
-        assert max(h.per_minute().values()) <= 20
-        assert parked >= 0
+        assert not h.queue and not h.dlq
+        assert len(h.launches) == total and len(h.launches) - before == parked
+        assert max(h.per_minute().values()) <= 5
+
+    def test_a_redriven_launch_has_a_fresh_defer_budget(self, table):
+        h = Harness(table, _rate(perWorkflowPerMinute=1), seed=1)
+        descriptor = {"version": 1, "workflowDatabaseId": "GLOBAL", "workflowId": "wfRate", "deferCount": 10,
+                      "reason": lt.RATE_DEFER_LIMIT_REASON,
+                      "body": {"triggerType": "fileUpload", "outputDatabaseId": "d", "outputAssetId": "a"}}
+        # the minute's single slot is taken, so the redriven launch defers again rather than dead-lettering
+        h.limiter.acquire("GLOBAL:wfRate", "d:a", lt.LaunchRate(None, 1))
+        h.deliver([json.dumps({wd.DEFERRED_LAUNCH_KEY: descriptor})])
+        assert not h.dlq and len(h.queue) == 1
+        assert json.loads(h.queue[0][1])[wd.DEFERRED_LAUNCH_KEY]["deferCount"] == 1
+        assert "reason" not in json.loads(h.queue[0][1])[wd.DEFERRED_LAUNCH_KEY]
+
+    def test_a_launch_that_was_not_dead_lettered_keeps_its_count(self, table):
+        h = Harness(table, _rate(perWorkflowPerMinute=1), seed=1)
+        descriptor = {"version": 1, "workflowDatabaseId": "GLOBAL", "workflowId": "wfRate", "deferCount": 10,
+                      "body": {"triggerType": "fileUpload", "outputDatabaseId": "d", "outputAssetId": "a"}}
+        h.limiter.acquire("GLOBAL:wfRate", "d:a", lt.LaunchRate(None, 1))
+        h.deliver([json.dumps({wd.DEFERRED_LAUNCH_KEY: descriptor})])
+        assert len(h.dlq) == 1 and not h.queue
 
     def test_a_dead_lettered_launch_names_its_reason(self, table):
         h = Harness(table, _rate(perWorkflowPerMinute=1), seed=1)

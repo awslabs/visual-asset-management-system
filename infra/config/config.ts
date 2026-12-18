@@ -617,7 +617,7 @@ export const PREVIEW_MEDIA_PREVIEWS_DEFAULTS = {
 // block) is unlimited, which is the behaviour without the setting. A system workflow is read-only through
 // the API, so this is the only way to limit one: the registration sends it to the import on every deploy.
 // MAX_LAUNCH_RATE equals the backend's `launchThrottle.MAX_LAUNCH_RATE`.
-export const MAX_LAUNCH_RATE = 100000;
+export const MAX_LAUNCH_RATE = 6000;
 
 /** `minGiB`..`maxGiB` in `stepGiB` increments, as MiB. */
 const mibRange = (minGiB: number, maxGiB: number, stepGiB: number): number[] => {

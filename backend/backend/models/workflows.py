@@ -125,9 +125,10 @@ def _validate_system_config_shapes(system_config):
     pipeline systemConfig (boolean maps with known keys, string-list filters), plus the top-level key
     set and serialized size bound. Reuses the pipeline model's shared validators so workflow and
     pipeline systemConfig are validated identically."""
-    from models.pipelines import _validate_system_config_shape, validate_system_config_keys
+    from models.pipelines import (
+        WORKFLOW_ONLY_SYSTEM_CONFIG_KEYS, _validate_system_config_shape, validate_system_config_keys)
     _validate_system_config_shape(system_config, "systemConfig")
-    validate_system_config_keys(system_config)
+    validate_system_config_keys(system_config, extra_keys=WORKFLOW_ONLY_SYSTEM_CONFIG_KEYS)
     _validate_allow_workflow_trigger_chaining(system_config)
     _validate_default_output_path_extension(system_config)
     validate_launch_rate(system_config)

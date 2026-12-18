@@ -13,6 +13,7 @@ import {
     OPT_IN_METADATA_HELP,
     metadataEnabled,
 } from "../wizard/resolveRestrictions";
+import { launchRateProblem } from "./launchRate";
 
 interface WorkflowSystemConfigFieldsProps {
     inputFileArity: InputFileArity;
@@ -329,13 +330,19 @@ const WorkflowSystemConfigFields: React.FC<WorkflowSystemConfigFieldsProps> = ({
                                 id="launchRatePerAsset"
                                 type="number"
                                 min={1}
-                                max={100000}
+                                max={6000}
                                 step={1}
                                 value={launchRatePerAsset}
                                 onChange={(e) => onLaunchRatePerAssetChange(e.target.value)}
                                 placeholder="Unlimited"
+                                aria-invalid={!!launchRateProblem(launchRatePerAsset)}
                                 className="mt-1 w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary"
                             />
+                            {launchRateProblem(launchRatePerAsset) && (
+                                <span role="alert" className="block mt-1 text-sm text-vams-error">
+                                    {launchRateProblem(launchRatePerAsset)}
+                                </span>
+                            )}
                         </label>
                         <label className="text-sm text-text-primary">
                             Per workflow
@@ -343,13 +350,19 @@ const WorkflowSystemConfigFields: React.FC<WorkflowSystemConfigFieldsProps> = ({
                                 id="launchRatePerWorkflow"
                                 type="number"
                                 min={1}
-                                max={100000}
+                                max={6000}
                                 step={1}
                                 value={launchRatePerWorkflow}
                                 onChange={(e) => onLaunchRatePerWorkflowChange(e.target.value)}
                                 placeholder="Unlimited"
+                                aria-invalid={!!launchRateProblem(launchRatePerWorkflow)}
                                 className="mt-1 w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary"
                             />
+                            {launchRateProblem(launchRatePerWorkflow) && (
+                                <span role="alert" className="block mt-1 text-sm text-vams-error">
+                                    {launchRateProblem(launchRatePerWorkflow)}
+                                </span>
+                            )}
                         </label>
                     </div>
                 </div>

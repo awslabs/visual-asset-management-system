@@ -86,7 +86,7 @@ class TestLaunchRateOverride:
             assert old_config == new_config
 
     @pytest.mark.parametrize("bad", [{"perMinute": 5}, {"perAssetPerMinute": "5"}, {"perAssetPerMinute": -1},
-                                     {"perAssetPerMinute": 100001}, {"perAssetPerMinute": True}, [1], "x"])
+                                     {"perAssetPerMinute": 6001}, {"perAssetPerMinute": True}, [1], "x"])
     def test_an_invalid_override_fails_before_any_request(self, bad):
         with pytest.raises(vsi.VamsSchemaError):
             vsi.build_import_requests(_bundle(), launch_rate_override=bad)

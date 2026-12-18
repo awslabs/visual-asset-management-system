@@ -425,7 +425,9 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
                 defaultOutputFileBaseExecutionPathExtension: state.defaultOutputPathPrefix,
                 // Sent only when a limit is set, so an unlimited workflow keeps the shape it had. The
                 // system config is replaced as a whole, so leaving it out clears a stored limit.
-                ...launchRateBody(state.launchRatePerAsset, state.launchRatePerWorkflow),
+                ...(launchRateBody(state.launchRatePerAsset, state.launchRatePerWorkflow) as {
+                    launchRate?: { perAssetPerMinute?: number; perWorkflowPerMinute?: number };
+                }),
             },
         };
     }, [

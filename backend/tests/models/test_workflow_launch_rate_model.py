@@ -35,8 +35,17 @@ class TestLaunchRateModel:
         with pytest.raises(ValidationError):
             parse({"systemConfig": {"launchRate": {"perAssetPerMinute": -3}}}, model=UpdateWorkflowRequestModel)
 
-    @pytest.mark.parametrize("block", ["fast", {"perAssetPerMinute": "5"}, {"perAssetPerMinute": 100001},
+    @pytest.mark.parametrize("block", ["fast", {"perAssetPerMinute": "5"}, {"perAssetPerMinute": 6001},
                                        {"burst": 1}, {"perWorkflowPerMinute": 1.5}])
     def test_a_malformed_block_is_refused(self, block):
         with pytest.raises(ValidationError):
             _create({"launchRate": block})
+
+
+@pytest.mark.unit
+class TestPipelinesRefuseTheKey:
+    def test_a_pipeline_system_config_does_not_accept_launch_rate(self):
+        from models.pipelines import validate_system_config_keys
+        with pytest.raises(ValueError):
+            validate_system_config_keys({"launchRate": {"perAssetPerMinute": 3}})
+        validate_system_config_keys({"launchRate": {}}, extra_keys=("launchRate",))

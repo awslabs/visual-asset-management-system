@@ -472,6 +472,12 @@ def _replay_deferred_launch(descriptor, trigger_rows):
                     "longer has an enabled trigger, or the workflow is archived, disabled or missing")
         _counters.add(dm.LAUNCHES_NOT_DISPATCHABLE)
         return 0
+    # A launch that ran out of deferrals sits in the dead-letter queue with its reason. A redrive brings it
+    # back here with the count it had; it starts again with a full budget, so one redrive launches the
+    # backlog subject only to the caps (a backlog larger than the caps allow over the whole budget, about
+    # an hour, goes to the dead-letter queue again and a further redrive continues it).
+    if descriptor.get("reason") == lt.RATE_DEFER_LIMIT_REASON:
+        defer_count = 0
     if not _admit_launch(workflow_database_id, workflow_id, body, defer_count):
         return 0
     return 1 if _invoke_execute(workflow_database_id, workflow_id, body) else 0
