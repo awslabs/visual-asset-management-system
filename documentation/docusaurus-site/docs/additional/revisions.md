@@ -125,6 +125,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Install-source test** — The install-source test also catches an install by name written with prose or punctuation around it, a `#` inside a word, comments in a list or host configuration, template literals, `pip.main([...])`, an escaped or install-link host configuration, per-tool options, quoted installer paths, nested `requirements/` files, an inline conda `pip:` list, a `uv run --script` shebang, an `{include-group}` dependency group and fenced Markdown blocks. (issue #2566)
 -   **Bucket list fields in the MCP README** — The MCP server README's `list_buckets` entry names `bucketRegion`, `bucketAccountId` and `isAccelerated`, and the external S3 bucket guide says the CLI and the MCP tool show `isAccelerated` too. (issue #1654)
 -   **CI on support branches** — The CI workflow runs on pushes and pull requests for `support/**` branches, the branches that carry fixes for an older supported release line (#2808)
+-   **Image to 3D reads its token under a customer managed key in every partition** — Every `kms:ViaService` condition names the service with the `.amazonaws.com` suffix in every partition, as AWS KMS requires, so with a customer managed KMS key in the China Regions, the AWS European Sovereign Cloud and the ISO partitions, Image to 3D jobs can read the Hugging Face token and start. The `aws` and `aws-us-gov` templates are unchanged. (issue #2724)
 
 **Known issues:**
 

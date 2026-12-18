@@ -86,6 +86,8 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Docs** The NVIDIA GR00T fine-tuning pipeline page, `NOTICE.md` and the Notices page name the `nvidia/GR00T-N1.5-3B` base model's license as the NVIDIA License, link its `LICENSE` file and state its limits: research or evaluation use only for the model and the checkpoints fine-tuned from it, and redistribution only with a copy of the license ([#2763](https://github.com/awslabs/visual-asset-management-system/issues/2763))
 -   **Backend** Pipeline validation errors for an unknown key list the allowed keys as plain text (`allowed: allow, exclude`) instead of as a Python tuple (`allowed: ('allow', 'exclude')`). Which requests are refused does not change. ([#1147](https://github.com/awslabs/visual-asset-management-system/issues/1147))
 
+-   **CDK** Every `kms:ViaService` condition names the service as `<service>.<region>.amazonaws.com` in every partition (`Service(...).ViaServiceName`), as AWS KMS requires. With a customer managed KMS key in the China Regions, the AWS European Sovereign Cloud and the ISO partitions, Image to 3D jobs can read the Hugging Face token and start; the `aws` and `aws-us-gov` templates are unchanged. ([#2724](https://github.com/awslabs/visual-asset-management-system/issues/2724))
+
 ### Chores
 
 -   **Security** Dependency update to resolve a security advisory: `vite` 8.3.7 (`web/` build tooling and development server; GHSA-p4f5-76q4-ffq7), with its `postcss` and `source-map-js` dependencies. Lockfile and exact pin only. (issue #2819)
