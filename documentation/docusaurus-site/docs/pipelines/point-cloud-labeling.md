@@ -374,14 +374,16 @@ A mismatch between the weights and the model fails the run. The pipeline refuses
 
 ### Tiled Scans: Progress and Early Refusal
 
-A LAS, LAZ or E57 file above the memory budget is processed in tiles of up to 100,000 points. Tiles are not split below 5 m, so the number of tiles follows the area the scan covers. A scan of 46.5 million points in 9 tiles ran in under 3 minutes in the container. The same point count spread over about 1,200 tiles does not finish in the 2-hour attempt.
+A LAS, LAZ or E57 file above the memory budget is processed in tiles of up to 100,000 points. Tiles are not split below 5 m, so the number of tiles follows the area the scan covers. A scan of 46.5 million points in 9 tiles ran in about 3 minutes in the container. The same point count spread over 1,204 tiles ran in under 5 minutes, at about 0.2 seconds per tile.
+
+The container keeps only the boxes at or above the run's `CONFIDENCE` from each tile. The overlap removal that follows compares every box with every box it keeps, so its time grows with the square of the box count, and a box below the threshold is not part of the result.
 
 The container logs the plan and its progress without the file path:
 
 ```
-Tile plan: 1204 tiles. The job has about 6900 s left for them.
-Tile progress: 1 of 1204 tiles done, 6 s elapsed.
-Tile progress: 11 of 1204 tiles done, 66 s elapsed.
+Tile plan: 1204 tiles. The job has about 6864 s left for them.
+Tile progress: 1 of 1204 tiles done, 47 s elapsed.
+Tile progress: 317 of 1204 tiles done, 108 s elapsed.
 ```
 
 A plan of up to 50 tiles logs a line for every tile. A larger plan logs at most one line a minute, and a line for the last tile.
@@ -394,7 +396,7 @@ The container refuses a run that cannot finish, as early as it can tell:
 The time left is the job's 2-hour attempt duration, which the deployment passes to the container, less the time since the container started the run and 5 minutes for the sidecar and the report. The refusal ends the run as failed with exit 18 and this message, which names the file by its name only:
 
 ```
-scan.laz covers too much area for one run. It is planned as 1204 tiles, which needs about 120 more minutes, and the job has about 114 minutes left. Crop or split the scan into smaller parts, or lower its extent, then run the pipeline again.
+scan.laz covers too much area for one run. It is planned as 9000 tiles, which needs at least about 150 more minutes, and the job has about 114 minutes left. Crop or split the scan into smaller parts, or lower its extent, then run the pipeline again.
 ```
 
 If the container does not know the attempt duration, it logs progress and refuses no run for its length. A run that is stopped at the time limit anyway ends with exit 143 and a message that names the time limit.
