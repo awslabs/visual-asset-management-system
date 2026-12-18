@@ -46,6 +46,26 @@ Both alarms treat missing data as healthy, because a queue with no activity repo
 
 ## Capacity
 
+### Measured on a test deployment, 2026-12-18
+
+Three load phases ran against one deployment (upgraded from the previous release, customer-managed KMS key on, global VPC on, three system pipelines on with their auto triggers, the default five concurrent launch slots). Each phase wrote small CSV files into registered, bucket-synced assets.
+
+| Phase | Shape                                    | Files | `FilesSeen` | `FilesResolved` | Dispatch queue messages | `LaunchesFailed` | `FilesDispatchFailed` | `MessagesRetried` |
+| ----- | ---------------------------------------- | ----- | ----------- | --------------- | ----------------------- | ---------------- | --------------------- | ----------------- |
+| 1     | 1 asset, 1 file every 4 s, 20 min        | 298   | 320         | 320             | 301                     | 0                | 0                     | 0                 |
+| 2     | 1 asset, 2 files per second, 5 min       | 602   | 611         | 611             | 282                     | 0                | 0                     | 0                 |
+| 3     | 50 assets, 1 file every 10 s each, 220 s | 1,096 | 1,287       | 1,287           | 322                     | 0                | 0                     | 0                 |
+
+What healthy looked like under this load:
+
+-   `FilesSeen` equals `FilesResolved` in every phase: every uploaded object belonged to an asset. `FilesSeen` is a little above the file count because the pipelines' own output files in the asset folders are also seen.
+-   `LaunchesFailed`, `FilesDispatchFailed` and `MessagesRetried` stayed 0, `LaunchesRateDeferred` and `LaunchesRateDeadLettered` stayed 0, and no message reached **WorkflowTriggerDispatchDLQ**. Neither alarm changed state.
+-   The dispatch queue carried 282 to 322 messages per phase, at most one per file, and fewer than one per file when uploads arrived in bursts (phase 2).
+
+What these runs do not show: every trigger on these assets excluded them by capability, so `LaunchesExcludedByCapability` counted 299, 603 and 1,097 and `LaunchesStarted` stayed 0. The figures measure the dispatcher's read-and-match path at up to about 2 files per second on one asset and 5 files per second across 50 assets. They are not a launch rate. For the sustained launch rate of your workflows, measure it with the procedure below. Also not measured: AWS Glue requests, Amazon CloudWatch Logs ingestion, AWS Fargate and AWS KMS cost.
+
+### Measuring your deployment
+
 The deployment's sustained launch rate depends on the time one `executeWorkflowV2` call takes for your workflows, the Lambda concurrency the SQS event source reaches, and the concurrency restrictions of the workflows. Measure it on your deployment rather than relying on a general figure:
 
 1. Pick a test database, an asset and a workflow with a `fileUpload` trigger whose runs are cheap (a workflow with a small pipeline). Note the account's Lambda concurrency limit.
