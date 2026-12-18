@@ -173,8 +173,11 @@ class TestTheRuntimeUser:
         user = users[-1][len("USER "):].split(":", 1)[0]
         assert user not in ("root", "0"), users
 
-    def test_the_entrypoint_is_the_placeholder_until_the_worker_is_routed(self):
+    def test_the_entrypoint_is_the_native_cad_worker(self):
         entry = [i for i in _cad_stage() if i.startswith("ENTRYPOINT ")]
-        assert len(entry) == 1
-        assert "not routed to this image yet" in entry[0]
-        assert "batch_entry" not in entry[0]
+        assert entry == ['ENTRYPOINT ["python", "-u", "native_cad_entry.py"]']
+
+    def test_the_autocad_and_revit_switch_is_not_a_build_argument(self):
+        # A build argument would change the CodeBuild image tag; the switch is environment of the job
+        # definition (ENABLE_AUTOCAD_REVIT_INPUT, set by CDK).
+        assert not [i for i in _cad_stage() if "AUTOCAD_REVIT" in i and i.startswith(("ARG", "ENV"))]

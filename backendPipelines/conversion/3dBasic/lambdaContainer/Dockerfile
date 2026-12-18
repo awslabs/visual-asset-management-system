@@ -125,8 +125,10 @@ WORKDIR /var/task
 # The conversion code layer is the same as the other targets': the same requirements export (installed
 # by hash with the image's own Python) and the same modules, so the worker, size checks and logging are
 # one copy. The Assimp binary is not carried over; this target reads no FBX.
-COPY requirements.txt ./
-RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r requirements.txt
+# The Debian base carries no boto3 (the Amazon Linux Lambda base does), so the SDK's four packages are
+# installed from requirements-native-cad.txt, by hash, in the same layer.
+COPY requirements.txt requirements-native-cad.txt ./
+RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r requirements.txt -r requirements-native-cad.txt
 COPY . .
 
 # The converter lives in its own virtual environment: it bundles an OpenUSD that conflicts with other
@@ -152,12 +154,14 @@ RUN SITE="$(/opt/cad-venv/bin/python -c 'import sysconfig; print(sysconfig.get_p
     && cp -r "${SITE}/PACKAGE-LICENSES" /licenses/native-cad/PACKAGE-LICENSES \
     && chmod -R a+rX /licenses/native-cad
 
-# Not routed yet: no workflow starts this image, and the entrypoint says so instead of doing nothing. The
-# worker arrives with the routing change.
+# The entrypoint is native_cad_entry.py: batch_entry.main (the Batch task hardening, stop signals and exit
+# statuses) with the native CAD worker, native_cad.py, in place of the mesh conversion. The AutoCAD and
+# Revit switch (enableAutoCadRevitInput) reaches it as the ENABLE_AUTOCAD_REVIT_INPUT environment variable
+# of the CAD job definition, not as a build argument, so the image tag does not depend on it.
 RUN groupadd --gid 10001 vams && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin vams \
     && chmod -R a+rX /var/task
 USER 10001:10001
-ENTRYPOINT ["python", "-u", "-c", "import sys; sys.stderr.write('VAMS_CONVERSION_ERROR: native CAD conversion is not routed to this image yet; it arrives in a later change.\\n'); sys.exit(1)"]
+ENTRYPOINT ["python", "-u", "native_cad_entry.py"]
 CMD []
 
 # The Lambda target, last so that a build without --target produces it. It is the previous final stage

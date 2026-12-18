@@ -13,16 +13,24 @@
  *   `nativeCad.useCodeBuild` is off;
  * - useCodeBuild on: a CodeBuild project that builds only the `batch-cad` target, a repository, a
  *   build trigger, and a job definition that names the tag the build pushes;
- * - the CAD job definition is not referenced by any state machine yet (the feature is inert).
+ * - the state machine routes a native CAD run (`nativeCad`) to its own Batch states on the CAD job
+ *   definition and the standard tier's queue; the standard states are unchanged.
  */
 
 import { Template, Match } from "aws-cdk-lib/assertions";
 import { Conversion3dBasicConstruct } from "../../lib/nestedStacks/pipelines/conversion/3dBasic/constructs/conversion3dBasic-construct";
 import { makePipelineHarness } from "../support/pipelineConstructHarness";
+import {
+    jobDefinitionRefOf,
+    lambdaEnvironmentsByHandler,
+    parseAsl,
+    singleStateMachine,
+} from "../support/asl";
 
 interface Options {
     native: boolean;
     codeBuild?: boolean;
+    autoCadRevit?: boolean;
 }
 
 function synth(id: string, options: Options): Template {
@@ -33,6 +41,7 @@ function synth(id: string, options: Options): Template {
         block.enableStepInput = false;
         block.batchTier = { enabled: true, maxMemoryGiB: 120 };
         block.enableNativeCadInput = options.native;
+        block.enableAutoCadRevitInput = options.autoCadRevit === true;
         block.nativeCad = { useCodeBuild: options.codeBuild === true };
     });
     const construct = new Conversion3dBasicConstruct(h.stack, "Conversion3dBasicPipeline", {
@@ -120,14 +129,127 @@ describe("native CAD on, image built on the deploying host", () => {
         expect(jobRoles).toHaveLength(1);
     });
 
-    test("nothing starts a CAD job yet: no state machine or Lambda names the CAD job definition", () => {
-        const cadId = Object.keys(template.findResources("AWS::Batch::JobDefinition")).find((id) =>
-            /NativeCad/.test(id)
-        )!;
-        const machines = template.findResources("AWS::StepFunctions::StateMachine");
-        const lambdas = template.findResources("AWS::Lambda::Function");
-        expect(JSON.stringify(machines)).not.toContain(cadId);
-        expect(JSON.stringify(lambdas)).not.toContain(cadId);
+    test("the CAD job definition shares the standard tier's queue and compute environment", () => {
+        // One Fargate compute environment, so one 128 vCPU ceiling for both definitions.
+        template.resourceCountIs("AWS::Batch::ComputeEnvironment", 1);
+        template.resourceCountIs("AWS::Batch::JobQueue", 1);
+        template.hasResourceProperties("AWS::Batch::ComputeEnvironment", {
+            ComputeResources: Match.objectLike({ MaxvCpus: 128, Type: "FARGATE" }),
+        });
+    });
+
+    test("the AutoCAD and Revit switch is environment of the CAD job definition, not a build argument", () => {
+        const environment = (t: Template) => {
+            const [cad] = cadJobDefinitions(t);
+            return Object.fromEntries(
+                cad.Properties.ContainerProperties.Environment.map((e: any) => [e.Name, e.Value])
+            );
+        };
+        expect(environment(template).ENABLE_AUTOCAD_REVIT_INPUT).toBe("false");
+        expect(
+            environment(synth("t2852ar", { native: true, autoCadRevit: true }))
+                .ENABLE_AUTOCAD_REVIT_INPUT
+        ).toBe("true");
+        // The standard job definition never carries it.
+        const all = Object.values<any>(template.findResources("AWS::Batch::JobDefinition"));
+        const [cad] = cadJobDefinitions(template);
+        const standard = all.find((r) => r !== cad);
+        expect(JSON.stringify(standard.Properties.ContainerProperties.Environment)).not.toContain(
+            "AUTOCAD"
+        );
+    });
+
+    test("a native CAD run is routed to its own Batch states, on the CAD job definition and the shared queue", () => {
+        const asl = parseAsl(singleStateMachine(template));
+        const start = asl.States.ComputeTierChoice;
+        // The CAD branch is the first choice, so it wins over a forced tier.
+        expect(start.Choices[0].Next).toBe("UseNativeCadJobSize");
+        expect(JSON.stringify(start.Choices[0])).toContain("$.nativeCad");
+        expect(asl.States.UseNativeCadJobSize.Next).toBe("ConstructCadPipelineTask");
+        expect(asl.States.ConstructCadPipelineTask.Next).toBe("CadJobSizeChoice");
+        const choice = asl.States.CadJobSizeChoice;
+        const targets = [...choice.Choices.map((c: any) => c.Next), choice.Default].sort();
+        expect(targets).toEqual([
+            "ConversionCadBatchJob",
+            "ConversionCadBatchJob16Vcpu",
+            "ConversionCadBatchJob8Vcpu",
+        ]);
+        // The definitions are tokens in the rendered ASL, so they are counted in the CloudFormation definition:
+        // three CAD states name the CAD job definition and three standard states the standard one.
+        const definition = JSON.stringify(singleStateMachine(template).DefinitionString);
+        const ids = Object.keys(template.findResources("AWS::Batch::JobDefinition"));
+        const cadId = ids.find((id) => /NativeCad/.test(id))!;
+        const standardId = ids.find((id) => !/NativeCad/.test(id))!;
+        const count = (id: string) => definition.split(`{"Ref":"${id}"}`).length - 1;
+        expect(count(cadId)).toBe(3);
+        expect(count(standardId)).toBe(3);
+        const states = targets.map((name) => asl.States[name]);
+        for (const state of states) {
+            expect(state.Next).toBe("PipelineEndTask");
+            expect(state.Catch?.[0]?.Next).toBe("HandleError");
+        }
+        // The same sizes as the standard states.
+        const memory = states.map(
+            (state: any) => state.Parameters.ContainerOverrides.ResourceRequirements
+        );
+        expect(JSON.stringify(memory)).toContain("30720");
+        expect(JSON.stringify(memory)).toContain("122880");
+    });
+
+    test("the standard states and their ids are unchanged", () => {
+        const asl = parseAsl(singleStateMachine(template));
+        for (const name of [
+            "ConversionBatchJob",
+            "ConversionBatchJob8Vcpu",
+            "ConversionBatchJob16Vcpu",
+        ]) {
+            expect(asl.States[name]).toBeDefined();
+        }
+        expect(JSON.stringify(asl.States.ConstructPipelineTask)).not.toContain("Cad");
+        expect(asl.States.JobSizeChoice.Default).toBe("ConversionBatchJob");
+    });
+
+    test("openPipeline carries the switches and the CAD extensions, and constructPipeline the CAD definition", () => {
+        const [open] = lambdaEnvironmentsByHandler(template, "openPipeline.lambda_handler");
+        expect(open.ENABLE_NATIVE_CAD_INPUT).toBe("true");
+        expect(open.ENABLE_AUTOCAD_REVIT_INPUT).toBe("false");
+        const extensions = open.ALLOWED_INPUT_FILEEXTENSIONS.split(",");
+        expect(extensions).toEqual(
+            expect.arrayContaining([".sldprt", ".catpart", ".jt", ".ifc", ".igs"])
+        );
+        expect(extensions).not.toEqual(expect.arrayContaining([".dwg"]));
+        const [construct] = lambdaEnvironmentsByHandler(
+            template,
+            "constructPipeline.lambda_handler"
+        );
+        expect(construct.CAD_BATCH_JOB_DEFINITION_NAME).toBeDefined();
+        expect(JSON.parse(construct.CAD_BATCH_STATE_NAMES)).toEqual({
+            "30720": "ConversionCadBatchJob",
+            "61440": "ConversionCadBatchJob8Vcpu",
+            "122880": "ConversionCadBatchJob16Vcpu",
+        });
+        // The log stream prefix is built from the physical name of the CAD definition, not its ARN.
+        expect(jobDefinitionRefOf(construct.CAD_BATCH_JOB_DEFINITION_NAME)).toMatch(/NativeCad/);
+    });
+
+    test("with AutoCAD and Revit on, openPipeline accepts DWG, DXF and Revit", () => {
+        const on = synth("t2852arx", { native: true, autoCadRevit: true });
+        const [open] = lambdaEnvironmentsByHandler(on, "openPipeline.lambda_handler");
+        expect(open.ENABLE_AUTOCAD_REVIT_INPUT).toBe("true");
+        expect(open.ALLOWED_INPUT_FILEEXTENSIONS.split(",")).toEqual(
+            expect.arrayContaining([".dwg", ".dxf", ".rvt", ".rfa"])
+        );
+    });
+
+    test("the job role holds no new action: still no Step Functions action and the same write prefix", () => {
+        const roles = Object.entries<any>(template.findResources("AWS::IAM::Role")).filter(([id]) =>
+            /Conversion3dBasicBatchJobRole/.test(id)
+        );
+        expect(roles).toHaveLength(1);
+        const actions = roles[0][1].Properties.Policies.flatMap((p: any) =>
+            p.PolicyDocument.Statement.flatMap((st: any) => st.Action)
+        );
+        expect(actions.filter((a: string) => a.startsWith("states:"))).toEqual([]);
     });
 
     test("no CodeBuild project is created", () => {

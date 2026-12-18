@@ -245,8 +245,8 @@ Enable this pipeline in `infra/config/config.json`:
 | `enableStepInput`         | `false` | Read STEP (`.step`, `.stp`) input; adds cascadio (Open CASCADE, LGPL-2.1 with the OCCT exception) to the image.                                                                                                              |
 | `batchTier.enabled`       | `false` | Continue a model the function cannot convert on an AWS Batch Fargate job (see [AWS Batch tier](#aws-batch-tier)). Needs `app.useGlobalVpc.enabled`; a configuration error names the key when it is off. Not enabled for you. |
 | `batchTier.maxMemoryGiB`  | `120`   | Memory of the largest job: `30`, `60` or `120`. Any other value is a configuration error.                                                                                                                                    |
-| `enableNativeCadInput`    | `false` | Build the `batch-cad` image and its AWS Batch job definition for native CAD input (see [Native CAD input](#native-cad-input)). Needs `batchTier.enabled`. Not routed yet: no run uses it.                                    |
-| `enableAutoCadRevitInput` | `false` | Also read DWG, DXF, RVT and RFA through the same converter. Needs `enableNativeCadInput`. No effect in this release.                                                                                                         |
+| `enableNativeCadInput`    | `false` | Convert native CAD files (see [Native CAD input](#native-cad-input)): builds the `batch-cad` image and its AWS Batch job definition and routes a CAD input to it. Needs `batchTier.enabled`.                                 |
+| `enableAutoCadRevitInput` | `false` | Also convert DWG, DXF, RVT and RFA. Needs `enableNativeCadInput`. Reaches the container as the `ENABLE_AUTOCAD_REVIT_INPUT` environment variable of the CAD job definition.                                                  |
 | `nativeCad.useCodeBuild`  | `false` | Build the `batch-cad` image in AWS CodeBuild instead of on the deploying host.                                                                                                                                               |
 
 :::tip[Enabled by Default]
@@ -255,8 +255,8 @@ Unlike most built-in pipelines, the 3D Basic Conversion pipeline is enabled by d
 
 ## Native CAD input
 
-:::info[Behind switches, not routed yet]
-The switches below provision the image and the AWS Batch job definition. No workflow step starts them in this release, so a native CAD file is still refused as before.
+:::info[Templates arrive in a later change]
+The routing and the worker below are in place. The pipeline's input filter and the templates that offer CAD formats are added in a later change, so a workflow cannot yet select a CAD file; until then these switches provision and route only.
 :::
 
 `app.pipelines.useConversion3dBasic.enableNativeCadInput` adds a third image target, `batch-cad`, to the pipeline. It holds NVIDIA's `usd-convert-cad` converter, which reads kernel and interchange CAD formats (Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC, IGES) and writes USD. The converter's wheel needs glibc 2.35 or newer, and the Lambda and standard Batch images (Amazon Linux 2023, glibc 2.34) cannot hold it, so the target is a separate stage on Debian 12. The content of the Lambda and standard `batch` images does not change. Because the Dockerfile is part of the build context, both images are published under a new tag on the upgrade that adds the target: the converter function's code is updated and the standard Batch job definition gets a new revision, with identical image content.
@@ -267,6 +267,43 @@ The switches below provision the image and the AWS Batch job definition. No work
 -   **Build location.** The image builds on the deploying host by default. With `nativeCad.useCodeBuild` set to `true` it builds in AWS CodeBuild and the job definition names the pushed tag; only this image uses CodeBuild.
 -   **No pre-built image option.** The image comes from a host build or from CodeBuild; there is no setting that points the job definition at an existing Amazon ECR repository. Either build path needs network access to `public.ecr.aws`, the Debian package mirrors and PyPI, which matters in partitions where the CodeBuild build is unverified.
 -   **No egress at run time.** The converter ran with no network in the checks made for this change.
+
+### What a native CAD run does
+
+A CAD input never runs on the Lambda function. The launcher (`openPipeline`) reads the input's size with a `HeadObject`, picks the smallest permitted AWS Batch job size whose limit admits it, and starts the native CAD job definition at that size. Without the matching switch the run is refused before any download, naming the configuration key: native CAD formats need `enableNativeCadInput`, and DWG, DXF, RVT and RFA also need `enableAutoCadRevitInput`.
+
+The worker (`native_cad.py` in the `batch-cad` image) then:
+
+1.  downloads the input at its own path in the asset and stages the files beside it, so an assembly finds its components by relative path. It lists the input's own folder and the folders below it (never above), at most 1,000 files and 8 GiB, leaves out the files of assets stored inside the asset's location (the manifest's `assetNestedLocations`) and preview files, and stages nothing beside the input when that list is not known. A file it could not stage is recorded, not fatal;
+2.  runs `usd-convert-cad` as a subprocess with a fixed argument list (no shell, each file name one argument), the attempt's time less a 90-second reserve, an address-space and a file-size limit, a scrubbed environment (no AWS or task variable) and no network. The converter's output is captured, capped at 4 MiB, and redacted before it reaches a log or a message;
+3.  succeeds only when the converter exits 0, wrote a non-empty output **and reported at least one mesh or curve**. A file whose components were missing exits 0 and writes an empty USD; that run fails with "holds no geometry" and the list of files that were not staged. A file written by a CAD version too old for the reader fails with the reader's code and a plain message;
+4.  uploads the whole output folder (the USD layer and its `Textures/`) under the standard output prefix, in a folder named after the model when there is more than one file, and writes `native-cad-result.json` (the converter's mesh, triangle and curve counts, the files written, the files not staged) and `conversion-run.json` under the run's results folder.
+
+The format is chosen by the output type: `.usdc` (default), `.usda` or `.usdz`.
+
+### Options
+
+All options are optional; an option left empty keeps the converter's own default. They are validated before anything is downloaded, and the templates that expose them arrive in a later change.
+
+| Key (template tag)          | Values                                        | Converter option                                         |
+| --------------------------- | --------------------------------------------- | -------------------------------------------------------- |
+| `outputType`                | `.usdc`, `.usda`, `.usdz`                     | the output file extension                                |
+| `cadUpAxis` (`CAD_UP_AXIS`) | `file`, `y`, `z`                              | `--up-axis` (metadata only; the geometry is not rotated) |
+| `cadTessellation`           | `0` to `4`                                    | `--tess-lod`                                             |
+| `cadMaterials`              | `on`, `off`                                   | `--no-materials` when off                                |
+| `cadMetadata`               | `on`, `off`                                   | `--convert-metadata`                                     |
+| `cadCurves`                 | `on`, `off`                                   | `--convert-curves` (a 2D drawing holds curves only)      |
+| `cadRevitDetail`            | `0` (file default) to `3`                     | `--revit-lod`, Revit files only                          |
+| `cadInstancing`             | `none`, `reference`, `instanceable-reference` | `--instancing-style`                                     |
+| `cadComposition`            | `none`, `reference`, `payload`                | `--composition-style` (a `.usdz` output takes `none`)    |
+| `cadConstraints`            | `on`, `off`                                   | `--read-constraints`                                     |
+| `cadViewLayer`              | a name of up to 128 characters                | `--view-layer-name`                                      |
+
+### Limits
+
+The size check uses the job's memory and one factor per format family. Only files up to 1.3 MB were available to measure, and for those the converter's memory is a flat 0.9 GB, so the factors are conservative assumptions to be re-measured on a large assembly and a large Revit project: the limit of a size is `(0.9 x memory - 1.5 GiB) / factor`, with 50 for native CAD, 50 for AutoCAD and 75 for Revit. On the 30, 60 and 120 GiB jobs that admits native CAD and AutoCAD files of about 522 MB, 1,075 MB and 2,181 MB, and Revit files of about 348 MB, 717 MB and 1,454 MB. A Revit file of 2 GiB or more is refused on every job size (a limit of the Revit reader). A refusal names the file, its size, the limit, the format and the largest job size.
+
+STEP and STP files stay on the pipeline's existing STEP path (`enableStepInput`).
 
 ## Input Parameters
 

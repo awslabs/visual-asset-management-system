@@ -1,0 +1,20 @@
+# The AWS SDK of the native CAD target (the `batch-cad` stage of the Dockerfile). The Amazon Linux Lambda base
+# image carries boto3 and the Debian base does not, and the conversion code (lambda.py, native_cad.py) reads
+# and writes Amazon S3 with it. These four packages are the SDK's, at the versions of the repository's pipeline
+# test lock (backendPipelines/ci/uv.lock), with the hashes of that lock; the stage installs them with
+# `pip install --require-hashes --no-deps` beside requirements.txt, so the rest of the SDK's requirements
+# (jmespath, python-dateutil) come from requirements.txt. Regenerate from that lock:
+#   uv export --frozen --no-emit-project --no-dev --no-annotate   (in backendPipelines/ci) and keep boto3,
+#   botocore, s3transfer and urllib3. Nothing is added to this pipeline's uv.lock.
+boto3==1.43.126 \
+    --hash=sha256:5fda4a3dd2782c134a01d1678911962c2860dd8de8cd10bef168ba1507b371a9 \
+    --hash=sha256:dd701a973b02a73930e546a6a15d13edbfbedc3180bb3d55b0a88678c284ccd6
+botocore==1.43.126 \
+    --hash=sha256:2f2239a47025a2fa173cd145ab8803ac02b76114864bf5b66475ff1cb88e6b0a \
+    --hash=sha256:96996af07d8b703c3cdf44863f69c0b4b8b2d1cb6976c641986ced3e38c072f3
+s3transfer==0.19.3 \
+    --hash=sha256:24eb7535804306355e31c952a90022bf5b2f9d760f9a11062c7493a217c08553 \
+    --hash=sha256:8326acc3d056d7f7b8a37110c7d2aea41f67e83f6ae79cd3b5fbcca34c726406
+urllib3==2.8.0 \
+    --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3 \
+    --hash=sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63
