@@ -104,6 +104,10 @@ export function featureSwitchIsOn(config: unknown, featureSwitch: string): boole
  * present: with the union of the capability ids of the entries whose switch is on, or an empty list when
  * none is, which removes an exclusion a previous deploy asserted. A workflow no entry names is absent,
  * so its registration is unchanged. An empty entry list gives `{}`.
+ *
+ * Deleting an entry (rather than switching its feature off) needs no record here: the workflow is no longer
+ * named, the registration sends no list, and the import, which owns the field of a system trigger, clears
+ * a list a previous deploy stored when its request carries none (workflowTriggerService.set_trigger).
  */
 export function resolveTriggerExclusionOverrides(
     config: unknown,

@@ -27,7 +27,7 @@ class TestExcludeAssetCapabilitiesModel:
         assert _parse(excludeAssetCapabilities=["testCapA", "testCapB"]).excludeAssetCapabilities == [
             "testCapA", "testCapB"]
 
-    @pytest.mark.parametrize("bad", ["", "ab", "TestCap", "1testCap", "test-cap", "test cap", "a" * 65, 7, None])
+    @pytest.mark.parametrize("bad", ["", "ab", "TestCap", "1testCap", "test-cap", "test cap", "a" * 65, 7, None, "testCapA\n", "testCapA ", "\ntestCapA"])
     def test_an_id_that_is_not_a_capability_id_is_refused(self, bad):
         with pytest.raises(ValidationError):
             _parse(excludeAssetCapabilities=["testCapA", bad])

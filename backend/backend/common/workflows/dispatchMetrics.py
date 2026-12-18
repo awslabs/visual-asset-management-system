@@ -18,11 +18,17 @@ Counters (all unit Count):
 - ``LaunchesNotDispatchable``: fired triggers whose workflow is archived, disabled or has no record.
 - ``LaunchesExcludedByCapability``: fired triggers dropped because the asset holds a capability the trigger
   excludes (`triggerConfig.excludeAssetCapabilities`). No skipped-execution record is written for it.
+- ``LaunchesFailed``: launches that ended in any other way (an error status, no payload, an exception). One count
+  per launch the dispatcher attempted.
+- ``FilesDispatchFailed``: files whose dispatch raised outside a single launch (an unexpected error while matching
+  or launching). One count per file, whatever number of launches it lost, so it is not comparable with
+  ``LaunchesFailed``; the error is in the function's log.
+- ``MessagesRetried``: queue messages returned for another try because a registration or an asset read could not
+  be completed. Their files are counted in ``FilesSeen`` again on each receive.
 - ``LaunchesRateDeferred``: launches held back by the workflow's `systemConfig.launchRate` and sent back to the
   dispatch queue with a delay (one count per deferral, so a launch deferred three times counts three).
 - ``LaunchesRateDeadLettered``: launches that stayed over a limit through every deferral and were moved to the
   dispatch dead-letter queue with a reason. They are not lost: a redrive launches them.
-- ``LaunchesFailed``: launches that ended in any other way (an error status, no payload, an exception).
 
 A metric line is best-effort and never fails the dispatch.
 """
@@ -46,6 +52,8 @@ LAUNCHES_EXCLUDED_BY_CAPABILITY = "LaunchesExcludedByCapability"
 LAUNCHES_FAILED = "LaunchesFailed"
 LAUNCHES_RATE_DEFERRED = "LaunchesRateDeferred"
 LAUNCHES_RATE_DEAD_LETTERED = "LaunchesRateDeadLettered"
+FILES_DISPATCH_FAILED = "FilesDispatchFailed"
+MESSAGES_RETRIED = "MessagesRetried"
 
 METRIC_NAMES = (
     FILES_SEEN,
@@ -57,6 +65,8 @@ METRIC_NAMES = (
     LAUNCHES_FAILED,
     LAUNCHES_RATE_DEFERRED,
     LAUNCHES_RATE_DEAD_LETTERED,
+    FILES_DISPATCH_FAILED,
+    MESSAGES_RETRIED,
 )
 
 
