@@ -49,6 +49,8 @@ class ResourceParamKeys:
     ASSET_FILE_VERSION_HISTORY_STORAGE_TABLE = "dynamoTables/assetFileVersionHistoryStorage"
     ASSET_HISTORY_STORAGE_TABLE = "dynamoTables/assetHistoryStorage"
     SYNC_TRACKING_OUTBOUND_STORAGE_TABLE = "dynamoTables/syncTrackingOutboundStorage"
+    ASSET_DATA_CATALOG_STATE_STORAGE_TABLE = "dynamoTables/assetDataCatalogStateStorage"
+    ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE = "dynamoTables/assetDataCatalogQueryStorage"
     ASSET_FILE_METADATA_VERSIONS_STORAGE_TABLE = "dynamoTables/assetFileMetadataVersionsStorage"
     ASSET_FILE_METADATA_STORAGE_TABLE = "dynamoTables/assetFileMetadataStorage"
     AUTH_ENTITIES_STORAGE_TABLE = "dynamoTables/authEntitiesStorage"

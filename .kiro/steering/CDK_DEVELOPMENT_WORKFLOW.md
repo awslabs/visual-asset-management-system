@@ -80,7 +80,7 @@ CoreVAMSStack (root)
   +-- LambdaLayers
   +-- StorageResourcesBuilder (foundation: DynamoDB, S3, SNS, SQS, EventBridge, KMS, CloudWatch)
   |     |
-  |     +-- ResourceNamesBuilder (publishes 78 SSM resource-name parameters)
+  |     +-- ResourceNamesBuilder (publishes 80 SSM resource-name parameters)
   |     +-- AuthBuilder                                     -> storage, resourceNames
   |     +-- ApiBuilder (primary API route Lambda wiring)     -> storage, resourceNames
   |     +-- ApiBuilder2 (secondary API stack: Tags, Tag Types, Auth Constraints, asset history,
@@ -190,7 +190,7 @@ interface storageResources {
         errors: logs.LogGroup;
     };
     dynamo: {
-        // 58 DynamoDB tables -- see the interface at the top of storageBuilder-nestedStack.ts
+        // 60 DynamoDB tables -- see the interface at the top of storageBuilder-nestedStack.ts
         appFeatureEnabledStorageTable;
         assetLinksStorageTableV2;
         assetLinksMetadataStorageTable;
@@ -1246,6 +1246,12 @@ The 3D Basic Conversion sizes a COLLADA or USD scene from the file before its lo
 
 Claude Code counterpart: `backendPipelines/CLAUDE.md`, "Files a Model Input References".
 
+### **Direct Stamped Writes** (mirrors `backendPipelines/CLAUDE.md`)
+
+A pipeline that writes into an asset itself, rather than staging outputs for the workflow's write-back, stamps each object with `build_workflow_provenance_metadata(database_id, asset_id, change_user_id, workflow_id, workflow_execution_id)` (`backend/backend/common/workflows/workflowProvenance.py`) using the asset row's `databaseId` and `assetId` exactly, and sets `ACL: bucket-owner-full-control`. The helper returns the six keys `databaseid`, `assetid`, `vams-changesource` (`workflowExecution`), `vams-changeuserid` (`SYSTEM_USER` when none is given), `vams-changeworkflowid` and `vams-changeworkflowexecutionid`, and raises `ValueError` for an empty id. The pipeline vendors a byte-identical copy of the module (standard library only), guarded by an md5-parity test after `backendPipelines/system/genAiMetadata/lambda/tests/test_sysgenai_vendored_copies.py`.
+
+Bucket sync never rewrites such an object: it attributes the version by the asset location that holds its key, tags it and writes one history row, whose change source and workflow columns come from the stamp (`workflowExecution`; an unstamped write reads `direct`). The stamp is also what trigger chaining reads, so `chaining_allows_trigger` refuses the writing workflow. The pipeline also lists each write in `execution.outputs.json` ("Listing Direct Writes"), so the execution's output files name it. S3 user metadata takes ASCII only: botocore refuses a stamp whose `assetid` holds non-ASCII characters (`ParamValidationError`), so a direct write for such an asset must not be attempted with the stamp as built.
+
 ### **A Pipeline That Writes a Derived File Beside Its Input (TIF to COG Conversion)**
 
 `conversion/cogConvert/` is the worked example of a pipeline whose output is a second version of the same content, found again by name and by attribute:
@@ -1472,6 +1478,34 @@ four does not reach it. The Splat Toolbox entry point (`backendPipelines/3dRecon
 carries the helper with one addition: it also returns whether any output line reported a CUDA out-of-memory
 error, which names GPU memory in the failure cause. That copy is outside the no-drift set too, so carry a
 change to the helper into it by hand.
+
+### **Listing Direct Writes (`results/execution.outputs.json`)** (mirrors `backendPipelines/CLAUDE.md`)
+
+`outputS3AssetResultsPath` holds small text reports only, with one exception: the reserved `execution.outputs.json`, which process-output reads as JSON up to 8 MiB and still records as a results row truncated past `MAX_TEXT_FIELD_BYTES`. A JSON report that can outgrow `MAX_TEXT_FIELD_BYTES` puts its counts before its arrays, so the stored start keeps them.
+
+A pipeline that writes files into the output asset itself (rather than staging them under `outputS3AssetFilesPath` for the write-back) lists those writes in `execution.outputs.json` directly under `outputS3AssetResultsPath`, so the execution's output files name them. Schema v1:
+
+```json
+{
+    "schemaVersion": 1,
+    "directWrites": [
+        { "relativeFileKey": "/catalog/schema.json", "versionId": "<S3 VersionId>", "bytes": 120 },
+        {
+            "relativeFileKey": "/catalog/parts/p-0.parquet",
+            "versionId": "<S3 VersionId>",
+            "unchangedCopy": true
+        }
+    ],
+    "directWritesOmitted": 0
+}
+```
+
+-   `relativeFileKey` (asset-relative, with or without the leading `/`) and `versionId` are non-empty strings; `unchangedCopy` is an optional boolean and `bytes` an optional non-negative integer; `directWritesOmitted` is an optional non-negative integer (entries the pipeline did not list). A boolean is never read as an integer, and fields outside v1 are ignored.
+-   The process-output step reads the file on the asset write-back path with one ranged GET of at most 8 MiB (`EXECUTION_OUTPUTS_MANIFEST_MAX_BYTES`). A larger, malformed or unreadable file fails the execution (`EXECUTION_OUTPUTS_MANIFEST_FAILURE`). The results-only path (`outputLocationType: none`) does not read it. Like `execution.status.json`, the file is also recorded as an ordinary results row (truncated past `MAX_TEXT_FIELD_BYTES`).
+-   Each entry becomes an output-file row of type `directWrite` (`directWriteCopy` for `unchangedCopy`), listed after the staged rows. `s3Key`, `s3VersionId` and `assetFileVersionId` name the asset file itself (the entry's `versionId`); `fileSize` is set only from `bytes`.
+-   An entry is not recorded, and is counted in the result log (`DIRECT_WRITES_DROPPED_NOTE`), when its path is not a file of the output asset: a URL or `s3:` path, `/` or a folder path, a `..` segment, a first segment named like the asset or run bucket, a key outside the asset's location, a path with an empty segment (`//`, logged as `emptySegment`; it is never folded onto the path without it), a key another asset's nested location holds, and any entry for an asset whose location is a single file. Drops are logged per reason with counts, never a path.
+-   Direct-write rows share the 10,000-row output-file cap (`MAX_RECORDED_OUTPUT_FILE_ROWS`) with the staged rows, which come first. A run that reaches the cap, or whose manifest has `directWritesOmitted` above 0, carries `OUTPUT_ROWS_TRUNCATED_NOTE` on its result log.
+-   A run that waits for large-output copies saves the result-log notes and the omitted count with its ingestion state (`resultLogNotes`, `directWritesOmitted`), and its finalize step records them.
 
 ### **Publishing an Embedding for Vector Search (`vector.embedding.ready`)**
 
@@ -2977,6 +3011,10 @@ A fifth GLOBAL default, `fileMetadata` (ID `default-file-metadata-schema`), come
 
 Every deploy-time seed `AwsCustomResource` (the auth defaults, the system and admin users, the metadata schema defaults and the feature-switch rows) sets `serviceTimeout: SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT` (`infra/lib/helper/seedCustomResource.ts`, 10 minutes, above the provider function's own timeout), so a response CloudFormation does not register fails the stack operation within minutes instead of after its one-hour default. A new seed sets it too. Test: `infra/test/platform/seedCustomResourceServiceTimeout.test.ts`.
 
+**Operational alarms.** An alarm a stack adds on a dead-letter queue or a function metric is built with `queueBacklogAlarm` or `functionMetricAlarm` (`infra/lib/helper/operationalAlarms.ts`, mirrors `infra/CLAUDE.md`). They give it the DLQ form (5-minute `Maximum`, above 0, one period, missing data not breaching), a name carrying the deployment (`${config.name}-${config.app.baseStackName}-<suffix>`), and no alarm action, since VAMS has no notification topic and operators attach their own. The alarms that predate the helper build the same form inline: the bucket-sync rejected-queue alarm (`bucketSyncRejectedQueueAlarm` in `nestedStacks/storage/storageBuilder-nestedStack.ts`, on a queue that holds events bucket sync could not attribute to one asset, not on a dead-letter queue), the bucket-sync created and deleted DLQ alarms in the same file, the search indexer DLQ alarms (`nestedStacks/searchAndIndexing/searchBuilder-nestedStack.ts`), the vector indexing DLQ alarms (`nestedStacks/searchAndIndexing/constructs/vectorIndexing-construct.ts`) and the large object copy reconcile DLQ alarm (`lambdaBuilder/assetFunctions.ts`). `LargeObjectCopyExecutionsFailedAlarm` (`lambdaBuilder/assetFunctions.ts`) uses a 5-minute `Sum` of failed executions, so it is not in the DLQ form. Test: `infra/test/platform/operationalAlarms.test.ts`.
+
+**Core modules without an add-on lane.** A new core module that an add-on calls but that has no add-on counterpart (a shared helper) is added to `CORE_FILES_WITHOUT_ADDON_LANE` in `infra/test/addon/addonCoreSeparation.test.ts`, which fails on any add-on name in it.
+
 ### **Security Helper Integration**
 
 #### **What the Security Helpers Do**
@@ -3958,7 +3996,7 @@ When making CDK infrastructure changes, update the corresponding documentation a
 -   **New config option** → Update `documentation/docusaurus-site/docs/deployment/configuration-reference.md`
 -   **New config option** → Also mirror it into the interactive **ConfigBuilder** component (`documentation/docusaurus-site/src/components/ConfigBuilder/`) so the config generator stays in sync — see the component `README.md` for which files to touch (`schema.ts`, `defaults.ts`, `validation.ts`, `derived.ts`), then confirm the `infra/test/config/configBuilderSync.test.ts` drift check passes. An add-on field in the add-on config lane (`infra/config/addon/`) goes in its ConfigBuilder module `ConfigBuilder/addon/<addon>.ts` instead (fields, presets, rules, VPC-requiring features and normalizations, joined by `ConfigBuilder/addon/index.ts`), which the drift check covers with the files it splices into; its interface walker follows `config.ts`'s imports into `config/addon/`. The drift check only verifies `schema.ts` fields and `defaults.ts` presets — it covers **neither** `validation.ts` nor `derived.ts`, so both are kept in sync by review, not by the test. New/changed `getConfig()` validation logic must be hand-ported into `validation.ts` (an add-on module's rule into its ConfigBuilder module): a missing rule leaves the ConfigBuilder approving a config that then fails `cdk synth`, which is worse than no validation because the operator was told it was valid. `getConfig()` auto-mutations — assignments that rewrite the operator's config — must be mirrored into `derived.ts` when added or changed, and **deleted** from it when removed from `getConfig()`; a leftover mutation makes the builder keep rewriting the downloaded `config.json` in a way the deployment does not. Any `getConfig()` normalization is mirrored in `derived.ts`, or in the add-on's ConfigBuilder module for an add-on field (`applyDerived()` runs each one through `applyAddonDerived()`); nothing else may be. The core part of `applyDerived()` performs one auto-mutation today: the absent-key default of `useSystemGenAiMetadata.bedrockModels.inference.temperature`, which `getConfig()` resolves to `null` for a model that refuses a temperature (`BEDROCK_MODELS_WITHOUT_TEMPERATURE`), written when such a model is chosen and the field still holds the preset's `0.2` or is cleared; an add-on's steering names any normalization its module mirrors. Where `getConfig()` rejects a feature combination instead of assigning, the mirror is an error rule in `validation.ts` — a feature added to a constraint list such as the VPC-requiring set goes into that file's `VPC_REQUIRING_FEATURES` table (or the add-on module's list that `ADDON_VPC_REQUIRING_FEATURES` joins in), not into `derived.ts`. Two exclusions: rules reading a value the browser cannot see are out of scope — notably the `app.iamRoleConfig` checks, which validate the contents of `infra/config/policy/iamRoleConfig.json`. When checking the port, compare the config FIELD PATHS each rule references; the two files word the same rule differently, so matching on message text under-reports drift.
 -   **New pipeline** → Create page in `pipelines/`, update `pipelines/overview.md` (built-in table **and** the VPC chart), `overview/features.md` (table and spelled-out count), `sidebars.ts`; when the pipeline adds a licensed dependency, base image, or model, add license entries to **both** `additional/notices.md` and the repo-root `NOTICE.md`. A pipeline whose bundle carries `isSystem: true` is also listed in `pipelines/system-pipelines.md`.
--   **New DynamoDB table** → Update `architecture/aws-resources.md`, `architecture/data-model.md`; add the resource-name constant to `infra/common/resourceParamKeys.ts`, `backend/backend/common/resourceNames.py`, AND `infra/deploymentDataMigration/tools/ssm_resource_lookup.py` (data-migration scripts resolve names from the published SSM parameters), then register the descriptor in `resourceNameRegistry` in `storageBuilder-nestedStack.ts`. Same three-way constants update for new audit CloudWatch log groups. Deprecated tables kept for migration move to `RESOURCE_PARAM_KEYS.dynamoTablesLegacy` (published under `dynamoTables/legacy/`). An add-on table is created in the add-on's own nested stack, spreading `addonDynamoDbTableDefaults(kmsKey)` (`infra/lib/nestedStacks/addon/addonStackHelpers.ts`, held to the core table properties by `infra/test/addon/addonDynamoDbTableDefaults.test.ts`) with the storage key imported by ARN, and its name goes in the add-on lane instead: a key in `infra/common/addonResourceParamKeys.ts`, mirrored in `AddonResourceKeys` (`backend/backend/common/addonResourceNames.py`), published by the add-on stack with `publishAddonResourceName()` under `resourceNames/addon/`; `ssm_resource_lookup.py` carries no add-on key, and the table is documented on the add-on's resources page.
+-   **New DynamoDB table** → Update `architecture/aws-resources.md`, `architecture/data-model.md`; add the resource-name constant to `infra/common/resourceParamKeys.ts`, `backend/backend/common/resourceNames.py`, AND `infra/deploymentDataMigration/tools/ssm_resource_lookup.py` (data-migration scripts resolve names from the published SSM parameters), then register the descriptor in `resourceNameRegistry` in `storageBuilder-nestedStack.ts`. Same three-way constants update for new audit CloudWatch log groups. Deprecated tables kept for migration move to `RESOURCE_PARAM_KEYS.dynamoTablesLegacy` (published under `dynamoTables/legacy/`). An add-on table is created in the add-on's own nested stack, spreading `addonDynamoDbTableDefaults(kmsKey)` (`infra/lib/nestedStacks/addon/addonStackHelpers.ts`, held to the core table properties by `infra/test/addon/addonDynamoDbTableDefaults.test.ts`) with the storage key imported by ARN, and its name goes in the add-on lane instead: a key in `infra/common/addonResourceParamKeys.ts`, mirrored in `AddonResourceKeys` (`backend/backend/common/addonResourceNames.py`), published by the add-on stack with `publishAddonResourceName()` under `resourceNames/addon/`; `ssm_resource_lookup.py` carries no add-on key, and the table is documented on the add-on's resources page. Exception: a table whose records must outlive an add-on's disable is created in the storage stack with a generic name, follows the core steps (three-way constants included), and is granted only by the add-on's Lambda builders.
 -   **New or changed S3 bucket** → Update the Amazon S3 Buckets table in `architecture/aws-resources.md` (including its removal policy and whether it has a custom/fixed name) and the bucket list in `deployment/uninstall.md`
 -   **New or changed CloudWatch log group** → Update the Amazon CloudWatch section in `architecture/aws-resources.md` and the log group cleanup in `deployment/uninstall.md`
 -   **New nested stack** → Update `architecture/details.md`
@@ -4304,6 +4342,12 @@ VAMS deploys to `aws`, `aws-us-gov`, `aws-eusc` (EU Sovereign Cloud, region `eus
 9. **IAM resource matching is case-sensitive, and the log-read grant is config-driven.** The execution logs view (`executionLogs`) reads registered sub-process logs only from the groups in `app.pipelines.executionLogReadPrefixes`, used verbatim as IAM resource names (`workflowFunctions.ts` `buildExecutionLogsFunction`), plus the shared workflow log group and the `*<name>*` pattern; the list and details reconcile reads only those two. The default list carries both state-machine casings (`/aws/vendedlogs/VAMSStateMachine-*`, `/aws/vendedlogs/VAMSstateMachine-*`), `/aws/vendedlogs/Pipelines/*`, AWS Batch's default container group `/aws/batch/job` (`infra/lib/helper/batchJobLogGroup.ts` names it) and `/aws/sagemaker/TrainingJobs`. A pipeline writing to a group outside the list still runs but its log source reads `denied` — reuse an existing casing or `/aws/vendedlogs/Pipelines/*`, or add the group to the configured list (templates and `DEFAULT_EXECUTION_LOG_READ_PREFIXES` together). `getConfig()` rejects `*`, `/`, `/aws/*` and anything outside `/aws/`.
 
 10. **A VPC-attached resource changes the CIDR and IP planning.** A new or changed interface endpoint, Lambda VPC placement, AWS Batch/Amazon ECS/Amazon EKS compute environment (or its `maxvCpus`), Amazon EFS mount target, load balancer, OpenSearch domain or add-on placement changes how many addresses each subnet holds. In the same change, re-derive the figures and update the CIDR and IP planning in `documentation/docusaurus-site/docs/architecture/networking.md` ("CIDR and IP Address Planning") and the IP-address column of the Subnet Requirements table in `documentation/docusaurus-site/docs/deployment/configuration-reference.md`; a feature that needs no VPC is listed there under "Options That Need No VPC". Check that the smallest `vpcCidrRange` the document gives still synthesizes (with the default masks a /22 for isolated subnets only, a /21 with the private and public groups or 3 zones; the recommended masks /22, /24, /26 need a /20): `computeSubnetLayout()` in `lib/helper/vpcSubnetLayout.ts` gives the figures and `test/vpc/vpcSubnetLayout.test.ts` checks it against the real VPC builder. A change to a subnet mask default is a subnet replacement on every deployment and needs a migration path.
+
+11. **`AWS::Glue::Database` takes `DatabaseInput.Name`, never `DatabaseName`.** GovCloud's older Glue resource schema rejects the top-level `DatabaseName`; use the L1 `CfnDatabase` with `databaseInput.name` in every partition. **Not yet validated in a deployment:** no VAMS stack uses this today; validate in GovCloud and EU Sovereign (a paired synth test or a deploy) before relying on it.
+
+12. **No JSON log format for Lambda when `govCloud.enabled`.** GovCloud Lambda rejects the `LoggingConfig` JSON format; gate `loggingFormat: JSON` (or a log level that implies it) on `!config.app.govCloud.enabled`, which also covers EU Sovereign. **Not yet validated in a deployment:** no VAMS stack uses this today; validate in GovCloud and EU Sovereign (a paired synth test or a deploy) before relying on it.
+
+13. **Schema or API availability is not proof of tag support.** A resource type can list `Tags` and still reject them in another partition (`AWS::Lambda::EventSourceMapping`, item 1). Find a paired synth test or a deployed precedent before relying on stack tags reaching a new resource type there.
 
 ### **Verifying a partition change**
 

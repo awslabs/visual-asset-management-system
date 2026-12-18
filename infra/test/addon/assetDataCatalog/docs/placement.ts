@@ -14,7 +14,7 @@ import type { AddonDocsAllowance } from "../../../docs/support/addonDocsPlacemen
 
 export const addon = "Asset Data Catalog";
 
-export const pageDir = "developer/asset-data-catalog";
+export const pageDir = "developer/addon/asset-data-catalog";
 
 export const identifiers: RegExp[] = [
     // API routes: /addon/data-catalog/...
@@ -27,7 +27,7 @@ export const identifiers: RegExp[] = [
     // Functions and audit actions: assetDataCatalogFileSync, assetDataCatalogLaunch, ...
     /\bassetDataCatalog[A-Z]\w*/,
     // Tables and Glue databases.
-    /\bDataset(CatalogState|Query)StorageTable\b/,
+    /\bAssetDataCatalog(State|Query)StorageTable\b/,
     /\bvams_data_catalog_/,
     // The catalog system pipeline and its trigger value.
     /\bsystem-asset-data-catalog\b/,
@@ -38,7 +38,18 @@ export const identifiers: RegExp[] = [
     // first such link.
 ];
 
-// No core page names the add-on yet: the registry row in developer/addons-overview.md (section
+// Two core pages carry rule-mandated allowances for the add-on tables (below). The registry row in developer/addons-overview.md (section
 // "## Current add-ons") is added with the PR that ships the add-on, together with its allowance:
 // { page: "developer/addons-overview.md", sections: ["## Current add-ons"], reason: "Registry: the add-on's row in the table of add-ons." }.
-export const allowed: AddonDocsAllowance[] = [];
+export const allowed: AddonDocsAllowance[] = [
+    {
+        page: "architecture/aws-resources.md",
+        sections: ["### Asset Data Catalog Tables (core storage)"],
+        reason: "Rule-mandated: the two add-on state tables the core storage stack creates (documented exception), listed with every DynamoDB table.",
+    },
+    {
+        page: "deployment/uninstall.md",
+        sections: ["## Step 3: Delete DynamoDB tables"],
+        reason: "Rule-mandated: the retained add-on tables a teardown deletes, named where the page deletes DynamoDB tables.",
+    },
+];

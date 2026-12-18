@@ -61,8 +61,8 @@ LOCK_SCOPE_BY_RESTRICTION = {
 LOCKING_RESTRICTIONS = frozenset(LOCK_SCOPE_BY_RESTRICTION)
 
 # The 400 body a conflicting launch answers with. Generic on purpose: the contested key and the holder
-# are logged server-side, never echoed. The CLI maps the response by the substrings "already running" /
-# "conflicting execution".
+# are logged server-side, never echoed. The CLI maps the response by its code (EXECUTION_LOCK_CONFLICT),
+# falling back to the substrings "already running" / "conflicting execution".
 LOCK_CONFLICT_MESSAGE = "A conflicting execution of this workflow is already running."
 LOCK_CONFLICT_MESSAGE_BY_SCOPE = {
     LOCK_SCOPE_ASSET: "A conflicting execution of this workflow is already running for this asset.",

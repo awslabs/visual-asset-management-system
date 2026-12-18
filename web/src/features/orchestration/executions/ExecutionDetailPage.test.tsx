@@ -8,7 +8,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import ExecutionDetailPage from "./ExecutionDetailPage";
+import ExecutionDetailPage, { outputFileTypeLabel } from "./ExecutionDetailPage";
 import type { ExecutionDetail } from "../types";
 
 // Mock Monaco editor
@@ -536,6 +536,43 @@ describe("ExecutionDetailPage", () => {
         expect(within(table).getByText("/small.glb").closest("td")).not.toHaveTextContent(
             "Ingested"
         );
+    });
+
+    it("labels each output file's type and keeps the server's order", async () => {
+        renderDetail({
+            outputs: {
+                files: [
+                    {
+                        relativeFilePath: "catalog/schema.json",
+                        fileType: "directWrite",
+                        assetFileVersionId: "v-direct",
+                    },
+                    {
+                        relativeFilePath: "catalog/parts/p-0.parquet",
+                        fileType: "directWriteCopy",
+                        assetFileVersionId: "v-copy",
+                    },
+                    { relativeFilePath: "a.glb", fileType: "file", assetFileVersionId: "v-file" },
+                ],
+            } as any,
+        });
+        await userEvent.click(await screen.findByRole("tab", { name: /Outputs/i }));
+        const table = screen.getByRole("table", { name: "Output files" });
+        const bodyRows = within(table).getAllByRole("row").slice(1);
+        expect(bodyRows.map((row) => within(row).getAllByRole("cell")[1].textContent)).toEqual([
+            "Written directly",
+            "Copied unchanged",
+            "file",
+        ]);
+        expect(within(bodyRows[0]).getByText("v-direct")).toBeInTheDocument();
+    });
+
+    it("outputFileTypeLabel names the direct-write types and shows any other as stored", () => {
+        expect(outputFileTypeLabel("directWrite")).toBe("Written directly");
+        expect(outputFileTypeLabel("directWriteCopy")).toBe("Copied unchanged");
+        expect(outputFileTypeLabel("preview")).toBe("preview");
+        expect(outputFileTypeLabel("somethingNew")).toBe("somethingNew");
+        expect(outputFileTypeLabel(undefined)).toBe("—");
     });
 
     it("marks a truncated input section where it is rendered, not only in the banner", async () => {

@@ -124,6 +124,8 @@ class ResourceKeys:
     ASSET_FILE_METADATA_STORAGE_TABLE = ResourceParamKey("dynamoTables/assetFileMetadataStorage", ("ASSET_FILE_METADATA_STORAGE_TABLE_NAME",))
     ASSET_HISTORY_STORAGE_TABLE = ResourceParamKey("dynamoTables/assetHistoryStorage", ("ASSET_HISTORY_STORAGE_TABLE_NAME",))
     SYNC_TRACKING_OUTBOUND_STORAGE_TABLE = ResourceParamKey("dynamoTables/syncTrackingOutboundStorage", ("SYNC_TRACKING_OUTBOUND_STORAGE_TABLE_NAME",))
+    ASSET_DATA_CATALOG_STATE_STORAGE_TABLE = ResourceParamKey("dynamoTables/assetDataCatalogStateStorage", ("ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME",))
+    ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE = ResourceParamKey("dynamoTables/assetDataCatalogQueryStorage", ("ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE_NAME",))
     AUTH_ENTITIES_STORAGE_TABLE = ResourceParamKey("dynamoTables/authEntitiesStorage", ("AUTH_TABLE_NAME", "AUTH_ENTITIES_TABLE"))
     COMMENT_STORAGE_TABLE = ResourceParamKey("dynamoTables/commentStorage", ("COMMENT_STORAGE_TABLE_NAME",))
     CONSTRAINTS_STORAGE_TABLE = ResourceParamKey("dynamoTables/constraintsStorage", ("CONSTRAINTS_TABLE_NAME",))

@@ -4696,9 +4696,8 @@ paths:
                 array reports the non-fatal observations - a pipeline declaring a metadata type the run
                 named no source for, an entity bounded by the per-entity metadata limits, an entity
                 emptied by the total per-execution metadata bound, a metadata-source database whose
-                metadata could not be read, a pipelineExecutionParameters key that names no pipeline
-                of the workflow (its parameters are not used), and a metadataSourceDatabaseId the run
-                did not use because it also supplied input files.
+                metadata could not be read, and a metadataSourceDatabaseId the run did not use because
+                it also supplied input files.
             requestBody:
                 required: true
                 content:
@@ -4797,9 +4796,7 @@ paths:
                                     description: >
                                         Per-pipeline execution parameters, keyed by pipelineId. At most 100
                                         entries, matching the workflow's own cap on specifiedPipelines. Each key
-                                        must be a valid pipeline identifier and each value an object. A key that
-                                        names no pipeline of the workflow is not used, and the response warnings
-                                        name it.
+                                        must be a valid pipeline identifier and each value an object.
                                     additionalProperties:
                                         type: object
                                         properties:
@@ -4861,7 +4858,8 @@ paths:
                         execution holds on one of the selected assets, files, or file versions; the
                         message is "A conflicting execution of this workflow is already running for this
                         asset.", "... for this file." or "... for this file version." and names no
-                        execution, asset or file), a recorded
+                        execution, asset or file; the body also carries
+                        code: EXECUTION_LOCK_CONFLICT), a recorded
                         set of inputs too large to store (fewer or shorter template tag values and
                         metadata-source entities), and an input file's asset that is quarantined
                         without an exception when the deployment sets
@@ -4880,7 +4878,9 @@ paths:
                     content:
                         application/json:
                             schema:
-                                $ref: '#/components/schemas/error'
+                                oneOf:
+                                    - $ref: '#/components/schemas/error'
+                                    - $ref: '#/components/schemas/executionLockConflictError'
                 "403":
                     description: Not authorized (API, the workflow, a referenced pipeline, an input-file asset, a metadata-source asset, a named metadata-source database, or the output asset).
                     content:
@@ -9160,11 +9160,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                     message:
                                         $ref: '#/components/schemas/executeWorkflowResponse'
                 "400":
-                    description: An invalid executionGroupId or request body, a stored configuration value too large to reproduce exactly, the reconstructed execution failing the execute route's validation, a deployment in which re-run is not available, or an input file's asset that is quarantined without an exception when the deployment sets app.compliance.quarantineBlocksDownload ("Asset is quarantined and its files cannot be used as workflow input", as on the execute route).
+                    description: An invalid executionGroupId or request body, a stored configuration value too large to reproduce exactly, the reconstructed execution failing the execute route's validation, a deployment in which re-run is not available, or an input file's asset that is quarantined without an exception when the deployment sets app.compliance.quarantineBlocksDownload ("Asset is quarantined and its files cannot be used as workflow input", as on the execute route), or a re-run the workflow's concurrency restriction refused (the execute route's lock-conflict body, with `code` EXECUTION_LOCK_CONFLICT).
                     content:
                         application/json:
                             schema:
-                                $ref: '#/components/schemas/error'
+                                oneOf:
+                                    - $ref: '#/components/schemas/error'
+                                    - $ref: '#/components/schemas/executionLockConflictError'
                 "403":
                     description: Not authorized (API on this route or on the workflow's execute route, or the caller cannot view the original execution).
                     content:
@@ -16288,6 +16290,19 @@ components:
                     type: string
             required:
                 - message
+        executionLockConflictError:
+            type: object
+            required:
+                - message
+                - code
+            properties:
+                message:
+                    type: string
+                    example: A conflicting execution of this workflow is already running for this file version.
+                code:
+                    type: string
+                    enum:
+                        - EXECUTION_LOCK_CONFLICT
         mirisStreamError:
             type: object
             properties:
@@ -16753,7 +16768,7 @@ components:
                     description: "Output rows only: the asset-relative output file path."
                 fileType:
                     type: string
-                    description: "Output rows only: 'file' or 'preview'."
+                    description: "Output rows only: 'file', 'preview', 'directWrite' or 'directWriteCopy'."
                 fileSize:
                     type: integer
                     description: "Output rows only: size in bytes, when known."
