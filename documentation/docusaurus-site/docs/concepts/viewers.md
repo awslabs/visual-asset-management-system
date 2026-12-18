@@ -335,7 +335,7 @@ The Point Cloud Labels Viewer shows a point cloud together with the 3D boxes tha
 | A version of the file is open                  | The boxes from the detections file (at the asset version when one is open), and a notice that the points are not versioned and come from the latest run |
 | The boxes describe another version of the file | A notice that the boxes are from a different version, with the advice to run the workflow again                                                         |
 
-The viewer holds at most 3 million points in the browser. A larger cloud is thinned by the pipeline, and the viewer says how many points it shows. It does not edit boxes, select regions or train a model. The tiles of points come from the file's preview data written by the pipeline, so a file that was labeled before the pipeline wrote them shows its boxes without points until it is labeled again.
+The pipeline writes a seeded, uniform sample of at most 5 million points, and the viewer holds up to 5 million points in the browser (roughly 140 MB of memory in colour mode, up to 200 MB in the other colour modes, plus the graphics memory). A cloud larger than that is thinned by the pipeline, and the viewer says how many points it shows. It does not edit boxes, select regions or train a model. The tiles of points come from the file's preview data written by the pipeline, so a file that was labeled before the pipeline wrote them shows its boxes without points until it is labeled again.
 
 ## SuperSplat editor
 
