@@ -79,7 +79,7 @@ most 1,000,000 points and detail tiles of at most 500,000 that hold the rest of 
 coordinates and a float64 `origin`) and an `index.json` last, after the sidecar and the attributes. It reads the
 file once in chunks with a seeded sample, so memory is the sample plus one chunk on either route. A failure is
 logged and recorded in `results/viewer-tiles-not-written.json` (never the status file); it never fails the run. The `VIEWER_TILES` template tag
-(`viewerTiles` option, default on) turns it off. The job role may only put and abort multipart uploads under
+(`viewerTiles` option, default on) turns it off. The folder is bound to the run's input (`{databaseId}/{input key}/preview/PointCloudLabels/`, checked in `pclLaunchOptions.viewer_tiles_location` and again in the container); the job role may only put and abort multipart uploads under
 `*/preview/PointCloudLabels/*` in the auxiliary bucket. The format is in the docs page.
 
 ## Tiled scans: progress and early refusal

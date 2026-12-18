@@ -56,6 +56,8 @@ MAX_DETAIL_TILE_POINTS = 500_000
 # Cap on the points the tiles hold in total, the overview included (``tiledPoints``). 5,000,000 points are
 # 140 MB of tile files at the widest format (28 bytes a point), so a scan of any size writes at most about
 # 140 MB, in the overview and at most 8 detail tiles, and the sample the pass holds stays under about 400 MB.
+# The 8 follows from the limits: the rest after the overview is at most 4,000,000 points, and halving it until
+# each piece holds at most 500,000 gives at most 8 pieces. Other limits give the count the halving gives.
 # The web package's POINT_BUDGET in web/src/visualizerPlugin/viewers/PointCloudLabelsViewerPlugin/tileParsing.ts
 # is the same number, so a set written here always loads whole.
 MAX_TILED_POINTS = 5_000_000
@@ -328,6 +330,18 @@ def is_tile_folder(object_dir):
         return False
     return ".." not in object_dir.split("/") and "//" not in object_dir and not object_dir.startswith("/") \
         and "\x00" not in object_dir
+
+
+def input_tile_folder(database_id, input_key):
+    """``{databaseId}/{input key}/preview/PointCloudLabels/``, the one folder an input file's tiles go to.
+
+    The key is the input object's full key in its asset bucket, as the manifest's ``auxPreviewPrefix`` has it
+    (``{databaseId}/{file key}/preview``) plus the tile folder. ``None`` when either part is empty."""
+    database = (database_id or "").strip("/")
+    key = (input_key or "").lstrip("/")
+    if not database or not key or key.endswith("/"):
+        return None
+    return f"{database}/{key}/preview/{FOLDER_NAME}/"
 
 
 def _object_dir(object_dir):

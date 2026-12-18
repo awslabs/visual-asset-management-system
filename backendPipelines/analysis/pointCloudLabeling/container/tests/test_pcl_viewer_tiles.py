@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from conftest import pcl
 
-TILE_DIR = "asset-db/assets/asset1/survey/north/scan.laz/preview/PointCloudLabels/"
+TILE_DIR = "dbX/assets/asset1/survey/north/scan.laz/preview/PointCloudLabels/"
 SIDECAR_KEY = "pipelines/p/out/files/survey/north/scan.laz.detections.json"
 STATUS_KEY = "pipelines/p/out/results/execution.status.json"
 NOTE_KEY = "pipelines/p/out/results/viewer-tiles-not-written.json"
@@ -413,6 +413,7 @@ def test_folder_check_accepts_only_the_tile_folder(up):
 # -- the labeling run ---------------------------------------------------------------------------
 
 def tiles_job(job, up, monkeypatch, points=3_000, options=None):
+    job.params["databaseId"] = "dbX"
     job.params["viewerTiles"] = {"bucketName": "aux-bucket", "objectDir": TILE_DIR}
     if options is not None:
         job.params["options"].update(options)
@@ -461,7 +462,7 @@ def test_a_launch_with_no_tile_location_writes_no_tiles(job, up, monkeypatch):
 
 def test_a_tile_location_outside_the_tile_folder_is_not_written_to(job, up, monkeypatch):
     seen = tiles_job(job, up, monkeypatch)
-    job.params["viewerTiles"]["objectDir"] = "asset-db/assets/asset1/survey/north/scan.laz/preview/PotreeViewer/"
+    job.params["viewerTiles"]["objectDir"] = "dbX/assets/asset1/survey/north/scan.laz/preview/PotreeViewer/"
     assert job.run() == 0
     assert not seen and not [key for (bucket, key) in job.store if bucket == "aux-bucket"]
 
@@ -575,3 +576,46 @@ def test_tiled_points_counts_the_overview_and_stays_under_the_cap(up):
     assert document["tiledPoints"] <= 5_000
     assert document["tiledPoints"] == sum(t["pointCount"] for t in document["tiles"])
     assert document["thinned"] is True
+
+
+@pytest.mark.parametrize("folder", [
+    "dbOther/assets/asset1/survey/north/scan.laz/preview/PointCloudLabels/",
+    "dbX/assets/asset1/survey/north/other.laz/preview/PointCloudLabels/",
+    "dbX/assets/asset1/survey/north/scan.laz.bak/preview/PointCloudLabels/",
+    "dbX/assets/asset1/survey/north/scan.laz/sub/scan.laz/preview/PointCloudLabels/",
+    "dbX/x/assets/asset1/survey/north/scan.laz/preview/PointCloudLabels/",
+    "dbX/assets/asset1/survey/north/scan.laz/preview/a.glb/preview/PointCloudLabels/",
+    "dbX/assets/asset1/survey/north/scan.laz/",
+])
+def test_a_folder_that_is_not_the_inputs_own_gets_no_tiles(job, up, monkeypatch, folder):
+    seen = tiles_job(job, up, monkeypatch)
+    job.params["viewerTiles"]["objectDir"] = folder
+    assert job.run() == 0
+    assert not seen and not [key for (bucket, key) in job.store if bucket == "aux-bucket"]
+    assert ("out-bucket", SIDECAR_KEY) in job.store
+
+
+def test_the_inputs_own_folder_is_accepted(job, up, monkeypatch):
+    seen = tiles_job(job, up, monkeypatch)
+    assert job.run() == 0 and seen
+    assert ("aux-bucket", TILE_DIR + "index.json") in job.store
+
+
+def test_a_launch_without_a_database_id_gets_no_tiles(job, up, monkeypatch):
+    seen = tiles_job(job, up, monkeypatch)
+    del job.params["databaseId"]
+    assert job.run() == 0 and not seen
+
+
+def test_an_input_that_is_not_in_its_assets_own_bucket_gets_no_tiles(job, up, monkeypatch):
+    seen = tiles_job(job, up, monkeypatch)
+    job.params["inputAsset"]["assetRootBucket"] = "other-bucket"
+    assert job.run() != 0 or not seen
+    assert not [key for (bucket, key) in job.store if bucket == "aux-bucket"]
+
+
+def test_the_input_folder_helper(up):
+    helper = pcl("viewer_tiles").input_tile_folder
+    assert helper("db", "a/b.laz") == "db/a/b.laz/preview/PointCloudLabels/"
+    assert helper("/db/", "/a/b.laz") == "db/a/b.laz/preview/PointCloudLabels/"
+    assert helper("", "a/b.laz") is None and helper("db", "") is None and helper("db", "a/") is None
