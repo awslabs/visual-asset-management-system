@@ -252,3 +252,42 @@ class TestHelpNamesComeFromConstants:
         out = ' '.join(cli_runner.invoke(database, ['update', '--help']).output.split())
         for name in ('NOT_AVAILABLE', 'NOT_AVAILABLE_FOR_DATABASE', 'DEFAULT_NOT_ALLOWED'):
             assert getattr(constants, f'ERROR_CODE_CAPABILITY_{name}') in out
+
+
+SECURE_CONFIG_CAPABILITIES = [
+    {'id': 'synthCap', 'kind': 'optIn', 'label': 'Synthetic', 'description': 'A synthetic capability.',
+     'filesConsidered': [], 'produces': [], 'removalEffect': 'Nothing is deleted.', 'available': True},
+    {'id': 'otherCap', 'kind': 'optOut', 'label': 'Other', 'description': '', 'filesConsidered': [],
+     'produces': [], 'removalEffect': '', 'available': False},
+]
+
+
+class TestCapabilitiesCommand:
+    """`assets capabilities` lists what the deployment offers, from the same /secure-config answer the web reads."""
+
+    def test_json_output_carries_the_entries_unchanged(self, cli_runner, assets_command_mocks):
+        with assets_command_mocks as mocks:
+            mocks['api_client'].get_secure_config.return_value = {
+                'featuresEnabled': 'X', 'assetCapabilities': SECURE_CONFIG_CAPABILITIES}
+            result = cli_runner.invoke(cli, ['assets', 'capabilities', '--json-output'])
+            assert result.exit_code == 0, result.output
+            assert json.loads(result.output[result.output.index('{'):]) == {
+                'assetCapabilities': SECURE_CONFIG_CAPABILITIES}
+            mocks['api_client'].get_secure_config.assert_called_once()
+
+    def test_text_output_names_each_capability_and_whether_it_is_available(self, cli_runner, assets_command_mocks):
+        with assets_command_mocks as mocks:
+            mocks['api_client'].get_secure_config.return_value = {'assetCapabilities': SECURE_CONFIG_CAPABILITIES}
+            result = cli_runner.invoke(cli, ['assets', 'capabilities'])
+            assert result.exit_code == 0, result.output
+            assert 'synthCap  (optIn, available)' in result.output
+            assert 'otherCap  (optOut, not available)' in result.output
+            assert 'If removed: Nothing is deleted.' in result.output
+
+    @pytest.mark.parametrize('answer', [{}, {'assetCapabilities': None}, {'assetCapabilities': 'x'}])
+    def test_a_deployment_that_lists_none_gives_an_empty_list(self, cli_runner, assets_command_mocks, answer):
+        with assets_command_mocks as mocks:
+            mocks['api_client'].get_secure_config.return_value = answer
+            result = cli_runner.invoke(cli, ['assets', 'capabilities', '--json-output'])
+            assert result.exit_code == 0, result.output
+            assert json.loads(result.output[result.output.index('{'):]) == {'assetCapabilities': []}

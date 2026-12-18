@@ -50,7 +50,6 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Seq
 from common.addonAssetCapabilities import (
     ADDON_ASSET_CAPABILITIES,
     ADDON_ASSET_CAPABILITY_LOCATION_CHECKS,
-    AssetLocationFacts,
 )
 from common.apiRouteTypes import API_ROUTE_PROBE_SEGMENT
 from custom.customAssetCapabilities import CUSTOM_ASSET_CAPABILITIES
@@ -58,6 +57,11 @@ from customLogging.logger import safeLogger
 
 # A shared module logs under its caller's service name, so it sets none.
 logger = safeLogger()
+
+# The facts the create and update handlers build once per request from core data only (the key the
+# asset is or will be stored at and what the location index says about it). A location check, core or
+# add-on, reads nothing else. Core owns the type; the add-on lane file types its checks as a plain dict.
+AssetLocationFacts = Dict[str, Any]
 
 # The environment variable CDK sets on every Lambda that adds or lists capabilities: the ids available
 # system-wide, comma-separated, empty when none.
