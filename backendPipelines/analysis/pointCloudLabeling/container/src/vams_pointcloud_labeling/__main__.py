@@ -17,7 +17,7 @@ import tempfile
 import time
 import traceback
 
-from . import ingest, preflight, tiles, weights as weights_module
+from . import ingest, preflight, tiles, viewer_tiles, weights as weights_module
 from .definition import PipelineDefinition, build_definition, params_from_argv
 from .errors import (EXIT_OK, UPSTREAM_MESSAGE, DefinitionError, PclError, UpstreamContractError,
                      classify_exception)
@@ -160,7 +160,11 @@ def _execute(launch, work_dir, s3, reporter, environ, clock, started_at):
         "execution_id": launch.execution_id,
         "completed_at": completed_at,
     })
-    os.remove(input_path)
+    # The input stays on disk only while the viewer tile step may read it, which runs after the sidecar and
+    # the attributes are written. With no tile step it is deleted before the first upload.
+    tiles_wanted = _viewer_tiles_wanted(launch, options)
+    if not tiles_wanted:
+        os.remove(input_path)
 
     sidecar_key = launch.output_dir + subdir + sidecar.sidecar_name(name)
     s3.put_json(launch.output_bucket, sidecar_key, sidecar.to_json_bytes(document))
@@ -177,6 +181,38 @@ def _execute(launch, work_dir, s3, reporter, environ, clock, started_at):
             cause = f"The detections sidecar was written, but the file attributes could not be ({type(error).__name__})."
             logger.error(cause)
             reporter.write_status_file("AttributeWriteFailed", cause)
+
+    if tiles_wanted:
+        try:
+            _write_viewer_tiles(launch, options, input_path, header_count, downloaded, s3, reporter, environ,
+                                clock, started_at)
+        finally:
+            os.remove(input_path)
+
+
+def _viewer_tiles_wanted(launch, options):
+    """True when this run writes viewer tiles: the option is on and the launch names a tile folder."""
+    if not options.viewer_tiles:
+        logger.info("Viewer tiles are turned off for this run.")
+        return False
+    if not launch.viewer_tiles_bucket or not viewer_tiles.is_tile_folder(launch.viewer_tiles_dir):
+        logger.info("The launch names no viewer tile location, so no viewer tiles are written.")
+        return False
+    return True
+
+
+def _write_viewer_tiles(launch, options, input_path, header_count, downloaded, s3, reporter, environ, clock,
+                        started_at):
+    """The viewer tiles step, after the sidecar and the attributes are safe. It never fails the run."""
+    viewer_tiles.write_viewer_tiles_best_effort(
+        lambda: viewer_tiles.read_chunks(input_path, options.max_points),
+        s3, reporter, launch.viewer_tiles_bucket, launch.viewer_tiles_dir,
+        execution_id=launch.execution_id,
+        source_version_id=downloaded["versionId"],
+        total_hint=header_count,
+        limit_seconds=tiles.parse_limit_seconds(environ),
+        elapsed_seconds=clock() - started_at,
+        clock=clock)
 
 
 def self_check(work_root=WORK_ROOT):

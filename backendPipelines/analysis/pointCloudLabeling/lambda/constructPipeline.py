@@ -167,6 +167,7 @@ def construct_point_cloud_labeling_definition(event, environ=None) -> dict:
         "maxPoints": run_options["maxPoints"],
         "useColor": run_options["useColor"],
         "useIntensity": run_options["useIntensity"],
+        "viewerTiles": run_options["viewerTiles"],
         "segmentation": False,
     }
 
@@ -205,6 +206,10 @@ def construct_point_cloud_labeling_definition(event, environ=None) -> dict:
         },
     }
 
+    # Where the container writes the viewer tiles: this input file's own preview folder in the auxiliary
+    # bucket, from the manifest. Absent when the launch carried no usable location, and then no tiles are written.
+    tiles_location = pclLaunchOptions.viewer_tiles_location(event.get("auxPreviewS3Path", ""))
+
     return {
         "definitionVersion": pclLaunchOptions.DEFINITION_VERSION,
         "jobName": event.get("jobName"),
@@ -214,6 +219,8 @@ def construct_point_cloud_labeling_definition(event, environ=None) -> dict:
         "pipelineExecutionId": pipeline_execution_id,
         "stages": [stage],
         "inputAsset": input_asset(event),
+        **({"viewerTiles": {"bucketName": tiles_location[0], "objectDir": tiles_location[1]}}
+           if tiles_location else {}),
         "bucketRegions": bucket_regions(event),
         "options": options,
         # The deployer's weights entry (bucket, key, SHA-256, version), or null when the run uses the

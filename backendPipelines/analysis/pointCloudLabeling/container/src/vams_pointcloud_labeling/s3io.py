@@ -90,6 +90,10 @@ class S3Access:
         self.client_for(bucket).put_object(
             Bucket=bucket, Key=key, Body=body_bytes, ContentType="application/json")
 
+    def put_bytes(self, bucket, key, body_bytes):
+        self.client_for(bucket).put_object(
+            Bucket=bucket, Key=key, Body=body_bytes, ContentType="application/octet-stream")
+
 
 def sha256_of_file(path):
     digest = hashlib.sha256()

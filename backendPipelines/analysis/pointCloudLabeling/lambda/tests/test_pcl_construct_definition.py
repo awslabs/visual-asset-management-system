@@ -65,7 +65,8 @@ class TestDefinitionShape:
     def test_the_default_options(self):
         assert _definition()["options"] == {
             "architecture": "fcaf3d_scannet", "confidence": 0.5, "coordFrame": "z-up", "downsampleVoxelM": 0.02,
-            "maxPoints": 20000000, "useColor": True, "useIntensity": False, "segmentation": False}
+            "maxPoints": 20000000, "useColor": True, "useIntensity": False, "viewerTiles": True,
+            "segmentation": False}
 
     def test_validated_options_are_carried(self):
         options = _definition(runOptions={"confidence": 0.7, "coordFrame": "y-up", "maxPoints": 5000000,

@@ -37,6 +37,7 @@ ALLOWED_OPTION_KEYS = frozenset({
     "maxPoints",
     "useColor",
     "useIntensity",
+    "viewerTiles",
     "segmentation",
 })
 
@@ -59,6 +60,7 @@ class RunOptions:
     max_points: int = DEFAULT_MAX_POINTS
     use_color: bool = True
     use_intensity: bool = False
+    viewer_tiles: bool = True
     dropped_unknown: list = field(default_factory=list)
     dropped_reserved: list = field(default_factory=list)
 
@@ -99,6 +101,8 @@ class Definition:
     relative_path: str = ""
     asset_root_bucket: str = ""
     asset_root_key: str = ""
+    viewer_tiles_bucket: str = ""
+    viewer_tiles_dir: str = ""
     options: RunOptions = field(default_factory=RunOptions)
     deployer: Deployer = field(default_factory=Deployer)
 
@@ -188,6 +192,8 @@ def parse_options(raw):
         options.use_color = _as_bool("useColor", raw["useColor"])
     if "useIntensity" in raw:
         options.use_intensity = _as_bool("useIntensity", raw["useIntensity"])
+    if "viewerTiles" in raw:
+        options.viewer_tiles = _as_bool("viewerTiles", raw["viewerTiles"])
     # Per-point segmentation is not offered; the definition may state it off, never on.
     if "segmentation" in raw and _as_bool("segmentation", raw["segmentation"]):
         raise DefinitionError("The option segmentation is not supported.")
@@ -281,6 +287,7 @@ class PipelineDefinition:
     bucketRegions: dict = field(default_factory=dict)
     inputAsset: dict = field(default_factory=dict)
     inputVersions: dict = field(default_factory=dict)
+    viewerTiles: object = None
     options: object = None
     weights: object = None
     allowNonCommercial: object = None
@@ -347,6 +354,7 @@ def build_definition(pipeline_definition, stage):
     weights_map = {} if raw.weights in (None, "", {}) else {options.architecture: raw.weights}
     deployer = parse_deployer(weights_map, raw.allowNonCommercial, raw.maxInputFileBytes)
     regions = raw.bucketRegions if isinstance(raw.bucketRegions, dict) else {}
+    tiles_location = raw.viewerTiles if isinstance(raw.viewerTiles, dict) else {}
     return Definition(
         job_name=str(raw.jobName or ""),
         task_token=str(raw.externalSfnTaskToken or ""),
@@ -365,6 +373,8 @@ def build_definition(pipeline_definition, stage):
         relative_path=str(asset.get("relativePath") or ""),
         asset_root_bucket=str(asset.get("assetRootBucket") or ""),
         asset_root_key=str(asset.get("assetRootS3Key") or ""),
+        viewer_tiles_bucket=str(tiles_location.get("bucketName") or ""),
+        viewer_tiles_dir=_dir_with_slash(str(tiles_location.get("objectDir") or "")),
         options=options,
         deployer=deployer,
     )
