@@ -109,6 +109,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Uninstall guide selects only its own deployment** — The uninstall guide reads the tables, repositories, user pool and OpenSearch domain to delete from the stack's AWS CloudFormation record and computes the OpenSearch Serverless names, rather than matching names with `contains()`, which also selected other deployments' resources. (issue #2766)
 -   **GR00T base model license** — The GR00T fine-tuning pipeline page, `NOTICE.md` and the Notices page name the `nvidia/GR00T-N1.5-3B` license as the NVIDIA License, which allows research or evaluation use only, for the model and the checkpoints fine-tuned from it. (issue #2763)
 -   **Unknown-key errors list the allowed keys as plain text** — Pipeline validation errors for an unknown key list the allowed keys as `allowed: allow, exclude` instead of as a Python tuple. Which requests are refused does not change. (issue #1147)
+-   **Bucket sync skips folder names over 255 bytes** — Bucket sync creates no asset for a new top-level folder whose name is longer than 255 bytes in UTF-8, and logs a warning, instead of creating an asset that no asset route can address. (issue #2588)
 
 **Other changes:**
 
