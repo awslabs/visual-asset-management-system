@@ -24,6 +24,8 @@ const SCALED_FILES = [
     "viewers/ThatOpenWebIfcViewerPlugin/ThatOpenWebIfcPanel.tsx",
     "viewers/VeerumViewerPlugin/VeerumViewerComponent.tsx",
     "viewers/VeerumViewerPlugin/VeerumPanel.tsx",
+    "viewers/PointCloudLabelsViewerPlugin/PointCloudLabelsViewerComponent.tsx",
+    "viewers/PointCloudLabelsViewerPlugin/PointCloudLabelsPanel.tsx",
 ];
 
 const pluginRoot = path.join(__dirname, "..");

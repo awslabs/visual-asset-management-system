@@ -26,8 +26,8 @@ const panelFiles = fs
     .filter((f) => /(Panel|CesiumViewerComponent)\.tsx$/.test(f));
 
 describe("viewer panels clear the host footer on a narrow container (#1163)", () => {
-    it("finds the seven scene panels (six panel files and the Cesium viewer)", () => {
-        expect(panelFiles.length).toBe(7);
+    it("finds the eight scene panels (seven panel files and the Cesium viewer)", () => {
+        expect(panelFiles.length).toBe(8);
     });
 
     it.each(panelFiles.map((f) => [path.basename(f), f]))("%s uses PANEL_BOTTOM", (_n, file) => {
