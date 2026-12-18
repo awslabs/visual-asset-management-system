@@ -1020,7 +1020,7 @@ A body is validated against its own `tagSchema` when it is saved, and the revers
 
 The same check applies to a `customTemplateOverride` supplied at execute time, since that body reaches the pipeline without having passed through a template save.
 
-The shipped template of the [Point Cloud Labeling](../pipelines/point-cloud-labeling.md) pipeline shows both placements in one body. `CONFIDENCE`, `DOWNSAMPLE_VOXEL_M`, `MAX_POINTS`, `USE_COLOR` and `USE_INTENSITY` are bare, and `ARCHITECTURE` and `COORD_FRAME` sit inside quotes:
+The shipped template of the [Point Cloud Labeling](../pipelines/point-cloud-labeling.md) pipeline shows both placements in one body. `CONFIDENCE`, `DOWNSAMPLE_VOXEL_M`, `MAX_POINTS`, `USE_COLOR`, `USE_INTENSITY` and `VIEWER_TILES` are bare, and `ARCHITECTURE` and `COORD_FRAME` sit inside quotes:
 
 ```json
 {
@@ -1031,7 +1031,8 @@ The shipped template of the [Point Cloud Labeling](../pipelines/point-cloud-labe
     "downsampleVoxelM": {{DOWNSAMPLE_VOXEL_M}},
     "maxPoints": {{MAX_POINTS}},
     "useColor": {{USE_COLOR}},
-    "useIntensity": {{USE_INTENSITY}}
+    "useIntensity": {{USE_INTENSITY}},
+    "viewerTiles": {{VIEWER_TILES}}
 }
 ```
 
