@@ -798,3 +798,38 @@ def test_m23_lifecycle_expiration_is_found_by_the_next_coverage_diff(sweep_env, 
     invoke({"operation": "enqueue"})
     assert prune_stub.payloads == [{"operation": "removeFiles", "databaseId": "db1", "assetId": "a1",
                                     "relativeFileKeys": ["/x.csv"], "tableNames": [], "generationSeen": 4}]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# A dead-lettered launch (throughput item 5)
+# --------------------------------------------------------------------------------------------------------------
+
+def test_a_dead_lettered_launch_is_caught_by_the_next_sweep_pass(sweep_env):
+    """Load test P3 left 12 files uncatalogued behind 9 dead-lettered whole-asset launches. Now the launcher releases
+    the run's marker and sets coverageCheckDue when it gives a launch up, and the sweep's next pass runs the coverage
+    diff, which launches the files the lost run would have catalogued."""
+    seed_record(pendingWholeAssetRunId=RUN_ID, pendingWholeAssetReason="capabilityEnabled",
+                pendingSince=iso(NOW - 7200), pendingLaunchSentAt=iso(NOW - 7200))
+    dataCatalogState.release_dead_lettered_launch(h.ENV.state_table, "db1", "a1", RUN_ID, iso(NOW))
+    record = asset_record()
+    assert "pendingWholeAssetRunId" not in record and record["coverageCheckDue"] is True
+    invoke({"operation": "enqueue"})
+    [call] = run_coverage_diff.call_args_list
+    assert call.args[1:] == ("db1", "a1", "a1/")
+
+
+def test_the_sweep_sends_a_lost_next_run_again(sweep_env):
+    seed_record(pendingWholeAssetRunId="p" * 32, pendingWholeAssetReason="coalesced", pendingSince=iso(NOW - 7200),
+                plannedAt=iso(NOW - 7100), nextWholeAssetRunId=RUN_ID, nextWholeAssetReason="coalesced",
+                nextSince=iso(NOW - 7000))                                    # never stamped as sent
+    invoke({"operation": "enqueue"})
+    assert [(m["runId"], m["relativeFileKey"]) for m in launcher_messages()] == [(RUN_ID, "/")]
+    assert asset_record()["nextLaunchSentAt"] == iso(NOW)
+
+
+def test_the_sweep_leaves_a_next_run_stamped_as_sent(sweep_env):
+    seed_record(pendingWholeAssetRunId="p" * 32, pendingWholeAssetReason="coalesced", pendingSince=iso(NOW - 7200),
+                plannedAt=iso(NOW - 7100), nextWholeAssetRunId=RUN_ID, nextWholeAssetReason="coalesced",
+                nextSince=iso(NOW - 7000), nextLaunchSentAt=iso(NOW - 7000))
+    invoke({"operation": "enqueue"})
+    assert launcher_messages() == []

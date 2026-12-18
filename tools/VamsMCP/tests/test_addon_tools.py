@@ -350,7 +350,7 @@ def test_the_synthetic_module_passes_every_check():
          '    @tool_result\n    @mcp.tool(title="Probe read", annotations=READ)\n    def probe_read',
          "then @tool_result"),
         ('@mcp.tool(title="Probe read", annotations=READ)', '@mcp.tool(title="Probe read", annotations=WRITE)',
-         "probe_read: annotations=WRITE, not one of ['READ'] for the read tier"),
+         "probe_read: annotations=WRITE, not one of ['READ', 'BILLED_QUERY'] for the read tier"),
         ('@mcp.tool(title="Probe delete", annotations=DESTRUCTIVE)',
          '@mcp.tool(title="Probe delete", annotations=WRITE)',
          "probe_delete: annotations=WRITE, not one of ['DESTRUCTIVE', 'DESTRUCTIVE_COMPUTE']"),

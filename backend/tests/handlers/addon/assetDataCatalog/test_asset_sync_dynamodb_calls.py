@@ -6,7 +6,7 @@
 ``ASSET_SYNC_GRANTS`` mirrors ``ASSET_SYNC_DYNAMO_CALLS`` in
 ``infra/lib/nestedStacks/addon/assetDataCatalog/lambdaBuilder/assetDataCatalogFunctions.ts``, the exact DynamoDB
 statements of the role (pinned there by ``infra/test/addon/assetDataCatalog/assetDataCatalogIam.test.ts``); its keys
-are ``datasetCatalogState``, ``asset``, ``assetLocationIndex``, ``s3AssetBuckets``, ``s3AssetBucketsByName`` and
+are ``assetDataCatalogState``, ``asset``, ``assetLocationIndex``, ``s3AssetBuckets``, ``s3AssetBucketsByName`` and
 ``workflowExecutionInputsByAsset``, in that order. The three bucket and location entries are read by the enable path
 (Task 30b): the registration by its ``bucketId``, the registrations that share the S3 bucket, and the locations nested
 in the asset's. The removal paths read none of them, so those entries are recorded by the enable cases. A new DynamoDB call on a removal path therefore fails here first, naming the grant to add.

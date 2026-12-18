@@ -4738,8 +4738,9 @@ paths:
                 array reports the non-fatal observations - a pipeline declaring a metadata type the run
                 named no source for, an entity bounded by the per-entity metadata limits, an entity
                 emptied by the total per-execution metadata bound, a metadata-source database whose
-                metadata could not be read, and a metadataSourceDatabaseId the run did not use because
-                it also supplied input files.
+                metadata could not be read, a pipelineExecutionParameters key that names no pipeline
+                of the workflow (its parameters are not used), and a metadataSourceDatabaseId the run
+                did not use because it also supplied input files.
             requestBody:
                 required: true
                 content:
@@ -4838,7 +4839,9 @@ paths:
                                     description: >
                                         Per-pipeline execution parameters, keyed by pipelineId. At most 100
                                         entries, matching the workflow's own cap on specifiedPipelines. Each key
-                                        must be a valid pipeline identifier and each value an object.
+                                        must be a valid pipeline identifier and each value an object. A key that
+                                        names no pipeline of the workflow is not used, and the response warnings
+                                        name it.
                                     additionalProperties:
                                         type: object
                                         properties:
@@ -12071,7 +12074,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/DataCatalogQueryStartResponse"
                 "400":
-                    description: "A path identifier is malformed, the asset is not set for Data Catalog (`DATA_CATALOG_NOT_ENABLED_FOR_ASSET`, also for a deregistered catalog), the table is unknown or the body is invalid (`DATA_CATALOG_QUERY_INVALID`), the compiled statement is too large (`DATA_CATALOG_SCOPE_TOO_LARGE`), or the asset is quarantined."
+                    description: "A path identifier is malformed, the asset is not set for Data Catalog (`DATA_CATALOG_NOT_ENABLED_FOR_ASSET`, also for a deregistered catalog), the table is unknown or the body is invalid (`DATA_CATALOG_QUERY_INVALID`), the asset keeps a record of the table but its tables are not registered in AWS Glue (`DATA_CATALOG_TABLES_NOT_REGISTERED`, after an unarchive without files), the compiled statement is too large (`DATA_CATALOG_SCOPE_TOO_LARGE`), or the asset is quarantined."
                     content:
                         application/json:
                             schema:
@@ -16889,6 +16892,7 @@ components:
                     enum:
                         - DATA_CATALOG_NOT_ENABLED_FOR_ASSET
                         - DATA_CATALOG_CATALOG_FOLDER_CONFLICT
+                        - DATA_CATALOG_TABLES_NOT_REGISTERED
                         - DATA_CATALOG_QUERY_INVALID
                         - DATA_CATALOG_SCOPE_TOO_LARGE
                         - DATA_CATALOG_QUERY_NOT_FOUND

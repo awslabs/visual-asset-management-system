@@ -85,6 +85,19 @@ def test_partition_and_record_keys():
     assert st.WHOLE_ASSET_PENDING_REASONS == ("schemaChange", "capabilityEnabled", "reconcile", "coalesced")
 
 
+def test_the_claim_ttl_equals_the_pipelines():
+    """The backend holds a literal and the pipeline computes the value (state machine timeout plus 900 s): the two
+    lanes read the same ``openRuns`` entries, so they must agree (C-L2)."""
+    import importlib.util
+    from pathlib import Path
+    path = (Path(__file__).resolve().parents[5]
+            / "backendPipelines/system/assetDataCatalog/lambda/catalogConstants.py")
+    spec = importlib.util.spec_from_file_location("catalogConstantsForTtlCheck", path)
+    constants = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(constants)
+    assert constants.CLAIM_TTL_SECONDS == st.CLAIM_TTL_SECONDS
+
+
 def test_catalog_state_key_is_the_table_key(table):
     assert st.catalog_state_key("db1", "a1", "ASSET") == {"databaseId:assetId": "db1:a1", "recordKey": "ASSET"}
     seeded = _seed_asset(table)
@@ -108,7 +121,7 @@ def test_current_catalog_instance_id_reads_the_glue_database():
 
 
 def test_the_table_name_comes_from_the_resource_name_lookup(monkeypatch):
-    monkeypatch.setenv("DATASET_CATALOG_STATE_STORAGE_TABLE_NAME", "from-the-lookup")
+    monkeypatch.setenv("ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME", "from-the-lookup")
     assert st.catalog_state_table_name() == "from-the-lookup"
     source = open(st.__file__, encoding="utf-8").read()
     # The one place the name is read is the lookup; no literal name or table construction sits in the module.
@@ -265,14 +278,18 @@ def test_send_whole_asset_run_absorbs_before_plannedAt(table):
     assert _asset(table)["pendingWholeAssetRunId"] == "run-0"
 
 
-def test_send_whole_asset_run_sends_schemaChange_unrecorded_after_plannedAt(table):
+def test_send_whole_asset_run_after_plannedAt_records_the_assets_next_run(table):
     _seed_asset(table, pendingWholeAssetRunId="run-0", pendingWholeAssetReason="reconcile", pendingSince=NOW_ISO,
-                plannedAt="2026-12-11T10:01:00Z")
-    before = _asset(table)
+                plannedAt="2026-12-11T09:59:00Z")
     sqs = _sqs()
-    assert st.send_whole_asset_run(table, sqs, QUEUE_URL, DB, ASSET, "schemaChange", NOW_ISO) == "sentUnrecorded"
-    sqs.send_message.assert_called_once()
-    assert _asset(table) == before
+    assert st.send_whole_asset_run(table, sqs, QUEUE_URL, DB, ASSET, "schemaChange", NOW_ISO) == "queuedNext"
+    record = _asset(table)
+    assert (record["pendingWholeAssetRunId"], record["plannedAt"]) == ("run-0", "2026-12-11T09:59:00Z")
+    assert record["nextWholeAssetReason"] == "schemaChange" and record["nextSince"] == NOW_ISO
+    assert record["nextLaunchSentAt"] == NOW_ISO
+    sent = json.loads(sqs.send_message.call_args.kwargs["MessageBody"])
+    assert (sent["runId"], sent["reason"], sent["relativeFileKey"]) == (record["nextWholeAssetRunId"],
+                                                                        "schemaChange", "/")
 
 
 def test_send_whole_asset_run_absorbs_other_reasons_after_plannedAt(table):

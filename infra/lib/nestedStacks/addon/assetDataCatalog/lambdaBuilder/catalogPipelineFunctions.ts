@@ -30,6 +30,7 @@ import {
     ASSET_LOCATION_INDEX,
     storageResources,
 } from "../../../storage/storageBuilder-nestedStack";
+import { CatalogStorageResources } from "../assetDataCatalogTables";
 import {
     CATALOG_HANDLERS,
     CATALOG_LAMBDA_DIR,
@@ -103,14 +104,15 @@ export const CATALOG_COMMIT_GLUE_ACTIONS = [
 /** The environment every catalog function and the Fargate extractor carry. */
 export function catalogPipelineEnvironment(
     config: Config.Config,
-    storage: storageResources,
+    storage: CatalogStorageResources,
     glueDatabaseName: string,
     runItems: { lambda: number; fargate: number }
 ): Record<string, string> {
     const dynamo = storage.dynamo;
     return {
         ...dataCatalogConfigEnvironment(config),
-        DATASET_CATALOG_STATE_STORAGE_TABLE_NAME: dynamo.datasetCatalogStateStorageTable.tableName,
+        ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME:
+            dynamo.assetDataCatalogStateStorageTable.tableName,
         ASSET_STORAGE_TABLE_NAME: dynamo.assetStorageTable.tableName,
         S3_ASSET_BUCKETS_STORAGE_TABLE_NAME: dynamo.s3AssetBucketsStorageTable.tableName,
         WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME: dynamo.workflowExecutionsStorageTableV2.tableName,
@@ -127,7 +129,7 @@ export function catalogPipelineEnvironment(
 /** What every catalog function builder takes. */
 export interface CatalogPipelineFunctionProps {
     config: Config.Config;
-    storageResources: storageResources;
+    storageResources: CatalogStorageResources;
     lambdaCommonBaseLayer: LayerVersion;
     vpc: ec2.IVpc;
     isolatedSubnets: ec2.ISubnet[];
@@ -553,7 +555,7 @@ export function buildCatalogPipelineEndFunction(
     fun.addToRolePolicy(
         dynamoStatement(
             ["dynamodb:Query", "dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:UpdateItem"],
-            [props.storageResources.dynamo.datasetCatalogStateStorageTable.tableArn]
+            [props.storageResources.dynamo.assetDataCatalogStateStorageTable.tableArn]
         )
     );
     grantCatalogKms(fun, props.kmsKey, ["dynamodb"]);
@@ -600,7 +602,7 @@ export interface CatalogPipelineFunctions {
 /** What the step grants need besides the functions. */
 export interface CatalogStepGrantProps {
     config: Config.Config;
-    storageResources: storageResources;
+    storageResources: CatalogStorageResources;
     glueDatabaseName: string;
     assetSyncQueueUrl: string;
     grantAssetSyncSend: (fn: lambda.Function) => void;
@@ -622,7 +624,7 @@ export function buildCatalogStepFunctions(
     const { config, storageResources: storage } = grants;
     const region = config.env.region;
     const dynamo = storage.dynamo;
-    const state = dynamo.datasetCatalogStateStorageTable.tableArn;
+    const state = dynamo.assetDataCatalogStateStorageTable.tableArn;
     const asset = dynamo.assetStorageTable.tableArn;
     const buckets = dynamo.s3AssetBucketsStorageTable.tableArn;
     const aux = storage.s3.assetAuxiliaryBucket;

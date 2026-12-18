@@ -21,7 +21,7 @@ AUX = "aux-bucket"
 AUX_RUN = f"s3://{AUX}/pipelines/system-asset-data-catalog/exec-1/"
 PLAN = "pipelines/system-asset-data-catalog/exec-1/catalog-plan/"
 ENV = {"ASSET_AUXILIARY_BUCKET_NAME": AUX, "ASSET_STORAGE_TABLE_NAME": "asset-table",
-       "DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"}
+       "ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"}
 CSV = csv_bytes(["a", "b"], [["1", "2"], ["3", "4"]])
 
 

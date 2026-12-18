@@ -235,6 +235,7 @@ secrets** — just the command:
                 "list_buckets",
                 "list_assets",
                 "get_asset",
+                "list_asset_capabilities",
                 "list_asset_files",
                 "get_file_info",
                 "get_file_metadata",
@@ -315,7 +316,7 @@ call it, or why none does, or that it is not exposed yet.
 
 `vams_status`, `list_features`, `list_allowed_api_routes`, `list_api_routes`,
 `list_constraint_permission_objects`, `list_databases`, `get_database`, `list_buckets`,
-`list_assets`, `get_asset`, `list_asset_files`, `get_file_info`, `get_file_metadata`,
+`list_assets`, `get_asset`, `list_asset_capabilities`, `list_asset_files`, `get_file_info`, `get_file_metadata`,
 `get_asset_metadata`, `get_database_metadata`, `list_asset_versions`, `get_asset_version`,
 `get_asset_history`, `get_asset_links`, `get_asset_link_metadata`, `export_asset`,
 `search_assets`, `search_files`, `search_nlp`, `get_search_fields`, `list_workflows`,
@@ -648,7 +649,10 @@ paginated request per hit, so its `size` is clamped to 25; use
 `search_assets(from_offset=...)` to page a larger result set.
 
 `list_buckets` hides disconnected buckets (registrations that left the configuration) unless
-`show_disconnected` is `true`; a listed row's `status` then reads `disconnected`. `get_database` and
+`show_disconnected` is `true`; a listed row's `status` then reads `disconnected`. Each row carries
+`bucketRegion`, `bucketAccountId` for another account's bucket, and `isAccelerated`: `true` when
+S3 Transfer Acceleration is on for the bucket, and a row without the field is not accelerated (the
+`Accelerated` line of `vamscli database list-buckets`). `get_database` and
 `get_asset` return `bucketStatus` (`disconnected`: files and workflows answer 409), and `get_asset`
 also `bucketId` and `bucketName`.
 
@@ -1451,7 +1455,7 @@ status, or a build whose stack cannot be found, is refused (409).
 
 The Asset Data Catalog add-on's tools read the catalog of an asset or a database, run queries on its tables,
 page the results and resolve the files a query matched. The add-on's guide is in
-`documentation/docusaurus-site/docs/developer/asset-data-catalog/`, and the tools are in
+`documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/`, and the tools are in
 `vams_mcp/addon_tools/data_catalog.py`. They form the `data-catalog` tool set.
 
 #### Read (always available)
@@ -1479,8 +1483,9 @@ The reads that are safe to add to the sample's `autoApprove`:
 ]
 ```
 
-`query_asset_data_catalog` and `query_database_data_catalog` change no stored data, but each runs an Amazon
-Athena query billed for the data it scans, so neither is in the `autoApprove` addition above.
+`query_asset_data_catalog` and `query_database_data_catalog` are not read-only: each creates a short-lived query
+record and runs an Amazon Athena query billed for the data it scans, so neither is in the `autoApprove` addition
+above and both carry `readOnlyHint: false`.
 
 #### Write (require `VAMS_ENABLE_WRITES=true`)
 

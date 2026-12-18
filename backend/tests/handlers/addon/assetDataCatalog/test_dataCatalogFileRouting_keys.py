@@ -27,9 +27,10 @@ def test_key_with_space_plus_percent_hash_and_unicode_is_catalogued_under_its_ex
     [a] = route(record).actions
     assert a.relative_file_key == "/runs/day 1/a+b 100% é#2.csv"
     invoke_file_sync([record])
-    [m] = sent_messages()
-    assert m["relativeFileKey"] == "/runs/day 1/a+b 100% é#2.csv"
-    assert m["runId"] == single_file_run_id("db1", "a1", "/runs/day 1/a+b 100% é#2.csv", v)
+    [m] = sent_messages()                                # the upload joins the asset's batched whole-asset run
+    assert (m["relativeFileKey"], m["reason"]) == ("/", "coalesced")
+    assert single_file_run_id("db1", "a1", a.relative_file_key, v) == single_file_run_id(
+        "db1", "a1", "/runs/day 1/a+b 100% é#2.csv", v)
 
 def test_event_key_is_decoded_exactly_once():
     assert decode_event_key("a1/100%2525.csv") == "a1/100%25.csv"

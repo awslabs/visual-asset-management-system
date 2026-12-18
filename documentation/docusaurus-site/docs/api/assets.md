@@ -51,6 +51,7 @@ Returns a paginated list of all assets in the specified database. By default, ar
             "description": "Main building 3D model",
             "isDistributable": true,
             "tags": ["architecture", "building"],
+            "assetCapabilities": [],
             "status": "active",
             "bucketId": "bucket-001",
             "bucketName": "vams-asset-bucket",
@@ -200,15 +201,16 @@ Likewise, when the initialize stage finds no asset, it checks the file names fir
 
 #### Initialize request body
 
-| Field             | Type          | Required | Description                                                                                                                                                                            |
-| ----------------- | ------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `databaseId`      | string        | Yes      | Target database identifier (4-63 characters of letters, numbers, `-` and `_`).                                                                                                         |
-| `assetId`         | string        | Yes      | Asset identifier (2-255 characters), ASCII characters only. Every file's `relativeKey` must begin with `{assetId}/`. A new asset's identifier cannot contain two dots in a row (`..`). |
-| `assetName`       | string        | Yes      | Display name for the asset (1-256 characters).                                                                                                                                         |
-| `description`     | string        | Yes      | Asset description (4-256 characters).                                                                                                                                                  |
-| `files`           | array         | Yes      | Files to upload; at least one entry, each with a unique `relativeKey`.                                                                                                                 |
-| `isDistributable` | boolean       | No       | Whether the asset can be downloaded. Defaults to `true`.                                                                                                                               |
-| `tags`            | array[string] | No       | Tags for categorization, applied when the asset is created. See [Tags](../concepts/tags.md). At most 50 tags; more returns `400`.                                                      |
+| Field               | Type          | Required | Description                                                                                                                                                                                              |
+| ------------------- | ------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId`        | string        | Yes      | Target database identifier (4-63 characters of letters, numbers, `-` and `_`).                                                                                                                           |
+| `assetId`           | string        | Yes      | Asset identifier (2-255 characters), ASCII characters only. Every file's `relativeKey` must begin with `{assetId}/`. A new asset's identifier cannot contain two dots in a row (`..`).                   |
+| `assetName`         | string        | Yes      | Display name for the asset (1-256 characters).                                                                                                                                                           |
+| `description`       | string        | Yes      | Asset description (4-256 characters).                                                                                                                                                                    |
+| `files`             | array         | Yes      | Files to upload; at least one entry, each with a unique `relativeKey`.                                                                                                                                   |
+| `isDistributable`   | boolean       | No       | Whether the asset can be downloaded. Defaults to `true`.                                                                                                                                                 |
+| `tags`              | array[string] | No       | Tags for categorization, applied when the asset is created. See [Tags](../concepts/tags.md). At most 50 tags; more returns `400`.                                                                        |
+| `assetCapabilities` | array[string] | No       | Capability ids for an asset this call creates, validated as in [Create Asset](#create-asset). Ignored when the asset already exists. See [Asset capabilities](../concepts/assets.md#asset-capabilities). |
 
 Each entry in `files` is an object:
 
@@ -346,6 +348,7 @@ Retrieves detailed information about a specific asset, including version informa
     "description": "Main building 3D model",
     "isDistributable": true,
     "tags": ["architecture", "building"],
+    "assetCapabilities": [],
     "status": "active",
     "bucketId": "bucket-001",
     "bucketName": "vams-asset-bucket",
@@ -365,6 +368,8 @@ Retrieves detailed information about a specific asset, including version informa
     }
 }
 ```
+
+`assetCapabilities` holds the capability ids stored on the asset, sorted; an asset without any, and an asset stored before capabilities existed, returns `[]`. An id the deployment no longer offers is still returned. See [Asset capabilities](../concepts/assets.md#asset-capabilities).
 
 `bucketStatus` is `active`, or `disconnected` when the bucket registration that stores the asset's files was removed from the deployment's configuration. The asset record still answers; every action that needs the bucket answers `409` (see [Disconnected bucket registrations](../deployment/external-s3-setup.md#disconnected-bucket-registrations)). The asset list items carry the same field.
 
@@ -800,6 +805,7 @@ Exports comprehensive asset data including the asset hierarchy (child relationsh
             "description": "Main building",
             "isdistributable": true,
             "tags": ["architecture"],
+            "assetcapabilities": [],
             "archived": false,
             "metadata": { ... },
             "files": [ ... ],
@@ -812,6 +818,8 @@ Exports comprehensive asset data including the asset hierarchy (child relationsh
     "NextToken": null
 }
 ```
+
+Each exported asset carries `assetcapabilities` (lower case, like the other export columns): the capability ids stored on the asset, sorted, or `[]`.
 
 Each file's preview path in the export is chosen the way the file listing chooses it: the newest `.previewFile.` object that is not archived, or, with `includeArchivedFiles: true`, the newest archived one when the file has no other.
 

@@ -673,6 +673,8 @@ The Asset Data Catalog add-on registers these routes only when `app.addons.useAs
 | `/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess` | POST    | `asset` (`POST`)                                           | `assetName`, `databaseId`, `assetType`, `tags` |
 | `/addon/data-catalog/database/{databaseId}/schema`                     | GET     | `database` (`GET`), then `asset` (`GET`) per asset counted | `databaseId`; the asset fields                 |
 
+A database aggregate query computes its answer once, from what the caller could read when it started, and keeps it for `query.resultsRetentionDays` days (7 by default). A permission revoked after the start does not change a stored aggregate; rows results are filtered again on every page. The add-on's user guide describes this and the way to shorten the window.
+
 Routes of other add-ons are listed on each add-on's page.
 
 ### Compliance routes

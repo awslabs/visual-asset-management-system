@@ -11,7 +11,7 @@ With the default configuration the add-on needs no VPC: its functions run outsid
 
 ## IP addresses
 
-Each Availability Zone's isolated subnet holds the addresses below (2 zones). The high-end figure is twice the low-end figure, as in [CIDR and IP Address Planning](../../architecture/networking.md#cidr-and-ip-address-planning), which also gives the VPC range and the free addresses of an imported VPC.
+Each Availability Zone's isolated subnet holds the addresses below (2 zones). The high-end figure is twice the low-end figure, as in [CIDR and IP Address Planning](../../../architecture/networking.md#cidr-and-ip-address-planning), which also gives the VPC range and the free addresses of an imported VPC.
 
 | Resource                                                            | Needs                 | Low-end | High-end | Basis                                                                                                                                                                                                                                                                                                         |
 | ------------------------------------------------------------------- | --------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

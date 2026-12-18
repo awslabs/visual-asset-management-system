@@ -6,22 +6,22 @@ profile's feature-switch snapshot carries ``FEATURE``, so a deployment without t
 of them. Each tool still opens with ``client.require_feature``, which answers the CLI's "not enabled"
 message after the profile signs in to a deployment that dropped the add-on while the server ran.
 
-``query_asset_data_catalog`` and ``query_database_data_catalog`` change no stored data, but each runs
-an Amazon Athena query billed for the data it scans, so they stay out of ``autoApprove`` as
-``search_nlp`` does. ``reprocess_asset_data_catalog`` and ``cancel_data_catalog_query`` are compute
+``query_asset_data_catalog`` and ``query_database_data_catalog`` change no catalog or asset data, but each
+creates a short-lived query record and runs an Amazon Athena query billed for the data it scans, so they
+are not read-only (``BILLED_QUERY``) and stay out of ``autoApprove`` as ``search_nlp`` does. ``reprocess_asset_data_catalog`` and ``cancel_data_catalog_query`` are compute
 tools under ``config.enable_writes``. The two list-like reads (query results and resolved files) page
 through ``VamsClient.paginate`` by the real list field of each response (``rows`` and ``files``).
 
 The tool descriptions are written for the agent and held to a budget (Mandatory Rules 11 and 12 of
 ``tools/VamsMCP/CLAUDE.md``); the add-on's guide is
-``documentation/docusaurus-site/docs/developer/asset-data-catalog/``.
+``documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/``.
 """
 
 from typing import Any, Callable, Dict, List, Optional
 
 from vamscli.addon_constants import DATA_CATALOG_ADDON_DISABLED_MESSAGE, FEATURE_ASSET_DATA_CATALOG_ADDON
 
-from ..annotations import COMPUTE, READ
+from ..annotations import BILLED_QUERY, COMPUTE, READ
 
 # The switch whose presence in the profile's snapshot registers these tools.
 FEATURE = FEATURE_ASSET_DATA_CATALOG_ADDON
@@ -29,6 +29,9 @@ FEATURE = FEATURE_ASSET_DATA_CATALOG_ADDON
 # The read tool that shows whether a non-read call of these tools took effect, by the first fragment
 # of the tool name that matches (addon_tools.addon_outcome_checks).
 OUTCOME_CHECKS = (
+    # A query tool is not read-only (it creates a query record): the read tool that shows the query it started.
+    ("query_asset_data_catalog", "get_data_catalog_query"),
+    ("query_database_data_catalog", "get_data_catalog_query"),
     ("data_catalog_query", "get_data_catalog_query"),
     ("asset_data_catalog", "get_asset_data_catalog_status"),
 )
@@ -82,11 +85,11 @@ def register(
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.get_data_catalog_query(query_id)
 
-    @mcp.tool(title="Query an asset's data catalog tables", annotations=READ)
+    @mcp.tool(title="Query an asset's data catalog tables", annotations=BILLED_QUERY)
     @tool_result
     def query_asset_data_catalog(database_id: str, asset_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
-        """Use to start a query on one asset's data catalog tables. It changes no stored data but is billed for
-        the data it scans, so it is not auto-approved. `query` is the JSON DSL, never SQL (a `sql` key is
+        """Use to start a query on one asset's data catalog tables. It creates a short-lived query record and is
+        billed for the data it scans, so it is not read-only and not auto-approved. `query` is the JSON DSL, never SQL (a `sql` key is
         ignored): `{table, select: [{kind: "column", ref: {column}} | {kind: "aggregate", fn, ref, as}], where,
         groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`; `where` nests `and`/`or`/`not`/`cmp`/`in`/
         `between`/`null`/`text`/`timeRange` nodes. Name tables and columns from get_asset_data_catalog_schema.
@@ -97,11 +100,11 @@ def register(
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.query_asset_data_catalog(database_id, asset_id, query)
 
-    @mcp.tool(title="Query a database's data catalog tables", annotations=READ)
+    @mcp.tool(title="Query a database's data catalog tables", annotations=BILLED_QUERY)
     @tool_result
     def query_database_data_catalog(database_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
-        """Use to start a query across the cataloged assets of one database. It changes no stored data but is
-        billed for the data it scans, so it is not auto-approved. `query` is the JSON DSL, never SQL (a `sql`
+        """Use to start a query across the cataloged assets of one database. It creates a short-lived query record
+        and is billed for the data it scans, so it is not read-only and not auto-approved. `query` is the JSON DSL, never SQL (a `sql`
         key is ignored): `{table, select, where, groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`
         with the nodes of query_asset_data_catalog. Name tables and columns from
         get_database_data_catalog_schema. Returns `queryId`, `status` and `warnings`: poll get_data_catalog_query, then read

@@ -16,7 +16,7 @@ from sysdata_catalog_harness import load_handler
 
 pytestmark = pytest.mark.unit
 
-ENV = {"ASSET_AUXILIARY_BUCKET_NAME": AUX, "DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table",
+ENV = {"ASSET_AUXILIARY_BUCKET_NAME": AUX, "ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table",
        "DATA_CATALOG_CATALOG_USE_FARGATE_EXTRACTOR": "false"}
 RESULTS = "results/exec-2/"
 

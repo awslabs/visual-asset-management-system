@@ -77,7 +77,7 @@ invoke_config = Config(retries={"total_max_attempts": 1}, read_timeout=120, conn
 
 try:
     asset_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
-    state_table_name = get_table_name(ResourceKeys.DATASET_CATALOG_STATE_STORAGE_TABLE)
+    state_table_name = get_table_name(ResourceKeys.ASSET_DATA_CATALOG_STATE_STORAGE_TABLE)
     inputs_table_name = get_table_name(ResourceKeys.WORKFLOW_EXECUTION_INPUTS_STORAGE_TABLE)
     bucket_table_name = get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)
 except Exception as error:
@@ -130,6 +130,13 @@ FAILURE_LOCATION_NOT_SUPPORTED = "DataCatalogAssetLocationNotSupported"
 # ``catalogConstants.ERROR_CATALOG_RUN_FAILED``; a test compares the two).
 FAILURE_RUN_FAILED = "DataCatalogRunFailed"
 
+# After a whole-asset run failed (the record holds ``DataCatalogRunFailed`` and ``lastRunFailedAt``), an asset-table
+# write does not start another whole-asset run for the asset for this long. A permanently failing asset (Glue access
+# denied, say) would otherwise start one Step Functions run per write. The reconcile sweep, a sent reconcile body and
+# an explicit reprocess are not held back. Same order as the reprocess marker TTL.
+RUN_FAILED_COOLDOWN_SECONDS = 15 * 60
+RESULT_COOLING_DOWN = "coolingDown"
+
 SECOND_PASS_DELAY_SECONDS = 60
 # An enable that finds the commit lease held is sent again after this delay instead of being reported: the queue
 # gives a message three receives, and a long commit (its replays keep the lease) outlasts them. After
@@ -169,7 +176,7 @@ SCHEMA_READ_LIMIT = 262145
 # Listing pages the probe for a first file and the version listing of ``catalog/schema.json`` walk at most.
 _PROBE_PAGE_LIMIT = 1000
 _VERSION_PAGE_LIMIT = 100
-_TABLE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+_TABLE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}\Z")
 _ID = re.compile(id_pattern)
 _ASSET_TABLE_ARN = re.compile(r":table/([^/]+)/stream/")
 
@@ -206,6 +213,8 @@ class _Work:
         self.wrote = False
         # Set by the enable half, so an audit record of a failure names the operation that was running.
         self.operation: Optional[str] = None
+        # True for a reconcile an asset-table write caused: only that path honours RUN_FAILED_COOLDOWN_SECONDS.
+        self.cool_down = False
 
 
 class AssetSyncClients(NamedTuple):
@@ -349,7 +358,8 @@ def _put_state(clients: AssetSyncClients, database_id: str, asset_id: str, recor
 
 # What a stored ``glueTableInput`` must say before it is sent back to Glue: its name, and a Location inside the
 # asset's own ``catalog/`` folder. A row that fails either is treated as missing and the catalog is built again.
-_PENDING_ATTRIBUTES = ("pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince", "plannedAt")
+_PENDING_ATTRIBUTES = ("pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince", "plannedAt",
+                       dataCatalogState.PENDING_LAUNCH_SENT_AT, *dataCatalogState.NEXT_WHOLE_ASSET_ATTRIBUTES)
 _NOT_FOUND_CODES = ("404", "NoSuchKey", "NotFound", "NoSuchVersion")
 
 
@@ -492,7 +502,7 @@ def _live_schema_hash(s3: Any, bucket: str, key: str) -> Optional[str]:
 # that carries another field (``TargetTable``, a view definition) is not sent to Glue.
 _TABLE_INPUT_FIELDS = frozenset({"Name", "Description", "Retention", "StorageDescriptor", "PartitionKeys",
                                  "TableType", "Parameters"})
-_INDEX_FOLDER = re.compile(r"^catalog/tables/file_index/[0-9a-f]{12}/$")
+_INDEX_FOLDER = re.compile(r"^catalog/tables/file_index/[0-9a-f]{12}/\Z")
 
 
 def _plain_relative(path: Any) -> bool:
@@ -603,6 +613,15 @@ def _restore_index_part(clients: AssetSyncClients, database_id: str, asset_id: s
         clients.state_table, clients.sqs, os.environ["ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"], database_id, asset_id)
 
 
+def _failed_recently(record: dict) -> bool:
+    """Whether the record's ``lastRunFailedAt`` (written by the pipeline's end step) is inside the cool-down. A record
+    with no readable time is not cooled down: it was written by a build that did not stamp it."""
+    failed_at = record.get("lastRunFailedAt")
+    if not isinstance(failed_at, str) or not failed_at:
+        return False
+    return failed_at >= dataCatalogState.iso_at(_now_epoch() - RUN_FAILED_COOLDOWN_SECONDS)
+
+
 def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, record: Optional[dict],
                   live_row: dict, work: _Work) -> str:
     """Spec 6.6, none, ``deregistered`` (or ``deregistering``), ``enabling`` or ``enabled`` on another Glue database
@@ -644,6 +663,11 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
         # marker would absorb it), so the code stays instead of being cleared with nothing started (D22). The marker
         # goes with the next commit, or the reconcile sweep removes it; a write after that starts a run.
         return RESULT_ABSORBED
+    if (work.cool_down and state == dataCatalogState.STATE_ENABLING and record.get("catalogInstanceId") == instance_id
+            and record.get("failureReason") == FAILURE_RUN_FAILED and _failed_recently(record)):
+        # A write to the asset table does not start another run right after a failed one; the sweep (or a reprocess)
+        # tries again, and so does a write after the cool-down.
+        return RESULT_COOLING_DOWN
     if state != dataCatalogState.STATE_ENABLING or record.get("catalogInstanceId") != instance_id:
         record = _write_enabling(clients, database_id, asset_id, record, instance_id)
         work.wrote, work.operation = True, OPERATION_ENABLE
@@ -678,7 +702,10 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
         answer 404 for the missing input, which the launcher retries until the dead-letter queue (L-25). The files
         come back through the file subscriber (a restore is an upload to it), which launches the run."""
         if not _asset_has_files(clients.s3, bucket, asset_root, nested):
-            _put_state(clients, database_id, asset_id, record, dataCatalogState.STATE_ENABLED)
+            # Stored table rows with nothing registered in Glue: say so on the record, so A1 lists no table and a
+            # query naming one gets its own error code until a commit or a re-registration lands.
+            extra = {"tablesNotRegisteredAt": iso_now()} if table_rows else None
+            _put_state(clients, database_id, asset_id, record, dataCatalogState.STATE_ENABLED, extra=extra)
             return RESULT_ENABLED_EMPTY
         return _send_run(clients, database_id, asset_id, reason)
 
@@ -757,11 +784,14 @@ def _iso_before(seconds: int) -> str:
 
 
 def _catalog_execution_ids(clients: AssetSyncClients, database_id: str, asset_id: str,
-                           record: Optional[dict]) -> List[str]:
+                           record: Optional[dict], window: int = 0) -> List[str]:
     """The distinct ids of the catalog runs that may still be working on the asset: the ``openRuns`` entries of the
     ``ASSET`` record that have not ended, then the input rows of the catalog workflow started inside the look-back
-    window (``WorkflowExecInputsByAssetGSI``). The collection stops at one id past ``MAX_ABORTS_PER_PASS`` and
-    after ``MAX_INPUT_PAGES`` pages, so an asset that launches constantly cannot grow it without bound."""
+    window (``WorkflowExecInputsByAssetGSI``), newest first. The collection stops at one id past
+    ``(window + 1) * MAX_ABORTS_PER_PASS`` and after ``MAX_INPUT_PAGES`` pages, so an asset that launches constantly
+    cannot grow it without bound. ``window`` 0 is the first pass; the second deregister pass reads window 1 and aborts
+    the ids past the first pass's."""
+    stop_after = (window + 1) * MAX_ABORTS_PER_PASS
     ids: Dict[str, None] = {}
     for run in (record or {}).get("openRuns") or []:
         if isinstance(run, dict) and run.get("executionId") and run.get("endedAt") is None:
@@ -770,6 +800,7 @@ def _catalog_execution_ids(clients: AssetSyncClients, database_id: str, asset_id
         "IndexName": "WorkflowExecInputsByAssetGSI",
         "KeyConditionExpression": (Key("databaseId:assetId").eq(f"{database_id}:{asset_id}")
                                    & Key("executionStartDate").gte(_iso_before(ABORT_LOOKBACK_SECONDS))),
+        "ScanIndexForward": False,
     }
     for _page in range(MAX_INPUT_PAGES):
         response = clients.inputs_table.query(**kwargs)
@@ -777,7 +808,7 @@ def _catalog_execution_ids(clients: AssetSyncClients, database_id: str, asset_id
             if (row.get("workflowId") == SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID
                     and row.get("workflowDatabaseId") == GLOBAL_DATABASE and row.get("workflowExecutionId")):
                 ids.setdefault(str(row["workflowExecutionId"]), None)
-        if "LastEvaluatedKey" not in response or len(ids) > MAX_ABORTS_PER_PASS:
+        if "LastEvaluatedKey" not in response or len(ids) > stop_after:
             break
         kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
     return list(ids)
@@ -815,12 +846,16 @@ def _abort_execution(clients: AssetSyncClients, execution_id: str) -> None:
     logger.info(f"Abort of execution {execution_id} answered {status}; nothing more to stop")
 
 
-def _abort_catalog_runs(clients: AssetSyncClients, database_id: str, asset_id: str, record: Optional[dict]) -> int:
-    ids = _catalog_execution_ids(clients, database_id, asset_id, record)
-    if len(ids) > MAX_ABORTS_PER_PASS:
-        logger.warning(f"{len(ids)} catalog runs for asset {asset_id} in database {database_id}; aborting the "
-                       f"first {MAX_ABORTS_PER_PASS}")
-        ids = ids[:MAX_ABORTS_PER_PASS]
+def _abort_catalog_runs(clients: AssetSyncClients, database_id: str, asset_id: str, record: Optional[dict],
+                        window: int = 0) -> int:
+    """Abort the runs of one window of ``MAX_ABORTS_PER_PASS`` ids, newest first. The first deregister pass aborts window
+    0 and the second pass window 1, so an asset with more runs than one pass takes loses the rest within a minute."""
+    ids = _catalog_execution_ids(clients, database_id, asset_id, record, window)
+    start = window * MAX_ABORTS_PER_PASS
+    if len(ids) > start + MAX_ABORTS_PER_PASS:
+        logger.warning(f"{len(ids)} catalog runs for asset {asset_id} in database {database_id}; aborting "
+                       f"{MAX_ABORTS_PER_PASS} in this pass")
+    ids = ids[start:start + MAX_ABORTS_PER_PASS]
     for execution_id in ids:
         _abort_execution(clients, execution_id)
     return len(ids)
@@ -977,6 +1012,9 @@ def _cleanup_pass(clients: AssetSyncClients, database_id: str, asset_id: str, re
     """The second pass (W5): the Glue cleanup again, plus the table listing by prefix, and for a permanently
     deleted asset the rows again. It leaves the record's state alone."""
     work.wrote = True
+    # The runs past the first pass's cap (an asset that launched more than ``MAX_ABORTS_PER_PASS`` catalog runs in the
+    # look-back window): the second pass aborts the next window, newest first.
+    _abort_catalog_runs(clients, database_id, asset_id, record, window=1)
     if record is not None:
         with _Lease(clients, database_id, asset_id):
             _clean_glue(clients, database_id, asset_id, second_pass=True)
@@ -1044,16 +1082,18 @@ def _reconcile_once(clients: AssetSyncClients, database_id: str, asset_id: str, 
     return _deregister(clients, database_id, asset_id, record, CAUSE_DELETED, True, work)
 
 
-def reconcile_asset(database_id: str, asset_id: str, deregister_pass: int = 1) -> str:
+def reconcile_asset(database_id: str, asset_id: str, deregister_pass: int = 1, cool_down: bool = False) -> str:
     """Move one asset's catalog state to the state its rows ask for. Returns ``"deregistered"`` (steps 1 to 5 ran),
     ``"gone"`` (steps 2 to 4 and ``delete_partition`` ran), ``"cleaned"`` (a second-pass cleanup ran),
     ``"unchanged"`` (nothing to do; nothing is written and Glue is not called), or, for a desired ``enabled`` state,
-    the value of ``_enable_asset`` (Task 30b). A write that loses its generation race is read again, up to
+    the value of ``_enable_asset`` (Task 30b); ``cool_down`` (set for a reconcile an asset-table write caused) makes an
+    asset whose last whole-asset run failed minutes ago answer ``coolingDown`` instead of starting another run. A write that loses its generation race is read again, up to
     ``MAX_RECONCILE_ATTEMPTS`` times, then ``ReconcileConflict`` is raised."""
     if not _valid_database_id(database_id) or not _valid_asset_id(asset_id):
         raise ValueError("databaseId or assetId is not a valid id")
     clients = asset_sync_clients()
     work = _Work()
+    work.cool_down = cool_down
     result = None
     try:
         for _attempt in range(MAX_RECONCILE_ATTEMPTS):
@@ -1129,7 +1169,7 @@ def process_stream_record(message: Dict[str, Any]) -> Optional[str]:
     database_id, asset_id = ids
     if _modify_agrees_with_record(message, database_id, asset_id):
         return RESULT_UNCHANGED
-    result = reconcile_asset(database_id, asset_id)
+    result = reconcile_asset(database_id, asset_id, cool_down=True)
     if result == RESULT_LEASE_HELD and _defer_for_lease(database_id, asset_id, 0):
         return RESULT_LEASE_DEFERRED
     return result

@@ -396,22 +396,28 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                 </td>
 
                 {/* Metadata Type Column */}
-                <td style={{ padding: "6px 12px", verticalAlign: "middle" }}>
+                {/* The selector shrinks to the cell and the cell clips, so a label wider than the
+                    column is cut off here instead of being drawn over the value in the next cell. */}
+                <td style={{ padding: "6px 12px", verticalAlign: "middle", overflow: "hidden" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                         {canEditType ? (
-                            <Select
-                                selectedOption={{
-                                    label: getValueTypeLabel(row.editType),
-                                    value: row.editType ?? undefined,
-                                }}
-                                onChange={({ detail }) =>
-                                    onTypeChange(detail.selectedOption.value as MetadataValueType)
-                                }
-                                options={getAvailableValueTypes(isFileAttribute)}
-                                ariaLabel="Metadata type"
-                                expandToViewport={true}
-                                disabled={valueReadOnly}
-                            />
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                                <Select
+                                    selectedOption={{
+                                        label: getValueTypeLabel(row.editType),
+                                        value: row.editType ?? undefined,
+                                    }}
+                                    onChange={({ detail }) =>
+                                        onTypeChange(
+                                            detail.selectedOption.value as MetadataValueType
+                                        )
+                                    }
+                                    options={getAvailableValueTypes(isFileAttribute)}
+                                    ariaLabel="Metadata type"
+                                    expandToViewport={true}
+                                    disabled={valueReadOnly}
+                                />
+                            </div>
                         ) : (
                             <span style={{ fontWeight: isSchema ? "bold" : "normal" }}>
                                 {getValueTypeLabel(row.metadataValueType || row.editType)}
