@@ -262,6 +262,9 @@ describe("workflowTriggerDispatch backlog alarms", () => {
             expect(bySuffix("workflowTriggerDispatchQueueAge")).toHaveLength(1);
             expect(bySuffix("workflowTriggerDispatchDlq")).toHaveLength(1);
 
+            // The names carry the core stack name, so two deployments in one account and Region cannot collide.
+            expect(age.Properties.AlarmName).toBe("vams-test-workflowTriggerDispatchQueueAge");
+            expect(dlq.Properties.AlarmName).toBe("vams-test-workflowTriggerDispatchDlq");
             expect(age.Properties.MetricName).toBe("ApproximateAgeOfOldestMessage");
             expect(age.Properties.Namespace).toBe("AWS/SQS");
             expect(age.Properties.Statistic).toBe("Maximum");

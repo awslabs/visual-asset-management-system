@@ -80,6 +80,8 @@ class TestDispatcherCounts:
             "LaunchesNotDispatchable": 2,
             "LaunchesExcludedByCapability": 0,
             "LaunchesFailed": 1,
+            "FilesDispatchFailed": 0,
+            "MessagesRetried": 0,
         }
 
     def test_the_counts_restart_for_each_invocation(self, capsys):
@@ -98,7 +100,7 @@ class TestDispatcherCounts:
         (line,) = _emf_lines(capsys)
         assert line[dm.FILES_SEEN] == 0
 
-    def test_an_unexpected_dispatch_error_counts_as_a_failed_launch(self, capsys):
+    def test_an_unexpected_dispatch_error_counts_per_file_not_as_failed_launches(self, capsys):
         event = golden._event()
         wd._workflow_row_cache.clear()
         with patch.object(wd, "_event_source_prefix", ""), \
@@ -107,7 +109,23 @@ class TestDispatcherCounts:
              patch.object(wd, "_launch_matching_triggers", side_effect=RuntimeError("boom")):
             wd.lambda_handler(event, MagicMock())
         (line,) = _emf_lines(capsys)
-        assert line[dm.LAUNCHES_FAILED] == 3 and line[dm.FILES_RESOLVED] == 3
+        assert line[dm.FILES_DISPATCH_FAILED] == 3 and line[dm.FILES_RESOLVED] == 3
+        assert line[dm.LAUNCHES_FAILED] == 0
+
+    def test_a_message_returned_for_retry_is_counted_and_its_file_counted_again_on_the_next_receive(self, capsys):
+        event = {"Records": golden._event()["Records"][:1]}
+        for _ in range(2):  # SQS redelivers the message: the same file is seen twice
+            wd._workflow_row_cache.clear()
+            with patch.object(wd, "_event_source_prefix", ""), \
+                 patch.object(wd, "_list_fileupload_triggers", return_value=golden.TRIGGERS), \
+                 patch.object(wd, "_resolve_asset_relative_key",
+                              side_effect=wd.RegistrationUnavailableError("throttled")):
+                response = wd.lambda_handler(event, MagicMock())
+            assert response["batchItemFailures"] == [{"itemIdentifier": "m0"}]
+        first, second = _emf_lines(capsys)
+        for line in (first, second):
+            assert line[dm.MESSAGES_RETRIED] == 1 and line[dm.FILES_SEEN] == 1
+            assert line[dm.FILES_RESOLVED] == 0
 
     def test_no_triggers_means_no_metric_line(self, capsys):
         with patch.object(wd, "_list_fileupload_triggers", return_value=[]):
