@@ -111,6 +111,8 @@ The GeoTIFF Map Viewer's raster libraries bring these transitive dependencies: `
 
 `jodit` is not declared directly — it arrives with `jodit-react` and the version shown is the one resolved in the lockfile. `fast-xml-parser` is carried transitively and pinned by the `overrides` block in `web/package.json`.
 
+**Point Cloud Labels Viewer (ported code).** The viewer under `web/src/visualizerPlugin/viewers/PointCloudLabelsViewerPlugin/` ports parts of the browser viewer of [sample-point-cloud-object-detection-on-aws](https://github.com/aws-samples/sample-point-cloud-object-detection-on-aws) (commit `7bb113336d5d25931524100ef669dade11f99f53`, license MIT-0): the colour modes and tile layout of `viewer/pointCloud.ts`, the label hash of `viewer/classColors.ts`, the oriented-box drawing of `viewer/annotation/AnnotationBox3D.tsx` and `AnnotationLayer.tsx`, and the controls of `pages/Viewer.tsx`. The code is rewritten for plain three.js, which the viewer takes from the Three.js viewer's bundle, and adds no npm dependency. MIT-0 requires no attribution; VAMS records the source here.
+
 ---
 
 ## THIRD PARTY COMPONENTS - WEB CUSTOM INSTALLS (3D VIEWERS)
