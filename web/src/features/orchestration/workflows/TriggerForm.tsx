@@ -163,6 +163,7 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                         </div>
                         <StringListInput
                             ariaLabel="Add trigger allow filter"
+                            disabled={locked}
                             value={draft.allow}
                             onChange={(allow) => onChange({ ...draft, allow })}
                             placeholder="e.g. *.glb  or  /models/"
@@ -176,6 +177,7 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                         </div>
                         <StringListInput
                             ariaLabel="Add trigger exclude filter"
+                            disabled={locked}
                             value={draft.exclude}
                             onChange={(exclude) => onChange({ ...draft, exclude })}
                             placeholder="e.g. *.tmp"
@@ -189,6 +191,7 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                         </div>
                         <StringListInput
                             ariaLabel="Add excluded asset capability"
+                            disabled={locked}
                             value={draft.excludeAssetCapabilities}
                             onChange={(excludeAssetCapabilities) =>
                                 onChange({ ...draft, excludeAssetCapabilities })
