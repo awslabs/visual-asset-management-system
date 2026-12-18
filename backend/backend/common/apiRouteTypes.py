@@ -14,6 +14,12 @@ import re
 from functools import lru_cache
 from typing import NamedTuple, Optional, Tuple
 
+# Path segment substituted for each ``{param}`` of a route template when the template is probed against a
+# user's policy without a concrete resource (the /auth/routes listing, and the governing-route probe of a
+# database's default capability list). ':' is outside the VAMS identifier character set, so the token
+# cannot collide with a real resource id.
+API_ROUTE_PROBE_SEGMENT = "vams:any"
+
 # HTTP methods VAMS routes use.
 GET = "GET"
 POST = "POST"

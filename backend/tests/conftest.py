@@ -519,6 +519,20 @@ _addon_constants_spec = _s3mk_importlib_util.spec_from_file_location(
 _addon_constants_module = _s3mk_importlib_util.module_from_spec(_addon_constants_spec)
 _addon_constants_spec.loader.exec_module(_addon_constants_module)
 sys.modules['common.addonConstants'] = _addon_constants_module
+# The asset capability registry (common/assetCapabilities.py) merges its add-on lane (common/
+# addonAssetCapabilities.py, typing only) and the fork lane. models/assetsV3.py and models/databases.py
+# import it at module level, and test modules import those models at collection, before the autouse
+# fixture runs, so both modules are registered here by path, add-on lane first, and bound on the
+# `common` MagicMock.
+for _cap_module_name in ('addonAssetCapabilities', 'assetCapabilities'):
+    _cap_spec = _s3mk_importlib_util.spec_from_file_location(
+        f'common.{_cap_module_name}',
+        os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', f'{_cap_module_name}.py')
+    )
+    _cap_module = _s3mk_importlib_util.module_from_spec(_cap_spec)
+    sys.modules[f'common.{_cap_module_name}'] = _cap_module
+    _cap_spec.loader.exec_module(_cap_module)
+    setattr(sys.modules['common'], _cap_module_name, _cap_module)
 # The two log redactors (customLogging/logger.py, common/logRedaction.py) import their merged key
 # lists from common.constants at import. Under the MagicMock above that import reads a mock attribute,
 # which iterates as empty, so a test of the real redactor would redact nothing. Load constants.py

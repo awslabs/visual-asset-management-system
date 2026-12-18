@@ -173,6 +173,15 @@ const CORE_FILES_WITHOUT_ADDON_LANE: string[] = [
     "backend/backend/common/responseBudget.py",
     "backend/backend/common/workflows/workflowProvenance.py",
     "backend/backend/common/indexing/envelopeWalker.py",
+    "backend/backend/common/assetScopeClassification.py",
+    // The generic asset capability mechanism: the registry's core file and its availability helper
+    // name no capability and no add-on. An entry lives in a lane file, never here.
+    "infra/common/assetCapabilities.ts",
+    "infra/lib/helper/assetCapabilityAvailability.ts",
+    "backend/backend/common/assetCapabilities.py",
+    // The web side: the registry comes from /secure-config, so neither file names a capability.
+    "web/src/common/assetCapabilities.ts",
+    "web/src/components/asset/AssetCapabilitiesControl.tsx",
 ];
 
 /**

@@ -37,6 +37,7 @@ NO_TRIM_FREE_TEXT = {
     "models/assetsV3.py::AssetVersionResponseModel.comment": "response",
     "models/assetsV3.py::CurrentVersionModel.description": "response",
     "models/databases.py::GetDatabaseResponseModel.description": "response",
+    "models/config.py::SecureConfigAssetCapabilityModel.description": "response",
     "models/pipelines.py::PipelineRecordV2.description": "record",
     "models/pipelines.py::PipelineResponseModel.description": "response",
     "models/pipelines.py::PipelineTemplateRecord.description": "record",

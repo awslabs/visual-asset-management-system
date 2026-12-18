@@ -15,7 +15,15 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { OptionDefinition } from "@cloudscape-design/components/internal/components/option/interfaces";
 import ProgressBar from "@cloudscape-design/components/progress-bar";
-import { fetchTagsForAsset, fetchTagTypesForAsset, updateAsset } from "../../services/APIService";
+import {
+    fetchDatabase,
+    fetchTagsForAsset,
+    fetchTagTypesForAsset,
+    updateAsset,
+} from "../../services/APIService";
+import { useRuntimeConfig } from "../../context/RuntimeConfigContext";
+import { readAssetCapabilities, sortedCapabilityIds } from "../../common/assetCapabilities";
+import AssetCapabilitiesControl from "../asset/AssetCapabilitiesControl";
 import {
     fetchComplianceSchemas,
     bindableSchemas,
@@ -62,6 +70,7 @@ const assetFields = (asset: any) => ({
     description: asset?.description || "",
     isDistributable: asset?.isDistributable === true,
     tags: [...(asset?.tags || [])].sort(),
+    assetCapabilities: sortedCapabilityIds(asset?.assetCapabilities),
 });
 
 // An asset may hold more tags than a write now accepts (the API limits one write to 50). The save
@@ -69,14 +78,21 @@ const assetFields = (asset: any) => ({
 const tagsChanged = (a: any, b: any): boolean =>
     JSON.stringify(assetFields(a).tags) !== JSON.stringify(assetFields(b).tags);
 
+// The capability list is sent only when the form changed it, so a save that touches other fields
+// never rewrites the capabilities (and the reverse).
+export const capabilitiesChanged = (a: any, b: any): boolean =>
+    JSON.stringify(assetFields(a).assetCapabilities) !==
+    JSON.stringify(assetFields(b).assetCapabilities);
+
 const assetFieldsChanged = (a: any, b: any): boolean =>
     JSON.stringify(assetFields(a)) !== JSON.stringify(assetFields(b));
 
 // Saves the asset and resolves with the outcome; a refusal is reported through setError.
-const update = async (
+export const update = async (
     updatedAsset: any,
-    setError: (error: { isError: boolean; message: string }) => void,
-    sendTags = true
+    setError: (error: { isError: boolean; message: string; code?: string }) => void,
+    sendTags = true,
+    sendCapabilities = false
 ): Promise<boolean> => {
     setError({ isError: false, message: "" });
     try {
@@ -88,6 +104,9 @@ const update = async (
             description: updatedAsset.description,
             isDistributable: updatedAsset.isDistributable,
             ...(sendTags ? { tags: updatedAsset.tags || [] } : {}),
+            ...(sendCapabilities
+                ? { assetCapabilities: assetFields(updatedAsset).assetCapabilities }
+                : {}),
             Comment: updatedAsset.currentVersion?.Comment || "",
         };
 
@@ -109,6 +128,7 @@ const update = async (
                     Array.isArray(result) && result[2] === 403
                         ? `Your role does not allow editing this ${Synonyms.asset}. ${reason}`
                         : reason,
+                code: Array.isArray(result) ? result[3] : undefined,
             });
             return false;
         }
@@ -137,11 +157,26 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
     // Set once a save lands while the modal is open, so closing it after a later refusal still
     // refreshes the view with what was saved.
     const savedWhileOpen = useRef(false);
-    const [error, setError] = useState({ isError: false, message: "" });
+    const [error, setError] = useState<{ isError: boolean; message: string; code?: string }>({
+        isError: false,
+        message: "",
+    });
     const [complete, setComplete] = useState(false);
     const [isValid, setIsValid] = useState(true);
     const [isFormTouched, setIsFormTouched] = useState(false);
     const [inProgress, setInProgress] = useState(false);
+
+    // The capabilities the form offers: what the API reports as available (the registry) within
+    // what the asset's database allows (read from the API). Nothing is requested when the
+    // deployment registers no available capability and the asset holds none.
+    const capabilityRegistry = readAssetCapabilities(useRuntimeConfig());
+    // The database is read only while the modal is open, and only when the deployment offers a
+    // capability: the asset page mounts this modal closed for every viewer.
+    const needsDatabaseRead = props.isOpen && capabilityRegistry.some((entry) => entry.available);
+    const [allowedCapabilityIds, setAllowedCapabilityIds] = useState<string[] | undefined>(
+        undefined
+    );
+    const [databaseReadSettled, setDatabaseReadSettled] = useState(false);
 
     // Compliance schema binding: the field is shown only when the caller may list schemas and
     // bind one to the asset. The asset-level override is loaded first so an untouched field
@@ -170,6 +205,13 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
     );
     const [overrideError, setOverrideError] = useState<string | null>(null);
     const [complianceReadAttempt, setComplianceReadAttempt] = useState(0);
+
+    // The API's refusal of the capability list, recognized by its `code` (CAPABILITY_*), shown beside
+    // the control as well as in the status bar.
+    const capabilityError =
+        error.isError && typeof error.code === "string" && error.code.startsWith("CAPABILITY_")
+            ? error.message
+            : undefined;
 
     if (complete) {
         props.onComplete();
@@ -211,7 +253,12 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
         setInProgress(true);
         setError({ isError: false, message: "" });
         if (sendSave) {
-            const saved = await update(assetDetail, setError, tagsChanged(assetDetail, savedAsset));
+            const saved = await update(
+                assetDetail,
+                setError,
+                tagsChanged(assetDetail, savedAsset),
+                capabilitiesChanged(assetDetail, savedAsset)
+            );
             if (!saved) return;
             setSavedAsset(assetDetail);
             savedWhileOpen.current = true;
@@ -320,6 +367,30 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
             }
         });
     }, [tagScopeDatabaseId]);
+
+    useEffect(() => {
+        if (!needsDatabaseRead || !asset?.databaseId) return;
+        let cancelled = false;
+        fetchDatabase({ databaseId: liveDatabaseId(asset.databaseId) })
+            .then((database: any) => {
+                if (cancelled) return;
+                // A failed read leaves nothing addable (stored ids stay listed and removable); the
+                // API re-validates every write either way.
+                setAllowedCapabilityIds(
+                    database && typeof database === "object"
+                        ? sortedCapabilityIds(database.allowedAssetCapabilities)
+                        : []
+                );
+            })
+            .catch(() => !cancelled && setAllowedCapabilityIds([]))
+            .finally(() => !cancelled && setDatabaseReadSettled(true));
+        return () => {
+            cancelled = true;
+            // Closing the modal (or another asset) discards the read, so the next opening reads again.
+            setDatabaseReadSettled(false);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [needsDatabaseRead, asset?.databaseId]);
 
     useEffect(() => {
         if (!canBindComplianceSchema) return;
@@ -499,6 +570,25 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
                         }}
                     />
                 </FormField>
+                {/* The modal keeps its content mounted while closed, so the control is rendered only
+                    while it is open: no hidden checkboxes for assistive technology. */}
+                {props.isOpen && (needsDatabaseRead ? databaseReadSettled : true) && (
+                    <AssetCapabilitiesControl
+                        registry={capabilityRegistry}
+                        selected={assetDetail.assetCapabilities || []}
+                        stored={savedAsset?.assetCapabilities || []}
+                        allowedIds={allowedCapabilityIds ?? []}
+                        mode="edit"
+                        error={capabilityError}
+                        onChange={(ids) => {
+                            setAssetDetail((detail: any) => ({
+                                ...detail,
+                                assetCapabilities: ids,
+                            }));
+                            setIsFormTouched(true);
+                        }}
+                    />
+                )}
                 {canBindComplianceSchema && (
                     <FormField
                         label="Compliance Schema"
