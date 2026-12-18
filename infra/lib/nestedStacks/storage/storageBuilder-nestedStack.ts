@@ -3153,9 +3153,9 @@ export function storageResourcesBuilder(
     // there is one. Auto-named and removed with the stack: nothing depends on it once the stack is
     // gone, and a token issued under an earlier value is refused, so the client restarts its listing.
     // The CMK is passed by ARN, not as the key object: with the object, CDK adds a key-policy statement
-    // conditioned on a `secretsmanager.<region>.amazonaws.com` kms:ViaService value, which is not the
-    // service's name in every partition. The key policy's account statement already lets IAM decide,
-    // and the reading Lambdas hold kms:Decrypt on the key (kmsKeyLambdaPermissionAddToResourcePolicy).
+    // for the secret that this stack does not need. The key policy's account statement already lets
+    // IAM decide, and the reading Lambdas hold kms:Decrypt on the key
+    // (kmsKeyLambdaPermissionAddToResourcePolicy).
     const pagingTokenSecret = new secretsmanager.Secret(scope, "PagingTokenSecret", {
         description: "Key material for the continuation tokens of the VAMS API listings",
         encryptionKey:
