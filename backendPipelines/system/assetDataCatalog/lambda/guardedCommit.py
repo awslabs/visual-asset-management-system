@@ -96,7 +96,8 @@ UNDO_ATTRIBUTES = frozenset({"state", "lastCatalogExecutionId", "lastCatalogGene
                              "dateModified", "schemaHash", "schemaSource", "schemaVersionId", "failureReason",
                              "failedFilesUncounted", "coverageCheckDue", "pendingWholeAssetRunId",
                              "pendingWholeAssetReason", "pendingSince", "plannedAt", "pendingReprocessRunId",
-                             "pendingReprocessSince"})
+                             "pendingReprocessSince", "pendingLaunchSentAt", "nextWholeAssetRunId",
+                             "nextWholeAssetReason", "nextSince", "nextLaunchSentAt"})
 
 
 # The ASSET attribute that names the intent object of a run whose rows are still to be taken back.

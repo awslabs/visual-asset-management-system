@@ -4,7 +4,7 @@
 """Catalog-state records of the Asset Data Catalog (spec 4.2, 6.5): the table keys, the commit lease and the
 pending whole-asset run.
 
-The table is ``DatasetCatalogStateStorageTable``: partition ``databaseId:assetId``, sort key ``recordKey``,
+The table is ``AssetDataCatalogStateStorageTable``: partition ``databaseId:assetId``, sort key ``recordKey``,
 two sparse GSIs and a TTL on ``expiresAt``. Every helper takes the table (a boto3 ``Table``) from its caller,
 so a handler resolves the name once, through ``catalog_state_table_name`` (the resource-name lookup, never a
 literal), and tests pass a moto table. Every write that races another writer is a conditional write; a failed
@@ -58,6 +58,25 @@ WHOLE_ASSET_PENDING_REASONS = ("schemaChange", "capabilityEnabled", "reconcile",
 SENT = "sent"
 SENT_UNRECORDED = "sentUnrecorded"
 ABSORBED = "absorbed"
+# A run requested while the pending run is in flight (it has listed the asset): recorded as the asset's one next run.
+QUEUED_NEXT = "queuedNext"
+# Every answer that put a launch on the queue.
+SENT_OUTCOMES = (SENT, SENT_UNRECORDED, QUEUED_NEXT)
+
+# Per-asset micro-batching (throughput item 2): at most one whole-asset run in flight (the pending run once it has
+# ``plannedAt``) and one waiting per asset. The waiting one is the pending run before it lists the asset, or, while
+# the pending run is in flight, the ``next`` run below. Every change that arrives in the meantime joins it.
+NEXT_WHOLE_ASSET_ATTRIBUTES = ("nextWholeAssetRunId", "nextWholeAssetReason", "nextSince", "nextLaunchSentAt")
+PENDING_LAUNCH_SENT_AT = "pendingLaunchSentAt"
+NEXT_LAUNCH_SENT_AT = "nextLaunchSentAt"
+# A marker whose launch was never stamped as sent is older than this: its sender stopped between the marker write and
+# the send (a crash, a timeout), so the next caller that sees it sends the launch. Long enough that a sender still on
+# its way between the two calls is not doubled.
+LOST_LAUNCH_AFTER_SECONDS = 30
+# A launch stamped as sent that never started a run after this long was lost after the send (the launcher dead-letters
+# a launch it gives up on and clears its marker, so this is a backstop): the launcher's bounded wait (catalogLaunch
+# MAX_SLOT_WAITS at the 120 s cap) plus the queue's visibility timeout times its receives.
+LAUNCH_MAX_LIFETIME_SECONDS = 180 * 120 + 960 * 3
 
 # Attempts to record a pending run when the one that blocked it is cleared between the two reads.
 _RECORD_ATTEMPTS = 3
@@ -84,7 +103,7 @@ def asset_reconcile_body(database_id: str, asset_id: str, deregister_pass: Optio
 
 def catalog_state_table_name() -> str:
     """The state table's name from the resource-name lookup (the environment override, else SSM)."""
-    return get_table_name(ResourceKeys.DATASET_CATALOG_STATE_STORAGE_TABLE)
+    return get_table_name(ResourceKeys.ASSET_DATA_CATALOG_STATE_STORAGE_TABLE)
 
 
 def partition_key(database_id: str, asset_id: str) -> str:
@@ -210,16 +229,18 @@ def _require_pending_reason(reason: str) -> None:
 
 def record_pending_whole_asset_run(table: Any, database_id: str, asset_id: str, run_id: str, reason: str,
                                    now_iso: str) -> bool:
-    """Set the three pending attributes on the ``ASSET`` record when none is pending. True when this call
-    recorded the run; False when a run is already pending or the record does not exist. ``now_iso`` is UTC
-    ISO 8601 with a ``Z`` suffix."""
+    """Set the pending attributes on the ``ASSET`` record when no run is pending and none is next. True when this
+    call recorded the run; False when a run is already pending or next, or the record does not exist. ``now_iso`` is
+    UTC ISO 8601 with a ``Z`` suffix. A send stamp an earlier run left behind is removed, so the new marker reads as
+    not yet sent until its own send is stamped."""
     _require_pending_reason(reason)
     try:
         table.update_item(
             Key=catalog_state_key(database_id, asset_id, ASSET_RECORD_KEY),
             UpdateExpression=("SET pendingWholeAssetRunId = :run, pendingWholeAssetReason = :reason, "
-                              "pendingSince = :since"),
-            ConditionExpression="attribute_exists(recordKey) AND attribute_not_exists(pendingWholeAssetRunId)",
+                              "pendingSince = :since REMOVE pendingLaunchSentAt"),
+            ConditionExpression=("attribute_exists(recordKey) AND attribute_not_exists(pendingWholeAssetRunId) "
+                                 "AND attribute_not_exists(nextWholeAssetRunId)"),
             ExpressionAttributeValues={":run": run_id, ":reason": reason, ":since": now_iso},
         )
         return True
@@ -229,72 +250,340 @@ def record_pending_whole_asset_run(table: Any, database_id: str, asset_id: str, 
         raise
 
 
+def _record_next_whole_asset_run(table: Any, database_id: str, asset_id: str, pending_run_id: str, run_id: str,
+                                 reason: str, now_iso: str) -> bool:
+    """Record ``run_id`` as the asset's next run while ``pending_run_id`` is in flight. True when recorded; False when
+    another next run is recorded already or the pending run changed (it committed or ended)."""
+    try:
+        table.update_item(
+            Key=catalog_state_key(database_id, asset_id, ASSET_RECORD_KEY),
+            UpdateExpression=("SET nextWholeAssetRunId = :run, nextWholeAssetReason = :reason, nextSince = :since "
+                              "REMOVE nextLaunchSentAt"),
+            ConditionExpression=("attribute_exists(recordKey) AND pendingWholeAssetRunId = :pending "
+                                 "AND attribute_not_exists(nextWholeAssetRunId)"),
+            ExpressionAttributeValues={":run": run_id, ":reason": reason, ":since": now_iso,
+                                       ":pending": pending_run_id},
+        )
+        return True
+    except ClientError as error:
+        if _condition_failed(error):
+            return False
+        raise
+
+
+def _upgrade_next_reason(table: Any, database_id: str, asset_id: str, run_id: str, reason: str) -> None:
+    """A ``schemaChange`` that joins a next run recorded for another reason makes that run a ``schemaChange`` run, so
+    the change is not planned as an ordinary one. Best effort under a condition on the run id."""
+    try:
+        table.update_item(
+            Key=catalog_state_key(database_id, asset_id, ASSET_RECORD_KEY),
+            UpdateExpression="SET nextWholeAssetReason = :reason",
+            ConditionExpression="nextWholeAssetRunId = :run",
+            ExpressionAttributeValues={":run": run_id, ":reason": reason})
+    except ClientError as error:
+        if not _condition_failed(error):
+            raise
+
+
+def _stamp_sent(table: Any, database_id: str, asset_id: str, run_attribute: str, run_id: str, stamp_attribute: str,
+                now_iso: str) -> None:
+    """Record that the launch of ``run_id`` was sent. Best effort: a missing stamp only lets a later caller send the
+    launch again, which the launcher drops as a duplicate once the run has started."""
+    try:
+        table.update_item(
+            Key=catalog_state_key(database_id, asset_id, ASSET_RECORD_KEY),
+            UpdateExpression=f"SET {stamp_attribute} = :at",
+            ConditionExpression=f"{run_attribute} = :run",
+            ExpressionAttributeValues={":at": now_iso, ":run": run_id})
+    except ClientError as error:
+        if not _condition_failed(error):
+            logger.warning(f"Stamping a sent launch failed: {type(error).__name__}")
+
+
 def _send_launch(sqs_client: Any, launcher_queue_url: str, database_id: str, asset_id: str, run_id: str,
-                 reason: str) -> None:
+                 reason: str, delay_seconds: int = 0) -> None:
     message = CatalogLaunchMessageModel(
         schemaVersion=SYSTEM_LAUNCH_SCHEMA_VERSION, databaseId=database_id, assetId=asset_id,
         relativeFileKey="/", versionId="", runId=run_id, chunk=0, deferCount=0, slotWaits=0, reason=reason)
-    sqs_client.send_message(QueueUrl=launcher_queue_url, MessageBody=json.dumps(message.dict()))
+    arguments: Dict[str, Any] = {"QueueUrl": launcher_queue_url, "MessageBody": json.dumps(message.dict())}
+    if delay_seconds:
+        arguments["DelaySeconds"] = max(0, min(900, int(delay_seconds)))
+    sqs_client.send_message(**arguments)
+
+
+def _epoch_of_iso(value: Any) -> Optional[float]:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.strptime(value, ISO_FORMAT).replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def _now_epoch(now_epoch: Optional[float]) -> float:
+    return datetime.now(timezone.utc).timestamp() if now_epoch is None else now_epoch
+
+
+def launch_presumed_lost(since: Any, sent_at: Any, run_started: bool, now_epoch: float,
+                         min_age_seconds: int = LOST_LAUNCH_AFTER_SECONDS) -> bool:
+    """Whether the launch of a recorded run must be sent (again): the run has not started, and either its send was
+    never stamped and the marker is older than ``min_age_seconds``, or it was stamped longer ago than a launch can
+    live. A stamp older than the marker was left by an earlier run (a writer that does not remove it) and does not
+    count. A marker with no readable time is sent only when ``min_age_seconds`` is 0."""
+    if run_started:
+        return False
+    sent, recorded = _epoch_of_iso(sent_at), _epoch_of_iso(since)
+    if sent is not None and (recorded is None or sent >= recorded):
+        return sent <= now_epoch - LAUNCH_MAX_LIFETIME_SECONDS
+    # No stamp, or one an earlier marker left (older than this marker): this marker's launch was never stamped. A
+    # marker with no readable time is sent only when no age is asked for (its age cannot be told).
+    if recorded is None:
+        return min_age_seconds <= 0
+    return recorded <= now_epoch - min_age_seconds
+
+
+def _run_started(record: dict, run_id: Optional[str]) -> bool:
+    return bool(run_id) and any(isinstance(entry, dict) and entry.get("runId") == run_id
+                                for entry in record.get("openRuns") or [])
+
+
+def resend_lost_launches(table: Any, sqs_client: Any, launcher_queue_url: str, database_id: str, asset_id: str,
+                         record: Optional[dict], now_epoch: Optional[float] = None,
+                         min_age_seconds: int = LOST_LAUNCH_AFTER_SECONDS, delay_seconds: int = 0) -> int:
+    """Send the launch of the pending run (before it has listed the asset) and of the next run when it is presumed
+    lost (``launch_presumed_lost``), under the run id and reason they were recorded with, and stamp the send. Returns
+    the number of launches sent."""
+    if not record:
+        return 0
+    now = _now_epoch(now_epoch)
+    now_iso = iso_at(now)
+    sent = 0
+    run_id, reason = record.get("pendingWholeAssetRunId"), record.get("pendingWholeAssetReason")
+    if (run_id and not record.get("plannedAt") and reason in WHOLE_ASSET_PENDING_REASONS
+            and launch_presumed_lost(record.get("pendingSince"), record.get(PENDING_LAUNCH_SENT_AT),
+                                     _run_started(record, run_id), now, min_age_seconds)):
+        _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, run_id, reason, delay_seconds)
+        _stamp_sent(table, database_id, asset_id, "pendingWholeAssetRunId", run_id, PENDING_LAUNCH_SENT_AT, now_iso)
+        sent += 1
+    run_id, reason = record.get("nextWholeAssetRunId"), record.get("nextWholeAssetReason")
+    if (run_id and reason in WHOLE_ASSET_PENDING_REASONS
+            and launch_presumed_lost(record.get("nextSince"), record.get(NEXT_LAUNCH_SENT_AT),
+                                     _run_started(record, run_id), now, min_age_seconds)):
+        _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, run_id, reason, delay_seconds)
+        _stamp_sent(table, database_id, asset_id, "nextWholeAssetRunId", run_id, NEXT_LAUNCH_SENT_AT, now_iso)
+        sent += 1
+    return sent
 
 
 def resend_pending_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, database_id: str,
                                    asset_id: str, min_age_seconds: int = 0, now_epoch: Optional[float] = None) -> bool:
     """Send the launch of the whole-asset run the ``ASSET`` record holds as pending and that the launcher has not
-    planned yet (no ``plannedAt``), under the run id and reason it was recorded with. A run another function
-    recorded (the prune function records one when it has no version of the ``file_index`` part to restore), or one
-    whose message was lost after the marker was written, has no message until this call or the reconcile sweep sends
-    it. With ``min_age_seconds`` the marker must have been recorded (``pendingSince``) at least that long ago, so a
-    run whose message is still on its way is not sent twice. Returns ``True`` when a launch was sent."""
+    planned yet (no ``plannedAt``), under the run id and reason it was recorded with, and of the next run, when that
+    launch is presumed lost (``launch_presumed_lost``: never stamped as sent and the marker older than
+    ``min_age_seconds``, or stamped longer ago than a launch can live). A run another function recorded (the prune
+    function records one when it has no version of the ``file_index`` part to restore) has no stamp, so with no
+    ``min_age_seconds`` it is sent at once. A launch already stamped as sent is not sent again: before this rule
+    every asset-table write re-sent a pending run, and each copy waited for a slot (load test P3). Returns ``True``
+    when a launch was sent."""
     record = get_asset_record(table, database_id, asset_id)
-    run_id = (record or {}).get("pendingWholeAssetRunId")
-    reason = (record or {}).get("pendingWholeAssetReason")
-    if not run_id or record.get("plannedAt") or reason not in WHOLE_ASSET_PENDING_REASONS:
+    return resend_lost_launches(table, sqs_client, launcher_queue_url, database_id, asset_id, record, now_epoch,
+                                min_age_seconds) > 0
+
+
+def _occurred_before(event_time: Optional[str], planned_at: Optional[str]) -> bool:
+    """Whether a change at ``event_time`` is seen by a listing that started at ``planned_at``."""
+    if not planned_at:
+        return True
+    if not event_time:
         return False
-    if min_age_seconds:
-        since = record.get("pendingSince")
-        now = datetime.now(timezone.utc).timestamp() if now_epoch is None else now_epoch
-        if not isinstance(since, str) or since > iso_at(now - min_age_seconds):
-            return False
-    _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, run_id, reason)
-    return True
+    planned, occurred = _epoch_of_iso_any(planned_at), _epoch_of_iso_any(event_time)
+    return planned is not None and occurred is not None and occurred <= planned
 
 
-def send_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, database_id: str, asset_id: str,
-                         reason: str, now_iso: str) -> str:
-    """Request a whole-asset run (spec 6.5): record it as pending, then send the launch.
+def _epoch_of_iso_any(value: Any) -> Optional[float]:
+    """Epoch seconds of an ISO 8601 time with ``Z`` or an offset, with or without fractions."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp()
 
-    Returns ``"sent"`` (recorded, then sent), ``"sentUnrecorded"`` (a ``schemaChange`` sent without being
-    recorded, because the pending run has already listed the asset and the launcher defers this one behind it)
-    or ``"absorbed"`` (a pending run that has not listed the asset yet will see the change; nothing is sent).
-    When the pending state changes on each of ``_RECORD_ATTEMPTS`` (3) attempts, the call falls back to an
-    unrecorded send of the requested reason (whatever it is, not only ``schemaChange``) and returns
-    ``"sentUnrecorded"``, after logging a warning: a spare launch is cheaper than a lost change, and the launcher
-    sees a run id that was never recorded and must treat it as an ordinary run.
-    Raises ``CatalogRecordMissingError`` when the asset has no ``ASSET`` record. A message that cannot be sent
-    leaves the pending record in place, and the reconcile sweep re-sends a pending run that never appears in
-    ``openRuns``."""
+
+def request_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, database_id: str, asset_id: str,
+                            reason: str, now_iso: str, event_time: Optional[str] = None,
+                            delay_seconds: int = 0) -> str:
+    """Request a whole-asset run for a change of the asset (spec 6.5; throughput item 2, per-asset micro-batching).
+
+    At most one run is in flight per asset (the pending run once it has ``plannedAt``) and one waits (the pending run
+    before it lists the asset, or the ``next`` run while the pending one is in flight); every change that arrives
+    meanwhile joins the waiting run. ``delay_seconds`` (the batching window) delays the launch of a new waiting run,
+    so a stream of changes groups into it. Returns:
+
+    * ``"sent"``: recorded as the pending run, then sent.
+    * ``"queuedNext"``: the pending run has listed the asset (or listed it before ``event_time``), so this was
+      recorded as the next run and sent; the launcher starts it once the pending run has ended.
+    * ``"absorbed"``: a waiting run (the pending one before ``plannedAt``, or the next one) will see the change.
+      A waiting run whose launch is presumed lost is sent again here, so a sender that stopped between the marker
+      write and the send loses no change.
+    * ``"sentUnrecorded"``: the state changed on each of ``_RECORD_ATTEMPTS`` attempts; the run is sent unrecorded
+      (a spare run is cheaper than a lost change).
+
+    A ``schemaChange`` that joins a next run recorded for another reason makes it a ``schemaChange`` run. Raises
+    ``CatalogRecordMissingError`` when the asset has no ``ASSET`` record."""
     _require_pending_reason(reason)
-    run_id = uuid.uuid4().hex
+    now = _epoch_of_iso(now_iso)
     for _attempt in range(_RECORD_ATTEMPTS):
+        run_id = uuid.uuid4().hex
         if record_pending_whole_asset_run(table, database_id, asset_id, run_id, reason, now_iso):
-            _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, run_id, reason)
+            _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, run_id, reason, delay_seconds)
+            _stamp_sent(table, database_id, asset_id, "pendingWholeAssetRunId", run_id, PENDING_LAUNCH_SENT_AT,
+                        now_iso)
             return SENT
         record = get_asset_record(table, database_id, asset_id)
         if record is None:
             raise CatalogRecordMissingError(partition_key(database_id, asset_id))
-        if not record.get("pendingWholeAssetRunId"):
+        pending, next_run = record.get("pendingWholeAssetRunId"), record.get("nextWholeAssetRunId")
+        if not pending and not next_run:
             continue  # the pending run committed between the two reads; record this one
-        if not record.get("plannedAt"):
+        if next_run:
+            # A next run waits, and has not listed the asset: it only becomes the pending run at its launch.
+            if reason == "schemaChange" and record.get("nextWholeAssetReason") != "schemaChange":
+                _upgrade_next_reason(table, database_id, asset_id, next_run, reason)
+            resend_lost_launches(table, sqs_client, launcher_queue_url, database_id, asset_id, record, now)
             return ABSORBED
-        if reason == "schemaChange":
-            _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, run_id, reason)
-            return SENT_UNRECORDED
-        return ABSORBED
+        if _occurred_before(event_time, record.get("plannedAt")):
+            resend_lost_launches(table, sqs_client, launcher_queue_url, database_id, asset_id, record, now)
+            return ABSORBED
+        # The pending run is in flight and will not see this change: record it as the next run.
+        if _record_next_whole_asset_run(table, database_id, asset_id, pending, run_id, reason, now_iso):
+            _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, run_id, reason, delay_seconds)
+            _stamp_sent(table, database_id, asset_id, "nextWholeAssetRunId", run_id, NEXT_LAUNCH_SENT_AT, now_iso)
+            return QUEUED_NEXT
     # The pending state changed on every attempt. A launch that is not needed is cheaper than a lost change.
     logger.warning(f"Whole-asset run sent unrecorded after {_RECORD_ATTEMPTS} attempts "
                    f"(database {database_id}, asset {asset_id}, reason {reason})")
-    _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, run_id, reason)
+    _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, uuid.uuid4().hex, reason, delay_seconds)
     return SENT_UNRECORDED
+
+
+# What the launcher decides from the ASSET record before it calls executeWorkflow (throughput items 2 and 3).
+GATE_LAUNCH = "launch"
+GATE_DUPLICATE = "duplicate"
+GATE_ASSET_BUSY = "assetBusy"
+GATE_PROMOTE = "promote"
+
+
+def _ended_entry(record: dict, run_id: Optional[str]) -> bool:
+    return bool(run_id) and any(isinstance(entry, dict) and entry.get("runId") == run_id
+                                and entry.get("endedAt") is not None for entry in record.get("openRuns") or [])
+
+
+def pending_run_in_flight(record: dict, now_epoch: float) -> bool:
+    """The pending whole-asset run still stands between the next run and its start: it has not ended (no ``openRuns``
+    entry with ``endedAt``), and it has not listed the asset or listed it less than ``CLAIM_TTL_SECONDS`` ago (a run
+    cannot last longer, so an older one is stale)."""
+    pending = record.get("pendingWholeAssetRunId")
+    if not pending or _ended_entry(record, pending):
+        return False
+    planned = _epoch_of_iso(record.get("plannedAt"))
+    return planned is None or planned > now_epoch - CLAIM_TTL_SECONDS
+
+
+def launch_gate(record: Optional[dict], run_id: str, whole_asset: bool, now_epoch: float) -> str:
+    """What the launcher does with a launch before any slot or executeWorkflow call:
+
+    * ``duplicate``: a whole-asset launch whose run id already has an ``openRuns`` entry (the run started; a copy of
+      its message is dropped). Single-file run ids come from the path and version, so a later repair of the same
+      version is never taken for a copy.
+    * ``assetBusy``: another run of the asset is active (``open_run_is_active``), or this is the asset's next run and
+      the pending run is still in flight. At most one catalog run per asset holds a launch slot, so one busy asset
+      cannot take the slots while other assets wait (fair launch scheduling, item 3).
+    * ``promote``: this is the asset's next run and the pending run is over; it becomes the pending run, then launches.
+    * ``launch``: anything else."""
+    record = record or {}
+    runs = [entry for entry in record.get("openRuns") or [] if isinstance(entry, dict)]
+    if whole_asset and any(entry.get("runId") == run_id for entry in runs):
+        return GATE_DUPLICATE
+    if any(entry.get("runId") != run_id and open_run_is_active(entry, now_epoch) for entry in runs):
+        return GATE_ASSET_BUSY
+    if whole_asset and run_id == record.get("nextWholeAssetRunId"):
+        if record.get("pendingWholeAssetRunId") != run_id and pending_run_in_flight(record, now_epoch):
+            return GATE_ASSET_BUSY
+        return GATE_PROMOTE
+    return GATE_LAUNCH
+
+
+def promote_next_whole_asset_run(table: Any, record: dict, database_id: str, asset_id: str, run_id: str,
+                                 now_iso: str) -> bool:
+    """Make the next run ``run_id`` the pending run, replacing a pending marker that is over (``launch_gate`` said
+    ``promote``). Conditioned on the record still holding what was read, so a concurrent change makes it ``False``
+    and the launcher reads again."""
+    reason = record.get("nextWholeAssetReason")
+    if reason not in WHOLE_ASSET_PENDING_REASONS:
+        reason = "coalesced"
+    since = record.get("nextSince") if isinstance(record.get("nextSince"), str) else now_iso
+    stale = record.get("pendingWholeAssetRunId")
+    condition = "nextWholeAssetRunId = :run AND "
+    values: Dict[str, Any] = {":run": run_id, ":reason": reason, ":since": since, ":at": now_iso}
+    if stale:
+        condition += "pendingWholeAssetRunId = :stale"
+        values[":stale"] = stale
+    else:
+        condition += "attribute_not_exists(pendingWholeAssetRunId)"
+    try:
+        table.update_item(
+            Key=catalog_state_key(database_id, asset_id, ASSET_RECORD_KEY),
+            UpdateExpression=("SET pendingWholeAssetRunId = :run, pendingWholeAssetReason = :reason, "
+                              "pendingSince = :since, pendingLaunchSentAt = :at "
+                              "REMOVE plannedAt, " + ", ".join(NEXT_WHOLE_ASSET_ATTRIBUTES)),
+            ConditionExpression=condition, ExpressionAttributeValues=values)
+        return True
+    except ClientError as error:
+        if _condition_failed(error):
+            return False
+        raise
+
+
+def release_launch_marker(table: Any, database_id: str, asset_id: str, run_id: str, now_iso: str,
+                          mark_coverage: bool = True) -> None:
+    """The launch of ``run_id`` will not start a run: the launcher gave it up (DLQ), or dropped or rejected it. Its
+    waiting marker is removed (the pending marker only while the run has not listed the asset, or the next marker),
+    so later changes start a new run instead of joining one that never comes. With ``mark_coverage``,
+    ``coverageCheckDue`` is set with ``launchDeadLetteredAt``, so the reconcile sweep's next pass runs the coverage
+    diff for the asset and launches what is missing (the diff clears both). Each write is conditional and best
+    effort against a concurrent change; a missing record writes nothing."""
+    key = catalog_state_key(database_id, asset_id, ASSET_RECORD_KEY)
+    attempts = [
+        ("REMOVE pendingWholeAssetRunId, pendingWholeAssetReason, pendingSince, pendingLaunchSentAt",
+         "pendingWholeAssetRunId = :run AND attribute_not_exists(plannedAt)", {":run": run_id}),
+        ("REMOVE " + ", ".join(NEXT_WHOLE_ASSET_ATTRIBUTES), "nextWholeAssetRunId = :run", {":run": run_id}),
+    ]
+    if mark_coverage:
+        attempts.append(("SET coverageCheckDue = :t, launchDeadLetteredAt = :at", "attribute_exists(recordKey)",
+                         {":t": True, ":at": now_iso}))
+    for update, condition, values in attempts:
+        try:
+            table.update_item(Key=key, UpdateExpression=update, ConditionExpression=condition,
+                              ExpressionAttributeValues=values)
+        except ClientError as error:
+            if not _condition_failed(error):
+                raise
+
+
+def release_dead_lettered_launch(table: Any, database_id: str, asset_id: str, run_id: str, now_iso: str) -> None:
+    """``release_launch_marker`` with the asset marked for the sweep's coverage diff."""
+    release_launch_marker(table, database_id, asset_id, run_id, now_iso, mark_coverage=True)
+
+
+def send_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, database_id: str, asset_id: str,
+                         reason: str, now_iso: str) -> str:
+    """Request a whole-asset run for a change at ``now_iso`` with no batching delay: ``request_whole_asset_run``.
+    A change requested while the pending run is in flight becomes the asset's next run (``"queuedNext"``), never a
+    second unrecorded launch."""
+    return request_whole_asset_run(table, sqs_client, launcher_queue_url, database_id, asset_id, reason, now_iso,
+                                   event_time=now_iso)
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -366,6 +655,22 @@ def pending_run_is_live(asset_record: dict) -> bool:
         return False
     return not any(isinstance(run, dict) and run.get("runId") == pending and run.get("endedAt") is not None
                    for run in asset_record.get("openRuns") or [])
+
+
+def tables_are_registered(asset_record: Optional[dict]) -> bool:
+    """False when the asset's stored table rows are not registered in AWS Glue: asset sync enabled the asset with no
+    run because it had no live file (an unarchive without files), and neither a commit (``lastCatalogCompletedAt``) nor
+    a re-registration (``tablesRegisteredAt``) has happened since (``tablesNotRegisteredAt``). The rows are kept for
+    the run a restored file starts; A1 then lists no table and a query naming one answers
+    ``DATA_CATALOG_TABLES_NOT_REGISTERED``."""
+    if not asset_record:
+        return False
+    marked = asset_record.get("tablesNotRegisteredAt")
+    if not isinstance(marked, str) or not marked:
+        return True
+    later = [value for value in (asset_record.get("lastCatalogCompletedAt"), asset_record.get("tablesRegisteredAt"))
+             if isinstance(value, str) and value]
+    return bool(later) and max(later) > marked
 
 
 def catalog_status(asset_record: Optional[dict], capability_present: bool, now_epoch: Optional[float] = None,

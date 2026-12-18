@@ -324,7 +324,8 @@ UNDO_VALUE_TYPES = {"state": str, "lastCatalogExecutionId": str, "lastCatalogGen
                     "schemaVersionId": str, "failureReason": str, "failedFilesUncounted": dict,
                     "coverageCheckDue": bool, "pendingWholeAssetRunId": str, "pendingWholeAssetReason": str,
                     "pendingSince": str, "plannedAt": str, "pendingReprocessRunId": str,
-                    "pendingReprocessSince": str}
+                    "pendingReprocessSince": str, "pendingLaunchSentAt": str, "nextWholeAssetRunId": str,
+                    "nextWholeAssetReason": str, "nextSince": str, "nextLaunchSentAt": str}
 _UNDO_STATES = ("enabling", "enabled")
 _TABLE_ROW_KEYS = {"recordKey", "glueTableName", "source", "location", "columnsHash", "partCount",
                    "glueTableInput", "supersededLocations"}

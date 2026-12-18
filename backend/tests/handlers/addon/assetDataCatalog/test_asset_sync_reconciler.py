@@ -211,6 +211,22 @@ def test_abort_targets_open_catalog_runs_once_each(asset_sync):
         assert payload == w._mod("catalogLaunch").build_abort_event(payload["pathParameters"]["executionId"])
 
 
+def test_the_second_deregister_pass_aborts_the_runs_the_first_pass_cap_left(asset_sync, monkeypatch):
+    """More runs than one pass takes (C-L3): the first pass aborts the newest ``MAX_ABORTS_PER_PASS`` and the second
+    pass the next ones, so no run past the cap is left to its commit guard."""
+    world = asset_sync
+    monkeypatch.setattr(world.module, "MAX_ABORTS_PER_PASS", 3)
+    world.seed_standard()
+    world.seed_asset(capabilities=[])
+    for index in range(8):
+        world.seed_execution_input(f"e{index}", w.NOW - 1000 + index * 10)  # e7 is the newest
+    world.module.reconcile_asset("db1", "a1")
+    assert sorted(world.aborted) == ["e5", "e6", "e7"]
+    world.aborted.clear()
+    world.module.reconcile_asset("db1", "a1", 2)
+    assert sorted(world.aborted) == ["e2", "e3", "e4"]
+
+
 @pytest.mark.parametrize("status", [200, 404])
 def test_abort_200_and_404_are_done(asset_sync, status):
     asset_sync.seed_standard(openRuns=[{"executionId": "e1"}])

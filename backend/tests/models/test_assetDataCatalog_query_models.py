@@ -457,6 +457,8 @@ def test_error_messages_match_spec():
     assert DATA_CATALOG_ERROR_MESSAGES == {
         "DATA_CATALOG_NOT_ENABLED_FOR_ASSET": "Asset is not set for Data Catalog",
         "DATA_CATALOG_CATALOG_FOLDER_CONFLICT": "The asset has a catalog/ folder without a valid catalog/schema.json.",
+        "DATA_CATALOG_TABLES_NOT_REGISTERED":
+            "The asset's tables are not registered yet. Restore the asset's files so that the catalog is rebuilt.",
         "DATA_CATALOG_SCOPE_TOO_LARGE": "The query scope exceeds the maximum number of assets.",
         "DATA_CATALOG_QUERY_NOT_FOUND": "Query not found",
         "DATA_CATALOG_CONCURRENCY_LIMIT": "Too many concurrent queries. Retry later.",
@@ -464,7 +466,7 @@ def test_error_messages_match_spec():
         "DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED": "The query exceeded the bytes-scanned limit.",
     }
     codes = {name[len("ERROR_CODE_"):]: getattr(m, name) for name in dir(m) if name.startswith("ERROR_CODE_DATA_CATALOG_")}
-    assert len(codes) == 8
+    assert len(codes) == 9
     assert all(name == value for name, value in codes.items())
     assert set(codes) == set(DATA_CATALOG_ERROR_MESSAGES) | {"DATA_CATALOG_QUERY_INVALID"}
     assert DATA_CATALOG_RUNTIME_CAP_MESSAGE == "The query exceeded the maximum runtime."

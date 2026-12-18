@@ -67,4 +67,18 @@ describe("formatCellText", () => {
 
 describe("neutralizeCell", () => {
     it("leaves plain text alone", () => expect(neutralizeCell("abc")).toBe("abc"));
+
+    it.each(["=1+1", "+1", "-1+2", "@SUM(A1)", "\tx", "\rx", "\n=1+1"])(
+        "prefixes a value that starts like a formula: %j",
+        (text) => expect(neutralizeCell(text)).toBe(`'${text}`)
+    );
+
+    it.each(["  =1+1", " +1", "\u00a0@SUM(A1)", "   -1+2"])(
+        "prefixes a formula that follows leading spaces: %j",
+        (text) => expect(neutralizeCell(text)).toBe(`'${text}`)
+    );
+
+    it("leaves text with a space inside alone", () => expect(neutralizeCell("a =1")).toBe("a =1"));
+    it("keeps a plain negative number in a numeric column", () =>
+        expect(neutralizeCell("-5", "bigint")).toBe("-5"));
 });

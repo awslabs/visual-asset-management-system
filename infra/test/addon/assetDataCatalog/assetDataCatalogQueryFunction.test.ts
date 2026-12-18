@@ -122,7 +122,7 @@ describe("the query function role", () => {
 
     test("holds exactly the five point calls on the query-state table, with no Query, Scan or BatchWriteItem and no index", () => {
         const statements = statementsOf(commercial, queryFunction(commercial));
-        expect(dynamoActionsOn(statements, "DatasetQueryStorageTable")).toEqual([
+        expect(dynamoActionsOn(statements, "AssetDataCatalogQueryStorageTable")).toEqual([
             "dynamodb:BatchGetItem",
             "dynamodb:DeleteItem",
             "dynamodb:GetItem",
@@ -131,7 +131,7 @@ describe("the query function role", () => {
         ]);
         const resources = statements
             .flatMap((st) => st.resources)
-            .filter((r) => r.includes("DatasetQueryStorageTable"));
+            .filter((r) => r.includes("AssetDataCatalogQueryStorageTable"));
         expect(resources.filter((r) => r.includes("/index/") || r.endsWith("*"))).toEqual([]);
     });
 
@@ -139,7 +139,7 @@ describe("the query function role", () => {
         const statements = statementsOf(quarantineOn, queryFunction(quarantineOn));
         for (const table of [
             "AssetStorageTable",
-            "DatasetCatalogStateStorageTable",
+            "AssetDataCatalogStateStorageTable",
             "ComplianceAssetStateStorageTable",
         ]) {
             const actions = dynamoActionsOn(statements, table).filter((a) => WRITES.test(a));

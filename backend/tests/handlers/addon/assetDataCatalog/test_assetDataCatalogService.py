@@ -1358,3 +1358,18 @@ def test_d1_a_live_marker_answers_from_one_read_without_the_preflight(world):
     assert again == {"runId": first["runId"], "status": "alreadyQueued"}
     assert len(world.s3.calls) == calls_before
     assert world.sqs.send_message.call_count == 1
+
+def test_a1_lists_no_table_for_stored_rows_that_are_not_registered_in_glue(world):
+    world.asset()
+    world.record(tablesNotRegisteredAt="2026-12-01T10:00:00Z")
+    world.table_row("file_index")
+    world.table_row("events", source="inPlace")
+    body = _body(_run(_a1()))
+    assert body["tables"] == []
+
+
+def test_a1_lists_the_tables_again_once_a_commit_followed(world):
+    world.asset()
+    world.record(tablesNotRegisteredAt="2026-12-01T10:00:00Z", lastCatalogCompletedAt="2026-12-01T11:00:00Z")
+    world.table_row("file_index")
+    assert _body(_run(_a1()))["tables"] == [{"table": "file_index", "source": "extract"}]

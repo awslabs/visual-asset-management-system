@@ -5,12 +5,6 @@ title: Asset Data Catalog CLI Troubleshooting
 
 # Asset Data Catalog CLI Troubleshooting
 
-:::note In development
-
-This page is a stub for the Asset Data Catalog add-on, which is in development and ships with that add-on. Nothing it names (configuration keys, routes, commands, tools) is available in this release.
-
-:::
-
 This page lists the refusals of `vamscli data-catalog` and how to recover from each.
 
 ## Command refusals
@@ -44,13 +38,13 @@ This page lists the refusals of `vamscli data-catalog` and how to recover from e
 | `DataCatalogTableRegistrationFailed`   | At least one table was not registered in the Glue database (for example the Glue table quota, or a table definition Glue rejected), or was taken out of the catalog for a reason other than an incompatible schema. Other tables of the run are committed. Fix the cause and reprocess.                                                                               |
 | `DataCatalogGlueCatalogAccessDenied`   | Data Catalog cannot use the account's AWS Glue Data Catalog. An administrator grants the access.                                                                                                                                                                                                                                                                      |
 | `DataCatalogAssetLocationShared`       | Another asset is stored at this asset's location, which Data Catalog does not support.                                                                                                                                                                                                                                                                                |
-| `DataCatalogRunFailed`                 | The run stopped on an error no step recorded (an unexpected exception or a step timeout), so nothing was committed and the asset shows `failed` instead of staying `building`. Reprocess the asset; the next run that commits, or finds nothing to change, clears this code. If it repeats, check the run's logs. |
+| `DataCatalogRunFailed`                 | The run stopped on an error no step recorded (an unexpected exception or a step timeout), so nothing was committed and the asset shows `failed` instead of staying `building`. Reprocess the asset; the next run that commits, or finds nothing to change, clears this code. If it repeats, check the run's logs.                                                     |
 
 A run that fails for a reason none of these names (for example, the catalog plan could not be built from the asset's data) ends with `AssetDataCatalogPipelineError`. Check the run's logs and reprocess once the data is fixed.
 
 ## Alarms and queue recovery
 
-The add-on creates five alarms with no action (see [Resources](resources.md#amazon-cloudwatch-alarms)). To be notified, attach an Amazon SNS topic of your own as an alarm action.
+The add-on creates eight alarms with no action (see [Resources](resources.md#amazon-cloudwatch-alarms)). To be notified, attach an Amazon SNS topic of your own as an alarm action.
 
 -   **Launcher dead-letter queue.** Run `assetDataCatalogReconcileSweep` with `{"operation": "enqueue"}`, then purge the dead-letter queue.
 -   **File or asset dead-letter queue.** Inspect the function's CloudWatch Logs, fix the cause, then redrive the dead-letter queue.
@@ -63,7 +57,7 @@ The add-on creates five alarms with no action (see [Resources](resources.md#amaz
 -   **The status is `failed` with `DataCatalogAssetLocationNotSupported`.** The asset's location is a single file, or the asset has no stored location. The catalog needs a folder location.
 -   **The status stays `building` and no run starts.** The asset is on a disconnected bucket. Reconnect the bucket. The reconcile sweep reports the asset as skipped (`bucketNotConnected`) and looks at it again on its next pass (`catalog.reconcileSweepIntervalHours`), when it sends the asset's reconcile body; to enable it at once, invoke the sweep with `{"operation": "enqueue"}` or send the asset's reconcile body as described in the next item.
 -   **The status is `building` after the add-on was switched off and on.** The asset's last commit is older than the current Glue database, so its tables are gone. The status stays `building` until the asset's tables are registered in the new database (the record then carries `tablesRegisteredAt`, which A1 reads beside the last commit time). Nothing needs to be done: the reconcile sweep finds every such asset on its next pass (`catalog.reconcileSweepIntervalHours`, daily by default) and sends it a reconcile body, and asset sync registers the tables again from the kept records, runs the coverage diff and marks the asset `enabled` with no run when nothing changed. To see it at once, invoke the sweep (`{"operation": "enqueue"}`, optionally with a `databaseId`), reprocess the asset (`POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess`), or send the asset's reconcile body to the asset sync queue: `aws sqs send-message --queue-url <ASSET_DATA_CATALOG_ASSET_SYNC_QUEUE_URL of the function assetDataCatalogAssetSync> --message-body '{"eventSource":"vams:reconcile","reconcileType":"asset","databaseId":"<databaseId>","assetId":"<assetId>"}'`. A status that cannot read the Glue database is `building` as well, never `ready`.
--   **An asset unarchived without its files shows `ready` but queries answer `Unknown table`.** The asset's files are still archived, so there is nothing to catalogue. Restore the files (`vamscli file unarchive`, or `vamscli assets unarchive --unarchive-files`); the restored files start the catalog run and the tables return. A query that names a table that is not registered answers 400 `Unknown table` for any asset, so an asset with no tables is not a special case; the status says `ready` because nothing is being built.
+-   **An asset unarchived without its files lists no table and a query answers "tables are not registered" (`DATA_CATALOG_TABLES_NOT_REGISTERED`).** The asset's files are still archived, so there is nothing to catalogue and its tables are not registered in AWS Glue. The status lists no table and says `ready` because nothing is being built. Restore the files (`vamscli file unarchive`, or `vamscli assets unarchive --unarchive-files`); the restored files start the catalog run and the tables return. A query that names a table the asset has no record of answers 400 `Unknown table`.
 
 ## Query lifecycle
 

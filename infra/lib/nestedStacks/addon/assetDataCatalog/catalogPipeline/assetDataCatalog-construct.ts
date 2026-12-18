@@ -46,7 +46,7 @@ import {
 } from "../../../pipelines/constructs/pipelineJobTags";
 import { StateTimeoutBatchSubmitJob } from "../../../pipelines/constructs/stateTimeoutBatchSubmitJob";
 import { VamsSchemaRegistration } from "../../../pipelines/constructs/vamsSchemaRegistration-construct";
-import { storageResources } from "../../../storage/storageBuilder-nestedStack";
+import { CatalogStorageResources } from "../assetDataCatalogTables";
 import { CatalogImageCodeBuildConstruct } from "../constructs/catalogImageCodeBuild-construct";
 import {
     CATALOG_LAMBDA_DIR,
@@ -196,7 +196,7 @@ const STATE_MACHINE_ROLE_NAG_REASON =
 
 export interface AssetDataCatalogConstructProps {
     config: Config.Config;
-    storageResources: storageResources;
+    storageResources: CatalogStorageResources;
     lambdaCommonBaseLayer: LayerVersion;
     vpc: ec2.IVpc;
     isolatedSubnets: ec2.ISubnet[];
@@ -225,6 +225,10 @@ export class AssetDataCatalogConstruct extends Construct {
     public readonly imageCode: (handler: string) => lambda.DockerImageCode;
     /** The CodeBuild image build, when `catalog.useCodeBuild` is on: every image function depends on it. */
     public readonly imageBuild?: CustomResource;
+    /** The commit step's function: it writes the catalog lag metric (catalogLag.py) under its own name. */
+    public commitFunction!: lambda.Function;
+    /** The step functions that write into asset folders (extract and commit), for the file-sync filter. */
+    public writerFunctions: lambda.Function[] = [];
 
     constructor(scope: Construct, id: string, props: AssetDataCatalogConstructProps) {
         super(scope, id);
@@ -295,6 +299,8 @@ export class AssetDataCatalogConstruct extends Construct {
                     })
                 ),
         });
+        this.commitFunction = fns.CommitTask;
+        this.writerFunctions = [fns.ExtractFileTask, fns.CommitTask];
         if (codeBuild) {
             for (const fn of [
                 fns.CatalogGateTask,
