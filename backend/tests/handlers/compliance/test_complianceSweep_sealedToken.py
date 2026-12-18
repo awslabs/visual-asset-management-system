@@ -228,6 +228,12 @@ def test_a_token_for_the_longest_ids_is_accepted_back_by_the_request_model(asset
     for phase, registering, cursor in ((evaluate_svc.SWEEP_PHASE_EVALUATE, None, cursors[0]),
                                        (evaluate_svc.SWEEP_PHASE_REGISTER, database_id, cursors[1])):
         with bound_as(USER_ID, "POST", SWEEP_PATH):
-            token = evaluate_svc._sweep_token(datetime.now(timezone.utc), phase, registering, cursor)
+            started = datetime.now(timezone.utc)
+            token = evaluate_svc._sweep_token(started, phase, registering, cursor)
+            # A walk sent back to its first page after a binding change also carries the instant
+            # it has seen binding changes up to.
+            restarted = evaluate_svc._sweep_token(started, phase, registering, cursor,
+                                                  bindings_seen_at=started + timedelta(minutes=1))
         for model in (SweepSchemaRequestModel, EvaluateDatabaseRequestModel):
             assert model(startingToken=token).startingToken == token
+            assert model(startingToken=restarted).startingToken == restarted
