@@ -40,6 +40,7 @@ from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH
 from common.workflows import triggerMatching as tm
 from common.workflows import executionLocks as el
 from common.workflows import executeWorkflowInvoke as ewi
+from common.workflows import dispatchMetrics as dm
 from common.s3 import region_routing_s3_client
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler
@@ -83,6 +84,10 @@ workflow_storage_table_v2 = dynamodb.Table(workflow_storage_table_v2_name)
 # the same workflow, so the record is read once per workflow rather than per object. Holds {} for a
 # workflow with no row and None for a row that could not be read.
 _workflow_row_cache = {}
+
+# Per-invocation counts of the dispatcher's decisions, published as one embedded-metric line at the end of
+# each invocation (common/workflows/dispatchMetrics.py). Cleared with the row memo.
+_counters = dm.DispatchCounters()
 
 # The standing rule publishes under "<prefix>.trigger.fileUpload" from this account. An EventBridge
 # envelope in the buffer that names another source or account is not one the rule delivered and is
@@ -308,17 +313,20 @@ def _invoke_execute(workflow_database_id, workflow_id, body):
             lambda_client, execute_workflow_v2_function, json.dumps(invoke_event).encode("utf-8"), logger)
         payload = response.get("Payload")
         if not payload:
+            _counters.add(dm.LAUNCHES_FAILED)
             return False
         inner = json.loads(payload.read().decode("utf-8"))
         status_code = inner.get("statusCode", 500)
         if status_code == 200:
             logger.info(f"fileUpload trigger launched workflow {workflow_database_id}:{workflow_id}")
+            _counters.add(dm.LAUNCHES_STARTED)
             return True
         conflict = _lock_conflict_message(inner)
         if conflict:
             logger.info(
                 f"fileUpload trigger for workflow {workflow_database_id}:{workflow_id} skipped: "
                 f"{conflict}")
+            _counters.add(dm.LAUNCHES_LOCK_REFUSED)
             return False
         # A 409 is a launch refused because the workflow's state machine could not be brought up to
         # date (or no longer exists). executeWorkflow records a redeploy refusal as a SKIPPED
@@ -328,9 +336,11 @@ def _invoke_execute(workflow_database_id, workflow_id, body):
             f"fileUpload trigger for workflow {workflow_database_id}:{workflow_id} returned "
             f"status {status_code}" + (" (a skipped execution is recorded when possible)"
                                        if status_code == 409 else ""))
+        _counters.add(dm.LAUNCHES_FAILED)
         return False
     except Exception as e:
         logger.exception(f"Error launching fileUpload trigger workflow {workflow_id}: {e}")
+        _counters.add(dm.LAUNCHES_FAILED)
         return False
 
 
@@ -361,6 +371,7 @@ def _launch_matching_triggers(trigger_rows, resolved, version_id=""):
         if not _workflow_is_dispatchable(workflow_database_id, workflow_id):
             logger.info(f"Skipping trigger for workflow {workflow_database_id}:{workflow_id}: the "
                         "workflow is archived, disabled, or has no record")
+            _counters.add(dm.LAUNCHES_NOT_DISPATCHABLE)
             continue
         if _invoke_execute(workflow_database_id, workflow_id, body):
             launched += 1
@@ -472,6 +483,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     # invocation -- a workflow whose configuration, enabled flag, or archived state changed since the
     # last event must not be judged on a stale row.
     _workflow_row_cache.clear()
+    _counters.reset()
 
     global _own_account_id
     function_arn = getattr(context, "invoked_function_arn", "")
@@ -499,6 +511,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             try:
                 for bucket_name, raw_key, version_id, binding, registration_bucket_id in objects:
                     files_seen += 1
+                    _counters.add(dm.FILES_SEEN)
                     s3_key = urllib.parse.unquote_plus(raw_key)
                     if _should_skip_key(s3_key):
                         continue
@@ -515,6 +528,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                         logger.exception(f"Error resolving {s3_key} for fileUpload triggers (continuing): {e}")
                         continue
                     if resolved:
+                        _counters.add(dm.FILES_RESOLVED)
                         pending.append((s3_key, version_id, resolved))
             except (RegistrationUnavailableError, AttributionReadUnavailableError) as e:
                 identifier = batch_item_identifier(message_record) if message_record else ""
@@ -524,18 +538,21 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                           else "what a file's attribution depends on")
                 logger.warning(f"fileUpload dispatch could not read {unread} ({e}); message {identifier} is retried")
                 failures.append({"itemIdentifier": identifier})
+                _counters.add(dm.MESSAGES_RETRIED)
                 continue
             for s3_key, version_id, resolved in pending:
                 try:
                     total_launched += _launch_matching_triggers(trigger_rows, resolved, version_id)
                 except Exception as e:
                     logger.exception(f"Error dispatching triggers for {s3_key} (continuing): {e}")
+                    _counters.add(dm.FILES_DISPATCH_FAILED)
 
         if files_seen == 0:
             # An event carrying no recognizable object means the producer-side envelope no longer
             # matches what this dispatcher enumerates; triggers silently stop firing otherwise.
             logger.warning("fileUpload dispatch found no recognizable uploaded object in the event")
-        logger.info(f"fileUpload dispatch: {files_seen} file(s), {total_launched} workflow(s) launched")
+        logger.info(f"fileUpload dispatch: {files_seen} file(s), {total_launched} workflow(s) launched "
+                    f"({_counters.summary()})")
         return with_batch_item_failures(
             success(body={"message": "File-upload triggers dispatched",
                           "filesProcessed": files_seen, "workflowsLaunched": total_launched}),
@@ -543,3 +560,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except Exception as e:
         logger.exception(f"Internal error in workflow trigger dispatch; failing the batch: {e}")
         raise
+    finally:
+        # Written whether the batch completed or raised, so a failing invocation still reports what it
+        # decided before it failed.
+        dm.emit_dispatch_metrics(_counters)

@@ -10,6 +10,9 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
+-   **Backend** The file-upload trigger dispatcher reports `FilesSeen`, `FilesResolved`, `LaunchesStarted`, `LaunchesLockRefused`, `LaunchesNotDispatchable`, `LaunchesExcludedByCapability` and `LaunchesFailed` as Amazon CloudWatch metrics (namespace `VAMS/WorkflowTriggerDispatch`); launches are unchanged. (issue #2843)
+-   **CDK** Two alarms watch the file-upload trigger dispatch queue: the age of its oldest message (over 15 minutes) and its dead-letter queue (any message). (issue #2843)
+-   **Docs** New architecture page on file-upload trigger dispatch: the metrics, the alarms, and how to measure launches per minute. (issue #2843)
 -   **CDK** The Amazon SNS topic policy that carries Amazon S3 events of an external asset bucket with a configured `bucketAccountId` lets the S3 service principal publish only for that bucket and that account (`aws:SourceArn` and `aws:SourceAccount`). S3 events of an external bucket reach VAMS only when its `bucketAccountId` names the account that owns the bucket.
 -   **Backend** A bucket registration without a `bucketRegion` is routed by the Region Amazon S3 reports for the bucket (`x-amz-bucket-region`, cached for ten minutes; a failed read is retried after 30 seconds and is never remembered as the deployment Region), so presigned URLs of a bucket outside the deployment Region work. A stored `bucketRegion` is used as it is and is not checked against S3.
 -   **CDK** The EKS cluster creation role of the RapidPipeline EKS pipeline may create service-linked roles only for `eks.amazonaws.com` and `eks-nodegroup.amazonaws.com` (`iam:AWSServiceName`, the same names in every partition); the PassRole statements are unchanged.
