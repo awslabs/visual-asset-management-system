@@ -185,6 +185,10 @@ These changes are left out, and the subscriber counts each one under its own nam
 -   Preview companions, folders such as `preview/`, and staged uploads (`pathSkip`).
 -   A file the subscriber cannot place in any asset (`unboundKey`), or whose asset does not have the Data Catalog capability or is not enabled (`assetNotIndexable`).
 
+### Other pipelines on a catalogued asset
+
+While the add-on is on, an asset that carries the Data Catalog capability does not start the GenAI metadata, 3D preview thumbnail or media preview thumbnail workflow on upload: the add-on adds `dataCatalogued` to the excluded capabilities of their upload triggers on every deploy, and turning the add-on off removes it. A manual run of those workflows on such an asset still works.
+
 ### Bursts and batching
 
 Uploads are batched per asset. Each asset has at most one catalog run in flight and one waiting. The first upload records the waiting whole-asset run (`coalesced`) and delays its launch by `launcher.batchingWindowSeconds` (60 s by default); every upload that lands before that run lists the asset joins it, so a burst, the outputs of a workflow and many overwrites of one key all make one run, which catalogues the version that is current when it lists the asset. An upload that lands while the run is in flight records the asset's next run, which the launcher starts once the run in flight has ended. The files a folder import finds join the waiting run the same way, and an imported file whose current version the catalog already holds starts no run (`importAlreadyCataloged`).

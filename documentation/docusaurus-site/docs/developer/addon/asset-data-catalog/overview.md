@@ -26,6 +26,10 @@ A producer that writes files into asset folders meets these limits. [External Pr
 -   **Upload and key limits.** An upload request holds at most 1,000 files. An object key written directly to Amazon S3 is at most 1,024 UTF-8 bytes. A file sent through the upload API is staged under a longer key first, so its key is at most 998 UTF-8 bytes less the bucket's prefix.
 -   **Concurrency.** At most `launcher.maxConcurrency` catalog runs (5 by default) hold a slot at once, and at most one of them per asset, so a busy asset cannot keep other assets waiting. A launch with no free slot waits in the queue without calling the execute-workflow function, for 30, 60, then 120 s (jittered) each time, at most 180 times; past that it goes to the launcher dead-letter queue and the reconcile sweep catalogues the asset on its next pass. See [Throughput and capacity](throughput.md).
 
+## Other pipelines on catalogued assets
+
+While the add-on is on, an asset that carries the Data Catalog capability does not start the GenAI metadata, 3D preview thumbnail or media preview thumbnail workflow on upload: the add-on adds `dataCatalogued` to the excluded capabilities of their upload triggers on every deploy, and turning the add-on off removes it. A manual run of those workflows on such an asset still works. The entry is in the add-on lane of the trigger exclusions (`infra/common/addonTriggerExclusions.ts`); see [Customizing VAMS](../../customizing-vams.md).
+
 ## Glue tables and sessions
 
 Each table of each catalogued asset is one table in the add-on's Glue database, named from the asset's key and the table's name, so the number of Glue tables grows with the number of assets and the number of tables each declares or infers. AWS allows 200,000 tables per Glue database. The reconcile sweep logs a warning when the database holds more than 160,000 tables. Above the quota a table's registration fails with `glueTableQuotaExceeded` in the run report, and the asset records `DataCatalogTableRegistrationFailed`.
