@@ -63,4 +63,4 @@ Batching reduces the catalog runs, not the messages each synced file produces. P
 -   The file topic also relays each DynamoDB stream record of the file metadata and file attribute tables (one publish per insert or modify).
 -   The asset topic relays each stream record of the asset, file metadata and asset link tables (every asset row update, every file metadata write).
 
-The add-on's own writes under the asset's `catalog/` folder were about 10 percent of the file-sync messages.
+The add-on's own writes under the asset's `catalog/` folder were about 10 percent of the file-sync messages. The file-sync subscription now drops the object creations of the catalog's extract, commit and prune functions before they reach the queue (see [Resources](resources.md#amazon-sqs-queues)); the Fargate extractor's writes, removals and the inferred `catalog/schema.json` still arrive and are routed as before. The rest of the per-file messages above are core indexing traffic: reducing them is core work, outside this add-on.

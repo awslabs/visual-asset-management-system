@@ -227,6 +227,8 @@ export class AssetDataCatalogConstruct extends Construct {
     public readonly imageBuild?: CustomResource;
     /** The commit step's function: it writes the catalog lag metric (catalogLag.py) under its own name. */
     public commitFunction!: lambda.Function;
+    /** The step functions that write into asset folders (extract and commit), for the file-sync filter. */
+    public writerFunctions: lambda.Function[] = [];
 
     constructor(scope: Construct, id: string, props: AssetDataCatalogConstructProps) {
         super(scope, id);
@@ -298,6 +300,7 @@ export class AssetDataCatalogConstruct extends Construct {
                 ),
         });
         this.commitFunction = fns.CommitTask;
+        this.writerFunctions = [fns.ExtractFileTask, fns.CommitTask];
         if (codeBuild) {
             for (const fn of [
                 fns.CatalogGateTask,

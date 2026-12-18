@@ -35,6 +35,7 @@ import {
 } from "../../../../common/addonSystemPipelines";
 import { functionMetricAlarm, queueBacklogAlarm } from "../../../helper/operationalAlarms";
 import { catalogBacklogAlarms } from "./assetDataCatalogBacklogAlarms";
+import { applySelfWriteFilter } from "./assetDataCatalogSelfWriteFilter";
 import { requireTLSAndAdditionalPolicyAddToResourcePolicy } from "../../../helper/security";
 import { RouteRegistry, attachFunctionToApi } from "../../apiLambda/apiRouteRegistry";
 import { storageResources } from "../../storage/storageBuilder-nestedStack";
@@ -324,7 +325,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             ],
             true
         );
-        storage.sns.fileIndexerSnsTopic.addSubscription(
+        const fileSyncSubscription = storage.sns.fileIndexerSnsTopic.addSubscription(
             new subscriptions.SqsSubscription(fileSyncQueue)
         );
         storage.sns.assetIndexerSnsTopic.addSubscription(
@@ -430,6 +431,12 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         for (const caller of [fileSync, assetSync, sweep]) {
             grantPruneInvoke(caller, prune);
         }
+        // The catalog's own object creations under an asset folder never reach the file-sync queue (item 7).
+        applySelfWriteFilter(
+            fileSyncSubscription,
+            [...this.catalogPipeline.writerFunctions, prune],
+            config
+        );
 
         grantAssetDataCatalogFunctions(this, {
             config,

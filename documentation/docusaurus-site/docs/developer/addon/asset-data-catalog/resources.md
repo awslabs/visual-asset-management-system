@@ -100,6 +100,8 @@ The stack registers the pipeline, the workflow and the default template in VAMS 
 
 The file queue and the asset queue are subscribed to the deployment's file and asset indexer topics. Each queue has a dead-letter queue that keeps messages for 14 days, a visibility timeout of 960 seconds and three receives before a message moves to the dead-letter queue. The launcher has a queue and a dead-letter queue of its own. All six queues are auto-named, encrypted (the customer managed key when it is on, otherwise SQS managed keys), and accept TLS requests only. The subscriber mappings read 10 messages within 3 seconds and report item failures, and are enabled by default, as is the launcher mapping.
 
+The file queue's subscription has a filter policy on the message body: it drops a message whose every record is an object creation by the catalog's extract or commit function or the prune function (by the writer in `userIdentity.principalId`, `AWS:<role id>:<function name>`), other than `catalog/schema.json`. Every user write, every removal, the inferred schema and every message without a record principal (relayed DynamoDB stream records, import records) are delivered. The Fargate extractor's writes are delivered, because its sessions have no fixed name. With `app.iamRoleConfig.useCustomVamsStackRoles` (pre-created roles) the role ids are not in the template and the subscription has no filter.
+
 ### Amazon EventBridge rules
 
 The reconcile sweep rule runs every `catalog.reconcileSweepIntervalHours` hours (24 by default) with `{"operation": "both"}`. The query reaper rule runs `dataCatalogQueryService` every five minutes with `{"operation": "reapQueries"}`. While the functions are shells, each invocation does nothing.
