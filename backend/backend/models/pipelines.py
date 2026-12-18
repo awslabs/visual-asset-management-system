@@ -134,7 +134,7 @@ _SYSTEM_CONFIG_KEYS = (
     "inputFileArity", "assetScope", "metadataInputs", "inputFileFilters",
     "auxPreviewPipelineSuffix", "requireTemplate", "allowCustomTemplateOverride",
     "concurrencyRestriction", "outputTarget", "allowWorkflowTriggerChaining",
-    "defaultOutputFileBaseExecutionPathExtension",
+    "defaultOutputFileBaseExecutionPathExtension", "launchRate",
 )
 
 # Every key an executionConfig block may carry: the common scalars plus the four per-execution-type

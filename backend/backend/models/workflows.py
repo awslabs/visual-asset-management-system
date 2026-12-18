@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
 from common.validators import trim_name
+from common.workflows.launchThrottle import validate_launch_rate
 from models.pipelines import reject_control_characters
 from customLogging.logger import safeLogger
 
@@ -129,6 +130,7 @@ def _validate_system_config_shapes(system_config):
     validate_system_config_keys(system_config)
     _validate_allow_workflow_trigger_chaining(system_config)
     _validate_default_output_path_extension(system_config)
+    validate_launch_rate(system_config)
 
 
 def _validate_allow_workflow_trigger_chaining(system_config):

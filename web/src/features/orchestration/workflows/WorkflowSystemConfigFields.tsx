@@ -25,6 +25,11 @@ interface WorkflowSystemConfigFieldsProps {
     allowOverride: boolean;
     allowWorkflowTriggerChaining: boolean;
     defaultOutputPathPrefix: string;
+    /** Launch limits as typed (whole numbers); an empty string is unlimited. */
+    launchRatePerAsset?: string;
+    launchRatePerWorkflow?: string;
+    onLaunchRatePerAssetChange?: (value: string) => void;
+    onLaunchRatePerWorkflowChange?: (value: string) => void;
     onInputFileArityChange: (value: InputFileArity) => void;
     onAssetScopeChange: (scope: Record<string, boolean>) => void;
     onMetadataInputsChange: (inputs: Record<string, boolean>) => void;
@@ -85,6 +90,10 @@ const WorkflowSystemConfigFields: React.FC<WorkflowSystemConfigFieldsProps> = ({
     allowOverride,
     allowWorkflowTriggerChaining,
     defaultOutputPathPrefix,
+    launchRatePerAsset = "",
+    launchRatePerWorkflow = "",
+    onLaunchRatePerAssetChange,
+    onLaunchRatePerWorkflowChange,
     onInputFileArityChange,
     onAssetScopeChange,
     onMetadataInputsChange,
@@ -305,6 +314,46 @@ const WorkflowSystemConfigFields: React.FC<WorkflowSystemConfigFieldsProps> = ({
                     </div>
                 )}
             </div>
+
+            {onLaunchRatePerAssetChange && onLaunchRatePerWorkflowChange && (
+                <div>
+                    <FieldLabel
+                        htmlFor="launchRatePerAsset"
+                        text="Launch limits for triggers (per minute)"
+                        info="Caps how many runs a file-upload trigger may start for this workflow each minute. A launch over a cap waits and is tried again later (it is never dropped); one that stays over its cap for about an hour is moved to the dispatch dead-letter queue. Leave a field empty for no limit. A manual run is not limited."
+                    />
+                    <div className="grid grid-cols-2 gap-3">
+                        <label className="text-sm text-text-primary">
+                            Per asset
+                            <input
+                                id="launchRatePerAsset"
+                                type="number"
+                                min={1}
+                                max={100000}
+                                step={1}
+                                value={launchRatePerAsset}
+                                onChange={(e) => onLaunchRatePerAssetChange(e.target.value)}
+                                placeholder="Unlimited"
+                                className="mt-1 w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary"
+                            />
+                        </label>
+                        <label className="text-sm text-text-primary">
+                            Per workflow
+                            <input
+                                id="launchRatePerWorkflow"
+                                type="number"
+                                min={1}
+                                max={100000}
+                                step={1}
+                                value={launchRatePerWorkflow}
+                                onChange={(e) => onLaunchRatePerWorkflowChange(e.target.value)}
+                                placeholder="Unlimited"
+                                className="mt-1 w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary"
+                            />
+                        </label>
+                    </div>
+                </div>
+            )}
 
             <div>
                 <FieldLabel

@@ -42,6 +42,7 @@ import type {
     Template,
 } from "../types";
 import { useToast, toastErrorMessage } from "../components/ToastProvider";
+import { launchRateBody } from "./launchRate";
 
 const DagPreview = React.lazy(() => import("./DagPreview"));
 
@@ -75,6 +76,9 @@ interface WorkflowFormState {
     allowOverride: boolean;
     allowWorkflowTriggerChaining: boolean;
     defaultOutputPathPrefix: string;
+    /** Launch limits as typed; empty means unlimited. */
+    launchRatePerAsset: string;
+    launchRatePerWorkflow: string;
     specifiedPipelines: SpecifiedPipelineRef[];
     /** Triggers drafted before the workflow exists; written after the create POST. */
     triggerDrafts: WorkflowTrigger[];
@@ -118,6 +122,8 @@ const initialState: WorkflowFormState = {
     allowOverride: false,
     allowWorkflowTriggerChaining: false,
     defaultOutputPathPrefix: "",
+    launchRatePerAsset: "",
+    launchRatePerWorkflow: "",
     specifiedPipelines: [],
     triggerDrafts: [],
     templatesByPipeline: {},
@@ -162,6 +168,12 @@ function workflowFormReducer(
                 allowOverride: sc.outputTarget?.allowOverride ?? false,
                 allowWorkflowTriggerChaining: sc.allowWorkflowTriggerChaining ?? false,
                 defaultOutputPathPrefix: sc.defaultOutputFileBaseExecutionPathExtension || "",
+                launchRatePerAsset: sc.launchRate?.perAssetPerMinute
+                    ? String(sc.launchRate.perAssetPerMinute)
+                    : "",
+                launchRatePerWorkflow: sc.launchRate?.perWorkflowPerMinute
+                    ? String(sc.launchRate.perWorkflowPerMinute)
+                    : "",
                 dirty: false,
             };
         }
@@ -411,6 +423,9 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
                 },
                 allowWorkflowTriggerChaining: state.allowWorkflowTriggerChaining,
                 defaultOutputFileBaseExecutionPathExtension: state.defaultOutputPathPrefix,
+                // Sent only when a limit is set, so an unlimited workflow keeps the shape it had. The
+                // system config is replaced as a whole, so leaving it out clears a stored limit.
+                ...launchRateBody(state.launchRatePerAsset, state.launchRatePerWorkflow),
             },
         };
     }, [
@@ -432,6 +447,8 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
         state.allowOverride,
         state.allowWorkflowTriggerChaining,
         state.defaultOutputPathPrefix,
+        state.launchRatePerAsset,
+        state.launchRatePerWorkflow,
     ]);
 
     useEffect(() => {
@@ -841,6 +858,14 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
                         allowOverride={state.allowOverride}
                         allowWorkflowTriggerChaining={state.allowWorkflowTriggerChaining}
                         defaultOutputPathPrefix={state.defaultOutputPathPrefix}
+                        launchRatePerAsset={state.launchRatePerAsset}
+                        launchRatePerWorkflow={state.launchRatePerWorkflow}
+                        onLaunchRatePerAssetChange={(value) =>
+                            dispatch({ type: "SET_FIELD", field: "launchRatePerAsset", value })
+                        }
+                        onLaunchRatePerWorkflowChange={(value) =>
+                            dispatch({ type: "SET_FIELD", field: "launchRatePerWorkflow", value })
+                        }
                         onInputFileArityChange={(value) =>
                             dispatch({ type: "SET_FIELD", field: "inputFileArity", value })
                         }

@@ -77,6 +77,7 @@ const buildStorageResources = (stack: cdk.Stack): storageResources => {
             assetStorageTable: table("AssetTable"),
             s3AssetBucketsStorageTable: table("S3AssetBucketsTable"),
             workflowStorageTableV2: table("V2WorkflowTable"),
+            workflowExecutionLocksStorageTable: table("WorkflowExecutionLocksStorageTable"),
             authEntitiesStorageTable: table("AuthEntitiesTable"),
             constraintsStorageTable: table("ConstraintsTable"),
             userRolesStorageTable: table("UserRolesTable"),
@@ -290,6 +291,31 @@ describe("workflowTriggerDispatch backlog alarms", () => {
             expect(age.Properties.AlarmActions).toBeUndefined();
             expect(dlq.Properties.AlarmActions).toBeUndefined();
             template.resourceCountIs("AWS::SNS::Topic", 0);
+        }
+    );
+});
+
+describe("workflowTriggerDispatch launch rate limits wiring", () => {
+    test.each([false, true])(
+        "names its own queue and dead-letter queue and may send to both (govCloud=%s)",
+        (govCloud) => {
+            const template = synthDispatchFunction(govCloud);
+            const fn = Object.values(template.findResources("AWS::Lambda::Function")).find(
+                (f: any) =>
+                    f.Properties.Handler ===
+                    "handlers.workflows.sfn.workflowTriggerDispatch.lambda_handler"
+            ) as any;
+            const env = fn.Properties.Environment.Variables;
+            expect(env.WORKFLOW_TRIGGER_DISPATCH_QUEUE_URL).toBeDefined();
+            expect(env.WORKFLOW_TRIGGER_DISPATCH_DLQ_URL).toBeDefined();
+            expect(env.WORKFLOW_TRIGGER_DISPATCH_QUEUE_URL).not.toEqual(
+                env.WORKFLOW_TRIGGER_DISPATCH_DLQ_URL
+            );
+            const rendered = JSON.stringify(
+                Object.values(template.findResources("AWS::IAM::Policy"))
+            );
+            expect(rendered).toContain("sqs:SendMessage");
+            expect(rendered).toContain("dynamodb:UpdateItem");
         }
     );
 });

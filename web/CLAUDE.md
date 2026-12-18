@@ -77,7 +77,8 @@ web/
                             #   'Skip assets with these capabilities' list is `excludeAssetCapabilities`, ids typed in and
                             #   checked only for shape by `excludeCapabilitiesProblem`: the API decides, and a system
                             #   trigger's list is read-only)
-                            #   WorkflowSystemConfigFields.tsx DagPreview.tsx
+                            #   WorkflowSystemConfigFields.tsx (the 'Launch limits for triggers' inputs are `systemConfig.launchRate`, built by
+                            #   launchRate.ts: empty means unlimited and omits the key) DagPreview.tsx
                             #   WorkflowValidationPanel.tsx workflowValidation.ts
       executions/           # ExecutionsBoard.tsx ExecutionDetailPage.tsx ExecutionLogViewer.tsx
                             #   ExecutionQuickView.tsx ExecutionRowActions.tsx

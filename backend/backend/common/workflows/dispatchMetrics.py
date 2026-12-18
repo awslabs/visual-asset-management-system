@@ -18,6 +18,10 @@ Counters (all unit Count):
 - ``LaunchesNotDispatchable``: fired triggers whose workflow is archived, disabled or has no record.
 - ``LaunchesExcludedByCapability``: fired triggers dropped because the asset holds a capability the trigger
   excludes (`triggerConfig.excludeAssetCapabilities`). No skipped-execution record is written for it.
+- ``LaunchesRateDeferred``: launches held back by the workflow's `systemConfig.launchRate` and sent back to the
+  dispatch queue with a delay (one count per deferral, so a launch deferred three times counts three).
+- ``LaunchesRateDeadLettered``: launches that stayed over a limit through every deferral and were moved to the
+  dispatch dead-letter queue with a reason. They are not lost: a redrive launches them.
 - ``LaunchesFailed``: launches that ended in any other way (an error status, no payload, an exception).
 
 A metric line is best-effort and never fails the dispatch.
@@ -40,6 +44,8 @@ LAUNCHES_LOCK_REFUSED = "LaunchesLockRefused"
 LAUNCHES_NOT_DISPATCHABLE = "LaunchesNotDispatchable"
 LAUNCHES_EXCLUDED_BY_CAPABILITY = "LaunchesExcludedByCapability"
 LAUNCHES_FAILED = "LaunchesFailed"
+LAUNCHES_RATE_DEFERRED = "LaunchesRateDeferred"
+LAUNCHES_RATE_DEAD_LETTERED = "LaunchesRateDeadLettered"
 
 METRIC_NAMES = (
     FILES_SEEN,
@@ -49,6 +55,8 @@ METRIC_NAMES = (
     LAUNCHES_NOT_DISPATCHABLE,
     LAUNCHES_EXCLUDED_BY_CAPABILITY,
     LAUNCHES_FAILED,
+    LAUNCHES_RATE_DEFERRED,
+    LAUNCHES_RATE_DEAD_LETTERED,
 )
 
 

@@ -21,6 +21,8 @@ at most twice (`common/workflows/executeWorkflowInvoke.py`), so the upload's wor
 
 import json
 import os
+import random
+from datetime import datetime, timezone
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -41,6 +43,7 @@ from common.workflows import triggerMatching as tm
 from common.workflows import executionLocks as el
 from common.workflows import executeWorkflowInvoke as ewi
 from common.workflows import dispatchMetrics as dm
+from common.workflows import launchThrottle as lt
 from common.s3 import region_routing_s3_client
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler
@@ -60,6 +63,7 @@ dynamodb = boto3.resource("dynamodb", config=retry_config)
 s3_client = region_routing_s3_client()
 lambda_client = boto3.client("lambda", config=invoke_config)
 logger = safeLogger(service_name="WorkflowTriggerDispatch")
+sqs_client = boto3.client("sqs", config=retry_config)
 
 TRIGGER_TYPE_FILE_UPLOAD = "fileUpload"
 
@@ -88,6 +92,25 @@ _workflow_row_cache = {}
 # Per-invocation counts of the dispatcher's decisions, published as one embedded-metric line at the end of
 # each invocation (common/workflows/dispatchMetrics.py). Cleared with the row memo.
 _counters = dm.DispatchCounters()
+
+# A deferred launch is re-sent to this queue (and, past its last defer, to the dead-letter queue). Both URLs
+# are set by the CDK builder; without them a launch over a rate limit cannot wait, and is launched.
+_dispatch_queue_url = os.environ.get("WORKFLOW_TRIGGER_DISPATCH_QUEUE_URL", "")
+_dispatch_dlq_url = os.environ.get("WORKFLOW_TRIGGER_DISPATCH_DLQ_URL", "")
+DEFERRED_LAUNCH_KEY = "vamsDeferredLaunch"
+DEFERRED_LAUNCH_VERSION = 1
+
+_launch_rate_limiter = None
+
+
+def _limiter():
+    """The launch rate limiter, built on first use: a workflow with no `launchRate` never needs the
+    counter table, so a deployment (or a test) without it is untouched."""
+    global _launch_rate_limiter
+    if _launch_rate_limiter is None:
+        table_name = get_table_name(ResourceKeys.WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE)
+        _launch_rate_limiter = lt.LaunchRateLimiter(dynamodb.Table(table_name))
+    return _launch_rate_limiter
 
 # The standing rule publishes under "<prefix>.trigger.fileUpload" from this account. An EventBridge
 # envelope in the buffer that names another source or account is not one the rule delivered and is
@@ -363,6 +386,97 @@ def _dispatch_uploaded_file(bucket_name, s3_key, trigger_rows, version_id="", bi
     return _launch_matching_triggers(trigger_rows, resolved, version_id)
 
 
+def _send_deferred_launch(queue_url, workflow_database_id, workflow_id, body, defer_count, delay_seconds=0,
+                          reason=""):
+    """Send one launch descriptor to the dispatch queue (delayed) or its dead-letter queue (with a reason)."""
+    descriptor = {
+        "version": DEFERRED_LAUNCH_VERSION,
+        "workflowDatabaseId": workflow_database_id,
+        "workflowId": workflow_id,
+        "body": body,
+        "deferCount": defer_count,
+        "sentAt": datetime.now(timezone.utc).isoformat(),
+    }
+    if reason:
+        descriptor["reason"] = reason
+    kwargs = {"QueueUrl": queue_url, "MessageBody": json.dumps({DEFERRED_LAUNCH_KEY: descriptor})}
+    if delay_seconds:
+        kwargs["DelaySeconds"] = int(delay_seconds)
+    if reason:
+        kwargs["MessageAttributes"] = {"reason": {"DataType": "String", "StringValue": reason}}
+    sqs_client.send_message(**kwargs)
+
+
+def _admit_launch(workflow_database_id, workflow_id, body, defer_count=0):
+    """Whether this launch may go ahead now. True when the workflow has no `launchRate` (no counter is
+    touched), when it is within its limits, and when the limit cannot be read or the launch cannot be
+    deferred (a launch is never dropped to enforce a limit). False when the launch was deferred or moved to
+    the dead-letter queue, which then owns it."""
+    rate = lt.parse_launch_rate(_workflow_system_config(workflow_database_id, workflow_id))
+    if not rate.limited:
+        return True
+    workflow_key = f"{workflow_database_id}:{workflow_id}"
+    asset_key = f"{body.get('outputDatabaseId', '')}:{body.get('outputAssetId', '')}"
+    try:
+        decision = _limiter().acquire(workflow_key, asset_key, rate)
+    except Exception as e:
+        logger.warning(f"Could not check the launch rate of workflow {workflow_key} (launching): {e}")
+        return True
+    if decision.allowed:
+        return True
+    try:
+        if defer_count >= lt.MAX_RATE_DEFERS:
+            if not _dispatch_dlq_url:
+                raise RuntimeError("no dead-letter queue URL")
+            _send_deferred_launch(_dispatch_dlq_url, workflow_database_id, workflow_id, body, defer_count,
+                                  reason=lt.RATE_DEFER_LIMIT_REASON)
+            _counters.add(dm.LAUNCHES_RATE_DEAD_LETTERED)
+            logger.warning(f"Launch of workflow {workflow_key} stayed over its {decision.scope} rate limit "
+                           f"through {defer_count} deferrals; moved to the dead-letter queue")
+            return False
+        if not _dispatch_queue_url:
+            raise RuntimeError("no dispatch queue URL")
+        delay = lt.defer_delay_seconds(defer_count, random.random)
+        _send_deferred_launch(_dispatch_queue_url, workflow_database_id, workflow_id, body, defer_count + 1,
+                              delay_seconds=delay)
+        _counters.add(dm.LAUNCHES_RATE_DEFERRED)
+        logger.info(f"Launch of workflow {workflow_key} deferred {delay} s by its {decision.scope} rate limit "
+                    f"(deferral {defer_count + 1} of {lt.MAX_RATE_DEFERS})")
+        return False
+    except Exception as e:
+        logger.error(f"Could not defer a rate-limited launch of workflow {workflow_key} (launching): {e}")
+        return True
+
+
+def _replay_deferred_launch(descriptor, trigger_rows):
+    """Run one deferred launch descriptor taken from the dispatch queue. Returns 1 when the workflow was
+    launched, else 0. The descriptor is checked before use: a message that is not a well-formed launch of a
+    workflow that still has an enabled fileUpload trigger launches nothing."""
+    if not isinstance(descriptor, dict) or descriptor.get("version") != DEFERRED_LAUNCH_VERSION:
+        logger.warning("Ignoring a deferred launch with an unknown shape")
+        return 0
+    workflow_database_id = descriptor.get("workflowDatabaseId")
+    workflow_id = descriptor.get("workflowId")
+    body = descriptor.get("body")
+    defer_count = descriptor.get("deferCount")
+    if (not isinstance(workflow_database_id, str) or not isinstance(workflow_id, str)
+            or not isinstance(body, dict) or body.get("triggerType") != TRIGGER_TYPE_FILE_UPLOAD
+            or isinstance(defer_count, bool) or not isinstance(defer_count, int) or defer_count < 0):
+        logger.warning("Ignoring a deferred launch with an unknown shape")
+        return 0
+    still_triggered = any(
+        row.get("workflowDatabaseId") == workflow_database_id and row.get("workflowId") == workflow_id
+        and row.get("enabled") is not False for row in trigger_rows)
+    if not still_triggered or not _workflow_is_dispatchable(workflow_database_id, workflow_id):
+        logger.info(f"Dropping a deferred launch of workflow {workflow_database_id}:{workflow_id}: it no "
+                    "longer has an enabled trigger, or the workflow is archived, disabled or missing")
+        _counters.add(dm.LAUNCHES_NOT_DISPATCHABLE)
+        return 0
+    if not _admit_launch(workflow_database_id, workflow_id, body, defer_count):
+        return 0
+    return 1 if _invoke_execute(workflow_database_id, workflow_id, body) else 0
+
+
 def _launch_matching_triggers(trigger_rows, resolved, version_id=""):
     """Launch every fileUpload trigger that fires for one resolved upload. Returns the number of
     workflows launched."""
@@ -383,6 +497,8 @@ def _launch_matching_triggers(trigger_rows, resolved, version_id=""):
                         "workflow is archived, disabled, or has no record")
             _counters.add(dm.LAUNCHES_NOT_DISPATCHABLE)
             continue
+        if not _admit_launch(workflow_database_id, workflow_id, body):
+            continue
         if _invoke_execute(workflow_database_id, workflow_id, body):
             launched += 1
     return launched
@@ -393,6 +509,21 @@ def _object_version_id(object_info):
     an unversioned bucket (and for the literal "null" version id S3 reports there)."""
     version_id = object_info.get("versionId") or object_info.get("version-id") or ""
     return "" if version_id == "null" else version_id
+
+
+def _deferred_descriptor(record):
+    """The launch descriptor of an SQS record that carries a deferred launch, else None."""
+    body = record.get("body") if isinstance(record, dict) else None
+    if isinstance(body, str):
+        if DEFERRED_LAUNCH_KEY not in body:
+            return None
+        try:
+            body = json.loads(body)
+        except json.JSONDecodeError:
+            return None
+    if isinstance(body, dict) and DEFERRED_LAUNCH_KEY in body:
+        return body[DEFERRED_LAUNCH_KEY]
+    return None
 
 
 def _uploaded_objects_by_message(event):
@@ -514,6 +645,22 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         total_launched = 0
         files_seen = 0
         failures = []
+        # Deferred launches (a rate-limited launch sent back to this queue) carry their own descriptor and
+        # no uploaded object; they run first, each isolated, and a failure retries just that message.
+        deferred_seen = 0
+        for record in event.get("Records", []) if isinstance(event, dict) else []:
+            descriptor = _deferred_descriptor(record)
+            if descriptor is None:
+                continue
+            deferred_seen += 1
+            try:
+                total_launched += _replay_deferred_launch(descriptor, trigger_rows)
+            except Exception as e:
+                identifier = batch_item_identifier(record)
+                logger.exception(f"Error running a deferred launch (message {identifier or 'unidentified'}): {e}")
+                if not identifier:
+                    raise
+                failures.append({"itemIdentifier": identifier})
         for message_record, objects in _uploaded_objects_by_message(event):
             # Every file of a message is resolved before any of its workflows launch, so a message
             # retried because one registration could not be read launches nothing twice.
@@ -556,7 +703,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                     logger.exception(f"Error dispatching triggers for {s3_key} (continuing): {e}")
                     _counters.add(dm.LAUNCHES_FAILED)
 
-        if files_seen == 0:
+        if files_seen == 0 and not deferred_seen:
             # An event carrying no recognizable object means the producer-side envelope no longer
             # matches what this dispatcher enumerates; triggers silently stop firing otherwise.
             logger.warning("fileUpload dispatch found no recognizable uploaded object in the event")
