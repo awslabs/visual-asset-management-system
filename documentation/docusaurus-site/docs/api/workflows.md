@@ -1072,6 +1072,7 @@ Executing requires access to this route plus `GET` permission on the workflow, `
 -   a pipeline that declares a metadata type the run named no source for;
 -   an entity whose metadata was bounded by the [per-entity limits](#metadata-limits), and an entity whose metadata was emptied by the [total bound](#the-total-bound);
 -   a metadata-source database whose metadata could not be read;
+-   a `pipelineExecutionParameters` key that names no pipeline of the workflow, such as a mistyped pipeline ID or the workflow ID (`pipelineExecutionParameters names '<key>', which is not a pipeline of this workflow; its parameters were not used.`);
 -   a pipeline the run sent `templateTags` for that ran with no template and no custom override (`pipeline '<db>:<id>': templateTags were ignored because no template was selected.`);
 -   a `metadataSourceDatabaseId` the run did not use. Sending it together with `inputFiles` succeeds — a run with input files derives its metadata-source databases from those files' assets — and the warning names the database that was ignored, so the setting is not silently dropped.
 
