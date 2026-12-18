@@ -152,16 +152,27 @@ def _short(value):
 VIEWER_TILES_FOLDER = "PointCloudLabels"  # the web package declares the same folder name
 
 
-def viewer_tiles_location(aux_preview_s3_path):
+def viewer_tiles_location(aux_preview_s3_path, database_id, input_key, input_bucket, asset_root_bucket):
     """The auxiliary-bucket folder the container writes viewer tiles to, as ``(bucket, objectDir)``, or ``None``.
 
-    ``aux_preview_s3_path`` is the manifest's per-file preview location, ``s3://<bucket>/<key>``. The
-    key ends in ``preview`` when the pipeline's ``auxPreviewPipelineSuffix`` is not registered yet and in
-    ``preview/PointCloudLabels`` when it is. Any other shape, a path with a control character or a ``..``
-    segment, or an empty value gives ``None``: a run without a trusted location writes no tiles and does
-    not fail. ``objectDir`` ends in ``/preview/PointCloudLabels/``."""
+    The folder must be this run's input file's own: ``{databaseId}/{input key}/preview/PointCloudLabels/``,
+    where the input key is the input object's full key in its asset bucket (the manifest's
+    ``aux_preview_file_prefix``). ``aux_preview_s3_path`` is the manifest's per-file preview location,
+    ``s3://<bucket>/<key>``; its key ends in ``preview`` when the pipeline's ``auxPreviewPipelineSuffix`` is not
+    registered yet and in ``preview/PointCloudLabels`` when it is. It is accepted only when it equals the folder
+    derived from the database and the input key, so a manifest that names another file's folder, another
+    database's folder or a folder whose name merely contains the input key gets no tiles.
+
+    An input that is not an asset file gets none either: an earlier step's output sits in the run bucket, not in
+    the asset's own bucket (``input_bucket`` differs from ``asset_root_bucket``), and its manifest entry keeps
+    the original asset file's preview prefix. Any other shape, an empty value, a control character or a ``..``
+    segment gives ``None``: the run writes no tiles and does not fail."""
     path = aux_preview_s3_path if isinstance(aux_preview_s3_path, str) else ""
-    if not path.startswith("s3://") or _CONTROL_CHARACTER.search(path):
+    key_text = input_key if isinstance(input_key, str) else ""
+    database = database_id.strip("/") if isinstance(database_id, str) else ""
+    if (not path.startswith("s3://") or not database or not key_text.strip("/") or not input_bucket
+            or input_bucket != asset_root_bucket or key_text.endswith("/")
+            or _CONTROL_CHARACTER.search(path + database + key_text)):
         return None
     bucket, _, key = path[len("s3://"):].partition("/")
     key = key.rstrip("/")
@@ -169,7 +180,8 @@ def viewer_tiles_location(aux_preview_s3_path):
         return None
     if key.endswith("/preview"):
         key = f"{key}/{VIEWER_TILES_FOLDER}"
-    if not key.endswith(f"/preview/{VIEWER_TILES_FOLDER}"):
+    expected = f"{database}/{key_text.lstrip('/')}/preview/{VIEWER_TILES_FOLDER}"
+    if key != expected:
         return None
     return bucket, key + "/"
 

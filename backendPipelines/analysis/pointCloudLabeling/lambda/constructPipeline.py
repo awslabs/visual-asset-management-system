@@ -207,8 +207,12 @@ def construct_point_cloud_labeling_definition(event, environ=None) -> dict:
     }
 
     # Where the container writes the viewer tiles: this input file's own preview folder in the auxiliary
-    # bucket, from the manifest. Absent when the launch carried no usable location, and then no tiles are written.
-    tiles_location = pclLaunchOptions.viewer_tiles_location(event.get("auxPreviewS3Path", ""))
+    # bucket, from the manifest and checked against this input file. Absent when the launch carried no usable location, and then no tiles are written.
+    tiles_location = pclLaunchOptions.viewer_tiles_location(
+        event.get("auxPreviewS3Path", ""), event.get("databaseId", ""), input_key, input_bucket,
+        event.get("inputAssetRootBucket", ""))
+    if event.get("auxPreviewS3Path") and not tiles_location:
+        logger.info("The preview location is not this input file's own viewer tile folder; no viewer tiles")
 
     return {
         "definitionVersion": pclLaunchOptions.DEFINITION_VERSION,

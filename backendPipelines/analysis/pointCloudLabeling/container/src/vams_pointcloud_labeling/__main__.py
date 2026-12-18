@@ -198,6 +198,13 @@ def _viewer_tiles_wanted(launch, options):
     if not launch.viewer_tiles_bucket or not viewer_tiles.is_tile_folder(launch.viewer_tiles_dir):
         logger.info("The launch names no viewer tile location, so no viewer tiles are written.")
         return False
+    # The folder is bound to this run's input: the job role may write to any file's tile folder in the
+    # auxiliary bucket, so the code allows only the input's own, and only for a file of its own asset.
+    own = viewer_tiles.input_tile_folder(launch.database_id, launch.input_key)
+    if (own is None or launch.viewer_tiles_dir != own or not launch.asset_root_bucket
+            or launch.input_bucket != launch.asset_root_bucket):
+        logger.warning("The viewer tile location is not this input file's own folder, so no viewer tiles are written.")
+        return False
     return True
 
 

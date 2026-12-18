@@ -88,6 +88,7 @@ class Definition:
     task_token: str = ""
     execution_id: str = ""
     asset_id: str = ""
+    database_id: str = ""
     input_bucket: str = ""
     input_key: str = ""
     input_version_id: str = ""
@@ -284,6 +285,7 @@ class PipelineDefinition:
     executionId: str = ""
     workflowExecutionId: str = ""
     assetId: str = ""
+    databaseId: str = ""
     bucketRegions: dict = field(default_factory=dict)
     inputAsset: dict = field(default_factory=dict)
     inputVersions: dict = field(default_factory=dict)
@@ -360,6 +362,7 @@ def build_definition(pipeline_definition, stage):
         task_token=str(raw.externalSfnTaskToken or ""),
         execution_id=str(raw.executionId or raw.workflowExecutionId or ""),
         asset_id=str(raw.assetId or ""),
+        database_id=str(raw.databaseId or ""),
         input_bucket=str(input_file["bucketName"]),
         input_key=str(input_file["objectKey"]),
         input_version_id=str(version_id),
