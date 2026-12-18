@@ -28,7 +28,7 @@ A producer that writes files into asset folders meets these limits. [External Pr
 
 ## Other pipelines on catalogued assets
 
-While the add-on is on, an asset that carries the Data Catalog capability does not start the GenAI metadata, 3D preview thumbnail or media preview thumbnail workflow on upload: the add-on adds `dataCatalogued` to the excluded capabilities of their upload triggers on every deploy, and turning the add-on off removes it. A manual run of those workflows on such an asset still works. The entry is in the add-on lane of the trigger exclusions (`infra/common/addonTriggerExclusions.ts`); see [Customizing VAMS](../../customizing-vams.md).
+While the add-on is on, an asset that carries the Data Catalog capability does not start the GenAI metadata, 3D preview thumbnail or media preview thumbnail workflow on upload: the add-on adds `dataCatalogued` to the excluded capabilities of their upload triggers on every deploy, and turning the add-on off removes it, which re-runs the three workflow imports once on the next deploy. A manual run of those workflows on such an asset still works. The exclusion applies from the moment the asset holds the capability: files uploaded before that still start those workflows. The entry is in the add-on lane of the trigger exclusions (`infra/common/addonTriggerExclusions.ts`); see [Customizing VAMS](../../customizing-vams.md).
 
 ## Glue tables and sessions
 

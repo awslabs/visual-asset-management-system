@@ -55,7 +55,7 @@ Measured on a sandbox with the default `launcher.maxConcurrency` (5) before batc
 | Single-file runs, one asset (P1, P2)   | 15 to 15.6                        | about 3         |
 | Short whole-asset runs, 50 assets (P3) | 63 at peak                        | about 12        |
 
-With batching each asset starts at most one run per batching window or per run, whichever is longer. One hot asset therefore needs at most one run a minute at the default 60 s window, and the five default slots serve about 15 such assets at the single-file rate measured above (more when the runs are short). Beyond that, assets wait their turn for a slot and their lag grows by about one run time for each further 5 hot assets; raise `launcher.maxConcurrency` or the batching window. These batching figures follow from the measured rates; the throughput load test re-run measures them.
+With batching each asset starts at most one run per batching window or per run, whichever is longer. One hot asset therefore needs at most one run a minute at the default 60 s window, and the five default slots serve about 15 such assets. That figure is derived, not measured: the 15 runs started per minute measured above, divided by one run per hot asset per minute at the default 60 s window (15 / 1 = 15). It holds at the single-file rate and is higher when the runs are short. Beyond that, assets wait their turn for a slot and their lag grows by about one run time for each further 5 hot assets; raise `launcher.maxConcurrency` or the batching window. These batching figures follow from the measured rates and are not measurements of batching itself; the measured numbers come from the throughput load test run later.
 
 ## Messages per uploaded file
 

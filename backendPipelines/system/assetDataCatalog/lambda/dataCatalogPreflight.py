@@ -17,6 +17,7 @@ marker or the ``tables/`` folder is foreign, wherever it sorts, and the first fo
 length of table listing can hide one. ``PREFLIGHT_KEY_LIMIT`` bounds only the probe for objects under ``tables/``.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Callable, Optional
 
@@ -27,6 +28,11 @@ CATALOG_FOLDER_CONFLICT_REASON = "catalogFolderConflict"
 CATALOG_FOLDER = "catalog/"
 SCHEMA_NAME = "schema.json"
 TABLES_FOLDER = "tables/"
+# The one file the catalog writes under tables/ besides its schema's own tables: the file index part of a run,
+# ``tables/file_index/{runKey}/part-all-00000.parquet`` (``fileIndex.FILE_INDEX_PART``, a 12 hex digit run key).
+# It is the catalog's own leftover, never a user's content, so it does not make a conflict when schema.json is
+# gone (a rebuild over a folder that holds only this proceeds).
+OWN_FILE_INDEX_PART = re.compile(r"^file_index/[0-9a-f]{12}/part-all-00000\.parquet$")
 
 # One byte more than the largest valid schema file (262,144 bytes), so an oversized file reaches the validator
 # as an oversized file and is refused.
@@ -73,14 +79,16 @@ def _pages(s3, bucket: str, prefix: str, delimiter: Optional[str]):
             return
 
 
-def _tables_folder_holds_objects(s3, bucket: str, prefix: str) -> Optional[bool]:
-    """True when ``catalog/tables/`` holds an object that is not a folder marker, False when it holds none, and
-    ``None`` when ``PREFLIGHT_KEY_LIMIT`` keys were all markers (not known)."""
+def _tables_folder_holds_foreign_objects(s3, bucket: str, prefix: str) -> Optional[bool]:
+    """True when ``catalog/tables/`` holds an object that is neither a folder marker nor the catalog's own file
+    index part, False when it holds none, and ``None`` when ``PREFLIGHT_KEY_LIMIT`` keys were all of those (not
+    known)."""
     examined = 0
     for page in _pages(s3, bucket, prefix, None):
         for item in page.get("Contents", []):
             examined += 1
-            if not item["Key"].endswith("/"):
+            key = item["Key"]
+            if not key.endswith("/") and not OWN_FILE_INDEX_PART.match(key[len(prefix):]):
                 return True
         if examined >= PREFLIGHT_KEY_LIMIT:
             return None
@@ -111,6 +119,7 @@ def run_preflight(s3, bucket: str, asset_root: str,
         return _OK if _schema_is_valid(s3, bucket, prefix + SCHEMA_NAME, schema_is_valid) else _CONFLICT
     if not tables_present:
         return _OK
-    # Table files without a schema.json are foreign; a tables/ folder of markers only is an empty folder.
-    holds = _tables_folder_holds_objects(s3, bucket, prefix + TABLES_FOLDER)
+    # Table files without a schema.json are foreign; a tables/ folder of markers and the catalog's own file index
+    # part only is an empty folder.
+    holds = _tables_folder_holds_foreign_objects(s3, bucket, prefix + TABLES_FOLDER)
     return _OK if holds is False else _CONFLICT

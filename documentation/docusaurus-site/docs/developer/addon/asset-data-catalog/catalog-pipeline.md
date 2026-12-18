@@ -121,7 +121,7 @@ A file that cannot be read is skipped with one reason and does not stop the othe
 
 ### Existing `catalog/` folders
 
-The pre-flight lists the direct children of `catalog/` with the `/` delimiter (1,000 entries a page) and passes when the folder is empty, or when `schema.json` is valid and the only other child is the `tables/` folder. Any other child, in any sort position, is a conflict, so a long list of table files cannot hide a foreign object. Without a `schema.json`, the `tables/` folder must hold no object that is not a folder marker (the probe reads at most 10,000 keys and refuses when they are all markers). Otherwise it reports `catalogFolderConflict`.
+The pre-flight lists the direct children of `catalog/` with the `/` delimiter (1,000 entries a page) and passes when the folder is empty, or when `schema.json` is valid and the only other child is the `tables/` folder. Any other child, in any sort position, is a conflict, so a long list of table files cannot hide a foreign object. Without a `schema.json`, the `tables/` folder must hold no object that is not a folder marker or the catalog's own file index part (`tables/file_index/<12 hex digits>/part-all-00000.parquet`, which a rebuild over the catalog's leftovers must not refuse); the probe reads at most 10,000 keys and refuses when they are all of those. Otherwise it reports `catalogFolderConflict`.
 
 ## Direct writes
 

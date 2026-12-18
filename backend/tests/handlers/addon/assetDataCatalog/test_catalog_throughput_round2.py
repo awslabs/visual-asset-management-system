@@ -147,6 +147,21 @@ def test_the_six_shapes_in_one_message_route_every_record_not_proven_a_self_writ
     assert routed == sorted(r["s3"]["object"]["key"] for r in (user_write, removal, schema, no_principal))
 
 
+def test_a_user_write_under_the_catalog_tables_folder_is_routed_not_skipped(data_catalog_env, writers, mocker):
+    """A principal that is not one of the writer roles, writing under catalog/tables/, is not a self-write:
+    the same key a writer would have written is routed when anyone else wrote it."""
+    route = mocker.spy(writers, "route_s3")
+    key = "a1/catalog/tables/t/r1/part-x-00000.parquet"
+    user_write = _with_principal(s3_event("ObjectCreated:Put", key, "v1"), "AWS:AROAUSER:alice")
+    other_role_same_shape = _with_principal(s3_event("ObjectCreated:Put", key, "v2"), "AWS:AROAPRUNE:prune-fn-other")
+    invoke_file_sync([user_write, other_role_same_shape], records_per_message=2)
+    assert route.call_count == 2
+    assert [call.args[0]["userIdentity"]["principalId"] for call in route.call_args_list] == [
+        "AWS:AROAUSER:alice", "AWS:AROAPRUNE:prune-fn-other"]
+    assert writers.is_early_self_write(user_write) is False
+    assert writers.is_early_self_write(_with_principal(user_write, WRITER)) is True
+
+
 def test_a_message_of_self_writes_alone_reads_nothing(data_catalog_env, writers, mocker):
     route = mocker.spy(writers, "route_s3")
     head = mocker.spy(launch_ctx().state_table, "get_item")
