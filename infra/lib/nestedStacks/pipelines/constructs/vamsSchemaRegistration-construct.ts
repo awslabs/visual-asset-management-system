@@ -83,6 +83,15 @@ export interface VamsSchemaRegistrationProps {
      * Only the entry of this registration's own workflow is sent.
      */
     triggerExclusions?: { [workflowId: string]: string[] };
+    /**
+     * Deploy-time launch limits for this registration's workflow (`systemConfig.launchRate`): the most
+     * runs file-upload triggers start per minute, per asset and for the whole workflow, 0 for unlimited.
+     * A system workflow is read-only through the API, so this is how a deployment limits a shipped one.
+     * Sent to the import on every deploy; with no positive limit the property is not emitted, so the
+     * registration (and its schemaHash) is exactly what it was and a limit set by an earlier deploy is
+     * removed.
+     */
+    launchRate?: { perAssetPerMinute?: number; perWorkflowPerMinute?: number };
 }
 
 /**
@@ -172,13 +181,15 @@ export class VamsSchemaRegistration extends Construct {
         // stable across edits and CFN would not re-run the resource. A retarget of an override value
         // is caught by that property changing, not by this hash.
         const triggerExclusionOverrides = this.triggerExclusionsForWorkflow(props);
+        const launchRateOverride = this.launchRateOverride(props.launchRate);
         const schemaHash = this.hashSchema(
             dir,
             props.resourceOverrides,
             props.idOverrides,
             props.triggerEnabled,
             props.executionConfigOverrides,
-            triggerExclusionOverrides
+            triggerExclusionOverrides,
+            launchRateOverride
         );
         const executionConfigOverrides = this.definedOverrides(props.executionConfigOverrides);
 
@@ -203,6 +214,10 @@ export class VamsSchemaRegistration extends Construct {
                 // so every other registration keeps exactly the properties (and request) it had.
                 ...(triggerExclusionOverrides
                     ? { triggerExclusionOverrides: JSON.stringify(triggerExclusionOverrides) }
+                    : {}),
+                // Only emitted when a limit is set, like the trigger exclusions above.
+                ...(launchRateOverride
+                    ? { launchRateOverride: JSON.stringify(launchRateOverride) }
                     : {}),
                 schemaHash,
             },
@@ -254,6 +269,21 @@ export class VamsSchemaRegistration extends Construct {
         return workflowId && workflowId in all ? { [workflowId]: all[workflowId] } : undefined;
     }
 
+    /** The positive launch limits, or undefined when there are none (so unlimited == no property). */
+    private launchRateOverride(launchRate?: {
+        perAssetPerMinute?: number;
+        perWorkflowPerMinute?: number;
+    }): { perAssetPerMinute?: number; perWorkflowPerMinute?: number } | undefined {
+        const perAssetPerMinute = launchRate?.perAssetPerMinute;
+        const perWorkflowPerMinute = launchRate?.perWorkflowPerMinute;
+        const override = {
+            ...(perAssetPerMinute !== undefined && perAssetPerMinute > 0 && { perAssetPerMinute }),
+            ...(perWorkflowPerMinute !== undefined &&
+                perWorkflowPerMinute > 0 && { perWorkflowPerMinute }),
+        };
+        return Object.keys(override).length > 0 ? override : undefined;
+    }
+
     /** The override fields that are set, or undefined when none is (so absent == no property). */
     private definedOverrides(
         overrides?: ExecutionConfigOverrides
@@ -271,7 +301,8 @@ export class VamsSchemaRegistration extends Construct {
         idOverrides?: { [key: string]: string },
         triggerEnabled?: boolean,
         executionConfigOverrides?: ExecutionConfigOverrides,
-        triggerExclusionOverrides?: { [workflowId: string]: string[] }
+        triggerExclusionOverrides?: { [workflowId: string]: string[] },
+        launchRateOverride?: { perAssetPerMinute?: number; perWorkflowPerMinute?: number }
     ): string {
         const hash = crypto.createHash("sha256");
         // The file's path relative to the bundle dir, so an identical bundle hashes the same from any
@@ -338,6 +369,9 @@ export class VamsSchemaRegistration extends Construct {
         // keeps today's hash and does not re-run because of this property.
         if (triggerExclusionOverrides) {
             hash.update(JSON.stringify(triggerExclusionOverrides));
+        }
+        if (launchRateOverride) {
+            hash.update(JSON.stringify(launchRateOverride));
         }
         return hash.digest("hex");
     }

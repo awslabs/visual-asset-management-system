@@ -909,6 +909,7 @@ These constraints govern valid `systemConfig` combinations. Some are enforced at
 -   After 10 deferrals (about an hour of waiting) the launch moves to the dispatch dead-letter queue with the reason `launchRateDeferLimit` and is counted in `LaunchesRateDeadLettered`. A redrive of that queue launches it. Nothing is dropped to enforce a cap.
 -   If the counters cannot be read or a deferral cannot be sent, the launch goes ahead, so a limit never loses a launch.
 -   A cap counts launches per calendar minute: the counter is exact within a minute, and around a minute boundary a rolling 60 seconds can see up to twice the cap.
+-   A shipped (system) workflow is read-only through the API, so its limits come from the deployment configuration (`launchRate` in the pipeline's `app.pipelines` block; see the [configuration reference](../deployment/configuration-reference.md)) and are written on every deploy.
 -   Manual executes and the system pipelines' own launchers are not limited. A deferred launch re-checks that the workflow still has an enabled trigger and is not archived or disabled.
 -   `LaunchesRateDeferred` and `LaunchesRateDeadLettered` in the `VAMS/WorkflowTriggerDispatch` metrics show it at work ([file-upload trigger dispatch](../architecture/workflow-trigger-dispatch.md)).
 

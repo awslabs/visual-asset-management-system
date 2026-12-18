@@ -304,16 +304,19 @@ const COMMERCIAL: ConfigShape = {
                     large: { vcpu: 16, memoryGiB: 120 },
                 },
                 largeTierThresholdGiB: 2,
+                launchRate: { perAssetPerMinute: 0, perWorkflowPerMinute: 0 },
             },
             useMediaPreviews: {
                 enabled: false,
                 autoRegisterAutoTriggerOnFileUpload: false,
                 downscaleSelfPreviewableImages: false,
+                launchRate: { perAssetPerMinute: 0, perWorkflowPerMinute: 0 },
             },
             useSystemGenAiMetadata: {
                 enabled: true,
                 autoRegisterWithVAMS: true,
                 autoRegisterAutoTriggerOnFileUpload: true,
+                launchRate: { perAssetPerMinute: 0, perWorkflowPerMinute: 0 },
                 useFargateRenderer: false,
                 useGenAiAnalysis: true,
                 bedrockModels: {

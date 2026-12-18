@@ -244,11 +244,40 @@ def _pipeline_system_config(pipeline):
         pipeline.get("systemConfig") or {}, build_pipeline_system_config())
 
 
-def _workflow_system_config(workflow):
-    """The workflow systemConfig to store: what the bundle declares, defaults for the rest."""
+def apply_launch_rate_override(system_config, launch_rate_override):
+    """Apply a deployment's `launchRate` to a workflow systemConfig about to be stored. Returns a NEW dict;
+    the input is not mutated. An absent or empty override returns the config unchanged, so a registration
+    that names none sends exactly the request it always did.
+
+    The override is deploy-owned like the other registration-time overrides: it replaces whatever the
+    bundle declares, and is re-asserted on every deploy. The block is stored with the fields that are
+    positive whole numbers (`launchThrottle.parse_launch_rate` reads an absent field as unlimited); an
+    override with no positive field removes the key, which is how a limit set by an earlier deploy goes
+    away. A field outside the two limits or a value that is not a whole number from 0 to MAX_LAUNCH_RATE
+    raises VamsSchemaError before any cross-call."""
+    if not launch_rate_override:
+        return system_config
+    from common.workflows import launchThrottle as lt
+    if not isinstance(launch_rate_override, dict):
+        raise VamsSchemaError("launchRateOverride must be a JSON object")
+    try:
+        lt.validate_launch_rate({lt.LAUNCH_RATE_KEY: launch_rate_override})
+    except ValueError as e:
+        raise VamsSchemaError(f"launchRateOverride: {e}")
+    block = {field: launch_rate_override[field] for field in lt.LAUNCH_RATE_FIELDS
+             if isinstance(launch_rate_override.get(field), int) and launch_rate_override[field] > 0}
+    config = {key: value for key, value in system_config.items() if key != lt.LAUNCH_RATE_KEY}
+    if block:
+        config[lt.LAUNCH_RATE_KEY] = block
+    return config
+
+
+def _workflow_system_config(workflow, launch_rate_override=None):
+    """The workflow systemConfig to store: what the bundle declares, defaults for the rest, then the
+    deployment's launch rate override."""
     from common.workflows.workflowRecords import build_workflow_system_config
-    return _fill_system_config_defaults(
-        workflow.get("systemConfig") or {}, build_workflow_system_config())
+    return apply_launch_rate_override(_fill_system_config_defaults(
+        workflow.get("systemConfig") or {}, build_workflow_system_config()), launch_rate_override)
 
 
 def _pipeline_create_body(pipeline, database_id, pipeline_id, execution_config):
@@ -296,7 +325,8 @@ def _template_create_body(template, template_id):
     }
 
 
-def _workflow_create_body(workflow, database_id, workflow_id, pipeline_database_id, pipeline_id):
+def _workflow_create_body(workflow, database_id, workflow_id, pipeline_database_id, pipeline_id,
+                          launch_rate_override=None):
     # A built-in workflow references its one pipeline by default; an explicit specifiedPipelines list
     # in the schema (multi-pipeline built-ins) wins.
     specified = workflow.get("specifiedPipelines")
@@ -309,13 +339,13 @@ def _workflow_create_body(workflow, database_id, workflow_id, pipeline_database_
         "category": workflow.get("category", "") or "",
         "description": workflow.get("description", "") or "",
         "specifiedPipelines": specified,
-        "systemConfig": _workflow_system_config(workflow),
+        "systemConfig": _workflow_system_config(workflow, launch_rate_override),
         "subDashboardUrl": workflow.get("subDashboardUrl", "") or "",
         "isSystem": _is_system(workflow, "workflow"),
     }
 
 
-def _workflow_update_body(workflow, pipeline_database_id, pipeline_id):
+def _workflow_update_body(workflow, pipeline_database_id, pipeline_id, launch_rate_override=None):
     specified = workflow.get("specifiedPipelines")
     if not specified:
         specified = [{"pipelineDatabaseId": pipeline_database_id, "pipelineId": pipeline_id}]
@@ -336,7 +366,7 @@ def _workflow_update_body(workflow, pipeline_database_id, pipeline_id):
     # row equals declaration + current defaults, which is what keeps a newly-added field from changing
     # an existing bundle's meaning. A built-in's systemConfig is therefore deploy-owned; an operator
     # edit to one is re-asserted on the next deploy.
-    body["systemConfig"] = _workflow_system_config(workflow)
+    body["systemConfig"] = _workflow_system_config(workflow, launch_rate_override)
     return body
 
 
@@ -413,7 +443,7 @@ def resolve_ids(bundle, id_overrides=None):
 
 def build_import_requests(bundle, resource_overrides=None, id_overrides=None,
                           trigger_enabled_override=None, execution_config_overrides=None,
-                          trigger_exclusion_overrides=None):
+                          trigger_exclusion_overrides=None, launch_rate_override=None):
     """Turn a parsed vamsSchema bundle into the ordered list of cross-call request descriptors.
 
     Order matters: pipeline first (create/update), then its templates (a template references its
@@ -433,6 +463,11 @@ def build_import_requests(bundle, resource_overrides=None, id_overrides=None,
     list on every trigger request, an empty list when the contributing feature is off, so the value is
     re-asserted and removed on each deploy like the other deploy-owned values; a workflow not named gets
     no field, and None or empty leaves every request exactly as without it.
+
+    ``launch_rate_override`` (deploy-time, optional) is the `launchRate` of the registered workflow's
+    systemConfig (`{"perAssetPerMinute": n, "perWorkflowPerMinute": n}`), applied by
+    ``apply_launch_rate_override``. A system workflow is read-only through the API, so this is how a
+    deployment limits the launches of a shipped workflow; None or empty leaves every request as it was.
 
     ``execution_config_overrides`` (deploy-time, optional) overrides waitForCallback, taskTimeout,
     taskHeartbeatTimeout and the Lambda name in the pipeline executionConfig, so a deployment can
@@ -523,8 +558,8 @@ def build_import_requests(bundle, resource_overrides=None, id_overrides=None,
             "createPathParameters": {"databaseId": wdb},
             "updatePath": f"/database/{wdb}/workflows/{wid}",
             "updatePathParameters": {"databaseId": wdb, "workflowId": wid},
-            "createBody": _workflow_create_body(workflow, wdb, wid, pdb, pid),
-            "updateBody": _workflow_update_body(workflow, pdb, pid),
+            "createBody": _workflow_create_body(workflow, wdb, wid, pdb, pid, launch_rate_override),
+            "updateBody": _workflow_update_body(workflow, pdb, pid, launch_rate_override),
         })
 
         # 4) Triggers (optional; PUT-idempotent set on the workflow).

@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
+-   **CDK** `launchRate` (`perAssetPerMinute`, `perWorkflowPerMinute`; 0 is unlimited) in `app.pipelines.usePreview3dThumbnail`, `useMediaPreviews` and `useSystemGenAiMetadata` limits the upload-trigger launches of the shipped 3D preview, media preview and GenAI metadata workflows; each deploy sets it and removes it when unset. (issue #2846)
 -   **Backend** A workflow's `systemConfig.launchRate` (`perAssetPerMinute`, `perWorkflowPerMinute`) caps how many runs file-upload triggers start per minute. A launch over a cap is deferred with a growing, jittered delay and then moved to the dispatch dead-letter queue, never dropped; no `launchRate` behaves as before. Manual runs are not limited. (issue #2846)
 -   **CDK** The file-upload trigger dispatcher may send to its own queue and dead-letter queue and update the launch rate counters in the workflow execution lock table. (issue #2846)
 -   **Web** The workflow editor sets the launch limits of a workflow's triggers. (issue #2846)

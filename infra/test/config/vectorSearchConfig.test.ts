@@ -83,6 +83,7 @@ afterEach(() => {
 const warnings = () => warn.mock.calls.map((call) => String(call[0])).join("\n");
 
 const SPEC_PIPELINE_DEFAULTS = {
+    launchRate: { perAssetPerMinute: 0, perWorkflowPerMinute: 0 },
     enabled: false,
     autoRegisterWithVAMS: true,
     autoRegisterAutoTriggerOnFileUpload: true,
