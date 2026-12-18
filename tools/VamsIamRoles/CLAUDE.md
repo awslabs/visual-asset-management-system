@@ -64,10 +64,14 @@ tools/VamsIamRoles/
     helpers.py              # in-process CLI runner, synthetic bundle writer
     test_generated_names.py # generated physical names vs the corpus of a deployed stack tree (fixtures/corpus/)
     test_ref_returns.py     # what `Ref` returns per type (CodeBuild: the name, not an ARN); finalize narrows CodeBuild names
+    test_plan_efs.py        # EFS file system and access point references (#2758): real synth statements, accepted shape, near misses, finalize
+    test_plan_agentcore.py  # AgentCore runtime ARN reference (#2758)
+    test_plan_ecs_runtask.py# the ecs:RunTask task definition token (#2758)
     test_trust.py           # trust guard cases, incl. the wildcard Cognito audience
     test_plan.py            # golden files, determinism, the six first-setup defects, options, formats
     test_diff_cli.py        # diff exit codes, --json, log redaction, usage errors
-    fakeaws.py              # in-memory IAM, STS, Cognito, CloudFormation and Access Analyzer; guards every trust it receives
+    fakeaws.py              # in-memory IAM, STS, Cognito, CloudFormation and Access Analyzer; checks every trust it receives with its own rule
+    test_write_paths.py     # refused trusts on every write path (validate, apply, removal, diff/finalize/narrow, audit), live trust before permissions, own identity pool, owner tag
     test_export.py          # export, export directory as input, tamper refusals, two-file (no cdk.out) run, roles-applied.json
     test_aws_commands.py    # validate, apply, audit, finalize, narrow: idempotence, removals, guard, partitions, errors
     fixtures/
@@ -87,8 +91,23 @@ tools/VamsIamRoles/
     side manifest), no CDK token number anywhere. A test runs every golden cell twice and compares bytes.
 3.  **Every reference resolves from `REF_TABLE` or is an error (exit 3).** There is no `*<name>*` fallback. A new
     CloudFormation type or attribute is one table entry plus a golden or synthetic test. A new CDK token kind is a
-    new branch in `Resolver._token_resource` with a test; an unknown token is never guessed.
-4.  **The trust guard is not optional** and has no switch to turn it off. It accepts only IAM role ARNs of the plan's account and partition as AWS principals, Effect Allow, and the `sts:AssumeRole` family of actions. Any change to `trust.py` needs a test for the case
+    new branch in `Resolver._token_resource` with a test; an unknown token is never guessed. A pseudo parameter token
+    (`${Token[AWS.<name>.n]}`) is resolved only when `<name>` is in `RESOLVED_PSEUDO_TOKENS` (`Resolver._pseudo_resource`;
+    `AWS::StackId` is the stack that holds the role, from the template that holds the role's resources and the nested
+    stack nodes of `tree.json`; when they disagree or neither says, it is an error; it is resolved only in the role's
+    own policy, in a statement with `Action` and no `NotAction` whose actions are all CloudFormation reads named in full,
+    `STACK_ID_READ_ACTION_RE`), and `infra/test/security/iamRoleBundleSynth.test.ts` fails when a synth's report prints
+    one in any other form. The same test runs `plan` on the discovery and the mapped synth of each of its cells and fails
+    on a non-zero exit (Python 3.12 or later: `VAMS_IAM_ROLES_PYTHON`, else python3.13, python3.12 or python3; skipped
+    locally when none is found, a failure on CI). The every-pipeline cell plans with exit 0 too: EFS file system and access
+    point ids (`fs-*`, `fsap-*`), the AgentCore runtime ARN (`runtime/<literal name>-??????????`; a runtime without a literal
+    name is an error) and the `ecs:RunTask` six-token resource (`Resolver._token_resource` branch 5: the action `ecs:RunTask`
+    alone, the literal `Family` of the one task definition next to the role) each have a rule. Branches 1, 2, 3 and 5
+    tell what a token is from the statement's actions, so they apply only with `named_actions` (an `Action` and no
+    `NotAction`); a `NotAction` statement with such a token is exit 3. The `[object Object]` form of older reports is scoped the same way as
+    `AWS::StackId`, for CloudFormation reads named in full only. The stack names come from the manifest keys and must be
+    CloudFormation stack names (`bundle.STACK_NAME_RE`, exit 2).
+4.  **The trust guard is not optional** and has no switch to turn it off. It accepts only IAM role ARNs of the plan's account and partition as AWS principals, service principal names of the plan's partition as Service principals (`service_principal_ok`: lower-case DNS labels and the partition's suffix from `SERVICE_PRINCIPAL_SUFFIXES`, which follows the principal column of `infra/lib/helper/const.ts`), the partition's own Cognito host as the federated principal with its `aud` under plain `StringEquals` (IAM reads condition key names without regard to case, so the guard checks the value under every spelling of the `aud` key and the fake's oracle reads them all), Effect Allow, and the `sts:AssumeRole` family of actions. Any change to `trust.py` needs a test for the case
     it adds and keeps every case in `test_trust.py` passing. A failed guard writes no file (exit 5).
 5.  **Wildcards are visible**: an Allow on `Resource: "*"` is no finding only for the actions in
     `NO_RESOURCE_LEVEL_ACTIONS` (each one checked against the AWS Service Authorization Reference; an action that takes
@@ -111,25 +130,35 @@ tools/VamsIamRoles/
     this file, the root `CLAUDE.md` tool list, `CHANGELOG.md` and `documentation/docusaurus-site/docs/additional/revisions.md`.
 10. **AWS writes are additive and guarded.** `apply` is a dry run unless `--apply`; it never deletes, detaches or
     removes. A removal needs `--allow-removal` and a plan written by `diff --removal-plan`, and a removed role must carry
-    the plan's name prefix. The trust guard runs on the plan before any call, on the exact document of each trust write
+    the plan's name prefix. The trust guard runs on the plan before any call, on the live trust of every existing role
+    before the first write (`apply.live_trust_refusals`: a role whose live trust fails gets no write unless the run's
+    first change to it is the trust update that replaces it), on the exact document of each trust write
     (`live.guarded_trust`) and on every live trust after the last write. A value unknown before the first deploy is a
     never-matching placeholder, never a wildcard, not even temporarily; `finalize` and `narrow` only ever replace the
-    placeholder by a pool looked up in the account (`DescribeIdentityPool`), and `finalize` only replaces a pattern by
+    placeholder by a pool of the deployment's core stack (`live.deployment_stack`, the stack the owner tag names) that
+    also exists in the account (`finalize.own_pool_verifier`: `ListStackResources` and `DescribeIdentityPool`; `apply`
+    and `audit` use the same check; `live.deployment_stack` refuses, exit 2, a plan that lists more than one core
+    stack, whose roles are in a stack it does not list, or whose core stack holds none of its roles; a plan whose stack
+    list and role paths were both rewritten to another deployment's is not told apart offline), `narrow` writes only to roles carrying
+    the plan's owner tag, `apply` gives an existing customer-managed policy a new version only while no other
+    principal holds it (`apply.shared_customer_policies`, `ListEntitiesForPolicy`), and `finalize` only replaces a pattern by
     ARNs the pattern already matches and only when the pattern carries the logical id it was made for, or the plan
     recorded the construct behind it (`typeWideRefs`; `finalize.exact_for_ref` builds the exact ARN from the physical id
     and refuses an id that does not look like the type's, a resource found twice or one the pattern does not match).
     A rule in `REF_TABLE` that writes a scope for every resource of a type needs an entry in `resolver.TYPE_WIDE_REFS`
     and in `finalize.TYPE_WIDE_EXACT` with the documented `Ref` value, and a sensitive action on such a scope is
     refused by `validate --approve` and `apply` until `--accept-type-wide` records it (`typewide.py`).
-11. **The AWS commands are tested against `tests/fakeaws.py`**, never against AWS. The fake runs the trust guard on every
-    trust document it receives, so a test fails when a wide or foreign trust is sent at any point. A new IAM call used
-    by the tool needs a method on the fake and a test.
+11. **The AWS commands are tested against `tests/fakeaws.py`**, never against AWS. The fake checks every trust document
+    it receives against its own statement of the trust rule (`fakeaws.rule_violations`), which imports nothing from
+    `vams_iam_roles`: a test that used the tool's guard as its oracle would pass whatever the guard lets through. A test
+    fails when a wide or foreign trust is sent at any point. A new IAM call used by the tool needs a method on the fake
+    and a test.
 12. **The plan is re-checked before the first write**: file hash against the manifest (`manifest.py`), trust (rule 10)
     and permissions (`permissions.py`: managed policies need the allow rule, wildcard and privilege-changing statements are
     refused; a wildcard action on `Resource: "*"` needs its hash in the plan's `reviewedAllow`, `iam:PassRole` on `*` is
     always refused; documents are syntax-checked offline by `iamsyntax.py`, so IAM never rejects a document midway). A nameless
     passed-role ARN of a discovery report is completed from the `vams-iam-role-bundle.json` sidecar or set aside in the role's
-    `pending` (`needs-mapped-report`), never written. Every role the tool creates carries the `vams-iam-roles-owner` tag (`live.owner_tag_value`); `apply` refuses an existing role without it unless `--adopt`, never one tagged for another deployment, and `apply` reads the plan file once (`manifest.read_verified_plan`). `diff --removal-plan` refuses an old plan of another deployment (`removal.refuse_other_deployment`). `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists (`removal.py`). `diff OLD NEW --old PLAN ...` lists the union over every old plan applied since the last removal pass (the live policies hold all their statements); `audit` hints at this when removals stay.
+    `pending` (`needs-mapped-report`), never written. Every role the tool creates carries the `vams-iam-roles-owner` tag (`live.owner_tag_value`: account, partition, name prefix and core stack name, `live.deployment_stack`); `apply` refuses an existing role without it unless `--adopt`, never one tagged for another deployment, and `apply`, `finalize` and `narrow` read the plan file once (`manifest.read_verified_plan`). A command that writes a new plan (`diff --removal-plan`, `finalize`, `narrow`) reads every input plan with `read_verified_plan` and runs `guard_plan` on its input and its output (`cli._guard_derived`), so a fresh manifest is never written for unchecked input. `diff --removal-plan` refuses an old plan of another deployment (`removal.refuse_other_deployment`). `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists (`removal.py`). `diff OLD NEW --old PLAN ...` lists the union over every old plan applied since the last removal pass (the live policies hold all their statements); `audit` hints at this when removals stay.
     The additive union of a gain-and-loss policy is sized before the first write (`apply.check_unions`).
 13. **Quotas come from the account.** `apply.quota_check` reads `GetAccountSummary`; the documented limits in
     `DEFAULT_QUOTAS` are only the fallback for a missing key. Every document is checked before the first write.
@@ -140,7 +169,10 @@ tools/VamsIamRoles/
     and Casbin are unaffected.
 16. **Generated names follow the CloudFormation rule per type, never `<stack name>-*` for all.** CloudFormation cuts the
     stack name part of Lambda, SQS and S3 generated names (`GENERATED_NAME_FLOOR` in `resolver.py`: 25, 33, 25
-    characters); tables, topics and log groups keep it whole; state machines are `<logical id>-*`. A change to these
+    characters); tables, topics and log groups keep it whole; state machines are `<logical id>-*`; a generated secret name is the logical id (CDK hash removed) cut to
+    `SECRET_LOGICAL_KEEP` = 27 characters plus `*`, a literal `Name` is kept with `-??????` when it fits `SECRET_NAME_RE`
+    (the characters Secrets Manager allows) and a `Name` that is not a literal is exit 3; `finalize.exact_arns` matches
+    the secret's ARN by that cut, so `finalize` replaces the pattern by the exact ARN. A change to these
     rules needs a check against `tests/fixtures/corpus/physical-names.json` (real physical names, base name `corpus`;
     `tests/test_generated_names.py`). The live proof (D3) failed a first deploy on the old rule.
 17. **The export directory is a view plus the plan.** `export` copies `plan.json`, its manifest, mapping and review byte for

@@ -8,7 +8,7 @@ import { Construct } from "constructs";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as events from "aws-cdk-lib/aws-events";
-import * as eventsTargets from "aws-cdk-lib/aws-events-targets";
+import { RuleScopedSqsTarget } from "../../../helper/eventRuleSqsTarget";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as destinations from "aws-cdk-lib/aws-lambda-destinations";
@@ -135,7 +135,7 @@ export class VectorIndexingConstruct extends Construct {
                 },
             });
             embeddingReadyRule.addTarget(
-                new eventsTargets.SqsQueue(this.vectorIndexerQueue, {
+                new RuleScopedSqsTarget(this.vectorIndexerQueue, {
                     deadLetterQueue: embeddingReadyRuleDlq,
                     retryAttempts: 3,
                 })

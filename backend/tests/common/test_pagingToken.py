@@ -325,6 +325,46 @@ class TestOneKeyReadPerProcess:
         assert config.connect_timeout == 2
 
 
+class TestKeyReadDeadline:
+    def test_a_read_slower_than_the_deadline_fails_closed_within_the_deadline(self, monkeypatch):
+        import threading
+        import time as real_time
+
+        release = threading.Event()
+
+        def slow(**_kwargs):
+            release.wait(10)  # stands for a connect attempt per resolved address with no route
+            return {"SecretString": "k" * 64}
+
+        client = _secret_client(monkeypatch, side_effect=slow)
+        monkeypatch.setattr(pagingToken, "KEY_READ_DEADLINE_SECONDS", 0.2)
+        started = real_time.monotonic()
+        try:
+            with patch("boto3.client", return_value=client):
+                with pytest.raises(pagingToken.PagingTokenUnavailableError) as failed:
+                    _issue()
+        finally:
+            release.set()
+        assert real_time.monotonic() - started < 2
+        assert str(failed.value) == "could not read the paging token key: DeadlineExceeded"
+        assert pagingToken._state["key"] is None
+
+    def test_a_timed_out_read_is_not_repeated_inside_the_failure_window(self, monkeypatch):
+        import threading
+
+        release = threading.Event()
+        client = _secret_client(monkeypatch, side_effect=lambda **_k: release.wait(10))
+        monkeypatch.setattr(pagingToken, "KEY_READ_DEADLINE_SECONDS", 0.1)
+        try:
+            with patch("boto3.client", return_value=client):
+                for _ in range(3):
+                    with pytest.raises(pagingToken.PagingTokenUnavailableError):
+                        _issue()
+        finally:
+            release.set()
+        assert client.get_secret_value.call_count <= 1
+
+
 def test_seal_and_open_time_per_token(capsys):
     """Microbenchmark (printed): sealing and opening a DynamoDB-key cursor with the cached cipher."""
     import time as _time

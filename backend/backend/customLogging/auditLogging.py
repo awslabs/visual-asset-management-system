@@ -31,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor, wait as wait_for_futures
 import boto3
 from botocore.config import Config
 from common.timestamps import utc_now
+from common.boundedCall import call_with_deadline, DeadlineExceeded
 from common.bucketOwnerMismatch import (
     BUCKET_OWNER_MISMATCH_MESSAGE, reset_bucket_owner_mismatch, should_answer_owner_mismatch)
 from typing import Dict, Any, Callable, Iterator, Optional, List, Set, Tuple
@@ -322,7 +323,7 @@ def _report_unresolved_log_group(key, messages: List[str], event: Optional[Dict[
 
 def _write_audit_entry(key, event_type: str, user_context: Dict[str, Any], custom_data: Any,
                        event: Optional[Dict[str, Any]], canonical: Optional[Dict[str, Any]] = None,
-                       buffer: bool = False) -> None:
+                       buffer: bool = False, deadline_seconds: Optional[float] = None) -> None:
     """
     Format one audit entry and write it to the audit log group `key` names, or report it as
     undelivered when that name does not resolve.
@@ -330,7 +331,9 @@ def _write_audit_entry(key, event_type: str, user_context: Dict[str, Any], custo
     Inside the request's audit context, a call that passes ``canonical`` (action, outcome and entity
     type) gains the record contract keys in its payload and is handed to the context's delivery: a
     ``buffer`` entry is held until the request ends, any other is written at once. A call without
-    ``canonical``, or outside a context, is written as before.
+    ``canonical``, or outside a context, is written as before. Outside a context, a call that passes
+    ``deadline_seconds`` waits at most that long for the write and reports the entry as undelivered
+    when it is not confirmed in time (the write may still land, so delivery is at least once).
     """
     ctx = _context_for(event) if canonical is not None else None
     if ctx is not None:
@@ -345,11 +348,26 @@ def _write_audit_entry(key, event_type: str, user_context: Dict[str, Any], custo
     if ctx is not None:
         _enqueue_records(ctx, log_type, _records_with_echo([message], echo_event), buffer=buffer)
         return
-    log_group_name = _audit_log_group(key)
-    if not log_group_name:
-        _report_unresolved_log_group(key, [message], echo_event)
+
+    def write() -> None:
+        log_group_name = _audit_log_group(key)
+        if not log_group_name:
+            _report_unresolved_log_group(key, [message], echo_event)
+            return
+        _write_to_cloudwatch(log_group_name, message, echo_event)
+
+    if deadline_seconds is None:
+        write()
         return
-    _write_to_cloudwatch(log_group_name, message, echo_event)
+    try:
+        call_with_deadline(write, deadline_seconds)
+    except DeadlineExceeded:
+        logger.error(f"Audit write deadline passed with 1 {log_type} record unconfirmed")
+        try:
+            records = _records_with_echo([message], echo_event)
+        except Exception:
+            records = [message]
+        report_undelivered_audit_records(log_type, "writeDeadlineExceeded", records)
 
 
 def _extract_user_context(event: Dict[str, Any]) -> Dict[str, Any]:
@@ -1488,7 +1506,8 @@ def log_authorization_gateway(event: Dict[str, Any], authorized: bool, failure_r
         }
         if authorized and token_audience:
             custom_data["tokenAudience"] = str(token_audience)
-        _write_audit_entry(ResourceKeys.AUDIT_LOG_AUTHORIZATION, event_type, user_context, custom_data, event)
+        _write_audit_entry(ResourceKeys.AUDIT_LOG_AUTHORIZATION, event_type, user_context, custom_data, event,
+                           deadline_seconds=AUTHORIZER_AUDIT_DEADLINE_SECONDS)
         
     except Exception as e:
         # Silent failure - log locally but don't raise
@@ -1517,6 +1536,10 @@ AUDIT_VALUE_PREVIEW_CHARS = 512
 # the function nears its timeout, so a timing-out invocation still delivers.
 AUDIT_FLUSH_DEADLINE_SECONDS = 1.5
 AUDIT_PRE_TIMEOUT_MARGIN_MS = 750
+# The API Gateway authorizer's audit write runs before the authorizer answers, so it waits at most this
+# long for CloudWatch Logs; the decision is returned either way and an unconfirmed record is reported
+# undelivered in the function's own log.
+AUTHORIZER_AUDIT_DEADLINE_SECONDS = 2.0
 # The time a flush leaves before the function's timeout to write the auditFallback lines and the
 # AuditWriteFailures metric of the records it could not confirm. A flush waits at most
 # min(AUDIT_FLUSH_DEADLINE_SECONDS, remaining time - this reserve), so a pre-timeout flush that meets

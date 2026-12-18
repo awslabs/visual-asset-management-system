@@ -8,7 +8,7 @@ import json
 import unittest
 
 from fakeaws import World
-from helpers import load, run_cli
+from helpers import approve_plan, load, run_cli
 from test_aws_commands import ACCOUNT, PLACEHOLDER_ROLE, POOL, AwsCase
 from vams_iam_roles.canon import canonical, doc_hash
 from vams_iam_roles.trust import PLACEHOLDER_POOL_ID
@@ -29,7 +29,7 @@ class D1GainAndLoss(AwsCase):
         role["statements"] = copy.deepcopy(statements)
         live_before = copy.deepcopy(world.iam.roles[role["name"]]["inline"][policy])
         new_path = self.tmp / "new.json"
-        self.write_plan(new_path, new)
+        approve_plan(self.write_plan(new_path, new))
         code, out, _err = self.apply_all(world, new_path)
         result = json.loads(out)
         self.assertEqual(code, 7, out)  # the removal part is still blocked
@@ -65,7 +65,7 @@ class D15IntermediatePlan(AwsCase):
         statements.append(broad)
         role["statements"] = copy.deepcopy(statements)
         middle_path = self.tmp / "middle.json"
-        self.write_plan(middle_path, middle)
+        approve_plan(self.write_plan(middle_path, middle))
         self.assertEqual(self.apply_all(world, middle_path)[0], 0)
         final = copy.deepcopy(middle)
         frole = next(r for r in final["roles"] if r["name"] == role["name"])
@@ -73,7 +73,7 @@ class D15IntermediatePlan(AwsCase):
         fstatements[-1] = dict(broad, Resource="arn:aws:s3:::exact-bucket", Sid="NarrowPost")
         frole["statements"] = copy.deepcopy(fstatements)
         final_path = self.tmp / "final.json"
-        self.write_plan(final_path, final)
+        approve_plan(self.write_plan(final_path, final))
         return base_path, middle_path, final_path, world
 
     def test_a_diff_from_the_base_alone_leaves_the_removal_blocked(self):
@@ -106,7 +106,7 @@ class D2RemovalBinding(AwsCase):
         new = copy.deepcopy(old)
         gone = new["roles"].pop()
         new_path = self.tmp / "new.json"
-        self.write_plan(new_path, new)
+        approve_plan(self.write_plan(new_path, new))
         removal_path = self.tmp / "removal.json"
         self.assertEqual(run_cli("diff", str(old_path), str(new_path), "--removal-plan", str(removal_path))[0], 11)
         return old, new, gone, world, removal_path
@@ -331,17 +331,19 @@ class D8TwoNarrowingsOnOneRole(AwsCase):
         role = next(r for r in plan["roles"] if r["name"] == PLACEHOLDER_ROLE)
         first = role["trust"]["Statement"][0]
         placeholder = first["Condition"]["StringEquals"]["cognito-identity.amazonaws.com:aud"]
+        # a second statement on the same host with its own placeholder: both are this deployment's pools
+        second_placeholder = f"us-west-2:{PLACEHOLDER_POOL_ID}"
         second = copy.deepcopy(first)
-        second["Principal"] = {"Federated": "cognito-identity-us-gov.amazonaws.com"}
-        second["Condition"] = {"StringEquals": {"cognito-identity-us-gov.amazonaws.com:aud": placeholder}, "ForAnyValue:StringLike": first["Condition"]["ForAnyValue:StringLike"]}
-        second["Condition"]["ForAnyValue:StringLike"] = {"cognito-identity-us-gov.amazonaws.com:amr": "unauthenticated"}
+        second["Condition"] = copy.deepcopy(first["Condition"])
+        second["Condition"]["StringEquals"]["cognito-identity.amazonaws.com:aud"] = second_placeholder
         role["trust"]["Statement"].append(second)
         plan["narrowing"] = [
             {"role": role["path"], "roleName": PLACEHOLDER_ROLE, "key": "cognito-identity.amazonaws.com:aud", "operator": "StringEquals", "from": placeholder, "to": POOL},
-            {"role": role["path"], "roleName": PLACEHOLDER_ROLE, "key": "cognito-identity-us-gov.amazonaws.com:aud", "operator": "StringEquals", "from": placeholder, "to": pool_two},
+            {"role": role["path"], "roleName": PLACEHOLDER_ROLE, "key": "cognito-identity.amazonaws.com:aud", "operator": "StringEquals", "from": second_placeholder, "to": pool_two},
         ]
-        self.write_plan(plan_path, plan)
-        world = World(pools=(POOL, pool_two))
+        approve_plan(self.write_plan(plan_path, plan))
+        stack = plan["generatedFrom"]["stacks"][0]["name"]
+        world = World(pools=(POOL, pool_two), cfn={stack: [("AWS::Cognito::IdentityPool", "PoolOne", POOL), ("AWS::Cognito::IdentityPool", "PoolTwo", pool_two)]})
         self.assertEqual(self.apply_all(world, plan_path)[0], 0)
         world.iam.calls.clear()
         narrowed_path = self.tmp / "narrowed.json"
@@ -397,7 +399,7 @@ class D9SmallPoints(AwsCase):
         self.assertEqual((code, json.loads(out)["unplannedRoles"]), (0, []))
         new = copy.deepcopy(old)
         new_path = self.tmp / "new.json"
-        self.write_plan(new_path, new)
+        approve_plan(self.write_plan(new_path, new))
         removal_path = self.tmp / "removal.json"
         run_cli("diff", str(old_path), str(new_path), "--removal-plan", str(removal_path))
         plan = load(removal_path)
@@ -450,7 +452,7 @@ class D10UnionSize(AwsCase):
         role["inline"] = {}
         role["customerPolicies"] = {f"{name}-p1": self.policy(tag)}
         role["statements"] = copy.deepcopy(role["customerPolicies"][f"{name}-p1"]["Statement"])
-        self.write_plan(plan_path, plan)
+        approve_plan(self.write_plan(plan_path, plan))
         return plan_path, plan, role
 
     def test_a_customer_managed_union_over_the_limit_is_refused_before_any_write(self):
@@ -463,7 +465,7 @@ class D10UnionSize(AwsCase):
         new_role["customerPolicies"] = {policy_name: self.policy("bbbb")}  # a different statement: gains one, loses one
         new_role["statements"] = copy.deepcopy(new_role["customerPolicies"][policy_name]["Statement"])
         new_path = self.tmp / "new.json"
-        self.write_plan(new_path, new)
+        approve_plan(self.write_plan(new_path, new))
         world.iam.calls.clear()
         code, out, _err = self.apply_all(world, new_path)
         message = json.loads(out)["error"]["message"]

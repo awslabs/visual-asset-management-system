@@ -15,7 +15,6 @@
       "vams-core-example-us-east-1/ApiBuilder2/complianceAuditService/ServiceRole": "vams-pcr-507a6db6f3b5",
       "vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole": "vams-pcr-71d78d60ba61",
       "vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole": "vams-pcr-59f62b44707c",
-      "vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole": "vams-pcr-a87f60f5ab8e",
       "vams-core-example-us-east-1/ApiBuilder2/zipDownloadService/ServiceRole": "vams-pcr-9e865fcee1cb",
       "vams-core-example-us-east-1/ApiBuilder3/auditLogService/ServiceRole": "vams-pcr-eb30bb14cc0b",
       "vams-core-example-us-east-1/AuthBuilder/Cognito/DefaultUnauthenticatedRole": "vams-pcr-55ba57f4f8a9",

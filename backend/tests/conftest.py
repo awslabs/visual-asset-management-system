@@ -194,6 +194,17 @@ _abc_module = _s3mk_importlib_util.module_from_spec(_abc_spec)
 _abc_spec.loader.exec_module(_abc_module)
 sys.modules['common.auxBaseCollisions'] = _abc_module
 sys.modules['common'].auxBaseCollisions = _abc_module
+# storageAccessDenied is the one answer for a bucket or AWS KMS key grant S3 refuses; it builds no client and
+# imports only bucketOwnerMismatch (also pure) and models.common, so load both REAL modules by path.
+for _name in ('bucketOwnerMismatch', 'storageAccessDenied'):
+    _sad_spec = _s3mk_importlib_util.spec_from_file_location(
+        'common.' + _name,
+        os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', _name + '.py')
+    )
+    _sad_module = _s3mk_importlib_util.module_from_spec(_sad_spec)
+    sys.modules['common.' + _name] = _sad_module
+    _sad_spec.loader.exec_module(_sad_module)
+    setattr(sys.modules['common'], _name, _sad_module)
 # assetLocationConversion reads a v2.6 to v2.7 move's record from the asset row and deletes the old versions
 # it left through the S3 client its caller passes; it builds no client, so load the REAL module by path,
 # after assetLocations and s3MetadataKeys, which it imports.
@@ -720,6 +731,17 @@ _ssmp_module = _importlib_util.module_from_spec(_ssmp_spec)
 sys.modules['common.ssmParameters'] = _ssmp_module
 _ssmp_spec.loader.exec_module(_ssmp_module)
 sys.modules['common'].ssmParameters = _ssmp_module
+
+# boundedCall is the stdlib-only wall-clock deadline pagingToken and originVerify put around their
+# Secrets Manager reads, so load the REAL module by path before either.
+_bc_spec = _importlib_util.spec_from_file_location(
+    'common.boundedCall',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'boundedCall.py')
+)
+_bc_module = _importlib_util.module_from_spec(_bc_spec)
+sys.modules['common.boundedCall'] = _bc_module
+_bc_spec.loader.exec_module(_bc_module)
+sys.modules['common'].boundedCall = _bc_module
 
 # pagingToken seals the continuation tokens of every API listing. Its Secrets Manager client is built
 # on first read of the key, and the autouse fixture below gives each test a fixed key, so the REAL
