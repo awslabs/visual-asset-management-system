@@ -347,3 +347,33 @@ describe("createPointCloudScene", () => {
         expect(captured.renderer.render.mock.calls.length).toBe(renders);
     });
 });
+
+describe("changing the boxes", () => {
+    it("makes and releases only the boxes that differ, and removes a box's edges with it", () => {
+        const { scene } = make();
+        const origin: [number, number, number] = [0, 0, 0];
+        scene.setBoxes([box("a"), box("b"), box("c")], origin, null);
+        const group = captured.renderer.render.mock.calls.at(-1)[0].children[1];
+        expect(group.children).toHaveLength(6);
+        const fillA = group.children[0];
+        disposed.length = 0;
+        scene.setBoxes([box("a"), box("c"), box("d")], origin, null);
+        // b was released with its edges (2 geometries, 2 materials); d was made; a stayed as it was
+        expect(disposed.filter((kind) => kind === "box")).toHaveLength(1);
+        expect(group.children).toHaveLength(6);
+        expect(group.children).toContain(fillA);
+        expect(
+            group.children.filter((c: any) => c.userData.boxId).map((c: any) => c.userData.boxId)
+        ).toEqual(["a", "c", "d"]);
+    });
+
+    it("rebuilds every box when the origin changes", () => {
+        const { scene } = make();
+        scene.setBoxes([box("a")], [0, 0, 0], null);
+        const group = captured.renderer.render.mock.calls.at(-1)[0].children[1];
+        const before = group.children[0];
+        scene.setBoxes([box("a")], [1, 0, 0], null);
+        expect(group.children[0]).not.toBe(before);
+        expect(group.children[0].position.x).toBe(500009);
+    });
+});

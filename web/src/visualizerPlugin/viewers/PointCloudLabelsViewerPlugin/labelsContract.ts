@@ -135,7 +135,13 @@ export function parseTileIndex(raw: unknown): TileIndex {
     if (!origin || !boundsMin || !boundsMax || !Array.isArray(raw.tiles)) {
         throw new LabelsFormatError("The point tile index is missing its origin, bounds or tiles.");
     }
+    if (boundsMin.some((value, axis) => value > boundsMax[axis])) {
+        throw new LabelsFormatError(
+            "The point tile index has bounds whose minimum is above the maximum."
+        );
+    }
     const tiles: TileEntry[] = [];
+    const seenFiles = new Set<string>();
     for (const entry of raw.tiles) {
         if (!isRecord(entry)) continue;
         const min = vec3(entry.boundsMin);
@@ -150,10 +156,14 @@ export function parseTileIndex(raw: unknown): TileIndex {
             !finite(entry.pointCount) ||
             entry.pointCount < 0 ||
             !min ||
-            !max
+            !max ||
+            min.some((value, axis) => value > max[axis]) ||
+            // A file named twice would be read, drawn and counted twice: the first entry stands.
+            seenFiles.has(file)
         ) {
             continue;
         }
+        seenFiles.add(file);
         tiles.push({
             tileId: typeof entry.tileId === "string" ? entry.tileId : file,
             level: finite(entry.level) ? entry.level : 1,

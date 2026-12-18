@@ -145,14 +145,17 @@ export function createPointCloudScene(
         requestRender();
     };
 
+    const releaseBox = (drawn: { mesh: any; edges: any }) => {
+        boxGroup.remove(drawn.mesh);
+        boxGroup.remove(drawn.edges);
+        drawn.mesh.geometry.dispose();
+        drawn.mesh.material.dispose();
+        drawn.edges.geometry.dispose();
+        drawn.edges.material.dispose();
+    };
+
     const clearBoxes = () => {
-        drawnBoxes.forEach((drawn) => {
-            boxGroup.remove(drawn.mesh);
-            drawn.mesh.geometry.dispose();
-            drawn.mesh.material.dispose();
-            drawn.edges.geometry.dispose();
-            drawn.edges.material.dispose();
-        });
+        drawnBoxes.forEach(releaseBox);
         drawnBoxes = [];
     };
 
@@ -207,10 +210,20 @@ export function createPointCloudScene(
             requestRender();
         },
         setBoxes(boxes, newOrigin, newSelectedId) {
+            // A filter change sends a list that differs from the last by a few boxes, so only those
+            // are released and made; a new origin moves every box and rebuilds them all.
+            if (newOrigin.some((value, axis) => value !== origin[axis])) clearBoxes();
             origin = newOrigin;
             selectedId = newSelectedId;
-            clearBoxes();
+            const wanted = new Set(boxes.map((box) => box.id));
+            drawnBoxes = drawnBoxes.filter((drawn) => {
+                if (wanted.has(drawn.id)) return true;
+                releaseBox(drawn);
+                return false;
+            });
+            const present = new Set(drawnBoxes.map((drawn) => drawn.id));
             for (const box of boxes) {
+                if (present.has(box.id)) continue;
                 const color = classColorHex(box.label);
                 const fill = new THREE.Mesh(
                     new THREE.BoxGeometry(box.size[0], box.size[1], box.size[2]),

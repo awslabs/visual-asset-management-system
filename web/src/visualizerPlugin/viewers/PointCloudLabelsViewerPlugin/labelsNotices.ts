@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { MAX_DRAWN_BOXES } from "./boxMath";
 import { Sidecar, isSidecarPossiblyStale } from "./labelsContract";
 
 /** The sentence shown over the scene when the file has no detections file yet. */
@@ -50,6 +51,8 @@ export type TileState =
 export interface NoticeInput {
     sidecar: Sidecar;
     tiles: TileState;
+    /** boxes that pass the filters but are not drawn because of the cap */
+    hiddenBoxes?: number;
     /** the file version the host opened, when it opened one */
     openVersionId?: string;
     assetVersionId?: string;
@@ -81,6 +84,15 @@ export function viewerNotices(input: NoticeInput): string[] {
     }
     if (tiles.kind === "ready" && (input.openVersionId || input.assetVersionId)) {
         notices.push(NOT_VERSIONED_NOTICE);
+    }
+    if (input.hiddenBoxes && input.hiddenBoxes > 0) {
+        notices.push(
+            `Showing the ${formatCount(MAX_DRAWN_BOXES)} most confident boxes; ${formatCount(
+                input.hiddenBoxes
+            )} more ${input.hiddenBoxes === 1 ? "box passes" : "boxes pass"} the filters and ${
+                input.hiddenBoxes === 1 ? "is" : "are"
+            } hidden. Raise the minimum confidence or clear a class to see them.`
+        );
     }
     if (sidecar.boxes.length === 0) {
         notices.push(
