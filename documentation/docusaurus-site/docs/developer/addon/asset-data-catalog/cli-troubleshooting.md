@@ -44,7 +44,7 @@ A run that fails for a reason none of these names (for example, the catalog plan
 
 ## Alarms and queue recovery
 
-The add-on creates five alarms with no action (see [Resources](resources.md#amazon-cloudwatch-alarms)). To be notified, attach an Amazon SNS topic of your own as an alarm action.
+The add-on creates eight alarms with no action (see [Resources](resources.md#amazon-cloudwatch-alarms)). To be notified, attach an Amazon SNS topic of your own as an alarm action.
 
 -   **Launcher dead-letter queue.** Run `assetDataCatalogReconcileSweep` with `{"operation": "enqueue"}`, then purge the dead-letter queue.
 -   **File or asset dead-letter queue.** Inspect the function's CloudWatch Logs, fix the cause, then redrive the dead-letter queue.

@@ -44,6 +44,7 @@ import catalogClients
 import catalogCommit
 import catalogFailures
 import catalogInference
+import catalogLag
 import catalogLayout
 import catalogPlan
 import catalogState
@@ -278,6 +279,8 @@ class _Commit:
         # objects and the cleanup message), where a failed run can no longer be taken back.
         self.phase = "rows"
         self.location_prefix = f"s3://{self.bucket}/{self.root}"
+        # Set by _asset_update when this run is the asset's pending whole-asset run (catalogLag.py).
+        self.lag_since: Optional[str] = None
 
     # -- exits ------------------------------------------------------------------------------------------------
     def _commit_block(self, outcome: str, generation_before: int, generation_after: Optional[int], tables: List[Dict],
@@ -877,6 +880,8 @@ class _Commit:
         if record.get("pendingWholeAssetRunId") == self.run_id:
             remove += ["pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince", "plannedAt"]
             conditions["pendingWholeAssetRunId"] = self.run_id
+            # The time of the first change this run covers, for the catalog lag metric (catalogLag.py).
+            self.lag_since = record.get("pendingSince")
         elif self._pending_run_ended(record):
             # A whole-asset run that ended without committing (an error exit, or one the sweep has not removed yet)
             # left its marker; this commit has listed the asset itself, so the marker no longer stands for a run (D22).
@@ -1120,6 +1125,17 @@ def _lease_exhausted(state: Dict[str, Any]) -> Dict[str, Any]:
     return dict(state, outcome=recorded_failure(ERROR_CATALOG_COMMIT_CONFLICT, CAUSE_CONFLICT))
 
 
+def _emit_lag(commit: "_Commit", result: Any) -> None:
+    """The catalog lag of a committed (or no-change) whole-asset run that was the asset's pending run. Best effort:
+    a metric line never fails the commit."""
+    try:
+        outcome = ((result or {}).get("commit") or {}).get("outcome") if isinstance(result, dict) else None
+        if commit.lag_since and outcome in (OUTCOME_COMMITTED, OUTCOME_NO_CHANGE):
+            catalogLag.emit_lag(commit.lag_since, commit.asset_key, str(commit.run.get("reason") or ""), outcome)
+    except Exception as error:  # noqa: BLE001
+        logger.warning("The catalog lag line was not written", errorType=type(error).__name__)
+
+
 def lambda_handler(event, context=None):
     state = event["state"]
     retry_count = int(event["retryCount"])
@@ -1141,7 +1157,10 @@ def lambda_handler(event, context=None):
         return run_commit._superseded(0, dict(state.get("counts") or {}), [])  # noqa: SLF001
     keep_lease = False
     try:
-        return _Commit(state, retry_count).execute()
+        commit = _Commit(state, retry_count)
+        result = commit.execute()
+        _emit_lag(commit, result)
+        return result
     except CommitReplayPending:
         # The replay comes back as this owner: the lease stays (it expires by itself) so no other commit can take
         # the asset between the failed step and its replay.

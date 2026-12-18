@@ -34,6 +34,7 @@ import {
     SYSTEM_WORKFLOW_DATABASE_ID,
 } from "../../../../common/addonSystemPipelines";
 import { functionMetricAlarm, queueBacklogAlarm } from "../../../helper/operationalAlarms";
+import { catalogBacklogAlarms } from "./assetDataCatalogBacklogAlarms";
 import { requireTLSAndAdditionalPolicyAddToResourcePolicy } from "../../../helper/security";
 import { RouteRegistry, attachFunctionToApi } from "../../apiLambda/apiRouteRegistry";
 import { storageResources } from "../../storage/storageBuilder-nestedStack";
@@ -561,7 +562,8 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             attachFunctionToApi(this, fn, { routePath, method, registry: props.registry });
         }
 
-        // Alarms: five, with no action. VAMS has no notification topic; operators attach their own.
+        // Alarms: eight, with no action (the three launch backlog and lag alarms are in assetDataCatalogBacklogAlarms.ts).
+        // VAMS has no notification topic; operators attach their own.
         const next =
             "Inspect the function's CloudWatch Logs; redrive the DLQ after the cause is fixed.";
         queueBacklogAlarm(this, {
@@ -594,6 +596,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             fn: assetSync,
             metricName: "RecursiveInvocationsDropped",
         });
+        catalogBacklogAlarms(this, config, launcher.queue, this.catalogPipeline?.commitFunction);
         functionMetricAlarm(this, {
             config,
             id: "AssetDataCatalogReconcileSweepErrorsAlarm",

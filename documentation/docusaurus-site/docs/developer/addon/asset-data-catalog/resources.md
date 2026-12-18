@@ -4,7 +4,7 @@ sidebar_label: Resources
 
 # Asset Data Catalog Add-on Resources
 
-This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.enabled` is `true`, the default in the commercial templates. The add-on stack adds a Glue database, an Athena workgroup, a query results bucket, seven Lambda functions, three queues with their dead-letter queues, two schedules, nine API routes, five alarms, and the catalog pipeline (a Step Functions state machine, ten Lambda functions and its VAMS registration; with `catalog.useFargateExtractor`, an AWS Batch compute environment, job queue and job definition). The two subscriber mappings are enabled, so the file and asset queues are read as events arrive and an asset given the capability is cataloged. The asset sync mapping carries a concurrency cap of 5, except where `govCloud.enabled` is true.
+This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.enabled` is `true`, the default in the commercial templates. The add-on stack adds a Glue database, an Athena workgroup, a query results bucket, seven Lambda functions, three queues with their dead-letter queues, two schedules, nine API routes, eight alarms, and the catalog pipeline (a Step Functions state machine, ten Lambda functions and its VAMS registration; with `catalog.useFargateExtractor`, an AWS Batch compute environment, job queue and job definition). The two subscriber mappings are enabled, so the file and asset queues are read as events arrive and an asset given the capability is cataloged. The asset sync mapping carries a concurrency cap of 5, except where `govCloud.enabled` is true.
 
 ## Resources the add-on deploys
 
@@ -19,7 +19,7 @@ This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.ena
 | **AWS Lambda functions** (7)                                                                  | Deleted with the stack  | No (auto-named)                                                           | [AWS Lambda functions](#aws-lambda-functions)                     |
 | **Amazon SQS queues** (6)                                                                     | Deleted with the stack  | No (auto-named)                                                           | [Amazon SQS queues](#amazon-sqs-queues)                           |
 | **Amazon EventBridge rules** (2)                                                              | Deleted with the stack  | No (auto-named)                                                           | [Amazon EventBridge rules](#amazon-eventbridge-rules)             |
-| **Amazon CloudWatch alarms** (5)                                                              | Deleted with the stack  | Yes, `{name}-{baseStackName}-assetDataCatalog...`                         | [Amazon CloudWatch alarms](#amazon-cloudwatch-alarms)             |
+| **Amazon CloudWatch alarms** (8)                                                              | Deleted with the stack  | Yes, `{name}-{baseStackName}-assetDataCatalog...`                         | [Amazon CloudWatch alarms](#amazon-cloudwatch-alarms)             |
 | **AWS Step Functions state machine** (1)                                                      | Deleted with the stack  | No (auto-named)                                                           | [Catalog pipeline](#catalog-pipeline)                             |
 | **AWS Lambda functions** of the pipeline (10)                                                 | Deleted with the stack  | No (auto-named)                                                           | [Catalog pipeline](#catalog-pipeline)                             |
 | **AWS Batch** compute environment, queue, job definition (with `catalog.useFargateExtractor`) | Deleted with the stack  | Yes, job definition `AssetDataCatalogExtract{name}_{baseStackName}{hash}` | [Catalog pipeline](#catalog-pipeline)                             |
@@ -106,7 +106,7 @@ The reconcile sweep rule runs every `catalog.reconcileSweepIntervalHours` hours 
 
 ### Amazon CloudWatch alarms
 
-Five alarms have no action: VAMS has no notification topic, so an operator attaches an Amazon SNS action of their own. Each fires when its metric exceeds 0 in a five-minute period.
+Eight alarms have no action: VAMS has no notification topic, so an operator attaches an Amazon SNS action of their own. The first five fire when their metric exceeds 0 in a five-minute period; the last three, the launch backlog and catalog lag alarms, fire after three five-minute periods above their threshold ([Throughput and Capacity](throughput.md#backlog-alarms-and-catalog-lag)).
 
 | Alarm name (after `{name}-{baseStackName}-`) | Metric                                                       |
 | -------------------------------------------- | ------------------------------------------------------------ |
@@ -115,6 +115,9 @@ Five alarms have no action: VAMS has no notification topic, so an operator attac
 | `assetDataCatalogAssetSyncDLQ`               | Visible messages in the asset queue's dead-letter queue      |
 | `assetDataCatalogAssetSyncRecursionDropped`  | `RecursiveInvocationsDropped` of `assetDataCatalogAssetSync` |
 | `assetDataCatalogReconcileSweepErrors`       | `Errors` of `assetDataCatalogReconcileSweep`                 |
+| `assetDataCatalogLaunchBacklog`              | Delayed plus visible launches in the launch queue, above 500 |
+| `assetDataCatalogLaunchAge`                  | Age of the oldest visible launch, above 900 s                |
+| `assetDataCatalogLag`                        | `CatalogLagSeconds` of the commit function, above 3,600 s    |
 
 ### Audit actions of the functions
 
@@ -175,7 +178,7 @@ The role policies name every same-Region asset bucket, about 200 characters per 
 
 ## Cost at idle
 
-The stack provisions no capacity: no provisioned concurrency, no always-on compute. The Glue database, table, workgroup, functions, queues and alarms have no charge while unused apart from the standard alarm fee, and the bucket and log groups cost only for the data they hold. The two schedules invoke a function every 24 hours and every five minutes, a few hundred short invocations a day in all. Five CloudWatch alarms are billed at the standard rate per alarm. With no global VPC the stack creates no VPC, NAT gateway or interface endpoint. With `app.useGlobalVpc.useForAllLambdas` on, the VPC gains an Athena and a Glue interface endpoint, each billed hourly per Availability Zone while it exists.
+The stack provisions no capacity: no provisioned concurrency, no always-on compute. The Glue database, table, workgroup, functions, queues and alarms have no charge while unused apart from the standard alarm fee, and the bucket and log groups cost only for the data they hold. The two schedules invoke a function every 24 hours and every five minutes, a few hundred short invocations a day in all. Eight CloudWatch alarms are billed at the standard rate per alarm. With no global VPC the stack creates no VPC, NAT gateway or interface endpoint. With `app.useGlobalVpc.useForAllLambdas` on, the VPC gains an Athena and a Glue interface endpoint, each billed hourly per Availability Zone while it exists.
 
 ## Tables and access modes
 

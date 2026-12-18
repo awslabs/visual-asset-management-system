@@ -225,6 +225,8 @@ export class AssetDataCatalogConstruct extends Construct {
     public readonly imageCode: (handler: string) => lambda.DockerImageCode;
     /** The CodeBuild image build, when `catalog.useCodeBuild` is on: every image function depends on it. */
     public readonly imageBuild?: CustomResource;
+    /** The commit step's function: it writes the catalog lag metric (catalogLag.py) under its own name. */
+    public commitFunction!: lambda.Function;
 
     constructor(scope: Construct, id: string, props: AssetDataCatalogConstructProps) {
         super(scope, id);
@@ -295,6 +297,7 @@ export class AssetDataCatalogConstruct extends Construct {
                     })
                 ),
         });
+        this.commitFunction = fns.CommitTask;
         if (codeBuild) {
             for (const fn of [
                 fns.CatalogGateTask,

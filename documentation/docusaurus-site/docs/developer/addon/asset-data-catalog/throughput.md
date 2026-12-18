@@ -23,3 +23,44 @@ At most `launcher.maxConcurrency` catalog runs (5 by default) hold a launch slot
 The launcher reads the workflow's slot rows itself (one consistent `BatchGetItem` on the execution locks table) before it calls the execute-workflow function. With no slot free it waits without that call; with free slots it names them as the launch's candidates. A slot whose row is older than 900 s may belong to a lost run, so it is offered to the execute-workflow function, which can take it over.
 
 A launch that waits (no free slot, or its asset busy) or defers (a held lock) is sent back to the launch queue after 30, 60, then 120 s, each delay a random point between half of it and all of it. A launch waits at most 180 times (about 6 hours) and defers at most 10 times; past that it goes to the launcher dead-letter queue with the reason `slotWaitLimit` or `deferLimit`. A launch given up this way, or one dead-lettered after its third receive, releases the asset's waiting run and sets `coverageCheckDue` on the asset, so the reconcile sweep's next pass (`catalog.reconcileSweepIntervalHours`, daily by default) runs the coverage diff and launches what the lost run would have catalogued.
+
+## Backlog alarms and catalog lag
+
+The add-on adds three alarms beside its dead-letter queue alarms. Like them they have no action; attach your own.
+
+| Alarm (name suffix)             | Metric                                                                                      | Fires when, for 15 minutes |
+| ------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------- |
+| `assetDataCatalogLaunchBacklog` | Launch queue `ApproximateNumberOfMessagesDelayed` plus `ApproximateNumberOfMessagesVisible` | more than 500 launches     |
+| `assetDataCatalogLaunchAge`     | Launch queue `ApproximateAgeOfOldestMessage`                                                | older than 900 s           |
+| `assetDataCatalogLag`           | `VAMS/AssetDataCatalog` `CatalogLagSeconds` (dimension `FunctionName`: the commit function) | more than 3,600 s          |
+
+A launch that waits is sent again as a new message, so its age restarts at each wait: the queue's oldest-message age stays low while launches wait, and the backlog alarm counts the delayed launches for that reason.
+
+The catalog lag is the time from the first change a whole-asset run covers (its `pendingSince`) to its commit. The commit step writes it once per committed run as an embedded metric format line in its log, with the asset's hashed key (`assetKey`) as a property, not a dimension, so a per-asset lag costs no custom metric per asset. Read it per asset with CloudWatch Logs Insights on the commit function's log group:
+
+```
+filter ispresent(CatalogLagSeconds)
+| stats max(CatalogLagSeconds), count(*) by assetKey
+| sort max(CatalogLagSeconds) desc
+```
+
+## Capacity
+
+Measured on a sandbox with the default `launcher.maxConcurrency` (5) before batching (load test of 2026-12-17; every function at 5,308 MB):
+
+| Load                                   | Runs started per minute (5 slots) | Per launch slot |
+| -------------------------------------- | --------------------------------- | --------------- |
+| Single-file runs, one asset (P1, P2)   | 15 to 15.6                        | about 3         |
+| Short whole-asset runs, 50 assets (P3) | 63 at peak                        | about 12        |
+
+With batching each asset starts at most one run per batching window or per run, whichever is longer. One hot asset therefore needs at most one run a minute at the default 60 s window, and the five default slots serve about 15 such assets at the single-file rate measured above (more when the runs are short). Beyond that, assets wait their turn for a slot and their lag grows by about one run time for each further 5 hot assets; raise `launcher.maxConcurrency` or the batching window. These batching figures follow from the measured rates; the throughput load test re-run measures them.
+
+## Messages per uploaded file
+
+Batching reduces the catalog runs, not the messages each synced file produces. Per file, the 2026-12-17 load test counted about 19 file-sync and 10 asset-sync queue messages. They come from core indexing, which this add-on subscribes to:
+
+-   Bucket sync publishes each S3 event batch of a registered bucket to the file topic: the data file and every object a pipeline writes into the asset folder.
+-   The file topic also relays each DynamoDB stream record of the file metadata and file attribute tables (one publish per insert or modify).
+-   The asset topic relays each stream record of the asset, file metadata and asset link tables (every asset row update, every file metadata write).
+
+The add-on's own writes under the asset's `catalog/` folder were about 10 percent of the file-sync messages.

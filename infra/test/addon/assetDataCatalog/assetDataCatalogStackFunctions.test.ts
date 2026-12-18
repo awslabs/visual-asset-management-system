@@ -45,6 +45,11 @@ const fn = (s: SynthResult, name: string): Resource =>
     );
 const refsTo = (value: unknown, logicalId: string): boolean =>
     JSON.stringify(value ?? null).includes(`"${logicalId}"`);
+const BACKLOG_SUFFIXES = [
+    "assetDataCatalogLaunchBacklog",
+    "assetDataCatalogLaunchAge",
+    "assetDataCatalogLag",
+];
 const alarms = (s: SynthResult): Resource[] => inAddon(s.ofType("AWS::CloudWatch::Alarm"));
 const env = (r: Resource): Record<string, any> => r.properties.Environment?.Variables ?? {};
 const dimension = (r: Resource, name: string): any =>
@@ -433,10 +438,12 @@ describe("the alarms", () => {
         "assetDataCatalogReconcileSweepErrors",
     ];
 
-    test.each(ALL_TEMPLATES)("five named alarms with no action on %s", (name) => {
+    test.each(ALL_TEMPLATES)("five named DLQ and function alarms with no action on %s", (name) => {
         const s = assetDataCatalogSynth(name);
         const config = configOf(name);
-        const found = alarms(s);
+        const found = alarms(s).filter(
+            (a) => !BACKLOG_SUFFIXES.some((x) => a.properties.AlarmName.endsWith(x))
+        );
         expect(found.map((a) => a.properties.AlarmName).sort()).toEqual(
             SUFFIXES.map((x) => `${config.name}-${config.app.baseStackName}-${x}`).sort()
         );
@@ -451,6 +458,64 @@ describe("the alarms", () => {
             expect(a.properties.AlarmDescription).toMatch(/redrive|Redrive/);
         }
     });
+
+    // Throughput item 6: the launch backlog (delayed + visible), the oldest visible launch and the catalog lag.
+    test.each(ALL_TEMPLATES)(
+        "the launch backlog, launch age and catalog lag alarms on %s",
+        (name) => {
+            const s = assetDataCatalogSynth(name);
+            const config = configOf(name);
+            const named = (suffix: string) => {
+                const found = alarms(s).filter(
+                    (a) =>
+                        a.properties.AlarmName ===
+                        `${config.name}-${config.app.baseStackName}-${suffix}`
+                );
+                expect(found).toHaveLength(1);
+                return found[0];
+            };
+            const backlog = named("assetDataCatalogLaunchBacklog");
+            expect(backlog.properties.Threshold).toBe(500);
+            const expressions = (backlog.properties.Metrics as any[])
+                .map((m) => m.Expression)
+                .filter(Boolean);
+            expect(expressions).toEqual(["delayed + visible"]);
+            const metricNames = (backlog.properties.Metrics as any[])
+                .filter((m) => m.MetricStat)
+                .map((m) => m.MetricStat.Metric.MetricName)
+                .sort();
+            expect(metricNames).toEqual([
+                "ApproximateNumberOfMessagesDelayed",
+                "ApproximateNumberOfMessagesVisible",
+            ]);
+            const age = named("assetDataCatalogLaunchAge");
+            expect([age.properties.MetricName, age.properties.Threshold]).toEqual([
+                "ApproximateAgeOfOldestMessage",
+                900,
+            ]);
+            const lag = named("assetDataCatalogLag");
+            expect([
+                lag.properties.Namespace,
+                lag.properties.MetricName,
+                lag.properties.Threshold,
+            ]).toEqual(["VAMS/AssetDataCatalog", "CatalogLagSeconds", 3600]);
+            expect(
+                refsTo(
+                    dimension(lag, "FunctionName"),
+                    only(
+                        inAddon(s.ofType("AWS::Lambda::Function")).filter((r) =>
+                            r.logicalId.includes("AssetDataCatalogCommitCatalog")
+                        )
+                    ).logicalId
+                )
+            ).toBe(true);
+            for (const a of [backlog, age, lag]) {
+                expect(a.properties.EvaluationPeriods).toBe(3);
+                expect(a.properties.AlarmActions).toBeUndefined();
+                expect(a.properties.TreatMissingData).toBe("notBreaching");
+            }
+        }
+    );
 
     test.each(ALL_TEMPLATES)("every add-on DLQ has exactly one depth alarm on %s", (name) => {
         const s = assetDataCatalogSynth(name);
