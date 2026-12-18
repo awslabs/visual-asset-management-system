@@ -52,6 +52,28 @@ export function heightRamp(t: number): [number, number, number] {
     ];
 }
 
+/** Whether a tile has stored colour and every value of it is 0 (an 8-bit LAS colour shifted away). */
+export function colorsAllZero(tile: Pick<TilePoints, "colors">): boolean {
+    if (!tile.colors) return false;
+    for (let i = 0; i < tile.colors.length; i++) if (tile.colors[i] !== 0) return false;
+    return true;
+}
+
+/**
+ * The mode to start in: colour when the layout has it, unless the first tile's colour is all 0, then
+ * intensity when the set has it, else height. Colour stays selectable.
+ */
+export function startColorMode(
+    format: PointFormat,
+    firstTile?: Pick<TilePoints, "colors">
+): ColorMode {
+    const modes = availableColorModes(format);
+    if (modes[0] === "rgb" && firstTile && colorsAllZero(firstTile)) {
+        return modes.includes("intensity") ? "intensity" : "height";
+    }
+    return modes[0];
+}
+
 /**
  * The colour array for a tile in `mode`, three floats per point. Colour mode returns the tile's own
  * array. A mode the tile cannot supply falls back to height. `zMin` and `zMax` are the cloud's

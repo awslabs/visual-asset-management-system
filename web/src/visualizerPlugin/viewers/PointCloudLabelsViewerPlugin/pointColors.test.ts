@@ -3,7 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { availableColorModes, colorsForMode, defaultColorMode, heightRamp } from "./pointColors";
+import {
+    availableColorModes,
+    colorsAllZero,
+    colorsForMode,
+    defaultColorMode,
+    heightRamp,
+    startColorMode,
+} from "./pointColors";
 import { parseTile } from "./tileParsing";
 import { makeTileBytes } from "./labelsFixtures.testdata";
 
@@ -63,5 +70,28 @@ describe("colour modes", () => {
         expect(heightRamp(-3)).toEqual(heightRamp(0));
         expect(heightRamp(7)).toEqual(heightRamp(1));
         expect(heightRamp(NaN)).toEqual(heightRamp(0));
+    });
+});
+
+describe("starting colour mode", () => {
+    const black = parseTile(makeTileBytes("xyzrgbi", [[0, 0, 0, 0, 0, 0, 0.5]]), "xyzrgbi");
+    const lit = parseTile(makeTileBytes("xyzrgbi", [[0, 0, 0, 0, 0.1, 0, 0.5]]), "xyzrgbi");
+
+    it("sees colour that is 0 throughout", () => {
+        expect(colorsAllZero(black)).toBe(true);
+        expect(colorsAllZero(lit)).toBe(false);
+        expect(colorsAllZero({ colors: null })).toBe(false);
+    });
+
+    it("starts in colour unless the first tile's colour is all 0", () => {
+        expect(startColorMode("xyzrgbi", lit)).toBe("rgb");
+        expect(startColorMode("xyzrgbi")).toBe("rgb");
+    });
+
+    it("starts in intensity when the set has it, else height, and leaves colour selectable", () => {
+        expect(startColorMode("xyzrgbi", black)).toBe("intensity");
+        const blackRgb = parseTile(makeTileBytes("xyzrgb", [[0, 0, 0, 0, 0, 0]]), "xyzrgb");
+        expect(startColorMode("xyzrgb", blackRgb)).toBe("height");
+        expect(availableColorModes("xyzrgb")).toContain("rgb");
     });
 });

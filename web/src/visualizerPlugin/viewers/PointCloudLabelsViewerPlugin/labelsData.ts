@@ -8,6 +8,7 @@ import { fetchPresignedFile } from "../../core/presignedFetch";
 import { describeStreamFailure, streamResponseFailure } from "../../core/streamFailure";
 import { auxiliaryPreviewStreamUrl } from "../../core/viewerData";
 import {
+    POINT_FORMAT_STRIDE,
     LabelsFormatError,
     POINT_CLOUD_LABELS_FOLDER,
     Sidecar,
@@ -20,7 +21,15 @@ import {
     parseTileIndex,
     sidecarKeyFor,
 } from "./labelsContract";
-import { TileFormatError, TilePoints, parseTile, plannedLoad, planTiles } from "./tileParsing";
+import {
+    TILE_TOO_LARGE_MESSAGE,
+    TileFormatError,
+    TilePoints,
+    parseTile,
+    plannedLoad,
+    planTiles,
+    tilePointLimit,
+} from "./tileParsing";
 
 export interface FileRequest {
     databaseId: string;
@@ -169,8 +178,21 @@ export async function loadTile(
     index: TileIndex,
     tile: TileEntry
 ): Promise<TilePoints> {
+    if (tile.pointCount > tilePointLimit(tile)) throw new TileFormatError(TILE_TOO_LARGE_MESSAGE);
     const fetched = await fetchTileFile(request, apiBase, tile.file);
     if (!fetched.ok) throw new Error(fetched.message);
+    // Checked before the body is read, so a wrong object is never downloaded whole. An answer that
+    // follows a redirect may carry no Content-Length; the length is then checked after the read, by
+    // `parseTile`, against the same expected size.
+    const declared = fetched.response.headers?.get?.("content-length");
+    if (declared !== null && declared !== undefined && declared !== "") {
+        const expectedBytes = tile.pointCount * POINT_FORMAT_STRIDE[index.pointFormat] * 4;
+        if (Number(declared) !== expectedBytes) {
+            throw new TileFormatError(
+                "A point tile has a different size than the index lists, so it was not loaded."
+            );
+        }
+    }
     const bytes = await fetched.response.arrayBuffer();
     try {
         return parseTile(bytes, index.pointFormat, tile.pointCount);
@@ -202,12 +224,13 @@ export async function loadTileSet(
 ): Promise<TileSetProgress & { firstFailure: string | null }> {
     const plan = planTiles(index, budget);
     const { tiles } = plannedLoad(plan);
+    const refused = plan.filter((entry) => entry.overLimit).length;
     const progress = {
         loaded: 0,
-        failed: 0,
+        failed: refused,
         points: 0,
-        skippedForBudget: plan.filter((entry) => !entry.withinBudget).length,
-        firstFailure: null as string | null,
+        skippedForBudget: plan.filter((entry) => !entry.withinBudget && !entry.overLimit).length,
+        firstFailure: refused > 0 ? TILE_TOO_LARGE_MESSAGE : (null as string | null),
     };
     for (const tile of tiles) {
         if (request.signal?.aborted) break;

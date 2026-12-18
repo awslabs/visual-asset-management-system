@@ -114,6 +114,25 @@ describe("viewerNotices", () => {
     });
 });
 
+describe("the box cap notice", () => {
+    it("names the count shown and the count hidden", () => {
+        const [notice] = viewerNotices({
+            sidecar: sidecar(),
+            tiles: ready(),
+            hiddenBoxes: 1234,
+        });
+        expect(notice).toContain("Showing the 2,000 most confident boxes; 1,234 more boxes pass");
+        expect(notice).toContain("are hidden");
+    });
+
+    it("says nothing when no box is hidden, and speaks of one box in the singular", () => {
+        expect(viewerNotices({ sidecar: sidecar(), tiles: ready(), hiddenBoxes: 0 })).toEqual([]);
+        expect(viewerNotices({ sidecar: sidecar(), tiles: ready(), hiddenBoxes: 1 })[0]).toContain(
+            "1 more box passes"
+        );
+    });
+});
+
 describe("pointsSummary", () => {
     it("states what is on screen", () => {
         expect(pointsSummary({ kind: "loading" })).toBe("Loading points...");

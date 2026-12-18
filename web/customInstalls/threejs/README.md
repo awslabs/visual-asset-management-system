@@ -2,7 +2,7 @@
 
 This directory contains the build configuration for the ThreeJS dynamic viewer plugin for VAMS (Visual Asset Management System).
 
-> The install also runs when only the Point Cloud Labels Viewer (`point-cloud-labels-viewer`) is enabled: that viewer draws with this bundle's `THREE` and `OrbitControls`. `install.js` lists both viewer ids in `viewerIds`.
+> The install also runs when only the Point Cloud Labels Viewer (`point-cloud-labels-viewer`) is enabled: that viewer draws with this bundle's `THREE` and `OrbitControls`. `install.js` lists both viewer ids in `viewerIds`. The bundle is therefore built when either the Three.js viewer or the Point Cloud Labels Viewer is enabled: a fork that disabled `threejs-viewer` to skip this build must also set `"enabled": false` on `point-cloud-labels-viewer`.
 
 ## Overview
 

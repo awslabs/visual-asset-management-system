@@ -6,7 +6,9 @@
 import {
     BOX_EDGES,
     boxCorners,
+    MAX_DRAWN_BOXES,
     boxesBounds,
+    capBoxes,
     defaultMinConfidence,
     filterBoxes,
     fitToBounds,
@@ -188,5 +190,23 @@ describe("classColorHex", () => {
     it("tells most classes of the ScanNet list apart", () => {
         const labels = ["chair", "table", "sofa", "bed", "door", "window", "bin", "desk"];
         expect(new Set(labels.map(classColorHex)).size).toBeGreaterThan(4);
+    });
+});
+
+describe("capBoxes", () => {
+    const many = (n: number): LabelBox[] =>
+        Array.from({ length: n }, (_, i) => box({ id: `b${i}`, confidence: 1 - i / n }));
+
+    it("keeps a list at or under the cap whole", () => {
+        expect(capBoxes(many(MAX_DRAWN_BOXES)).hidden).toBe(0);
+        expect(capBoxes([]).shown).toEqual([]);
+    });
+
+    it("keeps the first boxes of a confidence-ordered list and counts the rest", () => {
+        const result = capBoxes(many(MAX_DRAWN_BOXES + 5));
+        expect(result.shown).toHaveLength(MAX_DRAWN_BOXES);
+        expect(result.shown[0].id).toBe("b0");
+        expect(result.hidden).toBe(5);
+        expect(MAX_DRAWN_BOXES).toBe(2000);
     });
 });

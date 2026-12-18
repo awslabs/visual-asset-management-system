@@ -290,3 +290,73 @@ describe("loadTileSet", () => {
         expect(mockFetch).toHaveBeenCalledTimes(1);
     });
 });
+
+describe("bounding a tile before it is read", () => {
+    const index = parseTileIndex(makeIndex({ pointFormat: "xyz" }));
+    const bytes = () =>
+        makeTileBytes("xyz", [
+            [1, 2, 3],
+            [4, 5, 6],
+        ]);
+
+    it("refuses a body whose Content-Length is not pointCount x stride x 4, without reading it", async () => {
+        const body = okResponse({ bytes: bytes(), length: 25 });
+        const read = jest.spyOn(body, "arrayBuffer");
+        mockFetch.mockResolvedValue(body);
+        await expect(loadTile(request, "https://api.test/", index, index.tiles[0])).rejects.toThrow(
+            /different size/
+        );
+        expect(read).not.toHaveBeenCalled();
+    });
+
+    it("reads a body whose Content-Length matches", async () => {
+        mockFetch.mockResolvedValue(okResponse({ bytes: bytes(), length: 24 }));
+        const tile = await loadTile(request, "https://api.test/", index, index.tiles[0]);
+        expect(tile.count).toBe(2);
+    });
+
+    it("checks the length after the read when the answer carries no Content-Length", async () => {
+        mockFetch.mockResolvedValue(okResponse({ bytes: new ArrayBuffer(36) }));
+        await expect(loadTile(request, "https://api.test/", index, index.tiles[0])).rejects.toThrow(
+            /different number of points/
+        );
+    });
+
+    it("refuses a tile over the limit for its level without requesting it, and the set goes on", async () => {
+        const oversized = parseTileIndex(
+            makeIndex({
+                pointFormat: "xyz",
+                tiles: [
+                    { ...(makeIndex().tiles as any[])[0], pointCount: 1_000_001 },
+                    { ...(makeIndex().tiles as any[])[1], pointCount: 2 },
+                ],
+            })
+        );
+        mockFetch.mockResolvedValue(okResponse({ bytes: bytes(), length: 24 }));
+        const onTile = jest.fn();
+        const progress = await loadTileSet(request, "https://api.test/", oversized, onTile);
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(onTile).toHaveBeenCalledTimes(1);
+        expect(progress).toMatchObject({
+            loaded: 1,
+            failed: 1,
+            firstFailure: "A point tile is larger than the pipeline writes, so it was not loaded.",
+        });
+    });
+
+    it("refuses a detail tile over 500,000 points and an overview over the budget, never throwing", async () => {
+        const detail = parseTileIndex(
+            makeIndex({
+                pointFormat: "xyz",
+                tiles: [{ ...(makeIndex().tiles as any[])[1], pointCount: 500_001 }],
+            })
+        );
+        const progress = await loadTileSet(request, "https://api.test/", detail, jest.fn());
+        expect(progress.failed).toBe(1);
+        const overview = parseTileIndex(makeIndex({ pointFormat: "xyz" }));
+        mockFetch.mockClear();
+        const skipped = await loadTileSet(request, "https://api.test/", overview, jest.fn(), 1);
+        expect(skipped.loaded).toBe(0);
+        expect(mockFetch).not.toHaveBeenCalled();
+    });
+});

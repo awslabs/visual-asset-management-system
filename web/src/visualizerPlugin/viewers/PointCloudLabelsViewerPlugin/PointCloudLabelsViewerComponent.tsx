@@ -13,6 +13,7 @@ import { ThreeJSDependencyManager } from "../ThreeJSViewerPlugin/dependencies";
 import {
     Bounds,
     boxesBounds,
+    capBoxes,
     defaultMinConfidence,
     filterBoxes,
     labelCounts,
@@ -30,7 +31,7 @@ import {
 } from "./labelsNotices";
 import PointCloudLabelsPanel from "./PointCloudLabelsPanel";
 import { PointCloudScene, createPointCloudScene } from "./PointCloudScene";
-import { ColorMode, availableColorModes, defaultColorMode } from "./pointColors";
+import { ColorMode, availableColorModes, defaultColorMode, startColorMode } from "./pointColors";
 
 const DEFAULT_POINT_SIZE = 2;
 
@@ -251,7 +252,7 @@ const PointCloudLabelsViewerComponent: React.FC<ViewerPluginProps> = ({
                 ],
             };
             const modes = availableColorModes(index.pointFormat);
-            const mode = defaultColorMode(index.pointFormat);
+            let mode = defaultColorMode(index.pointFormat);
             scene.setHeightRange(bounds.min[2], bounds.max[2]);
             scene.setColorMode(mode);
             scene.setViewBounds(bounds, true);
@@ -260,8 +261,22 @@ const PointCloudLabelsViewerComponent: React.FC<ViewerPluginProps> = ({
             setFrame({ origin, bounds });
             setSceneReady(true);
 
-            const progress = await loadTileSet(request, config?.api ?? "", index, (_tile, points) =>
-                scene?.addTile(points)
+            const progress = await loadTileSet(
+                request,
+                config?.api ?? "",
+                index,
+                (tile, points) => {
+                    // A colour value of 0 throughout (an 8-bit LAS colour read as 16-bit) draws a black
+                    // cloud: start in another mode, and leave Colour selectable.
+                    if (tile.level === 0 && mode === "rgb") {
+                        mode = startColorMode(index.pointFormat, points);
+                        if (mode !== "rgb") {
+                            scene?.setColorMode(mode);
+                            setColorMode(mode);
+                        }
+                    }
+                    scene?.addTile(points);
+                }
             );
             if (abort.signal.aborted) return;
             if (progress.loaded === 0) {
@@ -300,11 +315,18 @@ const PointCloudLabelsViewerComponent: React.FC<ViewerPluginProps> = ({
 
     // Boxes in the scene follow the filters.
     const labels = useMemo(() => labelCounts(sidecar?.boxes ?? []), [sidecar]);
-    const visibleBoxes: LabelBox[] = useMemo(() => {
-        if (!sidecar) return [];
+    // The boxes that pass the filters, most confident first, cut to the most the scene and the list
+    // hold; `hiddenBoxes` is how many passed but were left out.
+    const { shown: visibleBoxes, hidden: hiddenBoxes } = useMemo((): {
+        shown: LabelBox[];
+        hidden: number;
+    } => {
+        if (!sidecar) return { shown: [], hidden: 0 };
         const shown = new Set(labels.map((entry) => entry.label));
         hiddenLabels.forEach((label) => shown.delete(label));
-        return sortByConfidence(filterBoxes(sidecar.boxes, { labels: shown, minConfidence }));
+        return capBoxes(
+            sortByConfidence(filterBoxes(sidecar.boxes, { labels: shown, minConfidence }))
+        );
     }, [sidecar, labels, hiddenLabels, minConfidence]);
 
     useEffect(() => {
@@ -339,11 +361,12 @@ const PointCloudLabelsViewerComponent: React.FC<ViewerPluginProps> = ({
                 ? viewerNotices({
                       sidecar,
                       tiles,
+                      hiddenBoxes,
                       openVersionId: versionId,
                       assetVersionId,
                   })
                 : [],
-        [sidecar, tiles, versionId, assetVersionId]
+        [sidecar, tiles, hiddenBoxes, versionId, assetVersionId]
     );
 
     if (phase.kind === "not-labeled" || phase.kind === "failed") {

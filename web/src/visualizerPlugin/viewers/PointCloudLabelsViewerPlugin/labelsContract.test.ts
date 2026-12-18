@@ -35,6 +35,25 @@ describe("parseTileIndex", () => {
         expect(index.tiles).toHaveLength(1);
     });
 
+    it("keeps the first of two tile entries that name one file", () => {
+        const [overview, detail] = makeIndex().tiles as any[];
+        const tiles = [overview, detail, { ...detail, tileId: "again", pointCount: 99 }];
+        const parsed = parseTileIndex(makeIndex({ tiles }));
+        expect(parsed.tiles.map((tile) => tile.file)).toEqual(["overview.bin", "detail_0000.bin"]);
+        expect(parsed.tiles[1].pointCount).toBe(2);
+    });
+
+    it("refuses inverted index bounds and leaves out a tile with inverted bounds", () => {
+        expect(() =>
+            parseTileIndex(makeIndex({ boundsMin: [10, 0, 0], boundsMax: [0, 10, 5] }))
+        ).toThrow(LabelsFormatError);
+        const [overview, detail] = makeIndex().tiles as any[];
+        const inverted = { ...detail, boundsMin: [5, 0, 0], boundsMax: [0, 5, 5] };
+        expect(
+            parseTileIndex(makeIndex({ tiles: [overview, inverted] })).tiles.map((t) => t.file)
+        ).toEqual(["overview.bin"]);
+    });
+
     it("refuses another schema version and an unknown layout", () => {
         expect(() => parseTileIndex(makeIndex({ schemaVersion: 2 }))).toThrow(LabelsFormatError);
         expect(() => parseTileIndex(makeIndex({ pointFormat: "xyzn" }))).toThrow(LabelsFormatError);

@@ -412,3 +412,85 @@ describe("closing the viewer", () => {
         expect(scene.dispose).toHaveBeenCalled();
     });
 });
+
+describe("a sidecar with thousands of boxes", () => {
+    const thousands = Array.from({ length: 2500 }, (_, i) =>
+        makeDetection(`det_${i}`, i % 2 ? "chair" : "table", 0.5 + (i % 500) / 1000)
+    );
+
+    it("draws and lists at most the 2,000 most confident and names the hidden count", async () => {
+        mockSidecar.mockResolvedValue(sidecarOk(thousands, { options: {} }));
+        renderViewer();
+        expect(
+            await screen.findByText(/Showing the 2,000 most confident boxes; 500 more boxes/)
+        ).toBeInTheDocument();
+        await waitFor(() => expect(scene.setBoxes.mock.calls.at(-1)![0]).toHaveLength(2000));
+        const drawn = scene.setBoxes.mock.calls.at(-1)![0];
+        expect(drawn[0].confidence).toBeGreaterThanOrEqual(drawn[1999].confidence);
+        expect(boxRows()).toHaveLength(2000);
+    });
+
+    it("shows every box and no notice once a filter brings the count under the cap", async () => {
+        mockSidecar.mockResolvedValue(sidecarOk(thousands, { options: {} }));
+        renderViewer();
+        await screen.findByText(/Showing the 2,000 most confident/);
+        fireEvent.click(screen.getByRole("checkbox", { name: /table/ }));
+        await waitFor(() =>
+            expect(screen.queryByText(/Showing the 2,000 most confident/)).toBeNull()
+        );
+        await waitFor(() => expect(scene.setBoxes.mock.calls.at(-1)![0]).toHaveLength(1250));
+    });
+});
+
+describe("a tile set whose colour is 0 throughout", () => {
+    it("starts in intensity when the set has it and leaves colour selectable", async () => {
+        mockIndex.mockResolvedValue(indexOk({ pointFormat: "xyzrgbi" }));
+        mockTileSet.mockImplementation(async (_r: any, _a: string, _i: any, onTile: any) => {
+            onTile(
+                { file: "overview.bin", level: 0 },
+                {
+                    positions: new Float32Array(3),
+                    colors: new Float32Array(3),
+                    intensity: new Float32Array(1),
+                    count: 1,
+                    dropped: 0,
+                }
+            );
+            return { loaded: 1, failed: 0, points: 1, skippedForBudget: 0, firstFailure: null };
+        });
+        renderViewer();
+        await waitFor(() => expect(scene.setColorMode).toHaveBeenLastCalledWith("intensity"));
+        const select = await screen.findByLabelText("Colour points by");
+        expect(select).toHaveValue("intensity");
+        expect(
+            within(select)
+                .getAllByRole("option")
+                .map((o) => o.textContent)
+        ).toEqual(["Colour", "Intensity", "Height"]);
+    });
+
+    it("starts in height when the set has no intensity", async () => {
+        mockTileSet.mockImplementation(async (_r: any, _a: string, _i: any, onTile: any) => {
+            onTile(
+                { file: "overview.bin", level: 0 },
+                {
+                    positions: new Float32Array(3),
+                    colors: new Float32Array(3),
+                    intensity: null,
+                    count: 1,
+                    dropped: 0,
+                }
+            );
+            return { loaded: 1, failed: 0, points: 1, skippedForBudget: 0, firstFailure: null };
+        });
+        renderViewer();
+        await waitFor(() => expect(scene.setColorMode).toHaveBeenLastCalledWith("height"));
+    });
+
+    it("keeps colour when the overview has colour", async () => {
+        renderViewer();
+        await screen.findByLabelText("Colour points by");
+        expect(scene.setColorMode).not.toHaveBeenCalledWith("height");
+        expect(screen.getByLabelText("Colour points by")).toHaveValue("rgb");
+    });
+});

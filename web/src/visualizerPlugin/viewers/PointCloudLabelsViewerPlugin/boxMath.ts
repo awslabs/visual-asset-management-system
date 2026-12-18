@@ -112,6 +112,19 @@ export function labelCounts(boxes: LabelBox[]): Array<{ label: string; count: nu
     );
 }
 
+/** The most boxes drawn and listed at once; the rest stay out until a filter narrows the set. */
+export const MAX_DRAWN_BOXES = 2000;
+
+/** The first `limit` boxes of a list already in confidence order, and how many were left out. */
+export function capBoxes(
+    sorted: LabelBox[],
+    limit: number = MAX_DRAWN_BOXES
+): { shown: LabelBox[]; hidden: number } {
+    return sorted.length <= limit
+        ? { shown: sorted, hidden: 0 }
+        : { shown: sorted.slice(0, limit), hidden: sorted.length - limit };
+}
+
 /** Boxes in list order: the most confident first, ties by id. */
 export function sortByConfidence(boxes: LabelBox[]): LabelBox[] {
     return [...boxes].sort((a, b) => b.confidence - a.confidence || a.id.localeCompare(b.id));
