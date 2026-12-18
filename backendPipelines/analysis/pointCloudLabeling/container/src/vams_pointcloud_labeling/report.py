@@ -95,6 +95,28 @@ class Reporter:
             logger.error("The status file could not be written (%s).", type(error_).__name__)
             return False
 
+    def write_note_file(self, file_name, code, message):
+        """Write a note document under the results folder. Returns True when it was written.
+
+        A note describes something the run did not do and leaves the run's outcome alone: only
+        ``execution.status.json`` is read as a status report.
+        """
+        if not self._results_bucket or not self._results_dir:
+            return False
+        if file_name == STATUS_FILE_NAME:
+            raise ValueError("A note cannot use the status file name.")
+        body = {
+            "code": scrub(code, (self._token,))[:STATUS_ERROR_LIMIT],
+            "message": scrub(message, (self._token,))[:CAUSE_LIMIT],
+        }
+        try:
+            self._s3.put_json(self._results_bucket, self._results_dir + file_name,
+                              json.dumps(body).encode("utf-8"))
+            return True
+        except Exception as error_:
+            logger.error("The note file could not be written (%s).", type(error_).__name__)
+            return False
+
     def install_sigterm_handler(self):
         """On SIGTERM, report a failure and exit 143."""
         def handler(signum, frame):

@@ -44,6 +44,10 @@ GENERATOR = "vams-point-cloud-labeling"
 SCHEMA_VERSION = 1
 INDEX_NAME = "index.json"
 OVERVIEW_NAME = "overview.bin"
+# The note written under the run's results folder when the tiles could not be written. It is not the
+# status file: a run whose tiles failed still succeeds.
+NOTE_FILE_NAME = "viewer-tiles-not-written.json"
+NOTE_CODE = "ViewerTilesNotWritten"
 
 MAX_OVERVIEW_POINTS = 1_000_000
 MAX_DETAIL_TILE_POINTS = 500_000
@@ -386,7 +390,7 @@ def write_viewer_tiles_best_effort(chunk_factory, s3, reporter, bucket, object_d
                                    elapsed_seconds=0.0, clock=time.monotonic):
     """Write the tiles and swallow any failure. Returns the index document, or ``None`` when none was written.
 
-    A failure is logged and recorded as a warning in the results folder; it never changes the run's outcome.
+    A failure is logged and recorded as a note in the results folder; it never changes the run's outcome.
     ``chunk_factory`` is called once and returns the chunk iterator, so a reader that fails to open is caught
     here as well.
     """
@@ -404,7 +408,7 @@ def write_viewer_tiles_best_effort(chunk_factory, s3, reporter, bucket, object_d
         cause = f"The detections sidecar was written, but the viewer tiles could not be ({detail})."
         logger.warning(cause)
         try:
-            reporter.write_status_file("ViewerTilesFailed", cause)
+            reporter.write_note_file(NOTE_FILE_NAME, NOTE_CODE, cause)
         except Exception as report_error:
             logger.warning("The viewer tiles warning could not be recorded (%s).", type(report_error).__name__)
         return None

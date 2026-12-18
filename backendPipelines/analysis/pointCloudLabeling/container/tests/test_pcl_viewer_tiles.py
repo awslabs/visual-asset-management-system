@@ -14,6 +14,7 @@ from conftest import pcl
 TILE_DIR = "asset-db/assets/asset1/survey/north/scan.laz/preview/PointCloudLabels/"
 SIDECAR_KEY = "pipelines/p/out/files/survey/north/scan.laz.detections.json"
 STATUS_KEY = "pipelines/p/out/results/execution.status.json"
+NOTE_KEY = "pipelines/p/out/results/viewer-tiles-not-written.json"
 
 
 class FakeS3:
@@ -39,8 +40,9 @@ class FakeReporter:
     def __init__(self):
         self.warnings = []
 
-    def write_status_file(self, error, cause):
-        self.warnings.append((error, cause))
+    def write_note_file(self, file_name, code, message):
+        self.warnings.append((code, message))
+        self.file_names = getattr(self, "file_names", []) + [file_name]
         return True
 
 
@@ -368,7 +370,8 @@ def test_best_effort_returns_none_and_records_a_warning_on_a_read_failure(up):
         raise ValueError("secret/path/in/message")
 
     assert module.write_viewer_tiles_best_effort(broken, FakeS3(), reporter, "b", TILE_DIR) is None
-    assert reporter.warnings[0][0] == "ViewerTilesFailed"
+    assert reporter.warnings[0][0] == "ViewerTilesNotWritten"
+    assert reporter.file_names == ["viewer-tiles-not-written.json"]
     assert "ValueError" in reporter.warnings[0][1] and "secret/path" not in reporter.warnings[0][1]
 
 
@@ -376,7 +379,7 @@ def test_best_effort_survives_a_failing_warning_report(up):
     module = pcl("viewer_tiles")
 
     class Broken:
-        def write_status_file(self, error, cause):
+        def write_note_file(self, file_name, code, message):
             raise RuntimeError("no")
 
     assert module.write_viewer_tiles_best_effort(lambda: iter(()), FakeS3(), Broken(), "b", TILE_DIR) is None
@@ -471,8 +474,10 @@ def test_a_reader_failure_does_not_fail_the_run_or_lose_the_sidecar(job, up, mon
     assert ("out-bucket", SIDECAR_KEY) in job.store
     assert ("out-bucket", "pipelines/p/out/metadata/survey/north/scan.laz.attribute.json") in job.store
     assert job.sfn.successes and not job.sfn.failures
-    status = job.output("out-bucket", STATUS_KEY)
-    assert status["error"] == "ViewerTilesFailed" and "RuntimeError" in status["cause"]
+    note = job.output("out-bucket", NOTE_KEY)
+    assert note["code"] == "ViewerTilesNotWritten" and "RuntimeError" in note["message"]
+    # The status file marks a run FAILED in VAMS, so a tile failure must never write it.
+    assert ("out-bucket", STATUS_KEY) not in job.store
     assert not [key for (bucket, key) in job.store if bucket == "aux-bucket"]
 
 
@@ -489,7 +494,8 @@ def test_an_upload_failure_does_not_fail_the_run_and_leaves_no_index(job, up, mo
     assert job.run() == 0
     assert ("out-bucket", SIDECAR_KEY) in job.store
     assert job.sfn.successes and not job.sfn.failures
-    assert job.output("out-bucket", STATUS_KEY)["error"] == "ViewerTilesFailed"
+    assert job.output("out-bucket", NOTE_KEY)["code"] == "ViewerTilesNotWritten"
+    assert ("out-bucket", STATUS_KEY) not in job.store
 
 
 def test_a_failed_labeling_run_writes_no_tiles(job, up, monkeypatch):
