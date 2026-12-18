@@ -52,7 +52,7 @@ describe("shipped lanes", () => {
             path.join(__dirname, "../../common/triggerExclusions.ts"),
             "utf8"
         );
-        expect(source).not.toMatch(/dataCatalogued/);
+        expect(source).not.toMatch(/exampleCapability/);
     });
 
     test("with no entry nothing is resolved, so no registration changes", () => {

@@ -140,10 +140,10 @@ describe("TriggerForm excluded asset capabilities", () => {
     it("renders the capability exclusion list read-only on a locked (system) trigger", () => {
         renderForm({
             locked: true,
-            draft: { ...emptyDraft("fileUpload"), excludeAssetCapabilities: ["dataCatalogued"] },
+            draft: { ...emptyDraft("fileUpload"), excludeAssetCapabilities: ["exampleCapability"] },
         });
-        expect(screen.getByText("dataCatalogued")).toBeInTheDocument();
-        expect(screen.queryByLabelText("Remove dataCatalogued")).not.toBeInTheDocument();
+        expect(screen.getByText("exampleCapability")).toBeInTheDocument();
+        expect(screen.queryByLabelText("Remove exampleCapability")).not.toBeInTheDocument();
         expect(screen.getByLabelText("Add excluded asset capability")).toBeDisabled();
         screen.getAllByText("Add").forEach((b) => expect(b).toBeDisabled());
     });
