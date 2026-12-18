@@ -423,6 +423,10 @@ EXCLUDING_TRIGGER = {**TRIGGER, "triggerConfig": {**TRIGGER["triggerConfig"],
                                                    "excludeAssetCapabilities": ["dataCatalogued"]}}
 
 
+OTHER_EXCLUDING_TRIGGER = {**TRIGGER, "triggerConfig": {**TRIGGER["triggerConfig"],
+                                                         "excludeAssetCapabilities": ["otherCapability"]}}
+
+
 def _replay(h, minutes_later=1000):
     """Deliver every queued deferred launch once, `minutes_later` seconds on, as one invocation."""
     h.t += minutes_later
@@ -468,6 +472,20 @@ class TestExclusionAndRateLimit:
         counts = wd._counters.snapshot()
         assert counts[dm.LAUNCHES_EXCLUDED_BY_CAPABILITY] == 1
         assert counts[dm.LAUNCHES_RATE_DEFERRED] == 0 and counts[dm.LAUNCHES_STARTED] == 0
+        assert counts[dm.LAUNCHES_NOT_DISPATCHABLE] == 0
+
+    def test_a_replay_launches_when_only_one_of_two_excluding_triggers_matches_the_asset(self, table):
+        """The descriptor does not say which trigger sent it, so a trigger that does not exclude the asset
+        keeps the launch: both triggers name an exclusion, only one matches the asset, and the replay goes ahead."""
+        h = Harness(table, _rate(perWorkflowPerMinute=1))
+        h.triggers = [EXCLUDING_TRIGGER, OTHER_EXCLUDING_TRIGGER]
+        h.deliver([h.upload_message("a1", "f0.glb"), h.upload_message("a2", "f1.glb")])
+        assert [asset for _, asset in h.launches] == ["a1"] and h.queue
+        h.asset_capabilities = {"a2": ["dataCatalogued"]}
+        _replay(h)
+        assert h.run_until_idle()
+        assert "a2" in [asset for _, asset in h.launches]
+        assert wd._counters.snapshot()[dm.LAUNCHES_EXCLUDED_BY_CAPABILITY] == 0
 
     def test_a_deferred_launch_for_an_asset_that_stays_plain_still_launches(self, table):
         h = Harness(table, _rate(perWorkflowPerMinute=1))
