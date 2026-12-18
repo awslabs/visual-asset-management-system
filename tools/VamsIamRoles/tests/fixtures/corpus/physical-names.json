@@ -2164,5 +2164,17 @@
         "physicalId": "vams-core-corpus-us-east--sqsBucketSyncdeleted1749-IvV3r5ixiS11",
         "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
         "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "ImageTo3dPipelineImageTo3dHfTokenSecret0F1E2D3C",
+        "physicalId": "arn:aws:secretsmanager:us-east-1:111111111111:secret:ImageTo3dPipelineImageTo3dH-C63izihcTS2K-ap2puv",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderNestedStackImageTo3dPipeline",
+        "type": "AWS::SecretsManager::Secret"
+    },
+    {
+        "logicalId": "CosmosPredictPipelineCosmosHfTokenSecret4B5A6978",
+        "physicalId": "arn:aws:secretsmanager:us-east-1:111111111111:secret:CosmosPredictPipelineCosmos-kehOnbNC5ngX-H81pZS",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderNestedStackCosmosPredictPipeline",
+        "type": "AWS::SecretsManager::Secret"
     }
 ]

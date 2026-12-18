@@ -2219,8 +2219,8 @@ global_settings:
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/pipelines/nvidia-gr00t-finetune.md
-          line_start: 319
-          line_end: 319
+          line_start: 323
+          line_end: 323
           value_sha1_prefix: "f9ecb5d2"
           reason: documentation example, a Secrets Manager ARN with the example account
 
@@ -2260,20 +2260,20 @@ global_settings:
         # Documentation code samples (request and response examples).
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/api/auth.md
-          line_start: 934
-          line_end: 934
+          line_start: 935
+          line_end: 935
           value_sha1_prefix: "b8b773be"
           reason: apiKeyName field holding a display name in a request example, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/api/auth.md
-          line_start: 1014
-          line_end: 1014
+          line_start: 1015
+          line_end: 1015
           value_sha1_prefix: "7f232284"
           reason: masked API key placeholder (vams_ followed by x characters) in a response example
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/api/auth.md
-          line_start: 1134
-          line_end: 1134
+          line_start: 1135
+          line_end: 1135
           value_sha1_prefix: "11200972"
           reason: apiKeyName field holding a display name in a request example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING

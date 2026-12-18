@@ -3,20 +3,21 @@
 
 """The Bedrock guardrail every model call of this pipeline applies: its configuration from the environment
 (``BEDROCK_GUARDRAIL_IDENTIFIER`` and ``BEDROCK_GUARDRAIL_VERSION``, both or neither), the ``guardContent``
-blocks that carry the untrusted parts of a Converse prompt (text and images) so the guardrail's input filters
-evaluate them, the verdict on a Converse response — blocked (an intervention the caught failure records) or
-masked (a success whose text carries the sensitive-information filter's mask tokens) — the account of an
-intervention, and the standalone ``ApplyGuardrail`` evaluation of the text an embeddings ``InvokeModel`` receives,
-which carries no guardrail of its own: the masked output is what is embedded and stored, and a blocked text is not
-embedded at all.
+blocks that carry the untrusted text of a Converse prompt so the guardrail's input filters evaluate it (images
+travel as plain ``image`` blocks, which the input filters do not evaluate), the verdict on a Converse response —
+blocked (an intervention the caught failure records) or masked (a success whose text carries the
+sensitive-information filter's mask tokens) — the account of an intervention, and the standalone ``ApplyGuardrail``
+evaluation of the text an embeddings ``InvokeModel`` receives, which carries no guardrail of its own: the masked
+output is what is embedded and stored, and a blocked text is not embedded at all.
 
 The media branch image carries a byte-identical copy of this module (a container build context cannot reach
 ``lambda/``), so it imports only the standard library.
 """
 
 import json
+import time
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 GUARDRAIL_IDENTIFIER_VAR = "BEDROCK_GUARDRAIL_IDENTIFIER"
 GUARDRAIL_VERSION_VAR = "BEDROCK_GUARDRAIL_VERSION"
@@ -53,6 +54,15 @@ _APPLY_GUARDRAIL_SIDES = {APPLY_GUARDRAIL_SOURCE: "input", APPLY_GUARDRAIL_SOURC
 # units and ten blocks; a single text longer than the character budget travels in a call of its own.
 APPLY_GUARDRAIL_BATCH_MAX_CHARS = 20_000
 APPLY_GUARDRAIL_BATCH_MAX_BLOCKS = 10
+# The ApplyGuardrail calls of one process are paced to that default quota: a call waits until the text units sent
+# in the last second leave room for it, so the batches of one file go out at most 25 text units per second instead
+# of back to back. The quota is higher in some Regions (200 text units per second in us-east-1, us-east-2,
+# us-west-1, us-west-2 and eu-west-1); 25 is the lowest default and holds everywhere. A call never waits when the
+# wait would leave the Lambda less than APPLY_GUARDRAIL_PACING_RESERVE_MS: it is sent at once and the client's
+# own retries handle a throttle, as before.
+APPLY_GUARDRAIL_TEXT_UNIT_CHARS = 1_000
+APPLY_GUARDRAIL_TEXT_UNITS_PER_SECOND = 25
+APPLY_GUARDRAIL_PACING_RESERVE_MS = 60_000
 # The policy sections of a guardrail assessment and the filter list each carries.
 _ASSESSMENT_FILTER_LISTS = (
     ("topicPolicy", "topics"),
@@ -88,14 +98,6 @@ def guard_content_block(text: str) -> dict:
     return {"guardContent": {"text": {"text": text, "qualifiers": list(GUARD_CONTENT_QUALIFIERS)}}}
 
 
-def guard_image_block(image: dict) -> dict:
-    """A ``guardContent`` image block from a Converse ``image`` block: a rendered view, page or frame of the
-    file, tagged so the guardrail's input filters evaluate it. Once any block of a message is tagged the
-    guardrail evaluates the tagged blocks only, so an untagged image would bypass the input assessment."""
-    body = image["image"]
-    return {"guardContent": {"image": {"format": body["format"], "source": dict(body["source"])}}}
-
-
 def user_content_blocks(plain: str, guarded: str, guardrail_config: Optional[dict]) -> List[dict]:
     """The user message's text blocks. Without a guardrail, one text block carrying both parts in order (the
     plain instruction first). With one, the plain block, then a ``guardContent`` block for the untrusted part;
@@ -110,11 +112,11 @@ def user_content_blocks(plain: str, guarded: str, guardrail_config: Optional[dic
 
 
 def user_image_blocks(images: List[dict], guardrail_config: Optional[dict]) -> List[dict]:
-    """The user message's image blocks: the Converse ``image`` blocks as given without a guardrail, each one
-    wrapped in a ``guardContent`` block with one."""
-    if not guardrail_config:
-        return list(images)
-    return [guard_image_block(image) for image in images]
+    """The user message's image blocks: the Converse ``image`` blocks as given, with or without a guardrail.
+    Amazon Bedrock refuses a ``guardContent`` image block in a Region whose guardrails do not evaluate images,
+    so images are never tagged. Once a text block of the message is tagged the guardrail evaluates the tagged
+    blocks only, so the images are not screened by the input filters in any Region."""
+    return list(images)
 
 
 def _filter_entries(response: dict) -> List[dict]:
@@ -268,7 +270,65 @@ def guarded_filters(verdicts: List[GuardedText]) -> dict:
     return {"input": distinct} if distinct else {}
 
 
+def text_units(texts: List[str]) -> int:
+    """The guardrail text units ``texts`` count as: 1,000 characters per unit, rounded up, at least one per text."""
+    return sum(max(1, -(-len(text or "") // APPLY_GUARDRAIL_TEXT_UNIT_CHARS)) for text in texts)
+
+
+class ApplyGuardrailPacer:
+    """Paces the ApplyGuardrail calls of one process to ``units_per_second``: a token bucket that holds one second
+    of text units, starts full and refills continuously. A call waits until the bucket holds its units (or a full
+    bucket, for a call larger than one second's worth) and then takes them, so a larger call leaves a debt the next
+    call waits out. ``remaining_ms``, when set (the Lambda context's ``get_remaining_time_in_millis``), skips a
+    wait that would leave less than ``reserve_ms`` of the invocation."""
+
+    def __init__(self, units_per_second: float = APPLY_GUARDRAIL_TEXT_UNITS_PER_SECOND,
+                 reserve_ms: int = APPLY_GUARDRAIL_PACING_RESERVE_MS,
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
+        self.units_per_second = float(units_per_second)
+        self.reserve_ms = reserve_ms
+        self.clock = clock
+        self.sleep = sleep
+        self.remaining_ms: Optional[Callable[[], int]] = None
+        self._tokens = self.units_per_second
+        self._updated = None
+
+    def _refill(self) -> None:
+        now = self.clock()
+        if self._updated is not None:
+            self._tokens = min(self.units_per_second,
+                               self._tokens + (now - self._updated) * self.units_per_second)
+        self._updated = now
+
+    def acquire(self, units: int) -> float:
+        """Wait, if needed, until ``units`` may be sent, take them, and return the seconds waited."""
+        self._refill()
+        needed = min(float(units), self.units_per_second)
+        waited = 0.0
+        if self._tokens < needed:
+            wait = (needed - self._tokens) / self.units_per_second
+            remaining = None
+            if self.remaining_ms is not None:
+                try:
+                    remaining = self.remaining_ms()
+                except Exception:
+                    remaining = None
+                if isinstance(remaining, bool) or not isinstance(remaining, (int, float)):
+                    remaining = None
+            if remaining is None or remaining - wait * 1000 >= self.reserve_ms:
+                self.sleep(wait)
+                waited = wait
+                self._refill()
+        self._tokens -= units
+        return waited
+
+
+# The pacer every ApplyGuardrail call of this process goes through.
+APPLY_GUARDRAIL_PACER = ApplyGuardrailPacer()
+
+
 def _apply_guardrail(client, guardrail_config: dict, texts: List[str], source: str = APPLY_GUARDRAIL_SOURCE) -> dict:
+    APPLY_GUARDRAIL_PACER.acquire(text_units(texts))
     return client.apply_guardrail(
         guardrailIdentifier=guardrail_config["guardrailIdentifier"],
         guardrailVersion=guardrail_config["guardrailVersion"],

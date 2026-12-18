@@ -492,6 +492,7 @@ Routes use path parameters: `/database/{databaseId}/assets/{assetId}`. Asset ver
 Service(name: SERVICE, useFipsOverride?: boolean): ServiceFormatter
 //   .ARN(resource, resourceName?)  -- partition-aware ARN
 //   .Endpoint                      -- hostname (FIPS-aware)
+//   .ViaServiceName                -- kms:ViaService value: <service>.<region>.amazonaws.com in every partition, never FIPS
 //   .Principal / .PrincipalString  -- iam.ServicePrincipal / string
 
 IAMArn(name: string): { role, policy, statemachine, statemachineExecution,

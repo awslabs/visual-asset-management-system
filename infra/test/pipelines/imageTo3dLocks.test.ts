@@ -467,6 +467,103 @@ describe("the Stable3DGen image's pillow and gradio", () => {
     });
 });
 
+/** Images whose demo-only gradio is left out so that pillow can move to 13 (gradio caps pillow below it). */
+const PILLOW_WITHOUT_GRADIO: {
+    model: string;
+    dockerfile: string;
+    leftOut: string[];
+    marker: string;
+}[] = [
+    {
+        model: "triposr",
+        dockerfile: "Dockerfile.triposr",
+        leftOut: ["gradio"],
+        marker: "TripoSR job modules import",
+    },
+    {
+        model: "step1x3d",
+        dockerfile: "Dockerfile.step1x3d",
+        leftOut: ["gradio", "spaces"],
+        marker: "Step1X-3D job modules import",
+    },
+];
+
+describe.each(PILLOW_WITHOUT_GRADIO)(
+    "the $model image's pillow and gradio",
+    ({ model, dockerfile, leftOut, marker }) => {
+        const dir = path.join(CONTAINER_DIR, "locks", model);
+        const read = (name: string) => fs.readFileSync(path.join(dir, name), "utf-8");
+        const locked = new Map(
+            ["requirements-build.lock", "requirements.lock", "requirements-gpl.lock"].flatMap(
+                (file) => exportPins(read(file)).map((p) => [p.name, p.version] as [string, string])
+            )
+        );
+        const project = `backendPipelines/genAi/imageTo3d/container/locks/${model}`;
+        const entries: { package: string; projects: string[] }[] = JSON.parse(
+            fs.readFileSync(
+                path.join(__dirname, "..", "..", "..", ".github", "python-audit-allowlist.json"),
+                "utf-8"
+            )
+        ).entries;
+
+        it("installs pillow 13 or later, with no pillow entry for the image in the audit allowlist", () => {
+            expect(Number((locked.get("pillow") ?? "0").split(".")[0])).toBeGreaterThanOrEqual(13);
+            expect(
+                entries.filter(
+                    (e) => normalize(e.package) === "pillow" && e.projects.includes(project)
+                )
+            ).toEqual([]);
+        });
+
+        it("leaves the demo-only packages out through overrides, and the build imports the job's modules without them", () => {
+            const overrides = tomlArray(read("pyproject.toml"), "override-dependencies");
+            for (const pkg of leftOut) {
+                expect(locked.has(pkg)).toBe(false);
+                expect(frozenPins(read("frozen-set.txt")).has(pkg)).toBe(false);
+                expect(
+                    overrides.filter((o) => normalize(o.split(/[\s;=<>!~[]/)[0]) === pkg)
+                ).toEqual([`${pkg} ; sys_platform == 'never'`]);
+            }
+            const dockerText = fs.readFileSync(path.join(CONTAINER_DIR, dockerfile), "utf-8");
+            const check = instructions(dockerText).find((s) => s.includes(marker));
+            expect(check).toBeDefined();
+            for (const pkg of leftOut) {
+                expect(check).toContain(`find_spec('${pkg}') is None`);
+            }
+            expect(check).toContain("'__main__.py'");
+            const codeCopy = dockerText.indexOf("COPY __init__.py __main__.py");
+            expect(codeCopy).toBeGreaterThan(0);
+            expect(dockerText.indexOf(marker)).toBeGreaterThan(codeCopy);
+        });
+    }
+);
+
+/** Lightning releases before 2.6.6 carry checkpoint deserialization and remote code execution advisories. */
+describe.each([
+    { model: "step1x3d", pkg: "pytorch-lightning" },
+    { model: "sam3d", pkg: "lightning" },
+])("the $model image's $pkg", ({ model, pkg }) => {
+    it("is 2.6.6 or later, with no allowlist entry for it", () => {
+        const dir = path.join(CONTAINER_DIR, "locks", model);
+        const version = exportPins(
+            fs.readFileSync(path.join(dir, "requirements.lock"), "utf-8")
+        ).find((p) => p.name === pkg)?.version;
+        expect(version).toBeDefined();
+        const [major, minor, patch] = (version as string).split(".").map(Number);
+        expect(major * 10000 + minor * 100 + patch).toBeGreaterThanOrEqual(20606);
+        const entries: { package: string; projects: string[] }[] = JSON.parse(
+            fs.readFileSync(
+                path.join(__dirname, "..", "..", "..", ".github", "python-audit-allowlist.json"),
+                "utf-8"
+            )
+        ).entries;
+        const project = `backendPipelines/genAi/imageTo3d/container/locks/${model}`;
+        expect(
+            entries.filter((e) => normalize(e.package) === pkg && e.projects.includes(project))
+        ).toEqual([]);
+    });
+});
+
 /**
  * Packages an image's inputs name but the image never runs, left out because their licences do not fit an
  * optional pipeline image VAMS builds for its users: litellm-enterprise (BerriAI Enterprise License, named by
@@ -737,9 +834,9 @@ describe("the SAM 3D build's pip check", () => {
         .filter((o) => o.pinned !== undefined && o.pinned !== o.version);
 
     it("allows the unmet upstream pin of every override that moves one", () => {
-        // [control] the step and its allowed lines were found, and xatlas and openexr are moved.
+        // [control] the step and its allowed lines were found, and xatlas, openexr and lightning are moved.
         expect(allowed.length).toBeGreaterThanOrEqual(3);
-        expect(moved.map((o) => o.name).sort()).toEqual(["openexr", "xatlas"]);
+        expect(moved.map((o) => o.name).sort()).toEqual(["lightning", "openexr", "xatlas"]);
         for (const o of moved) {
             const line = `sam3d-objects 0.0.1 has requirement ${o.name}==${o.pinned}, but you have ${o.name} ${o.version}.`;
             expect([line, allowed.some((re) => re.test(line))]).toEqual([line, true]);

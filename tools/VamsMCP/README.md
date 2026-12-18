@@ -606,7 +606,7 @@ in a parameter position (for example `starts_with` `/database/projA/`), a route 
 be left out although calls on those concrete paths are allowed, or listed although
 they are refused with 403; constraints on literal segments are reflected exactly.
 Pass `database_id` (and `asset_id`, which needs `database_id`) to have every route
-with a `{databaseId}` segment decided for that database or asset. `search_assets` and `search_files` accept a `geo_search` filter
+with a `{databaseId}` segment, and `POST /assets`, decided for that database or asset. `search_assets` and `search_files` accept a `geo_search` filter
 (point + radius, bounding box, or GeoJSON) against the `geo_MD_location` field,
 plus `from_offset` for paging past `size` hits and `sort_field` / `sort_desc` for
 ordering by an indexed field instead of relevance (relevance order cannot answer
@@ -647,7 +647,10 @@ paginated request per hit, so its `size` is clamped to 25; use
 `search_assets(from_offset=...)` to page a larger result set.
 
 `list_buckets` hides disconnected buckets (registrations that left the configuration) unless
-`show_disconnected` is `true`; a listed row's `status` then reads `disconnected`. `get_database` and
+`show_disconnected` is `true`; a listed row's `status` then reads `disconnected`. Each row carries
+`bucketRegion`, `bucketAccountId` for another account's bucket, and `isAccelerated`: `true` when
+S3 Transfer Acceleration is on for the bucket, and a row without the field is not accelerated (the
+`Accelerated` line of `vamscli database list-buckets`). `get_database` and
 `get_asset` return `bucketStatus` (`disconnected`: files and workflows answer 409), and `get_asset`
 also `bucketId` and `bucketName`.
 

@@ -13,9 +13,8 @@
  * - The roles passed to other services are named in discovery and in mapped mode.
  * - No token text, no `[object Object]`, and no `*` the report did not have.
  * - Every pseudo parameter token the report prints is a form `vams-iam-roles` resolves.
- * - `vams-iam-roles plan` exits 0 on the discovery and the mapped synth of each cell; a cell's `planGaps` names the
- *   roles whose statements it cannot plan yet, which are left out of that run (Python 3.12 or later; on CI a missing
- *   interpreter fails the file).
+ * - `vams-iam-roles plan` exits 0 on the discovery and the mapped synth of each cell, the every-pipeline cell
+ *   included (Python 3.12 or later; on CI a missing interpreter fails the file).
  * - The same input gives the same bytes.
  * - Writing the bundle changes no template: discovery and mapped templates equal a synth of the same
  *   configuration with the capture skipped.
@@ -67,30 +66,12 @@ if (!PYTHON && process.env.CI) {
 }
 const testWithPython = PYTHON ? test : test.skip;
 
-/**
- * `vams-iam-roles plan` on the files a synth writes, as an operator runs it on `cdk.out`; exit code and stderr.
- * `withoutStatementsOf` empties the policy statements (not the trust) of the report roles whose path it matches.
- */
-function planWithTool(
-    s: SynthResult,
-    mapped: boolean,
-    withoutStatementsOf: RegExp[] = []
-): { status: number | null; stderr: string } {
+/** `vams-iam-roles plan` on the files a synth writes, as an operator runs it on `cdk.out`; exit code and stderr. */
+function planWithTool(s: SynthResult, mapped: boolean): { status: number | null; stderr: string } {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "vams-iam-roles-plan-"));
     try {
         const cdkOut = path.join(directory, "cdk.out");
         writeIamRolesToolInput(s, cdkOut);
-        if (withoutStatementsOf.length > 0) {
-            const report = {
-                ...s.policyReport!,
-                roles: s.policyReport!.roles.map((role) =>
-                    withoutStatementsOf.some((gap) => gap.test(role.roleConstructPath))
-                        ? { ...role, identityPolicyStatements: [], managedPolicyStatements: [] }
-                        : role
-                ),
-            };
-            fs.writeFileSync(path.join(cdkOut, "iam-policy-report.json"), JSON.stringify(report));
-        }
         const args = [
             "-m",
             "vams_iam_roles",
@@ -130,13 +111,6 @@ interface Cell {
     template: TemplateName;
     partition: string;
     mutate?: (c: any) => void;
-    /**
-     * The roles whose policy statements hold a reference `vams-iam-roles plan` has no rule for yet (it exits 3 on
-     * them). Every role `plan` names must match one of these and each must still be named, so a new gap or a closed
-     * one fails the test; with these roles' statements removed, `plan` must then exit 0 on both synths (their trust
-     * documents and every other role are still checked).
-     */
-    planGaps?: RegExp[];
 }
 
 const CELLS: Cell[] = [
@@ -157,16 +131,6 @@ const CELLS: Cell[] = [
         template: "commercial",
         partition: "aws",
         mutate: everyPipeline,
-        planGaps: [
-            // AWS::BedrockAgentCore::Runtime AgentRuntimeArn
-            /\/CadStepAgentPipeline\/invokeAgentRuntime\/ServiceRole$/,
-            // AWS::EFS::FileSystem Arn and Ref, AWS::EFS::AccessPoint Ref
-            /\/IsaacLabTrainingConstruct\/BatchJobRole$/,
-            /\/CosmosPredictPipeline\/CosmosContainerJobRole$/,
-            /\/ImageTo3dPipeline\/ImageTo3dContainerJobRole$/,
-            // a CDK token in an ecs:RunTask resource
-            /\/ModelOps\/ModelOpsProcessing-StateMachine\/Role$/,
-        ],
     },
 ];
 
@@ -343,30 +307,11 @@ describe.each(CELLS)("IAM role bundle, $name", (cell) => {
     // The form check above mirrors one rule of the tool; this runs the tool itself, so a report that `plan`
     // refuses for any reason (an unresolved token or reference, an uncertain stack, the trust guard) fails here.
     testWithPython("vams-iam-roles plan exits 0 on the discovery and the mapped synth", () => {
-        const gaps = cell.planGaps ?? [];
-        if (gaps.length > 0) {
-            const result = planWithTool(discovery, false);
-            expect(result.status).toBe(3);
-            const listed = /^error: (\d+) unresolved reference\(s\): (.*)$/m.exec(result.stderr);
-            expect(listed).not.toBeNull();
-            const causes = (listed as RegExpExecArray)[2].split("; ");
-            expect(causes.length).toBe(Number((listed as RegExpExecArray)[1])); // none left unshown
-            // Each cause names the role it is in: "<path> statement N: ...", "<path> statements: ..." or
-            // "no rule for ... (first seen at <path> statement N)".
-            const roles = causes.map((cause) => {
-                const role = /(?:\(first seen at |^)([^\s()]+) statements?\b/.exec(cause);
-                return role ? role[1] : `no role in: ${cause}`;
-            });
-            expect(roles.filter((role) => !gaps.some((gap) => gap.test(role)))).toEqual([]);
-            expect(gaps.filter((gap) => !roles.some((role) => gap.test(role))).map(String)).toEqual(
-                []
-            );
-        }
         for (const [synth, isMapped] of [
             [discovery, false],
             [mapped, true],
         ] as const) {
-            const result = planWithTool(synth, isMapped, gaps);
+            const result = planWithTool(synth, isMapped);
             const mode = isMapped ? "mapped" : "discovery";
             expect(
                 result.status === 0

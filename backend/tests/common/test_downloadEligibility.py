@@ -454,8 +454,13 @@ class TestCheckFileEligibilitySingleFile:
 
     def test_other_head_error_is_a_generic_refusal(self):
         with pytest.raises(VAMSGeneralErrorResponse) as e:
-            _check(_s3(head_error=_client_error('AccessDenied')), '/f.glb')
+            _check(_s3(head_error=_client_error('InternalError')), '/f.glb')
         assert str(e.value) == _msg("Error checking file in S3")
+
+    def test_access_denied_head_is_the_storage_refusal(self):
+        with pytest.raises(VAMSGeneralErrorResponse) as e:
+            _check(_s3(head_error=_client_error('AccessDenied')), '/f.glb')
+        assert "storage encryption key or bucket permission" in str(e.value)
 
     def test_blocked_type_refused(self):
         with pytest.raises(VAMSGeneralErrorResponse) as e:

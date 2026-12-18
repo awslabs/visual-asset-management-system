@@ -3,10 +3,11 @@
 
 """The shared guardrail helper both Converse callers of this pipeline use (generateMetadata and the media image's
 segment function, which carries a byte-identical copy): the configuration is read from the environment with a
-both-or-neither rule, the untrusted prompt parts (text and images) travel in guardContent blocks only when a
-guardrail is configured, an intervention is a BLOCKED filter on either side of the trace (a stop reason without
-a trace counts as one; anonymized-only masking does not), the masked entity types are reported by type only, and
-an intervention's cause carries the reply and the filters of the trace but never the text a filter matched."""
+both-or-neither rule, the untrusted prompt text travels in guardContent blocks only when a guardrail is
+configured while images always stay plain image blocks, an intervention is a BLOCKED filter on either side of
+the trace (a stop reason without a trace counts as one; anonymized-only masking does not), the masked entity
+types are reported by type only, and an intervention's cause carries the reply and the filters of the trace but
+never the text a filter matched."""
 
 import json
 
@@ -68,23 +69,26 @@ class TestBlocks:
         assert gr.user_content_blocks("instruction", "", CONFIG) == [{"text": "instruction"}]
         assert gr.GUARD_CONTENT_QUALIFIERS == ["guard_content"]
 
-    def test_guard_image_block_wraps_a_converse_image_block(self):
-        """The guardContent image form is format plus source bytes (no qualifiers, unlike text), and the bytes
-        are the image's own."""
-        block = gr.guard_image_block(PNG)
-        assert block == {"guardContent": {"image": {"format": "png", "source": {"bytes": PNG["image"]["source"]["bytes"]}}}}
-        assert block["guardContent"]["image"]["source"] is not PNG["image"]["source"]
-
-    def test_without_a_guardrail_the_images_pass_through_and_with_one_every_image_is_guarded(self):
-        """Once any block of a message is tagged the guardrail evaluates the tagged blocks only, so with a guardrail
-        no image may stay an untagged image block."""
+    def test_images_stay_plain_image_blocks_with_or_without_a_guardrail(self):
+        """Amazon Bedrock refuses a guardContent image block in a Region whose guardrails do not evaluate images
+        (#2778), so an image is never tagged: with a guardrail configured the images are the Converse image blocks
+        as given, in order, and no guard_image_block helper remains."""
         second = {"image": {"format": "png", "source": {"bytes": b"\x02" * 8}}}
         assert gr.user_image_blocks([PNG, second], None) == [PNG, second]
         guarded = gr.user_image_blocks([PNG, second], CONFIG)
-        assert [list(block) for block in guarded] == [["guardContent"], ["guardContent"]]
-        assert [block["guardContent"]["image"]["source"]["bytes"] for block in guarded] == [
-            PNG["image"]["source"]["bytes"], second["image"]["source"]["bytes"]]
+        assert guarded == [PNG, second]
+        assert [list(block) for block in guarded] == [["image"], ["image"]]
         assert gr.user_image_blocks([], CONFIG) == [] and gr.user_image_blocks([], None) == []
+        assert not hasattr(gr, "guard_image_block")
+
+    def test_with_a_guardrail_the_text_is_guarded_and_the_images_are_not(self):
+        """The message a guarded caller composes: the untrusted text in a guardContent text block, the images
+        after it as plain image blocks, and no guardContent block that carries an image."""
+        content = gr.user_content_blocks("instruction", "untrusted", CONFIG) + gr.user_image_blocks([PNG], CONFIG)
+        assert content == [{"text": "instruction"},
+                           {"guardContent": {"text": {"text": "untrusted", "qualifiers": ["guard_content"]}}},
+                           PNG]
+        assert not any("image" in block.get("guardContent", {}) for block in content)
 
 
 @pytest.mark.unit
@@ -431,3 +435,108 @@ class TestAssessmentLines:
 
     def test_the_unconfigured_warning_names_the_embedding_consequence_too(self):
         assert "embedded text is not masked" in gr.GUARDRAIL_UNCONFIGURED_WARNING
+
+
+class _FakeClock:
+    """A monotonic clock that only moves when the pacer sleeps (or the test advances it)."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.sleeps = []
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def _pacer(clock, remaining_ms=None, units_per_second=25):
+    pacer = gr.ApplyGuardrailPacer(units_per_second=units_per_second, clock=clock.clock, sleep=clock.sleep)
+    pacer.remaining_ms = remaining_ms
+    return pacer
+
+
+@pytest.mark.unit
+class TestApplyGuardrailPacing:
+    def test_text_units_round_up_per_text_with_at_least_one_each(self):
+        assert gr.text_units(["a" * 1_000]) == 1
+        assert gr.text_units(["a" * 1_001]) == 2
+        assert gr.text_units(["", None, "x"]) == 3
+        assert gr.text_units(["a" * 20_000]) == 20
+
+    def test_calls_within_one_second_of_quota_go_out_without_waiting(self):
+        clock = _FakeClock()
+        pacer = _pacer(clock)
+        assert pacer.acquire(20) == 0.0
+        assert pacer.acquire(5) == 0.0
+        assert clock.sleeps == []
+
+    def test_back_to_back_full_batches_are_spaced_to_the_quota(self):
+        clock = _FakeClock()
+        pacer = _pacer(clock)
+        for _ in range(5):
+            pacer.acquire(20)
+        # 100 text units at 25 per second: the first 25 are free, so the last unit goes out 3 seconds later.
+        assert sum(clock.sleeps) == pytest.approx(3.0)
+        assert all(wait <= 1.0 for wait in clock.sleeps)
+
+    def test_time_that_passed_between_calls_is_not_waited_again(self):
+        clock = _FakeClock()
+        pacer = _pacer(clock)
+        pacer.acquire(20)
+        clock.now += 1.0
+        assert pacer.acquire(20) == 0.0
+
+    def test_a_call_larger_than_one_second_of_quota_waits_for_a_full_bucket_and_leaves_a_debt(self):
+        clock = _FakeClock()
+        pacer = _pacer(clock)
+        assert pacer.acquire(50) == 0.0
+        # 25 units of debt plus 1 unit needed: 26 units at 25 per second.
+        assert pacer.acquire(1) == pytest.approx(26 / 25)
+
+    def test_no_wait_that_would_reach_into_the_reserve_of_the_invocation(self):
+        clock = _FakeClock()
+        remaining = [gr.APPLY_GUARDRAIL_PACING_RESERVE_MS + 100]
+        pacer = _pacer(clock, remaining_ms=lambda: remaining[0])
+        pacer.acquire(25)
+        assert pacer.acquire(25) == 0.0 and clock.sleeps == []
+        remaining[0] = gr.APPLY_GUARDRAIL_PACING_RESERVE_MS + 5_000
+        assert pacer.acquire(1) > 0.0
+
+    def test_an_unreadable_remaining_time_does_not_stop_the_pacing(self):
+        clock = _FakeClock()
+
+        def broken():
+            raise RuntimeError("no context")
+
+        pacer = _pacer(clock, remaining_ms=broken)
+        pacer.acquire(25)
+        assert pacer.acquire(25) == pytest.approx(1.0)
+
+    def test_a_remaining_time_that_is_not_a_number_does_not_stop_the_pacing(self):
+        clock = _FakeClock()
+        pacer = _pacer(clock, remaining_ms=lambda: "soon")
+        pacer.acquire(25)
+        assert pacer.acquire(25) == pytest.approx(1.0)
+
+    def test_every_apply_guardrail_call_goes_through_the_module_pacer(self, monkeypatch):
+        clock = _FakeClock()
+        monkeypatch.setattr(gr, "APPLY_GUARDRAIL_PACER", _pacer(clock))
+        texts = ["a" * 2_000] * 30
+        client = _Client(*[_apply() for _ in gr.apply_guardrail_batches(texts)])
+        verdicts = gr.apply_guardrail_to_texts(client, CONFIG, texts)
+        assert len(verdicts) == 30 and len(client.calls) == 3
+        # 60 text units in three calls of 20: the first 25 are free, the rest go out at 25 per second.
+        assert sum(clock.sleeps) == pytest.approx(35 / 25)
+
+    def test_the_re_evaluation_of_a_blocked_batch_is_paced_too(self, monkeypatch):
+        clock = _FakeClock()
+        monkeypatch.setattr(gr, "APPLY_GUARDRAIL_PACER", _pacer(clock, units_per_second=2))
+        blocked = _apply(outputs=["Blocked."], assessments=[h.prompt_attack_assessment()])
+        client = _Client(blocked, _apply(), _apply())
+        gr.apply_guardrail_to_texts(client, CONFIG, ["attack", "plain"])
+        assert len(client.calls) == 3
+        # 2 + 1 + 1 units at 2 per second with a bucket of 2: the two single-text calls each wait half a second.
+        assert clock.sleeps == [pytest.approx(0.5), pytest.approx(0.5)]
