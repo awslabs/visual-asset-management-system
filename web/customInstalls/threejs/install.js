@@ -9,7 +9,9 @@ const path = require("path");
 const { checkViewerEnabled } = require("../utility/checkViewerEnabled");
 
 // Configurations
-const viewerId = "threejs-viewer";
+// The Point Cloud Labels viewer draws with this bundle's three.js and OrbitControls, so the bundle is
+// built when either viewer is enabled.
+const viewerIds = ["threejs-viewer", "point-cloud-labels-viewer"];
 const npmPackageDir = "./customInstalls/threejs";
 const npmRepoSourceDestDir = "./customInstalls/threejs/node_modules";
 const bundleSourceDir = "./customInstalls/threejs/dist";
@@ -131,8 +133,10 @@ const main = async () => {
         await previousCleanUp();
 
         // Check if viewer is enabled in config
-        if (!checkViewerEnabled(viewerId)) {
-            console.log(`ThreeJS: Viewer "${viewerId}" is disabled in viewerConfig.json`);
+        if (!viewerIds.some((viewerId) => checkViewerEnabled(viewerId))) {
+            console.log(
+                `ThreeJS: Viewers "${viewerIds.join('", "')}" are disabled in viewerConfig.json`
+            );
             console.log("ThreeJS: Skipping installation");
             console.log("=".repeat(60));
             return;
