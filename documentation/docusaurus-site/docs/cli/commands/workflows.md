@@ -211,18 +211,27 @@ vamscli workflow trigger set -d my-db -w my-workflow \
 vamscli workflow trigger set -d my-db -w my-workflow \
     --default-template-ids '{"global:conversion-3d-basic": "convert-to-glb"}' --enable
 
+# Skip assets that hold a capability (repeat the option for each id); a manual run still works
+vamscli workflow trigger set -d my-db -w my-workflow \
+    --exclude-asset-capability myCapabilityA --exclude-asset-capability myCapabilityB
+
+# Clear the list
+vamscli workflow trigger set -d my-db -w my-workflow --clear-exclude-asset-capabilities
+
 # Delete
 vamscli workflow trigger delete -d my-db -w my-workflow -t fileUpload
 ```
 
-| Option (set)                  | Description                                                           |
-| ----------------------------- | --------------------------------------------------------------------- |
-| `-t, --trigger-type`          | Trigger type (default `fileUpload`)                                   |
-| `--input-file-filters`        | `{allow: [...], exclude: [...]}` glob/ext/path filters as inline JSON |
-| `--input-file-filters-file`   | The same filters read from a JSON file                                |
-| `--default-template-ids`      | Map of `pipelineDatabaseId:pipelineId → templateId` as inline JSON    |
-| `--default-template-ids-file` | The same map read from a JSON file                                    |
-| `--enable / --disable`        | Whether the trigger auto-fires (default enabled)                      |
+| Option (set)                         | Description                                                                                                                                        |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-t, --trigger-type`                 | Trigger type (default `fileUpload`)                                                                                                                |
+| `--input-file-filters`               | `{allow: [...], exclude: [...]}` glob/ext/path filters as inline JSON                                                                              |
+| `--input-file-filters-file`          | The same filters read from a JSON file                                                                                                             |
+| `--default-template-ids`             | Map of `pipelineDatabaseId:pipelineId → templateId` as inline JSON                                                                                 |
+| `--default-template-ids-file`        | The same map read from a JSON file                                                                                                                 |
+| `--exclude-asset-capability`         | Capability id (repeatable, at most 16): an upload to an asset that holds any listed capability does not fire the trigger. Replaces the stored list |
+| `--clear-exclude-asset-capabilities` | Remove every excluded capability id. Cannot be combined with `--exclude-asset-capability`                                                          |
+| `--enable / --disable`               | Whether the trigger auto-fires (default enabled)                                                                                                   |
 
 | Option (list)      | Description                                                                   |
 | ------------------ | ----------------------------------------------------------------------------- |
@@ -234,6 +243,12 @@ vamscli workflow trigger delete -d my-db -w my-workflow -t fileUpload
 A workflow may carry several triggers of one base type, so the listing serves one bounded page and
 reports a `NextToken` while more remain. Without `--auto-paginate` the human output prints that token
 so it can be followed with `--starting-token`; the two flags cannot be combined.
+
+`workflow trigger set` without `--exclude-asset-capability` or `--clear-exclude-asset-capabilities` keeps the
+trigger's stored list. `workflow trigger get` shows the list as `Excluded asset capabilities`, and
+`workflow trigger list` appends it to each trigger that has one; `--json-output` returns the field under
+`triggerConfig.excludeAssetCapabilities`. The triggers of system workflows are deployment-owned: their list is
+read-only.
 
 `workflow trigger set` is refused on an archived workflow; run `workflow unarchive` first.
 `workflow trigger delete` still works on an archived workflow.

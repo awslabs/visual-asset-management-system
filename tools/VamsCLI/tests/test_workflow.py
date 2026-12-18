@@ -1093,3 +1093,92 @@ class TestSystemWorkflowSurface:
         payload = json.loads(result.stdout)
         assert payload == {"error": message, "error_type": "InvalidWorkflowTriggerDataError"}
         assert self.TRIGGER_HINT not in result.output
+
+
+class TestTriggerCapabilityExclusion:
+    """`workflow trigger set --exclude-asset-capability` / `--clear-exclude-asset-capabilities`, and the
+    list shown by `trigger get` and `trigger list`. Ids are made up."""
+
+    SET = ['workflow', 'trigger', 'set', '-d', 'db1', '-w', 'wf1']
+
+    def _set(self, cli_runner, generic_command_mocks, *extra):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].set_workflow_trigger.return_value = {
+                'message': {'triggerType': 'fileUpload', 'enabled': True}}
+            result = cli_runner.invoke(cli, self.SET + list(extra))
+            calls = mocks['api_client'].set_workflow_trigger.call_args_list
+        return result, (calls[0].args[3] if calls else None)
+
+    def test_the_option_is_repeatable_and_sent_as_a_list(self, cli_runner, generic_command_mocks):
+        result, body = self._set(cli_runner, generic_command_mocks,
+                                 '--exclude-asset-capability', 'testCapA',
+                                 '--exclude-asset-capability', 'testCapB')
+        assert result.exit_code == 0
+        assert body['excludeAssetCapabilities'] == ['testCapA', 'testCapB']
+
+    def test_omitting_the_option_sends_no_field_so_the_stored_list_is_kept(
+            self, cli_runner, generic_command_mocks):
+        result, body = self._set(cli_runner, generic_command_mocks, '--enable')
+        assert result.exit_code == 0
+        assert 'excludeAssetCapabilities' not in body
+
+    def test_clear_sends_an_empty_list(self, cli_runner, generic_command_mocks):
+        result, body = self._set(cli_runner, generic_command_mocks, '--clear-exclude-asset-capabilities')
+        assert result.exit_code == 0
+        assert body['excludeAssetCapabilities'] == []
+
+    def test_the_two_options_cannot_be_combined(self, cli_runner, generic_command_mocks):
+        result, body = self._set(cli_runner, generic_command_mocks, '--exclude-asset-capability',
+                                 'testCapA', '--clear-exclude-asset-capabilities')
+        assert result.exit_code != 0
+        assert body is None
+
+    @pytest.mark.parametrize('ids', [['Bad-id'], ['ab'], ['testCapA', 'testCapA'],
+                                     [f'testCap{chr(97 + i)}' for i in range(17)]])
+    def test_an_invalid_list_is_refused_before_any_request(self, cli_runner, generic_command_mocks, ids):
+        extra = [arg for i in ids for arg in ('--exclude-asset-capability', i)]
+        result, body = self._set(cli_runner, generic_command_mocks, *extra)
+        assert result.exit_code != 0
+        assert body is None
+
+    def test_other_options_behave_as_before(self, cli_runner, generic_command_mocks):
+        result, body = self._set(cli_runner, generic_command_mocks,
+                                 '--input-file-filters', '{"allow": ["*.glb"], "exclude": []}', '--disable')
+        assert result.exit_code == 0
+        assert body == {'enabled': False, 'inputFileFilters': {'allow': ['*.glb'], 'exclude': []}}
+
+    def test_get_shows_the_list(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow_trigger.return_value = {'message': {
+                'triggerType': 'fileUpload', 'enabled': True,
+                'triggerConfig': {'inputFileFilters': {'allow': ['*.glb']},
+                                  'excludeAssetCapabilities': ['testCapA', 'testCapB']}}}
+            result = cli_runner.invoke(cli, ['workflow', 'trigger', 'get', '-d', 'db1', '-w', 'wf1'])
+        assert result.exit_code == 0
+        assert 'Excluded asset capabilities: testCapA, testCapB' in result.output
+
+    def test_get_says_none_when_the_trigger_has_no_exclusion(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow_trigger.return_value = {'message': {
+                'triggerType': 'fileUpload', 'enabled': True, 'triggerConfig': {}}}
+            result = cli_runner.invoke(cli, ['workflow', 'trigger', 'get', '-d', 'db1', '-w', 'wf1'])
+        assert 'Excluded asset capabilities: (none)' in result.output
+
+    def test_get_json_output_carries_the_field(self, cli_runner, generic_command_mocks):
+        message = {'triggerType': 'fileUpload', 'enabled': True,
+                   'triggerConfig': {'excludeAssetCapabilities': ['testCapA']}}
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow_trigger.return_value = {'message': message}
+            result = cli_runner.invoke(cli, ['workflow', 'trigger', 'get', '-d', 'db1', '-w', 'wf1',
+                                             '--json-output'])
+        assert json.loads(result.stdout) == message
+
+    def test_list_names_the_excluded_capabilities(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].list_workflow_triggers.return_value = {'message': {'Items': [
+                {'triggerType': 'fileUpload', 'enabled': True,
+                 'triggerConfig': {'excludeAssetCapabilities': ['testCapA']}},
+                {'triggerType': 'fileUpload#b', 'enabled': True, 'triggerConfig': {}}]}}
+            result = cli_runner.invoke(cli, ['workflow', 'trigger', 'list', '-d', 'db1', '-w', 'wf1'])
+        assert 'fileUpload (enabled=True) excludes capabilities: testCapA' in result.output
+        assert 'fileUpload#b (enabled=True)\n' in result.output + '\n'
