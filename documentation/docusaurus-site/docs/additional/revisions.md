@@ -43,6 +43,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 -   Behavior changes to review before upgrading:
     -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm on the metric filter `{ $.event = "guardrail_intervention" }`: the filter also counts the video windows the Amazon Bedrock guardrail blocks, so the alarm can fire for a video upload. (issue #2691)
+    -   Deployments with the Image to 3D pipeline: an input image of more than 100,000,000 pixels, or a subject whose framed image would be larger than that (for example 8,600 x 2,000, which frames to 10,116 x 10,116 at the default framing ratio), is refused on every model before the model loads. v2.7.0 could run such an image. (PR #2774, PR #2797)
 
 **Breaking changes:**
 
@@ -55,6 +56,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Uninstall guide selects only its own deployment** — The uninstall guide reads the tables, repositories, user pool and OpenSearch domain to delete from the stack's AWS CloudFormation record and computes the OpenSearch Serverless names, rather than matching names with `contains()`, which also selected other deployments' resources. (issue #2766)
 -   **Potree viewer on a file an earlier step wrote** — The Point Cloud Potree Viewer pipeline, run as a later workflow step on a file an earlier step of the same run wrote, fails the step with a message that the file is not an asset file yet and has no viewer data location, instead of a `not enough values to unpack` error. (issue #2700)
 -   **Unreadable 3D input skips its render with a warning** — The SYSTEM GenAI metadata pipeline's 3D render step records a file its reader cannot read, such as a text file named `.las` or `.ply`, as a skipped render with the warning `The input could not be read as a <extension> file (<error type>)` in the analysis manifest, and logs it with a shortened detail at WARNING, instead of failing with an unhandled error. (issue #2666)
+-   **Image to 3D input pixel cap** — The Image to 3D input check refuses an image of more than 100,000,000 pixels from its header, before any pixel is decoded, and the TRELLIS.2 driver script applies the same Pillow limit and fails on a decompression-bomb warning. (PR #2774)
+-   **Image to 3D framed image pixel cap** — The Image to 3D framing step refuses a framed image of more than 100,000,000 pixels before any padded image is built. Framing pads the subject to a square without scaling it down, so a large subject or a small framing ratio can produce a frame larger than the input; the run now fails at framing with the frame size and the cap instead of after the model has loaded. (PR #2797)
 
 **Other changes:**
 
