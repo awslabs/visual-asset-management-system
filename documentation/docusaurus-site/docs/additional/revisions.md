@@ -60,6 +60,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 -   **Dependency security update: vite** — `vite` 8.3.7 resolves a security advisory (GHSA-p4f5-76q4-ffq7) in the `web/` build tooling and development server. (issue #2819)
 -   **Tests** — The backend unit tests send no real AWS request: the test setup refuses any request that neither moto nor a stub answered and fails the test that sent it, so a run gives the same result with or without AWS credentials. (PR #2761, PR #2767)
+-   **Image to 3D dependency security updates** — The TripoSR and Step1X-3D images install Pillow 13.0.0 (from 10.1.0 and 10.3.0), Step1X-3D installs pytorch-lightning 2.6.6 (from 2.2.4) and SAM 3D installs lightning 2.6.6 (from 2.3.3). The TripoSR and Step1X-3D images no longer install gradio, which only the upstream demo apps import, and Step1X-3D no longer installs spaces. SAM 3D keeps Pillow 11.3.0, because its inference module imports gradio, which caps Pillow below 13 for the transformers version the model needs. (PR #2772)
 
 **Known issues:**
 
