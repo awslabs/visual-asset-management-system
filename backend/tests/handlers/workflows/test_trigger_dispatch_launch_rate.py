@@ -211,6 +211,32 @@ class TestLoadShapes:
         assert max(h.per_minute("a1").values()) <= 30
         assert h.sends >= total - 30
 
+    def test_every_started_launch_is_counted_once_in_the_minute_it_started(self, table):
+        """The counting rule: a launch is counted when it starts (a first attempt or a replay of a deferred
+        one), in the UTC minute of that start; a deferral counts nothing. A burst of 45 against a cap of 30
+        is therefore spread over later minutes by the replays, and the counter rows of ALL minutes add up to
+        the launches started. Rows read only for the first minutes of the burst sum to less."""
+        h = Harness(table, _rate(perWorkflowPerMinute=30, perAssetPerMinute=40), seed=11)
+        burst = [h.upload_message("a1", f"f{n}.png") for n in range(45)]
+        for i in range(0, 45, 5):
+            h.step(burst[i:i + 5])
+        _drain_and_account(h, 45)
+        rows = table.scan()["Items"]
+        workflow_rows = {int(r["lockKey"].rsplit("|", 1)[1]): int(r["launchCount"])
+                         for r in rows if "|workflow|" in r["lockKey"]}
+        asset_rows = {int(r["lockKey"].rsplit("|", 1)[1]): int(r["launchCount"])
+                      for r in rows if "|asset|" in r["lockKey"]}
+        started = h.per_minute()
+        assert workflow_rows == dict(started)
+        assert asset_rows == dict(started)  # a give-back after a refusal leaves no stray count
+        assert sum(workflow_rows.values()) == 45
+        assert max(workflow_rows.values()) <= 30
+        first_minute = int(START // 60)
+        # Replays of deferred launches start in later minutes; rows read only up to the minute the burst
+        # ended in miss them.
+        assert len(workflow_rows) >= 2
+        assert sum(c for m, c in workflow_rows.items() if m == first_minute) < 45
+
     def test_s3_fifty_assets_at_a_moderate_rate(self, table):
         """50 assets, one file per 10 s each, for 2 minutes, perAssetPerMinute 4 and perWorkflowPerMinute 150."""
         h = Harness(table, _rate(perAssetPerMinute=4, perWorkflowPerMinute=150), seed=5)

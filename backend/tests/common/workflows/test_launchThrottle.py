@@ -183,7 +183,8 @@ class TestLimiter:
             assert int(item["expiresAt"]) <= clock.t + 60 + lt.COUNTER_TTL_SECONDS
 
     def test_concurrent_launches_never_pass_the_cap(self, table):
-        limiter = lt.LaunchRateLimiter(table, Clock())
+        # DynamoDB evaluates the condition and writes atomically; moto does not, so serialize each call.
+        limiter = lt.LaunchRateLimiter(_SerializedTable(table), Clock())
         rate = lt.LaunchRate(None, 20)
         results = []
 
