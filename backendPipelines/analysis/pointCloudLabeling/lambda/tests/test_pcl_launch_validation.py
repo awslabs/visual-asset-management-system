@@ -20,7 +20,8 @@ import pcl_test_support as support  # noqa: E402
 
 VAMS_EXECUTE = "vamsExecutePointCloudLabelingPipeline.py"
 RENDERED = {"definitionVersion": 1, "architecture": "fcaf3d_scannet", "confidence": 0.5, "coordFrame": "z-up",
-            "downsampleVoxelM": 0.02, "maxPoints": 20000000, "useColor": True, "useIntensity": False}
+            "downsampleVoxelM": 0.02, "maxPoints": 20000000, "useColor": True, "useIntensity": False,
+            "viewerTiles": True}
 
 BAD_VALUES = [
     ("confidence", -0.01), ("confidence", 1.01), ("confidence", "0.5"), ("confidence", True),

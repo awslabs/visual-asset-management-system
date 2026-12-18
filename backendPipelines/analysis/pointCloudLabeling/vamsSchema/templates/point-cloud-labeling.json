@@ -3,7 +3,7 @@
     "templateName": "Point cloud labeling",
     "description": "Detect objects in one point cloud with a 3D detection model whose weights the deployment administrator supplied.",
     "configFormat": "json",
-    "configBody": "{\"definitionVersion\":1,\"architecture\":\"{{ARCHITECTURE}}\",\"confidence\":{{CONFIDENCE}},\"coordFrame\":\"{{COORD_FRAME}}\",\"downsampleVoxelM\":{{DOWNSAMPLE_VOXEL_M}},\"maxPoints\":{{MAX_POINTS}},\"useColor\":{{USE_COLOR}},\"useIntensity\":{{USE_INTENSITY}}}",
+    "configBody": "{\"definitionVersion\":1,\"architecture\":\"{{ARCHITECTURE}}\",\"confidence\":{{CONFIDENCE}},\"coordFrame\":\"{{COORD_FRAME}}\",\"downsampleVoxelM\":{{DOWNSAMPLE_VOXEL_M}},\"maxPoints\":{{MAX_POINTS}},\"useColor\":{{USE_COLOR}},\"useIntensity\":{{USE_INTENSITY}},\"viewerTiles\":{{VIEWER_TILES}}}",
     "isDefault": true,
     "allowCustomEdit": true,
     "inputInstructions": "Select one point cloud file (.e57, .las, .laz, .ply). The run writes <file>.detections.json beside it and records the detection count and the classes found as file attributes. The detection model and its weights are set by your deployment administrator; this form chooses only how the run uses them. The run fails before it starts if no weights are configured.",
@@ -65,6 +65,14 @@
             "default": false,
             "label": "Use intensity",
             "description": "Feed the intensity channel to the model when the file has it."
+        },
+        {
+            "tagKey": "VIEWER_TILES",
+            "type": "boolean",
+            "required": false,
+            "default": true,
+            "label": "Write viewer tiles",
+            "description": "After the run, write a thinned copy of the point cloud (at most 5 million points) beside the file's other viewer data, so the Point Cloud Labels viewer can draw the cloud under the boxes. A failure here never fails the run. Turn it off to skip the extra read of the file and the extra storage."
         }
     ]
 }

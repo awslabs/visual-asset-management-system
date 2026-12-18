@@ -370,7 +370,7 @@ def test_the_work_folder_is_removed_on_success_and_on_failure(job, up):
     assert not _leftovers(job)
 
 
-def test_the_input_file_is_deleted_before_upload(job, monkeypatch):
+def test_the_input_file_is_deleted_before_upload_when_no_tile_step_runs(job, monkeypatch):
     seen = {}
     original = stubs.FakeS3Client.put_object
 

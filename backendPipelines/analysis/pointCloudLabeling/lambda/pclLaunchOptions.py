@@ -38,6 +38,7 @@ DEFAULTS = {
     "maxPoints": 20_000_000,
     "useColor": True,
     "useIntensity": False,
+    "viewerTiles": True,
 }
 
 # The keys a template body may carry. `definitionVersion` is the definition format; the rest are run options.
@@ -136,7 +137,7 @@ def parse_run_options(configuration):
             f"maxPoints must be a whole number from {MAX_POINTS_FLOOR:,} to {MAX_POINTS_CEILING:,}, "
             f"not {_short(max_points)}.")
 
-    for key in ("useColor", "useIntensity"):
+    for key in ("useColor", "useIntensity", "viewerTiles"):
         if not isinstance(options[key], bool):
             raise LaunchOptionsError(f"{key} must be true or false, not {_short(options[key])}.")
 
@@ -146,6 +147,31 @@ def parse_run_options(configuration):
 def _short(value):
     text = json.dumps(value) if not isinstance(value, str) else repr(value)
     return text if len(text) <= 40 else text[:37] + "..."
+
+
+VIEWER_TILES_FOLDER = "PointCloudLabels"  # the web package declares the same folder name
+
+
+def viewer_tiles_location(aux_preview_s3_path):
+    """The auxiliary-bucket folder the container writes viewer tiles to, as ``(bucket, objectDir)``, or ``None``.
+
+    ``aux_preview_s3_path`` is the manifest's per-file preview location, ``s3://<bucket>/<key>``. The
+    key ends in ``preview`` when the pipeline's ``auxPreviewPipelineSuffix`` is not registered yet and in
+    ``preview/PointCloudLabels`` when it is. Any other shape, a path with a control character or a ``..``
+    segment, or an empty value gives ``None``: a run without a trusted location writes no tiles and does
+    not fail. ``objectDir`` ends in ``/preview/PointCloudLabels/``."""
+    path = aux_preview_s3_path if isinstance(aux_preview_s3_path, str) else ""
+    if not path.startswith("s3://") or _CONTROL_CHARACTER.search(path):
+        return None
+    bucket, _, key = path[len("s3://"):].partition("/")
+    key = key.rstrip("/")
+    if not bucket or not key or any(part in ("", "..") for part in key.split("/")):
+        return None
+    if key.endswith("/preview"):
+        key = f"{key}/{VIEWER_TILES_FOLDER}"
+    if not key.endswith(f"/preview/{VIEWER_TILES_FOLDER}"):
+        return None
+    return bucket, key + "/"
 
 
 def deployer_flag(environ, name):

@@ -61,7 +61,7 @@ def execute_pipeline(input_s3_asset_file_path, output_s3_asset_files_path, outpu
                      input_metadata_s3_location, input_configuration_s3_location, external_task_token,
                      executing_userName, executing_requestContext, orchestration_event_prefix="",
                      input_bucket_region="", output_bucket_region="", input_version_id="",
-                     input_asset=None, run_options=None):
+                     input_asset=None, run_options=None, aux_preview_s3_path=""):
 
     input_asset = input_asset or {}
     messagePayload = {
@@ -89,6 +89,9 @@ def execute_pipeline(input_s3_asset_file_path, output_s3_asset_files_path, outpu
         "inputAssetRootBucket": input_asset.get("assetRootBucket") or "",
         # The run options this function validated; constructPipeline validates them again.
         "runOptions": run_options or {},
+        # The input file's own auxiliary preview location from the manifest, where the container writes
+        # the viewer tiles (empty without a manifest: no tiles).
+        "auxPreviewS3Path": aux_preview_s3_path or "",
         "sfnExternalTaskToken": external_task_token,
         "executingUserName": executing_userName,
         "executingRequestContext": executing_requestContext,
@@ -249,6 +252,7 @@ def lambda_handler(event, context):
             input_version_id=resolved['inputVersionId'],
             input_asset=(resolved['inputFiles'] or [None])[0],
             run_options=run_options,
+            aux_preview_s3_path=resolved.get('auxPreviewS3Path', ''),
         )
 
         return {

@@ -220,6 +220,8 @@ def lambda_handler(event, context):
         "inputAssetRootBucket": event.get("inputAssetRootBucket", ""),
         # The run options vamsExecute validated; constructPipeline validates them again.
         "runOptions": event.get("runOptions", {}),
+        # The input file's auxiliary preview location (manifest), where the container writes viewer tiles.
+        "auxPreviewS3Path": event.get("auxPreviewS3Path", ""),
         # The pipeline's event prefix carries the workflow and pipeline execution ids the container
         # records in its output.
         "orchestrationEventPrefix": orchestration_event_prefix,
