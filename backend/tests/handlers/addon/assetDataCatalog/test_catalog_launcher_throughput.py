@@ -95,9 +95,10 @@ class TestAssetGate:
                           "nextSince": "2026-12-17T10:00:00Z"})
         _run(launcher, _record(body=WHOLE))
         [promote] = launcher.state_table.update_item.call_args_list
-        assert promote.kwargs["ConditionExpression"] == (
-            "nextWholeAssetRunId = :run AND attribute_not_exists(pendingWholeAssetRunId)")
-        assert promote.kwargs["ExpressionAttributeValues"][":since"] == "2026-12-17T10:00:00Z"
+        # The condition's behaviour against a real table is test_promotion_against_a_real_table; here, what it names.
+        values = promote.kwargs["ExpressionAttributeValues"]
+        assert values[":run"] == "r2" and ":stale" not in values
+        assert values[":since"] == "2026-12-17T10:00:00Z"
         assert "REMOVE plannedAt, nextWholeAssetRunId" in promote.kwargs["UpdateExpression"]
         launcher.lambda_client.invoke.assert_called_once()
         assert _result(launcher) == "launched"

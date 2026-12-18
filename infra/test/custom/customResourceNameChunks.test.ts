@@ -124,7 +124,7 @@ describe("a fork's custom resource name", () => {
         const forkChunk = all.find((c) => FORK_KEY in c.parsed.m)!;
         expect(Object.keys(forkChunk.parsed.m)).toEqual([FORK_KEY]);
         expect(all.map((c) => Object.keys(c.parsed.m).length)).toEqual([
-            13, 13, 13, 13, 10, 9, 13, 3, 1,
+            13, 13, 13, 13, 11, 8, 15, 1, 1,
         ]);
         // (The add-on chunk of the shipped Asset Data Catalog is the first 1, the fork's the second.)
         // No nested stack waits for a chunk.

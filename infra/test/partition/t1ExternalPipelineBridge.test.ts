@@ -412,7 +412,7 @@ describe("SSM integration surface", () => {
                 )
             ).toEqual([]);
         }
-        // 78 registry parameters (ResourceNamesBuilder, including the audit log queries table and the
+        // 80 registry parameters (ResourceNamesBuilder, including the audit log queries table and the
         // two legacy comment and subscription table names) + the three late-bound ones here (the
         // workflow role ARN, the import function and the copy engine function) + the deploy-time
         // values (the OpenSearch endpoint and two index names, the web URL and, with Amazon Location
@@ -420,13 +420,13 @@ describe("SSM integration surface", () => {
         const searchOffCount = searchOff ? 1 : 0;
         const deployTimeValues = locationOff ? 4 : 5;
         // The Asset Data Catalog add-on ships on in the commercial template and publishes the name of
-        // its query results bucket and of its two tables.
-        const addonNames = name === "commercial" ? 3 : 0;
+        // its query results bucket.
+        const addonNames = name === "commercial" ? 1 : 0;
         expect(names.length).toBeGreaterThanOrEqual(
-            81 + deployTimeValues + addonNames - searchOffCount
+            83 + deployTimeValues + addonNames - searchOffCount
         );
         expect(names.length).toBeLessThanOrEqual(
-            83 + deployTimeValues + addonNames - searchOffCount
+            85 + deployTimeValues + addonNames - searchOffCount
         );
     });
 
