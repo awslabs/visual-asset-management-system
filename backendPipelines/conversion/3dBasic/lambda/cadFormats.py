@@ -132,6 +132,9 @@ def refusal_text(name, extension, size_bytes, limit_bytes, largest_vcpu, largest
                 f"(a limit of the Revit reader, whatever the job size). Purge unused data from the model or "
                 f"split it, and run the conversion again.")
     where = f"{largest_vcpu} vCPU and {largest_gib} GiB"
-    return (f"{name} is {_mb(size_bytes)}, over the {_mb(limit_bytes)} limit for converting {label} "
+    text = (f"{name} is {_mb(size_bytes)}, over the {_mb(limit_bytes)} limit for converting {label} "
             f"({extension}) files on the largest job size available ({where}). The limit is set by the job "
-            f"memory. Reduce the model's size and run the conversion again.")
+            f"memory.")
+    if fam == FAMILY_REVIT:
+        text += " (A Revit file must also stay under 2 GiB, whatever the job size.)"
+    return text + " Reduce the model's size and run the conversion again."

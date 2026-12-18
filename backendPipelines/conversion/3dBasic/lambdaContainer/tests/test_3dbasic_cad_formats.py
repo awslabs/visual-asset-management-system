@@ -164,3 +164,28 @@ class TestTheSizeCheckRefusals:
 
     def test_an_input_inside_the_limit_is_admitted(self):
         assert cad_formats.check_size("a.prt", ".prt", 100 * 1024 ** 2, 30 * 1024 ** 3) > 100 * 1024 ** 2
+
+
+@pytest.mark.unit
+class TestTheFailureMessages:
+    @pytest.mark.parametrize("signal_number", [6, 11, 25])
+    def test_a_limit_signal_names_the_memory_or_disk_limit(self, signal_number):
+        text = cad_formats.signal_message("a.prt", signal_number)
+        assert f"signal {signal_number}" in text and "memory or disk limit" in text
+
+    def test_another_signal_is_named_without_a_cause(self):
+        text = cad_formats.signal_message("a.prt", 15)
+        assert "signal 15" in text and "limit" not in text
+
+    def test_an_allocation_failure_in_the_output_names_memory(self):
+        text = cad_formats.failure_message("a.prt", {}, "terminate called after throwing std::bad_alloc")
+        assert "ran out of memory" in text
+
+    def test_the_exit_status_is_the_code_when_the_output_has_none(self):
+        assert "failed with code 3" in cad_formats.failure_message("a.prt", {}, "", 3)
+        assert "failed with code 7" in cad_formats.failure_message("a.prt", {"errorCode": 7}, "", 3)
+
+    def test_a_revit_file_over_the_job_limit_says_the_2_gib_rule_too(self):
+        text = cad_formats.refusal_text("p.rvt", ".rvt", 2 * 1024 ** 3 - 1, 1454 * 1024 ** 2, 16, 120)
+        assert "under 2 GiB" in text and "p.rvt" in text
+        assert "under 2 GiB" not in cad_formats.refusal_text("p.dwg", ".dwg", 5, 3, 16, 120)

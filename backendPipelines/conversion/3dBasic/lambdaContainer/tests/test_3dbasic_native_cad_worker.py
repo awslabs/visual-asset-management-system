@@ -170,7 +170,8 @@ class TestTheRunLimits:
         result = native_cad.run_converter([sys.executable, "-c", script], str(tmp_path), 2, {"PATH": os.environ["PATH"]},
                                           None, None)
         assert result.timed_out is True
-        assert len(result.output) == native_cad.OUTPUT_READ_BYTES
+        assert len(result.output) == native_cad.OUTPUT_READ_BYTES + len(native_cad.OUTPUT_CUT_MARK)
+        assert native_cad.OUTPUT_CUT_MARK in result.output
         assert __import__("time").monotonic() - started < 20
 
     def test_the_real_runner_returns_the_exit_status_and_output(self, tmp_path):

@@ -190,9 +190,12 @@ def refusal_text(name, extension, size_bytes, limit_bytes, largest_vcpu, largest
                 f"(a limit of the Revit reader, whatever the job size). Purge unused data from the model or "
                 f"split it, and run the conversion again.")
     where = f"{largest_vcpu} vCPU and {largest_gib} GiB"
-    return (f"{name} is {_mb(size_bytes)}, over the {_mb(limit_bytes)} limit for converting {label} "
+    text = (f"{name} is {_mb(size_bytes)}, over the {_mb(limit_bytes)} limit for converting {label} "
             f"({extension}) files on the largest job size available ({where}). The limit is set by the job "
-            f"memory. Reduce the model's size and run the conversion again.")
+            f"memory.")
+    if fam == FAMILY_REVIT:
+        text += " (A Revit file must also stay under 2 GiB, whatever the job size.)"
+    return text + " Reduce the model's size and run the conversion again."
 
 
 def check_size(name, extension, size_bytes, task_memory_bytes, task_vcpu=None):
@@ -359,12 +362,34 @@ def has_geometry(report):
     return bool((report.get("meshes") or 0) + (report.get("curves") or 0))
 
 
-def failure_message(name, report):
-    """The plain message of a converter failure, from its parsed answer."""
+# Signals that end a process which reached a limit the worker set: SIGABRT (6, an allocation failure that
+# aborts), SIGSEGV (11, the converter does not handle a failed allocation) and SIGXFSZ (25, the file-size limit).
+LIMIT_SIGNALS = (6, 11, 25)
+_MEMORY_FAILURE = re.compile(r"bad_alloc|Cannot allocate memory|MemoryError|out of memory", re.IGNORECASE)
+
+
+def signal_message(name, signal_number):
+    """The message of a converter ended by a signal, naming the likely cause for the signals that a memory
+    or file-size limit produces."""
+    if signal_number in LIMIT_SIGNALS:
+        return (f"The conversion of {name} stopped unexpectedly: the converter was ended by signal "
+                f"{signal_number}, which is how it ends when it reaches the job's memory or disk limit. "
+                f"Reduce the model's size and run the conversion again.")
+    return f"The conversion of {name} stopped unexpectedly: the converter was ended by signal {signal_number}."
+
+
+def failure_message(name, report, output="", returncode=None):
+    """The plain message of a converter failure, from its parsed answer (and, for a failure without a code, its
+    output, which names an allocation failure)."""
     code, label = report.get("errorCode"), report.get("errorName")
     if label:
         detail = ERROR_MESSAGES.get(label, "the converter could not read the file.")
         return f"{name} could not be converted: {detail} (reader code {code}, {label})"
+    if _MEMORY_FAILURE.search(output or ""):
+        return (f"{name} could not be converted: the converter ran out of memory. Reduce the model's size and "
+                f"run the conversion again.")
+    if code is None and isinstance(returncode, int) and returncode > 0:
+        code = returncode
     if code is not None:
         return f"{name} could not be converted: the converter failed with code {code}."
     return f"{name} could not be converted: the converter failed."

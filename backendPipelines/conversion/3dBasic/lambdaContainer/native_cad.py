@@ -59,8 +59,12 @@ STAGE_MAX_TOTAL_BYTES = 8 * 1024 ** 3
 # reserves large arenas up front: measured, a 3 KB file needs between 4 and 6 GiB of address space and
 # crashes with a segmentation fault under 4 GiB, whatever its size.
 ADDRESS_SPACE_OVERHEAD_BYTES = 8 * 1024 ** 3
-# What of the converter's own output is read back: the status block sits well inside it.
+# What of the converter's own output is read back: the first OUTPUT_HEAD_BYTES (a reader error is printed
+# early) and the last OUTPUT_READ_BYTES - OUTPUT_HEAD_BYTES (the `Result:` block with the mesh and curve counts
+# is printed last, after any number of reader warnings). The file itself is bounded by RLIMIT_FSIZE only.
 OUTPUT_READ_BYTES = 4 * 1024 ** 2
+OUTPUT_HEAD_BYTES = 1024 ** 2
+OUTPUT_CUT_MARK = "\n[... converter output cut ...]\n"
 OUTPUT_LOG_CHARS = 4000
 # Files named in a result document and in a message.
 MAX_RESULT_FILES = 200
@@ -146,6 +150,8 @@ def redact(text, work_dir=""):
         if prefix:
             text = text.replace(prefix.rstrip("/") + "/", "").replace(prefix, "")
     text = _S3_URI.sub("s3://<redacted>", text)
+    # A line break from the converter would start a new log line that could read as one of ours.
+    text = text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
     text = _CONTROL.sub("", text)
     return text if len(text) <= OUTPUT_LOG_CHARS else text[:OUTPUT_LOG_CHARS] + "..."
 
@@ -271,6 +277,8 @@ def run_converter(argv, work_dir, timeout_seconds, environ, address_space_bytes,
     output_path = os.path.join(work_dir, "converter.out")
     with open(output_path, "wb") as sink:
         # argv is built by cad_formats.build_argv from validated values, one word per element, no shell.
+        # preexec_fn applies the resource limits between fork and exec; it is not thread-safe with other
+        # threads of the parent, and none runs here (the S3 transfer threads have finished), as in lambda.py.
         process = subprocess.Popen(  # nosec B603
             argv, cwd=work_dir, env=environ, stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
             start_new_session=True, preexec_fn=_limits(address_space_bytes, file_size_bytes))  # nosec B602
@@ -281,13 +289,27 @@ def run_converter(argv, work_dir, timeout_seconds, environ, address_space_bytes,
             timed_out = True
         finally:
             (kill_group or _kill_group)(process)
-    try:
-        with open(output_path, "rb") as handle:
-            output = handle.read(OUTPUT_READ_BYTES).decode("utf-8", errors="replace")
-    except OSError:
-        output = ""
+    output = read_head_and_tail(output_path)
     code = process.returncode
     return ConverterResult(code, output, timed_out, -code if code is not None and code < 0 else None)
+
+
+def read_head_and_tail(path, limit=OUTPUT_READ_BYTES, head=OUTPUT_HEAD_BYTES):
+    """The converter's output file as text, at most ``limit`` bytes: the whole file when it fits, else its
+    first ``head`` bytes and its last ``limit - head`` bytes with a mark between them. The mesh and curve
+    counts come last, so a read of the start alone would miss them after a long run of warnings."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as handle:
+            if size <= limit:
+                data = handle.read()
+            else:
+                first = handle.read(head)
+                handle.seek(size - (limit - head))
+                data = first + OUTPUT_CUT_MARK.encode() + handle.read()
+    except OSError:
+        return ""
+    return data.decode("utf-8", errors="replace")
 
 
 def _kill_group(process):
@@ -520,9 +542,8 @@ def convert_native_cad(data, impl=None, converter=CONVERTER, runner=None, enviro
         if result.returncode != 0:
             logger.error(f"The converter exited with status {result.returncode}: {safe_output}")
             if result.signal_number:
-                raise RuntimeError(f"The conversion of {input_name} stopped unexpectedly: the converter was "
-                                   f"ended by signal {result.signal_number}.")
-            raise ValueError(cad_formats.failure_message(input_name, report))
+                raise RuntimeError(cad_formats.signal_message(input_name, result.signal_number))
+            raise ValueError(cad_formats.failure_message(input_name, report, output_text, result.returncode))
 
         timer.phase("upload")
         exported = output_files(export_dir)

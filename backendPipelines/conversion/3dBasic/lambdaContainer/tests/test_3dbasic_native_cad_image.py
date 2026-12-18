@@ -181,3 +181,39 @@ class TestTheRuntimeUser:
         # A build argument would change the CodeBuild image tag; the switch is environment of the job
         # definition (ENABLE_AUTOCAD_REVIT_INPUT, set by CDK).
         assert not [i for i in _cad_stage() if "AUTOCAD_REVIT" in i and i.startswith(("ARG", "ENV"))]
+
+
+@pytest.mark.unit
+class TestTheSdkRequirements:
+    """The AWS SDK of the stage is the ``native-cad`` dependency group of the lock, exported with hashes."""
+
+    def _group_closure(self):
+        import tomllib
+        base = DOCKERFILE.parent
+        with open(base / "uv.lock", "rb") as handle:
+            packages = {p["name"]: p for p in tomllib.load(handle)["package"]}
+        with open(base / "pyproject.toml", "rb") as handle:
+            project = tomllib.load(handle)["project"]["name"]
+        todo = [d["name"] for d in packages[project]["dev-dependencies"]["native-cad"]]
+        seen = set()
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            todo.extend(d["name"] for d in packages[name].get("dependencies", []))
+        return {name: packages[name]["version"] for name in seen}
+
+    def test_the_file_is_the_lock_export_of_the_group(self):
+        text = (DOCKERFILE.parent / "requirements-native-cad.txt").read_text(encoding="utf-8")
+        assert "uv export --frozen --no-emit-project --only-group native-cad --no-annotate" in text.splitlines()[1]
+        pins = dict(re.findall(r"(?m)^([A-Za-z0-9._-]+)==([^\s;]+)", text))
+        assert pins == self._group_closure()
+        assert {"boto3", "botocore", "s3transfer", "urllib3"} <= set(pins)
+
+    def test_every_pin_has_a_hash_and_the_stage_installs_it_by_hash(self):
+        text = (DOCKERFILE.parent / "requirements-native-cad.txt").read_text(encoding="utf-8")
+        blocks = [b for b in re.split(r"(?m)^(?=[A-Za-z0-9])", text) if b.strip() and not b.startswith("#")]
+        assert blocks and all(re.search(r"--hash=sha256:[0-9a-f]{64}", block) for block in blocks)
+        install = [i for i in _cad_stage() if i.startswith("RUN python -m pip install")]
+        assert len(install) == 1 and "-r requirements-native-cad.txt" in install[0] and "--require-hashes" in install[0]
