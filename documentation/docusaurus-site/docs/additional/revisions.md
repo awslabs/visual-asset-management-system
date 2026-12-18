@@ -47,11 +47,13 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **Uninstall guide selects only its own deployment** — The uninstall guide reads the tables, repositories, user pool and OpenSearch domain to delete from the stack's AWS CloudFormation record and computes the OpenSearch Serverless names, rather than matching names with `contains()`, which also selected other deployments' resources. (issue #2766)
 -   **Potree viewer on a file an earlier step wrote** — The Point Cloud Potree Viewer pipeline, run as a later workflow step on a file an earlier step of the same run wrote, fails the step with a message that the file is not an asset file yet and has no viewer data location, instead of a `not enough values to unpack` error. (issue #2700)
 
 **Other changes:**
 
 -   **Dependency security update: vite** — `vite` 8.3.7 resolves a security advisory (GHSA-p4f5-76q4-ffq7) in the `web/` build tooling and development server. (issue #2819)
+-   **Tests** — The backend unit tests send no real AWS request: the test setup refuses any request that neither moto nor a stub answered and fails the test that sent it, so a run gives the same result with or without AWS credentials. (PR #2761, PR #2767)
 
 **Known issues:**
 
