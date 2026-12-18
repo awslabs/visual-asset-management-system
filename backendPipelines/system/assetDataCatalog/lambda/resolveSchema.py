@@ -41,7 +41,7 @@ logger = safeLogger(service="ResolveSchema")
 
 AUXILIARY_BUCKET_NAME = os.environ["ASSET_AUXILIARY_BUCKET_NAME"]
 ASSET_TABLE_NAME = os.environ["ASSET_STORAGE_TABLE_NAME"]
-STATE_TABLE_NAME = os.environ["DATASET_CATALOG_STATE_STORAGE_TABLE_NAME"]
+STATE_TABLE_NAME = os.environ["ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME"]
 
 s3 = catalogClients.client("s3")
 state_table = catalogClients.table(STATE_TABLE_NAME)

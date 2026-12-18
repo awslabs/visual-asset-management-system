@@ -418,8 +418,8 @@ describe("[control] the detectors", () => {
     );
 
     test.each([
-        "DatasetCatalogStateStorageTable",
-        "DatasetQueryStorageTable",
+        "AssetDataCatalogStateStorageTable",
+        "AssetDataCatalogQueryStorageTable",
         "CatalogedAssetsByDatabaseGSI",
     ])("the asset data catalog detector passes over %s", (text) => {
         expect(DATA_CATALOG_NAME.test(text)).toBe(false);

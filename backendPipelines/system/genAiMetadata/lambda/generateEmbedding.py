@@ -415,6 +415,8 @@ def lambda_handler(event, context):
     # VAMS reads this function's shared log group for the run's execution ids, so they go on every
     # line; the previous invocation's ids are removed first (see executionLogKeys).
     executionLogKeys.bind_execution_ids(logger, event)
+    # The ApplyGuardrail pacing of this invocation never waits into the last minute of its time.
+    bedrockGuardrail.APPLY_GUARDRAIL_PACER.remaining_ms = getattr(context, "get_remaining_time_in_millis", None)
 
     # Identifiers only: the state carries externalSfnTaskToken, so it is never rendered whole.
     logger.info("Event", jobName=event.get("jobName", ""), assetId=event.get("assetId", ""),

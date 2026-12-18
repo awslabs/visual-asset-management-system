@@ -297,7 +297,7 @@ const DYNAMO_STATE_WRITE_CALLS = [
  * The backend tests that record each handler's calls compare against this constant.
  */
 export const ASSET_SYNC_DYNAMO_CALLS = {
-    datasetCatalogState: DYNAMO_STATE_WRITE_CALLS,
+    assetDataCatalogState: DYNAMO_STATE_WRITE_CALLS,
     asset: ["dynamodb:GetItem"],
     assetLocationIndex: ["dynamodb:Query"],
     s3AssetBuckets: ["dynamodb:Query"],
@@ -307,7 +307,7 @@ export const ASSET_SYNC_DYNAMO_CALLS = {
 
 /** Every DynamoDB call the reconcile sweep makes (the sweep's `SWEEP_GRANTS` mirrors it). */
 export const RECONCILE_SWEEP_DYNAMO_CALLS = {
-    datasetCatalogState: [...DYNAMO_STATE_WRITE_CALLS, "dynamodb:Scan"],
+    assetDataCatalogState: [...DYNAMO_STATE_WRITE_CALLS, "dynamodb:Scan"],
     asset: ["dynamodb:GetItem", "dynamodb:Scan"],
     assetLocationIndex: ["dynamodb:Query"],
     s3AssetBuckets: ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan"],
@@ -320,8 +320,8 @@ export function assetSyncDynamoStatements(
 ): iam.PolicyStatement[] {
     const dynamo = storageResources.dynamo;
     return [
-        dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.datasetCatalogState, [
-            dynamo.datasetCatalogStateStorageTable.tableArn,
+        dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.assetDataCatalogState, [
+            dynamo.assetDataCatalogStateStorageTable.tableArn,
         ]),
         dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.asset, [dynamo.assetStorageTable.tableArn]),
         dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.assetLocationIndex, [
@@ -344,9 +344,9 @@ export function reconcileSweepDynamoStatements(
     storageResources: storageResources
 ): iam.PolicyStatement[] {
     const dynamo = storageResources.dynamo;
-    const state = dynamo.datasetCatalogStateStorageTable.tableArn;
+    const state = dynamo.assetDataCatalogStateStorageTable.tableArn;
     return [
-        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.datasetCatalogState, [
+        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.assetDataCatalogState, [
             state,
             `${state}/index/${CATALOGED_ASSETS_INDEX}`,
             `${state}/index/${CATALOGED_ASSETS_BY_DATABASE_INDEX}`,
@@ -488,10 +488,10 @@ export function grantAssetDataCatalogFunctions(
     // and the table has no index. Exact statements, so no wildcard needs a justification.
     fns.dataCatalogQueryService.addToRolePolicy(
         dynamoStatement(QUERY_FUNCTION_QUERY_TABLE_CALLS, [
-            dynamo.datasetQueryStorageTable.tableArn,
+            dynamo.assetDataCatalogQueryStorageTable.tableArn,
         ])
     );
-    dynamo.datasetCatalogStateStorageTable.grantReadData(fns.dataCatalogQueryService);
+    dynamo.assetDataCatalogStateStorageTable.grantReadData(fns.dataCatalogQueryService);
     dynamo.assetStorageTable.grantReadData(fns.dataCatalogQueryService);
     // A4 reads the asset's bucket registration (`asset_bucket_details`, before a slot is taken) and A6 and the
     // stored-scope re-check of A7 read the database record (`DatabaseAccessManager.get_accessible_database`).
@@ -505,9 +505,9 @@ export function grantAssetDataCatalogFunctions(
         dynamoStatement(["dynamodb:GetItem"], [dynamo.databaseStorageTable.tableArn])
     );
 
-    dynamo.datasetCatalogStateStorageTable.grantReadData(fns.assetDataCatalogService);
+    dynamo.assetDataCatalogStateStorageTable.grantReadData(fns.assetDataCatalogService);
     fns.assetDataCatalogService.addToRolePolicy(
-        dynamoStatement(["dynamodb:UpdateItem"], [dynamo.datasetCatalogStateStorageTable.tableArn])
+        dynamoStatement(["dynamodb:UpdateItem"], [dynamo.assetDataCatalogStateStorageTable.tableArn])
     );
     dynamo.assetStorageTable.grantReadData(fns.assetDataCatalogService);
     // A2 and A3 read the asset's bucket registration (`asset_bucket_details`, and the registrations the nested
@@ -530,7 +530,7 @@ export function grantAssetDataCatalogFunctions(
         }
     }
 
-    dynamo.datasetCatalogStateStorageTable.grantReadWriteData(fns.assetDataCatalogFileSync);
+    dynamo.assetDataCatalogStateStorageTable.grantReadWriteData(fns.assetDataCatalogFileSync);
     dynamo.assetStorageTable.grantReadData(fns.assetDataCatalogFileSync);
     dynamo.s3AssetBucketsStorageTable.grantReadData(fns.assetDataCatalogFileSync);
 

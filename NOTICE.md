@@ -695,7 +695,7 @@ The Cosmos 3 pipeline container uses the NVIDIA CUDA 12.8.1 base image with cuDN
 | :---------------- | :-------------------------------------------------------------------------- | :--------------- | :------------------------------------------------------------------------------ |
 | FFmpeg (`ffmpeg`) | Ubuntu `ffmpeg` package, installed at image build time (not version-pinned) | GPL-2.0-or-later | System video codec dependency for the fine-tuning code's dataset video decoding |
 
-The GR00T fine-tuning container uses the NVIDIA CUDA 12.4.1 base image with cuDNN (`nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04`). The [`nvidia/GR00T-N1.5-3B`](https://huggingface.co/nvidia/GR00T-N1.5-3B) base model is licensed under the NVIDIA Open Model License and is downloaded from HuggingFace at run time after the license has been accepted there.
+The GR00T fine-tuning container uses the NVIDIA CUDA 12.4.1 base image with cuDNN (`nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04`). The [`nvidia/GR00T-N1.5-3B`](https://huggingface.co/nvidia/GR00T-N1.5-3B) base model is licensed under the [NVIDIA License](https://huggingface.co/nvidia/GR00T-N1.5-3B/blob/main/LICENSE) and is downloaded from HuggingFace at run time after the license has been accepted there. Section 3.3 of the license limits the model and any derivative works of it, including fine-tuned checkpoints, to non-commercial use, meaning research or evaluation purposes only; section 3.1 allows redistribution only under the same license and with a complete copy of it.
 
 **Container Base Image**
 

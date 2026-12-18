@@ -47,7 +47,7 @@ logger = safeLogger(service="CatalogGate")
 
 ASSET_TABLE_NAME = os.environ["ASSET_STORAGE_TABLE_NAME"]
 BUCKETS_TABLE_NAME = os.environ["S3_ASSET_BUCKETS_STORAGE_TABLE_NAME"]
-STATE_TABLE_NAME = os.environ["DATASET_CATALOG_STATE_STORAGE_TABLE_NAME"]
+STATE_TABLE_NAME = os.environ["ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME"]
 # {bucketName: kmsKeyArn} of every eligible bucket (spec 7.3); a KMS-encrypted bucket not in it is refused. The
 # state's ``bucketKmsKeyArns`` takes its place when the state machine passes one (see ``_key_map``).
 BUCKET_KMS_KEY_ARNS = json.loads(os.environ.get("DATA_CATALOG_BUCKET_KMS_KEY_ARNS") or "{}")

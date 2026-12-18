@@ -1055,6 +1055,12 @@ Workflow outputs over 1 GiB (`common/largeObjectCopy.py` `LARGE_FILE_THRESHOLD_B
 
 **Direct-write workflow provenance.** `common/workflows/workflowProvenance.py` builds the stamp a workflow puts on an object it writes into an asset itself: `build_workflow_provenance_metadata(database_id, asset_id, change_user_id, workflow_id, workflow_execution_id)` returns the six S3 metadata keys (`databaseid`, `assetid` and the four `vams-change*` keys) and raises `ValueError` for an empty id; `workflow_change_keys(change_user_id, workflow_id, workflow_execution_id)` returns the four change keys and is what `build_workflow_change_metadata` in `uploadFile.py` and `sqsUploadFileLarge.py` returns. The module is standard library only so a pipeline can vendor a byte-identical copy; its literals match `common/s3MetadataKeys.py` and `common/constants.SYSTEM_USER_ID` (pinned by `tests/common/test_workflowProvenance.py`). Bucket sync records such a version under its workflow (`changeSource` `workflowExecution`) and never rewrites the object; see `backendPipelines/CLAUDE.md` "Direct Stamped Writes".
 
+**Non-ASCII S3 user metadata.** `common/s3MetadataKeys.py` `encode_metadata` / `decode_metadata` (and the `_value` forms) send a non-ASCII value (an asset ID, a file path, a user ID) as one RFC 2047 `B` word and decode the `Q` or several `B` words Amazon S3 returns; botocore refuses any other non-ASCII metadata. The Asset Data Catalog pipeline vendors the same block as `s3MetadataEncoding.py` (a drift test pins it).
+
+
+
+
+
 ### Workflow Execution Locks
 
 A workflow's `perAsset`, `perInputFile` and `perInputFileVersion` concurrency restrictions are lock rows in `WorkflowExecutionLocksStorageTable` (PK `lockKey`, TTL `expiresAt`, holder index `WorkflowExecutionLocksByHolderGSI` on `workflowExecutionId`), one row per distinct asset, file or file version a launch selects. `common/workflows/executionLocks.py` holds the contract:

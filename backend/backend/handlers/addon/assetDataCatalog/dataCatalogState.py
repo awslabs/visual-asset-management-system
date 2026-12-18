@@ -4,7 +4,7 @@
 """Catalog-state records of the Asset Data Catalog (spec 4.2, 6.5): the table keys, the commit lease and the
 pending whole-asset run.
 
-The table is ``DatasetCatalogStateStorageTable``: partition ``databaseId:assetId``, sort key ``recordKey``,
+The table is ``AssetDataCatalogStateStorageTable``: partition ``databaseId:assetId``, sort key ``recordKey``,
 two sparse GSIs and a TTL on ``expiresAt``. Every helper takes the table (a boto3 ``Table``) from its caller,
 so a handler resolves the name once, through ``catalog_state_table_name`` (the resource-name lookup, never a
 literal), and tests pass a moto table. Every write that races another writer is a conditional write; a failed
@@ -61,7 +61,7 @@ class CatalogRecordMissingError(LookupError):
 
 def catalog_state_table_name() -> str:
     """The state table's name from the resource-name lookup (the environment override, else SSM)."""
-    return get_table_name(ResourceKeys.DATASET_CATALOG_STATE_STORAGE_TABLE)
+    return get_table_name(ResourceKeys.ASSET_DATA_CATALOG_STATE_STORAGE_TABLE)
 
 
 def partition_key(database_id: str, asset_id: str) -> str:
