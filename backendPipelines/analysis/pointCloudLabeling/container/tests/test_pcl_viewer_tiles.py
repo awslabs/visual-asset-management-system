@@ -104,7 +104,8 @@ def test_the_index_and_tile_files_follow_the_contract(up):
     details = tiles[1:]
     assert [t["tileId"] for t in details] == [f"detail_{i:04d}" for i in range(len(details))]
     assert all(t["level"] == 1 and t["file"] == t["tileId"] + ".bin" and t["pointCount"] <= 600 for t in details)
-    assert sum(t["pointCount"] for t in details) == document["tiledPoints"]
+    assert sum(t["pointCount"] for t in tiles) == document["tiledPoints"]
+    assert tiles[0]["pointCount"] + sum(t["pointCount"] for t in details) == 2_500
     for tile in tiles:
         assert "/" not in tile["file"]
         data = s3.objects[("aux-bucket", TILE_DIR + tile["file"])]
@@ -229,9 +230,11 @@ def test_limits_hold_for_a_cloud_over_every_cap(up):
     assert overview["pointCount"] == 1_000
     assert details and all(t["pointCount"] <= 700 for t in details)
     assert document["tiledPoints"] <= 6_000 and document["tiledPoints"] > 4_000
+    assert document["tiledPoints"] == overview["pointCount"] + sum(t["pointCount"] for t in details)
     assert document["totalPoints"] == 40_000 and document["thinned"] is True
-    # The detail tiles cover the sample without overlap: each point is in exactly one tile.
-    seen = set()
+    # The overview and the detail tiles share no point.
+    seen = {tuple(row) for row in tile_array(s3, document, overview)[:, :3].tolist()}
+    assert len(seen) == overview["pointCount"]
     for tile in details:
         local = tile_array(s3, document, tile)[:, :3]
         keys = {tuple(row) for row in local.tolist()}
@@ -533,3 +536,42 @@ def test_the_input_stays_for_the_tile_step_and_is_gone_after_it(job, up, monkeyp
     assert job.run() == 0
     assert seen["exists"] is True
     assert not list(job.tmp_path.glob("pcl-*"))
+
+
+def test_overview_and_detail_tiles_are_disjoint_and_together_the_whole_sample(up):
+    module = pcl("viewer_tiles")
+    xyz, colours, values = cloud(9_000, rgb=True, intensity=True)
+    saved = (module.MAX_OVERVIEW_POINTS, module.MAX_DETAIL_TILE_POINTS, module.MAX_TILED_POINTS)
+    module.MAX_OVERVIEW_POINTS, module.MAX_DETAIL_TILE_POINTS, module.MAX_TILED_POINTS = 2_000, 900, 9_000
+    try:
+        document, s3 = write(up, chunked(xyz, colours, values, 2_500), total_hint=9_000)
+        sampler = module.Sampler(total_hint=9_000)
+        for chunk in chunked(xyz, colours, values, 2_500):
+            sampler.add(*chunk)
+        sample = sampler.result()
+    finally:
+        module.MAX_OVERVIEW_POINTS, module.MAX_DETAIL_TILE_POINTS, module.MAX_TILED_POINTS = saved
+    assert document["thinned"] is False and document["tiledPoints"] == 9_000
+    rows = np.concatenate([tile_array(s3, document, tile)[:, :3] for tile in document["tiles"]])
+    expected = (sample.xyz - np.asarray(document["origin"])).astype(np.float32)
+    assert len(rows) == 9_000 and sample.count == 9_000
+    order_rows = rows[np.lexsort(rows.T[::-1])]
+    order_expected = expected[np.lexsort(expected.T[::-1])]
+    assert np.array_equal(order_rows, order_expected)
+    # No point is in two tiles: the sorted rows hold no repeated neighbour.
+    assert np.all(np.diff(order_rows.astype(np.float64), axis=0).any(axis=1))
+    assert [t["level"] for t in document["tiles"]] == [0] + [1] * (len(document["tiles"]) - 1)
+
+
+def test_tiled_points_counts_the_overview_and_stays_under_the_cap(up):
+    module = pcl("viewer_tiles")
+    xyz, _, _ = cloud(20_000)
+    saved = (module.MAX_OVERVIEW_POINTS, module.MAX_DETAIL_TILE_POINTS, module.MAX_TILED_POINTS)
+    module.MAX_OVERVIEW_POINTS, module.MAX_DETAIL_TILE_POINTS, module.MAX_TILED_POINTS = 1_000, 800, 5_000
+    try:
+        document, _ = write(up, chunked(xyz, None, None, 4_000), total_hint=20_000)
+    finally:
+        module.MAX_OVERVIEW_POINTS, module.MAX_DETAIL_TILE_POINTS, module.MAX_TILED_POINTS = saved
+    assert document["tiledPoints"] <= 5_000
+    assert document["tiledPoints"] == sum(t["pointCount"] for t in document["tiles"])
+    assert document["thinned"] is True

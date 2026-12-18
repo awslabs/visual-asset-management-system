@@ -22,8 +22,9 @@ How a cloud is thinned: one pass over the file in chunks of ``READ_CHUNK`` point
 key from a generator seeded with ``SAMPLING_SEED``, and the sample keeps the points with the smallest keys,
 at most ``MAX_TILED_POINTS``. Two runs on one file read the same chunks and draw the same keys, so they write
 the same tiles. The overview is the points of the sample with the smallest keys (at most
-``MAX_OVERVIEW_POINTS``, so it is itself a uniform sample); the detail tiles split the sample in two on the
-longest axis until each holds at most ``MAX_DETAIL_TILE_POINTS``. The memory the pass holds is the sample plus
+``MAX_OVERVIEW_POINTS``, so it is itself a uniform sample); the detail tiles split the rest of the sample (the
+sample less the overview) in two on the longest axis until each holds at most ``MAX_DETAIL_TILE_POINTS``, so
+no point is in two tiles. The memory the pass holds is the sample plus
 one chunk, whatever the size of the file, so the same code serves the in-memory route and the tiled route of
 the labeling run.
 
@@ -38,7 +39,8 @@ import time
 
 logger = logging.getLogger("vams_pointcloud_labeling")
 
-# The folder under the file's auxiliary preview prefix. The web package declares the same name.
+# The folder under the file's auxiliary preview prefix. The web package declares the same name in
+# web/src/visualizerPlugin/viewers/PointCloudLabelsViewerPlugin/labelsContract.ts.
 FOLDER_NAME = "PointCloudLabels"
 GENERATOR = "vams-point-cloud-labeling"
 SCHEMA_VERSION = 1
@@ -51,9 +53,11 @@ NOTE_CODE = "ViewerTilesNotWritten"
 
 MAX_OVERVIEW_POINTS = 1_000_000
 MAX_DETAIL_TILE_POINTS = 500_000
-# Cap on the points the tiles hold in total. 5,000,000 points are 140 MB of tile files at the widest format
-# (28 bytes a point) plus the 28 MB overview, so a scan of any size writes at most about 170 MB, in at most
-# 16 detail tiles, and the sample the pass holds stays under about 400 MB.
+# Cap on the points the tiles hold in total, the overview included (``tiledPoints``). 5,000,000 points are
+# 140 MB of tile files at the widest format (28 bytes a point), so a scan of any size writes at most about
+# 140 MB, in the overview and at most 8 detail tiles, and the sample the pass holds stays under about 400 MB.
+# The web package's POINT_BUDGET in web/src/visualizerPlugin/viewers/PointCloudLabelsViewerPlugin/tileParsing.ts
+# is the same number, so a set written here always loads whole.
 MAX_TILED_POINTS = 5_000_000
 # Points read per chunk. A LAS point is about 31 bytes once decoded as 64-bit floats and colour.
 READ_CHUNK = 2_000_000
@@ -273,7 +277,8 @@ def plan_tiles(sample):
     """The tile plan: ``[(tile_id, level, file_name, indices)]``, the overview first.
 
     A sample of at most ``MAX_OVERVIEW_POINTS`` is the overview alone. A larger one gets an overview of its
-    smallest-key points and detail tiles that hold the whole sample.
+    smallest-key points and detail tiles that hold the rest of it. The levels are disjoint: no point is in two
+    tiles, and the overview plus the detail tiles are the whole sample.
     """
     import numpy as np
 
@@ -283,7 +288,8 @@ def plan_tiles(sample):
         return [("overview", 0, OVERVIEW_NAME, everything)]
     overview = np.sort(np.argpartition(sample.keys, MAX_OVERVIEW_POINTS - 1)[:MAX_OVERVIEW_POINTS])
     plan = [("overview", 0, OVERVIEW_NAME, overview)]
-    for number, indices in enumerate(split_detail_tiles(sample.xyz, everything)):
+    rest = np.setdiff1d(everything, overview, assume_unique=True)
+    for number, indices in enumerate(split_detail_tiles(sample.xyz, rest)):
         plan.append((f"detail_{number:04d}", 1, f"detail_{number:04d}.bin", indices))
     return plan
 
@@ -295,8 +301,7 @@ def build_index(sample, plan, origin, fmt, execution_id, source_version_id):
         low, high = _tile_bounds(sample, indices)
         tiles.append({"tileId": tile_id, "level": level, "file": name, "pointCount": int(len(indices)),
                       "boundsMin": low, "boundsMax": high})
-    details = [tile for tile in tiles if tile["level"] == 1]
-    tiled = sum(tile["pointCount"] for tile in details) if details else tiles[0]["pointCount"]
+    tiled = sum(tile["pointCount"] for tile in tiles)
     return {
         "schemaVersion": SCHEMA_VERSION,
         "generator": GENERATOR,
