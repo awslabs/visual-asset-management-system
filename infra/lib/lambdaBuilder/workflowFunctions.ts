@@ -1525,7 +1525,7 @@ export function buildWorkflowTriggerDispatchFunction(
     // The lambda's own timeout is 15 minutes, so an oldest message past 15 minutes for two checks in a row
     // means launches are behind, not slow.
     new cloudwatch.Alarm(scope, "WorkflowTriggerDispatchQueueAgeAlarm", {
-        alarmName: `${config.name}-${config.app.baseStackName}-workflowTriggerDispatchQueueAge`,
+        alarmName: `${config.env.coreStackName}-workflowTriggerDispatchQueueAge`,
         alarmDescription:
             "File-upload workflow launches are falling behind: the oldest message in the trigger dispatch " +
             "queue is older than 15 minutes. See the file-upload trigger capacity page in the VAMS documentation.",
@@ -1540,7 +1540,7 @@ export function buildWorkflowTriggerDispatchFunction(
     });
     // Dead-letter queue: a batch the dispatcher could not process after three receives.
     new cloudwatch.Alarm(scope, "WorkflowTriggerDispatchDlqAlarm", {
-        alarmName: `${config.name}-${config.app.baseStackName}-workflowTriggerDispatchDlq`,
+        alarmName: `${config.env.coreStackName}-workflowTriggerDispatchDlq`,
         alarmDescription:
             "File-upload workflow triggers were dropped: messages are in the trigger dispatch dead-letter " +
             "queue. Read the dispatcher's logs, fix the cause, then redrive the messages.",

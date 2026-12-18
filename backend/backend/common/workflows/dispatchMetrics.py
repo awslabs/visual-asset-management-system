@@ -18,7 +18,13 @@ Counters (all unit Count):
 - ``LaunchesNotDispatchable``: fired triggers whose workflow is archived, disabled or has no record.
 - ``LaunchesExcludedByCapability``: fired triggers dropped because the asset holds a capability the trigger
   excludes (`triggerConfig.excludeAssetCapabilities`). No skipped-execution record is written for it.
-- ``LaunchesFailed``: launches that ended in any other way (an error status, no payload, an exception).
+- ``LaunchesFailed``: launches that ended in any other way (an error status, no payload, an exception). One count
+  per launch the dispatcher attempted.
+- ``FilesDispatchFailed``: files whose dispatch raised outside a single launch (an unexpected error while matching
+  or launching). One count per file, whatever number of launches it lost, so it is not comparable with
+  ``LaunchesFailed``; the error is in the function's log.
+- ``MessagesRetried``: queue messages returned for another try because a registration or an asset read could not
+  be completed. Their files are counted in ``FilesSeen`` again on each receive.
 
 A metric line is best-effort and never fails the dispatch.
 """
@@ -40,6 +46,8 @@ LAUNCHES_LOCK_REFUSED = "LaunchesLockRefused"
 LAUNCHES_NOT_DISPATCHABLE = "LaunchesNotDispatchable"
 LAUNCHES_EXCLUDED_BY_CAPABILITY = "LaunchesExcludedByCapability"
 LAUNCHES_FAILED = "LaunchesFailed"
+FILES_DISPATCH_FAILED = "FilesDispatchFailed"
+MESSAGES_RETRIED = "MessagesRetried"
 
 METRIC_NAMES = (
     FILES_SEEN,
@@ -49,6 +57,8 @@ METRIC_NAMES = (
     LAUNCHES_NOT_DISPATCHABLE,
     LAUNCHES_EXCLUDED_BY_CAPABILITY,
     LAUNCHES_FAILED,
+    FILES_DISPATCH_FAILED,
+    MESSAGES_RETRIED,
 )
 
 

@@ -140,6 +140,12 @@ class TestGoldenLaunches:
         # model.glb: wfGlb + wfAny launch; wfArchived and wfMissing never reach an Invoke.
         # scan.e57: wfAny launches, wfLocked is refused, wfBroken fails. notes.txt: wfAny launches.
         assert names == ["wfGlb", "wfAny", "wfAny", "wfLocked", "wfBroken", "wfAny"]
-        assert launches[0][1] == _body("a1", "/model.glb", "v0")
-        assert launches[3][1] == _body("a1", "/scan.e57", "v1")
-        assert launches[5][1] == _body("a2", "/notes.txt", "v2")
+        # every launch body, in order: file, asset and version of the upload that fired it
+        assert [body for _, body in launches] == [
+            _body("a1", "/model.glb", "v0"),  # wfGlb
+            _body("a1", "/model.glb", "v0"),  # wfAny
+            _body("a1", "/scan.e57", "v1"),  # wfAny
+            _body("a1", "/scan.e57", "v1"),  # wfLocked (refused by its lock)
+            _body("a1", "/scan.e57", "v1"),  # wfBroken (the execute handler answered 500)
+            _body("a2", "/notes.txt", "v2"),  # wfAny
+        ]
