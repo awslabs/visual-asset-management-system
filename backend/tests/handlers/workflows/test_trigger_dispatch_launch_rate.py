@@ -420,7 +420,7 @@ class TestReplayChecks:
 
 
 EXCLUDING_TRIGGER = {**TRIGGER, "triggerConfig": {**TRIGGER["triggerConfig"],
-                                                   "excludeAssetCapabilities": ["dataCatalogued"]}}
+                                                   "excludeAssetCapabilities": ["exampleCapability"]}}
 
 
 OTHER_EXCLUDING_TRIGGER = {**TRIGGER, "triggerConfig": {**TRIGGER["triggerConfig"],
@@ -443,7 +443,7 @@ class TestExclusionAndRateLimit:
         outcome is counted once."""
         h = Harness(table, _rate(perWorkflowPerMinute=1))
         h.triggers = [EXCLUDING_TRIGGER]
-        h.asset_capabilities = {"a1": ["dataCatalogued"]}
+        h.asset_capabilities = {"a1": ["exampleCapability"]}
         h.deliver([h.upload_message("a1", "f0.glb"), h.upload_message("a2", "f1.glb"),
                    h.upload_message("a3", "f2.glb")])
         assert [asset for _, asset in h.launches] == ["a2"]
@@ -465,7 +465,7 @@ class TestExclusionAndRateLimit:
         h.triggers = [EXCLUDING_TRIGGER]
         h.deliver([h.upload_message("a1", "f0.glb"), h.upload_message("a2", "f1.glb")])
         assert [asset for _, asset in h.launches] == ["a1"] and len(h.queue) == 1
-        h.asset_capabilities = {"a2": ["dataCatalogued"]}
+        h.asset_capabilities = {"a2": ["exampleCapability"]}
         _replay(h)
         assert [asset for _, asset in h.launches] == ["a1"]
         assert not h.queue and not h.dlq
@@ -481,7 +481,7 @@ class TestExclusionAndRateLimit:
         h.triggers = [EXCLUDING_TRIGGER, OTHER_EXCLUDING_TRIGGER]
         h.deliver([h.upload_message("a1", "f0.glb"), h.upload_message("a2", "f1.glb")])
         assert [asset for _, asset in h.launches] == ["a1"] and h.queue
-        h.asset_capabilities = {"a2": ["dataCatalogued"]}
+        h.asset_capabilities = {"a2": ["exampleCapability"]}
         _replay(h)
         assert h.run_until_idle()
         assert "a2" in [asset for _, asset in h.launches]
