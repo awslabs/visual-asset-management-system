@@ -42,6 +42,7 @@ const ready = (overrides: Partial<Extract<TileState, { kind: "ready" }>> = {}): 
     failedTiles: 0,
     skippedForBudget: 0,
     fromAnotherRun: false,
+    sourceVersionId: "v1",
     ...overrides,
 });
 
@@ -78,6 +79,22 @@ describe("viewerNotices", () => {
             STALE_SIDECAR_NOTICE,
             NOT_VERSIONED_NOTICE,
         ]);
+    });
+
+    it("says nothing when the open version is the one the tiles were made from", () => {
+        expect(viewerNotices({ sidecar: sidecar(), tiles: ready(), openVersionId: "v1" })).toEqual(
+            []
+        );
+    });
+
+    it("warns when the tile set does not name the version it was made from", () => {
+        expect(
+            viewerNotices({
+                sidecar: sidecar(),
+                tiles: ready({ sourceVersionId: null }),
+                openVersionId: "v1",
+            })
+        ).toEqual([NOT_VERSIONED_NOTICE]);
     });
 
     it("warns that tiles are not versioned for an asset version too", () => {

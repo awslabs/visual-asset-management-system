@@ -319,7 +319,7 @@ The Point Cloud Labels Viewer shows a point cloud together with the 3D boxes tha
 
 **What you see.**
 
--   The points, coloured by their stored colour, by intensity or by height, whichever the file has. Use **Size** to change the point size.
+-   The points, coloured by their stored colour, by intensity or by height, whichever the file has. Intensity is offered only when the file stores values other than 0. Use **Size** to change the point size.
 -   Each box as an outlined, slightly filled, oriented box in the colour of its class.
 -   A panel with a **Classes** list (clear a box to hide that class), a **Minimum confidence** slider that starts at the confidence threshold of the run, and the list of boxes with the most confident first.
 -   Click a box, or its row in the list, to zoom to it. **Reset view** returns to the whole scene.
@@ -332,7 +332,7 @@ The Point Cloud Labels Viewer shows a point cloud together with the 3D boxes tha
 | The detections file cannot be read             | The reason the API gave, such as a missing permission, or that the file is not a detections file                                                        |
 | The pipeline wrote no points for this file     | The boxes alone, framed on their bounds, with a notice that points are not available for this run                                                       |
 | The run found no boxes                         | The points, with a notice that the run found no boxes                                                                                                   |
-| A version of the file is open                  | The boxes from the detections file (at the asset version when one is open), and a notice that the points are not versioned and come from the latest run |
+| An earlier version of the file is open         | The boxes from the detections file (at the asset version when one is open), and a notice that the points are not versioned and come from the latest run |
 | The boxes describe another version of the file | A notice that the boxes are from a different version, with the advice to run the workflow again                                                         |
 
 The pipeline writes a seeded, uniform sample of at most 5 million points, and the viewer holds up to 5 million points in the browser (roughly 140 MB of memory in colour mode, up to 200 MB in the other colour modes, plus the graphics memory). A cloud larger than that is thinned by the pipeline, and the viewer says how many points it shows. The viewer draws and lists at most the 2,000 most confident boxes that pass the filters and says how many are hidden; raise the minimum confidence or clear a class to see the rest. If the stored colour of the cloud is 0 throughout, the viewer starts in intensity or height, and Colour stays in the list. It does not edit boxes, select regions or train a model. The tiles of points come from the file's preview data written by the pipeline, so a file that was labeled before the pipeline wrote them shows its boxes without points until it is labeled again.

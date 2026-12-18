@@ -9,7 +9,9 @@ import {
     colorsForMode,
     defaultColorMode,
     heightRamp,
+    intensityAllZero,
     startColorMode,
+    usableColorModes,
 } from "./pointColors";
 import { parseTile } from "./tileParsing";
 import { makeTileBytes } from "./labelsFixtures.testdata";
@@ -93,5 +95,20 @@ describe("starting colour mode", () => {
         const blackRgb = parseTile(makeTileBytes("xyzrgb", [[0, 0, 0, 0, 0, 0]]), "xyzrgb");
         expect(startColorMode("xyzrgb", blackRgb)).toBe("height");
         expect(availableColorModes("xyzrgb")).toContain("rgb");
+    });
+
+    it("does not offer intensity that is 0 throughout", () => {
+        const flat = parseTile(makeTileBytes("xyzrgbi", [[0, 0, 0, 0.2, 0.1, 0, 0]]), "xyzrgbi");
+        expect(intensityAllZero(flat)).toBe(true);
+        expect(intensityAllZero(lit)).toBe(false);
+        expect(intensityAllZero({ intensity: null })).toBe(false);
+        expect(usableColorModes("xyzrgbi", flat)).toEqual(["rgb", "height"]);
+        expect(usableColorModes("xyzrgbi", lit)).toEqual(["rgb", "intensity", "height"]);
+        expect(usableColorModes("xyzrgbi")).toEqual(["rgb", "intensity", "height"]);
+    });
+
+    it("starts in height when both colour and intensity are 0 throughout", () => {
+        const dark = parseTile(makeTileBytes("xyzrgbi", [[0, 0, 0, 0, 0, 0, 0]]), "xyzrgbi");
+        expect(startColorMode("xyzrgbi", dark)).toBe("height");
     });
 });

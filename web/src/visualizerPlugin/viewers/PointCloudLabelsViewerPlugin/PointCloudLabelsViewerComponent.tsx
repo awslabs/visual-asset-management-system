@@ -31,7 +31,13 @@ import {
 } from "./labelsNotices";
 import PointCloudLabelsPanel from "./PointCloudLabelsPanel";
 import { PointCloudScene, createPointCloudScene } from "./PointCloudScene";
-import { ColorMode, availableColorModes, defaultColorMode, startColorMode } from "./pointColors";
+import {
+    ColorMode,
+    availableColorModes,
+    defaultColorMode,
+    startColorMode,
+    usableColorModes,
+} from "./pointColors";
 
 const DEFAULT_POINT_SIZE = 2;
 
@@ -268,11 +274,17 @@ const PointCloudLabelsViewerComponent: React.FC<ViewerPluginProps> = ({
                 (tile, points) => {
                     // A colour value of 0 throughout (an 8-bit LAS colour read as 16-bit) draws a black
                     // cloud: start in another mode, and leave Colour selectable.
-                    if (tile.level === 0 && mode === "rgb") {
-                        mode = startColorMode(index.pointFormat, points);
-                        if (mode !== "rgb") {
-                            scene?.setColorMode(mode);
-                            setColorMode(mode);
+                    if (tile.level === 0) {
+                        // Every LAS point has an intensity field, 0 when the scanner stored none:
+                        // an Intensity mode over it would draw a black cloud, so it is not offered.
+                        const usable = usableColorModes(index.pointFormat, points);
+                        if (usable.length !== modes.length) setColorModes(usable);
+                        if (mode === "rgb") {
+                            mode = startColorMode(index.pointFormat, points);
+                            if (mode !== "rgb") {
+                                scene?.setColorMode(mode);
+                                setColorMode(mode);
+                            }
                         }
                     }
                     scene?.addTile(points);
@@ -294,6 +306,7 @@ const PointCloudLabelsViewerComponent: React.FC<ViewerPluginProps> = ({
                 failedTiles: progress.failed,
                 skippedForBudget: progress.skippedForBudget,
                 fromAnotherRun: tilesFromAnotherRun(index, sidecar),
+                sourceVersionId: index.sourceVersionId,
             });
         };
         run().catch((error) => {
