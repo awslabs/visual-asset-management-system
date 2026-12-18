@@ -13,6 +13,8 @@
  */
 
 import type React from "react";
+import { lazyWithRetry } from "../utils/chunkLoadRecovery";
+import { isDataCatalogTabVisible } from "./assetDataCatalog/dataCatalogStatusCache";
 
 export interface AssetTabProps {
     databaseId: string;
@@ -32,4 +34,12 @@ export interface AssetTabEntry {
     isVisible: (context: { databaseId: string; assetId: string }) => Promise<boolean>;
 }
 
-export const addonAssetTabs: AssetTabEntry[] = [];
+export const addonAssetTabs: AssetTabEntry[] = [
+    {
+        id: "assetDataCatalog",
+        label: "Data",
+        // A tab is part of the asset page: no page-reload fallback for a failed chunk.
+        Tab: lazyWithRetry(() => import("./assetDataCatalog/DataCatalogTab"), { storage: null }),
+        isVisible: isDataCatalogTabVisible,
+    },
+];

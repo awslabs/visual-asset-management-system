@@ -8,34 +8,66 @@ Auto-loaded when working within `web/src/addons/assetDataCatalog/`. The web half
 
 This section records the add-on's files in this directory, one line each.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   `api/assetDataCatalogAPIService.ts`: the A1-A9 calls; the only file that imports `apiClient`. Each call resolves to `[true, body]` or `[false, DataCatalogApiFailure]`.
+-   `constants.ts`: the switch reading, `FAILURE_REASON_TEXT`, poll timing, `DATA_CATALOG_API_ROUTES`, the web route and the messages.
+-   `dataCatalogStatusCache.ts`: the A1 body cache, the once-per-session route listing and the tab predicate.
+-   `DataCatalogTab.tsx`: the asset page's Data tab (status header, Reprocess, polling, empty state).
+-   `DataCatalogPanel.tsx`: the schema explorer beside the query builder, which the tab and the page both host. An asset scope reads its columns from A2, a database scope takes the tables of A5. It adds no outer padding.
+-   `dslTypes.ts`: the DSL types, `DSL_BOUNDS`, `parseColumnType`, `validateQuery`, `toRequestBody` (a `bigint` above 2^53 goes out through `JSON.rawJSON`), `parseQueryJson` and `FILE_INDEX_COLUMNS`. The backend model `backend/backend/models/addon/assetDataCatalog.py` is the authority for every bound.
+-   `dslPreview.ts`: the readable request preview (words and symbols, never SQL, never sent).
+-   `queryForm.ts`: the builder's form state; literals stay text until `formToRequest` parses them (`BigInt` for integers, never `Number`).
+-   `SchemaExplorer.tsx`, `QueryBuilder.tsx`: the table and column explorer, and the form that emits the DSL with its Run button. Run is gated by `DATA_CATALOG_API_ROUTES.assetQueries` or `.databaseQueries` through `useAllowedRoutes`.
+-   `useDataCatalogQuery.ts`: the query lifecycle (start A4 or A6, poll A7 at 1, 2, 4, 8, then 10 s, cancel, retry, refresh, the 429 and WAF texts, a start with no reply says the outcome is unknown; status reads stop on 404, on two 403s or WAF blocks in a row and after about 5 minutes of other failures, and pause while the tab is hidden) and the session-only history (`sessionStorage`, key per signed-in user, 20 newest, cleared on sign-out by a listener on the core's `onPresignedUrlCacheCleared`).
+-   `QueryResultsTable.tsx`: one results page at a time (A8, `NextToken` paging with cached pages), warnings, **Download page as CSV** and **Open files**; it loads `OpenFilesPanel` lazily. **Chart** opens `TimeseriesChart` (from the viewer lane, loaded lazily) on the page's columns and rows.
+-   `csvExport.ts`: RFC 4180 export with a UTF-8 byte-order mark; a cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return gains a leading `'`, except a plain number in a numeric column. No cell passes through a number conversion (a test reads the file).
+-   `datasetSelection.ts`, `OpenFilesPanel.tsx`: A9 files as dataset `FileInfo` (the key exactly as given), the time window and each file's start from `file_index`, and the dialog that opens `DynamicViewer` in dataset mode.
+-   `RefreshFailedLine.tsx`: the "Could not refresh" line of a failed read.
+-   `pages/DatabaseDataCatalogPage.tsx`: the database page, opened from "Query this database". Its root is `<Box padding={{ top: "m", horizontal: "l" }}>` and its `h1` sits in a `TextContent` in its own `Grid` row.
+
+Every Cloudscape import is a subpath import (`@cloudscape-design/components/<name>`). User-visible text that names an asset or a database composes `Synonyms`.
 
 ## Lane Entries
 
 This section records each core lane file the add-on fills and the entry it adds there.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   `web/src/addons/addonAssetTabs.ts`: the `assetDataCatalog` entry (label "Data"), loaded with `lazyWithRetry(..., { storage: null })`, visible through `isDataCatalogTabVisible`.
+-   `web/src/addons/addonRoutes.tsx`: `/databases/:databaseId/data-catalog` with `active` `#/databases/` and `featuresEnabledRestriction` `ASSET_DATA_CATALOG_ADDON`. There is no navigation entry: the page needs a database id and is reached from "Query this database" or by URL.
+-   `web/src/visualizerPlugin/config/addonViewerConfig.json`: the `parquet-table-viewer`, `timeseries-chart-viewer` and `image-set-viewer` entries, each with `featuresEnabledRestriction` `ASSET_DATA_CATALOG_ADDON` and `datasetMode` (1,500 files). The viewer folders are `ParquetTableViewerPlugin/`, `TimeseriesChartViewerPlugin/` and `ImageSetViewerPlugin/` under `web/src/visualizerPlugin/viewers/`.
+-   `web/src/visualizerPlugin/viewers/addonManifest.ts`: the three component paths.
 
 ## Feature Switches
 
 This section records the `ASSET_DATA_CATALOG_ADDON` switch and what the web app gates on it.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+The three gates:
+
+-   The tab predicate reads the switch from the cached config (`isAssetDataCatalogFeatureEnabled`), then the API's route listing (no status request for a role without `GET` on the status route), then the A1 answer (`capabilityEnabled`).
+-   The database page is mounted by its route restriction, which `AppRoutes` applies from `useFeaturesEnabled()`. With the switch off its URL reaches the not-found panel and Create Constraint does not offer it.
+-   Route gates, all decided by the API: `DATA_CATALOG_API_ROUTES` through `useAllowedRoutes` and `routeDisabledReason` (Reprocess, Run, Cancel and Open files), the route listing for the tab predicate and the database page's no-access panel, and `useWebRouteAllowed` for the "Query this database" link only. The listing reports a route only when the grant matches the `{param}` template. The web app derives no permission.
+-   Disconnected bucket: under `BucketDisconnectedContext` the tab shows `BUCKET_DISCONNECTED_REASON` in place of Reprocess and does not poll; a 409 is shown as the API's own message.
 
 ## API Layer
 
 This section records the service module in `api/` and the routes it calls.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+`api/assetDataCatalogAPIService.ts` holds the calls. A4 and A6 pass `retryOnThrottle: false`; A1, A7, A8 and A9 take the caller's `AbortSignal`, which polling and cancel use. A read that got no reply shows `NETWORK_FAILURE_MESSAGE`; a start (Reprocess here) says the outcome is unknown (`REPROCESS_OUTCOME_UNKNOWN_MESSAGE`) and reads the status once. A1 bodies are cached per asset for the life of the page (`dataCatalogStatusCache.ts`). A failed poll keeps the last status and shows `RefreshFailedLine`. An action outcome is announced with `useToast().notify` (an error with `duration: 0`) and a failure's text also stays inline.
 
 ## Content Security Policy
 
 This section records the origins the add-on's viewers need.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+The add-on adds no CSP source. Its viewers (Parquet Table, Time-Series Chart, Image Set) read presigned S3 URLs, which the policy already admits through the partition wildcard of the S3 DNS suffix, and the chart library (uPlot) and the Parquet reader (hyparquet) are bundled, with no runtime CDN. `infra/test/addon/assetDataCatalog/assetDataCatalogCsp.test.ts` holds the whole policy unchanged with the add-on on and off in each partition.
 
 ## Tests
 
 This section records where the add-on's tests live and the invariant each pins.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   `api/assetDataCatalogAPIService.test.ts`: paths, options, failure mapping.
+-   `constants.test.ts`: the route templates, poll delays, and `FAILURE_REASON_TEXT` against the codes in `backendPipelines/system/assetDataCatalog/lambda/catalogConstants.py`.
+-   `dataCatalogStatusCache.test.ts`: the tab predicate. `DataCatalogTab.test.tsx`, `pages/DatabaseDataCatalogPage.test.tsx`, `lanes.test.tsx`: the tab, the page and the lane entries.
+-   `dslTypes.test.ts`, `queryForm.test.ts`, `dslPreview.test.ts`, `fileIndexColumns.parity.test.ts` (the column list equals the infra table definition), `csvExport.test.ts`, `datasetSelection.test.ts`: the DSL, the form, the preview, the CSV escaping and the dataset helpers. `QueryBuilder`, `SchemaExplorer`, `useDataCatalogQuery`, `QueryResultsTable`, `OpenFilesPanel` and `DataCatalogPanel` have their own `.test` files.
+-   `web/e2e/assetDataCatalog.databasePage.spec.ts`: the database page and the builder render; it creates no data, runs no query and skips without the switch, a database or the route.
+
+## Naming
+
+The add-on's web names are Data and Data catalog, never "Analysis": `DataCatalogPanel`, `DataCatalogScope`, `pages/DatabaseDataCatalogPage`, `DATABASE_DATA_CATALOG_WEB_ROUTE` and `web/e2e/assetDataCatalog.databasePage.spec.ts`. The failure-reason texts in `constants.ts` carry the same meaning and remedy per code as the "Failure reasons shown by `status`" table of the CLI troubleshooting page; change both together.

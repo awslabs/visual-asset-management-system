@@ -1,0 +1,239 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { apiClient, ApiError, isRequestBlocked } from "../../../services/apiClient";
+import { NETWORK_FAILURE_MESSAGE, isNetworkFailure } from "../../../services/networkFailure";
+
+export interface DataCatalogApiFailure {
+    status?: number;
+    code?: string;
+    retryAfterSeconds?: number;
+    message: string;
+    blocked: boolean;
+    requestId?: string;
+    /** Set only when no response came back (isNetworkFailure). */
+    unanswered?: true;
+}
+export type DataCatalogResult<T> = [true, T] | [false, DataCatalogApiFailure];
+export type DataCatalogQueryBody = Record<string, unknown>;
+export type DataCatalogStatus = "notEnabled" | "building" | "ready" | "deregistered" | "failed";
+
+export interface DataCatalogAssetStatus {
+    databaseId: string;
+    assetId: string;
+    capabilityEnabled: boolean;
+    catalogStatus: DataCatalogStatus;
+    generation?: number | null;
+    schemaHash?: string | null;
+    schemaSource?: string | null;
+    lastCatalogExecutionId?: string | null;
+    lastCatalogCompletedAt?: string | null;
+    tables: { table: string; source: string }[];
+    failureReason?: string | null;
+}
+export interface DataCatalogColumn {
+    name: string;
+    type: string;
+    nullable?: boolean;
+    description?: string | null;
+}
+export interface DataCatalogSchemaTable {
+    table: string;
+    source?: string;
+    columns: DataCatalogColumn[];
+}
+export interface DataCatalogQueryStatus {
+    queryId: string;
+    status: "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+    scope: { databaseId: string; assetId: string | null; assetCount: number };
+    mode?: string;
+    dataScannedInBytes?: number | null;
+    code?: string | null;
+    message?: string | null;
+    createdAt: string;
+    completedAt?: string | null;
+}
+export interface DataCatalogResultsPage {
+    columns: { name: string; type: string }[];
+    rows: unknown[][];
+    NextToken?: string | null;
+    truncated: boolean;
+    warnings: string[];
+}
+export interface DataCatalogResolvedFile {
+    databaseId: string;
+    assetId: string;
+    relativeFileKey: string;
+    versionId: string | null;
+}
+export type DataCatalogCallOptions = { signal?: AbortSignal };
+
+export const DATA_CATALOG_CONCURRENCY_LIMIT = "DATA_CATALOG_CONCURRENCY_LIMIT";
+export const DATA_CATALOG_BYTES_BUDGET_EXCEEDED = "DATA_CATALOG_BYTES_BUDGET_EXCEEDED";
+
+/** Maps a thrown error to the failure the pages show; the API's own sentence is kept. */
+export function toDataCatalogFailure(error: unknown): DataCatalogApiFailure {
+    if (isNetworkFailure(error)) {
+        return { message: NETWORK_FAILURE_MESSAGE, blocked: false, unanswered: true };
+    }
+    const failure: DataCatalogApiFailure = {
+        message: (error as any)?.message || "Request failed",
+        blocked: isRequestBlocked(error),
+    };
+    if (error instanceof ApiError) {
+        failure.status = error.status;
+        const body = error.body;
+        if (typeof body?.code === "string") failure.code = body.code;
+        if (typeof body?.retryAfterSeconds === "number") {
+            failure.retryAfterSeconds = body.retryAfterSeconds;
+        }
+        if (failure.blocked && typeof body?.requestId === "string") {
+            failure.requestId = body.requestId;
+        }
+    }
+    return failure;
+}
+
+async function call<T>(fn: () => Promise<T>): Promise<DataCatalogResult<T>> {
+    try {
+        return [true, await fn()];
+    } catch (error) {
+        console.log(error);
+        return [false, toDataCatalogFailure(error)];
+    }
+}
+
+// Ids are interpolated raw: apiClient.buildUrl encodes a path (web/CLAUDE.md).
+const assetPath = (databaseId: string, assetId: string, tail: string) =>
+    `addon/data-catalog/database/${databaseId}/assets/${assetId}/${tail}`;
+const databasePath = (databaseId: string, tail: string) =>
+    `addon/data-catalog/database/${databaseId}/${tail}`;
+const queryPath = (queryId: string, tail?: string) =>
+    `addon/data-catalog/queries/${queryId}${tail ? `/${tail}` : ""}`;
+
+const pageParameters = (page?: { startingToken?: string; pageSize?: number }) => {
+    const parameters: Record<string, string> = {};
+    if (page?.startingToken) parameters.startingToken = page.startingToken;
+    if (page?.pageSize !== undefined) parameters.pageSize = String(page.pageSize);
+    return parameters;
+};
+
+/** A1 */
+export const getAssetDataCatalogStatus = (
+    databaseId: string,
+    assetId: string,
+    options?: DataCatalogCallOptions
+): Promise<DataCatalogResult<DataCatalogAssetStatus>> =>
+    call(() =>
+        apiClient.get(assetPath(databaseId, assetId, "status"), { signal: options?.signal })
+    );
+
+/** A2 */
+export const getAssetDataCatalogSchema = (
+    databaseId: string,
+    assetId: string
+): Promise<
+    DataCatalogResult<{
+        databaseId: string;
+        assetId: string;
+        schemaHash: string | null;
+        tables: DataCatalogSchemaTable[];
+    }>
+> => call(() => apiClient.get(assetPath(databaseId, assetId, "schema")));
+
+/** A3 */
+export const reprocessAssetDataCatalog = (
+    databaseId: string,
+    assetId: string,
+    relativeFileKey?: string
+): Promise<
+    DataCatalogResult<{
+        runId: string;
+        executionGroupId?: string;
+        status: "queued" | "alreadyQueued";
+    }>
+> =>
+    call(() =>
+        apiClient.post(assetPath(databaseId, assetId, "reprocess"), {
+            body: relativeFileKey ? { relativeFileKey } : {},
+        })
+    );
+
+/** A4: no retry on a 429, the user decides. */
+export const startAssetDataCatalogQuery = (
+    databaseId: string,
+    assetId: string,
+    body: DataCatalogQueryBody
+): Promise<
+    DataCatalogResult<{
+        queryId: string;
+        status: string;
+        catalogStatus?: DataCatalogStatus;
+        warnings: string[];
+    }>
+> =>
+    call(() =>
+        apiClient.post(assetPath(databaseId, assetId, "queries"), { body, retryOnThrottle: false })
+    );
+
+/** A5 */
+export const getDatabaseDataCatalogSchema = (
+    databaseId: string
+): Promise<
+    DataCatalogResult<{
+        databaseId: string;
+        tables: DataCatalogSchemaTable[];
+        catalogedAssetCount: number;
+    }>
+> => call(() => apiClient.get(databasePath(databaseId, "schema")));
+
+/** A6: no retry on a 429. */
+export const startDatabaseDataCatalogQuery = (
+    databaseId: string,
+    body: DataCatalogQueryBody
+): Promise<DataCatalogResult<{ queryId: string; status: string; warnings: string[] }>> =>
+    call(() =>
+        apiClient.post(databasePath(databaseId, "queries"), { body, retryOnThrottle: false })
+    );
+
+/** A7 GET */
+export const getDataCatalogQuery = (
+    queryId: string,
+    options?: DataCatalogCallOptions
+): Promise<DataCatalogResult<DataCatalogQueryStatus>> =>
+    call(() => apiClient.get(queryPath(queryId), { signal: options?.signal }));
+
+/** A7 DELETE */
+export const cancelDataCatalogQuery = (
+    queryId: string,
+    options?: DataCatalogCallOptions
+): Promise<DataCatalogResult<{ queryId: string; status: string }>> =>
+    call(() => apiClient.del(queryPath(queryId), { signal: options?.signal }));
+
+/** A8 */
+export const getDataCatalogQueryResults = (
+    queryId: string,
+    page?: { startingToken?: string; pageSize?: number },
+    options?: DataCatalogCallOptions
+): Promise<DataCatalogResult<DataCatalogResultsPage>> =>
+    call(() =>
+        apiClient.get(queryPath(queryId, "results"), {
+            queryStringParameters: pageParameters(page),
+            signal: options?.signal,
+        })
+    );
+
+/** A9 */
+export const resolveDataCatalogQueryFiles = (
+    queryId: string,
+    page?: { startingToken?: string; pageSize?: number },
+    options?: DataCatalogCallOptions
+): Promise<DataCatalogResult<{ files: DataCatalogResolvedFile[]; NextToken?: string | null }>> =>
+    call(() =>
+        apiClient.post(queryPath(queryId, "resolve"), {
+            body: pageParameters(page),
+            signal: options?.signal,
+        })
+    );

@@ -13,12 +13,26 @@
 
 import React from "react";
 import { render, screen, waitFor } from "@testing-library/react";
-import RoboticsDataViewerComponent from "./RoboticsDataViewerComponent";
+import { act } from "@testing-library/react";
+import { apiClient } from "../../../services/apiClient";
+import {
+    QUARANTINE_REFUSAL_BODY,
+    QUARANTINE_REFUSAL_MESSAGE,
+    QUARANTINE_REFUSAL_STATUS,
+} from "../../core/quarantineRefusal.testdata";
+import { DATASET_URL_DENIED_MESSAGE } from "../../core/useDatasetUrls";
+import RoboticsDataViewerComponent, { ROBOTICS_RELOAD_NOTICE } from "./RoboticsDataViewerComponent";
+import { checkSelection, fileNameOf, wholeFileOverLimitMessage } from "./roboticsDeepLink";
 import { DEFAULT_BASE_PATH, parseDeepLink } from "./roboticsDeepLink";
 
 const mockDownloadAsset = jest.fn();
 jest.mock("../../../services/APIService", () => ({
     downloadAsset: (...args: any[]) => mockDownloadAsset(...args),
+    isRequestBlocked: () => false,
+}));
+jest.mock("../../../services/apiClient", () => ({
+    apiClient: { get: jest.fn(), post: jest.fn(), put: jest.fn(), del: jest.fn() },
+    isRequestBlocked: () => false,
 }));
 
 const signed = (assetId: string, key: string) =>
@@ -319,5 +333,183 @@ describe("RoboticsDataViewerComponent whole-file limit", () => {
             />
         );
         expect(parseDeepLink(await iframeSrc()).source).toBe("vams-remote");
+    });
+});
+
+describe("RoboticsDataViewerComponent dataset mode", () => {
+    const post = apiClient.post as jest.Mock;
+    let generation = 0;
+    const mint = () =>
+        post.mockImplementation(async (_p: string, opts: any) => {
+            generation += 1;
+            const n = generation;
+            return {
+                expiresIn: 60,
+                files: opts.body.keys.map((k: any) => ({
+                    key: k.key,
+                    success: true,
+                    downloadUrl: `https://s3.example${k.key}?X-Amz-Signature=x&gen=${n}`,
+                })),
+            };
+        });
+    const sized = (key: string, size?: number) => ({ ...file(key), size });
+    const dataset = (files: any[], extra: any = {}) =>
+        render(
+            <RoboticsDataViewerComponent
+                {...baseProps}
+                datasetMode
+                datasetFiles={files}
+                {...extra}
+            />
+        );
+    const expiry = (source?: any) =>
+        act(async () => {
+            const frame = (await screen.findByTestId(
+                "robotics-viewer-iframe"
+            )) as HTMLIFrameElement;
+            window.dispatchEvent(
+                new MessageEvent("message", {
+                    data: { type: "vams-robotics-url-expired" },
+                    origin: window.location.origin,
+                    source: source ?? frame.contentWindow,
+                })
+            );
+        });
+
+    beforeEach(() => {
+        jest.useFakeTimers();
+        post.mockReset();
+        generation = 0;
+        mint();
+    });
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    it("applies checkSelection to datasetFiles", async () => {
+        dataset([file("/a.mcap"), file("/b.bag")]);
+        const error = await screen.findByTestId("robotics-viewer-error");
+        expect(error.textContent).toContain(
+            (checkSelection(["/a.mcap", "/b.bag"]) as { message: string }).message
+        );
+        expect(post).not.toHaveBeenCalled();
+    });
+
+    it("applies the whole-file total cap", async () => {
+        const MiB = 1024 * 1024;
+        const files = [sized("/r/a.db3", 600 * MiB), sized("/r/b.db3", 600 * MiB)];
+        dataset(files, { customParameters: { maxWholeFileBytes: 1024 * MiB } });
+        const error = await screen.findByTestId("robotics-viewer-error");
+        expect(error.textContent).toContain(
+            wholeFileOverLimitMessage(
+                files.map((f) => ({ name: fileNameOf(f.key), size: f.size })),
+                1024 * MiB
+            ) as string
+        );
+    });
+
+    it("takes URLs from the hook, not downloadAsset", async () => {
+        dataset([file("/a.mcap"), file("/b.mcap")]);
+        const src = await iframeSrc();
+        expect(mockDownloadAsset).not.toHaveBeenCalled();
+        expect(parseDeepLink(src).urls).toEqual([
+            "https://s3.example/a.mcap?X-Amz-Signature=x&gen=1",
+            "https://s3.example/b.mcap?X-Amz-Signature=x&gen=1",
+        ]);
+    });
+
+    it("shows each file's refusal when the mint is refused", async () => {
+        post.mockImplementation(async () => {
+            const error: any = new Error("refused");
+            error.status = QUARANTINE_REFUSAL_STATUS;
+            error.body = QUARANTINE_REFUSAL_BODY;
+            throw error;
+        });
+        const files = [file("/a.mcap"), file("/b.mcap")];
+        dataset(files);
+        const error = await screen.findByTestId("robotics-viewer-error");
+        files.forEach((f) =>
+            expect(error.textContent).toContain(
+                `${f.filename} could not be opened: ${QUARANTINE_REFUSAL_MESSAGE}`
+            )
+        );
+        expect(screen.queryByTestId("robotics-viewer-iframe")).toBeNull();
+    });
+
+    it("an expiry message re-mints and reloads with fresh URLs", async () => {
+        dataset([file("/a.mcap")]);
+        expect(await iframeSrc()).toContain("gen%3D1");
+        await expiry();
+        await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+        expect(await iframeSrc()).toContain("gen%3D2");
+        expect(screen.getByText(ROBOTICS_RELOAD_NOTICE)).toBeInTheDocument();
+    });
+
+    it("ignores a message from another origin", async () => {
+        dataset([file("/a.mcap")]);
+        const before = await iframeSrc();
+        await act(async () => {
+            const frame = screen.getByTestId("robotics-viewer-iframe") as HTMLIFrameElement;
+            window.dispatchEvent(
+                new MessageEvent("message", {
+                    data: { type: "vams-robotics-url-expired" },
+                    origin: "https://other.example",
+                    source: frame.contentWindow,
+                })
+            );
+        });
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(await iframeSrc()).toBe(before);
+    });
+
+    it("ignores a message from another window", async () => {
+        dataset([file("/a.mcap")]);
+        await iframeSrc();
+        await expiry(window);
+        expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it("the timer re-mints without a reload", async () => {
+        dataset([file("/a.mcap")]);
+        const before = await iframeSrc();
+        await act(async () => {
+            await jest.advanceTimersByTimeAsync(30_000);
+        });
+        expect(post).toHaveBeenCalledTimes(2);
+        expect(await iframeSrc()).toBe(before);
+        expect(screen.queryByText(ROBOTICS_RELOAD_NOTICE)).toBeNull();
+    });
+
+    it("mid-session expiry at expiresIn=60 starts over with the notice", async () => {
+        dataset([file("/a.mcap")]);
+        await iframeSrc();
+        await act(async () => {
+            await jest.advanceTimersByTimeAsync(61_000);
+        });
+        expect(post).toHaveBeenCalledTimes(3);
+        await expiry();
+        expect(post).toHaveBeenCalledTimes(3);
+        expect(await iframeSrc()).toContain("gen%3D3");
+        expect(screen.getByText(ROBOTICS_RELOAD_NOTICE)).toBeInTheDocument();
+    });
+
+    it("a second expiry message within 30 s of the reload shows the refusal and makes no third call", async () => {
+        const files = [file("/a.mcap")];
+        dataset(files);
+        await iframeSrc();
+        await expiry();
+        await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+        expect(await iframeSrc()).toContain("gen%3D2");
+        await act(async () => {
+            await jest.advanceTimersByTimeAsync(10_000);
+        });
+        await expiry();
+        expect(post).toHaveBeenCalledTimes(2);
+        expect(await iframeSrc()).toContain("gen%3D2");
+        expect(
+            await screen.findByText(
+                `${files[0].filename} could not be opened: ${DATASET_URL_DENIED_MESSAGE}`
+            )
+        ).toBeInTheDocument();
     });
 });
