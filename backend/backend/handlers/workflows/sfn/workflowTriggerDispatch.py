@@ -548,13 +548,14 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                           else "what a file's attribution depends on")
                 logger.warning(f"fileUpload dispatch could not read {unread} ({e}); message {identifier} is retried")
                 failures.append({"itemIdentifier": identifier})
+                _counters.add(dm.MESSAGES_RETRIED)
                 continue
             for s3_key, version_id, resolved in pending:
                 try:
                     total_launched += _launch_matching_triggers(trigger_rows, resolved, version_id)
                 except Exception as e:
                     logger.exception(f"Error dispatching triggers for {s3_key} (continuing): {e}")
-                    _counters.add(dm.LAUNCHES_FAILED)
+                    _counters.add(dm.FILES_DISPATCH_FAILED)
 
         if files_seen == 0:
             # An event carrying no recognizable object means the producer-side envelope no longer
