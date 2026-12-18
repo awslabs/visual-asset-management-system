@@ -222,7 +222,7 @@ def validate_trigger_exclude_asset_capabilities(value):
             f"excludeAssetCapabilities may contain at most {MAX_TRIGGER_EXCLUDE_CAPABILITIES} ids")
     seen = set()
     for capability_id in value:
-        if not isinstance(capability_id, str) or not TRIGGER_EXCLUDE_CAPABILITY_ID_REGEX.match(capability_id):
+        if not isinstance(capability_id, str) or not TRIGGER_EXCLUDE_CAPABILITY_ID_REGEX.fullmatch(capability_id):
             raise ValueError("excludeAssetCapabilities contains an id that is not a valid capability id")
         if capability_id in seen:
             raise ValueError("excludeAssetCapabilities must not repeat an id")

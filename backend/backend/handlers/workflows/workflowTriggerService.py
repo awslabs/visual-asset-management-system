@@ -539,6 +539,13 @@ def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
         request.defaultTemplateIds or {}, stored_template_ids, event)
     if missing_error:
         return missing_error
+    # A system workflow's exclusions are deploy-owned and only the import can write them. An import that
+    # names none for the workflow (its lane entry was deleted, or never named it) therefore clears a list an
+    # earlier deploy asserted: absent means "the deployment excludes nothing" for the import, not "keep".
+    if (request.excludeAssetCapabilities is None and (workflow_item or {}).get("isSystem")
+            and is_schema_import_call(event)
+            and ((existing or {}).get("triggerConfig") or {}).get("excludeAssetCapabilities")):
+        request.excludeAssetCapabilities = []
     skipped_checks = []
 
     def _load_fields(pipeline_database_id, pipeline_id, template_id):

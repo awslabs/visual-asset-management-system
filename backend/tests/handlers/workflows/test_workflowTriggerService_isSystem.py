@@ -173,3 +173,69 @@ class TestTheImporterIsExempt:
         resp, table = _call(_event("DELETE", TPARAMS, cross_call=IMPORT_CALL), SYSTEM_WF)
         assert resp["statusCode"] == 200, resp["body"]
         table.delete_item.assert_called_once()
+
+
+EXCLUDING_CONFIG = dict(STORED_CONFIG, excludeAssetCapabilities=["testCapA", "testCapB"])
+EXCLUDING_ROW = dict(STORED_ROW, triggerConfig=EXCLUDING_CONFIG)
+
+
+@pytest.mark.unit
+class TestExcludedCapabilitiesOfASystemTrigger:
+    """`excludeAssetCapabilities` is deploy-owned: the API refuses to change it, and the import, which owns it,
+    clears a list that no lane entry asserts any more."""
+
+    def test_the_api_refuses_a_changed_list_naming_the_field(self):
+        for value in (["testCapC"], [], ["testCapA"]):
+            body = {"enabled": True, "excludeAssetCapabilities": value}
+            resp, table = _call(_event("PUT", TPARAMS, body), SYSTEM_WF, stored=EXCLUDING_ROW)
+            assert resp["statusCode"] == 400, value
+            assert _message(resp) == sr.system_trigger_locked_field_message("excludeAssetCapabilities")
+            table.put_item.assert_not_called()
+
+    def test_the_api_refuses_a_list_on_a_trigger_that_has_none(self):
+        body = {"enabled": True, "excludeAssetCapabilities": ["testCapA"]}
+        resp, table = _call(_event("PUT", TPARAMS, body), SYSTEM_WF)
+        assert resp["statusCode"] == 400
+        assert "excludeAssetCapabilities" in _message(resp)
+        table.put_item.assert_not_called()
+
+    def test_resending_the_stored_list_with_enabled_flipped_is_allowed_and_keeps_it(self):
+        body = {"enabled": False, "excludeAssetCapabilities": ["testCapB", "testCapA"]}
+        resp, table = _call(_event("PUT", TPARAMS, body), SYSTEM_WF, stored=EXCLUDING_ROW)
+        assert resp["statusCode"] == 200, resp["body"]
+        assert table.put_item.call_args.kwargs["Item"]["triggerConfig"] == EXCLUDING_CONFIG
+
+    def test_the_cli_shape_keeps_the_stored_list(self):
+        resp, table = _call(_event("PUT", TPARAMS, {"enabled": False}), SYSTEM_WF, stored=EXCLUDING_ROW)
+        assert resp["statusCode"] == 200, resp["body"]
+        assert table.put_item.call_args.kwargs["Item"]["triggerConfig"] == EXCLUDING_CONFIG
+
+    def test_an_import_that_names_a_list_stores_it(self):
+        body = {"enabled": True, "inputFileFilters": STORED_CONFIG["inputFileFilters"],
+                "defaultTemplateIds": STORED_CONFIG["defaultTemplateIds"],
+                "excludeAssetCapabilities": ["testCapA"]}
+        resp, table = _call(_event("PUT", TPARAMS, body, cross_call=IMPORT_CALL), SYSTEM_WF)
+        assert resp["statusCode"] == 200, resp["body"]
+        assert table.put_item.call_args.kwargs["Item"]["triggerConfig"]["excludeAssetCapabilities"] == [
+            "testCapA"]
+
+    def test_an_import_that_names_none_clears_a_list_a_deleted_lane_entry_left_behind(self):
+        body = {"enabled": True, "inputFileFilters": STORED_CONFIG["inputFileFilters"],
+                "defaultTemplateIds": STORED_CONFIG["defaultTemplateIds"]}
+        resp, table = _call(_event("PUT", TPARAMS, body, cross_call=IMPORT_CALL), SYSTEM_WF,
+                            stored=EXCLUDING_ROW)
+        assert resp["statusCode"] == 200, resp["body"]
+        assert table.put_item.call_args.kwargs["Item"]["triggerConfig"] == STORED_CONFIG
+
+    def test_an_import_that_names_none_leaves_a_trigger_without_a_list_as_it_was(self):
+        body = {"enabled": True, "inputFileFilters": STORED_CONFIG["inputFileFilters"],
+                "defaultTemplateIds": STORED_CONFIG["defaultTemplateIds"]}
+        resp, table = _call(_event("PUT", TPARAMS, body, cross_call=IMPORT_CALL), SYSTEM_WF)
+        assert resp["statusCode"] == 200, resp["body"]
+        assert table.put_item.call_args.kwargs["Item"]["triggerConfig"] == STORED_CONFIG
+
+    def test_a_user_workflow_trigger_save_without_the_field_still_keeps_its_list(self):
+        resp, table = _call(_event("PUT", TPARAMS, {"enabled": True}), PLAIN_WF, stored=EXCLUDING_ROW)
+        assert resp["statusCode"] == 200, resp["body"]
+        assert table.put_item.call_args.kwargs["Item"]["triggerConfig"]["excludeAssetCapabilities"] == [
+            "testCapA", "testCapB"]
