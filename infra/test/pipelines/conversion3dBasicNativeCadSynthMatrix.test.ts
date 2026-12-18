@@ -1,0 +1,133 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * Whole-app synth matrix of the 3D Basic Conversion native CAD resources (issue 2852), with the
+ * AwsSolutions rule pack applied: the commercial default (nothing emitted), native CAD on with the image
+ * built on the host and in AWS CodeBuild, with and without AutoCAD and Revit input, the hardened cell
+ * (customer managed key, global VPC for all Lambdas), and the GovCloud and EU Sovereign templates. The
+ * CAD job definition is X86_64 in every cell that has it, and no cell carries a cdk-nag error from the
+ * conversion pipeline.
+ */
+
+import { synthTemplate, TemplateName } from "../support/templateSynth";
+
+const nativeOn =
+    (options: { codeBuild: boolean; autoCadRevit: boolean }, extra?: (c: any) => void) =>
+    (c: any) => {
+        c.app.useGlobalVpc.enabled = true;
+        const block = c.app.pipelines.useConversion3dBasic;
+        block.enabled = true;
+        block.autoRegisterWithVAMS = true;
+        block.batchTier = { enabled: true, maxMemoryGiB: 120 };
+        block.enableNativeCadInput = true;
+        block.enableAutoCadRevitInput = options.autoCadRevit;
+        block.nativeCad = { useCodeBuild: options.codeBuild };
+        extra?.(c);
+    };
+
+const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boolean]> = [
+    [
+        "commercial default (native CAD off)",
+        "commercial",
+        "t2852-default",
+        (c: any) => c,
+        false,
+        false,
+    ],
+    [
+        "commercial, native CAD on, host build",
+        "commercial",
+        "t2852-host",
+        nativeOn({ codeBuild: false, autoCadRevit: false }),
+        true,
+        false,
+    ],
+    [
+        "commercial, native CAD on, CodeBuild",
+        "commercial",
+        "t2852-cb",
+        nativeOn({ codeBuild: true, autoCadRevit: false }),
+        true,
+        true,
+    ],
+    [
+        "commercial, native CAD plus AutoCAD and Revit, CodeBuild",
+        "commercial",
+        "t2852-cb-ar",
+        nativeOn({ codeBuild: true, autoCadRevit: true }),
+        true,
+        true,
+    ],
+    [
+        "hardened: KMS key, global VPC for all Lambdas, CodeBuild",
+        "commercial",
+        "t2852-hardened",
+        nativeOn({ codeBuild: true, autoCadRevit: true }, (c) => {
+            c.app.useKmsCmkEncryption.enabled = true;
+            c.app.useGlobalVpc.useForAllLambdas = true;
+        }),
+        true,
+        true,
+    ],
+    [
+        "GovCloud, native CAD on, CodeBuild",
+        "govcloud",
+        "t2852-gov",
+        nativeOn({ codeBuild: true, autoCadRevit: false }),
+        true,
+        true,
+    ],
+    [
+        "EU Sovereign, native CAD on, host build",
+        "eusovereign",
+        "t2852-eusc",
+        nativeOn({ codeBuild: false, autoCadRevit: false }),
+        true,
+        false,
+    ],
+];
+
+describe("3D Basic Conversion native CAD synth matrix", () => {
+    test.each(cells)("%s", (_label, template, key, mutate, expectCad, expectCodeBuild) => {
+        const synth = synthTemplate(template, { mutate, mutateKey: key, nag: true });
+        // The GovCloud and EU Sovereign templates carry a finding of their own in the Cognito user pool
+        // (AwsSolutions-COG8), unrelated to this pipeline; every cell must have none from the conversion
+        // pipeline, and the commercial cells none at all.
+        const errors = synth.errors
+            .filter(
+                (e) =>
+                    template === "commercial" ||
+                    /Conversion3dBasic|NativeCad|conv3dbasiccad/.test(e.path)
+            )
+            .map((e) => `${e.path}: ${e.message}`.slice(0, 160));
+        expect(errors).toEqual([]);
+
+        const cadJobs = synth
+            .ofType("AWS::Batch::JobDefinition")
+            .filter((r) => /Conversion3dBasic.*NativeCad/.test(r.logicalId));
+        expect(cadJobs.length).toBe(expectCad ? 1 : 0);
+        for (const job of cadJobs) {
+            expect(job.properties.ContainerProperties.RuntimePlatform.CpuArchitecture).toBe(
+                "X86_64"
+            );
+        }
+        const builds = synth
+            .ofType("AWS::CodeBuild::Project")
+            .filter((r) => /Conversion3dBasic.*NativeCad/.test(r.logicalId));
+        expect(builds.length).toBe(expectCodeBuild ? 1 : 0);
+    });
+
+    test("the hardened cell encrypts the image repository with the deployment key", () => {
+        const [, template, key, mutate] = cells.find((cell) => cell[2] === "t2852-hardened")!;
+        const synth = synthTemplate(template, { mutate, mutateKey: key, nag: true });
+        const repositories = synth
+            .ofType("AWS::ECR::Repository")
+            .filter((r) => /Conversion3dBasic.*NativeCad/.test(r.logicalId));
+        expect(repositories).toHaveLength(1);
+        expect(repositories[0].properties.EncryptionConfiguration.EncryptionType).toBe("KMS");
+        expect(repositories[0].properties.RepositoryName).toMatch(/conv3dbasiccad-kms$/);
+    });
+});

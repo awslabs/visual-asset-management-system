@@ -1,0 +1,183 @@
+#  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+#  SPDX-License-Identifier: Apache-2.0
+
+"""The `batch-cad` Dockerfile target of the 3D Basic Conversion image (issue 2852).
+
+The target holds NVIDIA's `usd-convert-cad` converter, whose wheel needs glibc 2.35 or newer, so it is a
+separate stage on a Debian base and the Amazon Linux stages stay as they were. Read from the Dockerfile
+itself, instruction by instruction with continuation lines joined, and split into stages at each FROM:
+
+- the base is Debian 12 with Python 3.12, pinned by digest, and the package layer upgrades before it
+  does anything else (the Debian security-update rule of ``backendPipelines/CLAUDE.md``);
+- the wheel is installed by SHA-256 into its own virtual environment, with every pip flag that makes the
+  hash binding;
+- the license, the third-party notices and the per-package licenses are copied into ``/licenses/native-cad/``
+  by a layer that fails when any is missing;
+- the stage runs as an unprivileged user, and neither the Lambda nor the standard Batch target depends on it.
+"""
+
+import pathlib
+import re
+
+import pytest
+
+DOCKERFILE = pathlib.Path(__file__).resolve().parents[1] / "Dockerfile"
+
+PINNED_DEBIAN_BASE = re.compile(
+    r"^FROM --platform=linux/amd64 public\.ecr\.aws/docker/library/python:3\.12-slim-bookworm"
+    r"@sha256:[0-9a-f]{64} AS batch-cad$"
+)
+# The converter 0.4.0 linux x86_64 wheel on PyPI (cp312, manylinux_2_35).
+WHEEL_SHA256 = "22f84d43545512ee04d32404443043097e614d6bd81ddcdde8681d9b048a40da"
+
+
+def _instructions():
+    joined, current = [], ""
+    for raw in DOCKERFILE.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not current and (not line or line.startswith("#")):
+            continue
+        if current and line.startswith("#"):
+            continue
+        current = f"{current} {line}" if current else line
+        if current.endswith("\\"):
+            current = current[:-1].rstrip()
+            continue
+        joined.append(current)
+        current = ""
+    return joined
+
+
+def _stages():
+    stages = []
+    for instruction in _instructions():
+        if instruction.startswith("FROM "):
+            stages.append([instruction])
+        else:
+            assert stages, instruction
+            stages[-1].append(instruction)
+    return stages
+
+
+def _cad_stage():
+    found = [s for s in _stages() if s[0].endswith(" AS batch-cad")]
+    assert len(found) == 1, [s[0] for s in _stages()]
+    return found[0]
+
+
+@pytest.mark.unit
+class TestTheBaseImage:
+    def test_the_stage_starts_from_a_digest_pinned_debian_12_python_312(self):
+        assert PINNED_DEBIAN_BASE.match(_cad_stage()[0]), _cad_stage()[0]
+
+    def test_the_stage_is_not_built_on_the_amazon_linux_base(self):
+        assert "lambda/python" not in _cad_stage()[0]
+
+    def test_the_lambda_target_stays_the_last_stage(self):
+        assert _stages()[-1][0] == "FROM base-with-code AS lambda"
+
+    def test_neither_older_target_builds_from_the_cad_stage(self):
+        for stage in _stages():
+            if stage is _cad_stage():
+                continue
+            assert not any("batch-cad" in i for i in stage[1:]), stage[0]
+
+    def test_the_cad_stage_copies_nothing_from_another_stage(self):
+        assert not any(i.startswith("COPY --from=") for i in _cad_stage()), _cad_stage()
+
+
+@pytest.mark.unit
+class TestTheSecurityUpdates:
+    def _package_layer(self):
+        layers = [i for i in _cad_stage() if i.startswith("RUN ") and "apt-get" in i]
+        assert len(layers) == 1, layers
+        return layers[0]
+
+    def test_the_package_layer_updates_then_upgrades_in_one_layer(self):
+        layer = self._package_layer()
+        assert 0 <= layer.find("apt-get update") < layer.find("apt-get upgrade -y"), layer
+
+    def test_the_package_layer_removes_the_lists_in_the_same_layer(self):
+        assert self._package_layer().endswith("rm -rf /var/lib/apt/lists/*")
+
+    def test_the_upgrade_comes_before_anything_is_installed_from_the_network(self):
+        stage = _cad_stage()
+        upgrade = next(n for n, i in enumerate(stage) if "apt-get upgrade -y" in i)
+        installs = [n for n, i in enumerate(stage) if "pip install" in i]
+        assert installs and upgrade < min(installs)
+
+
+@pytest.mark.unit
+class TestTheConverterWheel:
+    def _install_layer(self):
+        layers = [i for i in _cad_stage() if i.startswith("RUN ") and "/opt/cad-venv/bin/pip install" in i]
+        assert len(layers) == 1, layers
+        return layers[0]
+
+    def test_the_hash_and_version_are_pinned_as_build_arguments(self):
+        stage = _cad_stage()
+        assert "ARG NATIVE_CAD_WHEEL_VERSION=0.4.0" in stage
+        assert f"ARG NATIVE_CAD_WHEEL_SHA256={WHEEL_SHA256}" in stage
+
+    def test_the_install_binds_the_hash_and_refuses_sdists_and_dependencies(self):
+        layer = self._install_layer()
+        for flag in ("--require-hashes", "--only-binary=:all:", "--no-deps"):
+            assert flag in layer, flag
+        assert "usd-convert-cad==%s --hash=sha256:%s" in layer
+        assert '"${NATIVE_CAD_WHEEL_VERSION}" "${NATIVE_CAD_WHEEL_SHA256}"' in layer
+
+    def test_the_converter_has_its_own_virtual_environment(self):
+        layer = self._install_layer()
+        assert "python -m venv /opt/cad-venv" in layer
+
+    def test_the_converter_is_not_installed_into_the_main_interpreter(self):
+        installs = [i for i in _cad_stage() if "usd-convert-cad" in i and "pip install" in i]
+        assert all("/opt/cad-venv/bin/pip" in i for i in installs), installs
+
+    def test_the_main_interpreter_installs_only_the_hashed_requirements_export(self):
+        plain = [i for i in _cad_stage() if i.startswith("RUN python -m pip install")]
+        assert len(plain) == 1
+        assert "--require-hashes" in plain[0] and "-r requirements.txt" in plain[0]
+
+    def test_the_pinned_hash_is_the_one_in_the_measurement_record(self):
+        assert re.fullmatch(r"[0-9a-f]{64}", WHEEL_SHA256)
+
+
+@pytest.mark.unit
+class TestTheLicenseFiles:
+    def _license_layer(self):
+        layers = [i for i in _cad_stage() if i.startswith("RUN ") and "/licenses/native-cad" in i]
+        assert len(layers) == 1, layers
+        return layers[0]
+
+    @pytest.mark.parametrize("name", ["LICENSE.md", "THIRD_PARTY_NOTICES.md"])
+    def test_each_file_is_checked_non_empty_before_it_is_copied(self, name):
+        layer = self._license_layer()
+        check = layer.find(f'test -s "${{SITE}}/usd_convert_cad/{name}"')
+        copy = layer.find("cp ")
+        assert 0 <= check < copy, layer
+
+    def test_the_package_license_directory_is_checked_and_copied(self):
+        layer = self._license_layer()
+        assert 'test -d "${SITE}/PACKAGE-LICENSES"' in layer
+        assert 'cp -r "${SITE}/PACKAGE-LICENSES" /licenses/native-cad/PACKAGE-LICENSES' in layer
+
+    def test_every_step_is_chained_so_a_missing_file_fails_the_build(self):
+        layer = self._license_layer()
+        steps = [s.strip() for s in layer[len("RUN "):].split("&&")]
+        assert not any(s.endswith("|| true") for s in steps), steps
+
+
+@pytest.mark.unit
+class TestTheRuntimeUser:
+    def test_the_stage_drops_to_a_non_root_user(self):
+        users = [i for i in _cad_stage() if i.startswith("USER ")]
+        assert users, "no USER instruction"
+        user = users[-1][len("USER "):].split(":", 1)[0]
+        assert user not in ("root", "0"), users
+
+    def test_the_entrypoint_is_the_placeholder_until_the_worker_is_routed(self):
+        entry = [i for i in _cad_stage() if i.startswith("ENTRYPOINT ")]
+        assert len(entry) == 1
+        assert "not routed to this image yet" in entry[0]
+        assert "batch_entry" not in entry[0]

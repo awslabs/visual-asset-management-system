@@ -1242,6 +1242,37 @@ const CORE_FIELDS: FieldMeta[] = [
             !!getByPath(c, "app.pipelines.useConversion3dBasic.batchTier.enabled"),
     },
     {
+        path: "app.pipelines.useConversion3dBasic.enableNativeCadInput",
+        label: "3D basic conversion — native CAD input",
+        input: "boolean",
+        section: "pipelines-standard",
+        advanced: true,
+        help: "Read native CAD formats (Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC, IGES) through a separate AWS Batch image that holds NVIDIA's usd-convert-cad converter, fetched by hash from PyPI at build time. Requires the AWS Batch tier. Building the image means you accept the converter's license terms. Not yet routed in this release: the switch builds the image and job definitions only.",
+        visibleWhen: (c) =>
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.enabled") &&
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.batchTier.enabled"),
+    },
+    {
+        path: "app.pipelines.useConversion3dBasic.enableAutoCadRevitInput",
+        label: "3D basic conversion — AutoCAD and Revit input",
+        input: "boolean",
+        section: "pipelines-standard",
+        advanced: true,
+        help: "Also read DWG, DXF, RVT and RFA through the native CAD converter. Requires native CAD input.",
+        visibleWhen: (c) =>
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.enableNativeCadInput"),
+    },
+    {
+        path: "app.pipelines.useConversion3dBasic.nativeCad.useCodeBuild",
+        label: "3D basic conversion — build the native CAD image via CodeBuild",
+        input: "boolean",
+        section: "pipelines-standard",
+        advanced: true,
+        help: "Build the native CAD image (about 2.5 GB) in AWS CodeBuild instead of on the deploying host.",
+        visibleWhen: (c) =>
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.enableNativeCadInput"),
+    },
+    {
         path: "app.pipelines.useConversionCoordinateTransform.enabled",
         label: "Coordinate transform conversion",
         input: "boolean",
