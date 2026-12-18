@@ -20,8 +20,8 @@ from .aws import POOL_ID_RE, Aws, AwsError, identity_pool_verifier, is_missing, 
 from .canon import same_doc
 from .errors import EXIT_DRIFT, EXIT_OK, InputError, TrustGuardError, UsageError
 from .layout import build_layout
-from .live import audiences, guarded_trust, trust_audit
-from .resolver import Finding, codebuild_name_pattern, statement_findings
+from .live import OWNER_TAG_KEY, audiences, deployment_stack, guarded_trust, owner_tag_value, trust_audit
+from .resolver import Finding, codebuild_name_pattern, secret_name_pattern, statement_findings
 from .trust import COGNITO_AUDIENCE_KEYS, PLACEHOLDER_RE
 
 MAX_EXACT_PER_PATTERN = 50
@@ -81,6 +81,8 @@ TYPE_WIDE_EXACT = {
     "AWS::CodeBuild::Project": (r"[\w-]{1,255}", lambda p, r, a, x: f"arn:{p}:codebuild:{r}:{a}:project/{x}"),
     "AWS::Batch::JobQueue": (r".+", lambda p, r, a, x: _arn_physical(p, r, a, x)),
     "AWS::EC2::Subnet": (r"subnet-[0-9a-f]+", lambda p, r, a, x: x),  # the fragment is `subnet-*`, an id inside an ARN
+    # EFS file system id: `fs-` and 8 to 40 hex digits (the CloudFormation property pattern); `Ref` is the id itself.
+    "AWS::EFS::FileSystem": (r"fs-[0-9a-f]{8,40}", _partition_arn("elasticfilesystem", "file-system/{}")),
 }
 
 
@@ -99,7 +101,15 @@ def exact_for_ref(entry: dict, index: dict, account: str, partition: str) -> str
     if entry["type"] not in ("AWS::Batch::JobQueue", "AWS::Bedrock::Guardrail") and not re.fullmatch(pattern, physical):
         return None
     if entry.get("idInFragment"):  # the fragment is a whole value with the id as its one `*`
-        return entry["fragment"].replace("*", physical) if entry["fragment"].count("*") == 1 and re.fullmatch(r"[\w-]+", physical) else None
+        fragment = entry["fragment"]
+        if fragment.count("*") != 1 or not re.fullmatch(r"[\w-]+", physical):
+            return None
+        # the pattern keeps the id's own prefix before the `*` (`subnet-*`, `fs-*`): the physical id carries it already
+        head, tail = fragment.split("*")
+        prefix = re.search(r"[a-z]+-$", head)
+        if prefix and physical.startswith(prefix.group(0)):
+            head = head[: -len(prefix.group(0))]
+        return head + physical + tail
     exact = build(partition, found[0]["region"], account, physical)
     return exact if exact and "*" not in exact and "?" not in exact else None
 
@@ -181,6 +191,31 @@ def stack_resources(aws: Aws, stacks: list[tuple[str, str]], explicit: bool) -> 
     return out, missing
 
 
+def own_pool_verifier(aws: Aws, plan: dict):
+    """A callable that says whether an identity pool id is a pool of this plan's own deployment.
+
+    The pool must be an `AWS::Cognito::IdentityPool` resource of the deployment's core stack, the one the owner tag
+    names (`live.deployment_stack`; CloudFormation ListStackResources, nested stacks included, read once and only when a
+    real pool id is first asked about), and must exist in the account (DescribeIdentityPool). A pool of another stack
+    is refused, also when the plan lists that stack: naming another deployment's core stack changes the owner tag, so
+    that plan cannot write to this deployment's roles. Read-only.
+    """
+    exists = identity_pool_verifier(aws, plan["generatedFrom"]["account"])
+    own: dict = {}
+
+    def verify(pool_id: str) -> bool:
+        if not isinstance(pool_id, str) or not POOL_ID_RE.match(pool_id) or is_placeholder_pool(pool_id):
+            return False
+        if "pools" not in own:
+            core = deployment_stack(plan)
+            stacks = [(s["name"], s["region"]) for s in plan["generatedFrom"].get("stacks", []) if isinstance(s, dict) and s.get("name") == core and s.get("region")][:1]
+            resources, _missing = stack_resources(aws, stacks, False) if stacks else ([], [])
+            own["pools"] = {r["physical"] for r in resources if r["type"] == "AWS::Cognito::IdentityPool" and r["physical"]}
+        return pool_id in own["pools"] and exists(pool_id)
+
+    return verify
+
+
 HASH_SUFFIX = re.compile(r"[0-9A-F]{8}$")
 
 
@@ -208,6 +243,12 @@ def exact_arns(resources: list[dict], account: str, partition: str) -> list[tupl
                 f"arn:{partition}:codebuild:{r['region']}:{account}:report-group/{name}-*",
             ):
                 arns.add((arn, base))
+        if r["type"] == "AWS::SecretsManager::Secret" and r["physical"]:
+            # A generated secret name keeps only the first characters of the logical id: the pattern carries that cut,
+            # not the whole logical id, so the cut is the base it is matched by.
+            arn = _arn_physical(partition, r["region"], account, r["physical"])
+            if arn:
+                arns.add((arn, secret_name_pattern(r["logical"])[:-1]))
     return sorted(arns)
 
 
@@ -382,13 +423,14 @@ def run_narrow(plan: dict, aws: Aws, *, write: bool, confirmed: list[str]) -> tu
     caller, caller_partition = aws.identity()
     if caller != account or caller_partition != partition:
         raise AwsError("the AWS credentials belong to another account or partition than the plan")
-    verify = identity_pool_verifier(aws, account)
+    verify = own_pool_verifier(aws, plan)
     for pool in pools:
         if not verify(pool):
-            raise AwsError(f"identity pool {pool} was not found in account {account}; nothing was changed")
+            raise AwsError(f"identity pool {pool} is not an identity pool of this plan's core stack in account {account}; nothing was changed")
     if write and sorted(set(confirmed)) != pools:
         raise UsageError("confirm every pool with --confirm <identity pool id>: " + ", ".join(pools))
     iam = aws.client("iam")
+    owner = owner_tag_value(plan)
     by_name = {r["name"]: r for r in plan["roles"]}
     changes: list[dict] = []
     blocked: list[dict] = []
@@ -414,6 +456,9 @@ def run_narrow(plan: dict, aws: Aws, *, write: bool, confirmed: list[str]) -> tu
                 blocked.append({"role": role_name, "reason": "the role does not exist: run `apply` first"})
                 continue
             raise
+        if {t["Key"]: t["Value"] for t in paged(iam, "list_role_tags", "Tags", RoleName=role_name)}.get(OWNER_TAG_KEY) != owner:
+            blocked.append({"role": role_name, "reason": f"the role does not carry this deployment's {OWNER_TAG_KEY} tag: run `apply` with this plan first"})
+            continue
         pool_text = ", ".join(sorted(role_pools))
         if same_doc(live, new_trust):
             changes.append({"role": role_name, "action": "already-narrowed", "pool": pool_text, "pools": sorted(role_pools)})

@@ -10,7 +10,6 @@ import * as sns from "aws-cdk-lib/aws-sns";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as iam from "aws-cdk-lib/aws-iam";
-import * as s3not from "aws-cdk-lib/aws-s3-notifications";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as events from "aws-cdk-lib/aws-events";
 import * as cdk from "aws-cdk-lib";
@@ -49,6 +48,7 @@ import {
 } from "../../lambdaBuilder/indexingFunctions";
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
+import { topicDestinationFor } from "../../helper/bucketNotificationTopicDestination";
 
 /** Attribute that holds the embedding vector (a list of numbers) on a vector embeddings item. */
 const VECTOR_ATTRIBUTE_NAME = "embedding";
@@ -778,24 +778,24 @@ export function storageResourcesBuilder(
             // Add event notifications using the bucket-specific topics
             record.bucket.addEventNotification(
                 s3.EventType.OBJECT_CREATED,
-                new s3not.SnsDestination(createdTopic)
+                topicDestinationFor(createdTopic, record.accountId)
             );
 
             record.bucket.addEventNotification(
                 s3.EventType.OBJECT_REMOVED,
-                new s3not.SnsDestination(removedTopic)
+                topicDestinationFor(removedTopic, record.accountId)
             );
         } else {
             // Add event notifications using the bucket-specific topics
             record.bucket.addEventNotification(
                 s3.EventType.OBJECT_CREATED,
-                new s3not.SnsDestination(createdTopic),
+                topicDestinationFor(createdTopic, record.accountId),
                 { prefix: prefix }
             );
 
             record.bucket.addEventNotification(
                 s3.EventType.OBJECT_REMOVED,
-                new s3not.SnsDestination(removedTopic),
+                topicDestinationFor(removedTopic, record.accountId),
                 { prefix: prefix }
             );
         }

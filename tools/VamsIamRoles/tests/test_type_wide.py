@@ -26,6 +26,7 @@ PHYSICAL = {
     "AWS::CodeBuild::Project": "SplatBuild-ysaPFxVWywfy",
     "AWS::Batch::JobQueue": "arn:aws:batch:us-east-1:111111111111:job-queue/queue-one",
     "AWS::EC2::Subnet": "subnet-0abc123",
+    "AWS::EFS::FileSystem": "fs-0123456789abcdef2",
 }
 EXPECTED = {
     "AWS::KMS::Key": f"arn:aws:kms:us-east-1:{ACCOUNT}:key/1234abcd-12ab-34cd-56ef-1234567890ab",
@@ -39,6 +40,7 @@ EXPECTED = {
     "AWS::CodeBuild::Project": f"arn:aws:codebuild:us-east-1:{ACCOUNT}:project/SplatBuild-ysaPFxVWywfy",
     "AWS::Batch::JobQueue": f"arn:aws:batch:us-east-1:{ACCOUNT}:job-queue/queue-one",
     "AWS::EC2::Subnet": "subnet-0abc123",
+    "AWS::EFS::FileSystem": f"arn:aws:elasticfilesystem:us-east-1:{ACCOUNT}:file-system/fs-0123456789abcdef2",
 }
 
 
@@ -69,6 +71,8 @@ class ExactArnTests(unittest.TestCase):
             ("AWS::CloudFront::Distribution", "d111111abcdef8.cloudfront.net"),
             ("AWS::Bedrock::Guardrail", "arn:aws:bedrock:eu-west-1:222222222222:guardrail/abc"),
             ("AWS::Batch::JobQueue", "arn:aws-us-gov:batch:us-east-1:111111111111:job-queue/q"),
+            ("AWS::EFS::FileSystem", "fsap-0123456789abcdef0"),
+            ("AWS::EFS::FileSystem", "fs-*"),
         ):
             self.assertIsNone(exact_for_ref({"type": cfn_type, "logicalId": "L1"}, index_of((cfn_type, "L1", bad, "us-east-1")), ACCOUNT, "aws"), (cfn_type, bad))
 
@@ -192,7 +196,7 @@ class GoldenFinalizeTests(AwsCase):
         old_path = self.write_plan(self.tmp / "old.json", plan)
         stack = plan["generatedFrom"]["stacks"][0]["name"]
         world = World(partition="aws-us-gov", cfn={stack: [("AWS::KMS::Key", "Key", PHYSICAL["AWS::KMS::Key"])]})
-        code, out, _err = self.aws(world, "finalize", str(old_path), "--out", str(self.tmp / "o.json"), "--stack", stack, "--json")
+        code, out, _err = self.aws(world, "finalize", str(old_path), "--out", str(self.tmp / "o.json"), "--stack", stack, "--json", "--plan-sha256", file_sha256(old_path))
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["typeWideReplaced"], 0)
         self.assertTrue(unaccepted_type_wide(dict(plan, acceptedTypeWide=[])))

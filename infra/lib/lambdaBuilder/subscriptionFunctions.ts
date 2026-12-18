@@ -72,7 +72,6 @@ export function buildSubscriptionService(
                 "sns:DeleteTopic",
                 "sns:ListSubscriptionsByTopic",
                 "sns:Unsubscribe",
-                "sns:GetSubscriptionAttributes",
             ],
             resources: [assetTopicWildcardArn],
         })
@@ -175,13 +174,7 @@ export function buildUnSubscribeFunction(
 
     fun.addToRolePolicy(
         new iam.PolicyStatement({
-            actions: [
-                "sns:Subscribe",
-                "sns:DeleteTopic",
-                "sns:ListSubscriptionsByTopic",
-                "sns:Unsubscribe",
-                "sns:GetSubscriptionAttributes",
-            ],
+            actions: ["sns:DeleteTopic", "sns:ListSubscriptionsByTopic", "sns:Unsubscribe"],
             resources: [assetTopicWildcardArn],
         })
     );

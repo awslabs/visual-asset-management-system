@@ -197,7 +197,8 @@ def _validate_system_config_shape(cfg, context):
             raise ValueError(f"{context}.assetScope must be an object")
         for k, v in scope.items():
             if k not in _ASSET_SCOPE_KEYS:
-                raise ValueError(f"{context}.assetScope has unknown key '{k}'; allowed: {_ASSET_SCOPE_KEYS}")
+                raise ValueError(
+                    f"{context}.assetScope has unknown key '{k}'; allowed: {', '.join(_ASSET_SCOPE_KEYS)}")
             if not isinstance(v, bool):
                 raise ValueError(f"{context}.assetScope.{k} must be a boolean")
 
@@ -207,7 +208,8 @@ def _validate_system_config_shape(cfg, context):
             raise ValueError(f"{context}.metadataInputs must be an object")
         for k, v in metadata.items():
             if k not in _METADATA_INPUT_KEYS:
-                raise ValueError(f"{context}.metadataInputs has unknown key '{k}'; allowed: {_METADATA_INPUT_KEYS}")
+                raise ValueError(
+                    f"{context}.metadataInputs has unknown key '{k}'; allowed: {', '.join(_METADATA_INPUT_KEYS)}")
             if not isinstance(v, bool):
                 raise ValueError(f"{context}.metadataInputs.{k} must be a boolean")
 
@@ -230,7 +232,7 @@ def _validate_input_file_filters(filters, context):
     for key in filters:
         if key not in _INPUT_FILE_FILTER_KEYS:
             raise ValueError(
-                f"{context} has unknown key '{key}'; allowed: {_INPUT_FILE_FILTER_KEYS}")
+                f"{context} has unknown key '{key}'; allowed: {', '.join(_INPUT_FILE_FILTER_KEYS)}")
     for list_key in _INPUT_FILE_FILTER_KEYS:
         if list_key in filters:
             lst = filters[list_key]
@@ -269,7 +271,7 @@ def _validate_template_overrides(overrides):
     for key in overrides:
         if key not in TEMPLATE_OVERRIDE_KEYS:
             raise ValueError(
-                f"overrides may only contain {TEMPLATE_OVERRIDE_KEYS}; got unknown key '{key}'")
+                f"overrides may only contain {', '.join(TEMPLATE_OVERRIDE_KEYS)}; got unknown key '{key}'")
     _validate_system_config_shape(overrides, "overrides")
 
 
@@ -393,7 +395,7 @@ def validate_system_config_keys(system_config, context="systemConfig"):
     for key in system_config:
         if key not in _SYSTEM_CONFIG_KEYS:
             raise ValueError(
-                f"{context} has unknown key '{key}'; allowed: {_SYSTEM_CONFIG_KEYS}")
+                f"{context} has unknown key '{key}'; allowed: {', '.join(_SYSTEM_CONFIG_KEYS)}")
 
 
 def _validate_pipeline_system_config(system_config):
@@ -607,7 +609,7 @@ def _validate_execution_config(execution_config):
     for key in config:
         if key not in _EXECUTION_CONFIG_KEYS:
             raise ValueError(
-                f"executionConfig has unknown key '{key}'; allowed: {_EXECUTION_CONFIG_KEYS}")
+                f"executionConfig has unknown key '{key}'; allowed: {', '.join(_EXECUTION_CONFIG_KEYS)}")
     exec_type = config.get("executionType", "Lambda")
 
     checks = {}
@@ -838,7 +840,7 @@ def _validate_tag_schema_field_bounds(tag_schema):
         for key in field:
             if key not in allowed_keys:
                 raise ValueError(
-                    f"tagSchema[{index}] has unknown key '{key}'; allowed: {allowed_keys}")
+                    f"tagSchema[{index}] has unknown key '{key}'; allowed: {', '.join(allowed_keys)}")
         try:
             TemplateTagFieldModel(**field)
         except PydanticValidationError as e:

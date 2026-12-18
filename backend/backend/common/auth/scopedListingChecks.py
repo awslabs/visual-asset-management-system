@@ -18,6 +18,10 @@ the listing cannot decide it, so the route keeps its unscoped answer.
 
 Every public route with a ``{databaseId}`` segment has an entry; a route added without one fails
 ``tests/handlers/auth/test_routes_allowed_scope.py``. Keep an entry in step with its handler.
+
+A route whose path names no database but whose handler takes the database from the request body is
+decided for the scope's database only when ``SCOPED_BODY_DATABASE_CHECKS`` lists it; every other such
+route keeps its unscoped answer in a scoped listing.
 """
 
 from typing import Dict, NamedTuple, Optional, Tuple
@@ -213,4 +217,26 @@ SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
     ("/compliance/quarantine/{databaseId}/{assetId}/exception", "DELETE"):
         _compliance_asset("DELETE", "exception"),
     ("/compliance/audit/{databaseId}/{assetId}", "GET"): _compliance_asset("GET", ""),
+}
+
+
+class BodyDatabaseRoute(NamedTuple):
+    """A route whose request body names the database it acts in, decided for the scope's database."""
+    checks: Tuple[ScopedCheck, ...]
+    # The shortest database id the handler's request model accepts in the body; a scope database id
+    # shorter than this is a request the handler refuses, so the method is not listed for it.
+    min_database_id_length: int
+    # Whether the handler accepts GLOBAL as the body's database.
+    accepts_global: bool = False
+
+
+# (route template, method) -> how a listing scoped to one database decides a route whose path names
+# no database: Tier 1 on the route as it is, then each check on an object built from the scope's
+# database alone, in the handler's order, as for SCOPED_TIER_TWO_CHECKS. A check that a rule on any
+# other field can decide (the new asset's name, type or tags) keeps the unscoped answer, which is the
+# Tier 1 answer. A database id the handler's request model refuses is never listed.
+SCOPED_BODY_DATABASE_CHECKS: Dict[Tuple[str, str], BodyDatabaseRoute] = {
+    # assets/createAsset.py: asset PUT on the new asset; CreateAssetRequestModel refuses GLOBAL and a
+    # databaseId shorter than four characters.
+    ("/assets", "POST"): BodyDatabaseRoute((_asset("PUT"),), min_database_id_length=4),
 }

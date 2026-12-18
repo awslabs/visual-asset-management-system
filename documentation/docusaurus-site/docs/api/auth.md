@@ -419,10 +419,10 @@ GET /auth/routes/api/allowed?databaseId=<databaseId>&assetId=<assetId>
 
 #### Query parameters
 
-| Parameter    | Required | Description                                                                                                                                          |
-| ------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `databaseId` | No       | Decide each route with a `{databaseId}` segment for this database. A database id (`^[-_a-zA-Z0-9]{3,63}$`), or `GLOBAL` when `assetId` is not given. |
-| `assetId`    | No       | Also decide `{assetId}` segments for this asset of the database. An asset id as the asset routes accept it. Requires `databaseId`.                   |
+| Parameter    | Required | Description                                                                                                                                                               |
+| ------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId` | No       | Decide each route with a `{databaseId}` segment, and `POST /assets`, for this database. A database id (`^[-_a-zA-Z0-9]{3,63}$`), or `GLOBAL` when `assetId` is not given. |
+| `assetId`    | No       | Also decide `{assetId}` segments for this asset of the database. An asset id as the asset routes accept it. Requires `databaseId`.                                        |
 
 Without a parameter the listing is the unscoped one described below, unchanged. The web interface asks with the database or asset its page acts on (the asset page and its tabs, a database's assets list, the database compliance page, the pipeline, template, workflow and trigger pages), and once per database for the rows of the Databases, Pipelines, Workflows and quarantine lists.
 
@@ -436,11 +436,12 @@ Constraints whose values name only literal segments, such as `starts_with` `/dat
 :::
 
 :::note[Scoped listing]
-With `databaseId`, every route whose path has a `{databaseId}` segment is decided for that database, and with `assetId` also for that asset. Every other route is decided as without the parameters.
+With `databaseId`, every route whose path has a `{databaseId}` segment is decided for that database, and with `assetId` also for that asset. `POST /assets`, whose request body names the database, is decided for that database too. Every other route is decided as without the parameters.
 
 -   The route's path is checked with `{databaseId}` (and `{assetId}`) filled in; other segments stay `vams:any`. An asset id is filled in as the web interface sends it: on the comment routes and the download stream, auxiliary preview stream and zip download routes as `encodeURIComponent` encodes it, and on every other route as a browser encodes a path, which leaves `! $ & ' ( ) * + , ; = @ [ ]` as they are and encodes a space, `^`, `#` or `%`. The CLI sends the asset id in the browser's path form on every route, so on the comment, stream and zip routes an asset id with a character such as `,` reaches the API in a different form from the CLI than from the web interface.
 -   The route is listed only when the authorization checks its handler runs on that database or asset also allow it, built from the ids alone: no database or asset record is read, so the answer is the same for an id that does not exist. For example, the `database-user` template allows `POST /database/{databaseId}/pipelines` at the API level but not creating pipeline objects, so the scoped listing leaves that route out.
 -   When such a check depends on more than the database id (a rule on an asset's name, type or tags, or a check on a record the request does not name, such as the schema bound to a database), the route keeps its unscoped answer unless the path check for the scope refuses it.
+-   `POST /assets` is listed for the scope's database only when the API allows the route and the check the create makes on the new asset (`PUT` on an asset of that database) allows it, built from the database id alone. It is never listed for `GLOBAL`, which holds no assets, or for a database id shorter than four characters, which the create refuses. A rule on any other field of the new asset, such as its name, type or tags, keeps the unscoped answer, as for the other asset routes.
 -   `{workflowDatabaseId}` and `{pipelineDatabaseId}` are not filled in. They name the workflow's or pipeline's own database, which is not the page's database: an asset in one database can run a `GLOBAL` workflow. The execute route therefore keeps its unscoped answer.
 -   An archived asset is decided on its archived record form (`<databaseId>#deleted`), as the API decides it: unarchiving needs a grant that covers that form, and permanent deletion one that covers both forms.
 -   A check that the request body chooses is decided when the request is made. A metadata `PUT` is listed on the `UPDATE` form's check (`PUT` on the asset or database); a save with `updateType` `REPLACE_ALL`, which the web interface's bulk edit sends, also needs `POST` and `DELETE` on it and can be refused for a role that holds `PUT` alone.
@@ -618,7 +619,7 @@ GET /user-roles
 
 #### Response
 
-`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. A page is read from an index, so its cost follows `maxItems` and not the number of users; a page can hold fewer than `maxItems` users, or none, while `NextToken` is present when the caller may not read many of the rows that were checked, so keep following `NextToken`. A user's `createdOn` is the one on the user's listing key, the earliest role assignment's, whichever of the user's roles the caller may read. Right after an upgrade from a release without the index, a large table answers `503` (try again shortly) for a few requests while rows are prepared; a listing is never returned with users missing. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
+`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. A page is read from an index, so its cost follows `maxItems` and not the number of users; a page can hold fewer than `maxItems` users, or none, while `NextToken` is present when the caller may not read many of the rows that were checked, so keep following `NextToken`. Users come back in a fixed order, and a user's `createdOn` is that of the first role in its `roleName`. Right after an upgrade from a release without the index, a large table answers `503` (try again shortly) for a few requests while rows are prepared, and no page is returned with users missing. A role assignment written to the table outside VAMS (for example by a table copy during a migration) is listed within an hour. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
 
 ```json
 {
@@ -637,11 +638,12 @@ GET /user-roles
 
 #### Error responses
 
-| Status | Description                                                                                                                                                                              |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | An invalid `maxItems`, `pageSize` or `startingToken` value, or `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours |
-| `403`  | Not authorized                                                                                                                                                                           |
-| `500`  | Internal server error                                                                                                                                                                    |
+| Status | Description                                                                                                                                                                                   |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | An invalid `maxItems`, `pageSize` or `startingToken` value, or `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours      |
+| `403`  | Not authorized                                                                                                                                                                                |
+| `500`  | Internal server error                                                                                                                                                                         |
+| `503`  | The listing is still being prepared after an upgrade. The answer carries `Retry-After: 10`; ask again, each request prepares more of it. The web application and VamsCLI ask again themselves |
 
 ---
 

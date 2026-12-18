@@ -8,7 +8,7 @@ import json
 import unittest
 
 from fakeaws import REMOVAL_CALLS, FakeAnalyzer, World
-from helpers import GOLDEN, TempDirCase, load, run_cli
+from helpers import GOLDEN, TempDirCase, approve_plan, load, run_cli
 from vams_iam_roles import cli
 from vams_iam_roles.aws import IAM_REGION
 from vams_iam_roles.canon import doc_hash, same_doc
@@ -185,6 +185,7 @@ class ApplyTests(AwsCase):
         shrunk["statements"] = shrunk["statements"][:-1]
         new_path = self.tmp / "new.json"
         new_path.write_text(json.dumps(new))
+        approve_plan(new_path)
         removal_path = self.tmp / "removal.json"
         code, _out, _err = run_cli("diff", str(old_path), str(new_path), "--removal-plan", str(removal_path))
         self.assertEqual(code, 11)
@@ -485,7 +486,7 @@ class FinalizeAndNarrowTests(AwsCase):
         new = load(final_path)
         new["roles"].pop()
         removal_path = self.tmp / "removal2.json"
-        code, out, _err = run_cli("diff", str(final_path), str(self.write_json("new.json", new)), "--json", "--removal-plan", str(removal_path))
+        code, out, _err = run_cli("diff", str(final_path), str(approve_plan(self.write_json("new.json", new))), "--json", "--removal-plan", str(removal_path))
         self.assertEqual(code, 11)
         self.assertFalse(json.loads(out)["finalizeReversalOnly"])
         del old
@@ -509,7 +510,7 @@ class FinalizeAndNarrowTests(AwsCase):
             plan["narrowing"][0]["to"] = target
             forged = self.tmp / "forged.json"
             forged.write_text(json.dumps(plan))
-            self.assertEqual(self.aws(world, "narrow", str(forged), "--json")[0], 2)
+            self.assertEqual(self.aws(world, "narrow", str(forged), "--json", "--plan-sha256", file_sha256(forged))[0], 2)
 
     def test_a_forged_known_audience_is_refused_by_apply(self):
         plan_path, plan = self.make_plan()

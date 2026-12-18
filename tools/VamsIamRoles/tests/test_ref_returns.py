@@ -26,6 +26,8 @@ REF_RETURNS = {
     "AWS::CodeBuild::Project": "name",
     "AWS::Batch::JobQueue": "arn",
     "AWS::CloudFront::Distribution": "id",
+    "AWS::EFS::FileSystem": "id",  # fs-0123456789abcdef2
+    "AWS::EFS::AccessPoint": "id",  # fsap-0123456789abcdef0
 }
 LOGICAL = "SplatToolboxCodeBuildCodeBuildsplattoolbox3E4F5A6B"
 PHYSICAL = "SplatToolboxCodeBuildCodeBu-ysaPFxVWywfy"  # seen on the demo64 stack

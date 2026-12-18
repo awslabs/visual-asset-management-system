@@ -12,12 +12,20 @@
  * - Partition comes from the synthesized ARNs in all three shipped templates.
  * - The roles passed to other services are named in discovery and in mapped mode.
  * - No token text, no `[object Object]`, and no `*` the report did not have.
+ * - Every pseudo parameter token the report prints is a form `vams-iam-roles` resolves.
+ * - `vams-iam-roles plan` exits 0 on the discovery and the mapped synth of each cell, the every-pipeline cell
+ *   included (Python 3.12 or later; on CI a missing interpreter fails the file).
  * - The same input gives the same bytes.
  * - Writing the bundle changes no template: discovery and mapped templates equal a synth of the same
  *   configuration with the capture skipped.
  */
 
+import * as cxapi from "aws-cdk-lib/cx-api";
+import { spawnSync } from "child_process";
 import * as crypto from "crypto";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 import * as iamRoleBundle from "../../lib/helper/iamRoleBundle";
 import { IamRoleBundle } from "../../lib/helper/iamRoleBundle";
 import {
@@ -25,7 +33,64 @@ import {
     TemplateName,
     comparableSynth,
     synthTemplate,
+    writeIamRolesToolInput,
 } from "../support/templateSynth";
+
+const TOOL_DIR = path.join(__dirname, "..", "..", "..", "tools", "VamsIamRoles");
+
+// The CDK CLI turns path metadata on; `vams-iam-roles` finds each construct reference's resource by it.
+const CLI_CONTEXT = { [cxapi.PATH_METADATA_ENABLE_CONTEXT]: true };
+
+/**
+ * A Python the tool runs on (3.12 or later): `VAMS_IAM_ROLES_PYTHON`, else the first of python3.13, python3.12 and
+ * python3 that is new enough. The tool needs nothing outside the standard library for `plan`.
+ */
+function toolPython(): string | undefined {
+    const candidates = [process.env.VAMS_IAM_ROLES_PYTHON, "python3.13", "python3.12", "python3"];
+    for (const candidate of candidates) {
+        if (!candidate) continue;
+        const probe = spawnSync(
+            candidate,
+            ["-c", "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)"],
+            { encoding: "utf8" }
+        );
+        if (probe.status === 0) return candidate;
+    }
+    return undefined;
+}
+
+const PYTHON = toolPython();
+if (!PYTHON && process.env.CI) {
+    // On a CI runner the plan check must run; a missing interpreter is a failure, not a skip.
+    throw new Error("No Python 3.12 or later found for vams-iam-roles; set VAMS_IAM_ROLES_PYTHON");
+}
+const testWithPython = PYTHON ? test : test.skip;
+
+/** `vams-iam-roles plan` on the files a synth writes, as an operator runs it on `cdk.out`; exit code and stderr. */
+function planWithTool(s: SynthResult, mapped: boolean): { status: number | null; stderr: string } {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "vams-iam-roles-plan-"));
+    try {
+        const cdkOut = path.join(directory, "cdk.out");
+        writeIamRolesToolInput(s, cdkOut);
+        const args = [
+            "-m",
+            "vams_iam_roles",
+            "plan",
+            cdkOut,
+            "--out",
+            path.join(directory, "plan.json"),
+        ];
+        if (mapped) args.push("--mapped-report");
+        const run = spawnSync(PYTHON as string, args, {
+            cwd: TOOL_DIR,
+            encoding: "utf8",
+            env: { ...process.env, PYTHONPATH: TOOL_DIR },
+        });
+        return { status: run.status, stderr: run.stderr };
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+}
 
 // Up to eight full-app synths.
 jest.setTimeout(1_800_000);
@@ -67,6 +132,28 @@ const CELLS: Cell[] = [
     },
 ];
 
+/** RESOLVED_PSEUDO_TOKENS of tools/VamsIamRoles/vams_iam_roles/resolver.py: the pseudo parameter tokens the tool resolves. */
+function toolResolvedPseudoTokens(): string[] {
+    const source = fs.readFileSync(
+        path.join(__dirname, "..", "..", "..", "tools/VamsIamRoles/vams_iam_roles/resolver.py"),
+        "utf8"
+    );
+    const tuple = /^RESOLVED_PSEUDO_TOKENS = \(([^)]*)\)/m.exec(source);
+    expect(tuple).not.toBeNull();
+    return [...(tuple as RegExpExecArray)[1].matchAll(/"([A-Za-z]+)"/g)].map((m) => m[1]);
+}
+
+/** STACK_ID_READ_ACTION_RE of the same file: the CloudFormation actions the tool resolves `AWS::StackId` for. */
+function toolStackIdReadActions(): RegExp {
+    const source = fs.readFileSync(
+        path.join(__dirname, "..", "..", "..", "tools/VamsIamRoles/vams_iam_roles/resolver.py"),
+        "utf8"
+    );
+    const pattern = /^STACK_ID_READ_ACTION_RE = re\.compile\(r"([^"]+)"/m.exec(source);
+    expect(pattern).not.toBeNull();
+    return new RegExp(`^(?:${(pattern as RegExpExecArray)[1]})$`);
+}
+
 const precreatedName = (constructPath: string): string =>
     `pc-${crypto.createHash("sha256").update(constructPath).digest("hex").slice(0, 12)}`;
 
@@ -83,6 +170,7 @@ function synthCell(
             c.iamRoleCustomizationJSON = { vamsStacks: { generateReportOnly, precreatedRoles } };
         },
         mutateKey: `${cell.name}::bundle::${generateReportOnly ? "report" : "prevent"}${keySuffix}`,
+        context: CLI_CONTEXT,
         // The determinism check needs a second real synth, not the cached first one.
         sharedCache: keySuffix === "" ? undefined : false,
     });
@@ -168,6 +256,66 @@ describe.each(CELLS)("IAM role bundle, $name", (cell) => {
             expect(text).not.toMatch(/\$\{Token\[/);
             expect(text).not.toContain("[object Object]");
             expect(JSON.stringify(synth.policyReport)).not.toContain("[object Object]");
+        }
+    });
+
+    test("every pseudo parameter token in the report is a form vams-iam-roles resolves", () => {
+        // The report prints a pseudo parameter other than the account, partition and Region as its token
+        // (`${Token[AWS.StackId.n]}`). vams-iam-roles resolves the ones in RESOLVED_PSEUDO_TOKENS only as a
+        // whole Resource value of a statement of the role's own policy whose actions are all CloudFormation reads
+        // (STACK_ID_READ_ACTION_RE) and that has no NotAction; any other stops `plan`.
+        const resolved = toolResolvedPseudoTokens();
+        const readAction = toolStackIdReadActions();
+        for (const synth of [discovery, mapped]) {
+            const unhandled: string[] = [];
+            let tokens = 0;
+            for (const role of synth.policyReport!.roles) {
+                const own = (role.identityPolicyStatements as any[]).map(
+                    (s) => [s, false] as const
+                );
+                const managed = (role.managedPolicyStatements as any[]).map(
+                    (s) => [s, true] as const
+                );
+                [...own, ...managed].forEach(([stmt, isManaged], index) => {
+                    const text = JSON.stringify(stmt);
+                    tokens += (text.match(/\$\{Token\[/g) ?? []).length;
+                    const actions = [stmt.Action ?? []].flat() as string[];
+                    const resources = [stmt.Resource ?? []].flat() as unknown[];
+                    for (const m of text.matchAll(/\$\{Token\[AWS\.([A-Za-z0-9]*)[^\]]*\]\}/g)) {
+                        const handled =
+                            /^\$\{Token\[AWS\.[A-Za-z]+\.[0-9]+\]\}$/.test(m[0]) &&
+                            resolved.includes(m[1]) &&
+                            !isManaged &&
+                            stmt.NotAction === undefined &&
+                            actions.length > 0 &&
+                            actions.every((a) => readAction.test(a.toLowerCase())) &&
+                            resources.includes(m[0]);
+                        if (!handled)
+                            unhandled.push(
+                                `${role.roleConstructPath} statement ${index}: AWS::${m[1]}`
+                            );
+                    }
+                });
+            }
+            expect(tokens).toBeGreaterThan(0); // the scan reads the report's token text
+            expect(unhandled).toEqual([]);
+        }
+    });
+
+    // The form check above mirrors one rule of the tool; this runs the tool itself, so a report that `plan`
+    // refuses for any reason (an unresolved token or reference, an uncertain stack, the trust guard) fails here.
+    testWithPython("vams-iam-roles plan exits 0 on the discovery and the mapped synth", () => {
+        for (const [synth, isMapped] of [
+            [discovery, false],
+            [mapped, true],
+        ] as const) {
+            const result = planWithTool(synth, isMapped);
+            const mode = isMapped ? "mapped" : "discovery";
+            expect(
+                result.status === 0
+                    ? `${mode}: exit 0`
+                    : `${mode}: exit ${result.status}: ${result.stderr}`
+            ).toBe(`${mode}: exit 0`);
         }
     });
 
@@ -330,6 +478,7 @@ function synthWithoutCapture(
             mutateKey: `${cell.name}::bundle::${
                 generateReportOnly ? "report" : "prevent"
             }::no-capture`,
+            context: CLI_CONTEXT,
             sharedCache: false,
         });
     } finally {
