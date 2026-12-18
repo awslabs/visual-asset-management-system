@@ -23,6 +23,7 @@ import {
     grantCatalogQueueSend,
 } from "../lambdaBuilder/assetDataCatalogFunctions";
 import { buildCatalogLauncherFunction } from "../lambdaBuilder/catalogLauncherFunctions";
+import { attachExecutionLockPolicy } from "../../../../lambdaBuilder/workflowFunctions";
 
 /** What a launch that meets a held lock does: end, or wait in the queue and try again (a bounded number of times). */
 export type CatalogConflictPolicy = "drop" | "defer";
@@ -152,11 +153,15 @@ export class CatalogLauncherConstruct extends Construct {
             actions: ["dynamodb:GetItem", "dynamodb:UpdateItem"],
             resourceArns: [storageResources.dynamo.assetDataCatalogStateStorageTable.tableArn],
         });
-        iam.Grant.addToPrincipal({
-            grantee: this.function,
-            actions: ["dynamodb:BatchGetItem"],
-            resourceArns: [storageResources.dynamo.workflowExecutionLocksStorageTable.tableArn],
-        });
+        // The lock-table statement sits in the function's own ExecutionLockPolicy, as every lock handler's does
+        // (test/security/workflowExecutionLockGrants.test.ts).
+        attachExecutionLockPolicy(this.function, [
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["dynamodb:BatchGetItem"],
+                resources: [storageResources.dynamo.workflowExecutionLocksStorageTable.tableArn],
+            }),
+        ]);
 
         // One event source mapping. GovCloud and EU Sovereign Lambda reject `Tags` on a mapping, so the
         // restricted branch builds the L1 and deletes the property CDK's tag propagation would set.
