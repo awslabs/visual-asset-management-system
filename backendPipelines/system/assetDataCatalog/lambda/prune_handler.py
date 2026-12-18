@@ -64,7 +64,8 @@ logger = safeLogger(service="AssetDataCatalogPrune")
 
 PRUNE_GUARD_ATTEMPTS = 3
 # The condition of the backend's ``dataCatalogState.record_pending_whole_asset_run`` (a test reads both).
-PENDING_RECORD_CONDITION = "attribute_exists(recordKey) AND attribute_not_exists(pendingWholeAssetRunId)"
+PENDING_RECORD_CONDITION = ("attribute_exists(recordKey) AND attribute_not_exists(pendingWholeAssetRunId) "
+                            "AND attribute_not_exists(nextWholeAssetRunId)")
 
 OPERATION_REMOVE_FILES = "removeFiles"
 OPERATION_DELETE_SUPERSEDED = "deleteSuperseded"
