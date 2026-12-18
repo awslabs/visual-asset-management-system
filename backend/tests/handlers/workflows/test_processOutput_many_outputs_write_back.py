@@ -185,7 +185,9 @@ class TestManyOutputsLand:
         assert len(sizes) == -(-count // po.MAX_FILES_PER_COMPLETION_CALL)
         # Every file is sent exactly once, and every one landed.
         assert sorted(_files_sent(harness)) == sorted(o["Key"] for o in harness.listing["Contents"])
-        assert m["copy"].call_count == count
+        # uploadFile copies on a thread pool. call_count is a read-modify-write that loses increments
+        # across threads; call_args_list gets one append per call.
+        assert len(m["copy"].call_args_list) == count
         kwargs = m["record"].call_args.kwargs
         assert kwargs["execution_status"] == "SUCCEEDED", kwargs["execution_error"]
         assert len([f for f in kwargs["output_files"] if f["fileType"] == "file"]) == count
