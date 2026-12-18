@@ -68,7 +68,7 @@ The add-on stack's `VamsAwsCustomResourceRole` runs the deploy-time partition in
 
 Each of the five functions has its own role, with the actions the design assigns it:
 
--   The query function reads the Glue catalog, database and tables of this deployment, runs Athena queries on the add-on's own workgroup, reads and writes the results bucket, reads the current objects of the same-Region asset buckets, reads and writes the query table, and reads the catalog-state and asset tables.
+-   The query function reads the Glue catalog, database and tables of this deployment, runs Athena queries on the add-on's own workgroup (start, read, stop, and read the runtime statistics of a query), reads and writes the results bucket, reads the current objects of the same-Region asset buckets, reads, writes and deletes single items of the query table and gets several by key (no query, no scan, no batch write, no index), reads the catalog-state and asset tables, queries the S3 asset buckets table and gets one item of the database table (those two on the table, not its indexes). While `app.compliance.quarantineBlocksDownload` is on it also reads the compliance asset-state table with `dynamodb:BatchGetItem`.
 -   The service function reads one table in Glue, reads the catalog-state and asset tables and updates one catalog-state field (the reprocess marker).
 -   The file and asset subscribers and the reconcile sweep read the asset buckets, write the catalog-state table, and send to the launcher queue. Asset sync also registers and deregisters Glue tables and partitions, and may invoke the execution service to abort a run. The sweep may invoke the execution details function and itself.
 -   No function writes the asset, bucket or workflow input tables, and none writes to an asset bucket (the catalog pipeline does that, inside each asset's `catalog/` folder).
@@ -131,12 +131,19 @@ Eight alarms have no action: VAMS has no notification topic, so an operator atta
 
 ### API routes
 
-The add-on registers nine routes under `/addon/data-catalog/` (ten route and method pairs). In this release every route answers 404 to a caller who holds the route (and 403 to one who does not) until its handler ships. The permission templates for the routes are described in the [user guide](user-guide.md).
 The add-on registers nine routes under `/addon/data-catalog/` (ten route and method pairs). The asset status, asset schema, asset reprocess and database schema routes, the two query-start routes, the query status and cancel route, and the query results and resolve routes all answer; a caller who lacks the route gets 403. The permission templates for the routes are described in the [user guide](user-guide.md).
 
 ### Objects in the asset buckets
 
 Each catalogued asset's `catalog/` folder stays in its asset bucket and goes with that bucket.
+
+## AWS WAF exemption for database queries
+
+The shipped web ACL policy carries no SQL injection managed rule group, so a query body, which holds caller literals, passes. The Common Rule Set body rules for cross-site scripting and server-side request forgery and the Known Bad Inputs body rules stay in force on every route: a literal of that shape gets a 403 with `blockedBy: "waf"`.
+
+An operator who adds `AWSManagedRulesSQLiRuleSet` in block mode would block valid queries, because the group reads a quoted literal in a JSON body as an injection. With the add-on on, the add-on therefore relaxes two rules of that group, `SQLi_BODY` and `SQLiExtendedPatterns_BODY`, under the path prefix `/api/addon/data-catalog/database`, in both web ACLs. The prefix covers the asset and database routes (status, schema, reprocess, database schema and the two query-start routes). Only the two query-start routes carry caller literals, but a path prefix cannot be narrower, so the other four are exempt from the two rules as well; their bodies are not read as SQL and not the routes under `/api/addon/data-catalog/queries` (status, results, resolve, cancel), which take no caller literal. The rule `AssetDataCatalogSqliBodyReblock` blocks the two labels on every other path, so the rest of the API keeps the group's protection, and the group's other rules (query arguments, header, cookie, URI path) keep their action everywhere.
+
+The compiler never concatenates a literal into SQL as written: each literal is rendered, quoted and escaped as one execution parameter, and each compiled statement is checked against the request before it runs. The exemption is inert under the shipped policy, which has no SQL injection group, and it applies in both web ACLs, the regional one and, with CloudFront, the CloudFront one.
 
 ## Data model
 

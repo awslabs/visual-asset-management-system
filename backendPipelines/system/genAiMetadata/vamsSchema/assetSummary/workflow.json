@@ -21,7 +21,7 @@
         },
         "inputFileFilters": {
             "allow": ["*"],
-            "exclude": ["*.previewFile.*"]
+            "exclude": ["*.previewFile.*", "/catalog/schema.json", "/catalog/tables/*"]
         },
         "concurrencyRestriction": "perAsset",
         "outputTarget": {

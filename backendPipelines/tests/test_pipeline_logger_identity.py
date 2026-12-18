@@ -54,6 +54,7 @@ LOGGER_COPIES = (
     # The system GenAI metadata pipeline vendors the logger into its Lambda asset AND its two
     # container images (the media extractor under the usual package path, the Blender image as a
     # flat module), because every hop of that pipeline carries the task token in its state.
+    "backendPipelines/system/assetDataCatalog/lambda/customLogging/logger.py",
     "backendPipelines/system/genAiMetadata/lambda/customLogging/logger.py",
     "backendPipelines/system/genAiMetadata/containers/media/customLogging/logger.py",
     "backendPipelines/system/genAiMetadata/containers/blender/containerLogger.py",

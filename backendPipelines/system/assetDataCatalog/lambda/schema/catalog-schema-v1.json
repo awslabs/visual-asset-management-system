@@ -1,0 +1,257 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "urn:vams:asset-data-catalog:catalog-schema:v1",
+    "title": "VAMS asset data catalog catalog schema v1",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["schemaVersion", "tables"],
+    "properties": {
+        "schemaVersion": {
+            "const": 1
+        },
+        "description": {
+            "type": "string",
+            "maxLength": 1024
+        },
+        "tables": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 64,
+            "items": {
+                "$ref": "#/$defs/table"
+            }
+        },
+        "writtenBy": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind"],
+            "properties": {
+                "kind": {
+                    "enum": ["inferred", "user"]
+                },
+                "workflowId": {
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "executionId": {
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "generatedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        }
+    },
+    "$defs": {
+        "ident": {
+            "type": "string",
+            "pattern": "^[a-z_][a-z0-9_]{0,127}$"
+        },
+        "relativeFolder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))(?!.*//)[^\\u0000-\\u001f]*/$"
+        },
+        "glob": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\u0000-\\u001f]+$"
+        },
+        "column": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "type"],
+            "properties": {
+                "name": {
+                    "$ref": "#/$defs/ident"
+                },
+                "type": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048,
+                    "pattern": "^(boolean|tinyint|smallint|int|bigint|float|double|string|binary|date|timestamp|decimal\\([1-9][0-9]?,[0-9]{1,2}\\)|(array|map|struct)<.+>)$"
+                },
+                "nullable": {
+                    "type": "boolean",
+                    "default": true
+                },
+                "description": {
+                    "type": "string",
+                    "maxLength": 1024
+                },
+                "role": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-zA-Z0-9]{0,31}$"
+                }
+            }
+        },
+        "table": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "source", "format", "location"],
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                    "not": {
+                        "const": "file_index"
+                    }
+                },
+                "source": {
+                    "enum": ["extract", "inPlace", "catalog"]
+                },
+                "format": {
+                    "enum": ["parquet", "csv", "jsonl", "mcap", "bag"]
+                },
+                "location": {
+                    "$ref": "#/$defs/relativeFolder"
+                },
+                "match": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "uniqueItems": true,
+                    "items": {
+                        "$ref": "#/$defs/glob"
+                    }
+                },
+                "columns": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 512,
+                    "items": {
+                        "$ref": "#/$defs/column"
+                    }
+                },
+                "timeColumn": {
+                    "$ref": "#/$defs/ident"
+                },
+                "timeUnit": {
+                    "enum": ["ns", "us", "ms", "s", "timestamp"]
+                },
+                "topics": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 256,
+                    "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                    }
+                },
+                "csv": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "separatorChar": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1
+                        },
+                        "quoteChar": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1
+                        },
+                        "escapeChar": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1
+                        },
+                        "header": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                },
+                "description": {
+                    "type": "string",
+                    "maxLength": 1024
+                }
+            },
+            "allOf": [
+                {
+                    "if": {
+                        "properties": {
+                            "source": {
+                                "const": "extract"
+                            }
+                        }
+                    },
+                    "then": {
+                        "required": ["match"]
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "source": {
+                                "const": "inPlace"
+                            }
+                        }
+                    },
+                    "then": {
+                        "required": ["match"],
+                        "properties": {
+                            "format": {
+                                "enum": ["parquet", "csv", "jsonl"]
+                            },
+                            "location": {
+                                "not": {
+                                    "pattern": "^catalog/"
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "source": {
+                                "const": "catalog"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "format": {
+                                "const": "parquet"
+                            },
+                            "location": {
+                                "pattern": "^catalog/tables/[a-z][a-z0-9_]{0,62}/$"
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "format": {
+                                "enum": ["mcap", "bag"]
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "source": {
+                                "const": "extract"
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "required": ["timeColumn"]
+                    },
+                    "then": {
+                        "required": ["timeUnit"]
+                    }
+                }
+            ]
+        }
+    }
+}

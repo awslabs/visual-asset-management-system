@@ -1042,6 +1042,8 @@ misleading error to the 400 ("`<field>` is a required field.", "metadata must co
 item"). `backend/tests/models/test_post_root_validators_skip_on_failure.py` scans `backend/backend/`
 and fails on a post root validator without it.
 
+A recursive model dispatches on its tag in a validator (`kind` selects the class and `parse_obj` builds it), because Pydantic 1.10.13 cannot evaluate a string forward reference on Python 3.13 and a `discriminator=` union adds the member class name to the error location.
+
 ```python
 # ✅ CORRECT - Follow assetsV3.py patterns
 from typing import Dict, List, Optional, Literal
@@ -1328,7 +1330,7 @@ Mirrors `backend/CLAUDE.md` "Workflow Execution Input Metadata: Opt-in Sections"
 
 -   **Off means unchanged.** With both keys absent or `false` the grouped envelope is byte-identical to the one built before they existed (`tests/handlers/workflows/golden/`). Never default an opt-in key ON.
 -   **Gathered only when some step asks.** `executeWorkflow._intake_metadata_inputs` turns an opt-in key on at intake only when the workflow enables it AND a step's effective gate (systemConfig + chosen template overrides) does. `narrow_metadata_envelope` drops the section per step on the step's own gate.
--   **`assetFileMetadata`** (`_expand_asset_selections`): a `/` or folder selection is listed with `ListObjectsV2` (current objects only, so archived files never appear), skipping folder markers and `PREVIEW_FILE_PATTERN`; at most `MAX_ASSET_FILE_EXPANSION_PER_SELECTION` (500) per selection, explicit plus expanded file records within `MAX_INPUT_FILES_PER_EXECUTION`, and the listing stops counting at `MAX_ASSET_FILE_EXPANSION_SCAN_KEYS`. Each file's reads go through `_fetch_file_metadata` with the request's identity (`_metadata_service_payload`). Records carry `"expanded": true` and the group carries `fileExpansion`; the persisted input-metadata row stores `expanded: True` only on such a row (`build_input_metadata_record(expanded=)`).
+-   **`assetFileMetadata`** (`_expand_asset_selections`): a `/` or folder selection is listed with `ListObjectsV2` (current objects only, so archived files never appear), skipping folder markers and `PREVIEW_FILE_PATTERN`; at most `MAX_ASSET_FILE_EXPANSION_PER_SELECTION` (500) per selection, explicit plus expanded file records within `MAX_INPUT_FILES_PER_EXECUTION`, and the listing stops counting at `MAX_ASSET_FILE_EXPANSION_SCAN_KEYS`. It also skips a file whose asset-relative path matches the workflow's own `systemConfig.inputFileFilters.exclude` (`exclude_patterns`, threaded through `_build_grouped_metadata`, `_expand_asset_selections` and `_list_selection_files`; an excluded key is neither returned nor counted against a budget or the scan cap, has its own bound `MAX_ASSET_FILE_EXPANSION_EXCLUDED_KEYS`, and a `/literal/prefix/*` exclude is skipped past with `StartAfter`). Each file's reads go through `_fetch_file_metadata` with the request's identity (`_metadata_service_payload`). Records carry `"expanded": true` and the group carries `fileExpansion`; the persisted input-metadata row stores `expanded: True` only on such a row (`build_input_metadata_record(expanded=)`).
 -   **`metadataSchema`** (`_build_metadata_schemas`): Tier-1 on `GET /metadataschema` for the request's identity, Tier-2 on a provisional schema object (no name, no entity type) in the database and in `GLOBAL`, then the per-schema GET the list endpoint filters by. A database left out for any reason gets one generic warning whose text does not depend on whether a schema exists. The schema records come from `metadataSchemaValidation.load_enabled_schemas` (uncached, so a per-caller filtered aggregate is never cached) and `aggregate_schema_field_catalog`, which reports a conflict only for files that two differing schemas both reach. The execute role's reads sit in their own `MetadataSchemaReadPolicy`.
 -   Every cut or omission is an execute warning; neither section ever fails a launch.
 
@@ -1901,6 +1903,8 @@ class Test[Domain]Handler:
 ```
 
 `hypothesis` is a dev dependency for property tests, which are durable. A property that builds a Casbin enforcer per example sets `deadline=None`.
+
+A `hypothesis` property test runs with `derandomize=True` and `deadline=None`, takes no pytest fixture inside `@given` (`HealthCheck.function_scoped_fixture`), and keeps its strategies and golden cases in a non-test module beside the tests.
 
 **Vector-search test doubles** (mirrors `backend/tests/CLAUDE.md`, "Use the shared Stubber helper in `tests/vectorStub.py`"):
 

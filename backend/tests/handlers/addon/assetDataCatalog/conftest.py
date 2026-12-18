@@ -6,6 +6,8 @@ import os
 import sys
 import types
 
+import pytest
+
 # The modules the add-on tests import bind common.constants at import, during collection, and the
 # permission-template guardrail imports handlers.authz, which needs the real object-type mapping. The
 # repo-wide tests/conftest.py installs a bare mock, so the real module (pure data) is pinned here first,
@@ -73,3 +75,61 @@ os.environ.setdefault("DATA_CATALOG_QUERY_RESULT_REUSE_MAX_AGE_MINUTES", "0")
 os.environ.setdefault("DATA_CATALOG_QUERY_RESULTS_RETENTION_DAYS", "7")
 os.environ.setdefault("DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY", "5000")
 os.environ.setdefault("DATA_CATALOG_QUERY_MAX_BYTES_SCANNED_PER_USER_PER_HOUR", "107374182400")
+
+
+# The query service holds the current request's deadline in a context variable. A test that leaves one set would
+# make every later gated call in the same process fail with "deadline" (round 4, R4-H1), so this fixture fails the
+# test that leaks it and resets it, whatever the order the tests run in.
+_QUERY_SERVICE_MODULES = (
+    "backend.backend.handlers.addon.assetDataCatalog.dataCatalogQueryService",
+    "handlers.addon.assetDataCatalog.dataCatalogQueryService",
+)
+
+
+def _loaded_query_services():
+    return [sys.modules[name] for name in _QUERY_SERVICE_MODULES if name in sys.modules]
+
+
+@pytest.fixture(autouse=True)
+def _no_leaked_query_deadline():
+    for module in _loaded_query_services():
+        if module.current_deadline() is not None:
+            module._current_deadline.set(None)
+    yield
+    leaked = [module.__name__ for module in _loaded_query_services() if module.current_deadline() is not None]
+    for module in _loaded_query_services():
+        module._current_deadline.set(None)
+    if leaked:
+        pytest.fail(f"the test left the query deadline set in {leaked}; restore it (see _deadline_scope)")
+
+
+# The query modules' clients, tables and helpers are patched by many tests. A patch that is undone in the wrong
+# order (patch.object inside a fixture with monkeypatch on top) puts a fake back for every later test in the process,
+# which only shows when the files run in another order (round 5). This fixture is set up before, and torn down
+# after, every other fixture of the test, so it sees the module as the test left it: it restores any attribute that
+# was rebound and fails the test.
+_GUARDED_MODULES = _QUERY_SERVICE_MODULES + (
+    "backend.backend.handlers.addon.assetDataCatalog.dataCatalogQuerySlots",
+    "backend.backend.handlers.addon.assetDataCatalog.dataCatalogAuthzScope",
+)
+
+
+def _module_bindings():
+    return {name: (sys.modules[name], dict(vars(sys.modules[name]))) for name in _GUARDED_MODULES
+            if name in sys.modules}
+
+
+@pytest.fixture(autouse=True)
+def _no_leaked_query_module_patch():
+    before = _module_bindings()
+    yield
+    rebound = []
+    for name, (module, attributes) in before.items():
+        current = vars(module)
+        for attribute, value in attributes.items():
+            if current.get(attribute, value) is not value:
+                rebound.append(f"{name.rsplit('.', 1)[-1]}.{attribute}")
+                setattr(module, attribute, value)
+    if rebound:
+        pytest.fail(f"the test left these module attributes rebound: {sorted(rebound)}; undo every patch in "
+                    "reverse order (one monkeypatch, or patch.object only when nothing patches on top)")
