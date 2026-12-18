@@ -113,10 +113,17 @@ DEFAULT_LIST_PAGE_ITEMS = 100
 MAX_LIST_PAGE_ITEMS = 500
 
 
-def _build_file_upload_config(request):
+def _build_file_upload_config(request, existing=None):
+    """The fileUpload triggerConfig a save stores. `excludeAssetCapabilities` absent from the request
+    keeps the stored list (a client that does not know the field must not clear it); an empty list
+    clears it."""
+    exclusions = request.excludeAssetCapabilities
+    if exclusions is None:
+        exclusions = ((existing or {}).get("triggerConfig") or {}).get("excludeAssetCapabilities") or []
     return wr.build_file_upload_trigger_config(
         input_file_filters=request.inputFileFilters or {"allow": [], "exclude": []},
         default_template_ids=request.defaultTemplateIds or {},
+        exclude_asset_capabilities=exclusions,
     )
 
 
@@ -598,7 +605,7 @@ def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
             logger.error(f"No triggerConfig builder for trigger type: {trigger_type}")
             return validation_error(body={
                 "message": "This trigger type cannot be configured in this deployment."})
-        config = builder(request)
+        config = builder(request, existing)
     # Preserve the original creation timestamp when replacing an existing trigger (PUT is both the
     # create and the edit path), so a re-set updates only dateModified — matching update_workflow.
     date_created = existing.get("dateCreated", "") if existing else ""
@@ -617,6 +624,9 @@ def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
         "triggerType": trigger_type,
         "enabled": bool(record.get("enabled")),
         "operation": "set",
+        # What the save changed, in full: the capability ids that keep a trigger from firing.
+        **({"excludeAssetCapabilities": list(request.excludeAssetCapabilities)}
+           if request.excludeAssetCapabilities is not None else {}),
     })
     response_body = _row_to_response(record).dict()
     notices = list(stale_warnings)

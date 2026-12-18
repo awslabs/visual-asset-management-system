@@ -9,6 +9,7 @@ for validation and parsing where helpful. All use the v1 idiom (BaseModel from
 aws_lambda_powertools, extra='ignore').
 """
 
+import re
 from typing import Any, Dict, List, Optional
 
 from pydantic import Field
@@ -42,6 +43,12 @@ MAX_SPECIFIED_PIPELINES = 100
 # Upper bound on a trigger's defaultTemplateIds map: one entry per pipeline step the trigger names a
 # default template for, so it is bounded by the same step count.
 MAX_TRIGGER_DEFAULT_TEMPLATES = MAX_SPECIFIED_PIPELINES
+
+# A trigger's `excludeAssetCapabilities`: ids of asset capabilities (the asset row's `assetCapabilities`
+# list). The id shape and the per-trigger cap are fixed here, and no capability is named in core code.
+# 16 ids at up to 64 characters each stay under the 2 KB audit value cap.
+TRIGGER_EXCLUDE_CAPABILITY_ID_REGEX = re.compile(r"^[a-z][a-zA-Z0-9]{2,63}$")
+MAX_TRIGGER_EXCLUDE_CAPABILITIES = 16
 
 # systemConfig.outputTarget keys whose value is a plain boolean gate. allowOverride decides whether
 # an execute request may redirect output away from the input asset, so a truthy string like "false"
@@ -195,6 +202,29 @@ def _validate_trigger_default_template_ids(default_template_ids):
         # An empty value means "no default template for this pipeline" and is skipped downstream.
         if template_id:
             _validate_id(template_id)
+
+
+def validate_trigger_exclude_asset_capabilities(value):
+    """Validate a trigger's `excludeAssetCapabilities`: a list of at most
+    MAX_TRIGGER_EXCLUDE_CAPABILITIES capability ids, each matching the capability id pattern, with no
+    repeats. None (field absent) is allowed and means "keep the stored list"; an empty list clears it.
+    Whether an id is registered in this deployment is not decided here: a stored id is never re-checked
+    on an unrelated save, and an id no asset holds excludes nothing."""
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise ValueError("excludeAssetCapabilities must be a list of capability ids")
+    if len(value) > MAX_TRIGGER_EXCLUDE_CAPABILITIES:
+        raise ValueError(
+            f"excludeAssetCapabilities may contain at most {MAX_TRIGGER_EXCLUDE_CAPABILITIES} ids")
+    seen = set()
+    for capability_id in value:
+        if not isinstance(capability_id, str) or not TRIGGER_EXCLUDE_CAPABILITY_ID_REGEX.match(capability_id):
+            raise ValueError("excludeAssetCapabilities contains an id that is not a valid capability id")
+        if capability_id in seen:
+            raise ValueError("excludeAssetCapabilities must not repeat an id")
+        seen.add(capability_id)
+    return list(value)
 
 
 class WorkflowSystemConfigModel(BaseModel, extra='ignore'):
@@ -463,10 +493,15 @@ class SetTriggerRequestModel(BaseModel, extra='ignore'):
     # The entry-count bound is enforced in the root validator: max_items is a list constraint, and
     # pydantic v1 raises at class-definition time when it is set on a Dict field.
     defaultTemplateIds: Optional[Dict[str, str]] = Field(default_factory=dict)
+    # Capability ids: an upload to an asset holding any of them does not fire this trigger. None (the
+    # field absent) keeps the stored list on a replace; an empty list clears it. A manual run is never
+    # affected.
+    excludeAssetCapabilities: Optional[List[str]] = None
     enabled: Optional[bool] = True
 
     @root_validator(skip_on_failure=True)
     def validate_filters(cls, values):
+        validate_trigger_exclude_asset_capabilities(values.get("excludeAssetCapabilities"))
         # Dispatch treats an absent `allow` list as allow-all, so a key outside {allow, exclude}
         # would turn a scoped trigger into one that fires on every uploaded file.
         _validate_trigger_input_file_filters(values.get("inputFileFilters"))

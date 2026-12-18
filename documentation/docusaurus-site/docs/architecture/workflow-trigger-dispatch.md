@@ -52,3 +52,9 @@ The deployment's sustained launch rate depends on the time one `executeWorkflowV
 4. Stop the upload and check that the age returns to 0, the dead-letter queue is empty and no lock row is left behind (`LaunchesLockRefused` falls to 0).
 
 A trigger on a high-write source (an external bucket that receives many small files, for example) multiplies launches by the number of matching triggers. Narrow a trigger's file filters, or exclude paths, before raising capacity. A workflow with `perAsset` concurrency refuses a launch while a run holds the asset, so many files into one asset launch one run at a time and count as `LaunchesLockRefused`.
+
+## Skipping assets by capability
+
+A trigger's `excludeAssetCapabilities` lists capability ids. The dispatcher reads the capability list from the asset record it already reads to find the owning asset, so the check adds no read. When the asset holds any listed id, the trigger does not launch, no skipped-execution record is written (a record per file is the cost the setting removes), and `LaunchesExcludedByCapability` counts it. If the asset record cannot be read or its list is missing, the trigger fires as before. A manual run never passes through this check.
+
+Excluded assets get no automatic previews or metadata from that trigger, only manual runs. The triggers of the built-in system workflows are deployment-owned: an optional add-on can contribute exclusions for named system workflows while its feature is on (`infra/common/addonTriggerExclusions.ts`, merged with a core lane that ships empty and a custom lane for forks). The registration of each named workflow sends the list on every deploy, and sends an empty list when the feature is off, so the exclusion is removed on the next deploy. The API refuses edits to the field on a system trigger.

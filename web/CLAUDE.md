@@ -73,7 +73,10 @@ web/
                             #   TriggersEditor.tsx (live) TriggerDraftsEditor.tsx (create) over
                             #   TriggerList.tsx TriggerForm.tsx triggerDraft.ts triggerStyles.ts
                             #   (TriggerForm shows a stored default template the pipeline no longer has as a
-                            #   'Missing template <id>' option; TriggersEditor toasts the save's `warnings`)
+                            #   'Missing template <id>' option; TriggersEditor toasts the save's `warnings`; the form's
+                            #   'Skip assets with these capabilities' list is `excludeAssetCapabilities`, ids typed in and
+                            #   checked only for shape by `excludeCapabilitiesProblem`: the API decides, and a system
+                            #   trigger's list is read-only)
                             #   WorkflowSystemConfigFields.tsx DagPreview.tsx
                             #   WorkflowValidationPanel.tsx workflowValidation.ts
       executions/           # ExecutionsBoard.tsx ExecutionDetailPage.tsx ExecutionLogViewer.tsx

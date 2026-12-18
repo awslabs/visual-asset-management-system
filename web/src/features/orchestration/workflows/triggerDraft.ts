@@ -28,6 +28,8 @@ export interface TriggerDraft {
     allow: string[];
     exclude: string[];
     defaultTemplateIds: Record<string, string>;
+    /** Capability ids; an upload to an asset holding any of them does not fire the trigger. */
+    excludeAssetCapabilities: string[];
 }
 
 /** A trigger the workflow create flow could not write, with the server's reason. */
@@ -46,6 +48,7 @@ export function emptyDraft(baseType: string): TriggerDraft {
         allow: [],
         exclude: [],
         defaultTemplateIds: {},
+        excludeAssetCapabilities: [],
     };
 }
 
@@ -59,6 +62,7 @@ export function draftFrom(trigger: WorkflowTrigger): TriggerDraft {
         allow: trigger.inputFileFilters?.allow || [],
         exclude: trigger.inputFileFilters?.exclude || [],
         defaultTemplateIds: trigger.defaultTemplateIds || {},
+        excludeAssetCapabilities: trigger.excludeAssetCapabilities || [],
     };
 }
 
@@ -66,6 +70,28 @@ export function draftFrom(trigger: WorkflowTrigger): TriggerDraft {
 export function draftKey(draft: TriggerDraft): string {
     const id = draft.triggerId.trim();
     return id ? `${draft.baseType}#${id}` : draft.baseType;
+}
+
+/** The id shape and per-trigger limit the API enforces for `excludeAssetCapabilities`. */
+export const CAPABILITY_ID_PATTERN = /^[a-z][a-zA-Z0-9]{2,63}$/;
+export const MAX_EXCLUDE_ASSET_CAPABILITIES = 16;
+
+/**
+ * What is wrong with a draft's excluded capability ids, or "" when nothing is. A convenience check so
+ * the form says why before the request does; the API validates the same rules and decides.
+ */
+export function excludeCapabilitiesProblem(draft: TriggerDraft): string {
+    const ids = draft.excludeAssetCapabilities;
+    if (ids.length > MAX_EXCLUDE_ASSET_CAPABILITIES) {
+        return `At most ${MAX_EXCLUDE_ASSET_CAPABILITIES} capability ids.`;
+    }
+    if (ids.some((id) => !CAPABILITY_ID_PATTERN.test(id))) {
+        return "A capability id starts with a lower-case letter and has 3 to 64 letters and digits.";
+    }
+    if (new Set(ids).size !== ids.length) {
+        return "A capability id is listed twice.";
+    }
+    return "";
 }
 
 export const TRIGGER_ID_PATTERN = /^[-_a-zA-Z0-9]{3,63}$/;
@@ -90,6 +116,8 @@ export function draftToTrigger(draft: TriggerDraft): WorkflowTrigger {
         enabled: draft.enabled,
         inputFileFilters: { allow: draft.allow, exclude: draft.exclude },
         defaultTemplateIds: { ...draft.defaultTemplateIds },
+        // Always sent: the form holds the stored list, so sending it keeps it and an emptied list clears it.
+        excludeAssetCapabilities: [...draft.excludeAssetCapabilities],
     };
 }
 

@@ -186,6 +186,12 @@ export interface WorkflowTrigger {
     enabled?: boolean;
     inputFileFilters?: { allow?: string[]; exclude?: string[] };
     defaultTemplateIds?: Record<string, string>;
+    /**
+     * Capability ids that keep the trigger from firing for an asset that holds one of them. Absent or
+     * empty: it fires as before. The API keeps the stored list when a save omits it and clears it when a
+     * save sends an empty list.
+     */
+    excludeAssetCapabilities?: string[];
 }
 
 /** A trigger's plain type, falling back to splitting the key for a row that does not report it. */

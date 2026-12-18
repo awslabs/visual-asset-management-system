@@ -10,7 +10,7 @@ import InfoTooltip from "../components/InfoTooltip";
 import { BusyButton } from "../components/BusyControls";
 import { useFocusHandOff } from "../components/useFocusHandOff";
 import type { SpecifiedPipelineRef } from "../types";
-import { typeLabel, validateDraft } from "./triggerDraft";
+import { excludeCapabilitiesProblem, typeLabel, validateDraft } from "./triggerDraft";
 import type { TriggerDraft } from "./triggerDraft";
 import { triggerBtnPrimary, triggerBtnSecondary, triggerCell } from "./triggerStyles";
 
@@ -180,6 +180,26 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                             onChange={(exclude) => onChange({ ...draft, exclude })}
                             placeholder="e.g. *.tmp"
                         />
+                    </div>
+
+                    <div>
+                        <div className="flex items-center gap-1.5 text-sm font-medium mb-1 text-text-primary">
+                            Skip assets with these capabilities
+                            <InfoTooltip text="An upload to an asset that holds any of these capability ids does not fire this trigger. A manual run still works. Leave empty to fire for every matching upload. At most 16 ids." />
+                        </div>
+                        <StringListInput
+                            ariaLabel="Add excluded asset capability"
+                            value={draft.excludeAssetCapabilities}
+                            onChange={(excludeAssetCapabilities) =>
+                                onChange({ ...draft, excludeAssetCapabilities })
+                            }
+                            placeholder="capability id"
+                        />
+                        {excludeCapabilitiesProblem(draft) && (
+                            <p className="mt-1 text-sm text-vams-error">
+                                {excludeCapabilitiesProblem(draft)}
+                            </p>
+                        )}
                     </div>
 
                     <div>
