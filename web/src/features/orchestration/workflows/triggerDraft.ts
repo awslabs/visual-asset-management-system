@@ -72,6 +72,8 @@ export function draftKey(draft: TriggerDraft): string {
     return id ? `${draft.baseType}#${id}` : draft.baseType;
 }
 
+// TODO(after the asset capability registry reaches development): offer the ids from the /secure-config
+// capabilities list as a picker instead of typed ids; the API then also refuses unknown or retired ids.
 /** The id shape and per-trigger limit the API enforces for `excludeAssetCapabilities`. */
 export const CAPABILITY_ID_PATTERN = /^[a-z][a-zA-Z0-9]{2,63}$/;
 export const MAX_EXCLUDE_ASSET_CAPABILITIES = 16;

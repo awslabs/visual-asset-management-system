@@ -208,6 +208,9 @@ def validate_trigger_exclude_asset_capabilities(value):
     """Validate a trigger's `excludeAssetCapabilities`: a list of at most
     MAX_TRIGGER_EXCLUDE_CAPABILITIES capability ids, each matching the capability id pattern, with no
     repeats. None (field absent) is allowed and means "keep the stored list"; an empty list clears it.
+    TODO(after the asset capability registry, common/assetCapabilities.py, reaches development): a new id must
+    be known to the registry and not retired, else the generic CAPABILITY_NOT_AVAILABLE refusal; the id pattern
+    below is a copy of the registry's ASSET_CAPABILITY_ID_REGEX until then.
     Whether an id is registered in this deployment is not decided here: a stored id is never re-checked
     on an unrelated save, and an id no asset holds excludes nothing."""
     if value is None:
