@@ -5,7 +5,7 @@
 
 /**
  * Where the core documentation may name the Asset Data Catalog add-on's internals. The add-on's pages are
- * those in `docs/developer/asset-data-catalog/`; a core page names the identifiers below only in a
+ * those in `docs/developer/addon/asset-data-catalog/`; a core page names the identifiers below only in a
  * registry that lists every add-on or on a page a documentation rule requires them on.
  * infra/test/docs/coreDocsAddonPlacement.test.ts applies this descriptor to every core page.
  */
