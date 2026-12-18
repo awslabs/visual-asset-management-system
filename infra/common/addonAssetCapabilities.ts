@@ -14,12 +14,56 @@
  * which carries the same entries without the predicate and is parsed by the mirror test, so each
  * entry there is one dict literal with one `"key": value` per line.
  *
- * Ships empty until an add-on registers its first capability.
+ * The Asset Data Catalog add-on registers `dataCatalogued`.
  */
 
 import type { AssetCapabilityFeatureResolver, AssetCapabilityLaneEntry } from "./assetCapabilities";
+import { ADDON_APP_FEATURES } from "./addonAppFeatures";
+import { SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID } from "./addonSystemPipelines";
 
-export const ADDON_ASSET_CAPABILITIES: AssetCapabilityLaneEntry[] = [];
+export const ADDON_ASSET_CAPABILITIES: AssetCapabilityLaneEntry[] = [
+    {
+        id: "dataCatalogued",
+        kind: "optIn",
+        requiredFeature: ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON,
+        coreAvailability: false,
+        governingRoute: {
+            method: "POST",
+            pathTemplate: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess",
+        },
+        // The #366 fix is at the base, so a stored location that is not the derived root is served;
+        // the add-on's own location rules are its entry in the backend location-check lane.
+        eligibility: {
+            sameRegionBucketOnly: true,
+            versionedBucketOnly: true,
+            derivedRootOnly: false,
+        },
+        label: "Data Catalog",
+        description:
+            "Builds a queryable catalog of this asset's data files in its catalog/ folder and registers it with AWS Glue, so the files can be queried with Amazon Athena from the Data tab, the CLI and the MCP server.",
+        filesConsidered: [
+            "Parquet (.parquet)",
+            "CSV (.csv)",
+            "JSON Lines (.jsonl, .ndjson)",
+            "MCAP (.mcap)",
+            "ROS 1 bag (.bag)",
+            "catalog/schema.json",
+            "Every other file, for the file index",
+        ],
+        produces: [
+            "catalog/schema.json, inferred when absent",
+            "Parquet tables under catalog/tables/ for MCAP, bag and mixed folders",
+            "AWS Glue tables and a file index entry",
+            "data-catalog-catalog-report.json in each execution's results, and execution.outputs.json listing the files written directly into the asset",
+        ],
+        systemWorkflowIds: [SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID],
+        removalEffect:
+            "Queries are blocked and Glue registrations are removed. Files under catalog/ are kept.",
+        retired: false,
+        allowedOnNewDatabases: true,
+        isAvailable: (config) => config.app.addons.useAssetDataCatalog.enabled === true,
+    },
+];
 
 /**
  * One resolver per `ADDON_APP_FEATURES` value an entry above names as its `requiredFeature`: it answers,
@@ -29,4 +73,7 @@ export const ADDON_ASSET_CAPABILITIES: AssetCapabilityLaneEntry[] = [];
 export const ADDON_ASSET_CAPABILITY_FEATURE_RESOLVERS: Record<
     string,
     AssetCapabilityFeatureResolver
-> = {};
+> = {
+    [ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON]: (config) =>
+        config.app.addons.useAssetDataCatalog.enabled === true,
+};

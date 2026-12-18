@@ -105,8 +105,8 @@ describe("the bucketReadConstraints step writes the shipped role templates' buck
         }
     );
 
-    it("covers the eleven role templates, and the deny overlay carries no bucket constraint", () => {
-        expect(templates).toHaveLength(12);
+    it("covers the thirteen role templates, and the deny overlay carries no bucket constraint", () => {
+        expect(templates).toHaveLength(14);
         const overlay = JSON.parse(fs.readFileSync(path.join(TEMPLATES_DIR, OVERLAY), "utf8"));
         expect(overlay.constraints.filter((c: any) => c.objectType === "bucket")).toEqual([]);
     });

@@ -7,6 +7,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as cxapi from "aws-cdk-lib/cx-api";
 import { expectAbsent, synthTemplate, SynthResult, TemplateName } from "../support/templateSynth";
+import { enableRouteContributingAddons } from "../addon/support/addonTestHooks";
 
 /**
  * Grounds the numbers the API-stack-split rationale states in the synthesized templates rather than
@@ -254,6 +255,14 @@ describe("API stack split — the ceilings the rationale names", () => {
 
     test("the REST API path tree is within the API Gateway per-API quota", () => {
         expect(restApiPathNodes(synth())).toBeLessThan(APIGW_RESOURCES_PER_REST_API);
+    });
+
+    test("the REST API path tree is within the quota with every route-contributing add-on on", () => {
+        const s = synthTemplate("commercial", {
+            mutate: enableRouteContributingAddons,
+            mutateKey: "routeContributingAddons",
+        });
+        expect(restApiPathNodes(s)).toBeLessThan(APIGW_RESOURCES_PER_REST_API);
     });
 
     test("one REST API materializes the routes of both API stacks", () => {

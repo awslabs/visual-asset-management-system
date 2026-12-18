@@ -50,6 +50,10 @@ const CORE_AND_ADDON_FILES: Array<{ core: string; addon: string }> = [
         addon: "infra/lib/nestedStacks/addon/addonDefaultRoutes.ts",
     },
     {
+        core: "backend/backend/common/auth/scopedListingChecks.py",
+        addon: "backend/backend/common/addonScopedListingChecks.py",
+    },
+    {
         core: "web/src/services/APIService.ts",
         addon: "web/src/services/addons/physnaAPIService.ts",
     },
@@ -99,6 +103,11 @@ const CORE_AND_ADDON_FILES: Array<{ core: string; addon: string }> = [
         addon: "tools/VamsCLI/vamscli/utils/addon_api_client.py",
     },
     { core: "tools/VamsMCP/vams_mcp/server.py", addon: "tools/VamsMCP/vams_mcp/addon_tools/" },
+    { core: "infra/common/assetCapabilities.ts", addon: "infra/common/addonAssetCapabilities.ts" },
+    {
+        core: "backend/backend/common/assetCapabilities.py",
+        addon: "backend/backend/common/addonAssetCapabilities.py",
+    },
     { core: "infra/common/systemPipelines.ts", addon: "infra/common/addonSystemPipelines.ts" },
 ];
 
@@ -131,27 +140,12 @@ const CORE_FILES_WITHOUT_EDH: string[] = [
 ];
 
 /**
- * Core files that hold tables an add-on keeps across a disable. They name the Garnet and Physna
- * consumers of a core table, so they are scanned for the asset data catalog name alone. Empty: the one
- * documented exception (the two catalog state tables, `infra/CLAUDE.md` "Add-on state tables in core")
- * is pinned by `CORE_STORAGE_CATALOG_TABLE_LINES` below.
+ * Core files that hold tables an add-on keeps across a disable, under generic names. They name the
+ * Garnet and Physna consumers of a core table, so they are scanned for the asset data catalog name
+ * alone.
  */
-const CORE_FILES_WITHOUT_ASSET_DATA_CATALOG: string[] = [];
-// (kept so a core file that holds a table an add-on keeps can be listed here; none today)
-
-/**
- * The storage stack creates the two Asset Data Catalog state tables so their state survives an add-on off
- * and on. Every line in it that names the catalog must match one of these patterns: the two tables, the
- * three index names and the two resource-name keys. Anything else (a handler, a function, a wiring line)
- * belongs in the add-on.
- */
-const CORE_STORAGE_FILE = "infra/lib/nestedStacks/storage/storageBuilder-nestedStack.ts";
-const CORE_STORAGE_CATALOG_TABLE_LINES: RegExp[] = [
-    /^\s*\/\/ .*(Asset Data Catalog|asset data catalog)/,
-    /^\s*\/\/ .*Asset Data Catalog state/,
-    /assetDataCatalog(State|Query)StorageTable\b/,
-    /^\s*"AssetDataCatalog(State|Query)StorageTable",?$/,
-    /RESOURCE_PARAM_KEYS\.dynamoTables\.assetDataCatalog(State|Query)Storage\]?:?,?$/,
+const CORE_FILES_WITHOUT_ASSET_DATA_CATALOG: string[] = [
+    "infra/lib/nestedStacks/storage/storageBuilder-nestedStack.ts",
 ];
 
 /**
@@ -174,6 +168,8 @@ const CORE_FILES_WITHOUT_ADDON_LANE: string[] = [
     "backend/backend/common/workflows/workflowProvenance.py",
     "backend/backend/common/indexing/envelopeWalker.py",
     "backend/backend/common/assetScopeClassification.py",
+    // Where an asset's catalog folder sits and the asset-relative path of a key: pure key arithmetic.
+    "backend/backend/common/catalogPaths.py",
     // The generic asset capability mechanism: the registry's core file and its availability helper
     // name no capability and no add-on. An entry lives in a lane file, never here.
     "infra/common/assetCapabilities.ts",
@@ -223,25 +219,10 @@ interface Scan {
     allowed: string[];
 }
 
-/**
- * The resource-name keys of the two Asset Data Catalog state tables the core storage stack creates (the documented
- * exception, infra/CLAUDE.md "Add-on state tables in core"): the only add-on lines the key registries hold.
- */
-const CORE_AGGREGATOR_ADDON_LINES: Record<string, string[]> = {
-    "infra/common/resourceParamKeys.ts": [
-        'assetDataCatalogStateStorage: "dynamoTables/assetDataCatalogStateStorage",',
-        'assetDataCatalogQueryStorage: "dynamoTables/assetDataCatalogQueryStorage",',
-    ],
-    "backend/backend/common/resourceNames.py": [
-        'ASSET_DATA_CATALOG_STATE_STORAGE_TABLE = ResourceParamKey("dynamoTables/assetDataCatalogStateStorage", ("ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME",))',
-        'ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE = ResourceParamKey("dynamoTables/assetDataCatalogQueryStorage", ("ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE_NAME",))',
-    ],
-};
-
 const AGGREGATOR_SCANS: Scan[] = CORE_AND_ADDON_FILES.map(({ core }) => ({
     relative: core,
     detectors: ADDON_DETECTORS,
-    allowed: CORE_AGGREGATOR_ADDON_LINES[core] ?? [],
+    allowed: [],
 }));
 
 const SEAM_SCANS: Scan[] = CORE_FILES_WITHOUT_EDH.map((relative) => ({
@@ -361,18 +342,15 @@ describe("core files behind a generic add-on seam name no EDH identifier", () =>
 });
 
 describe("core files that hold an add-on's tables name no asset data catalog identifier", () => {
-    test("the storage stack names the catalog only on the lines of its two state tables", () => {
-        const offending = read(CORE_STORAGE_FILE)
-            .split("\n")
-            .filter((line) => DATA_CATALOG_NAME.test(line))
-            .filter((line) => !CORE_STORAGE_CATALOG_TABLE_LINES.some((rx) => rx.test(line)));
-        expect(offending).toEqual([]);
+    test.each(rows(DATA_CATALOG_SEAM_SCANS))("%s", (_relative, entry) => {
+        // Keep the table under its generic name; the add-on's own files name the add-on.
+        expect(scan(entry)).toEqual([]);
     });
 
-    test("[control] the storage stack does name the two tables", () => {
-        const text = read(CORE_STORAGE_FILE);
-        expect(text).toContain('"AssetDataCatalogStateStorageTable"');
-        expect(text).toContain('"AssetDataCatalogQueryStorageTable"');
+    test("[control] every file exists and is non-trivial", () => {
+        for (const relative of CORE_FILES_WITHOUT_ASSET_DATA_CATALOG) {
+            expect(read(relative).length).toBeGreaterThan(500);
+        }
     });
 });
 
@@ -439,19 +417,13 @@ describe("[control] the detectors", () => {
         }
     );
 
-    test.each(["CatalogedAssetsByDatabaseGSI"])(
-        "the asset data catalog detector passes over %s",
-        (text) => {
-            expect(DATA_CATALOG_NAME.test(text)).toBe(false);
-        }
-    );
-
-    test.each(["AssetDataCatalogStateStorageTable", "AssetDataCatalogQueryStorageTable"])(
-        "the asset data catalog detector finds the add-on table %s",
-        (text) => {
-            expect(DATA_CATALOG_NAME.test(text)).toBe(true);
-        }
-    );
+    test.each([
+        "AssetDataCatalogStateStorageTable",
+        "AssetDataCatalogQueryStorageTable",
+        "CatalogedAssetsByDatabaseGSI",
+    ])("the asset data catalog detector passes over %s", (text) => {
+        expect(DATA_CATALOG_NAME.test(text)).toBe(false);
+    });
 
     test("the asset data catalog detector finds useAssetDataCatalog", () => {
         expect(DATA_CATALOG_NAME.test("useAssetDataCatalog")).toBe(true);

@@ -1499,7 +1499,6 @@ The notes in this section apply only to a stack deployed from a `development` bu
 
 ### v2.7 to v2.8
 
--   `execution.outputs.json` directly under a pipeline's results prefix is now read as the run's list of direct writes, so a pipeline that already writes a results file of that name renames it.
 No data migration step is needed. A v2.7 deployment deploys v2.8 directly.
 
 **Breaking changes:**
