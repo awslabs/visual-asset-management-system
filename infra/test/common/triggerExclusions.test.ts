@@ -9,7 +9,9 @@
  * for naming no capability.
  */
 
+import { execFileSync } from "child_process";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import commercialTemplate from "../../config/config.template.commercial.json";
 import { ADDON_TRIGGER_EXCLUSIONS } from "../../common/addonTriggerExclusions";
@@ -23,6 +25,34 @@ import {
     resolveTriggerExclusionOverrides,
     validateTriggerExclusionEntry,
 } from "../../common/triggerExclusions";
+
+const REPO_ROOT = path.join(__dirname, "../../..");
+const ADDON_SIDE = /addon|assetDataCatalog|(^|\/)(CHANGELOG\.md|revisions\.md)$/i;
+
+function repoFiles(): string[] {
+    return execFileSync("git", ["ls-files", "-z"], {
+        cwd: REPO_ROOT,
+        maxBuffer: 64 * 1024 * 1024,
+    })
+        .toString()
+        .split("\0")
+        .filter(Boolean);
+}
+
+/** The core files (paths outside the add-on side) whose text contains any of the ids. */
+function filesNaming(ids: string[], files: string[], root: string = REPO_ROOT): string[] {
+    if (ids.length === 0) return [];
+    return files.filter((f) => {
+        if (ADDON_SIDE.test(f)) return false;
+        let text: string;
+        try {
+            text = fs.readFileSync(path.join(root, f), "utf8");
+        } catch {
+            return false;
+        }
+        return ids.some((id) => text.includes(id));
+    });
+}
 
 const entry = (over: Partial<TriggerExclusionEntry> = {}): TriggerExclusionEntry => ({
     featureSwitch: "app.addons.useExample.enabled",
@@ -46,15 +76,40 @@ describe("shipped lanes", () => {
         }
     });
 
-    test("the core lane ships empty and the core files name no capability", () => {
+    test("the core lane ships empty", () => {
         expect(CORE_TRIGGER_EXCLUSIONS).toEqual([]);
-        const source = fs.readFileSync(
-            path.join(__dirname, "../../common/triggerExclusions.ts"),
-            "utf8"
-        );
-        expect(source).not.toMatch(/exampleCapability/);
     });
 
+    test("no core file names a capability id that an add-on or custom lane declares", () => {
+        // The ids are read from the lane files, so this test does not name one. A file belongs to the add-on
+        // side when its path says so (add-on code, tests, docs, steering) or when it is release history.
+        const ids = [...ADDON_TRIGGER_EXCLUSIONS, ...CUSTOM_TRIGGER_EXCLUSIONS].flatMap(
+            (e) => e.capabilityIds
+        );
+        expect(filesNaming(ids, repoFiles())).toEqual([]);
+    });
+
+    test("the scan finds an id in a core file and ignores add-on paths and release history", () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "excl-"));
+        const write = (name: string, text: string) => {
+            fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+            fs.writeFileSync(path.join(dir, name), text);
+        };
+        write("infra/common/core.ts", "const x = 'zzProbeCapability';");
+        write("infra/common/addonThing.ts", "zzProbeCapability");
+        write("docs/ADDON_X.md", "zzProbeCapability");
+        write("CHANGELOG.md", "zzProbeCapability");
+        write("infra/common/other.ts", "nothing");
+        const files = [
+            "infra/common/core.ts",
+            "infra/common/addonThing.ts",
+            "docs/ADDON_X.md",
+            "CHANGELOG.md",
+            "infra/common/other.ts",
+        ];
+        expect(filesNaming(["zzProbeCapability"], files, dir)).toEqual(["infra/common/core.ts"]);
+        expect(filesNaming([], files, dir)).toEqual([]);
+    });
     test("with no entry nothing is resolved, so no registration changes", () => {
         expect(resolveTriggerExclusionOverrides(config(true), [])).toEqual({});
     });
