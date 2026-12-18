@@ -26,6 +26,17 @@ from unittest.mock import MagicMock
 
 _CHECKS_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "..", "backend", "common", "auth",
                             "scopedListingChecks.py")
+# scopedListingChecks.py imports its add-on lane (common/addonScopedListingChecks.py, pure data) by name. Under a
+# directory conftest `common` is a MagicMock, not a package, so register the real lane module by path first.
+_ADDON_LANE = "common.addonScopedListingChecks"
+if not isinstance(sys.modules.get(_ADDON_LANE), types.ModuleType) or isinstance(sys.modules.get(_ADDON_LANE),
+                                                                                 MagicMock):
+    _lane_spec = importlib.util.spec_from_file_location(
+        _ADDON_LANE, os.path.join(os.path.dirname(__file__), "..", "..", "..", "backend", "common",
+                                  "addonScopedListingChecks.py"))
+    _lane = importlib.util.module_from_spec(_lane_spec)
+    _lane_spec.loader.exec_module(_lane)
+    sys.modules[_ADDON_LANE] = _lane
 _spec = importlib.util.spec_from_file_location("_scoped_listing_checks_for_handler_tests", _CHECKS_PATH)
 sc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sc)

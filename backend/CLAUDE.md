@@ -1057,6 +1057,10 @@ Workflow outputs over 1 GiB (`common/largeObjectCopy.py` `LARGE_FILE_THRESHOLD_B
 
 **Non-ASCII S3 user metadata.** `common/s3MetadataKeys.py` `encode_metadata` / `decode_metadata` (and the `_value` forms) send a non-ASCII value (an asset ID, a file path, a user ID) as one RFC 2047 `B` word and decode the `Q` or several `B` words Amazon S3 returns; botocore refuses any other non-ASCII metadata. The Asset Data Catalog pipeline vendors the same block as `s3MetadataEncoding.py` (a drift test pins it).
 
+
+
+
+
 ### Workflow Execution Locks
 
 A workflow's `perAsset`, `perInputFile` and `perInputFileVersion` concurrency restrictions are lock rows in `WorkflowExecutionLocksStorageTable` (PK `lockKey`, TTL `expiresAt`, holder index `WorkflowExecutionLocksByHolderGSI` on `workflowExecutionId`), one row per distinct asset, file or file version a launch selects. `common/workflows/executionLocks.py` holds the contract:

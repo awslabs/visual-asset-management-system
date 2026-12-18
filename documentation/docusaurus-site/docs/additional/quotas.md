@@ -112,7 +112,7 @@ An account holds at most 10 account-level CloudWatch Logs resource policies per 
 | Pipeline execution types                    | AWS Lambda, Amazon SQS, Amazon EventBridge, AWS Deadline Cloud                        |
 | Pipeline steps per workflow                 | 100                                                                                   |
 | Concurrent workflow executions per asset    | Multiple (with different input files)                                                 |
-| `execution.outputs.json` read per execution | 8 MiB; a larger file fails the execution                                              |
+| `execution.outputs.json` read per execution | 8 MiB; a larger file is kept as an ordinary results file                              |
 | Output-file rows recorded per execution     | 10,000, staged files first; rows past it are not recorded, and the result log says so |
 
 :::note

@@ -4,6 +4,7 @@
 """pipelineEnd of the catalog pipeline: a caught error fails the task token; every other end, a recorded failure
 included, succeeds it."""
 
+import re
 import json
 from unittest.mock import MagicMock
 
@@ -80,7 +81,7 @@ def test_the_token_is_never_logged():
 
 
 def test_a_caught_error_releases_the_claims_before_the_token():
-    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    m = load_handler("pipelineEnd", {"ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
     order = []
     m.sfn = MagicMock()
     m.sfn.send_task_failure.side_effect = lambda **k: order.append("token")
@@ -92,7 +93,7 @@ def test_a_caught_error_releases_the_claims_before_the_token():
 
 
 def test_a_failed_release_still_reports_the_token():
-    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    m = load_handler("pipelineEnd", {"ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
     m.sfn = MagicMock()
     m.catalogClaims = MagicMock()
     m.catalogClaims.release_run_claims.side_effect = ClientError({"Error": {"Code": "ProvisionedThroughputExceeded",
@@ -103,7 +104,7 @@ def test_a_failed_release_still_reports_the_token():
 
 
 def test_a_recorded_outcome_releases_nothing():
-    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    m = load_handler("pipelineEnd", {"ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
     m.sfn = MagicMock()
     m.catalogClaims = MagicMock()
     m.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1",
@@ -113,7 +114,7 @@ def test_a_recorded_outcome_releases_nothing():
 
 
 def _end_with_state_table():
-    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    m = load_handler("pipelineEnd", {"ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
     m.sfn = MagicMock()
     m.catalogClaims = MagicMock()
     m.catalogState = MagicMock()
@@ -128,8 +129,10 @@ def test_a_caught_error_records_the_generic_failure_code_and_ends_the_run():
     # D21: the record stayed `enabling` with no failureReason, so A1 showed `building` for good.
     m = _end_with_state_table()
     m.lambda_handler(dict(ERROR_STATE), None)
-    m.catalogState.set_failure_reason.assert_called_once_with(m.state_table, "db1", "a1", "DataCatalogRunFailed",
-                                                              keep_existing=True)
+    args, kwargs = m.catalogState.set_failure_reason.call_args
+    assert args == (m.state_table, "db1", "a1", "DataCatalogRunFailed") and kwargs["keep_existing"] is True
+    # C-M2: the time of the failure, which asset sync's cool-down reads (UTC ISO 8601 with a Z).
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", kwargs["failed_at"])
     m.catalogState.stamp_open_run_ended.assert_called_once_with(m.state_table, "db1", "a1", "exec-1")
     m.sfn.send_task_failure.assert_called_once()
 

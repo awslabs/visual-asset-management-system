@@ -50,8 +50,8 @@ os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 os.environ.setdefault("AWS_REGION", "us-east-1")
 
 # Table names the dataset catalog handlers read through ResourceKeys.
-os.environ.setdefault("DATASET_CATALOG_STATE_STORAGE_TABLE_NAME", "test-dataset-catalog-state-table")
-os.environ.setdefault("DATASET_QUERY_STORAGE_TABLE_NAME", "test-dataset-query-table")
+os.environ.setdefault("ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME", "test-dataset-catalog-state-table")
+os.environ.setdefault("ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE_NAME", "test-dataset-query-table")
 os.environ.setdefault("WORKFLOW_EXECUTION_INPUTS_STORAGE_TABLE_NAME", "test-workflow-execution-inputs-table")
 
 # Environment the five add-on functions carry (infra: assetDataCatalogFunctions.ts).
@@ -59,6 +59,9 @@ os.environ.setdefault("ASSET_DATA_CATALOG_GLUE_DATABASE", "test_asset_data_catal
 os.environ.setdefault("ASSET_DATA_CATALOG_WORKGROUP", "test-asset-data-catalog")
 os.environ.setdefault("ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL", "https://sqs.us-east-1.amazonaws.com/123456789012/test-launcher")
 os.environ.setdefault("ASSET_DATA_CATALOG_ASSET_SYNC_QUEUE_URL", "https://sqs.us-east-1.amazonaws.com/123456789012/test-asset-sync")
+# The batching window is 0 here, so a batched launch is visible on the moto queue at once; the window's delay is
+# pinned by test_catalog_micro_batching.py with its own value.
+os.environ.setdefault("DATA_CATALOG_LAUNCHER_BATCHING_WINDOW_SECONDS", "0")
 # Two different values, so a handler that reads the wrong name invokes the wrong function in its test.
 os.environ.setdefault("EXECUTION_ABORT_FUNCTION_NAME", "test-execution-abort")
 os.environ.setdefault("EXECUTION_DETAILS_FUNCTION_NAME", "test-execution-details")

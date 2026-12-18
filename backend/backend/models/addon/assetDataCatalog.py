@@ -102,6 +102,7 @@ FILE_INDEX_TABLE = "file_index"
 
 ERROR_CODE_DATA_CATALOG_NOT_ENABLED_FOR_ASSET = "DATA_CATALOG_NOT_ENABLED_FOR_ASSET"
 ERROR_CODE_DATA_CATALOG_CATALOG_FOLDER_CONFLICT = "DATA_CATALOG_CATALOG_FOLDER_CONFLICT"
+ERROR_CODE_DATA_CATALOG_TABLES_NOT_REGISTERED = "DATA_CATALOG_TABLES_NOT_REGISTERED"
 ERROR_CODE_DATA_CATALOG_QUERY_INVALID = "DATA_CATALOG_QUERY_INVALID"
 ERROR_CODE_DATA_CATALOG_SCOPE_TOO_LARGE = "DATA_CATALOG_SCOPE_TOO_LARGE"
 ERROR_CODE_DATA_CATALOG_QUERY_NOT_FOUND = "DATA_CATALOG_QUERY_NOT_FOUND"
@@ -115,6 +116,8 @@ DATA_CATALOG_ERROR_MESSAGES: Dict[str, str] = {
     ERROR_CODE_DATA_CATALOG_NOT_ENABLED_FOR_ASSET: "Asset is not set for Data Catalog",
     ERROR_CODE_DATA_CATALOG_CATALOG_FOLDER_CONFLICT:
         "The asset has a catalog/ folder without a valid catalog/schema.json.",
+    ERROR_CODE_DATA_CATALOG_TABLES_NOT_REGISTERED:
+        "The asset's tables are not registered yet. Restore the asset's files so that the catalog is rebuilt.",
     ERROR_CODE_DATA_CATALOG_SCOPE_TOO_LARGE: "The query scope exceeds the maximum number of assets.",
     ERROR_CODE_DATA_CATALOG_QUERY_NOT_FOUND: "Query not found",
     ERROR_CODE_DATA_CATALOG_CONCURRENCY_LIMIT: "Too many concurrent queries. Retry later.",
@@ -297,10 +300,10 @@ class DataCatalogTableModel(BaseModel, extra="ignore"):
             raise ValueError("match entries must be unique")
         return value
 
-    @root_validator(skip_on_failure=False, allow_reuse=True)
+    @root_validator(skip_on_failure=True, allow_reuse=True)
     def _conditionals(cls, values):
-        """The ``allOf`` rules of the JSON Schema. ``values`` lacks a field that failed its own check, which
-        leaves its conditions false, as in the JSON Schema."""
+        """The ``allOf`` rules of the JSON Schema. A field that failed its own check refuses the table with
+        that error alone, so the rules run only on a table whose fields all passed."""
         source = values.get("source")
         fmt = values.get("format")
         location = values.get("location")
@@ -631,7 +634,7 @@ class DataCatalogAggregateProjectionModel(BaseModel, extra="ignore"):
     ref: Optional[DataCatalogColumnRefModel] = None
     as_: Alias = Field(..., alias="as")
 
-    @root_validator(allow_reuse=True)
+    @root_validator(skip_on_failure=True, allow_reuse=True)
     def _only_count_omits_ref(cls, values):
         if values.get("ref") is None and values.get("fn") not in (None, "count"):
             raise ValueError("only count may omit ref")
@@ -781,7 +784,7 @@ class DataCatalogOrderKeyModel(BaseModel, extra="ignore"):
     direction: Literal["asc", "desc"]
     nulls: Optional[Literal["first", "last"]] = None
 
-    @root_validator(allow_reuse=True)
+    @root_validator(skip_on_failure=True, allow_reuse=True)
     def _exactly_one_of_ref_and_alias(cls, values):
         if (values.get("ref") is None) == (values.get("alias") is None):
             raise ValueError("exactly one of ref and alias is required")

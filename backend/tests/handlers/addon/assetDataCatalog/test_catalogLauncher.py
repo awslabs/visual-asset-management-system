@@ -55,6 +55,11 @@ def _load(monkeypatch, **overrides):
         module.asset_table = MagicMock()
         module.asset_table.get_item.return_value = {
             "Item": {"databaseId": "db1", "assetId": "ast1", "assetCapabilities": ["dataCatalogued"]}}
+    # No catalog-state record and no slot row held: the gate and the slot read let every launch through.
+    module.state_table = MagicMock()
+    module.state_table.get_item.return_value = {}
+    module.dynamodb = MagicMock()
+    module.dynamodb.batch_get_item.return_value = {"Responses": {module.locks_table_name: []}}
     return module
 
 
@@ -107,7 +112,8 @@ class TestLaunch:
         assert kwargs["FunctionName"] == "vams-execute-fn"
         event = json.loads(kwargs["Payload"])
         assert event["systemExecution"]["triggerType"] == "System-AssetDataCatalog"
-        assert event["systemExecution"]["concurrencySlots"] == {"count": 5}
+        # The launcher read every slot as free and names them as the candidates (throughput item 4).
+        assert event["systemExecution"]["concurrencySlots"] == {"count": 5, "candidates": [0, 1, 2, 3, 4]}
         assert _sent(launcher) == []
         assert launcher.log_action.call_args.args[1] == "assetDataCatalogLaunch"
         assert _result(launcher) == "launched"
@@ -150,13 +156,13 @@ class TestConflict:
         assert _failures(response) == []
         sent = _sent(launcher)
         assert len(sent) == 1
-        assert sent[0]["QueueUrl"] == QUEUE_URL and sent[0]["DelaySeconds"] == 30
+        assert sent[0]["QueueUrl"] == QUEUE_URL and 15 <= sent[0]["DelaySeconds"] <= 30   # jittered 30 s
         assert json.loads(sent[0]["MessageBody"])["deferCount"] == 1
         assert _result(launcher) == "deferred"
 
     def test_the_defer_limit_goes_to_the_dlq(self, launcher):
         launcher.lambda_client.invoke.return_value = _answer(400, self.CONFLICT)
-        response = _run(launcher, _record(body=dict(BODY, relativeFileKey="/", versionId="", deferCount=5)))
+        response = _run(launcher, _record(body=dict(BODY, relativeFileKey="/", versionId="", deferCount=cl.MAX_DEFERS)))
         assert _failures(response) == []
         sent = _sent(launcher)
         assert sent == [{"QueueUrl": DLQ_URL, "MessageBody": sent[0]["MessageBody"],
@@ -211,14 +217,17 @@ class TestSlotWait:
         response = _run(launcher, _record())
         assert _failures(response) == []
         sent = _sent(launcher)
-        assert len(sent) == 1 and sent[0]["QueueUrl"] == QUEUE_URL and sent[0]["DelaySeconds"] == 30
+        assert len(sent) == 1 and sent[0]["QueueUrl"] == QUEUE_URL and 15 <= sent[0]["DelaySeconds"] <= 30
         assert json.loads(sent[0]["MessageBody"])["slotWaits"] == 1
         assert _result(launcher) == "waited"
 
-    def test_past_the_wait_limit_it_is_a_batch_item_failure(self, launcher):
+    def test_past_the_wait_limit_it_goes_to_the_dlq_with_a_reason(self, launcher):
         launcher.lambda_client.invoke.return_value = _answer(429, self.BUSY)
-        response = _run(launcher, _record(body=dict(BODY, slotWaits=2000)))
-        assert _failures(response) == ["m1"] and _sent(launcher) == []
+        response = _run(launcher, _record(body=dict(BODY, slotWaits=cl.MAX_SLOT_WAITS)))
+        assert _failures(response) == []
+        assert [(m["QueueUrl"], m["MessageAttributes"]["reason"]["StringValue"]) for m in _sent(launcher)] == [
+            (DLQ_URL, "slotWaitLimit")]
+        assert _result(launcher) == "deadLettered"
 
     def test_the_send_again_failing_is_a_batch_item_failure(self, launcher):
         launcher.lambda_client.invoke.return_value = _answer(429, self.BUSY)
@@ -311,3 +320,14 @@ class TestBatches:
             {"Records": [_record("m1"), _record("m2"), _record("m3")]}, MagicMock())
         assert _failures(response) == ["m2"]
         assert launcher.lambda_client.invoke.call_count == 3
+
+
+@pytest.mark.parametrize("run_id", ["run1\n", "run1\n\n", "\n", "run 1", "", "r" * 65])
+def test_a_run_id_with_a_trailing_newline_or_bad_text_is_refused(run_id):
+    with pytest.raises(Exception):
+        cl.CatalogLaunchMessageModel(**{**BODY, "runId": run_id})
+
+
+@pytest.mark.parametrize("run_id", ["run1", "a-b_C9", "r" * 64])
+def test_a_well_formed_run_id_is_accepted(run_id):
+    assert cl.CatalogLaunchMessageModel(**{**BODY, "runId": run_id}).runId == run_id

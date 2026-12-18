@@ -47,7 +47,7 @@ logger = safeLogger(service="ResolveSchema")
 
 AUXILIARY_BUCKET_NAME = os.environ["ASSET_AUXILIARY_BUCKET_NAME"]
 ASSET_TABLE_NAME = os.environ["ASSET_STORAGE_TABLE_NAME"]
-STATE_TABLE_NAME = os.environ["DATASET_CATALOG_STATE_STORAGE_TABLE_NAME"]
+STATE_TABLE_NAME = os.environ["ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME"]
 # The most Map items one run plans (the state machine's ItemReader caps at the same value). The CDK derives it from the
 # Map concurrency so the Map ends well inside the 20,700 s machine timeout; files past it are left for a later run.
 RUN_ITEMS_MAX = max(1, int(os.environ.get("DATA_CATALOG_RUN_ITEMS_MAX") or RUN_ITEMS_MAX_DEFAULT))

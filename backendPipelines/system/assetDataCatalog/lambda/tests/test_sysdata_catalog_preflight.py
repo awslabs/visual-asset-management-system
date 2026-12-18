@@ -72,6 +72,28 @@ def test_the_catalog_schema_validator_drives_the_verdict():
     assert preflight.run_preflight(empty_schema, "b", ROOT, validator).ok
 
 
+def test_the_catalogs_own_file_index_part_alone_is_not_a_conflict_but_user_content_beside_it_is():
+    own = PREFIX + "tables/file_index/0123456789ab/part-all-00000.parquet"
+    assert preflight.run_preflight(FakeS3({own: b"x"}), "b", ROOT, validator).ok
+    for key in (PREFIX + "tables/x/a.parquet", PREFIX + "tables/file_index/0123456789ab/part-all-00001.parquet",
+                PREFIX + "tables/file_index/r1/part-all-00000.parquet",
+                PREFIX + "tables/x/file_index/0123456789ab/part-all-00000.parquet",
+                PREFIX + "tables/file_index/0123456789ab/part-all-00000.parquet\n"):
+        result = preflight.run_preflight(FakeS3({own: b"x", key: b"x"}), "b", ROOT, validator)
+        assert result.reason == "catalogFolderConflict", key
+
+
+def test_the_catalogs_own_file_index_part_alone_is_not_a_conflict_but_user_content_beside_it_is():
+    own = PREFIX + "tables/file_index/0123456789ab/part-all-00000.parquet"
+    assert preflight.run_preflight(FakeS3({own: b"x"}), "b", ROOT, validator).ok
+    for key in (PREFIX + "tables/x/a.parquet", PREFIX + "tables/file_index/0123456789ab/part-all-00001.parquet",
+                PREFIX + "tables/file_index/r1/part-all-00000.parquet",
+                PREFIX + "tables/x/file_index/0123456789ab/part-all-00000.parquet",
+                PREFIX + "tables/file_index/0123456789ab/part-all-00000.parquet\n"):
+        result = preflight.run_preflight(FakeS3({own: b"x", key: b"x"}), "b", ROOT, validator)
+        assert result.reason == "catalogFolderConflict", key
+
+
 def test_the_zero_byte_schema_file_is_refused_by_the_validator():
     assert preflight.run_preflight(FakeS3({PREFIX + "schema.json": b""}), "b", ROOT, validator).ok is False
 

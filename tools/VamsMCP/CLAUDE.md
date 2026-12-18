@@ -490,7 +490,7 @@ asymmetry other callers rely on):
     entry for a method that no longer exists, a method in two tables, a `TOOLS` tool that is not
     registered with every gate and add-on on, and any difference between `TOOLS` and the
     `client.api.<method>` calls the tools make. So a new CLI method fails CI until its MCP side is
-    decided, and a new tool fails until the manifest names what it calls. A fork's own
+    decided, and a new tool fails until the manifest names what it calls. `get_secure_config` is read by `list_asset_capabilities` (the deployment's capability list, the one the web and `vamscli assets capabilities` read) and by `vamscli auth login`. A fork's own
     `CustomAPIClientMixin` method counts as covered when `custom_tools.py` calls it; a fork that
     keeps one CLI-only lists it in `EXCLUDED`. Upload and administration stay CLI-only unless
     planning decides otherwise: moving one to `TOOLS` changes the server instructions too.
@@ -769,6 +769,26 @@ import ...`): the reads directly in its body, write tools under `if config.enabl
     percent-encoded), so an id cannot address the sign-in route either.
     `tests/addon/test_edh_tools.py` holds the tools to the absent call and to `_edh_session_id`;
     `tools/VamsCLI/tests/test_api_request_path.py` holds the `_make_request` check.
+
+#### Asset Data Catalog
+
+-   `addon_tools/data_catalog.py` holds read tools and, under `enable_writes`, the compute tools
+    `reprocess_asset_data_catalog` and `cancel_data_catalog_query`. Each tool pre-flights
+    `FEATURE_ASSET_DATA_CATALOG_ADDON` with `client.require_feature` as its first statement.
+-   `query_asset_data_catalog` and `query_database_data_catalog` are billed queries, not reads: each
+    creates a short-lived query record and runs an Amazon Athena query billed for the data it scans, so
+    they carry `BILLED_QUERY` (`readOnlyHint` false, registered with the reads) and stay out of
+    `autoApprove` as `search_nlp` does (the README, the docs page and the tool descriptions agree).
+-   `get_data_catalog_query_results` keeps `columns`, `warnings` and `resultTruncated` beside
+    `paginate()`'s result (items key `rows`); a catalog warning withholds no row the tool returns, so
+    `truncated` and `note` come from `paginate()` alone. `resolve_data_catalog_query_files` pages by
+    `files`.
+-   `OUTCOME_CHECKS` names `get_data_catalog_query` and `get_asset_data_catalog_status`. The tools form
+    the `data-catalog` tool set (`ADDON_TOOLSETS["data_catalog"]`).
+-   The CLI's `DataCatalogAPIClientMixin` exceptions carry `code` and `retryAfterSeconds` in
+    `json_fields`, which `@tool_result` passes through.
+-   Tests: `tests/addon/test_data_catalog_tools.py`. The tools are listed on
+    `docs/developer/addon/asset-data-catalog/mcp-tools.md`.
 
 ## Upstream Dependency on the CLI
 

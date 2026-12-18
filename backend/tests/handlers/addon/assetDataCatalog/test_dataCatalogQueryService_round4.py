@@ -37,7 +37,9 @@ from .query_lifecycle_world import a4, a6, body_of, make_world
 pytestmark = pytest.mark.unit
 
 LIMIT = 29.0
-SILENT_HOST = "athena.blackhole.test.invalid"
+# localhost: the request guard (tests/awsRequestGuard.py) lets a request to a loopback host through, and the
+# resolver below answers it with the silent addresses.
+SILENT_HOST = "localhost"
 UNAVAILABLE = {"message": "Service unavailable"}
 
 

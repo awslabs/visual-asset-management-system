@@ -53,8 +53,8 @@ SQL_CELL_CHARS = MAX_CELL_CHARS + 1
 MAX_WIDE_PROJECTIONS = 16
 CMP_OPS = {"eq": "=", "ne": "<>", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}
 # ``$`` also matches before a final newline, so both patterns are only ever applied with ``fullmatch``.
-HEX32 = re.compile(r"^[0-9a-f]{32}$")
-IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,127}$")
+HEX32 = re.compile(r"^[0-9a-f]{32}\Z")
+IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,127}\Z")
 FILE_INDEX_TABLE = "file_index"
 ATHENA_CATALOG = "AwsDataCatalog"
 TABLE_CACHE_SECONDS = 60

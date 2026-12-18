@@ -531,7 +531,7 @@ describe("the ten functions", () => {
         for (const handler of ALL_HANDLERS) {
             const env = catalogFunction(commercial, handler).properties.Environment.Variables;
             for (const key of [
-                "DATASET_CATALOG_STATE_STORAGE_TABLE_NAME",
+                "ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME",
                 "ASSET_STORAGE_TABLE_NAME",
                 "S3_ASSET_BUCKETS_STORAGE_TABLE_NAME",
                 "WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME",
@@ -612,7 +612,7 @@ describe("least privilege of the five functions whose handlers exist", () => {
         expect(has(sts, "dynamodb:Query", (r) => r.endsWith("/index/AssetLocationGSI"))).toBe(true);
         expect(has(sts, "dynamodb:Query", (r) => r.includes("/index/*"))).toBe(false);
         for (const a of ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]) {
-            expect(has(sts, a, isTable("DatasetCatalogStateStorageTable"))).toBe(true);
+            expect(has(sts, a, isTable("AssetDataCatalogStateStorageTable"))).toBe(true);
         }
         for (const a of [
             "s3:PutObject",
@@ -650,7 +650,7 @@ describe("least privilege of the five functions whose handlers exist", () => {
         );
         expect(actions(sts).has("s3:DeleteObjectVersion")).toBe(false);
         for (const a of ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"]) {
-            expect(has(sts, a, isTable("DatasetCatalogStateStorageTable"))).toBe(true);
+            expect(has(sts, a, isTable("AssetDataCatalogStateStorageTable"))).toBe(true);
         }
         expect(has(sts, "dynamodb:PutItem")).toBe(false);
     });
@@ -835,7 +835,11 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
         const WRITERS = ["extractFile.lambda_handler", "commitCatalog.lambda_handler"];
         for (const handler of ALL_HANDLERS) {
             const sts = fnStatements(commercial, handler);
-            const catalogPut = has(sts, "s3:PutObject", (r) => r.endsWith("/catalog/*"));
+            const catalogPut = has(
+                sts,
+                "s3:PutObject",
+                (r) => r.endsWith("/catalog/*") || r.endsWith("/catalog/tables/*")
+            );
             expect([handler, catalogPut]).toEqual([handler, WRITERS.includes(handler)]);
             expect([handler, actions(sts).has("s3:DeleteObjectVersion")]).toEqual([
                 handler,
@@ -850,6 +854,7 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
                         r.endsWith("/*/catalog/schema.json");
                     expect(
                         r.endsWith("/catalog/*") ||
+                            r.endsWith("/catalog/tables/*") ||
                             r.endsWith("/pipelines/*") ||
                             r.endsWith("/pipelines/system-asset-data-catalog/*") ||
                             AUX_RUN_OBJECT.test(r) ||
@@ -934,11 +939,34 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
                     // catalog/ parts, or the results path of the run-I/O area (WriteReportTask only).
                     const runIo = r.endsWith("pipelines/*");
                     const schemaFile = r.endsWith("/*/catalog/schema.json");
-                    expect(r.endsWith("/catalog/*") || runIo || schemaFile).toBe(true);
+                    expect(
+                        r.endsWith("/catalog/*") ||
+                            r.endsWith("/catalog/tables/*") ||
+                            runIo ||
+                            schemaFile
+                    ).toBe(true);
                     if (runIo) expect(handler).toBe("writeReport.lambda_handler");
                     if (schemaFile) expect(handler).toBe("resolveSchema.lambda_handler");
                 }
             }
+        }
+    });
+
+    test("the extractor Lambda writes staged parts only: base prefix, any asset, then catalog/tables/", () => {
+        const sts = fnStatements(commercial, "extractFile.lambda_handler");
+        const writes = sts.filter(
+            (st) =>
+                st.actions.some((a) =>
+                    ["s3:PutObject", "s3:PutObjectAcl", "s3:AbortMultipartUpload"].includes(a)
+                ) && st.resources.some((r) => ASSET_BUCKET.test(r))
+        );
+        expect(writes.length).toBeGreaterThan(0);
+        for (const st of writes) {
+            for (const r of st.resources.filter((x) => ASSET_BUCKET.test(x))) {
+                // `<bucket>/<base prefix>*/catalog/tables/*`, never the whole catalog/ segment.
+                expect(r).toMatch(/\/\*\/catalog\/tables\/\*$/);
+            }
+            expect(st.actions).not.toContain("s3:DeleteObjectVersion");
         }
     });
 
@@ -963,7 +991,10 @@ describe("the Fargate job role", () => {
         const roleId = jobDef.properties.ContainerProperties.JobRoleArn["Fn::GetAtt"][0];
         const sts = roleStatements(fargate, roleId);
         expect(has(sts, "s3:GetObjectVersion")).toBe(true);
-        expect(has(sts, "s3:PutObject", (r) => r.endsWith("/catalog/*"))).toBe(true);
+        expect(has(sts, "s3:PutObject", (r) => r.endsWith("/catalog/tables/*"))).toBe(true);
+        expect(
+            has(sts, "s3:PutObject", (r) => r.endsWith("/catalog/*") && !r.endsWith("/tables/*"))
+        ).toBe(false);
         expect(actions(sts).has("s3:DeleteObjectVersion")).toBe(false);
         const versions = sts.filter((st) => st.actions.includes("s3:ListBucketVersions"));
         expect(versions.length).toBeGreaterThan(0);
@@ -1059,7 +1090,7 @@ describe("the commit, report and end roles hold exactly their handlers' calls (T
         expect(has(sts, "dynamodb:GetItem", isTable("AssetStorageTable"))).toBe(false);
         expect(has(sts, "dynamodb:Query", isTable("S3AssetBuckets"))).toBe(false);
         for (const a of ["dynamodb:BatchWriteItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]) {
-            expect(has(sts, a, isTable("DatasetCatalogStateStorageTable"))).toBe(true);
+            expect(has(sts, a, isTable("AssetDataCatalogStateStorageTable"))).toBe(true);
         }
     });
 
@@ -1067,7 +1098,7 @@ describe("the commit, report and end roles hold exactly their handlers' calls (T
         const sts = fnStatements(commercial, "writeReport.lambda_handler");
         const dynamo = [...actions(sts)].filter((a) => a.startsWith("dynamodb:"));
         expect(dynamo).toEqual(["dynamodb:UpdateItem"]);
-        expect(has(sts, "dynamodb:UpdateItem", isTable("DatasetCatalogStateStorageTable"))).toBe(
+        expect(has(sts, "dynamodb:UpdateItem", isTable("AssetDataCatalogStateStorageTable"))).toBe(
             true
         );
         const auxPuts = sts.filter(
@@ -1088,7 +1119,7 @@ describe("the commit, report and end roles hold exactly their handlers' calls (T
             "dynamodb:UpdateItem",
         ]);
         for (const st of sts.filter((x) => x.actions.some((a) => a.startsWith("dynamodb:")))) {
-            expect(st.resources.every(isTable("DatasetCatalogStateStorageTable"))).toBe(true);
+            expect(st.resources.every(isTable("AssetDataCatalogStateStorageTable"))).toBe(true);
         }
     });
 });
@@ -1135,7 +1166,7 @@ describe("the roles that parse untrusted files (P10a review H2)", () => {
         const dynamo = sts.filter((st) => st.actions.some((a) => a.startsWith("dynamodb:")));
         const byTable = dynamo.map((st) => [
             [...st.actions].sort(),
-            st.resources.some((r) => r.includes("DatasetCatalogStateStorageTable"))
+            st.resources.some((r) => r.includes("AssetDataCatalogStateStorageTable"))
                 ? "state"
                 : "executions",
         ]);
@@ -1192,7 +1223,7 @@ describe("the Fargate job carries the names its modules read at import", () => {
         expect([...required]).toEqual(
             expect.arrayContaining([
                 "ASSET_STORAGE_TABLE_NAME",
-                "DATASET_CATALOG_STATE_STORAGE_TABLE_NAME",
+                "ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME",
                 "ASSET_AUXILIARY_BUCKET_NAME",
             ])
         );
