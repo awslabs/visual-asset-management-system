@@ -49,7 +49,7 @@ const TTL = { AttributeName: "expiresAt", Enabled: true };
 describe("dataset catalog storage tables", () => {
     test.each(ALL_TEMPLATES)("%s: the catalog-state table, its keys and TTL", (name) => {
         const table = catalogTable(synthTemplate(name));
-        expect(table.logicalId).toMatch(/^DatasetCatalogStateStorageTable/);
+        expect(table.logicalId).toMatch(/^AssetDataCatalogStateStorageTable/);
         expect(sortedAttrs(table)).toEqual(
             [
                 "allListPartition",
@@ -98,7 +98,7 @@ describe("dataset catalog storage tables", () => {
 
     test.each(ALL_TEMPLATES)("%s: the query table", (name) => {
         const table = queryTable(synthTemplate(name));
-        expect(table.logicalId).toMatch(/^DatasetQueryStorageTable/);
+        expect(table.logicalId).toMatch(/^AssetDataCatalogQueryStorageTable/);
         expect(table.properties.AttributeDefinitions).toEqual([
             { AttributeName: "queryKey", AttributeType: "S" },
         ]);
@@ -145,11 +145,11 @@ describe("dataset catalog storage tables", () => {
     });
 
     test("the SSM keys are the section 4.1 paths", () => {
-        expect(RESOURCE_PARAM_KEYS.dynamoTables.datasetCatalogStateStorage).toBe(
-            "dynamoTables/datasetCatalogStateStorage"
+        expect(RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogStateStorage).toBe(
+            "dynamoTables/assetDataCatalogStateStorage"
         );
-        expect(RESOURCE_PARAM_KEYS.dynamoTables.datasetQueryStorage).toBe(
-            "dynamoTables/datasetQueryStorage"
+        expect(RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogQueryStorage).toBe(
+            "dynamoTables/assetDataCatalogQueryStorage"
         );
     });
 });
@@ -163,8 +163,8 @@ describe("ResourceNamesBuilder publishes both table names", () => {
     test.each(ALL_TEMPLATES)("%s: exactly one parameter per table key", (name) => {
         const s = synthTemplate(name);
         for (const key of [
-            RESOURCE_PARAM_KEYS.dynamoTables.datasetCatalogStateStorage,
-            RESOURCE_PARAM_KEYS.dynamoTables.datasetQueryStorage,
+            RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogStateStorage,
+            RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogQueryStorage,
         ]) {
             expect(paramsEndingWith(s, key)).toHaveLength(1);
         }
