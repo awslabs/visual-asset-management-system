@@ -75,7 +75,7 @@ additive, so `definitionVersion` stays `1`.
 ## Viewer tiles
 
 `container/src/vams_pointcloud_labeling/viewer_tiles.py` writes a thinned copy of the input (an overview of at
-most 1,000,000 points and detail tiles of at most 500,000, at most 5,000,000 points in all, float32 local
+most 1,000,000 points and detail tiles of at most 500,000 that hold the rest of the sample, so no point is in two tiles and `tiledPoints` (all tiles, overview included) is at most 5,000,000, float32 local
 coordinates and a float64 `origin`) and an `index.json` last, after the sidecar and the attributes. It reads the
 file once in chunks with a seeded sample, so memory is the sample plus one chunk on either route. A failure is
 logged and recorded in `results/viewer-tiles-not-written.json` (never the status file); it never fails the run. The `VIEWER_TILES` template tag
