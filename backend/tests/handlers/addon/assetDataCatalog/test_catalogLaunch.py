@@ -157,7 +157,9 @@ class TestClassification:
 
 
 class TestSchedules:
-    def test_defer_schedule(self):
+    # Throughput item 5: 30 s doubling to at most 120 s, each jittered to between half and all of it.
+    def test_defer_schedule(self, mocker):
+        mocker.patch.object(cl.random, "uniform", side_effect=lambda low, high: high)
         message = _message()
         delays = []
         while True:
@@ -166,21 +168,30 @@ class TestSchedules:
                 break
             delay, message = step
             delays.append((delay, message.deferCount))
-        assert delays == [(30, 1), (60, 2), (120, 3), (240, 4), (480, 5)]
-        assert cl.next_defer(message) is None
+        assert delays == [(30, 1), (60, 2)] + [(120, n) for n in range(3, cl.MAX_DEFERS + 1)]
+        assert cl.MAX_DEFERS == 10 and cl.next_defer(message) is None
 
-    def test_slot_wait_schedule(self):
+    def test_slot_wait_schedule(self, mocker):
+        mocker.patch.object(cl.random, "uniform", side_effect=lambda low, high: high)
         delays = []
         for waits in range(7):
             delay, again = cl.next_slot_wait(_message(slotWaits=waits))
             assert again.slotWaits == waits + 1
             delays.append(delay)
-        assert delays == [30, 60, 120, 240, 480, 900, 900]
+        assert delays == [30, 60, 120, 120, 120, 120, 120]
+
+    def test_the_delay_is_jittered_between_half_and_all_of_it(self):
+        for attempt in range(8):
+            ceiling = min(120, 30 * 2 ** attempt)
+            for _ in range(50):
+                assert ceiling // 2 <= cl.backoff_delay(attempt) <= ceiling
 
     def test_the_slot_wait_limit(self):
-        _delay, again = cl.next_slot_wait(_message(slotWaits=1999))
-        assert again.slotWaits == 2000
-        assert cl.next_slot_wait(_message(slotWaits=2000)) is None
+        _delay, again = cl.next_slot_wait(_message(slotWaits=cl.MAX_SLOT_WAITS - 1))
+        assert again.slotWaits == cl.MAX_SLOT_WAITS == 180
+        assert cl.next_slot_wait(_message(slotWaits=cl.MAX_SLOT_WAITS)) is None
+        # The total wait is bounded by the catalog's claim lifetime (6 hours) at the 120 s cap.
+        assert cl.MAX_SLOT_WAITS * 120 <= 21600
 
     def test_the_next_message_keeps_every_other_field(self):
         _delay, again = cl.next_defer(_message(slotWaits=3, chunk=2))

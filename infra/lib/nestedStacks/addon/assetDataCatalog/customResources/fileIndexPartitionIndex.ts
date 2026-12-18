@@ -10,8 +10,8 @@ import * as glue from "aws-cdk-lib/aws-glue";
 import { Construct } from "constructs";
 import { vamsAwsCustomResource } from "../../../../helper/customResourceRole";
 import {
-    ASSET_DATA_CATALOG_FILE_INDEX_PARTITION_INDEX,
     ASSET_DATA_CATALOG_FILE_INDEX_TABLE,
+    assetDataCatalogPartitionIndexName,
 } from "../assetDataCatalogNames";
 import { FILE_INDEX_PARTITION_KEYS } from "../fileIndexColumns";
 
@@ -26,13 +26,15 @@ export interface FileIndexPartitionIndexProps {
  * index is created with `glue:CreatePartitionIndex` at deploy time. The call is idempotent (an existing
  * index is ignored) and has no delete step: the index goes with the table. The call runs as the stack's
  * shared custom resource role, which receives the one statement below.
- * The index is created once: a later change of the partition key list does not rebuild it
- * (`AlreadyExistsException` is ignored by name), so such a change needs a new index name.
+ * The index name carries a hash of the partition key list, so a later change of the key list creates a new index
+ * (a table holds at most three) instead of being answered by `AlreadyExistsException` for the old one.
  */
 export class FileIndexPartitionIndexConstruct extends Construct {
     constructor(scope: Construct, id: string, props: FileIndexPartitionIndexProps) {
         super(scope, id);
         const stack = cdk.Stack.of(this);
+        const keyNames = FILE_INDEX_PARTITION_KEYS.map((key) => key.name);
+        const indexName = assetDataCatalogPartitionIndexName(keyNames);
 
         const call: cr.AwsSdkCall = {
             service: "Glue",
@@ -42,13 +44,11 @@ export class FileIndexPartitionIndexConstruct extends Construct {
                 DatabaseName: props.databaseName,
                 TableName: ASSET_DATA_CATALOG_FILE_INDEX_TABLE,
                 PartitionIndex: {
-                    IndexName: ASSET_DATA_CATALOG_FILE_INDEX_PARTITION_INDEX,
-                    Keys: FILE_INDEX_PARTITION_KEYS.map((key) => key.name),
+                    IndexName: indexName,
+                    Keys: keyNames,
                 },
             },
-            physicalResourceId: cr.PhysicalResourceId.of(
-                ASSET_DATA_CATALOG_FILE_INDEX_PARTITION_INDEX
-            ),
+            physicalResourceId: cr.PhysicalResourceId.of(indexName),
             ignoreErrorCodesMatching: "AlreadyExistsException",
         };
 

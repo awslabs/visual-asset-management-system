@@ -83,8 +83,8 @@ function statementsOf(s: SynthResult, name: FunctionName, all = false): Statemen
 }
 
 const TABLES = {
-    state: "DatasetCatalogStateStorageTable",
-    query: "DatasetQueryStorageTable",
+    state: "AssetDataCatalogStateStorageTable",
+    query: "AssetDataCatalogQueryStorageTable",
     asset: "AssetStorageTable",
     buckets: "S3AssetBucketsStorageTable",
     inputs: "WorkflowExecutionInputsStorageTable",
