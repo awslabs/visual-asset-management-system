@@ -225,12 +225,21 @@ describe("table grants follow the section 3.5 rows", () => {
         for (const name of [
             "assetDataCatalogFileSync",
             "assetDataCatalogAssetSync",
-            "assetDataCatalogReconcileSweep",
         ] as FunctionName[]) {
             const st = statementsOf(commercial, name);
             const actions = dynamoActions(st, (r) => onTable(r, "state"));
             expect(WRITE.every((a) => actions.includes(a))).toBe(true);
         }
+        // The sweep updates and deletes rows but puts none and writes no batch (its own test pins the list).
+        const sweep = dynamoActions(
+            statementsOf(commercial, "assetDataCatalogReconcileSweep"),
+            (r) => onTable(r, "state")
+        );
+        expect(sweep).toEqual(
+            expect.arrayContaining(["dynamodb:UpdateItem", "dynamodb:DeleteItem"])
+        );
+        expect(sweep).not.toContain("dynamodb:PutItem");
+        expect(sweep).not.toContain("dynamodb:BatchWriteItem");
     });
 
     test("no add-on function writes the asset, bucket or workflow input tables", () => {
@@ -287,19 +296,26 @@ describe("asset sync and the sweep carry their exact DynamoDB statements", () =>
 
     test("the sweep", () => {
         const st = statementsOf(commercial, "assetDataCatalogReconcileSweep");
-        const stateActions = [
-            "dynamodb:GetItem",
-            "dynamodb:Query",
-            ...WRITE,
-            "dynamodb:Scan",
-        ].sort();
-        expect(dynamoActions(st, (r) => onTable(r, "state"))).toEqual(stateActions);
-        expect(dynamoActions(st, (r) => onIndex(r, "state", "CatalogedAssetsGSI"))).toEqual(
-            stateActions
+        // No PutItem and no BatchWriteItem: the sweep reads, updates and deletes rows. Scan is the
+        // `backfillDeregistered` request's, on the base table only; the indexes are only queried.
+        expect(dynamoActions(st, (r) => onTable(r, "state"))).toEqual(
+            [
+                "dynamodb:GetItem",
+                "dynamodb:Query",
+                "dynamodb:UpdateItem",
+                "dynamodb:DeleteItem",
+                "dynamodb:Scan",
+            ].sort()
         );
-        expect(
-            dynamoActions(st, (r) => onIndex(r, "state", "CatalogedAssetsByDatabaseGSI"))
-        ).toEqual(stateActions);
+        for (const index of [
+            "CatalogedAssetsGSI",
+            "CatalogedAssetsByDatabaseGSI",
+            "DeregisteredAssetsGSI",
+        ]) {
+            expect(dynamoActions(st, (r) => onIndex(r, "state", index))).toEqual([
+                "dynamodb:Query",
+            ]);
+        }
         expect(dynamoActions(st, (r) => onTable(r, "asset"))).toEqual([
             "dynamodb:GetItem",
             "dynamodb:Scan",
@@ -310,7 +326,6 @@ describe("asset sync and the sweep carry their exact DynamoDB statements", () =>
         expect(dynamoActions(st, (r) => onTable(r, "buckets"))).toEqual([
             "dynamodb:GetItem",
             "dynamodb:Query",
-            "dynamodb:Scan",
         ]);
         expect(dynamoActions(st, (r) => onIndex(r, "buckets", "bucketNameGSI"))).toEqual([
             "dynamodb:Query",
@@ -360,9 +375,12 @@ describe("asset sync and the sweep carry their exact DynamoDB statements", () =>
             holds(st, "dynamodb:Query", (r) => r.includes(TABLES.buckets) && r.endsWith("/index/*"))
         ).toBe(true);
         expect(holds(st, "dynamodb:GetItem", (r) => onTable(r, "buckets"))).toBe(true);
-        // No execution function is invoked.
+        // No execution function is invoked; the one invoke is the prune function's.
         const invoked = st.filter((x) => x.actions.includes("lambda:InvokeFunction"));
-        expect(invoked).toEqual([]);
+        expect(invoked).toHaveLength(1);
+        expect(invoked[0].resources.every((r) => r.startsWith("${assetDataCatalogPrune"))).toBe(
+            true
+        );
     });
 });
 
@@ -401,6 +419,8 @@ describe("cross-calls and the sweep's self-invoke", () => {
         for (const a of [
             "glue:DeleteTable",
             "glue:BatchDeletePartition",
+            // Glue also checks the single-partition action for the batch delete.
+            "glue:DeletePartition",
             "glue:CreateTable",
             "glue:BatchCreatePartition",
         ]) {
@@ -415,8 +435,53 @@ describe("cross-calls and the sweep's self-invoke", () => {
         expect(holds(st, "sqs:SendMessage", (r) => r.includes("CatalogLaunchQueue"))).toBe(true);
     });
 
+    test("asset sync holds what the enable path calls, each on its own resource (Task 30b)", () => {
+        const st = statementsOf(commercial, "assetDataCatalogAssetSync");
+        const aTables = (r: string) => /\/a_\*$/.test(r);
+        const fileIndex = (r: string) => /\/file_index$/.test(r);
+        // CreateTable only on the per-asset tables; the shared file_index table cannot be created or deleted.
+        expect(holds(st, "glue:CreateTable", aTables)).toBe(true);
+        expect(holds(st, "glue:CreateTable", fileIndex)).toBe(false);
+        expect(holds(st, "glue:GetTable", aTables)).toBe(true);
+        // The file_index descriptor is read and its partition is created.
+        expect(holds(st, "glue:GetTable", fileIndex)).toBe(true);
+        expect(holds(st, "glue:BatchCreatePartition", fileIndex)).toBe(true);
+        expect(holds(st, "glue:BatchCreatePartition", aTables)).toBe(false);
+        // The instance id.
+        expect(holds(st, "glue:GetDatabase", (r) => /:database\//.test(r))).toBe(true);
+        for (const a of ["s3:ListBucket", "s3:ListBucketVersions", "s3:GetObject"]) {
+            expect([a, holds(st, a)]).toEqual([a, true]);
+        }
+        // It writes no object and changes no Glue table definition.
+        for (const a of ["s3:PutObject", "s3:DeleteObject", "glue:UpdateTable"]) {
+            expect([a, holds(st, a)]).toEqual([a, false]);
+        }
+    });
+
+    test("the status route reads the Glue database's creation time (F14)", () => {
+        const st = statementsOf(commercial, "assetDataCatalogService");
+        const glue = st.filter((x) => x.actions.some((a) => a.startsWith("glue:")));
+        expect(glue.flatMap((x) => x.actions).sort()).toEqual([
+            "glue:GetDatabase",
+            "glue:GetTable",
+        ]);
+    });
+
+    test("asset sync's Glue grants cannot delete file_index and hold nothing unused", () => {
+        const st = statementsOf(commercial, "assetDataCatalogAssetSync");
+        expect(holds(st, "glue:DeleteTable", (r) => /\/a_\*$/.test(r))).toBe(true);
+        expect(holds(st, "glue:DeleteTable", (r) => /\/file_index$/.test(r))).toBe(false);
+        expect(holds(st, "glue:DeleteTable", (r) => /\/\*$/.test(r))).toBe(false);
+        expect(holds(st, "glue:BatchDeletePartition", (r) => /\/file_index$/.test(r))).toBe(true);
+        expect(holds(st, "glue:DeletePartition", (r) => /\/file_index$/.test(r))).toBe(true);
+        expect(holds(st, "glue:GetPartitions")).toBe(false);
+        expect(holds(st, "glue:GetTables")).toBe(true);
+        expect(holds(st, "glue:GetDatabase")).toBe(true);
+    });
+
     test("the sweep holds the details cross-call and may invoke itself", () => {
         const st = statementsOf(commercial, "assetDataCatalogReconcileSweep");
+        expect(holds(st, "glue:DeletePartition")).toBe(true);
         expect(holds(st, "lambda:InvokeFunction", (r) => /:function:/.test(r))).toBe(true);
         expect(
             holds(st, "sqs:SendMessage", (r) => r.includes("AssetDataCatalogAssetSyncQueue"))
@@ -450,10 +515,20 @@ describe("cross-calls and the sweep's self-invoke", () => {
     });
 
     test("only asset sync invokes the abort function; only the sweep invokes the details function", () => {
-        const invokers = (name: FunctionName) =>
+        const allInvokers = (name: FunctionName) =>
             statementsOf(commercial, name)
                 .filter((x) => x.actions.includes("lambda:InvokeFunction"))
                 .flatMap((x) => x.resources);
+        // The prune function is invoked by file sync, asset sync and the sweep (assetDataCatalogPrune.test.ts).
+        const isPrune = (r: string) => r.startsWith("${assetDataCatalogPrune");
+        const invokers = (name: FunctionName) => allInvokers(name).filter((r) => !isPrune(r));
+        for (const name of [
+            "assetDataCatalogFileSync",
+            "assetDataCatalogAssetSync",
+            "assetDataCatalogReconcileSweep",
+        ] as FunctionName[]) {
+            expect(allInvokers(name).filter(isPrune)).toHaveLength(1);
+        }
         // Asset sync: one named function. The sweep: one named function plus itself (the standalone policy).
         expect(invokers("assetDataCatalogAssetSync")).toHaveLength(1);
         const sweepInvokes = invokers("assetDataCatalogReconcileSweep");
@@ -475,31 +550,127 @@ describe("cross-calls and the sweep's self-invoke", () => {
 });
 
 describe("KMS grants", () => {
-    const kmsStatements = (s: SynthResult, name: FunctionName) =>
-        statementsOf(s, name).filter((st) => st.actions.some((a) => a.startsWith("kms:")));
+    /** Every Allow statement on a `kms:` action in the add-on stack, with the role (or roles) it is attached to. */
+    function addonKmsStatements(s: SynthResult): { roles: string; st: any }[] {
+        const out: { roles: string; st: any }[] = [];
+        for (const p of inAddon([
+            ...s.ofType("AWS::IAM::Policy"),
+            ...s.ofType("AWS::IAM::ManagedPolicy"),
+        ])) {
+            for (const st of (p.properties.PolicyDocument?.Statement ?? []) as any[]) {
+                out.push({ roles: JSON.stringify(p.properties.Roles ?? []), st });
+            }
+        }
+        for (const r of inAddon(s.ofType("AWS::IAM::Role"))) {
+            for (const policy of (r.properties.Policies ?? []) as any[]) {
+                for (const st of (policy.PolicyDocument?.Statement ?? []) as any[]) {
+                    out.push({ roles: r.logicalId, st });
+                }
+            }
+        }
+        return out.filter(
+            ({ st }) =>
+                st.Effect === "Allow" &&
+                ([] as string[]).concat(st.Action ?? []).some((a) => a.startsWith("kms:"))
+        );
+    }
+    const viaOf = (st: any): string[] =>
+        ([] as string[]).concat(st.Condition?.StringLike?.["kms:ViaService"] ?? []);
 
-    test("appear only with the shared CMK, as the core statement on every function", () => {
-        const on = assetDataCatalogSynth("govcloud", {
-            mutate: (c: any) => (c.app.useKmsCmkEncryption.enabled = true),
-            mutateKey: "kmsOn",
-        });
+    const kmsOn = (c: any) => (c.app.useKmsCmkEncryption.enabled = true);
+    const cells: [string, TemplateName, (c: any) => void][] = [
+        ["commercial key on", "commercial", kmsOn],
+        ["govcloud key on", "govcloud", kmsOn],
+        [
+            "commercial key on, VPC, Fargate extractor, CodeBuild",
+            "commercial",
+            (c: any) => {
+                kmsOn(c);
+                c.app.useGlobalVpc.enabled = true;
+                c.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
+                c.app.addons.useAssetDataCatalog.catalog.useCodeBuild = true;
+            },
+        ],
+    ];
+
+    test.each(cells)(
+        "%s: no Allow on a key without kms:ViaService (no direct key call), Encrypt only via DynamoDB",
+        (label, template, mutate) => {
+            const s = assetDataCatalogSynth(template, {
+                mutate,
+                mutateKey: `kmsVia-${label.replace(/[^a-z]/gi, "")}`,
+            });
+            const statements = addonKmsStatements(s);
+            // Control: the key statements were found (six backend roles alone hold 18 of them).
+            expect(statements.length).toBeGreaterThanOrEqual(18);
+            // One exemption, not an add-on role: CDK's BucketDeployment singleton of the core
+            // `VamsSchemaRegistration` construct (shared by every registering pipeline, unchanged here) copies the
+            // bundle into the auxiliary bucket at deploy and holds that bucket's key through CDK's own grant.
+            const bucketDeployment = /CustomCDKBucketDeployment[0-9A-F]+ServiceRole/;
+            const unconditioned = statements
+                .filter(({ st }) => viaOf(st).length === 0)
+                .map(({ roles, st }) => [roles, st.Action]);
+            expect(unconditioned.filter(([roles]) => !bucketDeployment.test(roles))).toEqual([]);
+            expect(unconditioned.length).toBeLessThanOrEqual(1);
+            for (const { roles, st } of statements) {
+                if (bucketDeployment.test(roles)) continue;
+                const actions = ([] as string[]).concat(st.Action);
+                const via = viaOf(st);
+                for (const service of via) {
+                    expect(service).toMatch(/^(dynamodb|s3|sqs|events|athena)\.\*$/);
+                }
+                if (actions.some((a) => a === "kms:Encrypt" || a === "kms:ReEncrypt*")) {
+                    expect([roles, via]).toEqual([roles, ["dynamodb.*"]]);
+                }
+                if (actions.includes("kms:CreateGrant")) {
+                    expect([
+                        roles,
+                        actions,
+                        st.Condition.Bool?.["kms:GrantIsForAWSResource"],
+                    ]).toEqual([roles, ["kms:CreateGrant"], "true"]);
+                }
+                for (const a of actions) {
+                    expect([roles, a]).not.toEqual([roles, "kms:ListKeys"]);
+                    expect([roles, a]).not.toEqual([roles, "kms:ListAliases"]);
+                }
+            }
+        }
+    );
+
+    test("the six backend and launcher roles hold the key only through the services their handlers use", () => {
+        const on = assetDataCatalogSynth("govcloud", { mutate: kmsOn, mutateKey: "kmsOn" });
         const off = assetDataCatalogSynth("commercial", {
             mutate: (c: any) => (c.app.useKmsCmkEncryption.enabled = false),
             mutateKey: "kmsOff",
         });
-        for (const name of FUNCTIONS) {
-            expect([name, kmsStatements(off, name)]).toEqual([name, []]);
-            // The add-on adds no narrower grant: each function holds the core shared-key statement, which
-            // includes Encrypt, GenerateDataKey* and CreateGrant (so service and file sync hold them too).
-            const actions = kmsStatements(on, name).flatMap((st) => st.actions);
-            for (const action of [
-                "kms:Decrypt",
-                "kms:Encrypt",
-                "kms:GenerateDataKey*",
-                "kms:CreateGrant",
-            ]) {
-                expect([name, action, actions.includes(action)]).toEqual([name, action, true]);
-            }
+        const expected: Record<string, string[]> = {
+            assetDataCatalogService: ["dynamodb.*", "s3.*", "sqs.*"],
+            dataCatalogQueryService: ["athena.*", "dynamodb.*", "s3.*"],
+            assetDataCatalogFileSync: ["dynamodb.*", "s3.*", "sqs.*"],
+            assetDataCatalogAssetSync: ["dynamodb.*", "s3.*", "sqs.*"],
+            assetDataCatalogReconcileSweep: ["dynamodb.*", "s3.*", "sqs.*"],
+            catalogLauncher: ["dynamodb.*", "sqs.*"],
+        };
+        for (const [name, services] of Object.entries(expected)) {
+            const fn = inAddon(on.ofType("AWS::Lambda::Function")).find(
+                (f) => f.properties.Handler === `${HANDLER_PREFIX}${name}.lambda_handler`
+            )!;
+            const roleId = fn.properties.Role["Fn::GetAtt"][0];
+            const mine = addonKmsStatements(on).filter(({ roles }) =>
+                roles.includes(`"${roleId}"`)
+            );
+            const via = [...new Set(mine.flatMap(({ st }) => viaOf(st)))].sort();
+            expect([name, via]).toEqual([name, services]);
+            // Every statement is conditioned (no unconditioned Decrypt, Encrypt, GenerateDataKey or CreateGrant).
+            expect([name, mine.filter(({ st }) => viaOf(st).length === 0)]).toEqual([name, []]);
+            const offFn = inAddon(off.ofType("AWS::Lambda::Function")).find(
+                (f) => f.properties.Handler === `${HANDLER_PREFIX}${name}.lambda_handler`
+            )!;
+            const offRole = offFn.properties.Role["Fn::GetAtt"][0];
+            expect([
+                name,
+                addonKmsStatements(off).filter(({ roles }) => roles.includes(`"${offRole}"`)),
+            ]).toEqual([name, []]);
         }
     });
 });

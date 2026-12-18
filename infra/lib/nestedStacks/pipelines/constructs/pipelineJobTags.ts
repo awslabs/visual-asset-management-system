@@ -35,6 +35,7 @@ import * as tasks from "aws-cdk-lib/aws-stepfunctions-tasks";
 import { Construct } from "constructs";
 import { NagSuppressions } from "cdk-nag";
 import * as Config from "../../../../config/config";
+import { ADDON_PIPELINE_TAG_VALUES } from "../../../../common/addonPipelineTagValues";
 import * as ServiceHelper from "../../../helper/service-helper";
 
 /** Tag key naming the deployment. The same key the core stack tags its own resources with. */
@@ -83,7 +84,8 @@ export const VAMS_PIPELINE_TAG_VALUES = {
 } as const;
 
 export type VamsPipelineTagValue =
-    (typeof VAMS_PIPELINE_TAG_VALUES)[keyof typeof VAMS_PIPELINE_TAG_VALUES];
+    | (typeof VAMS_PIPELINE_TAG_VALUES)[keyof typeof VAMS_PIPELINE_TAG_VALUES]
+    | (typeof ADDON_PIPELINE_TAG_VALUES)[keyof typeof ADDON_PIPELINE_TAG_VALUES];
 
 /** The tags one pipeline puts on its jobs. */
 export type PipelineJobTags = Readonly<Record<string, string>>;

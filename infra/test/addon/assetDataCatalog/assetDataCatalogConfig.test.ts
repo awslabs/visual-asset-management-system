@@ -20,9 +20,12 @@ import * as path from "path";
 import * as Config from "../../../config/config";
 import { addonVpcRequiringFeatures } from "../../../config/addon/addonConfig";
 import {
+    RESTRICTED_ASSET_SYNC_RESERVED_CONCURRENCY,
+    RESTRICTED_MIN_LAUNCHER_CONCURRENCY,
     applyAssetDataCatalogDefaults,
     validateAssetDataCatalogConfig,
 } from "../../../config/addon/assetDataCatalogConfig";
+import { ASSET_SYNC_MAX_CONCURRENCY } from "../../../lib/nestedStacks/addon/assetDataCatalog/assetDataCatalogBuilder-nestedStack";
 import commercialTemplate from "../../../config/config.template.commercial.json";
 import govcloudTemplate from "../../../config/config.template.govcloud.json";
 import eusovereignTemplate from "../../../config/config.template.eusovereign.json";
@@ -88,12 +91,13 @@ afterEach(() => {
 
 const DEFAULTS = {
     enabled: true,
-    launcher: { maxConcurrency: 5 },
+    launcher: { maxConcurrency: 5, batchingWindowSeconds: 60 },
     catalog: {
         distributedMapMaxConcurrency: 10,
         maxLambdaExtractFileSizeMb: 2048,
         useFargateExtractor: false,
         reconcileSweepIntervalHours: 24,
+        useCodeBuild: false,
     },
     query: {
         bytesScannedCutoffPerQuery: 10737418240,
@@ -113,6 +117,7 @@ const block = (cfg: Config.Config) => cfg.app.addons.useAssetDataCatalog;
 const noPrep = (_a: any) => undefined;
 const RANGES: [string, number, number, (a: any) => void][] = [
     ["launcher.maxConcurrency", 2, 1000, noPrep],
+    ["launcher.batchingWindowSeconds", 0, 900, noPrep],
     ["catalog.distributedMapMaxConcurrency", 1, 100, noPrep],
     ["catalog.maxLambdaExtractFileSizeMb", 1, 8192, noPrep],
     ["catalog.reconcileSweepIntervalHours", 1, 168, noPrep],
@@ -219,6 +224,13 @@ const BUILDER_CASES: [string, (c: any) => void][] = [
         "data-catalog-max-concurrent-queries-quota",
         (c) => {
             A(c).query.maxConcurrentQueries = 21;
+        },
+    ],
+    [
+        "data-catalog-restricted-launcher-min-concurrency",
+        (c) => {
+            c.app.govCloud.enabled = true;
+            A(c).launcher.maxConcurrency = 4;
         },
     ],
     [
@@ -556,13 +568,91 @@ describe("partitions", () => {
     });
 });
 
+describe("reserved concurrency where app.govCloud.enabled (B-M1, review M-2)", () => {
+    // The shipped templates: each restricted one with the add-on switched on, its own block and partition.
+    const TEMPLATES: [string, any, string][] = [
+        ["commercial", commercialTemplate, "aws"],
+        ["govcloud", govcloudTemplate, "aws-us-gov"],
+        ["eusovereign", eusovereignTemplate, "aws-eusc"],
+    ];
+    const fromTemplate = (template: any, partition: string, maxConcurrency: number): any => {
+        const t = JSON.parse(JSON.stringify(template));
+        const block = { ...t.app.addons.useAssetDataCatalog, enabled: true };
+        block.launcher = { ...block.launcher, maxConcurrency };
+        return {
+            env: { partition },
+            app: {
+                govCloud: { enabled: t.app.govCloud.enabled === true },
+                addons: { useAssetDataCatalog: block },
+            },
+        };
+    };
+    const warned = (fn: () => void): string[] => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        try {
+            fn();
+            return warn.mock.calls.map(([m]) => String(m));
+        } finally {
+            warn.mockRestore();
+        }
+    };
+
+    test("the restricted minimum matches the five SQS pollers and the asset-sync reservation the stack sets", () => {
+        expect(RESTRICTED_MIN_LAUNCHER_CONCURRENCY).toBe(5);
+        expect(RESTRICTED_ASSET_SYNC_RESERVED_CONCURRENCY).toBe(ASSET_SYNC_MAX_CONCURRENCY);
+    });
+
+    test.each(TEMPLATES)("%s: the shipped value passes", (name, template, partition) => {
+        const shipped = (template as any).app.addons.useAssetDataCatalog.launcher.maxConcurrency;
+        expect(() =>
+            warned(() => validateAssetDataCatalogConfig(fromTemplate(template, partition, shipped)))
+        ).not.toThrow();
+    });
+
+    test.each(TEMPLATES)("%s: a launcher concurrency of 4", (name, template, partition) => {
+        const config = fromTemplate(template, partition, 4);
+        if (config.app.govCloud.enabled) {
+            expect(() => warned(() => validateAssetDataCatalogConfig(config))).toThrow(
+                /launcher\.maxConcurrency must be at least 5 when app\.govCloud\.enabled is true/
+            );
+        } else {
+            expect(() => warned(() => validateAssetDataCatalogConfig(config))).not.toThrow();
+        }
+    });
+
+    test.each(TEMPLATES)("%s: the unreserved-concurrency warning", (name, template, partition) => {
+        const messages = warned(() =>
+            validateAssetDataCatalogConfig(fromTemplate(template, partition, 7))
+        );
+        const reserved = messages.filter((m) =>
+            /reserves Lambda concurrency: 7 for the launcher and 5/.test(m)
+        );
+        expect(reserved).toHaveLength((template as any).app.govCloud.enabled ? 1 : 0);
+    });
+
+    test("control: the restricted templates set app.govCloud.enabled and the commercial one does not", () => {
+        expect((govcloudTemplate as any).app.govCloud.enabled).toBe(true);
+        expect((eusovereignTemplate as any).app.govCloud.enabled).toBe(true);
+        expect((commercialTemplate as any).app.govCloud.enabled).toBe(false);
+    });
+
+    test("getConfig() refuses 4 in a GovCloud configuration", () => {
+        const load = resolve((c) => {
+            restrictedPartition(c);
+            A(c).enabled = true;
+            A(c).launcher.maxConcurrency = 4;
+        });
+        expect(() => warned(load)).toThrow(/at least 5 when app\.govCloud\.enabled is true/);
+    });
+});
+
 describe("ConfigBuilder mirror", () => {
     const ids = BUILDER_CASES.map(([id]) => id);
 
     test("every data catalog builder rule is registered", () => {
         const registered = RULES.map((r) => r.id);
         for (const id of ids) expect(registered).toContain(id);
-        expect(new Set(ids).size).toBe(17);
+        expect(new Set(ids).size).toBe(18);
     });
 
     test.each(BUILDER_CASES)(

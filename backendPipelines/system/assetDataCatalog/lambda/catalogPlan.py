@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+import catalogFailures
 import dataCatalogKeys
 from catalogConstants import REASON_IN_PLACE_NOT_EXCLUSIVE
 from catalogInference import ListedFile, match_table
@@ -39,6 +40,20 @@ REASON_REPROCESS = "reprocess"
 REASON_CATALOG_EDIT = "catalogEdit"
 FILE_RECORD_PREFIX = "FILE#"
 STATE_CURRENT = "current"
+# A file row the commit records for a file version whose extraction failed (Tasks 37 and 39 write it). The plan keeps
+# planning such a file, but after every file not yet attempted, so failing files cannot hold the head of every run.
+STATE_FAILED = "failed"
+# The failed-file markers (``FAILED#{sha1(path)}#{version}``) the commit writes, read into the plan beside the
+# ``FILE#`` rows; their lifecycle (stale, final) is ``catalogFailures``'. A final, fresh marker leaves the file out
+# until it changes, the schema, the extractor code or the limits change, the marker expires, or a reprocess forces
+# it; any other failure is planned again, after every file not yet tried.
+FAILED_RECORD_PREFIX = "FAILED#"
+FAILED_ATTEMPTS_MAX = catalogFailures.FAILED_ATTEMPTS_MAX
+REASON_PREVIOUSLY_FAILED = "previouslyFailed"
+REASON_PART_NAME_COLLISION = "partNameCollision"
+WRITING_MODES = ("extract", "reuse")
+ROUTE_LAMBDA = "lambda"
+ROUTE_FARGATE = "fargate"
 CONTAINER_FORMATS = ("mcap", "bag")
 STRONG_IDENTITIES = ("SHA256:", "SHA1:")
 
@@ -283,13 +298,53 @@ def _printable(text: Any) -> str:
         return ""
 
 
+@dataclass(frozen=True)
+class FailureContext:
+    """What a marker is compared with: the time, this image's extractor version and the deployment's limits."""
+
+    now: int
+    extractor_version: str
+    limits_fingerprint: str
+
+
+def current_failure_context() -> FailureContext:
+    import time
+    return FailureContext(int(time.time()), catalogFailures.extractor_version(),
+                          catalogFailures.limits_fingerprint())
+
+
+def _previously_failed(file: PlanFile, rows: List[Dict[str, Any]], schema_hash: str, reuse_lookup: Any,
+                       failures: FailureContext) -> bool:
+    """A fresh, final marker at this version, or at another version with the same strong content identity (a
+    SHA-256 or SHA-1 checksum: a CRC can be forged by appending bytes), under this schema."""
+    current_versions = [r.get("versionId") for r in rows if _is_current(r)
+                        and str(r.get("recordKey", "")).startswith(FILE_RECORD_PREFIX)]
+    failed = [r for r in rows if r.get("state") == STATE_FAILED and r.get("schemaHash") == schema_hash
+              and str(r.get("recordKey", "")).startswith(FAILED_RECORD_PREFIX)
+              and not catalogFailures.is_stale(r, failures.now, failures.extractor_version,
+                                               failures.limits_fingerprint, current_versions)
+              and catalogFailures.is_final(r)]
+    if any(r.get("versionId") == file.version_id for r in failed):
+        return True
+    others = [r for r in failed if str(r.get("contentIdentity") or "").startswith(STRONG_IDENTITIES)]
+    if not others:
+        return False
+    identity = reuse_lookup.content_identity(file.relative_key, file.version_id)
+    return bool(identity) and any(r.get("contentIdentity") == identity for r in others)
+
+
 def _plan_file(file: PlanFile, document: Dict[str, Any], schema_hash: str, file_rows: Dict[str, List[Dict[str, Any]]],
                reason: str, repair_key: Optional[str], reuse_lookup: Any, additive_carry_from: Optional[str],
-               context: Dict[str, str]) -> Tuple[str, Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
-    """``("skip", None, hint_refresh_or_None)`` or ``("item", item, None)`` for one file."""
+               context: Dict[str, str], failures: Optional[FailureContext] = None
+               ) -> Tuple[str, Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """``("skip", None, hint_refresh_or_None)``, ``("failed", None, None)`` (a final failure, unchanged) or
+    ``("item", item, None)`` for one file."""
     key = file.relative_key
     rows = file_rows.get(key, [])
     forced = reason == REASON_REPROCESS or (reason == REASON_CATALOG_EDIT and key == repair_key)
+    if not forced and match_table(document, key) is not None and \
+            _previously_failed(file, rows, schema_hash, reuse_lookup, failures or current_failure_context()):
+        return "failed", None, None
     if not forced:
         same = [r for r in rows if _is_current(r) and r.get("versionId") == file.version_id]
         if any(r.get("schemaHash") == schema_hash for r in same):
@@ -323,6 +378,42 @@ def _plan_file(file: PlanFile, document: Dict[str, Any], schema_hash: str, file_
     return "item", item, None
 
 
+def _failed_before(item: Dict[str, Any], file_rows: Dict[str, List[Dict[str, Any]]]) -> bool:
+    """Whether this file version's extraction failed in an earlier run (a ``failed`` row at its version)."""
+    return any(row.get("state") == STATE_FAILED and row.get("versionId") == item.get("versionId")
+               for row in file_rows.get(item.get("relativeFileKey", ""), []))
+
+
+def cap_run_items(items: Sequence[Dict[str, Any]], file_rows: Dict[str, List[Dict[str, Any]]], lambda_max: int,
+                  fargate_max: int, fargate_size_limit: Optional[int]) -> Tuple[List[Dict[str, Any]],
+                                                                                  List[Dict[str, Any]]]:
+    """``(run_items, later)``: the items this run plans and the items left for a later run, both in plan order
+    within their group.
+
+    An item is Fargate-routed when the extractor is on (``fargate_size_limit`` is the Lambda size limit in bytes)
+    and it extracts a file larger than the limit; at most ``fargate_max`` of those run, placed first so they start
+    in the Map's first wave. At most ``lambda_max`` other items run. Within each group, files whose extraction
+    failed at the same version in an earlier run come after every other file, so they cannot starve the rest. Each
+    run item carries ``plannedRoute`` (``fargate`` or ``lambda``), the cap it was counted against."""
+    def fargate_routed(item: Dict[str, Any]) -> bool:
+        return (fargate_size_limit is not None and item.get("mode") == MODE_EXTRACT
+                and int(item.get("size") or 0) > fargate_size_limit)
+
+    def ordered(group: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        return [i for i in group if not _failed_before(i, file_rows)] + [i for i in group if _failed_before(i, file_rows)]
+
+    large = ordered([i for i in items if fargate_routed(i)])
+    small = ordered([i for i in items if not fargate_routed(i)])
+    chosen = large[:max(0, fargate_max)] + small[:max(1, lambda_max)]
+    kept = {id(i) for i in chosen}
+    later = [i for i in items if id(i) not in kept]
+    # The route each run item was counted under. claimAndRoute may skip an item but never sends a ``lambda`` item
+    # to Fargate: the caps bound the run only if the routes match what they counted.
+    fargate_count = min(len(large), max(0, fargate_max))
+    return ([dict(i, plannedRoute=ROUTE_FARGATE) for i in chosen[:fargate_count]]
+            + [dict(i, plannedRoute=ROUTE_LAMBDA) for i in chosen[fargate_count:]]), later
+
+
 def bounded_skips(entries: List[Dict[str, str]]) -> List[Dict[str, Any]]:
     """At most ``SKIP_ENTRIES_MAX`` entries, then one ``{moreSkipped, reason}`` entry per reason for the rest."""
     kept: List[Dict[str, Any]] = list(entries[:SKIP_ENTRIES_MAX])
@@ -333,12 +424,39 @@ def bounded_skips(entries: List[Dict[str, str]]) -> List[Dict[str, Any]]:
     return kept
 
 
+def _without_source_key_collisions(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[str, Any]]],
+                                   plan_skips: List[Dict[str, str]]) -> List[Dict[str, Any]]:
+    """Leave out every writing item whose source key (12 hex of its path hash, the part-name stem) is already the
+    source key of another file of the asset: a catalogued file (a ``current`` row) or an earlier item of this plan.
+    Two such files would write the same part names, and the second would replace the first."""
+    owner: Dict[str, str] = {}
+    for relative_key, rows in sorted(file_rows.items()):
+        if relative_key and any(_is_current(r) for r in rows if str(r.get("recordKey", "")).startswith(FILE_RECORD_PREFIX)
+                                or "recordKey" not in r):
+            try:
+                owner.setdefault(dataCatalogKeys.source_key(relative_key), relative_key)
+            except ValueError:
+                continue
+    kept = []
+    for item in items:
+        if item.get("mode") not in WRITING_MODES:
+            kept.append(item)
+            continue
+        holder = owner.setdefault(item["sourceKey"], item["relativeFileKey"])
+        if holder != item["relativeFileKey"]:
+            plan_skips.append({"relativeFileKey": item["relativeFileKey"], "reason": REASON_PART_NAME_COLLISION})
+            continue
+        kept.append(item)
+    return kept
+
+
 def build_plan(files: Sequence[PlanFile], document: Dict[str, Any], schema_hash: str,
                file_rows: Dict[str, List[Dict[str, Any]]], reason: str, repair_key: Optional[str],
                reuse_lookup: Any, additive_carry_from: Optional[str] = None,
                context: Optional[Dict[str, str]] = None,
                tables_to_deregister: Optional[List[Dict[str, str]]] = None,
-               column_changes: Optional[Dict[str, str]] = None) -> Plan:
+               column_changes: Optional[Dict[str, str]] = None,
+               failures: Optional[FailureContext] = None) -> Plan:
     """One plan item per file that needs work, and the counts of the rest.
 
     ``file_rows`` maps a ``relativeFileKey`` to its ``FILE#`` rows. A ``current`` row for the same key and version
@@ -350,26 +468,33 @@ def build_plan(files: Sequence[PlanFile], document: Dict[str, Any], schema_hash:
     ``reuse_lookup`` supplies ``content_identity``, ``source_stamp``, ``source_row`` and ``part_locations``; it is
     called only for a file that needs the answer."""
     context = context or {"databaseId": "", "assetId": ""}
+    failure_context = failures or current_failure_context()
     items: List[Dict[str, Any]] = []
     hint_refresh: Dict[str, Dict[str, Any]] = {}
     skipped = 0
+    previously_failed = 0
     plan_skips: List[Dict[str, str]] = []
     for file in sorted(files, key=lambda f: f.relative_key):
         try:
             outcome = _plan_file(file, document, schema_hash, file_rows, reason, repair_key, reuse_lookup,
-                                 additive_carry_from, context)
+                                 additive_carry_from, context, failure_context)
         except DATA_ERRORS:
             # A condition of this file's own key or rows is never allowed to end the run: the file is left out
             # and reported, as inference does for a file it cannot read.
             plan_skips.append({"relativeFileKey": _printable(file.relative_key), "reason": REASON_UNREADABLE})
             continue
         kind, payload, refresh = outcome
+        if kind == "failed":
+            previously_failed += 1
+            plan_skips.append({"relativeFileKey": file.relative_key, "reason": REASON_PREVIOUSLY_FAILED})
+            continue
         if kind == "skip":
             skipped += 1
             if refresh:
                 hint_refresh[file.relative_key] = refresh
         else:
             items.append(payload)
-    counts = {"considered": len(files), "skippedAlreadyCatalogued": skipped}
+    items = _without_source_key_collisions(items, file_rows, plan_skips)
+    counts = {"considered": len(files), "skippedAlreadyCatalogued": skipped, "skippedPreviouslyFailed": previously_failed}
     return Plan(items, counts, hint_refresh, list(tables_to_deregister or []), dict(column_changes or {}),
                 bounded_skips(plan_skips))

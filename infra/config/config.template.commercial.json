@@ -529,13 +529,15 @@
             "useAssetDataCatalog": {
                 "enabled": true,
                 "launcher": {
-                    "maxConcurrency": 5
+                    "maxConcurrency": 5,
+                    "batchingWindowSeconds": 60
                 },
                 "catalog": {
                     "distributedMapMaxConcurrency": 10,
                     "maxLambdaExtractFileSizeMb": 2048,
                     "useFargateExtractor": false,
-                    "reconcileSweepIntervalHours": 24
+                    "reconcileSweepIntervalHours": 24,
+                    "useCodeBuild": false
                 },
                 "query": {
                     "bytesScannedCutoffPerQuery": 10737418240,

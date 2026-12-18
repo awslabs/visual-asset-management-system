@@ -33,6 +33,15 @@ REVIEWED = {
     "system/assetDataCatalog/lambda/dataCatalogPreflight.py":
         "lists only the asset's own catalog/ folder for the pre-flight, never the asset's data files; the "
         "data-file listing of the catalog pipeline (Task 36) is the site that must handle nested locations",
+    "system/assetDataCatalog/lambda/catalogExtract.py":
+        "lists only a catalogued source file's own parts under a catalog/tables/ folder (a reuse item); it reads "
+        "the planned file by its key and lists no asset data files, which the plan step already filtered",
+    "system/assetDataCatalog/lambda/prune_handler.py":
+        "lists only below the asset's own catalog/tables/ folder (the table folders, the versions of one run folder "
+        "and of the one file_index part), and deletes only run folders of that form; it lists no asset data folder",
+    "system/assetDataCatalog/lambda/guardedCommit.py":
+        "lists the versions of one exact key the plan already chose (the superseded-item check), filtered to that "
+        "key, and the versions under a catalog/tables/ folder; it lists no asset data folder",
 }
 
 

@@ -14,7 +14,7 @@ from backend.backend.handlers.addon.assetDataCatalog import dataCatalogAuthzScop
 from backend.backend.handlers.addon.assetDataCatalog import dataCatalogKeys as keys
 from backend.tests.handlers.authz.search_authz_harness import ALLOW_ALL, ROLE, USER_ID, constraint, crit, policies
 
-from .query_lifecycle_world import A, D, a4, a6, a7_delete, a7_get, body_of, make_world
+from .query_lifecycle_world import A, D, Q1, a4, a6, a7_delete, a7_get, a8, a9, body_of, make_world
 
 pytestmark = pytest.mark.unit
 
@@ -149,3 +149,106 @@ def test_a_scope_class_stored_on_the_record_is_never_trusted(world):
                               ExpressionAttributeValues={":c": "FULL"})
     with as_user(world, []):
         assert world.run(a7_get(query_id))["statusCode"] == 403
+
+
+# --------------------------------------------------------------------------------------------------------------
+# A8 and A9 with the real policy: the page filter and the stored-scope check on every page
+# --------------------------------------------------------------------------------------------------------------
+
+FILE_ALIASES = ("c0", "c1", "c2", "c3", "h0", "h1")
+
+
+def _database_files_query(world, query_id=Q1):
+    """A finished database-scope files query whose rows name three assets of the database."""
+    rows = [[D, asset, f"/{asset}.csv", "v", D, asset] for asset in (A, "x2", "y1")]
+    return world.finished_query(
+        query_id, rows=rows, asset_id=None, mode="files", aliases=FILE_ALIASES, types=("varchar",) * 6,
+        columns=[{"name": n, "type": "string"} for n in ("database_id", "asset_id", "relative_key", "version_id")],
+        hidden={"databaseId": "h0", "assetId": "h1"}, user=USER_ID, extra={"scopeClass": "FULL"})
+
+
+def test_a8_and_a9_of_another_user_answer_the_unknown_query_404(world):
+    world.finished_query(rows=[["1"]], user=USER_ID)
+    with as_user(world, [ALLOW_ALL], claims=INTRUDER):
+        got, resolved, unknown = world.run(a8(Q1)), world.run(a9(Q1)), world.run(a8("3" * 32))
+    assert got["statusCode"] == resolved["statusCode"] == 404
+    assert got["body"] == resolved["body"] == unknown["body"]
+    assert world.athena.results_calls == []
+
+
+def test_a8_and_a9_are_refused_when_the_owner_lost_the_stored_scope(world):
+    world.finished_query(rows=[["1"]], mode="files", aliases=("c0",), user=USER_ID)
+    with as_user(world, NOT_THE_ASSET):
+        assert world.run(a8(Q1))["statusCode"] == 403
+        assert world.run(a9(Q1))["statusCode"] == 403
+    assert world.athena.results_calls == []
+    with as_user(world, [ALLOW_ALL]):
+        assert world.run(a8(Q1))["statusCode"] == 200
+
+
+def test_a9_database_scope_keeps_only_the_assets_the_real_policy_lets_the_caller_read(world):
+    world.asset("x2", assetType="typeX")
+    world.asset("y1", assetType="typeY")
+    _database_files_query(world)
+    with as_user(world, [ALLOW_ALL]):
+        assert [f["assetId"] for f in body_of(world.run(a9(Q1)))["files"]] == [A, "x2", "y1"]
+    with as_user(world, ONLY_TYPE_X):  # the stored FULL class is never trusted
+        assert [f["assetId"] for f in body_of(world.run(a9(Q1)))["files"]] == [A, "x2"]
+        body = body_of(world.run(a8(Q1)))
+        assert [row[2] for row in body["rows"]] == ["/a1.csv", "/x2.csv"]
+        assert body["warnings"] == ["truncated:rows"]
+
+
+def test_a8_a_page_read_after_the_policy_narrowed_leaves_out_the_assets_it_no_longer_allows(world):
+    world.asset("x2", assetType="typeX")
+    world.asset("y1", assetType="typeY")
+    _database_files_query(world)
+    with as_user(world, [ALLOW_ALL]):
+        first = body_of(world.run(a8(Q1, page_size=1)))
+        assert [row[2] for row in first["rows"]] == ["/a1.csv"]
+    with as_user(world, ONLY_TYPE_X):
+        second = body_of(world.run(a8(Q1, token=first["NextToken"], page_size=5)))
+    assert [row[2] for row in second["rows"]] == ["/x2.csv"] and second["warnings"] == ["truncated:rows"]
+
+
+def _nested_from_rows(world, monkeypatch):
+    from common.assetLocations import nested_locations_in_rows
+    from backend.backend.handlers.addon.assetDataCatalog import dataCatalogQueryService as svc
+
+    def from_rows(table, buckets, asset, bucket_name, location=None, **kwargs):
+        stored = ((asset or {}).get("assetLocation") or {}).get("Key")
+        return nested_locations_in_rows(world.assets.scan()["Items"], location or stored,
+                                        owner=(asset["databaseId"], asset["assetId"]))
+
+    monkeypatch.setattr(svc, "nested_locations_of_asset", from_rows)
+
+
+def test_a9_never_names_a_file_of_an_asset_nested_in_the_callers_asset(world, monkeypatch):
+    """The caller may read a1 and not b1 (stored inside a1's folder). The real policy decides the caller's access to
+    each asset; the nested rule decides whose file a key is, whatever the caller may read."""
+    _nested_from_rows(world, monkeypatch)
+    world.asset("b1", assetType="typeZ", assetLocation={"Key": "a1/sub/b1/"})
+    world.finished_query(rows=[["s3://vams-assets/a1/sub/b1/secret.csv"], ["s3://vams-assets/a1/own.csv"]],
+                         mode="files", aliases=("h2",), types=("varchar",), columns=[], hidden={"path": "h2"},
+                         user=USER_ID)
+    with as_user(world, ONLY_TYPE_X):
+        files = body_of(world.run(a9(Q1)))["files"]
+    assert [(f["assetId"], f["relativeFileKey"]) for f in files] == [(A, "/own.csv")]
+    with as_user(world, [ALLOW_ALL]):  # even a caller who may read both assets gets the key under its own asset only
+        files = body_of(world.run(a9(Q1)))["files"]
+    assert [(f["assetId"], f["relativeFileKey"]) for f in files] == [(A, "/own.csv")]
+
+
+def test_a4_refuses_an_in_place_table_over_a_nested_asset_under_the_real_policy(world, monkeypatch):
+    _nested_from_rows(world, monkeypatch)
+    world.table(A, "raw", source="inPlace")
+    world.asset("b1", assetType="typeZ", assetLocation={"Key": "a1/sub/b1/"})
+    body = {"table": "raw", "select": [{"kind": "column", "ref": {"column": "i"}}], "limit": 10}
+    with as_user(world, ONLY_TYPE_X):
+        response = world.run(a4(body))
+    assert response["statusCode"] == 400
+    assert body_of(response)["code"] == "DATA_CATALOG_QUERY_INVALID"
+    assert "another asset also holds" in body_of(response)["message"]
+    assert world.athena.started == []
+    with as_user(world, NOT_THE_ASSET):  # a caller without access still gets the generic 403, not this answer
+        assert world.run(a4(body))["statusCode"] == 403

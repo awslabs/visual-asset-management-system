@@ -15,6 +15,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -43,6 +44,7 @@ NOW = "2026-11-07T12:00:00Z"
 NOW_EPOCH = calendar.timegm(time.strptime(NOW, "%Y-%m-%dT%H:%M:%SZ"))
 STALE = st.iso_at(NOW_EPOCH - st.REPROCESS_MARKER_TTL_SECONDS - 60)
 LIVE = st.iso_at(NOW_EPOCH - st.REPROCESS_MARKER_TTL_SECONDS + 60)
+RUN_STARTED = int(NOW_EPOCH) - 60
 CAP = "dataCatalogued"
 VALID_SCHEMA = json.dumps({"schemaVersion": 1, "tables": []}).encode()
 
@@ -184,6 +186,12 @@ class FakeGlue:
         self.tables = tables or {}
         self.calls = []
 
+    def get_database(self, Name):
+        self.database_reads = getattr(self, "database_reads", 0) + 1
+        if getattr(self, "database_error", None):
+            raise self.database_error
+        return {"Database": {"CreateTime": datetime(2026, 2, 1, tzinfo=timezone.utc)}}
+
     def get_table(self, DatabaseName, Name):
         self.calls.append((DatabaseName, Name))
         if Name not in self.tables:
@@ -254,6 +262,7 @@ class World:
 
 @pytest.fixture
 def world():
+    svc._database_cache.clear()
     with mock_aws():
         w = World()
         nested = MagicMock()
@@ -395,7 +404,8 @@ def test_rest_event_shape_a3_post(world):
     ({"state": "enabling", "failureReason": "DataCatalogFolderConflict"}, "failed"),
     ({"state": "deregistering", "failureReason": "DataCatalogFolderConflict"}, "deregistered"),
     ({"state": "enabling"}, "building"),
-    ({"state": "enabled", "openRuns": [{"runId": "r"}]}, "building"),
+    ({"state": "enabled", "openRuns": [{"runId": "r", "startedAt": RUN_STARTED}]}, "building"),
+    ({"state": "enabled", "openRuns": [{"runId": "r", "startedAt": RUN_STARTED, "endedAt": RUN_STARTED}]}, "ready"),
     ({"state": "enabled", "pendingWholeAssetRunId": "r"}, "building"),
     ({"state": "enabled", "pendingReprocessRunId": "r", "pendingReprocessSince": LIVE}, "building"),
     ({"state": "enabled", "pendingReprocessRunId": "r", "pendingReprocessSince": STALE}, "ready"),
@@ -412,6 +422,43 @@ def test_a1_status_derivation(world, record, expected):
     if record and record.get("failureReason"):
         # The pipeline code, PascalCase, never the UPPER_SNAKE HTTP code.
         assert body["failureReason"] == "DataCatalogFolderConflict"
+
+
+def test_a1_enabled_record_committed_before_the_glue_database_is_building(world):
+    """F14: the add-on was switched off and on; the record's last commit is in the deleted database."""
+    world.asset()
+    world.record(lastCatalogCompletedAt="2026-01-01T00:00:00Z")  # the fake database was created 2026-02-01
+    assert _body(_run(_a1()))["catalogStatus"] == "building"
+    svc._database_cache.clear()
+    world.record(lastCatalogCompletedAt="2026-03-01T00:00:00Z")
+    assert _body(_run(_a1()))["catalogStatus"] == "ready"
+
+
+def test_a1_reads_the_glue_database_only_for_an_enabled_record_with_a_commit(world):
+    world.asset()
+    world.record()
+    _run(_a1())
+    world.record(state="enabling", lastCatalogCompletedAt="2026-01-01T00:00:00Z")
+    _run(_a1())
+    assert getattr(world.glue, "database_reads", 0) == 0
+
+
+def test_a1_reads_the_glue_database_once_a_minute_at_most(world):
+    world.asset()
+    world.record(lastCatalogCompletedAt="2026-03-01T00:00:00Z")
+    for _ in range(5):
+        assert _body(_run(_a1()))["catalogStatus"] == "ready"
+    assert world.glue.database_reads == 1
+
+
+def test_a1_is_building_not_ready_when_the_glue_database_cannot_be_read(world):
+    world.asset()
+    world.record(lastCatalogCompletedAt="2026-03-01T00:00:00Z")
+    world.glue.database_error = _client_error("ThrottlingException", "GetDatabase")
+    response = _run(_a1())
+    assert response["statusCode"] == 200 and _body(response)["catalogStatus"] == "building"
+    world.glue.database_error = None  # a failed read is not cached
+    assert _body(_run(_a1()))["catalogStatus"] == "ready"
 
 
 def test_a1_capability_absent_is_200_with_capability_false(world):
@@ -1311,3 +1358,18 @@ def test_d1_a_live_marker_answers_from_one_read_without_the_preflight(world):
     assert again == {"runId": first["runId"], "status": "alreadyQueued"}
     assert len(world.s3.calls) == calls_before
     assert world.sqs.send_message.call_count == 1
+
+def test_a1_lists_no_table_for_stored_rows_that_are_not_registered_in_glue(world):
+    world.asset()
+    world.record(tablesNotRegisteredAt="2026-12-01T10:00:00Z")
+    world.table_row("file_index")
+    world.table_row("events", source="inPlace")
+    body = _body(_run(_a1()))
+    assert body["tables"] == []
+
+
+def test_a1_lists_the_tables_again_once_a_commit_followed(world):
+    world.asset()
+    world.record(tablesNotRegisteredAt="2026-12-01T10:00:00Z", lastCatalogCompletedAt="2026-12-01T11:00:00Z")
+    world.table_row("file_index")
+    assert _body(_run(_a1()))["tables"] == [{"table": "file_index", "source": "extract"}]

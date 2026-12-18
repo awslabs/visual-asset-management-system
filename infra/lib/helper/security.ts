@@ -1320,8 +1320,15 @@ export function grantReadWritePermissionsToAllAssetBuckets(lambdaFunction: lambd
  * - `catalogWrite`: reads, lists versions, checks a bucket's versioning and default encryption, and writes and
  *   deletes versions at any key under the registration's base prefix that has a `catalog/` folder segment (the handlers confine them to each asset's own folder).
  * - `subscriberRead`: reads, and lists versions anywhere in the bucket (current truth lists any file key).
+ * - `catalogStage`: `catalogWrite` without the versioning and encryption checks and without version deletes: it
+ *   reads, lists versions and writes new objects under a `catalog/` folder segment (a step that stages parts and
+ *   never removes one).
  */
-export type CatalogBucketAccessMode = "queryRead" | "catalogWrite" | "subscriberRead";
+export type CatalogBucketAccessMode =
+    | "queryRead"
+    | "catalogWrite"
+    | "catalogStage"
+    | "subscriberRead";
 
 /**
  * Reason for the object-ARN wildcard of `queryRead` and `subscriberRead`.
@@ -1361,7 +1368,10 @@ export function catalogEligibleAssetBucketRecords(
 }
 
 /** A registration's base prefix as an object-key prefix: no leading slash, a trailing slash, `""` for the root. */
-function catalogBasePrefix(prefix: string | undefined): string {
+/** The one ACL a catalog write sends (core's asset writes send it too). */
+export const CATALOG_OBJECT_ACL = "bucket-owner-full-control";
+
+export function catalogBasePrefix(prefix: string | undefined): string {
     const trimmed = (prefix ?? "").replace(/^\/+|\/+$/g, "");
     return trimmed ? `${trimmed}/` : "";
 }
@@ -1374,6 +1384,7 @@ function catalogBasePrefix(prefix: string | undefined): string {
  * | --- | --- | --- | --- | --- |
  * | queryRead | GetObject, GetObjectVersion | ListBucket, GetBucketLocation | none | Decrypt, DescribeKey |
  * | catalogWrite | GetObject, GetObjectVersion | ListBucket, GetBucketLocation, GetBucketVersioning, GetEncryptionConfiguration, ListBucketVersions | PutObject, PutObjectAcl, DeleteObjectVersion, AbortMultipartUpload | Decrypt, GenerateDataKey*, DescribeKey |
+ * | catalogStage | GetObject, GetObjectVersion | ListBucket, GetBucketLocation, ListBucketVersions | PutObject, PutObjectAcl, AbortMultipartUpload on `<base prefix>*` + `/catalog/tables/*` only | Decrypt, GenerateDataKey*, DescribeKey |
  * | subscriberRead | GetObject, GetObjectVersion | ListBucketVersions, ListBucket, GetBucketLocation | none | Decrypt, DescribeKey |
  *
  * `s3:ListBucketVersions` is granted on the bucket ARN with no prefix condition, as `ListObjectVersions` is
@@ -1392,11 +1403,13 @@ export function grantCatalogAccessToAllAssetBuckets(
     if (records.length === 0) {
         return;
     }
-    const write = mode === "catalogWrite";
+    const write = mode === "catalogWrite" || mode === "catalogStage";
+    const deletesVersions = mode === "catalogWrite";
     const listVersions = mode !== "queryRead";
     const bucketActions = ["s3:ListBucket", "s3:GetBucketLocation"];
     if (listVersions) bucketActions.push("s3:ListBucketVersions");
-    if (write) bucketActions.push("s3:GetBucketVersioning", "s3:GetEncryptionConfiguration");
+    if (deletesVersions)
+        bucketActions.push("s3:GetBucketVersioning", "s3:GetEncryptionConfiguration");
 
     const principal = grantee.grantPrincipal;
     principal.addToPrincipalPolicy(
@@ -1414,21 +1427,34 @@ export function grantCatalogAccessToAllAssetBuckets(
         })
     );
     if (write) {
+        // catalogStage (the extractor Lambda and the Fargate job, which parse untrusted files) writes only the
+        // staged parts, which the handlers put under `catalog/tables/<table>/<run>/`; the other write modes keep
+        // the whole `catalog/` segment (the commit also writes the file index and copies, the prune deletes).
+        const catalogSegment = mode === "catalogStage" ? "/catalog/tables/*" : "/catalog/*";
+        const catalogObjects = records.map((record) =>
+            record.bucket.arnForObjects(`${catalogBasePrefix(record.prefix)}*${catalogSegment}`)
+        );
         principal.addToPrincipalPolicy(
             new iam.PolicyStatement({
                 effect: iam.Effect.ALLOW,
-                // PutObjectAcl: VAMS sets the bucket-owner-full-control ACL on every asset bucket write.
-                // AbortMultipartUpload: a failed multipart write must be able to remove its own parts.
+                // PutObjectAcl: VAMS sets the bucket-owner-full-control ACL on every asset bucket write, and S3
+                // requires PutObjectAcl for a request that carries x-amz-acl. The condition allows that one ACL
+                // only, so the role can never make a catalog object public or readable by another account.
                 // Scoped to the registration's base prefix (the bucket root when it has none).
+                actions: ["s3:PutObject", "s3:PutObjectAcl"],
+                resources: catalogObjects,
+                conditions: { StringEquals: { "s3:x-amz-acl": CATALOG_OBJECT_ACL } },
+            })
+        );
+        principal.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                // AbortMultipartUpload: a failed multipart write must be able to remove its own parts.
                 actions: [
-                    "s3:PutObject",
-                    "s3:PutObjectAcl",
-                    "s3:DeleteObjectVersion",
+                    ...(deletesVersions ? ["s3:DeleteObjectVersion"] : []),
                     "s3:AbortMultipartUpload",
                 ],
-                resources: records.map((record) =>
-                    record.bucket.arnForObjects(`${catalogBasePrefix(record.prefix)}*/catalog/*`)
-                ),
+                resources: catalogObjects,
             })
         );
     }
@@ -1448,6 +1474,8 @@ export function grantCatalogAccessToAllAssetBuckets(
                     ? ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"]
                     : ["kms:Decrypt", "kms:DescribeKey"],
                 resources: keyArns,
+                // The bucket keys are used only through Amazon S3 (Athena's reads too, by forward access session).
+                conditions: { StringLike: { "kms:ViaService": "s3.*" } },
             })
         );
     }
@@ -1460,8 +1488,12 @@ export function grantCatalogAccessToAllAssetBuckets(
         if (write) {
             appliesTo.push(
                 // The base prefix is literal (no `*` or `?`), so a wildcard prefix stays a finding.
-                { regex: "/^Resource::<.*Bucket.*\\.Arn>/(?:[^\\*?]+/)?\\*/catalog/\\*$/g" },
-                { regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/catalog/\\*$/g" }
+                {
+                    regex: "/^Resource::<.*Bucket.*\\.Arn>/(?:[^\\*?]+/)?\\*/catalog/(?:tables/)?\\*$/g",
+                },
+                {
+                    regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/catalog/(?:tables/)?\\*$/g",
+                }
             );
         }
         addIamNagSuppressions(grantee as Construct, [

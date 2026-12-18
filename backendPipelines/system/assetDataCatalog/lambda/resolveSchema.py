@@ -9,8 +9,10 @@ segment, ``catalog/``, previews, reserved folders and folder markers are not fil
 
 The step writes four objects under the run's auxiliary prefix, ``catalog-plan/``: the plan items, the hint
 refreshes, the empty-segment skips and the planning schema document. The returned state is small whatever the asset
-holds. The asset's ``catalog/schema.json`` is not written here: the step reports ``writeRequired`` and a later task
-writes the stamped bytes.
+holds. When the schema is inferred and its hash changed (spec 5.4 step 4) the step writes the asset's
+``catalog/schema.json`` as a direct stamped write (spec 7.4): ``catalogInference.validated_schema_bytes`` of the
+planning document with its ``writtenBy`` stamp, and reports the write as ``schema.schemaWrite``. A retry of the step
+finds its own write (the current version names this execution) and reports it without writing again.
 """
 
 import json
@@ -23,18 +25,22 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 import catalogClients
+import catalogFailures
 import catalogLayout
 import catalogPlan
 import catalogResolve
 import catalogState
+import catalogWrites
 import dataCatalogKeys
 import executionLogKeys
 import manifestHelper
-from catalogConstants import (ERROR_CATALOG_FOLDER_CONFLICT, LISTING_SKIPS_MAX, SKIP_EMPTY_SEGMENT,
+from catalogConstants import (ERROR_CATALOG_FOLDER_CONFLICT, LISTING_SKIPS_MAX, RUN_ITEMS_MAX_DEFAULT,
+                              SKIP_EMPTY_SEGMENT, SKIP_LEFT_FOR_LATER_RUN,
                               TASK_FAILURE_ERROR)
-from catalogInference import infer_schema, match_table
+from catalogInference import infer_schema, match_table, validated_schema_bytes
 from catalogOutcome import recorded_failure
 from catalogSchema import CatalogSchemaInvalid, parse_catalog_schema
+from s3MetadataEncoding import decode_metadata
 from customLogging.logger import safeLogger
 
 logger = safeLogger(service="ResolveSchema")
@@ -42,16 +48,28 @@ logger = safeLogger(service="ResolveSchema")
 AUXILIARY_BUCKET_NAME = os.environ["ASSET_AUXILIARY_BUCKET_NAME"]
 ASSET_TABLE_NAME = os.environ["ASSET_STORAGE_TABLE_NAME"]
 STATE_TABLE_NAME = os.environ["ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME"]
+# The most Map items one run plans (the state machine's ItemReader caps at the same value). The CDK derives it from the
+# Map concurrency so the Map ends well inside the 20,700 s machine timeout; files past it are left for a later run.
+RUN_ITEMS_MAX = max(1, int(os.environ.get("DATA_CATALOG_RUN_ITEMS_MAX") or RUN_ITEMS_MAX_DEFAULT))
+# With the Fargate extractor: the most Fargate-routed items (files above the Lambda size limit) one run plans; they
+# take the Map's first wave. 0 without the extractor.
+RUN_FARGATE_ITEMS_MAX = max(0, int(os.environ.get("DATA_CATALOG_RUN_FARGATE_ITEMS_MAX") or 0))
+FARGATE_SIZE_LIMIT_BYTES = (
+    int(os.environ.get("DATA_CATALOG_CATALOG_MAX_LAMBDA_EXTRACT_FILE_SIZE_MB") or 2048) * 1024 * 1024
+    if os.environ.get("DATA_CATALOG_CATALOG_USE_FARGATE_EXTRACTOR") == "true" else None)
 
 s3 = catalogClients.client("s3")
 state_table = catalogClients.table(STATE_TABLE_NAME)
 asset_table = catalogClients.table(ASSET_TABLE_NAME)
 
 PLAN_FOLDER = "catalog-plan/"
+# Every object a catalog run keeps in the auxiliary bucket is under this prefix (its role writes nowhere else).
+CATALOG_RUN_PREFIX = "pipelines/system-asset-data-catalog/"
 ITEMS_NAME = "items.json"
 HINT_REFRESH_NAME = "hint-refresh.json"
 LISTING_SKIPS_NAME = "listing-skips.json"
 INFERENCE_SKIPS_NAME = "inference-skips.json"
+LATER_RUN_NAME = "left-for-later-run.json"
 UNMATCHED_MAX = 10000
 CAUSE_PLAN_FAILED = "The catalog plan could not be built."
 SCHEMA_NAME = "schema.json"
@@ -69,6 +87,12 @@ CHECKSUM_FIELDS = (("ChecksumSHA256", "SHA256"), ("ChecksumSHA1", "SHA1"), ("Che
 
 class AuxiliaryPrefixInvalid(Exception):
     """The run's auxiliary prefix does not name the deployment's auxiliary bucket."""
+
+
+class SchemaFileChanged(Exception):
+    """``catalog/schema.json`` changed (or appeared) between this step's read and its write: the conditional put
+    answered 412 and nothing was written. The run fails through the error handler; the change that caused it (an
+    upload or a concurrent run) starts the next run, which resolves the new file."""
 
 
 def _error_code(error: ClientError) -> str:
@@ -153,7 +177,7 @@ class S3ReuseLookup:
 
     def source_stamp(self, relative_key: str, version_id: str) -> Optional[Dict[str, str]]:
         head = self._head(relative_key, version_id, False)
-        metadata = {str(k).lower(): str(v) for k, v in ((head or {}).get("Metadata") or {}).items()}
+        metadata = decode_metadata({str(k).lower(): str(v) for k, v in ((head or {}).get("Metadata") or {}).items()})
         values = [metadata.get(name) for name in (STAMP_DATABASE_KEY, STAMP_ASSET_KEY, STAMP_PATH_KEY,
                                                   STAMP_VERSION_KEY)]
         if not all(values):
@@ -222,7 +246,7 @@ class S3ReuseLookup:
 
 def _aux_location(aux_run_prefix: str) -> Tuple[str, str]:
     bucket, key = manifestHelper.parse_s3_uri(aux_run_prefix)
-    if not bucket or bucket != AUXILIARY_BUCKET_NAME or not key.startswith("pipelines/"):
+    if not bucket or bucket != AUXILIARY_BUCKET_NAME or not key.startswith(CATALOG_RUN_PREFIX):
         raise AuxiliaryPrefixInvalid("the run's auxiliary prefix is not under the auxiliary bucket")
     return bucket, key if key.endswith("/") else key + "/"
 
@@ -250,21 +274,32 @@ def _list_latest_versions(bucket: str, asset_root: str) -> List[Dict[str, Any]]:
 
 
 def _file_rows(database_id: str, asset_id: str) -> Dict[str, List[Dict[str, Any]]]:
-    """The asset's ``FILE#`` rows by ``relativeFileKey``, every page."""
+    """The asset's ``FILE#`` rows (every page) and at most ``FAILED_MARKERS_MAX`` failed-file markers
+    (``FAILED#``), by ``relativeFileKey``. The commit never writes more markers than that per asset."""
     rows: Dict[str, List[Dict[str, Any]]] = {}
-    for item in _query_file_rows(database_id, asset_id):
+    for item in _query_file_rows(database_id, asset_id, catalogPlan.FILE_RECORD_PREFIX):
+        rows.setdefault(item.get("relativeFileKey", ""), []).append(item)
+    for item in _query_file_rows(database_id, asset_id, catalogPlan.FAILED_RECORD_PREFIX,
+                                 limit=catalogFailures.FAILED_MARKERS_MAX):
         rows.setdefault(item.get("relativeFileKey", ""), []).append(item)
     return rows
 
 
-def _query_file_rows(database_id: str, asset_id: str):
+def _query_file_rows(database_id: str, asset_id: str, prefix: str = catalogPlan.FILE_RECORD_PREFIX,
+                     limit: Optional[int] = None):
     arguments: Dict[str, Any] = {"KeyConditionExpression": Key(catalogState.PARTITION_ATTRIBUTE).eq(
         catalogState.partition_key(database_id, asset_id)) & Key(catalogState.SORT_ATTRIBUTE).begins_with(
-        catalogPlan.FILE_RECORD_PREFIX), "ConsistentRead": True}
+        prefix), "ConsistentRead": True}
+    returned = 0
     while True:
+        if limit is not None:
+            arguments["Limit"] = limit - returned
         page = state_table.query(**arguments)
         for item in page.get("Items") or []:
+            returned += 1
             yield item
+        if limit is not None and returned >= limit:
+            return
         if not page.get("LastEvaluatedKey"):
             return
         arguments["ExclusiveStartKey"] = page["LastEvaluatedKey"]
@@ -327,6 +362,14 @@ def _whole_asset(run: Dict[str, Any], state: Dict[str, Any], bucket: str, root: 
     return files, listed.empty_segment, catalogPlan.exclusivity_keys(listed.relative_keys), listed.nested
 
 
+def _written_by_this_run(schema_file: Optional[Any], state: Dict[str, Any]) -> bool:
+    """True when the current ``catalog/schema.json`` is this execution's own catalog write (a retried step)."""
+    execution_id = state.get("workflowExecutionId") or (state.get("run") or {}).get("executionId")
+    if schema_file is None or not execution_id or not catalogResolve.is_catalog_provenanced(schema_file.metadata):
+        return False
+    return schema_file.metadata.get("vams-changeworkflowexecutionid") == execution_id
+
+
 def lambda_handler(state, context=None):
     executionLogKeys.bind_execution_ids(logger, state)
     logger.info("Resolve schema", assetId=state.get("assetId", ""), databaseId=state.get("databaseId", ""),
@@ -380,7 +423,10 @@ def lambda_handler(state, context=None):
         planS3Key=plan_prefix + ITEMS_NAME, mapResultPrefix=plan_prefix + MAP_RESULTS_FOLDER,
         hintRefreshS3Key=plan_prefix + HINT_REFRESH_NAME, listingSkipsS3Key=plan_prefix + LISTING_SKIPS_NAME,
         inferenceSkipsS3Key=plan_prefix + INFERENCE_SKIPS_NAME,
-        planBucket=aux_bucket, planKey=plan_key + ITEMS_NAME)
+        planBucket=aux_bucket, planKey=plan_key + ITEMS_NAME,
+        # Bucket-relative: the state machine's ItemReader takes a key and its ResultWriter a prefix in the
+        # auxiliary bucket it names statically, so neither can take the s3:// URIs above.
+        mapResultKeyPrefix=plan_key + MAP_RESULTS_FOLDER)
 
     if resolution.status == catalogResolve.STATUS_SCHEMA_MISSING:
         # A user schema was removed: the last registration stays, and nothing is planned.
@@ -409,8 +455,9 @@ def lambda_handler(state, context=None):
         carry_from = dataCatalogKeys.schema_hash(previous) if classification.additive_only and previous else None
 
         lookup = S3ReuseLookup(s3, bucket, root, state_table, asset_table)
+        file_rows = _file_rows(database_id, asset_id)
         plan = catalogPlan.build_plan(
-            files, planning, planning_hash, _file_rows(database_id, asset_id), reason,
+            files, planning, planning_hash, file_rows, reason,
             state["relativeFileKey"] if single_file else None, lookup,
             additive_carry_from=carry_from, context={"databaseId": database_id, "assetId": asset_id},
             tables_to_deregister=exclusivity.tables_to_deregister, column_changes=classification.column_changes)
@@ -426,19 +473,57 @@ def lambda_handler(state, context=None):
         "skippedTotal": resolution.skipped_total + sum(entry.get("moreSkipped", 1) for entry in plan.skipped),
         "unmatched": unmatched[:UNMATCHED_MAX], "unmatchedTotal": len(unmatched)})
 
+    # The run plans at most RUN_ITEMS_MAX Lambda-routed and RUN_FARGATE_ITEMS_MAX Fargate-routed items, files that
+    # failed before last; the rest are left for a later run, never failed. The list names the first
+    # LISTING_SKIPS_MAX of them, with the total.
+    items, later = catalogPlan.cap_run_items(plan.items, file_rows, RUN_ITEMS_MAX, RUN_FARGATE_ITEMS_MAX,
+                                             FARGATE_SIZE_LIMIT_BYTES)
+    _put_json(aux_bucket, plan_key + LATER_RUN_NAME, {
+        "skipped": [{"relativeFileKey": item["relativeFileKey"], "reason": SKIP_LEFT_FOR_LATER_RUN}
+                    for item in later[:LISTING_SKIPS_MAX]],
+        "skippedTotal": len(later)})
+    if later:
+        logger.info("Left files for a later run", planned=len(items), leftForLaterRun=len(later))
+
     document_key = plan_key + SCHEMA_NAME
     _put_json(aux_bucket, document_key, planning)
-    _put_json(aux_bucket, plan_key + ITEMS_NAME, plan.items)
+    _put_json(aux_bucket, plan_key + ITEMS_NAME, items)
     _put_json(aux_bucket, plan_key + HINT_REFRESH_NAME, plan.hint_refresh)
 
+    schema_write, schema_version_id = None, resolution.schema_version_id or ""
+    if write_required:
+        body = validated_schema_bytes(planning, state.get("workflowExecutionId") or run.get("executionId"),
+                                      _now_iso())
+        stamp = catalogWrites.catalog_stamp(database_id, asset_id, state.get("changeUserId"),
+                                            state.get("workflowExecutionId") or run.get("executionId"))
+        if schema_file is not None and not schema_file.etag:
+            # S3 always returns an ETag; without one the write could not be conditional, so none is made.
+            raise SchemaFileChanged("catalog/schema.json was read without an ETag")
+        try:
+            # Written only over the version this step read (If-Match on its ETag), or only where no file is
+            # (If-None-Match), so a user edit or another run's write in between is never replaced.
+            record = catalogWrites.put_stamped_object(
+                s3, bucket, root + catalogResolve.SCHEMA_RELATIVE_KEY, body, stamp,
+                if_none_match=schema_file is None,
+                if_match=schema_file.etag if schema_file is not None else None)
+        except catalogWrites.ObjectExists:
+            raise SchemaFileChanged("catalog/schema.json changed during the run") from None
+        schema_write = {"key": record["key"], "versionId": record["versionId"], "bytes": record["bytes"]}
+        schema_version_id = record["versionId"]
+    elif _written_by_this_run(schema_file, state):
+        schema_write = {"key": root + catalogResolve.SCHEMA_RELATIVE_KEY, "versionId": schema_file.version_id,
+                        "bytes": len(schema_file.raw)}
+
     result.update(
-        itemCount=len(plan.items),
-        counts={"considered": plan.counts["considered"],
+        itemCount=len(items), leftForLaterRun=len(later), laterRunS3Key=plan_prefix + LATER_RUN_NAME,
+        counts={"considered": plan.counts["considered"], "leftForLaterRun": len(later),
                 "skippedAlreadyCatalogued": plan.counts["skippedAlreadyCatalogued"],
+                "skippedPreviouslyFailed": plan.counts.get("skippedPreviouslyFailed", 0),
                 "emptySegment": len(empty_segment),
                 "inferenceSkipped": resolution.skipped_total + len(plan.skipped), "unmatched": len(unmatched)},
         schema={"schemaHash": planning_hash, "schemaSource": resolution.schema_source,
-                "schemaVersionId": resolution.schema_version_id or "", "writeRequired": write_required,
-                "documentS3Key": plan_prefix + SCHEMA_NAME, "tablesToDeregister": plan.tables_to_deregister,
+                "schemaVersionId": schema_version_id, "writeRequired": write_required,
+                "schemaWrite": schema_write, "documentS3Key": plan_prefix + SCHEMA_NAME,
+                "tablesToDeregister": plan.tables_to_deregister,
                 "columnChanges": plan.column_changes, "status": resolution.status})
     return result

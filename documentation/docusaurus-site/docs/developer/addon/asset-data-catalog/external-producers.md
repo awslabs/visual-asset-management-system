@@ -4,13 +4,6 @@ sidebar_label: External Producers
 
 # Asset Data Catalog External Producers
 
-:::note In development
-
-This page is a stub for the Asset Data Catalog add-on, which is in development and ships with that add-on. Nothing it names (configuration keys, routes, commands, tools) is available in this release.
-
-:::
-
-This page documents the contract for external producers that write data into an asset's bucket location. Catalog runs for such files carry the trigger value `System-AssetDataCatalog`.
 An external producer is any system outside VAMS that puts dataset files into VAMS assets for the add-on to catalog, such as an IoT data-lake ingestion pipeline. The add-on has no ingestion pipeline of its own. A producer writes the files into the asset's folder in the asset bucket, and the add-on treats them exactly as it treats a user's files.
 
 A producer needs a VAMS identity for the VAMS API and, for direct writes, IAM write access to the asset bucket. It calls no add-on interface to deliver data. A direct write is outside VAMS authorization, so the operator scopes the producer's IAM policy to the asset folders it owns.

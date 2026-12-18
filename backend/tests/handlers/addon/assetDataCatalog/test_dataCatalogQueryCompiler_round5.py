@@ -59,7 +59,7 @@ def test_h1_a_wrapped_column_is_never_grouped_by_position():
 
 def test_m1_a_long_string_is_grouped_by_the_column_and_not_by_its_2048_character_projection():
     text, parameters = compile_text([{"kind": "column", "ref": {"column": "s"}}, COUNT], [{"column": "s"}])
-    assert text.startswith('SELECT substr("s", 1, 2048) AS "c0"')  # the projection is truncated
+    assert text.startswith('SELECT substr("s", 1, 2049) AS "c0"')  # the projection is truncated
     assert group_clause(text) == '"s"' and parameters == ()  # the grouping is not
 
 

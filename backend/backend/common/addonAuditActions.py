@@ -173,8 +173,7 @@ ADDON_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
     **route_entries(API_ADDON_MIRIS_VIEWER_KEY, {
         POST: spec("mirisViewerKeyMint", "file", group=GROUP_AUTH_OTHER, legacy_type="mirisViewerKeyMint"),
     }),
-    # Asset Data Catalog: the asset and database routes, and the query lifecycle routes (A4, A6, A7). The results
-    # and resolve routes stay exempt until their handler records.
+    # Asset Data Catalog: the asset and database routes, and the query routes (A4 and A6 to A9).
     **route_entries(API_ADDON_DATA_CATALOG_ASSET_STATUS, {GET: read("assetDataCatalogStatusGet", "asset")}),
     **route_entries(API_ADDON_DATA_CATALOG_ASSET_SCHEMA, {GET: read("assetDataCatalogSchemaGet", "asset")}),
     **route_entries(API_ADDON_DATA_CATALOG_ASSET_REPROCESS, {POST: spec("assetDataCatalogReprocess", "asset")}),
@@ -185,16 +184,13 @@ ADDON_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
         POST: spec("databaseDataCatalogQueryStart", "search", kind=KIND_SEARCH)}),
     **route_entries(API_ADDON_DATA_CATALOG_QUERY, {
         GET: read("dataCatalogQueryGet", "search"), DELETE: spec("dataCatalogQueryCancel", "search")}),
+    **route_entries(API_ADDON_DATA_CATALOG_QUERY_RESULTS, {GET: read("dataCatalogQueryResultsGet", "search")}),
+    **route_entries(API_ADDON_DATA_CATALOG_QUERY_RESOLVE, {POST: read("dataCatalogQueryResolve", "search")}),
 }
 
-# Asset Data Catalog query route-methods whose handler is still a shell (A8 and A9): the task that implements each
-# handler moves its entry into ADDON_AUDIT_ROUTE_ACTIONS (A1 to A7 are recorded above).
-_DATA_CATALOG_SHELL_REASON = "handler shell; the task that implements the handler records it"
-
-ADDON_AUDIT_EXEMPT: Dict[RouteMethod, str] = {
-    (API_ADDON_DATA_CATALOG_QUERY_RESULTS.path, GET): _DATA_CATALOG_SHELL_REASON,
-    (API_ADDON_DATA_CATALOG_QUERY_RESOLVE.path, POST): _DATA_CATALOG_SHELL_REASON,
-}
+# Add-on route-methods that record no action. None today: the Asset Data Catalog query routes A8 and A9 were the
+# last, and each records its read.
+ADDON_AUDIT_EXEMPT: Dict[RouteMethod, str] = {}
 
 # Actions an add-on handler records inside a request in addition to the route's own action.
 ADDON_AUDIT_SECONDARY_ACTIONS: Tuple[AuditSpec, ...] = (
@@ -214,6 +210,9 @@ ADDON_AUDIT_SYSTEM_ACTIONS: Tuple[SystemAction, ...] = (
     SystemAction("handlers.addon.edh.edhSessionReconciler", spec("edhSessionReconcile", "workstation")),
     # Asset Data Catalog
     SystemAction("handlers.addon.assetDataCatalog.catalogLauncher", spec("assetDataCatalogLaunch", "execution")),
+    SystemAction("handlers.addon.assetDataCatalog.assetDataCatalogFileSync", spec("assetDataCatalogFileSync", "file")),
+    SystemAction("handlers.addon.assetDataCatalog.assetDataCatalogAssetSync", spec("assetDataCatalogAssetSync", "asset")),
+    SystemAction("handlers.addon.assetDataCatalog.assetDataCatalogReconcileSweep", spec("assetDataCatalogSweep", "asset")),
 )
 
 # Audit log groups an add-on adds to the registry in ``common/auditLogGroups.py``. Empty today: no

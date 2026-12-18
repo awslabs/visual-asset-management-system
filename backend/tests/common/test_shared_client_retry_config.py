@@ -118,6 +118,17 @@ DELIBERATE_DEPARTURES = {
     ("handlers/osVectorSearch/systemWorkflowLauncher.py", "invoke_config"),
     # The same executeWorkflowV2 Invoke, issued per catalog launch message (not idempotent).
     ("handlers/addon/assetDataCatalog/catalogLauncher.py", "invoke_config"),
+    # The file subscriber's prune invoke waits for the callee's run and delivers once per attempt: the queue
+    # redelivers a failed record, and a botocore retry after a read timeout would start a second prune beside the
+    # first. Its read timeout is 910 s, above the prune function's 900 s (a test below pins both).
+    ("handlers/addon/assetDataCatalog/assetDataCatalogFileSync.py", "invoke_config"),
+    # Asset sync's abort invoke (synchronous, answers inside the API's 29 s) and its prune invoke (asynchronous) make one
+    # attempt: the queue redelivers a failed record and both callees are idempotent. Read timeout 120 s.
+    ("handlers/addon/assetDataCatalog/assetDataCatalogAssetSync.py", "invoke_config"),
+    # The reconcile sweep's prune and execution-details invokes make one attempt: both callees are idempotent, a
+    # failed call leaves its entry for the next pass, and a botocore retry after a read timeout would start a second
+    # prune beside the first. Its read timeout is 910 s, above the prune function's 900 s.
+    ("handlers/addon/assetDataCatalog/assetDataCatalogReconcileSweep.py", "invoke_config"),
     # The query lifecycle handler answers inside the API's 29 s, so no client may wait for the SDK's 60 s timeouts
     # or five adaptive attempts. Its Athena clients make one attempt with short timeouts (the handler repeats a lost
     # start itself, under the same client token, and answers an Athena TooManyRequestsException as the 429 it is),
@@ -820,3 +831,24 @@ class TestParameterStoreReadsAreBounded:
         tree = _parse(relative_path)
         assert "ssm" not in {service for _, service, _ in _client_sites(tree)}
         assert _operation_calls(tree, PARAMETER_STORE_OPERATIONS) == []
+
+
+class TestPruneInvokeTimeout:
+    """The file subscriber's prune invoke (single attempt) waits longer than the prune function runs."""
+
+    def test_the_read_timeout_is_above_the_prune_function_timeout_and_equals_the_pipeline_client(self):
+        text = open(os.path.join(BACKEND, "handlers", "addon", "assetDataCatalog", "assetDataCatalogFileSync.py"),
+                    encoding="utf-8").read()
+        config = __import__("re").search(r"invoke_config = Config\((.*)\)", text).group(1)
+        prune_timeout = 900  # buildAssetDataCatalogPruneFunction: Duration.seconds(900)
+        pipeline = os.path.join(REPO_ROOT, "backendPipelines", "system", "assetDataCatalog", "lambda", "catalogClients.py")
+        with open(pipeline, encoding="utf-8") as handle:
+            declared = int(__import__("re").search(r"OPEN_PIPELINE_READ_TIMEOUT_SECONDS = (\d+)", handle.read()).group(1))
+        assert f"read_timeout={declared}" in config and declared == 910 > prune_timeout
+        assert '"total_max_attempts": 1' in config
+
+    def test_asset_sync_uses_a_single_attempt_client_with_a_short_read_timeout(self):
+        text = open(os.path.join(BACKEND, "handlers", "addon", "assetDataCatalog", "assetDataCatalogAssetSync.py"),
+                    encoding="utf-8").read()
+        config = __import__("re").search(r"invoke_config = Config\((.*)\)", text).group(1)
+        assert "read_timeout=120" in config and '"total_max_attempts": 1' in config

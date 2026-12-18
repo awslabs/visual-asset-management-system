@@ -1339,7 +1339,7 @@ Error bodies that carry a `code` use these UPPER_SNAKE values:
 
 The remaining codes belong to the query routes. The 409 answer is the one core answer for a disconnected bucket, `{"message": "The storage bucket of this asset is not connected to this deployment. ..."}`, returned by the asset schema and reprocess routes after the object-tier check and before any bucket read or write. The status and database schema routes read no bucket and keep answering for such an asset.
 
-The `failureReason` of the status route is a catalog pipeline code, never a `code`: `AssetNotSetForDataCatalog`, `DataCatalogFolderConflict`, `DataCatalogSchemaIncompatible`, `DataCatalogBucketKeyNotConfigured`, `DataCatalogAssetLocationNotSupported`, `DataCatalogCommitConflict`, `DataCatalogCommitFailed`, `DataCatalogAssetBucketCrossRegion`, `DataCatalogAssetBucketNotVersioned`, `DataCatalogTemplateValueInvalid`, `DataCatalogTableRegistrationFailed`, `DataCatalogGlueCatalogAccessDenied` and `DataCatalogAssetLocationShared`.
+The `failureReason` of the status route is a catalog pipeline code, never a `code`: `AssetNotSetForDataCatalog`, `DataCatalogFolderConflict`, `DataCatalogSchemaIncompatible`, `DataCatalogBucketKeyNotConfigured`, `DataCatalogAssetLocationNotSupported`, `DataCatalogCommitConflict`, `DataCatalogCommitFailed`, `DataCatalogAssetBucketCrossRegion`, `DataCatalogAssetBucketNotVersioned`, `DataCatalogTemplateValueInvalid`, `DataCatalogTableRegistrationFailed`, `DataCatalogGlueCatalogAccessDenied`, `DataCatalogAssetLocationShared` and `DataCatalogRunFailed`. `DataCatalogRunFailed` is the generic code of a run that ended on an error no step recorded (an unhandled failure): the asset shows `failed`, not `building`, until a later run commits or finds nothing to change.
 
 ### GET /addon/data-catalog/database/{databaseId}/assets/{assetId}/status
 
@@ -1425,6 +1425,48 @@ Only the user who started the query can read it; every other caller, an unknown 
 
 Same ownership and permission checks as the status route. Stops every running part and returns `{"queryId": "...", "status": "CANCELLED"}`; a query that had already finished keeps its end state and the answer shows it. A cancelled query is still billed for the data it scanned. It counts toward the hourly budget at the figure Athena reports after the stop, or at the per-query bytes-scanned limit when that figure cannot be read in time (`dataScannedEstimated` on the record).
 
+### GET /addon/data-catalog/queries/{queryId}/results
+
+Query parameters: `startingToken` (optional, the `NextToken` of the previous page) and `pageSize` (1 to 1,000, default 200). Same ownership and permission checks as the status route; the caller's permissions on the stored scope are checked again on every page, and a database query's rows are filtered to the assets the caller may read at that moment.
+
+```json
+{
+    "columns": [
+        { "name": "relative_key", "type": "string" },
+        { "name": "size_bytes", "type": "bigint" }
+    ],
+    "rows": [
+        ["/runs/a.csv", "1730000000123456789"],
+        ["/runs/b.csv", null]
+    ],
+    "NextToken": "<token or null>",
+    "truncated": false,
+    "warnings": []
+}
+```
+
+An integer above 2^53 - 1 in magnitude, a non-finite double and a decimal are strings. A query that has not succeeded answers `400 DATA_CATALOG_QUERY_INVALID` ("Query results are available only after the query succeeds"), a token that is not valid for this query answers `400 DATA_CATALOG_QUERY_INVALID` ("Invalid paging token"), and results that expired answer the `404 DATA_CATALOG_QUERY_NOT_FOUND` of an unknown query. While the compliance quarantine block is on, an asset query whose asset is quarantined answers `400 {"message": "Asset is quarantined and cannot be queried"}` with no `code`. A page can be shorter than `pageSize`; read until `NextToken` is `null`. `warnings` can also hold `approximate:*` (for example `approximate:countDistinct`), carried from the start of the query. A database **aggregate** is returned as computed when the query started and is not filtered page by page: until the query record expires (`query.resultsRetentionDays` days after the start, 7 by default) it can include assets that were quarantined, archived or denied to the caller after it ran.
+
+### POST /addon/data-catalog/queries/{queryId}/resolve
+
+For a `files`-mode query. The body is optional: `{"startingToken": "<token>", "pageSize": 200}`. Returns the distinct file identities of one page; fetch download links for them with `POST /database/{databaseId}/assets/{assetId}/download` (the API never returns a link).
+
+```json
+{
+    "files": [
+        {
+            "databaseId": "my-database",
+            "assetId": "my-asset",
+            "relativeFileKey": "/runs/a.csv",
+            "versionId": "3b1f"
+        }
+    ],
+    "NextToken": null
+}
+```
+
+`versionId` is `null` for a file read in place, meaning the latest version. A key held by an asset nested inside the query's asset, and a path or key longer than 2,048 characters, are left out of the answer. Any other mode answers `400 DATA_CATALOG_QUERY_INVALID` ("Only a files-mode query can be resolved"). An asset query whose asset is in a disconnected or retired bucket answers the `409` of the other asset routes.
+
 ### Read-only roles
 
-A read-only role reaches the status, schema and database schema routes, starts queries and reads their status. Reprocess and cancelling a query need write access and are denied to it.
+A read-only role reaches the status, schema and database schema routes, starts queries, reads their status, results and file identities. Reprocess and cancelling a query need write access and are denied to it.

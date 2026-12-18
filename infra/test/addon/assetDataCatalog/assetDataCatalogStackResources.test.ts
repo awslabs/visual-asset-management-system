@@ -12,6 +12,7 @@
 import { ADDON_RESOURCE_PARAM_KEYS } from "../../../common/addonResourceParamKeys";
 import { DEFAULT_EXECUTION_LOG_READ_PREFIXES } from "../../../config/config";
 import { generateUniqueNameHash } from "../../../lib/helper/security";
+import { assetDataCatalogPartitionIndexName } from "../../../lib/nestedStacks/addon/assetDataCatalog/assetDataCatalogNames";
 import {
     ALL_TEMPLATES,
     Resource,
@@ -75,6 +76,26 @@ describe("the Glue database and file_index", () => {
         expect(db.properties.DatabaseName).toBeUndefined();
     });
 
+    test.each(ALL_TEMPLATES)(
+        "file_index has a Location (Glue adds no partition to a table without one) on %s",
+        (name) => {
+            // P10b live smoke D1: BatchCreatePartition answered "Cannot add partition to a table without location".
+            const synth = assetDataCatalogSynth(name);
+            const table = only(synth.ofType("AWS::Glue::Table"));
+            const location = SynthResult.flatten(
+                table.properties.TableInput.StorageDescriptor.Location
+            );
+            expect(typeof location).toBe("string");
+            // An empty prefix of the add-on's own results bucket, beside (never under) Athena's `athena/` output.
+            const bucket = only(
+                synth
+                    .ofType("AWS::S3::Bucket")
+                    .filter((b) => /AssetDataCatalogQueryResultsBucket/.test(b.logicalId))
+            );
+            expect(location).toBe(`s3://\${${bucket.logicalId}}/file_index/`);
+        }
+    );
+
     test("file_index is partitioned by db_key and asset_key with partition filtering", () => {
         const table = only(assetDataCatalogSynth("commercial").ofType("AWS::Glue::Table"));
         const input = table.properties.TableInput;
@@ -113,7 +134,17 @@ describe("the Glue database and file_index", () => {
         expect(input.StorageDescriptor.SerdeInfo.SerializationLibrary).toBe(
             "org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe"
         );
-        expect(input.StorageDescriptor.Location).toBeUndefined();
+        // Live smoke D1: the table needs its own Location (see the test above); this pin used to assert none.
+        expect(input.StorageDescriptor.Location).toBeDefined();
+    });
+
+    test("a changed partition key list names a new index", () => {
+        expect(assetDataCatalogPartitionIndexName(["db_key", "asset_key"])).not.toBe(
+            assetDataCatalogPartitionIndexName(["db_key", "asset_key", "extra"])
+        );
+        expect(assetDataCatalogPartitionIndexName(["a", "b"])).toBe(
+            assetDataCatalogPartitionIndexName(["a", "b"])
+        );
     });
 
     test("the partition index is created idempotently and never deleted", () => {
@@ -125,9 +156,10 @@ describe("the Glue database and file_index", () => {
             expect(body.action).toBe("createPartitionIndex");
             expect(body.service).toBe("Glue");
             expect(body.parameters.PartitionIndex).toEqual({
-                IndexName: "db_asset_idx",
+                IndexName: assetDataCatalogPartitionIndexName(["db_key", "asset_key"]),
                 Keys: ["db_key", "asset_key"],
             });
+            expect(body.parameters.PartitionIndex.IndexName).toMatch(/^db_asset_idx_[0-9a-f]{8}$/);
             expect(body.ignoreErrorCodesMatching).toBe("AlreadyExistsException");
         }
         expect(call.properties.Delete).toBeUndefined();
@@ -268,7 +300,11 @@ describe("the results bucket", () => {
         );
         expect(storage.length).toBeGreaterThan(0);
         for (const [, template] of storage) {
-            expect(JSON.stringify(template)).not.toMatch(/AssetDataCatalog/);
+            // The two state tables live in the storage stack (documented exception); nothing else of the add-on does.
+            expect(JSON.stringify(template)).not.toMatch(/AddonBuilder|AssetDataCatalogBuilder/);
+            expect(
+                JSON.stringify(template).replace(/AssetDataCatalog(State|Query)StorageTable/g, "")
+            ).not.toMatch(/AssetDataCatalog/);
         }
     });
 
