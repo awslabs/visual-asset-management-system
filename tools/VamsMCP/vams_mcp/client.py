@@ -242,7 +242,7 @@ class VamsClient:
         any field name works -- read the handler's response model rather than matching against
         a list here, because an enumeration of the names in use has already gone stale once
         (it omitted ``metadata``). Values passed today: ``Items`` (the default), ``items``,
-        ``versions`` and ``metadata``. Results are always returned under ``Items`` so every
+        ``versions``, ``metadata``, ``rows`` and ``files`` (query results). Results are always returned under ``Items`` so every
         list tool has one shape.
 
         ``starting_token`` resumes a walk a previous call stopped: it is sent as the FIRST page's

@@ -314,6 +314,22 @@ EDH_ADMIN: FrozenSet[str] = frozenset(
     }
 )
 
+# Asset Data Catalog add-on: status, schemas, queries, results and file resolution.
+DATA_CATALOG: FrozenSet[str] = frozenset(
+    {
+        "get_asset_data_catalog_status",
+        "get_asset_data_catalog_schema",
+        "get_database_data_catalog_schema",
+        "get_data_catalog_query",
+        "query_asset_data_catalog",
+        "query_database_data_catalog",
+        "get_data_catalog_query_results",
+        "resolve_data_catalog_query_files",
+        "reprocess_asset_data_catalog",
+        "cancel_data_catalog_query",
+    }
+)
+
 TOOLSETS = {
     "consumer": CONSUMER,
     "operator": OPERATOR,
@@ -322,10 +338,11 @@ TOOLSETS = {
     "audit": AUDIT,
     "edh": EDH,
     "edh-admin": EDH_ADMIN,
+    "data-catalog": DATA_CATALOG,
 }
 
 # The sets that hold an add-on's tools, by the add-on module's short name (addon_tools/<name>.py).
-ADDON_TOOLSETS = {"edh": ("edh", "edh-admin")}
+ADDON_TOOLSETS = {"edh": ("edh", "edh-admin"), "data_catalog": ("data-catalog",)}
 
 KNOWN_NAMES = frozenset(TOOLSETS) | {ALL, CUSTOM}
 _NAMED_TOOLS = frozenset().union(*TOOLSETS.values())

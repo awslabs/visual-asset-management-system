@@ -1,0 +1,197 @@
+"""MCP tools for the Asset Data Catalog add-on routes (``/addon/data-catalog/*``).
+
+``register`` is one of the modules ``addon_tools.register_addon_tools`` calls, so ``server.py``
+registers these tools after its own and before a fork's. The tools are registered only when the
+profile's feature-switch snapshot carries ``FEATURE``, so a deployment without the add-on lists none
+of them. Each tool still opens with ``client.require_feature``, which answers the CLI's "not enabled"
+message after the profile signs in to a deployment that dropped the add-on while the server ran.
+
+``query_asset_data_catalog`` and ``query_database_data_catalog`` change no catalog or asset data, but each
+creates a short-lived query record and runs an Amazon Athena query billed for the data it scans, so they
+are not read-only (``BILLED_QUERY``) and stay out of ``autoApprove`` as ``search_nlp`` does. ``reprocess_asset_data_catalog`` and ``cancel_data_catalog_query`` are compute
+tools under ``config.enable_writes``. The two list-like reads (query results and resolved files) page
+through ``VamsClient.paginate`` by the real list field of each response (``rows`` and ``files``).
+
+The tool descriptions are written for the agent and held to a budget (Mandatory Rules 11 and 12 of
+``tools/VamsMCP/CLAUDE.md``); the add-on's guide is
+``documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/``.
+"""
+
+from typing import Any, Callable, Dict, List, Optional
+
+from vamscli.addon_constants import DATA_CATALOG_ADDON_DISABLED_MESSAGE, FEATURE_ASSET_DATA_CATALOG_ADDON
+
+from ..annotations import BILLED_QUERY, COMPUTE, READ
+
+# The switch whose presence in the profile's snapshot registers these tools.
+FEATURE = FEATURE_ASSET_DATA_CATALOG_ADDON
+
+# The read tool that shows whether a non-read call of these tools took effect, by the first fragment
+# of the tool name that matches (addon_tools.addon_outcome_checks).
+OUTCOME_CHECKS = (
+    # A query tool is not read-only (it creates a query record): the read tool that shows the query it started.
+    ("query_asset_data_catalog", "get_data_catalog_query"),
+    ("query_database_data_catalog", "get_data_catalog_query"),
+    ("data_catalog_query", "get_data_catalog_query"),
+    ("asset_data_catalog", "get_asset_data_catalog_status"),
+)
+
+
+def register(
+    mcp: Any,
+    client: Any,
+    config: Any,
+    tool_result: Callable[[Callable[..., Any]], Callable[..., Any]],
+) -> None:
+    """Register the Asset Data Catalog tools on ``mcp``: the reads always, the compute tools under
+    ``config.enable_writes``."""
+
+    # --- Read tools (always registered) -----------------------------------
+
+    @mcp.tool(title="Get an asset's data catalog status", annotations=READ)
+    @tool_result
+    def get_asset_data_catalog_status(database_id: str, asset_id: str) -> Dict[str, Any]:
+        """Use to see whether an asset's data catalog is built and current. Returns `catalogStatus`
+        (notEnabled, building, ready, deregistered, failed), `failureReason`, the last build's
+        `lastCatalogCompletedAt` and the asset's `tables`. Read it before querying the asset and after
+        reprocess_asset_data_catalog to see whether the rebuild finished."""
+        client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
+        return client.api.get_asset_data_catalog_status(database_id, asset_id)
+
+    @mcp.tool(title="Get an asset's data catalog schema", annotations=READ)
+    @tool_result
+    def get_asset_data_catalog_schema(database_id: str, asset_id: str) -> Dict[str, Any]:
+        """Use before query_asset_data_catalog to read the tables and columns (name, type) of one asset's
+        data catalog. `table` and each column name in a query must come from this answer."""
+        client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
+        return client.api.get_asset_data_catalog_schema(database_id, asset_id)
+
+    @mcp.tool(title="Get a database's data catalog schema", annotations=READ)
+    @tool_result
+    def get_database_data_catalog_schema(database_id: str) -> Dict[str, Any]:
+        """Use before query_database_data_catalog to read the combined schema of the cataloged assets of one
+        database: the tables and columns a database-wide query may name."""
+        client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
+        return client.api.get_database_data_catalog_schema(database_id)
+
+    @mcp.tool(title="Get a data catalog query", annotations=READ)
+    @tool_result
+    def get_data_catalog_query(query_id: str) -> Dict[str, Any]:
+        """Use to read the state of a data catalog query started by query_asset_data_catalog or
+        query_database_data_catalog: its `status` (QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED), `scope`,
+        `mode` and, on a failure, `code` and `message`. Poll it until it succeeds, then read the rows with
+        get_data_catalog_query_results. Only the user who started a query can read it; any other id is not
+        found."""
+        client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
+        return client.api.get_data_catalog_query(query_id)
+
+    @mcp.tool(title="Query an asset's data catalog tables", annotations=BILLED_QUERY)
+    @tool_result
+    def query_asset_data_catalog(database_id: str, asset_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
+        """Use to start a query on one asset's data catalog tables. It creates a short-lived query record and is
+        billed for the data it scans, so it is not read-only and not auto-approved. `query` is the JSON DSL, never SQL (a `sql` key is
+        ignored): `{table, select: [{kind: "column", ref: {column}} | {kind: "aggregate", fn, ref, as}], where,
+        groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`; `where` nests `and`/`or`/`not`/`cmp`/`in`/
+        `between`/`null`/`text`/`timeRange` nodes. Name tables and columns from get_asset_data_catalog_schema.
+        Returns `queryId`, `status` and `warnings`: poll get_data_catalog_query, then read get_data_catalog_query_results
+        (or resolve_data_catalog_query_files for `files` mode). A warning on the answer describes what the scope
+        left out and withholds no row the tool returns. Errors: DATA_CATALOG_CONCURRENCY_LIMIT means retry
+        after `retryAfterSeconds`; DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait for the next hour."""
+        client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
+        return client.api.query_asset_data_catalog(database_id, asset_id, query)
+
+    @mcp.tool(title="Query a database's data catalog tables", annotations=BILLED_QUERY)
+    @tool_result
+    def query_database_data_catalog(database_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
+        """Use to start a query across the cataloged assets of one database. It creates a short-lived query record
+        and is billed for the data it scans, so it is not read-only and not auto-approved. `query` is the JSON DSL, never SQL (a `sql`
+        key is ignored): `{table, select, where, groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`
+        with the nodes of query_asset_data_catalog. Name tables and columns from
+        get_database_data_catalog_schema. Returns `queryId`, `status` and `warnings`: poll get_data_catalog_query, then read
+        get_data_catalog_query_results (or resolve_data_catalog_query_files for `files` mode). A warning on the
+        answer describes what the scope left out and withholds no row the tool returns. Errors:
+        DATA_CATALOG_CONCURRENCY_LIMIT means retry after `retryAfterSeconds`;
+        DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait for the next hour; DATA_CATALOG_SCOPE_TOO_LARGE means
+        narrow the query."""
+        client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
+        return client.api.query_database_data_catalog(database_id, query)
+
+    @mcp.tool(title="Get data catalog query results", annotations=READ)
+    @tool_result
+    def get_data_catalog_query_results(
+        query_id: str, max_items: Optional[int] = None, starting_token: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Use to read the rows of a succeeded data catalog query. Returns `columns` (name, type), `Items` (rows,
+        each a list in column order; integers above 2^53 are strings), `count`, `pages`, `warnings` and
+        `resultTruncated`. `resultTruncated: true` means the row limit cut the result, or the API could not confirm it
+        did not, so the rows may not be the full answer even when the walk completed. Each `warnings` entry says
+        what the rows leave out: `truncated:assets` (a database-wide query read only the first assets of a
+        scope over the asset cap; the other assets are left out), `truncated:cells` (values cut at 2,048
+        characters), `truncated:rows` (rows of archived, no longer live, uncataloged or unreadable assets were
+        dropped), `excluded:quarantined` (quarantined assets left out), `order:perChunk` (rows ordered within
+        a chunk only). A warning withholds no row the tool returns. The walk stops at `max_items` or `max_pages`,
+        whichever comes first, then sets `truncated` and a `note` and returns `NextToken`: pass it back as
+        `starting_token` to read on; rows past the bound are not part of the answer."""
+        client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
+        columns: List[Any] = []
+        warnings: List[Any] = []
+        state = {"resultTruncated": False}
+
+        def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+            page = client.api.get_data_catalog_query_results(
+                query_id, starting_token=params.get("startingToken"), page_size=params.get("pageSize")
+            )
+            if not columns:
+                columns.extend(page.get("columns") or [])
+            for warning in page.get("warnings") or []:
+                if warning not in warnings:
+                    warnings.append(warning)
+            if page.get("truncated"):
+                state["resultTruncated"] = True
+            return page
+
+        walked = client.paginate(fetch, max_items=max_items, items_key="rows", starting_token=starting_token)
+        return {"columns": columns, "warnings": warnings, "resultTruncated": state["resultTruncated"], **walked}
+
+    @mcp.tool(title="Resolve a data catalog query's files", annotations=READ)
+    @tool_result
+    def resolve_data_catalog_query_files(
+        query_id: str, max_items: Optional[int] = None, starting_token: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Use to list the asset files a succeeded `files`-mode data catalog query matched. Returns `Items` (the
+        files: `databaseId`, `assetId`, `relativeFileKey`, `versionId`), `count` and
+        `pages`. The walk stops at `max_items` or `max_pages`, whichever comes first, then sets `truncated` and
+        a `note` and returns `NextToken`: pass it back as `starting_token` to read on; files past the bound are
+        not part of the answer. Another query mode answers a refusal."""
+        client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
+
+        def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+            return client.api.resolve_data_catalog_query_files(
+                query_id, starting_token=params.get("startingToken"), page_size=params.get("pageSize")
+            )
+
+        return client.paginate(fetch, max_items=max_items, items_key="files", starting_token=starting_token)
+
+    # --- Compute tools (require VAMS_ENABLE_WRITES) -----------------------
+
+    if config.enable_writes:
+
+        @mcp.tool(title="Reprocess an asset's data catalog", annotations=COMPUTE)
+        @tool_result
+        def reprocess_asset_data_catalog(
+            database_id: str, asset_id: str, relative_file_key: Optional[str] = None
+        ) -> Dict[str, Any]:
+            """Use to queue a rebuild of an asset's data catalog, or of one file of it
+            (`relative_file_key`). It starts a catalog pipeline run, which is billed compute, so it is not
+            auto-approved. Returns `runId` and `status`: `queued`, or `alreadyQueued`, which returns the pending
+            run and queues nothing. Read the outcome with get_asset_data_catalog_status."""
+            client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
+            return client.api.reprocess_asset_data_catalog(database_id, asset_id, relative_file_key)
+
+        @mcp.tool(title="Cancel a data catalog query", annotations=COMPUTE)
+        @tool_result
+        def cancel_data_catalog_query(query_id: str) -> Dict[str, Any]:
+            """Use to cancel a data catalog query you started and free its query slot. Only the user
+            who started a query can cancel it. Read the outcome with get_data_catalog_query."""
+            client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
+            return client.api.cancel_data_catalog_query(query_id)

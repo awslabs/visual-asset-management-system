@@ -186,17 +186,18 @@ write and destructive gates still apply inside a set. Each named set holds at mo
 30,000 characters of descriptions with every gate and add-on on, so it fits a client that lists at
 most 100 tools per connection.
 
-| Set          | Tools                                                                                                                                         |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `consumer`   | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs |
-| `operator`   | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, and running workflows                        |
-| `admin`      | Databases, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list, API keys                     |
-| `compliance` | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades, the compliance audit trail                        |
-| `audit`      | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`. Opt-in, see below                        |
-| `edh`        | EDH Workstations add-on: workstations, catalog and container jobs                                                                             |
-| `edh-admin`  | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances, settings                                                      |
-| `custom`     | The tools a fork adds in `custom_tools.py`                                                                                                    |
-| `all`        | Every tool the gates allow, except the `audit` tools (the stdio default)                                                                      |
+| Set            | Tools                                                                                                                                         |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `consumer`     | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs |
+| `operator`     | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, and running workflows                        |
+| `admin`        | Databases, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list, API keys                     |
+| `compliance`   | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades, the compliance audit trail                        |
+| `audit`        | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`. Opt-in, see below                        |
+| `edh`          | EDH Workstations add-on: workstations, catalog and container jobs                                                                             |
+| `edh-admin`    | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances, settings                                                      |
+| `data-catalog` | Asset Data Catalog add-on: status, schemas, queries, results and file resolution                                                              |
+| `custom`       | The tools a fork adds in `custom_tools.py`                                                                                                    |
+| `all`          | Every tool the gates allow, except the `audit` tools (the stdio default)                                                                      |
 
 The `audit` set is opt-in on both transports: name it (`VAMS_MCP_TOOLSETS=consumer,audit`) and the four
 audit tools register. It is not part of `consumer`, `operator`, `admin` or `all`, because a search starts a
