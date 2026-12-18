@@ -578,6 +578,24 @@ describe("Point Cloud Labels Viewer registration", () => {
         }
     );
 
+    it.each([".las", ".laz", ".e57"])(
+        "opens a %s in the Potree viewer when the licensed VEERUM viewer is enabled too",
+        (extension) => {
+            // VEERUM ships disabled; `offered` leaves that flag out, so this is the list a
+            // deployment that enabled it gets. VEERUM is the last choice: it ties with this
+            // viewer on priority, and the core list is merged ahead of the add-on list.
+            expect(byId("veerum-viewer").enabled).toBe(false);
+            const choices = offered([extension]);
+            expect(choices.map((v) => v.id)).toEqual([
+                "potree-viewer",
+                "point-cloud-labels-viewer",
+                "veerum-viewer",
+            ]);
+            expect(choices[0].autoSelect).toBe(true);
+            expect(choices[0].priority).toBeLessThan(choices[1].priority);
+        }
+    );
+
     it("leaves the .ply viewers as they were: a chooser, with this viewer one more choice", () => {
         const ids = offered([".ply"]).map((v) => v.id);
         expect(ids).toEqual(expect.arrayContaining(["potree-viewer", "threejs-viewer"]));
