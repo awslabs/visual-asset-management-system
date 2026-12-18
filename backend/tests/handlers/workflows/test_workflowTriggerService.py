@@ -294,7 +294,7 @@ class TestTriggerConfigBuilderDispatch:
     def test_type_without_a_builder_is_rejected(self):
         from backend.backend.handlers.workflows import workflowTriggerService as wts
         request = type("R", (), {"inputFileFilters": {}, "defaultTemplateIds": {},
-                                 "enabled": True})()
+                                 "excludeAssetCapabilities": None, "enabled": True})()
         with patch(f"{MOD}.validate_trigger_default_templates", return_value=[]), \
              patch(f"{MOD}._triggers_table") as mock_table:
             resp = wts.set_trigger("db1", "wflow1", "schedule", request)
