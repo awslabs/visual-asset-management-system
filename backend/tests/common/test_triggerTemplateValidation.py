@@ -399,6 +399,7 @@ def _trigger_request(default_template_ids):
     return type("SetTriggerRequest", (), {
         "inputFileFilters": {"allow": [], "exclude": []},
         "defaultTemplateIds": dict(default_template_ids),
+        "excludeAssetCapabilities": None,
         "enabled": True,
     })()
 

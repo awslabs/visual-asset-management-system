@@ -340,18 +340,23 @@ def _workflow_update_body(workflow, pipeline_database_id, pipeline_id):
     return body
 
 
-def _trigger_body(trigger, trigger_enabled_override=None):
+def _trigger_body(trigger, trigger_enabled_override=None, exclude_asset_capabilities=None):
     # `enabled` comes from the schema by default; a deploy-time override (the pipeline's
     # autoRegisterAutoTriggerOnFileUpload config) wins when supplied, so a built-in ships its trigger
     # definition (filters + default templates) but only auto-fires when the deployment opts in.
     enabled = trigger.get("enabled", True)
     if trigger_enabled_override is not None:
         enabled = bool(trigger_enabled_override)
-    return {
+    body = {
         "inputFileFilters": trigger.get("inputFileFilters", {}) or {},
         "defaultTemplateIds": trigger.get("defaultTemplateIds", {}) or {},
         "enabled": enabled,
     }
+    # Deploy-time exclusions: sent for every workflow a deployment names (an empty list removes the
+    # exclusion), and left out for any other, whose request is exactly what it was without the field.
+    if exclude_asset_capabilities is not None:
+        body["excludeAssetCapabilities"] = list(exclude_asset_capabilities)
+    return body
 
 
 def unknown_bundle_keys(bundle):
@@ -407,7 +412,8 @@ def resolve_ids(bundle, id_overrides=None):
 
 
 def build_import_requests(bundle, resource_overrides=None, id_overrides=None,
-                          trigger_enabled_override=None, execution_config_overrides=None):
+                          trigger_enabled_override=None, execution_config_overrides=None,
+                          trigger_exclusion_overrides=None):
     """Turn a parsed vamsSchema bundle into the ordered list of cross-call request descriptors.
 
     Order matters: pipeline first (create/update), then its templates (a template references its
@@ -421,6 +427,12 @@ def build_import_requests(bundle, resource_overrides=None, id_overrides=None,
     ``trigger_enabled_override`` (deploy-time) forces every trigger's ``enabled`` flag when not None,
     so a built-in ships its trigger definition but only auto-fires when the deployment opts in (the
     pipeline's autoRegisterAutoTriggerOnFileUpload config). None leaves the schema value intact.
+
+    ``trigger_exclusion_overrides`` (deploy-time, optional) maps a workflow id to the asset capability
+    ids its fileUpload triggers exclude (`excludeAssetCapabilities`). A workflow named in it gets the
+    list on every trigger request, an empty list when the contributing feature is off, so the value is
+    re-asserted and removed on each deploy like the other deploy-owned values; a workflow not named gets
+    no field, and None or empty leaves every request exactly as without it.
 
     ``execution_config_overrides`` (deploy-time, optional) overrides waitForCallback, taskTimeout,
     taskHeartbeatTimeout and the Lambda name in the pipeline executionConfig, so a deployment can
@@ -524,7 +536,9 @@ def build_import_requests(bundle, resource_overrides=None, id_overrides=None,
                 "id": trigger_type,
                 "setPath": f"/database/{wdb}/workflows/{wid}/triggers/{trigger_type}",
                 "setPathParameters": {"databaseId": wdb, "workflowId": wid, "triggerType": trigger_type},
-                "setBody": _trigger_body(trigger, trigger_enabled_override),
+                "setBody": _trigger_body(
+                    trigger, trigger_enabled_override,
+                    (trigger_exclusion_overrides or {}).get(wid)),
             })
 
     return requests

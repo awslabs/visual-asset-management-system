@@ -351,14 +351,14 @@ Every row also carries `isSystem` (Boolean). The `vamsSchema` importer writes `t
 Stores the triggers that auto-launch a workflow. A workflow may carry several triggers of one type, each
 with its own input-file filters and default templates.
 
-| Attribute                       | Type   | Key           | Notes                                                                                                                                      |
-| ------------------------------- | ------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `workflowDatabaseId:workflowId` | String | Partition Key | Composite key matching the workflow table                                                                                                  |
-| `triggerType`                   | String | Sort Key      | The trigger's key: the bare type (`fileUpload`) for a workflow's first trigger of that type, or `<type>#<triggerId>` for an additional one |
-| `triggerBaseType`               | String |               | The bare type, always unsuffixed. The by-type index partitions on this                                                                     |
-| `triggerId`                     | String |               | Distinguishes several triggers of one type; empty for the first trigger of a type                                                          |
-| `triggerConfig`                 | Map    |               | For `fileUpload`: `inputFileFilters` plus `defaultTemplateIds` keyed by `<pipelineDatabaseId>:<pipelineId>`                                |
-| `enabled`                       | Bool   |               | A disabled trigger never fires                                                                                                             |
+| Attribute                       | Type   | Key           | Notes                                                                                                                                                                                                           |
+| ------------------------------- | ------ | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workflowDatabaseId:workflowId` | String | Partition Key | Composite key matching the workflow table                                                                                                                                                                       |
+| `triggerType`                   | String | Sort Key      | The trigger's key: the bare type (`fileUpload`) for a workflow's first trigger of that type, or `<type>#<triggerId>` for an additional one                                                                      |
+| `triggerBaseType`               | String |               | The bare type, always unsuffixed. The by-type index partitions on this                                                                                                                                          |
+| `triggerId`                     | String |               | Distinguishes several triggers of one type; empty for the first trigger of a type                                                                                                                               |
+| `triggerConfig`                 | Map    |               | For `fileUpload`: `inputFileFilters` plus `defaultTemplateIds` keyed by `<pipelineDatabaseId>:<pipelineId>`, and optionally `excludeAssetCapabilities` (capability ids, at most 16; stored only when not empty) |
+| `enabled`                       | Bool   |               | A disabled trigger never fires                                                                                                                                                                                  |
 
 **Global Secondary Indexes:**
 

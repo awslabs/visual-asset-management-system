@@ -186,11 +186,19 @@ def build_trigger_record(
     }
 
 
-def build_file_upload_trigger_config(input_file_filters=None, default_template_ids=None):
-    """triggerConfig for a fileUpload trigger."""
-    return {
+def build_file_upload_trigger_config(input_file_filters=None, default_template_ids=None,
+                                     exclude_asset_capabilities=None):
+    """triggerConfig for a fileUpload trigger.
+
+    `exclude_asset_capabilities` is stored as `excludeAssetCapabilities` only when it holds ids, so a
+    trigger without an exclusion has exactly the config it had before the field existed (an empty list
+    and an absent field read the same everywhere)."""
+    config = {
         "inputFileFilters": input_file_filters or {"allow": [], "exclude": []},
         "defaultTemplateIds": default_template_ids or {},
     }
+    if exclude_asset_capabilities:
+        config["excludeAssetCapabilities"] = list(exclude_asset_capabilities)
+    return config
 
 
