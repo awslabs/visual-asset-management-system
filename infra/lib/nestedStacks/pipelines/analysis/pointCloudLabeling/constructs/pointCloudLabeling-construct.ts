@@ -26,7 +26,6 @@ import {
     addRoleDefaultPolicySuppressionsByPath,
     generateUniqueNameHash,
     grantExternalAssetBucketKmsKeys,
-    kmsKeyPolicyStatementGenerator,
     requireTLSAndAdditionalPolicyAddToResourcePolicy,
 } from "../../../../../helper/security";
 import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
@@ -187,7 +186,14 @@ export class PointCloudLabelingConstruct extends Construct {
         }
         const assetBucketPolicy = new iam.PolicyDocument({ statements: assetBucketStatements });
         if (kmsKey) {
-            assetBucketPolicy.addStatements(kmsKeyPolicyStatementGenerator(kmsKey));
+            // What S3 reads and writes need under the deployment key, on that key only: no grants, no key listing.
+            assetBucketPolicy.addStatements(
+                new iam.PolicyStatement({
+                    effect: iam.Effect.ALLOW,
+                    actions: ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"],
+                    resources: [kmsKey.keyArn],
+                })
+            );
         }
 
         // Read of the configured weights objects only. No ListBucket, no write, no delete.

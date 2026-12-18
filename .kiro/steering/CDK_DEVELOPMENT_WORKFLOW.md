@@ -402,7 +402,7 @@ Six rules for writing one:
    `Template.fromStack(root)` sees ~17 resources out of ~600.
 4. **Flatten `Fn::Join` before matching a property value.** A raw substring search finds the literal prefix
    and then a token boundary, so the assertion passes while checking nothing. Use `SynthResult.flatten()`.
-5. **Enabling `useSplatToolbox` or `usePointCloudLabeling` requires `useCodeBuild: true`.** Splat Toolbox and
+5. **Enabling `useSplatToolbox` or `usePointCloudLabeling` requires `useCodeBuild: true` in test synthesis.** Splat Toolbox and
    Point Cloud Labeling are the two pipelines whose Dockerfile is **not in the repository**
    (`git ls-files backendPipelines | grep Dockerfile` lists every other one; an on-disk `find` over-counts
    whenever a sync has left a synced file behind) — each arrives from an upstream sync.

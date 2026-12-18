@@ -14,6 +14,9 @@ import { COLOR_MODE_LABELS, ColorMode } from "./pointColors";
 export const POINT_SIZE_MIN = 1;
 export const POINT_SIZE_MAX = 8;
 
+/** The most class rows the panel renders; a detections file can name any number of classes. */
+export const MAX_CLASS_ROWS = 100;
+
 interface PanelProps {
     panelRef?: React.Ref<HTMLDivElement>;
     /** every label in the file with its box count */
@@ -116,7 +119,7 @@ const PointCloudLabelsPanel: React.FC<PanelProps> = (props) => {
             >
                 <div style={sectionTitle}>Classes</div>
                 {props.labels.length === 0 && <div>No classes</div>}
-                {props.labels.map(({ label, count }) => (
+                {props.labels.slice(0, MAX_CLASS_ROWS).map(({ label, count }) => (
                     <label
                         key={label}
                         style={{
@@ -145,6 +148,11 @@ const PointCloudLabelsPanel: React.FC<PanelProps> = (props) => {
                         <span style={{ opacity: 0.7 }}>{count}</span>
                     </label>
                 ))}
+                {props.labels.length > MAX_CLASS_ROWS && (
+                    <div style={{ opacity: 0.7 }}>
+                        {props.labels.length - MAX_CLASS_ROWS} more classes are not listed.
+                    </div>
+                )}
 
                 <div style={sectionTitle}>Minimum confidence</div>
                 <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>

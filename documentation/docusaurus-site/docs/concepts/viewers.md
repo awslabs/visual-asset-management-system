@@ -2,12 +2,13 @@
 
 VAMS includes a plugin-based viewer system that enables browser-based visualization of 3D models, point clouds, media files, documents, and data -- without requiring desktop software or specialized licenses. This page is the single source of truth for all built-in viewers and their supported file extensions.
 
-VAMS ships **27 built-in viewer plugins** across five categories: 15 in 3D, 4 in Media, 4 in Document, 3 in Data and the Preview viewer. Seventeen are available in every deployment. The remaining ten are conditional:
+VAMS ships **27 built-in viewer plugins** across five categories: 15 in 3D, 4 in Media, 4 in Document, 3 in Data and the Preview viewer. Sixteen are available in every deployment. The remaining eleven are conditional:
 
 -   **Two licensed viewers** — VNTANA and VEERUM, both [add-ons](../developer/addons-overview.md) — ship disabled and require both a vendor license and enabling them in the viewer configuration.
 -   **Five viewers require `app.webUi.allowUnsafeEvalFeatures`** — Needle USD, the SuperSplat Editor, ThatOpen IFC BIM, the Robotics Data Viewer and the Online 3D Viewer for Rhinoceros 3D (`.3dm`). Their loaders use `eval`, so VAMS does not offer them at all when a deployment has not enabled that setting.
 -   **Two add-on viewers** appear only when their add-on is enabled, and one of them also requires `app.webUi.allowUnsafeEvalFeatures`; [Add-on viewers](#add-on-viewers) names them.
 -   **The GeoTIFF Map Viewer** appears only when the deployment enables location services (`LOCATIONSERVICES`).
+-   **The Point Cloud Labels Viewer** appears only when the [Point Cloud Labeling pipeline](../pipelines/point-cloud-labeling.md) is enabled (`POINTCLOUDLABELING`).
 
 The [master viewer table](#master-viewer-table) lists all 27; any other page quoting a viewer count is checked against this one. The count is the number of entries in `viewerConfig.json` (23) and `addonViewerConfig.json` (4); the Online 3D Viewer appears twice, once for the formats that need no `eval` and once for `.3dm`.
 

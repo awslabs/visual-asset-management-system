@@ -30,6 +30,9 @@ export const SIDECAR_MAX_BYTES = 50 * 1024 * 1024;
 /** The tile index is a small JSON document; a larger answer is not an index. */
 export const TILE_INDEX_MAX_BYTES = 5 * 1024 * 1024;
 
+/** The longest class label the viewer keeps; the pipeline's own pattern allows 64 characters. */
+export const LABEL_MAX_LENGTH = 64;
+
 /** The tile set's `schemaVersion` this viewer reads. */
 export const SUPPORTED_TILE_SCHEMA_VERSION = 1;
 
@@ -154,7 +157,8 @@ export function parseTileIndex(raw: unknown): TileIndex {
             file === "." ||
             file === ".." ||
             !finite(entry.pointCount) ||
-            entry.pointCount < 0 ||
+            // A tile with no points draws nothing and uses none of the point budget, so it is not listed.
+            Math.floor(entry.pointCount) < 1 ||
             !min ||
             !max ||
             min.some((value, axis) => value > max[axis]) ||
@@ -195,7 +199,10 @@ function parseBox(raw: unknown): LabelBox | null {
     const heading = finite(raw.bbox_obb.heading) ? raw.bbox_obb.heading : 0;
     return {
         id: typeof raw.id === "string" ? raw.id : "",
-        label: typeof raw.label === "string" && raw.label ? raw.label : "unlabeled",
+        label:
+            typeof raw.label === "string" && raw.label
+                ? raw.label.slice(0, LABEL_MAX_LENGTH)
+                : "unlabeled",
         labelIndex: finite(raw.labelIndex) ? raw.labelIndex : null,
         confidence: finite(raw.confidence) ? raw.confidence : 0,
         center,
@@ -216,10 +223,19 @@ export function parseSidecar(raw: unknown): Sidecar {
         );
     }
     const boxes: LabelBox[] = [];
+    // A box id keys the list and the selection, so it is unique: an empty or repeated id becomes
+    // `box_<n>` (with a suffix when that name is taken too).
+    const usedIds = new Set<string>();
     raw.detections.forEach((entry, index) => {
         const box = parseBox(entry);
         if (!box) return;
-        boxes.push({ ...box, id: box.id || `box_${index + 1}` });
+        let id = box.id;
+        if (!id || usedIds.has(id)) {
+            id = `box_${index + 1}`;
+            for (let suffix = 2; usedIds.has(id); suffix += 1) id = `box_${index + 1}_${suffix}`;
+        }
+        usedIds.add(id);
+        boxes.push({ ...box, id });
     });
     const options = isRecord(raw.options) ? raw.options : {};
     const source = isRecord(raw.source) ? raw.source : {};

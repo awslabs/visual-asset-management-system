@@ -3,8 +3,8 @@
     "suites": {
         "backendPipelines/analysis/pointCloudLabeling/container/tests": {
             "extraRequirements": {
-                "reason": "The viewer tile and detector tests build point arrays with NumPy, which the GPU image carries; the container directory has no requirements file of its own, because its Python set comes from the upstream project's lock inside the image. Pinned at backendPipelines/ci/requirements-imageto3d.txt's version.",
-                "requirements": ["numpy==2.5.5"]
+                "reason": "The viewer tile and detector tests build point arrays with NumPy, which the GPU image carries; the container directory has no requirements file of its own, because its Python set comes from the upstream project's lock inside the image. Pinned at the version the GPU image installs.",
+                "requirements": ["numpy==1.26.4"]
             }
         },
         "backendPipelines/addon/conversion/mirisUpload/container/tests": {

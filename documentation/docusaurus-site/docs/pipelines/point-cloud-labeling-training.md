@@ -45,6 +45,12 @@ Run every step on the instance, in a clone of the upstream project at the commit
         "https://zenodo.org/records/7948116/files/craslabannotated.zip?download=1"
     ```
 
+    Compare the archive with the checksum shown on the Zenodo record's file list before you convert it:
+
+    ```bash
+    md5sum data/craslab/craslabannotated.zip
+    ```
+
 2. Convert the per-point labels into box-annotated training scenes:
 
     ```bash

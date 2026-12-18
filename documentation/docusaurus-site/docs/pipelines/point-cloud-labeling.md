@@ -108,7 +108,7 @@ aws s3 cp model.pth s3://<weights-bucket>/weights/model.pth
 
 Put the key and the SHA-256 in `weights.models.fcaf3d_scannet`, then deploy. If the bucket is versioned, copy the object's `VersionId` into `versionId` to pin the exact file.
 
-When `weights.existingBucketName` is empty, the pipeline's nested stack creates the bucket. It is private, versioned, TLS-only, blocks public access, uses the deployment's customer managed key when one is configured, and is retained when the stack is deleted. When you name an existing bucket, the job role receives read access to the configured keys in that bucket and nothing else.
+When `weights.existingBucketName` is empty, the pipeline's nested stack creates the bucket. It is private, versioned, TLS-only, blocks public access, uses the deployment's customer managed key when one is configured, and is retained when the stack is deleted. When you name an existing bucket, the job role receives read access to the configured keys in that bucket and nothing else. The job role has no permission on any key other than the deployment's, so the weights objects must be encrypted with SSE-S3 or with the deployment's customer managed key. An object encrypted with a different AWS KMS key cannot be read, and the run fails when the container downloads the weights.
 
 ### Integrity
 
@@ -440,9 +440,15 @@ The job role reads the asset buckets, and the input at its launch version. It wr
 
 The container confines the input key to the asset root, reads the weights from a local path with no URL, loads them in weights-only mode, hardens its environment and runs as a non-root user.
 
+The native readers that parse an uploaded file (laspy with lazrs, pye57 and trimesh) run in the same process that holds the job role's credentials. The upstream project runs its readers in a separate process without credentials. A parse step without credentials is a possible follow-up. Until then, treat an uploaded point cloud as untrusted input to a process that can read the asset buckets, and keep `maxInputFileBytes` and the upload permissions in line with that.
+
+## Image Build Inputs
+
+The container image is built from the pinned upstream commit and from base images pinned by digest. The upstream Dockerfile fetches its one git dependency by commit and checks it, and its one download carries a checksum. It installs torch, the OpenMMLab packages (mmengine, mmcv, mmdet and mmdet3d) and a few other packages by version, without hashes, and the packages they depend on resolve when the image builds. Two builds of one commit can therefore differ in those packages. The pin audit that runs on each synth reads base images, git fetches and downloads; it does not read the pip installs. To fix the transitive packages, build the image once, record its package list, and keep that image.
+
 ## Partitions
 
-The pipeline deploys on AWS Batch GPU compute in the private subnets with a NAT gateway. In the commercial and AWS GovCloud (US) partitions, `useCodeBuild: true` builds the image with AWS CodeBuild. The EU Sovereign Cloud template sets `useCodeBuild` to `false`, because AWS CodeBuild is not supported there, so the image is built with local Docker. Confirm that GPU instance families and public container registries are available in your partition before you enable the pipeline.
+The pipeline deploys on AWS Batch GPU compute in the private subnets with a NAT gateway. In the commercial and AWS GovCloud (US) partitions, `useCodeBuild: true` builds the image with AWS CodeBuild. The EU Sovereign Cloud template sets `useCodeBuild` to `false`, because AWS CodeBuild is not supported there, so the image is built with local Docker. Confirm that GPU instance families and public container registries are available in your partition before you enable the pipeline. The synth fetches the upstream project from GitHub and the image build pulls from public registries, so a partition without that internet access, such as the AWS China (`aws-cn`) partition and the ISO partitions, cannot build the image as shipped. In those partitions `useCodeBuild: true` only prints a warning at synth, so confirm that the image build works before you rely on it.
 
 ## Licenses
 

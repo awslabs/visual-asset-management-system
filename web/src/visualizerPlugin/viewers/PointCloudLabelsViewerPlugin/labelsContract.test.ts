@@ -4,6 +4,7 @@
  */
 
 import {
+    LABEL_MAX_LENGTH,
     LabelsFormatError,
     isSidecarPossiblyStale,
     parseSidecar,
@@ -147,5 +148,49 @@ describe("staleness", () => {
         expect(tilesFromAnotherRun({ pipelineExecutionId: null }, { executionId: "b" })).toBe(
             false
         );
+    });
+});
+
+describe("parseSidecar ids and labels", () => {
+    it("gives a repeated box id a name of its own, so the box list keys stay unique", () => {
+        const sidecar = parseSidecar(
+            makeSidecar([
+                makeDetection("a", "chair", 0.9),
+                makeDetection("a", "chair", 0.8),
+                makeDetection("", "desk", 0.7),
+                makeDetection("box_2", "door", 0.6),
+            ])
+        );
+        const ids = sidecar.boxes.map((box) => box.id);
+        expect(ids).toEqual(["a", "box_2", "box_3", "box_4"]);
+        expect(new Set(ids).size).toBe(ids.length);
+    });
+
+    it("keeps one box per repeated id when many repeat", () => {
+        const sidecar = parseSidecar(
+            makeSidecar(Array.from({ length: 50 }, () => makeDetection("same", "chair", 0.9)))
+        );
+        expect(new Set(sidecar.boxes.map((box) => box.id)).size).toBe(50);
+    });
+
+    it("cuts a class label to the pipeline's own length", () => {
+        const long = "x".repeat(LABEL_MAX_LENGTH + 40);
+        const sidecar = parseSidecar(makeSidecar([makeDetection("a", long, 0.9)]));
+        expect(sidecar.boxes[0].label).toHaveLength(LABEL_MAX_LENGTH);
+        // Control: a label inside the limit is kept as it is.
+        const kept = parseSidecar(makeSidecar([makeDetection("b", "chair", 0.9)]));
+        expect(kept.boxes[0].label).toBe("chair");
+    });
+});
+
+describe("parseTileIndex empty tiles", () => {
+    it("does not list a tile with no points", () => {
+        const [overview, detail] = makeIndex().tiles as any[];
+        const index = parseTileIndex(
+            makeIndex({
+                tiles: [overview, { ...detail, file: "empty.bin", pointCount: 0 }, detail],
+            })
+        );
+        expect(index.tiles.map((tile) => tile.file)).toEqual(["overview.bin", "detail_0000.bin"]);
     });
 });

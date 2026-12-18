@@ -136,8 +136,6 @@ describe("Point Cloud Labeling with the shared key on", () => {
         const s = pclSynth(name, true);
         // Control: the key statements are there to be read.
         expect(kmsStatements(s).length).toBeGreaterThan(0);
-        // kms:CreateGrant is the one creation action the shared helper gives a data-plane role; it is
-        // what S3 and ECR need to use the key on the role's behalf.
         const administrative =
             /^kms:(Create|Delete|Disable|Enable|Put|Schedule|Update|Revoke|Retire|Tag|Untag)/;
         const actions = kmsStatements(s).flatMap((st) => actionsOf(st));
@@ -145,6 +143,38 @@ describe("Point Cloud Labeling with the shared key on", () => {
             []
         );
     });
+
+    test.each(ALL_TEMPLATES)(
+        "%s: the container job role holds only the key actions S3 reads and writes need",
+        (name) => {
+            const s = pclSynth(name, true);
+            const jobRole = ofType(s, "AWS::IAM::Role").find((r) =>
+                r.logicalId.includes("PointCloudLabelingJobRole")
+            );
+            // Control: the role is found and carries its inline policies.
+            expect(jobRole).toBeDefined();
+            const statements = ((jobRole!.properties.Policies ?? []) as any[])
+                .flatMap((p) => p.PolicyDocument.Statement)
+                .filter((st) => st.Effect === "Allow");
+            const keyStatements = statements.filter((st) =>
+                actionsOf(st).some((a) => a.startsWith("kms:"))
+            );
+            expect(keyStatements.length).toBeGreaterThan(0);
+            const keyActions = new Set(keyStatements.flatMap((st) => actionsOf(st)));
+            for (const forbidden of [
+                "kms:CreateGrant",
+                "kms:ListKeys",
+                "kms:ListAliases",
+                "kms:Encrypt",
+                "kms:ReEncrypt*",
+            ]) {
+                expect(keyActions.has(forbidden)).toBe(false);
+            }
+            for (const needed of ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"]) {
+                expect(keyActions.has(needed)).toBe(true);
+            }
+        }
+    );
 
     test.each(ALL_TEMPLATES)(
         "%s: the pipeline stack builds with the key on and Nag is clean",
