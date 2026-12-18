@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Pipelines** The SYSTEM GenAI metadata pipeline's 3D render step answers an input its reader cannot read, such as a text file named `.las` or `.ply`, a STEP file with no geometry, or an E57 or Draco file its library rejects, with its normal result: the render is skipped (`renderSkipped: "error"`), the analysis manifest carries the warning `The input could not be read as a <extension> file (<error type>)`, and the function logs it with a shortened detail at WARNING, instead of ending in an unhandled error with a traceback. A fault after the file was read, and any other load fault, still fails the step. ([#2666](https://github.com/awslabs/visual-asset-management-system/issues/2666))
+
 ### Chores
 
 -   **Security** Dependency update to resolve a security advisory: `vite` 8.3.7 (`web/` build tooling and development server; GHSA-p4f5-76q4-ffq7), with its `postcss` and `source-map-js` dependencies. Lockfile and exact pin only. (issue #2819)
