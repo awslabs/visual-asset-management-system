@@ -116,6 +116,6 @@ describe("planTiles", () => {
     });
 
     it("states the budget the viewer holds", () => {
-        expect(POINT_BUDGET).toBe(3_000_000);
+        expect(POINT_BUDGET).toBe(5_000_000);
     });
 });

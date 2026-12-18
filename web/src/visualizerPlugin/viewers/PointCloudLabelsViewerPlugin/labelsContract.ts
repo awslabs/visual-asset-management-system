@@ -11,7 +11,11 @@
  * of the pipeline in `backendPipelines/analysis/pointCloudLabeling/`; change both together.
  */
 
-/** The folder inside the file's viewer data that holds the tile set. */
+/**
+ * The folder inside the file's viewer data that holds the tile set. The pipeline's copies are
+ * `FOLDER_NAME` in `backendPipelines/analysis/pointCloudLabeling/container/src/vams_pointcloud_labeling/viewer_tiles.py`
+ * and `VIEWER_TILES_FOLDER` in `pclLaunchOptions` of the pipeline's Lambda folder.
+ */
 export const POINT_CLOUD_LABELS_FOLDER = "PointCloudLabels";
 
 /** The index file of the tile set, inside the folder. */

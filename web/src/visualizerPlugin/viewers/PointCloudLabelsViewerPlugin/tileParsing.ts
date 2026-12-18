@@ -9,8 +9,19 @@
 
 import { POINT_FORMAT_STRIDE, PointFormat, TileEntry, TileIndex } from "./labelsContract";
 
-/** The most points the viewer holds in memory at once, the overview included. */
-export const POINT_BUDGET = 3_000_000;
+/**
+ * The most points the viewer holds in memory at once, the overview included. It equals the cap the
+ * pipeline puts on a tile set (`MAX_TILED_POINTS` in
+ * `backendPipelines/analysis/pointCloudLabeling/container/src/vams_pointcloud_labeling/viewer_tiles.py`),
+ * so a set the pipeline wrote always loads whole; a larger set skips the detail tiles that do not fit.
+ *
+ * Memory at the full budget, in the browser's JavaScript heap, per point: positions 12 bytes, stored
+ * colour 12, intensity 4, and a 12 byte colour buffer for the intensity and height modes (colour mode
+ * reuses the stored array). That is 28 bytes in colour mode and at most 40 bytes, so up to 140 MB and
+ * at most 200 MB at 5,000,000 points; the GPU holds a further 24 bytes per point (120 MB). The levels
+ * are disjoint, so the overview and the detail tiles are drawn together without drawing a point twice.
+ */
+export const POINT_BUDGET = 5_000_000;
 
 export interface TilePoints {
     /** x, y, z per point, local to the tile set's origin */
