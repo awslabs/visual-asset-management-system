@@ -177,6 +177,10 @@ API_DATABASE_WORKFLOWS = "/database/{databaseId}/workflows"
 API_DATABASE_WORKFLOW = "/database/{databaseId}/workflows/{workflowId}"
 API_WORKFLOW_TRIGGERS = "/database/{databaseId}/workflows/{workflowId}/triggers"
 API_WORKFLOW_TRIGGER = "/database/{databaseId}/workflows/{workflowId}/triggers/{triggerType}"
+# A trigger's `excludeAssetCapabilities`: the id shape and per-trigger limit the API enforces
+# (backend models/workflows.py). The CLI checks them only to fail before a request; the API decides.
+TRIGGER_EXCLUDE_CAPABILITY_ID_PATTERN = r"^[a-z][a-zA-Z0-9]{2,63}$"
+MAX_TRIGGER_EXCLUDE_CAPABILITIES = 16
 
 # Workflow execution API Endpoints
 # Asset-scoped execution list (kept for per-asset history views).
