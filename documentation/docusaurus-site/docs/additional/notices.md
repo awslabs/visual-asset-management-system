@@ -292,6 +292,10 @@ These points call for a note:
 
 The per-package list is in the repository's `NOTICE.md`.
 
+### Point Cloud Labels Viewer Notice
+
+The Point Cloud Labels Viewer ports parts of the browser viewer of the [sample-point-cloud-object-detection-on-aws](https://github.com/aws-samples/sample-point-cloud-object-detection-on-aws) project (commit `7bb113336d5d25931524100ef669dade11f99f53`, MIT-0): the colour modes and tile layout, the label colour hash, the oriented-box drawing and the viewer controls. VAMS rewrote the code for plain three.js, which it takes from the Three.js viewer's bundle, and added no npm dependency. MIT-0 requires no attribution; VAMS records the source here and in `NOTICE.md`.
+
 ### GPL-Licensed Mesh Repair Components
 
 The Image to 3D pipeline's print-readiness cleanup runs a ladder of mesh repair backends. Two of them — `trimesh` (MIT) and `manifold3d` (Apache-2.0) — are permissively licensed. The other two, **pymeshfix** (0.18.1) and **PyMeshLab** (2025.7.post1), are licensed under GPL-3.0. All four packages are installed in every Image to 3D container image, and the `REPAIR_BACKENDS` pipeline setting selects which of them a given run uses. That setting defaults to the full ladder, so the GPL-3.0 backends run whenever the permissively licensed rungs leave a mesh unrepaired, unless an operator narrows the selection to the permissively licensed backends.

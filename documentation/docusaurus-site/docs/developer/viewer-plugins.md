@@ -404,6 +404,12 @@ const url = auxiliaryPreviewStreamUrl(
 );
 ```
 
+A viewer can read several files of that data. The Point Cloud Labels Viewer reads the tile set of the Point Cloud Labeling pipeline, `PointCloudLabels/index.json` and the tile files the index names, with the same helper, and sends the `Authorization` header from `getDualAuthorizationHeader()` as the Potree viewer's loader does. It words a failure with `streamResponseFailure` and `describeStreamFailure` from `core/streamFailure.ts`, and treats a `404` on the index as "no tiles", not as an error. A file that sits beside the point cloud in the asset, such as the pipeline's `<file name>.detections.json` sidecar, is read through `fetchPresignedFile` in `core/presignedFetch.ts`, which presigns it through the authorized download route; the viewer passes `assetVersionId` and leaves `versionId` out, because the other file has versions of its own.
+
+### Reusing the Three.js Bundle
+
+A viewer that draws with plain three.js does not add `three` to `web/package.json` or ship a second copy. It points `dependencyManager` at `./viewers/ThreeJSViewerPlugin/dependencies` (`ThreeJSDependencyManager.loadThreeJS`), and reads `THREE` and `OrbitControls` from `window.THREEBundle` after the load resolves. It keeps its own references and never deletes `window.THREE` or `window.THREEBundle`: the Three.js viewer does that when it unmounts. Add the viewer's id to the `viewerIds` list in `web/customInstalls/threejs/install.js`, so the bundle is built when only that viewer is enabled. The Point Cloud Labels Viewer (`PointCloudLabelsViewerPlugin/`) is the example: `PointCloudScene.ts` is the one file that touches three.js, and the parsing, box math and filters are pure modules with Jest tests.
+
 ### Custom Parameters
 
 Viewers can access custom parameters from their configuration:

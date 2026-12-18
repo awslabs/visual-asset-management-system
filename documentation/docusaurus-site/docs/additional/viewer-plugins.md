@@ -1,6 +1,6 @@
 # Viewer Plugins
 
-VAMS includes a plugin-based viewer architecture with 26 built-in viewer plugins for visualizing 3D models, point clouds, media files, documents, and data. This page provides a configuration reference for viewer plugins.
+VAMS includes a plugin-based viewer architecture with 27 built-in viewer plugins for visualizing 3D models, point clouds, media files, documents, and data. This page provides a configuration reference for viewer plugins.
 
 For the complete list of viewers, supported extensions, and extension-to-viewer mapping, see [File Viewers](../concepts/viewers.md).
 
@@ -38,6 +38,10 @@ The `tiff-tga-viewer` entry (`.tga`, `.tif`, `.tiff`) takes two `customParameter
 | `maxDecodePixels` | `100000000` | Most pixels (100 megapixels) decoded for one image or TIFF page. Checked from the header before decoding.                   |
 
 Above a cap, or when the file cannot be decoded (a truncated file, BigTIFF, TIFF stored in separate colour planes, old-style JPEG TIFF), the viewer shows the file's generated preview with a notice when one exists, a message that gives the reason when the preview exists but could not be loaded, and a plain message otherwise. Decoding runs in a same-origin web worker and falls back to the page when the worker cannot start; see [Viewer Plugin Development](../developer/viewer-plugins.md#decoding-in-a-web-worker-optional).
+
+### Point Cloud Labels Viewer
+
+The `point-cloud-labels-viewer` entry (`.e57`, `.las`, `.laz`, `.ply`, priority 2) has no `customParameters` and no feature restriction: the Point Cloud Labeling pipeline is switched on by `app.pipelines.usePointCloudLabeling`, not by a feature flag, and the viewer explains an unlabeled file instead of hiding itself. It draws with the Three.js viewer's bundle (`public/viewers/threejs/`), which the web build produces when either `threejs-viewer` or `point-cloud-labels-viewer` is enabled. Setting `"enabled": false` on both removes the bundle. The Potree viewer entry sets `autoSelect` so that `.las`, `.laz` and `.e57` files still open in Potree; the Point Cloud Labels Viewer is one choice in the viewer selector. See [File Viewers](../concepts/viewers.md#point-cloud-labels-viewer) for what it shows.
 
 ---
 
