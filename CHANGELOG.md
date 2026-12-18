@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Documentation** The NVIDIA GR00T fine-tuning pipeline page, `NOTICE.md` and the Notices page name the `nvidia/GR00T-N1.5-3B` base model's license as the NVIDIA License, link its `LICENSE` file and state its limits: research or evaluation use only for the model and the checkpoints fine-tuned from it, and redistribution only with a copy of the license. ([#2763](https://github.com/awslabs/visual-asset-management-system/issues/2763))
+
 ### Chores
 
 -   **Security** Dependency update to resolve a security advisory: `vite` 8.3.7 (`web/` build tooling and development server; GHSA-p4f5-76q4-ffq7), with its `postcss` and `source-map-js` dependencies. Lockfile and exact pin only. (issue #2819)
