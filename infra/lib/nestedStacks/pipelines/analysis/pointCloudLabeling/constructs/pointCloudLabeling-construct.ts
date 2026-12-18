@@ -65,6 +65,13 @@ const allowedInputFileExtensions = ".e57,.las,.laz,.ply";
 /** Where the workflow stages a run's output below an asset bucket's prefix. */
 const RUN_OUTPUT_KEY_PATTERN = "pipelines/*/*/output/*";
 
+/**
+ * Where the container writes viewer tiles in the auxiliary bucket: one folder per input file,
+ * {databaseId}/{file key}/preview/PointCloudLabels/. The folder name is declared once on each side: the
+ * container's viewer_tiles.FOLDER_NAME and the web package's POINT_CLOUD_LABELS_FOLDER.
+ */
+const VIEWER_TILES_KEY_PATTERN = "*/preview/PointCloudLabels/*";
+
 /** Characters that would widen an IAM resource ARN or start a policy variable. */
 const IAM_RESOURCE_UNSAFE_PATTERN = /[*?$]/;
 
@@ -199,6 +206,20 @@ export class PointCloudLabelingConstruct extends Construct {
                       ],
         });
 
+        // Viewer tiles: write only, only under the viewer tile folder of an input file. No read, no list,
+        // no delete. The KMS statement of the asset bucket policy covers the auxiliary bucket's key.
+        const viewerTilesPolicy = new iam.PolicyDocument({
+            statements: [
+                new iam.PolicyStatement({
+                    effect: iam.Effect.ALLOW,
+                    actions: s3WriteActions,
+                    resources: [
+                        `${props.storageResources.s3.assetAuxiliaryBucket.bucketArn}/${VIEWER_TILES_KEY_PATTERN}`,
+                    ],
+                }),
+            ],
+        });
+
         const stateCallbackPolicy = new iam.PolicyDocument({
             statements: [
                 new iam.PolicyStatement({
@@ -225,6 +246,7 @@ export class PointCloudLabelingConstruct extends Construct {
         // Job role: no managed policy. Image pull and log writing belong to the execution role.
         const inlinePolicies: { [name: string]: iam.PolicyDocument } = {
             AssetBucketPolicy: assetBucketPolicy,
+            ViewerTilesPolicy: viewerTilesPolicy,
             StateCallbackPolicy: stateCallbackPolicy,
         };
         if (configuredModels.length > 0) {
@@ -541,7 +563,7 @@ export class PointCloudLabelingConstruct extends Construct {
             [
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: "The container reads the input file of any asset in the registered asset buckets (the object is chosen per run, so the key is a wildcard under each bucket's asset prefix) and writes only under the output folders of the run area (pipelines/*/*/output/*); it has no write permission on asset files. The states:SendTask* actions are scoped to this account and Region because the callback handle is the run's own and its state machine ARN is not known when the role is created.",
+                    reason: "The container reads the input file of any asset in the registered asset buckets (the object is chosen per run, so the key is a wildcard under each bucket's asset prefix) and writes only under the output folders of the run area (pipelines/*/*/output/*) and, in the auxiliary bucket, only under an input file's viewer tile folder (*/preview/PointCloudLabels/*, put and abort-multipart only); it has no write permission on asset files and no read, list or delete permission on the auxiliary bucket. The states:SendTask* actions are scoped to this account and Region because the callback handle is the run's own and its state machine ARN is not known when the role is created.",
                 },
             ],
             true
