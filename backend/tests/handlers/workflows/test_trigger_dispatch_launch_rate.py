@@ -62,6 +62,8 @@ class Harness:
         self.dlq = []
         self.launches = []  # (time, asset)
         self.system_config = system_config
+        self.triggers = [TRIGGER]
+        self.asset_capabilities = {}  # asset id -> the capability ids its row holds now
         self.rng = random.Random(seed)
         self.sends = 0
         self.limiter = lt.LaunchRateLimiter(table, lambda: self.t)
@@ -76,11 +78,19 @@ class Harness:
 
     def invoke_execute(self, workflow_database_id, workflow_id, body):
         self.launches.append((self.t, body["outputAssetId"]))
+        wd._counters.add(dm.LAUNCHES_STARTED)
         return True
 
     def resolve(self, bucket, key, version_id="", binding=None, registration_bucket_id=""):
         asset = key.split("/")[1]
-        return ("db1", asset, "/" + key.split("/", 2)[2], "", "")
+        return ("db1", asset, "/" + key.split("/", 2)[2], "", "", self.asset_capabilities.get(asset))
+
+    def read_asset_row(self, table, database_id, asset_id, include_archived):
+        capabilities = self.asset_capabilities.get(asset_id)
+        row = {"databaseId": database_id, "assetId": asset_id}
+        if capabilities is not None:
+            row["assetCapabilities"] = capabilities
+        return row, False
 
     # -- driving ------------------------------------------------------------------------------------------
     def upload_message(self, asset, name):
@@ -92,7 +102,8 @@ class Harness:
         records = [{"messageId": f"m{i}", "body": body} for i, body in enumerate(bodies)]
         wd._workflow_row_cache.clear()
         with patch.object(wd, "_event_source_prefix", ""), \
-             patch.object(wd, "_list_fileupload_triggers", return_value=[TRIGGER]), \
+             patch.object(wd, "_list_fileupload_triggers", return_value=self.triggers), \
+             patch.object(wd, "read_asset_row", side_effect=lambda *a, **k: self.read_asset_row(*a, **k)), \
              patch.object(wd, "_resolve_asset_relative_key", side_effect=self.resolve), \
              patch.object(wd, "_invoke_execute", side_effect=self.invoke_execute), \
              patch.object(wd, "_launch_rate_limiter", self.limiter), \
@@ -406,3 +417,78 @@ class TestReplayChecks:
         assert wd._deferred_descriptor({"body": "not json but mentions vamsDeferredLaunch"}) is None
         assert wd._deferred_descriptor({"body": json.dumps({wd.DEFERRED_LAUNCH_KEY: {"a": 1}})}) == {"a": 1}
         assert wd._deferred_descriptor("junk") is None
+
+
+EXCLUDING_TRIGGER = {**TRIGGER, "triggerConfig": {**TRIGGER["triggerConfig"],
+                                                   "excludeAssetCapabilities": ["dataCatalogued"]}}
+
+
+def _replay(h, minutes_later=1000):
+    """Deliver every queued deferred launch once, `minutes_later` seconds on, as one invocation."""
+    h.t += minutes_later
+    due = [m for _, m in h.queue]
+    h.queue = []
+    h.deliver(due)
+
+
+@pytest.mark.unit
+class TestExclusionAndRateLimit:
+    def test_an_excluded_asset_never_counts_against_the_rate_and_a_plain_one_is_deferred(self, table):
+        """One upload batch: an excluded asset, then two plain assets, with one launch a minute. The excluded
+        file takes no slot (the first plain asset launches), the second plain asset is deferred, and each
+        outcome is counted once."""
+        h = Harness(table, _rate(perWorkflowPerMinute=1))
+        h.triggers = [EXCLUDING_TRIGGER]
+        h.asset_capabilities = {"a1": ["dataCatalogued"]}
+        h.deliver([h.upload_message("a1", "f0.glb"), h.upload_message("a2", "f1.glb"),
+                   h.upload_message("a3", "f2.glb")])
+        assert [asset for _, asset in h.launches] == ["a2"]
+        assert len(h.queue) == 1
+        assert json.loads(h.queue[0][1])[wd.DEFERRED_LAUNCH_KEY]["body"]["outputAssetId"] == "a3"
+        counts = wd._counters.snapshot()
+        assert counts[dm.LAUNCHES_EXCLUDED_BY_CAPABILITY] == 1
+        assert counts[dm.LAUNCHES_RATE_DEFERRED] == 1
+        assert counts[dm.LAUNCHES_STARTED] == 1
+        assert counts[dm.LAUNCHES_RATE_DEAD_LETTERED] == 0
+        # the one workflow counter row was raised once, by the launch that went ahead
+        rows = [r for r in table.scan()["Items"] if "|workflow|" in r["lockKey"]]
+        assert len(rows) == 1 and rows[0]["launchCount"] == 1
+
+    def test_a_deferred_launch_is_checked_against_the_exclusion_when_it_is_replayed(self, table):
+        """The asset gained the capability while its launch waited: the replay launches nothing, counts the
+        exclusion as a first attempt would, and does not defer again."""
+        h = Harness(table, _rate(perWorkflowPerMinute=1))
+        h.triggers = [EXCLUDING_TRIGGER]
+        h.deliver([h.upload_message("a1", "f0.glb"), h.upload_message("a2", "f1.glb")])
+        assert [asset for _, asset in h.launches] == ["a1"] and len(h.queue) == 1
+        h.asset_capabilities = {"a2": ["dataCatalogued"]}
+        _replay(h)
+        assert [asset for _, asset in h.launches] == ["a1"]
+        assert not h.queue and not h.dlq
+        counts = wd._counters.snapshot()
+        assert counts[dm.LAUNCHES_EXCLUDED_BY_CAPABILITY] == 1
+        assert counts[dm.LAUNCHES_RATE_DEFERRED] == 0 and counts[dm.LAUNCHES_STARTED] == 0
+
+    def test_a_deferred_launch_for_an_asset_that_stays_plain_still_launches(self, table):
+        h = Harness(table, _rate(perWorkflowPerMinute=1))
+        h.triggers = [EXCLUDING_TRIGGER]
+        h.deliver([h.upload_message("a1", "f0.glb"), h.upload_message("a2", "f1.glb")])
+        _replay(h)
+        assert sorted(asset for _, asset in h.launches) == ["a1", "a2"]
+        assert wd._counters.snapshot()[dm.LAUNCHES_EXCLUDED_BY_CAPABILITY] == 0
+
+    def test_a_replay_without_any_exclusion_reads_no_asset_row(self, table):
+        h = Harness(table, _rate(perWorkflowPerMinute=1))
+        h.deliver([h.upload_message("a1", "f0.glb"), h.upload_message("a2", "f1.glb")])
+        h.read_asset_row = MagicMock(side_effect=AssertionError("no asset read"))
+        _replay(h)
+        assert h.read_asset_row.call_count == 0
+        assert len(h.launches) == 2
+
+    def test_an_unreadable_asset_row_on_replay_launches(self, table):
+        h = Harness(table, _rate(perWorkflowPerMinute=1))
+        h.triggers = [EXCLUDING_TRIGGER]
+        h.deliver([h.upload_message("a1", "f0.glb"), h.upload_message("a2", "f1.glb")])
+        h.read_asset_row = MagicMock(side_effect=RuntimeError("read failed"))
+        _replay(h)
+        assert sorted(asset for _, asset in h.launches) == ["a1", "a2"]

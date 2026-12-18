@@ -36,7 +36,7 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY,
 )
 from common.batchItemFailures import batch_item_identifier, with_batch_item_failures
-from common.fileAttribution import RegistrationUnavailableError, attribute_object, binding_of
+from common.fileAttribution import RegistrationUnavailableError, attribute_object, binding_of, read_asset_row
 from common.indexerEvents import stamped_bucket_id
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
 from common.workflows import triggerMatching as tm
@@ -448,6 +448,30 @@ def _admit_launch(workflow_database_id, workflow_id, body, defer_count=0):
         return True
 
 
+def _replay_is_excluded(workflow_rows, body):
+    """Whether every enabled fileUpload trigger of the workflow excludes the launch's asset as the asset is
+    now. The descriptor does not say which trigger sent it, so one trigger that does not exclude the asset
+    keeps the launch. The asset row is read only when every such trigger names a capability exclusion; a
+    workflow with no exclusion reads nothing. A row that cannot be read keeps the launch (fail open)."""
+    if not workflow_rows or any(
+            not (row.get("triggerConfig") or {}).get("excludeAssetCapabilities") for row in workflow_rows):
+        return False
+    database_id, asset_id = body.get("outputDatabaseId"), body.get("outputAssetId")
+    if not isinstance(database_id, str) or not isinstance(asset_id, str) or not database_id or not asset_id:
+        return False
+    try:
+        row, _archived = read_asset_row(asset_storage_table, database_id, asset_id, False)
+    except Exception as e:
+        logger.info(f"Could not read asset {database_id}:{asset_id} to re-check a deferred launch's "
+                    f"capability exclusion (launching): {e}")
+        return False
+    capabilities = (row or {}).get("assetCapabilities")
+    if not isinstance(capabilities, list):
+        return False
+    capabilities = [c for c in capabilities if isinstance(c, str)]
+    return all(tm.trigger_excludes_asset(trigger_row, capabilities) for trigger_row in workflow_rows)
+
+
 def _replay_deferred_launch(descriptor, trigger_rows):
     """Run one deferred launch descriptor taken from the dispatch queue. Returns 1 when the workflow was
     launched, else 0. The descriptor is checked before use: a message that is not a well-formed launch of a
@@ -464,13 +488,22 @@ def _replay_deferred_launch(descriptor, trigger_rows):
             or isinstance(defer_count, bool) or not isinstance(defer_count, int) or defer_count < 0):
         logger.warning("Ignoring a deferred launch with an unknown shape")
         return 0
-    still_triggered = any(
-        row.get("workflowDatabaseId") == workflow_database_id and row.get("workflowId") == workflow_id
-        and row.get("enabled") is not False for row in trigger_rows)
+    workflow_rows = [
+        row for row in trigger_rows
+        if row.get("workflowDatabaseId") == workflow_database_id and row.get("workflowId") == workflow_id
+        and row.get("enabled") is not False]
+    still_triggered = bool(workflow_rows)
     if not still_triggered or not _workflow_is_dispatchable(workflow_database_id, workflow_id):
         logger.info(f"Dropping a deferred launch of workflow {workflow_database_id}:{workflow_id}: it no "
                     "longer has an enabled trigger, or the workflow is archived, disabled or missing")
         _counters.add(dm.LAUNCHES_NOT_DISPATCHABLE)
+        return 0
+    # The asset may have gained a capability the trigger excludes while the launch waited; an excluded
+    # replay ends as an excluded first attempt does: counted, nothing launched, no skip record.
+    if _replay_is_excluded(workflow_rows, body):
+        logger.info(f"Dropping a deferred launch of workflow {workflow_database_id}:{workflow_id}: the asset "
+                    "now holds a capability the trigger excludes")
+        _counters.add(dm.LAUNCHES_EXCLUDED_BY_CAPABILITY)
         return 0
     # A launch that ran out of deferrals sits in the dead-letter queue with its reason. A redrive brings it
     # back here with the count it had; it starts again with a full budget, so one redrive launches the
