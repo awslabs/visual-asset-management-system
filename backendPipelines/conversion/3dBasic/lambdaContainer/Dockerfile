@@ -125,10 +125,15 @@ WORKDIR /var/task
 # The conversion code layer is the same as the other targets': the same requirements export (installed
 # by hash with the image's own Python) and the same modules, so the worker, size checks and logging are
 # one copy. The Assimp binary is not carried over; this target reads no FBX.
-# The Debian base carries no boto3 (the Amazon Linux Lambda base does), so the SDK's four packages are
-# installed from requirements-native-cad.txt, by hash, in the same layer.
-COPY requirements.txt requirements-native-cad.txt ./
-RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r requirements.txt -r requirements-native-cad.txt
+COPY requirements.txt ./
+RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r requirements.txt
+# The Debian base carries no boto3 (the Amazon Linux Lambda base does). Its pins are their own project and
+# lock, native_cad_deps/ (uv.lock and pyproject.toml stay out of the build context through .dockerignore),
+# because botocore requires python-dateutil below 3 and the lock above must not change. They are installed
+# by hash after the requirements above, in this stage only; python-dateutil is therefore the SDK's version
+# here, which the conversion code does not mind.
+COPY native_cad_deps/requirements.txt ./requirements-native-cad.txt
+RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r requirements-native-cad.txt
 COPY . .
 
 # The converter lives in its own virtual environment: it bundles an OpenUSD that conflicts with other

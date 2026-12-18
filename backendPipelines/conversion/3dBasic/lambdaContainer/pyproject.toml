@@ -23,17 +23,8 @@ dependencies = [
 step = [
     "cascadio>=0.1.1,<0.2",
 ]
-# The AWS SDK of the native CAD target (the `batch-cad` stage): the Amazon Linux Lambda base image carries
-# boto3 and the Debian base does not. Installed only by that stage, from requirements-native-cad.txt
-# (`uv export --only-group native-cad`), beside requirements.txt.
-native-cad = [
-    "boto3>=1.43.126,<2",
-    "botocore>=1.43.126,<2",
-    "s3transfer>=0.19.3,<0.20",
-    "urllib3>=2.8.0,<3",
-]
 
-# The image installs the committed, hashed requirements.txt, requirements-step.txt and requirements-native-cad.txt with pip, which
+# The image installs the committed, hashed requirements.txt and requirements-step.txt with pip, which
 # are exported from uv.lock; uv is a development and CI tool only and is not part of the image.
 [tool.uv]
 package = false

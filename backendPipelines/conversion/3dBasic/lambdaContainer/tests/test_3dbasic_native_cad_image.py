@@ -135,9 +135,12 @@ class TestTheConverterWheel:
         assert all("/opt/cad-venv/bin/pip" in i for i in installs), installs
 
     def test_the_main_interpreter_installs_only_the_hashed_requirements_export(self):
+        # Two installs by hash into the main interpreter: the container's requirements.txt, then the AWS SDK's
+        # requirements from native_cad_deps (see TestTheSdkRequirements).
         plain = [i for i in _cad_stage() if i.startswith("RUN python -m pip install")]
-        assert len(plain) == 1
-        assert "--require-hashes" in plain[0] and "-r requirements.txt" in plain[0]
+        assert len(plain) == 2
+        assert all("--require-hashes" in line for line in plain)
+        assert "-r requirements.txt" in plain[0] and "-r requirements-native-cad.txt" in plain[1]
 
 
 @pytest.mark.unit
@@ -185,16 +188,17 @@ class TestTheRuntimeUser:
 
 @pytest.mark.unit
 class TestTheSdkRequirements:
-    """The AWS SDK of the stage is the ``native-cad`` dependency group of the lock, exported with hashes."""
+    """The AWS SDK of the stage is its own project and lock (``native_cad_deps``), exported with hashes, and the
+    lock of the Lambda and standard Batch images does not know it."""
 
     def _group_closure(self):
         import tomllib
-        base = DOCKERFILE.parent
+        base = DOCKERFILE.parent / "native_cad_deps"
         with open(base / "uv.lock", "rb") as handle:
             packages = {p["name"]: p for p in tomllib.load(handle)["package"]}
         with open(base / "pyproject.toml", "rb") as handle:
             project = tomllib.load(handle)["project"]["name"]
-        todo = [d["name"] for d in packages[project]["dev-dependencies"]["native-cad"]]
+        todo = [d["name"] for d in packages[project]["dependencies"]]
         seen = set()
         while todo:
             name = todo.pop()
@@ -205,15 +209,19 @@ class TestTheSdkRequirements:
         return {name: packages[name]["version"] for name in seen}
 
     def test_the_file_is_the_lock_export_of_the_group(self):
-        text = (DOCKERFILE.parent / "requirements-native-cad.txt").read_text(encoding="utf-8")
-        assert "uv export --frozen --no-emit-project --only-group native-cad --no-annotate" in text.splitlines()[1]
+        text = (DOCKERFILE.parent / "native_cad_deps" / "requirements.txt").read_text(encoding="utf-8")
+        assert "uv export --frozen --no-emit-project --no-dev --no-annotate -o requirements.txt" in text.splitlines()[1]
         pins = dict(re.findall(r"(?m)^([A-Za-z0-9._-]+)==([^\s;]+)", text))
         assert pins == self._group_closure()
         assert {"boto3", "botocore", "s3transfer", "urllib3"} <= set(pins)
 
     def test_every_pin_has_a_hash_and_the_stage_installs_it_by_hash(self):
-        text = (DOCKERFILE.parent / "requirements-native-cad.txt").read_text(encoding="utf-8")
+        text = (DOCKERFILE.parent / "native_cad_deps" / "requirements.txt").read_text(encoding="utf-8")
         blocks = [b for b in re.split(r"(?m)^(?=[A-Za-z0-9])", text) if b.strip() and not b.startswith("#")]
         assert blocks and all(re.search(r"--hash=sha256:[0-9a-f]{64}", block) for block in blocks)
         install = [i for i in _cad_stage() if i.startswith("RUN python -m pip install")]
-        assert len(install) == 1 and "-r requirements-native-cad.txt" in install[0] and "--require-hashes" in install[0]
+        assert len(install) == 2
+        assert "-r requirements.txt" in install[0] and "-r requirements-native-cad.txt" in install[1]
+        for line in install:
+            assert "--require-hashes" in line and "--no-deps" in line and "--only-binary=:all:" in line
+        assert "COPY native_cad_deps/requirements.txt ./requirements-native-cad.txt" in _cad_stage()

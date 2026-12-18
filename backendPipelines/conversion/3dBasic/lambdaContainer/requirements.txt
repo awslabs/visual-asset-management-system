@@ -143,18 +143,18 @@ pillow==13.0.0 ; sys_platform == 'darwin' or sys_platform == 'linux' \
 pycollada==0.9.3 ; sys_platform == 'darwin' or sys_platform == 'linux' \
     --hash=sha256:636e6496f60987586db82455ea7bbd9ade775e8181c6590c83b698b6cd53a9f5 \
     --hash=sha256:c34d6dcf0fe2eba5896f71c96d37a1c0fe1a61f08440fa0cfcec3dc2895d3302
-python-dateutil==2.9.0.post0 ; sys_platform == 'darwin' or sys_platform == 'linux' \
-    --hash=sha256:37dd54208da7e1cd875388217d5e00ebd4179249f90fb72437e91a35459a0ad3 \
-    --hash=sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427
-six==1.17.0 ; sys_platform == 'darwin' or sys_platform == 'linux' \
-    --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274 \
-    --hash=sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81
+python-dateutil==4.0.0 ; sys_platform == 'darwin' or sys_platform == 'linux' \
+    --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c \
+    --hash=sha256:d7295ff14fdc0f92f662100bfb6c551d160ca090f2939f1ec5b9794265c03f06
 trimesh==5.2.1 ; sys_platform == 'darwin' or sys_platform == 'linux' \
     --hash=sha256:3719598aea815f47ae2d08d02b8009eba3921f05847332df16a7fffd74dcb08e \
     --hash=sha256:ba4b5dbdf030bbffbb6337d9c67595435a8d1f224f23eb6500e9662f42a3c5df
 typing-extensions==4.16.0 ; sys_platform == 'darwin' or sys_platform == 'linux' \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
+tzdata==2026.6 ; sys_platform == 'darwin' or sys_platform == 'linux' \
+    --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec \
+    --hash=sha256:85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d
 usd-core==26.11 ; sys_platform == 'darwin' or sys_platform == 'linux' \
     --hash=sha256:24d8bdedc4696cdde55b31f7dcb934dcc2deab33f6f7aaa35db221cc4787cb4b \
     --hash=sha256:543ea11f24416aa98e3d956374c6c443b8d621348708ef4711c02b7fb452e8db \
