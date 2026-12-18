@@ -190,8 +190,61 @@ describe("Point Cloud Labeling construct", () => {
             );
             expect(writes.length).toBeGreaterThan(0);
             for (const statement of writes) {
-                expect(JSON.stringify(statement.Resource)).toContain("pipelines/*/*/output/*");
+                const resource = JSON.stringify(statement.Resource);
+                expect(
+                    resource.includes("pipelines/*/*/output/*") ||
+                        resource.includes("/preview/PointCloudLabels/*")
+                ).toBe(true);
             }
+        });
+
+        describe("viewer tiles", () => {
+            const tileStatements = () =>
+                allowStatements(template).filter((s) =>
+                    JSON.stringify(s.Resource ?? "").includes("/preview/PointCloudLabels/")
+                );
+
+            test("the job role may put and abort a multipart upload under the tile folder, nothing else", () => {
+                const found = tileStatements();
+                expect(found).toHaveLength(1);
+                expect(actionsOf(found[0]).sort()).toEqual([
+                    "s3:AbortMultipartUpload",
+                    "s3:PutObject",
+                ]);
+                const resources = Array.isArray(found[0].Resource)
+                    ? found[0].Resource
+                    : [found[0].Resource];
+                expect(resources).toHaveLength(1);
+                expect(JSON.stringify(resources[0])).toContain("/*/preview/PointCloudLabels/*");
+            });
+
+            test("the tile grant is its own policy of the job role, not part of the asset bucket policy", () => {
+                const roles = Object.entries(template.findResources("AWS::IAM::Role")).filter(
+                    ([id]) => /PointCloudLabelingJobRole/.test(id)
+                ) as Array<[string, any]>;
+                const policies = roles[0][1].Properties.Policies as any[];
+                const tiles = policies.find((p) => p.PolicyName === "ViewerTilesPolicy");
+                expect(tiles).toBeDefined();
+                expect(tiles.PolicyDocument.Statement).toHaveLength(1);
+                const assets = policies.find((p) => p.PolicyName === "AssetBucketPolicy");
+                expect(JSON.stringify(assets)).not.toContain("PointCloudLabels");
+            });
+
+            test("no statement grants anything but put and abort on the tile folder", () => {
+                const other = tileStatements().filter((s) =>
+                    actionsOf(s).some(
+                        (a) => !["s3:PutObject", "s3:AbortMultipartUpload"].includes(a)
+                    )
+                );
+                expect(other).toEqual([]);
+            });
+
+            test("the job role keeps a KMS data-key statement for the encrypted buckets", () => {
+                const kms = allowStatements(template).filter((s) =>
+                    actionsOf(s).includes("kms:GenerateDataKey*")
+                );
+                expect(kms.length).toBeGreaterThan(0);
+            });
         });
 
         test("the job role reads the configured weights object and nothing more of that bucket", () => {
