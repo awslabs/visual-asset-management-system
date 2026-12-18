@@ -1133,7 +1133,7 @@ class TestTriggerCapabilityExclusion:
         assert result.exit_code != 0
         assert body is None
 
-    @pytest.mark.parametrize('ids', [['Bad-id'], ['ab'], ['testCapA', 'testCapA'],
+    @pytest.mark.parametrize('ids', [['Bad-id'], ['ab'], ['testCapA\n'], ['testCapA', 'testCapA'],
                                      [f'testCap{chr(97 + i)}' for i in range(17)]])
     def test_an_invalid_list_is_refused_before_any_request(self, cli_runner, generic_command_mocks, ids):
         extra = [arg for i in ids for arg in ('--exclude-asset-capability', i)]
@@ -1182,3 +1182,11 @@ class TestTriggerCapabilityExclusion:
             result = cli_runner.invoke(cli, ['workflow', 'trigger', 'list', '-d', 'db1', '-w', 'wf1'])
         assert 'fileUpload (enabled=True) excludes capabilities: testCapA' in result.output
         assert 'fileUpload#b (enabled=True)\n' in result.output + '\n'
+
+
+    def test_the_set_help_warns_that_a_set_replaces_the_filters_and_templates(self, cli_runner):
+        result = cli_runner.invoke(cli, ['workflow', 'trigger', 'set', '--help'])
+        assert result.exit_code == 0
+        flat = ' '.join(result.output.split())
+        assert "'trigger set' replaces the whole trigger" in flat
+        assert "workflow trigger get" in flat

@@ -211,8 +211,13 @@ vamscli workflow trigger set -d my-db -w my-workflow \
 vamscli workflow trigger set -d my-db -w my-workflow \
     --default-template-ids '{"global:conversion-3d-basic": "convert-to-glb"}' --enable
 
-# Skip assets that hold a capability (repeat the option for each id); a manual run still works
+# Skip assets that hold a capability (repeat the option for each id); a manual run still works.
+# 'trigger set' replaces the whole trigger: on an existing trigger, read it first and pass its current
+# filters and templates again, or they are reset (see the warning below).
+vamscli workflow trigger get -d my-db -w my-workflow
 vamscli workflow trigger set -d my-db -w my-workflow \
+    --input-file-filters '{"allow": ["*.glb"], "exclude": []}' \
+    --default-template-ids '{"global:conversion-3d-basic": "convert-to-glb"}' \
     --exclude-asset-capability myCapabilityA --exclude-asset-capability myCapabilityB
 
 # Clear the list
@@ -243,6 +248,14 @@ vamscli workflow trigger delete -d my-db -w my-workflow -t fileUpload
 A workflow may carry several triggers of one base type, so the listing serves one bounded page and
 reports a `NextToken` while more remain. Without `--auto-paginate` the human output prints that token
 so it can be followed with `--starting-token`; the two flags cannot be combined.
+
+:::warning[`trigger set` replaces the whole trigger]
+`workflow trigger set` is a replace, not an edit. An option you leave out is reset, not kept: without
+`--input-file-filters` the trigger fires on any file, and without `--default-template-ids` it names no default
+templates. Only the excluded capability list is kept when you pass neither capability option. To change one
+setting of an existing trigger, run `workflow trigger get` first, then pass the current filters and templates
+again together with the change. A system workflow's trigger accepts only `--enable` or `--disable`.
+:::
 
 `workflow trigger set` without `--exclude-asset-capability` or `--clear-exclude-asset-capabilities` keeps the
 trigger's stored list. `workflow trigger get` shows the list as `Excluded asset capabilities`, and

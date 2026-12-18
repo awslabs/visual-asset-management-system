@@ -583,7 +583,7 @@ def _exclusion_body(capabilities: tuple, clear: bool) -> Optional[List[str]]:
         raise click.UsageError(f"At most {MAX_TRIGGER_EXCLUDE_CAPABILITIES} capability ids per trigger")
     if len(set(ids)) != len(ids):
         raise click.UsageError("--exclude-asset-capability must not repeat an id")
-    bad = [i for i in ids if not re.match(TRIGGER_EXCLUDE_CAPABILITY_ID_PATTERN, i)]
+    bad = [i for i in ids if not re.fullmatch(TRIGGER_EXCLUDE_CAPABILITY_ID_PATTERN, i)]
     if bad:
         raise click.UsageError(
             "A capability id starts with a lower-case letter and has 3 to 64 letters and digits")
@@ -748,6 +748,12 @@ def set_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigger_
 
     System workflows are read-only except the enabled flag: 'workflow trigger set --disable' (and
     '--enable') is the supported toggle; other edits are answered with 400.
+
+    WARNING: 'trigger set' replaces the whole trigger. A filter or template option you leave out is
+    reset (no input file filters, no default templates), not kept; only the excluded capability list is
+    kept when you give neither capability option. To change one thing on an existing trigger, run
+    'workflow trigger get', then pass its current --input-file-filters and --default-template-ids
+    again with the change.
 
     --exclude-asset-capability keeps the trigger from firing for an asset that holds that capability
     (a manual run still works). Without it the stored list is kept; --clear-exclude-asset-capabilities
