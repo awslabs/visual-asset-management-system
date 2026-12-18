@@ -32,7 +32,7 @@ TABLES_FOLDER = "tables/"
 # ``tables/file_index/{runKey}/part-all-00000.parquet`` (``fileIndex.FILE_INDEX_PART``, a 12 hex digit run key).
 # It is the catalog's own leftover, never a user's content, so it does not make a conflict when schema.json is
 # gone (a rebuild over a folder that holds only this proceeds).
-OWN_FILE_INDEX_PART = re.compile(r"^file_index/[0-9a-f]{12}/part-all-00000\.parquet$")
+OWN_FILE_INDEX_PART = re.compile(r"^file_index/[0-9a-f]{12}/part-all-00000\.parquet\Z")
 
 # One byte more than the largest valid schema file (262,144 bytes), so an oversized file reaches the validator
 # as an oversized file and is refused.

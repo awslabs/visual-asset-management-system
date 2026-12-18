@@ -145,6 +145,8 @@ def test_the_catalogs_own_file_index_without_a_schema_is_not_a_conflict():
     TABLES + "file_index/part-all-00000.parquet",
     TABLES + "file_index2/0123456789ab/part-all-00000.parquet",
     TABLES + "other/0123456789ab/part-all-00000.parquet",
+    TABLES + "x/file_index/0123456789ab/part-all-00000.parquet",
+    TABLES + "file_index/0123456789ab/part-all-00000.parquet\n",
 ])
 def test_user_content_beside_the_catalogs_own_file_index_is_still_a_conflict(key):
     result, _ = run([TABLES], table_keys=[OWN_INDEX, key])
