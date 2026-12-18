@@ -41,11 +41,16 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Major changes:**
 
+-   Behavior changes to review before upgrading:
+    -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm on the metric filter `{ $.event = "guardrail_intervention" }`: the filter also counts the video windows the Amazon Bedrock guardrail blocks, so the alarm can fire for a video upload. (issue #2691)
+
 **Breaking changes:**
 
 **Added:**
 
 **Key fixes:**
+
+-   **Blocked video windows leave the guardrail log marker** — A video window the Amazon Bedrock guardrail blocks logs the `guardrail_intervention` warning with `code` and `step` (`segments/<segmentKey>.failed.json`) as top-level keys, as a blocked file does, so the metric filter `{ $.event = "guardrail_intervention" }` counts blocked windows too. (issue #2691)
 
 **Other changes:**
 

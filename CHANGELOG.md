@@ -6,11 +6,16 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Major Change Summary:
 
+-   Behavior changes to review before upgrading:
+    -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm on the metric filter `{ $.event = "guardrail_intervention" }`: the filter also counts the video windows the Amazon Bedrock guardrail blocks, so the alarm can fire for a video upload. ([#2691](https://github.com/awslabs/visual-asset-management-system/issues/2691))
+
 ### ⚠ BREAKING CHANGES
 
 ### Features
 
 ### Bug Fixes
+
+-   **Pipelines** A video window the SYSTEM GenAI metadata pipeline skips because the Amazon Bedrock guardrail blocked it logs the same `guardrail_intervention` warning as a blocked file, with `code` and `step` (`segments/<segmentKey>.failed.json`) as top-level keys, so the metric filter `{ $.event = "guardrail_intervention" }` counts blocked video windows. ([#2691](https://github.com/awslabs/visual-asset-management-system/issues/2691))
 
 ### Chores
 
