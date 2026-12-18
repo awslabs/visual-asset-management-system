@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Documentation** The NVIDIA GR00T fine-tuning pipeline page, `NOTICE.md` and the Notices page name the `nvidia/GR00T-N1.5-3B` base model's license as the NVIDIA License, link its `LICENSE` file and state its limits: research or evaluation use only for the model and the checkpoints fine-tuned from it, and redistribution only with a copy of the license. ([#2763](https://github.com/awslabs/visual-asset-management-system/issues/2763))
 -   **Documentation** The uninstall guide selects the DynamoDB tables, Amazon ECR repositories, Amazon Cognito user pool and provisioned OpenSearch domain from the AWS CloudFormation record of the stack, and computes the exact OpenSearch Serverless collection, collection group and security policy names, instead of matching names with `contains()`, which also selected the resources of other deployments whose names contain the stack name. ([#2766](https://github.com/awslabs/visual-asset-management-system/issues/2766))
 
 ### Chores
