@@ -39,9 +39,21 @@ import * as ServiceHelper from "../../../../../helper/service-helper";
 export const CONVERSION_3D_BASIC_INPUT_FILE_EXTENSIONS =
     ".stl,.obj,.ply,.gltf,.glb,.xyz,.usd,.usda,.usdc,.usdz,.dae,.3mf,.off,.fbx,.step,.stp";
 
+/**
+ * The native CAD extensions (enableNativeCadInput) and the AutoCAD and Revit extensions
+ * (enableAutoCadRevitInput) a launcher accepts in addition to the list above. They are the container's
+ * `cad_formats.NATIVE_CAD_EXTENSIONS` and `AUTOCAD_REVIT_EXTENSIONS` and the launcher's `cadFormats.py`;
+ * `lambdaContainer/tests/test_3dbasic_cad_drift.py` holds the three equal. A versioned Creo name
+ * (`part.prt.16`) is accepted by its `.prt` extension.
+ */
+export const CONVERSION_3D_BASIC_NATIVE_CAD_EXTENSIONS =
+    ".prt,.asm,.jt,.catpart,.catproduct,.cgr,.sldprt,.sldasm,.ipt,.iam,.par,.psm,.x_t,.x_b,.xmt_txt,.xmt_bin,.sat,.sab,.dgn,.ifc,.igs,.iges";
+export const CONVERSION_3D_BASIC_AUTOCAD_REVIT_EXTENSIONS = ".dwg,.dxf,.rvt,.rfa";
+
 /** Lambda state names the launcher registers log sources under; the state machine uses these construct ids. */
 export const CONVERSION_3D_BASIC_LAMBDA_STATE_ID = "ConversionLambdaAttempt";
 export const CONVERSION_3D_BASIC_BATCH_STATE_ID = "ConversionBatchJob";
+export const CONVERSION_3D_BASIC_CAD_BATCH_STATE_ID = "ConversionCadBatchJob";
 
 const LAUNCHER_CODE_DIR = "../../../../../../../backendPipelines/conversion/3dBasic/lambda";
 
@@ -126,6 +138,14 @@ export interface BatchContainerLogSource {
     /** The Batch container's vended group and the job definition whose streams it holds. */
     batchLogGroup: logs.ILogGroup;
     batchJobDefinitionName: string;
+    /** The native CAD job definition whose streams the log source names for a native CAD run. */
+    nativeCadJobDefinitionName?: string;
+}
+
+/** The native CAD switches of the deployment, which openPipeline routes and refuses by. */
+export interface OpenPipelineNativeCad {
+    enableNativeCadInput: boolean;
+    enableAutoCadRevitInput: boolean;
 }
 
 export function buildOpenConversion3dBasicPipelineFunction(
@@ -138,14 +158,24 @@ export function buildOpenConversion3dBasicPipelineFunction(
     stateMachineLogGroup: logs.ILogGroup,
     logSources: OpenPipelineLogSources,
     maxMemoryGiB: number,
+    nativeCad: OpenPipelineNativeCad,
     kmsKey?: kms.IKey
 ): lambda.Function {
     const name = "openPipeline";
+    const allowedExtensions = [
+        CONVERSION_3D_BASIC_INPUT_FILE_EXTENSIONS,
+        ...(nativeCad.enableNativeCadInput ? [CONVERSION_3D_BASIC_NATIVE_CAD_EXTENSIONS] : []),
+        ...(nativeCad.enableNativeCadInput && nativeCad.enableAutoCadRevitInput
+            ? [CONVERSION_3D_BASIC_AUTOCAD_REVIT_EXTENSIONS]
+            : []),
+    ].join(",");
     const fun = new lambda.Function(scope, name, {
         ...launcherProps(layer, network, {
             STATE_MACHINE_ARN: pipelineStateMachine.stateMachineArn,
-            ALLOWED_INPUT_FILEEXTENSIONS: CONVERSION_3D_BASIC_INPUT_FILE_EXTENSIONS,
+            ALLOWED_INPUT_FILEEXTENSIONS: allowedExtensions,
             MAX_MEMORY_GIB: String(maxMemoryGiB),
+            ENABLE_NATIVE_CAD_INPUT: nativeCad.enableNativeCadInput ? "true" : "false",
+            ENABLE_AUTOCAD_REVIT_INPUT: nativeCad.enableAutoCadRevitInput ? "true" : "false",
             ORCHESTRATION_BUS_NAME: orchestrationBus.eventBusName,
             STATE_MACHINE_LOG_GROUP_NAME: stateMachineLogGroup.logGroupName,
             STATE_MACHINE_LOG_GROUP_ARN: stateMachineLogGroup.logGroupArn,
@@ -213,6 +243,9 @@ export function buildConstructConversionPipelineFunction(
             // Streams are `<jobDefinitionName>/default/<task-id>`.
             ...vendedBatchJobLogGroupEnvironment(logSource.batchLogGroup),
             BATCH_JOB_DEFINITION_NAME: logSource.batchJobDefinitionName,
+            ...(logSource.nativeCadJobDefinitionName
+                ? { CAD_BATCH_JOB_DEFINITION_NAME: logSource.nativeCadJobDefinitionName }
+                : {}),
         }),
         handler: `${name}.lambda_handler`,
     });

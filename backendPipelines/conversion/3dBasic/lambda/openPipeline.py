@@ -8,6 +8,7 @@ import datetime
 import uuid
 from customLogging.logger import safeLogger
 import manifestHelper
+import cadFormats
 import computeTier
 from botocore.config import Config
 
@@ -33,6 +34,10 @@ s3_client = boto3.client('s3', config=retry_config)
 
 STATE_MACHINE_ARN = os.environ["STATE_MACHINE_ARN"]
 ALLOWED_INPUT_FILEEXTENSIONS = os.environ["ALLOWED_INPUT_FILEEXTENSIONS"]
+# Native CAD input (app.pipelines.useConversion3dBasic.enableNativeCadInput and enableAutoCadRevitInput), set
+# by CDK: a CAD input goes straight to the native CAD job definition, with no Lambda attempt.
+NATIVE_CAD_ENABLED = os.environ.get("ENABLE_NATIVE_CAD_INPUT", "false")
+AUTOCAD_REVIT_ENABLED = os.environ.get("ENABLE_AUTOCAD_REVIT_INPUT", "false")
 # The largest AWS Batch job the deployment permits (app.pipelines.useConversion3dBasic.batchTier.maxMemoryGiB).
 MAX_MEMORY_GIB = computeTier.max_memory_gib(os.environ.get("MAX_MEMORY_GIB"))
 # Orchestration bus + state-machine log group for optional sub-process registration
@@ -50,14 +55,31 @@ LAMBDA_STATE_NAME = "ConversionLambdaAttempt"
 REGISTER_DETAIL_TYPE = "pipeline.execution.register"
 
 
-def abort_external_workflow(error, task_token):
+def abort_external_workflow(error, task_token, cause=None):
+    """Fail the workflow's waiting task. ``error`` is bounded by Step Functions at 256 characters; a longer
+    message goes in ``cause``."""
     if (task_token != None and task_token != ""):
         logger.error("Aborting external task")
         sfn.send_task_failure(
             taskToken=task_token,
-            error='Pipeline Failure: ' + error,
-            cause='See AWS cloudwatch logs for error cause.'
+            error=('Pipeline Failure: ' + error)[:256],
+            cause=(cause or 'See AWS cloudwatch logs for error cause.')[:32768]
         )
+
+
+_clients_by_region = {}
+
+
+def input_size_bytes(event):
+    """The size in bytes of the run's input at its launch version (a HeadObject on the bucket's Region), to
+    size a native CAD job: no Lambda attempt measures it. Raises when it cannot be read."""
+    bucket, _, key = event['inputS3AssetFilePath'].replace("s3://", "", 1).partition("/")
+    region = event.get("inputBucketRegion") or os.environ["AWS_REGION"]
+    client = s3_client if region == os.environ["AWS_REGION"] else _clients_by_region.setdefault(
+        region, boto3.client('s3', region_name=region, config=retry_config))
+    version = event.get("inputVersionId") or ""
+    arguments = {"Bucket": bucket, "Key": key, **({"VersionId": version} if version else {})}
+    return int(client.head_object(**arguments)["ContentLength"])
 
 
 def converter_log_entry():
@@ -184,8 +206,23 @@ def lambda_handler(event, context):
             }
         }
 
+    # A native CAD input is refused here, naming the configuration key, when the deployment does not accept
+    # it, and otherwise goes to the native CAD job definition (below). Anything else takes the existing path.
+    try:
+        native_cad = cadFormats.route(input_s3_asset_files_uri, NATIVE_CAD_ENABLED, AUTOCAD_REVIT_ENABLED)
+    except cadFormats.CadRefused as refusal:
+        abort_external_workflow(str(refusal), external_sfn_task_token, cause=str(refusal))
+        return {
+            'statusCode': 400,
+            'body': {
+                "message": str(refusal)
+            }
+        }
+
     # Extract the root name and extension from the input key
     file_root, extension = os.path.splitext(input_s3_asset_files_uri)
+    if native_cad:
+        extension = cadFormats.cad_extension(input_s3_asset_files_uri)
 
     logger.info("Checking for valid file")
     # Validate the extension against exact members of the comma-separated allow list. A containment
@@ -207,6 +244,21 @@ def lambda_handler(event, context):
     job_name = f"PipelineJob_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f')[:-3]}_{uuid.uuid4().hex[:8]}"
 
     tier, forced_size = forced_tier(event)
+    if native_cad:
+        # The size check of the CAD formats runs here, before any job: the smallest permitted job size that
+        # admits the input runs it, or the run is refused with the file, its size, the limit and the largest
+        # job size.
+        try:
+            tier, forced_size = computeTier.TIER_BATCH, computeTier.choose_cad_job_size(
+                input_s3_asset_files_uri, input_size_bytes(event), MAX_MEMORY_GIB)
+        except computeTier.JobSizeRefused as refusal:
+            abort_external_workflow(str(refusal), external_sfn_task_token, cause=str(refusal))
+            return {'statusCode': 400, 'body': {"message": str(refusal)}}
+        except Exception as e:
+            logger.exception(e)
+            message = "The native CAD input's size could not be read."
+            abort_external_workflow(message, external_sfn_task_token, cause=message)
+            return {'statusCode': 500, 'body': {"message": message}}
 
     # StateMachine Execution Input. The task token travels as externalSfnTaskToken for pipelineEnd and
     # never inside conversionRequest, which the converter and the Batch task receive.
@@ -214,6 +266,8 @@ def lambda_handler(event, context):
         "jobName": job_name,
         "computeTier": tier,
         "forcedJobSize": forced_size or {},
+        # True sends the run straight to the native CAD job definition, with no Lambda attempt.
+        "nativeCad": bool(native_cad),
         "maxMemoryGiB": MAX_MEMORY_GIB,
         "conversionRequest": conversion_request(event),
         "inputS3AssetFilePath": input_s3_asset_files_uri,
