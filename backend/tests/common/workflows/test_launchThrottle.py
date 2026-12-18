@@ -5,6 +5,7 @@
 launchThrottle.py), the counters against a moto DynamoDB table."""
 
 import threading
+from decimal import Decimal
 
 import boto3
 import pytest
@@ -35,6 +36,32 @@ class TestParse:
     def test_a_malformed_block_reads_as_unlimited(self):
         assert lt.parse_launch_rate({"launchRate": "fast"}) == lt.UNLIMITED
 
+    def test_values_as_the_dynamodb_resource_returns_them_are_read(self):
+        """A stored number comes back from the boto3 resource as a Decimal, also inside a nested map."""
+        stored = {"launchRate": {"perAssetPerMinute": Decimal("5"), "perWorkflowPerMinute": Decimal("120")}}
+        assert lt.parse_launch_rate(stored) == lt.LaunchRate(5, 120)
+        assert all(type(v) is int for v in lt.parse_launch_rate(stored))
+
+    def test_a_round_trip_through_the_dynamodb_resource_keeps_the_limits(self):
+        with mock_aws():
+            ddb = boto3.resource("dynamodb", region_name="us-east-1")
+            table = ddb.create_table(
+                TableName="wf", KeySchema=[{"AttributeName": "k", "KeyType": "HASH"}],
+                AttributeDefinitions=[{"AttributeName": "k", "AttributeType": "S"}], BillingMode="PAY_PER_REQUEST")
+            table.put_item(Item={"k": "a", "systemConfig": {"launchRate": {
+                "perAssetPerMinute": 7, "perWorkflowPerMinute": 90}}})
+            item = table.get_item(Key={"k": "a"})["Item"]
+        assert isinstance(item["systemConfig"]["launchRate"]["perAssetPerMinute"], Decimal)
+        assert lt.parse_launch_rate(item["systemConfig"]) == lt.LaunchRate(7, 90)
+
+    @pytest.mark.parametrize("bad", [Decimal("0"), Decimal("-3"), Decimal("2.5"), Decimal("0.1"), Decimal("NaN"),
+                                     Decimal("Infinity")])
+    def test_a_stored_decimal_that_is_not_a_positive_whole_number_reads_as_unlimited(self, bad):
+        assert lt.parse_launch_rate({"launchRate": {"perAssetPerMinute": bad}}) == lt.UNLIMITED
+
+    def test_a_whole_decimal_written_with_a_fraction_of_zero_is_whole(self):
+        assert lt.parse_launch_rate({"launchRate": {"perAssetPerMinute": Decimal("5.0")}}).per_asset == 5
+
 
 @pytest.mark.unit
 class TestValidate:
@@ -43,6 +70,13 @@ class TestValidate:
         lt.validate_launch_rate({"launchRate": None})
         lt.validate_launch_rate({"launchRate": {}})
         lt.validate_launch_rate("not a dict")
+
+    def test_a_whole_decimal_is_valid_and_a_fractional_one_is_refused(self):
+        lt.validate_launch_rate({"launchRate": {"perAssetPerMinute": Decimal("5"), "perWorkflowPerMinute": Decimal("0")}})
+        with pytest.raises(ValueError):
+            lt.validate_launch_rate({"launchRate": {"perAssetPerMinute": Decimal("2.5")}})
+        with pytest.raises(ValueError):
+            lt.validate_launch_rate({"launchRate": {"perAssetPerMinute": Decimal("6001")}})
 
     def test_valid_values(self):
         lt.validate_launch_rate({"launchRate": {"perAssetPerMinute": 1, "perWorkflowPerMinute": lt.MAX_LAUNCH_RATE}})

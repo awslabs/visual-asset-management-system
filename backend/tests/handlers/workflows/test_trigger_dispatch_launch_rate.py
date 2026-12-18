@@ -19,6 +19,7 @@ from unittest.mock import MagicMock, patch
 
 import boto3
 import pytest
+from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from moto import mock_aws
 
 os.environ.setdefault("WORKFLOW_TRIGGERS_STORAGE_TABLE_NAME", "t-triggers")
@@ -43,6 +44,13 @@ START = 1_800_000_040.0  # 40 s into a UTC minute
 TRIGGER = {"triggerType": "fileUpload", "triggerBaseType": "fileUpload", "workflowDatabaseId": "GLOBAL",
            "workflowId": "wfRate", "enabled": True,
            "triggerConfig": {"inputFileFilters": {"allow": []}, "defaultTemplateIds": {}}}
+
+
+def as_stored(item):
+    """An item as the boto3 DynamoDB resource returns it: serialised, then deserialised, so every number
+    is a `Decimal` (also inside nested maps). The dispatcher reads the workflow row this way."""
+    serializer, deserializer = TypeSerializer(), TypeDeserializer()
+    return {key: deserializer.deserialize(serializer.serialize(value)) for key, value in item.items()}
 
 
 class Harness:
@@ -91,8 +99,8 @@ class Harness:
              patch.object(wd, "_dispatch_queue_url", QUEUE), \
              patch.object(wd, "_dispatch_dlq_url", DLQ), \
              patch.object(wd.sqs_client, "send_message", side_effect=self.send_message), \
-             patch.object(wd.workflow_storage_table_v2, "get_item", return_value={"Item": {
-                 "enabled": True, "systemConfig": {"inputFileArity": "one", **self.system_config}}}), \
+             patch.object(wd.workflow_storage_table_v2, "get_item", return_value={"Item": as_stored({
+                 "enabled": True, "systemConfig": {"inputFileArity": "one", **self.system_config}})}), \
              patch.object(wd.random, "random", self.rng.random), \
              patch.object(wd.logger, "info"), patch.object(wd.logger, "warning"):
             response = wd.lambda_handler({"Records": records}, MagicMock())

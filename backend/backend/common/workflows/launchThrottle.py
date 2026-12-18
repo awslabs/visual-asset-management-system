@@ -31,6 +31,7 @@ up to twice the cap around a minute boundary.
 
 import random
 import time
+from decimal import Decimal
 from typing import Any, Callable, Dict, NamedTuple, Optional
 
 from botocore.exceptions import ClientError
@@ -78,11 +79,23 @@ class LaunchRate(NamedTuple):
 UNLIMITED = LaunchRate(None, None)
 
 
+def _as_int(value: Any) -> Optional[int]:
+    """`value` as an int when it is a whole number: an int, or a finite `Decimal` with no fractional part
+    (the boto3 DynamoDB resource returns every stored number as a `Decimal`, so a value read from the
+    workflow row is one). None for a bool, a fractional or non-finite Decimal, and anything else."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, Decimal) and value.is_finite() and value == value.to_integral_value():
+        return int(value)
+    return None
+
+
 def _whole_number(value: Any) -> Optional[int]:
     """A positive whole number as an int, or None for absent, null, 0, a bool or anything else."""
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        return None
-    return value
+    number = _as_int(value)
+    return number if number is not None and number >= 1 else None
 
 
 def parse_launch_rate(system_config: Optional[Dict[str, Any]]) -> LaunchRate:
@@ -113,9 +126,10 @@ def validate_launch_rate(system_config: Any) -> None:
         value = block.get(field)
         if value is None:
             continue
-        if isinstance(value, bool) or not isinstance(value, int):
+        number = _as_int(value)
+        if number is None:
             raise ValueError(f"systemConfig.launchRate.{field} must be a whole number")
-        if value < 0 or value > MAX_LAUNCH_RATE:
+        if number < 0 or number > MAX_LAUNCH_RATE:
             raise ValueError(
                 f"systemConfig.launchRate.{field} must be between 0 (unlimited) and {MAX_LAUNCH_RATE}")
 
