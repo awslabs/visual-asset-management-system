@@ -91,6 +91,7 @@ from .dataCatalogState import (
     catalog_state_table_name,
     current_catalog_instance_id,
     derive_catalog_status,
+    tables_are_registered,
     iso_at,
     marker_is_live,
     stale_marker_cutoff,
@@ -231,7 +232,8 @@ def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id
     record = get_catalog_asset_record(catalog_state_table, database_id, asset_id)
     created_at, unreadable = _database_check(record)
     status, failure_reason = derive_catalog_status(record, capability, _now_epoch(), created_at, unreadable)
-    tables = _table_summaries(query_table_records(catalog_state_table, database_id, asset_id)) if record else []
+    tables = (_table_summaries(query_table_records(catalog_state_table, database_id, asset_id))
+              if record and tables_are_registered(record) else [])
     generation = (record or {}).get("generation")
     body = DataCatalogAssetStatusResponseModel(
         databaseId=database_id, assetId=asset_id, capabilityEnabled=capability, catalogStatus=status,

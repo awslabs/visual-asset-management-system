@@ -42,6 +42,7 @@ CONSUMER: FrozenSet[str] = frozenset(
         "get_database_metadata",
         "list_assets",
         "get_asset",
+        "list_asset_capabilities",
         "get_asset_metadata",
         "get_asset_history",
         "export_asset",

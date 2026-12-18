@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The rules of the external producer contract that the subscriber enforces, one test per rule. The page
-`docs/developer/asset-data-catalog/external-producers.md` states these rules; this module holds the code to them."""
+`docs/developer/addon/asset-data-catalog/external-producers.md` states these rules; this module holds the code to them."""
 
 import json
 
@@ -26,10 +26,11 @@ def test_pc02_bucket_sync_created_asset_is_not_catalogued(data_catalog_env):
     assert route(s3_event("ObjectCreated:Put", "a1/x.csv", v)).actions == [Ignore("assetNotIndexable")]
 
 
-def test_pc03_unstamped_direct_write_launches_a_single_file_upload_run(data_catalog_env):
+def test_pc03_unstamped_direct_write_requests_the_assets_batched_run(data_catalog_env):
     v = put_object("a1/x.csv", b"x", {})                                  # no stamp at all: bound by the resolver
     invoke_file_sync([s3_event("ObjectCreated:Put", "a1/x.csv", v)])
-    assert [(m["reason"], m["versionId"]) for m in sent_messages()] == [("upload", v)]
+    # Per-asset micro-batching: an upload joins the asset's waiting whole-asset run, never a run of its own.
+    assert [(m["reason"], m["relativeFileKey"]) for m in sent_messages()] == [("coalesced", "/")]
 
 
 def test_pc03_producer_written_catalog_stamp_is_never_catalogued(data_catalog_env):
@@ -79,12 +80,10 @@ def test_pc06_file_with_an_empty_folder_name_is_not_cataloged(data_catalog_env):
     assert sent_messages() == []
 
 
-def test_pc08_twenty_first_launch_in_60_seconds_coalesces(data_catalog_env):
+def test_pc08_a_burst_of_uploads_is_one_batched_run(data_catalog_env):
     invoke_file_sync([s3_event("ObjectCreated:Put", f"a1/f{i:02d}.csv",
                                put_object(f"a1/f{i:02d}.csv", b"x", UPLOAD_STAMP)) for i in range(21)])
-    sent = sent_messages()
-    assert [m["reason"] for m in sent].count("upload") == 20
-    assert [(m["relativeFileKey"], m["reason"]) for m in sent if m["relativeFileKey"] == "/"] == [("/", "coalesced")]
+    assert [(m["relativeFileKey"], m["reason"]) for m in sent_messages()] == [("/", "coalesced")]
 
 
 def test_pc08_deletion_removes_without_a_whole_asset_run(data_catalog_env, prune_stub):
@@ -119,7 +118,8 @@ def test_pc11_catalog_runs_carry_the_add_on_system_trigger(data_catalog_env):
     invoke_file_sync([s3_event("ObjectCreated:Put", "a1/x.csv", v),
                       s3_event("ObjectCreated:Put", "a1/catalog/schema.json", s)])
     sent = sent_messages()
-    assert sorted((m["relativeFileKey"], m["reason"]) for m in sent) == [("/", "schemaChange"), ("/x.csv", "upload")]
+    # The upload records the asset's waiting run; the schema change joins it (the run plans with the current schema).
+    assert sorted((m["relativeFileKey"], m["reason"]) for m in sent) == [("/", "coalesced")]
     assert [m for m in sent if "triggerType" in m] == []                  # the launcher marks every run
     assert catalogLaunch.ASSET_DATA_CATALOG_SYSTEM_TRIGGER == "System-AssetDataCatalog"
     assert systemPipelines.is_system_trigger(catalogLaunch.ASSET_DATA_CATALOG_SYSTEM_TRIGGER)

@@ -26,7 +26,7 @@ FILE_INDEX_SOURCE_KEY = "all"
 
 EMPTY_SEGMENT_REASON = "emptySegment"
 
-_SCHEMA_HASH = re.compile(r"^[0-9a-f]{64}$")
+_SCHEMA_HASH = re.compile(r"^[0-9a-f]{64}\Z")
 
 
 class NonCanonicalKeyError(ValueError):
@@ -95,6 +95,10 @@ def asset_key(database_id: str, asset_id: str) -> str:
 
 
 def source_key(relative_file_key: str) -> str:
+    # 12 hex characters (48 bits) of SHA-1 name a source folder. The names only have to differ inside one asset's
+    # catalog folder: with 10,000 source files in an asset the chance that two share a name is about
+    # 10,000^2 / 2^49, roughly 1 in 5.6 million, and a collision ends the item as ``partNameCollision`` (a skip the
+    # run reports), never a silent overwrite. The folder name is not a security boundary.
     return _sha1_hex(_require_canonical(relative_file_key))[:12]
 
 
@@ -131,7 +135,7 @@ def failed_record_key(relative_file_key: str, version_id: str) -> str:
 
 # A content identity is ``ALGORITHM:value``: the algorithm in upper case, then the checksum as S3 returns it. That
 # canonical form is what ``FILE#.contentIdentity`` stores and what every comparison uses.
-_CANONICAL_IDENTITY = re.compile(r"^[A-Z0-9]{1,16}:[^\s]{1,256}$")
+_CANONICAL_IDENTITY = re.compile(r"^[A-Z0-9]{1,16}:[^\s]{1,256}\Z")
 
 
 def display_content_identity(canonical: str) -> str:

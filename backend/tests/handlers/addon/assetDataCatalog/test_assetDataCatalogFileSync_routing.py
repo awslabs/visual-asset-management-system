@@ -373,14 +373,15 @@ def test_other_catalog_path_is_ignored(data_catalog_env):
         v = put_object(key, b"n", UPLOAD_STAMP)
         assert route(s3_event("ObjectCreated:Put", key, v)).actions == [Ignore("otherCatalogPathEvent")]
 
-def test_single_file_launch_message_is_v1_with_a_deterministic_run_id(data_catalog_env):
+def test_an_upload_sends_the_v1_message_of_the_assets_recorded_waiting_run(data_catalog_env):
     v = put_object(KEY, b"a", UPLOAD_STAMP)
     invoke_file_sync([s3_event("ObjectCreated:Put", KEY, v)])
-    run_id = hashlib.sha1(f"db1|a1|{REL}|{v}".encode()).hexdigest()[:32]
-    assert run_id == single_file_run_id("db1", "a1", REL, v)
-    assert sent_messages() == [{"schemaVersion": 1, "databaseId": "db1", "assetId": "a1", "relativeFileKey": REL,
-                                "versionId": v, "runId": run_id, "chunk": 0, "deferCount": 0, "slotWaits": 0,
-                                "reason": "upload"}]                  # no triggerType: the launcher marks every run
+    run_id = asset_record()["pendingWholeAssetRunId"]
+    assert sent_messages() == [{"schemaVersion": 1, "databaseId": "db1", "assetId": "a1", "relativeFileKey": "/",
+                                "versionId": "", "runId": run_id, "chunk": 0, "deferCount": 0, "slotWaits": 0,
+                                "reason": "coalesced"}]               # no triggerType: the launcher marks every run
+    # The single-file run id rule stays for the repairs that still launch one file.
+    assert hashlib.sha1(f"db1|a1|{REL}|{v}".encode()).hexdigest()[:32] == single_file_run_id("db1", "a1", REL, v)
 
 # handler level
 def test_stream_units_on_the_file_topic_launch_nothing(data_catalog_env, prune_stub):  # M16, M17, M18, M20
@@ -412,7 +413,7 @@ def test_prune_function_error_fails_every_contributing_record(data_catalog_env, 
     prune_stub.raise_next(PruneInvokeError("assetDataCatalogPrune removeFiles: Unhandled"))
     out = invoke_file_sync(events)
     assert out["batchItemFailures"] == [{"itemIdentifier": "m0"}, {"itemIdentifier": "m1"}]
-    assert [m["relativeFileKey"] for m in sent_messages()] == ["/c.csv"]
+    assert [(m["relativeFileKey"], m["reason"]) for m in sent_messages()] == [("/", "coalesced")]
 
 def test_invoke_prune_raises_on_function_error_and_returns_the_payload_otherwise():
     client = boto3.client("lambda", region_name="us-east-1"); stubber = Stubber(client)
@@ -467,8 +468,8 @@ def test_applied_writes_are_audited_as_asset_data_catalog_file_sync(data_catalog
     calls = audit.call_args_list
     assert {c.args[1] for c in calls} == {"assetDataCatalogFileSync"}
     assert sorted((c.kwargs["details"]["operation"], c.kwargs["file_path"] or "", c.kwargs["outcome"])
-                  for c in calls) == [("launch", REL, "success"), ("removeFile", "/b.csv", "success"),
-                                      ("removeFiles", "", "success")]
+                  for c in calls) == [("removeFile", "/b.csv", "success"), ("removeFiles", "", "success"),
+                                      ("wholeAssetRun", "", "success")]
     assert {(c.kwargs["database_id"], c.kwargs["asset_id"]) for c in calls} == {("db1", "a1")}
     audit.reset_mock()
     put_object("a1/c.csv", b"c", UPLOAD_STAMP); marker = archive_object("a1/c.csv")

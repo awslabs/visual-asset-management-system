@@ -21,7 +21,7 @@ pytestmark = pytest.mark.unit
 ASSETS = ["st280-p4b-\u8d44\u4ea7-1", "caf\u00e9-\u00fc", "\U0001F600-asset", "mix-\u30e6\u30fc\u30b6\u30fc_ASCII-7"]
 WORKFLOW = "system-asset-data-catalog"
 ENV = {"ASSET_DATA_CATALOG_GLUE_DATABASE": "vams_data_catalog", "DATA_CATALOG_QUERY_MAX_QUERY_RUNTIME_SECONDS": "600",
-       "DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table", "ASSET_STORAGE_TABLE_NAME": "asset-table",
+       "ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table", "ASSET_STORAGE_TABLE_NAME": "asset-table",
        "S3_ASSET_BUCKETS_STORAGE_TABLE_NAME": "buckets-table", "ASSET_DATA_CATALOG_ASSET_SYNC_QUEUE_URL": "unset"}
 
 

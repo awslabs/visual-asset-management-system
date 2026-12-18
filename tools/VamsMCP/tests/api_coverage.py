@@ -34,6 +34,7 @@ TOOLS = {
     "get_database_metadata_v2": ("get_database_metadata",),
     # --- Assets ---
     "get_asset": ("get_asset",),
+    "get_secure_config": ("list_asset_capabilities",),
     "create_asset": ("create_asset",),
     "update_asset": ("update_asset",),
     "archive_asset": ("archive_asset",),
@@ -245,7 +246,6 @@ EXCLUDED = {
     "check_api_availability": "vamscli setup reachability check, not an agent operation",
     "get_amplify_config": "vamscli setup reads it to find the API URL; the server takes the URL from the profile",
     "call_login_profile": "part of vamscli auth login; the user signs in, never the agent",
-    "get_secure_config": "read by vamscli auth login; list_features and vams_status report the snapshot it stores",
     # --- Upload ---
     "initialize_upload": _UPLOAD,
     "complete_upload": _UPLOAD,

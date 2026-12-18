@@ -21,28 +21,32 @@ from backend.tests.handlers.addon.assetDataCatalog.dataCatalogSubscriberHarness 
 pytestmark = pytest.mark.unit
 
 
-def test_h1_file_newer_than_a_planned_pending_run_is_launched_when_the_window_is_full(data_catalog_env):
-    # The pending run has listed the asset (plannedAt set) and the window is already at 20, so this file is past
-    # the threshold. send_whole_asset_run answers "absorbed" for it; the file must not be left in no run.
+def test_h1_file_newer_than_a_planned_pending_run_becomes_the_assets_next_run(data_catalog_env):
+    # The pending run has listed the asset (plannedAt set), so it will not see this file; the file must not be left
+    # in no run. Per-asset micro-batching records it as the asset's one next run.
     seed_data_catalog_asset(pendingWholeAssetRunId="0a1b2c3d" * 4, pendingWholeAssetReason="coalesced",
-                            pendingSince="2026-11-07T09:59:00Z", plannedAt="2026-11-07T09:59:30Z",
-                            singleFileWindowStart=1794045590, singleFileWindowCount=20)
+                            pendingSince="2026-11-07T09:59:00Z", plannedAt="2026-11-07T09:59:30Z")
     ctx = launch_ctx()
     outcome = launch_single_file(ctx, "db1", "a1", "/late.csv", "v1", "upload", event_time="2026-11-07T10:00:00.000Z")
-    assert outcome == "sent"
-    assert [(m["relativeFileKey"], m["reason"]) for m in sent_messages()] == [("/late.csv", "upload")]
+    assert outcome == "coalesced"
+    record = asset_record()
+    assert record["pendingWholeAssetRunId"] == "0a1b2c3d" * 4                # the run in flight is left alone
+    assert [(m["relativeFileKey"], m["runId"]) for m in sent_messages()] == [("/", record["nextWholeAssetRunId"])]
 
 
 def test_h1_handler_audits_and_counts_a_coalesce_only_when_a_run_was_requested(data_catalog_env, mocker):
     audit = mocker.patch.object(assetDataCatalogFileSync, "log_action")
     mocker.patch.object(assetDataCatalogFileSync, "current_audit_context", return_value=MagicMock(event={}))
     seed_data_catalog_asset(pendingWholeAssetRunId="0a1b2c3d" * 4, pendingWholeAssetReason="coalesced",
-                            pendingSince="2026-11-07T09:59:00Z", plannedAt="2026-11-07T09:59:30Z",
-                            singleFileWindowStart=1794045590, singleFileWindowCount=20)
+                            pendingSince="2026-11-07T09:59:00Z", plannedAt="2026-11-07T09:59:30Z")
     v = put_object("a1/late.csv", b"x", UPLOAD_STAMP)
     invoke_file_sync([s3_event("ObjectCreated:Put", "a1/late.csv", v)])
-    assert [c.kwargs["details"]["operation"] for c in audit.call_args_list] == ["launch"]
-    assert [m["relativeFileKey"] for m in sent_messages()] == ["/late.csv"]
+    assert [c.kwargs["details"]["operation"] for c in audit.call_args_list] == ["wholeAssetRun"]
+    assert [m["relativeFileKey"] for m in sent_messages()] == ["/"]
+    audit.reset_mock()
+    w = put_object("a1/later.csv", b"x", UPLOAD_STAMP)                      # joins the next run: nothing requested
+    invoke_file_sync([s3_event("ObjectCreated:Put", "a1/later.csv", w)])
+    assert audit.call_args_list == [] and [m["relativeFileKey"] for m in sent_messages()] == ["/"]
 
 
 def test_h2_missing_prune_name_fails_only_the_removal_record(data_catalog_env, monkeypatch):
@@ -53,7 +57,7 @@ def test_h2_missing_prune_name_fails_only_the_removal_record(data_catalog_env, m
     out = invoke_file_sync([s3_event("ObjectCreated:Put", "a1/new.csv", v),
                             s3_event("ObjectRemoved:DeleteMarkerCreated", "a1/gone.csv", marker)])
     assert out["batchItemFailures"] == [{"itemIdentifier": "m1"}]
-    assert [m["relativeFileKey"] for m in sent_messages()] == ["/new.csv"]
+    assert [m["relativeFileKey"] for m in sent_messages()] == ["/"]
 
 
 def test_h2_a_batch_of_plain_uploads_needs_no_prune_name(data_catalog_env, monkeypatch):
@@ -94,16 +98,15 @@ def test_m2_events_of_one_batch_run_in_event_time_order(data_catalog_env, mocker
                                                                     "2026-11-07T10:00:05.000Z"]
 
 
-def test_m3_a_redelivered_message_adds_no_burst_weight_twice(data_catalog_env):
+def test_m3_a_redelivered_message_joins_the_run_it_requested(data_catalog_env):
     v = put_object("a1/o1.csv", b"x", stamp("workflowExecution", "wf-other"))
     event = file_sync_event([s3_event("ObjectCreated:Put", "a1/o1.csv", v)])
     deliver(event)
-    assert asset_record()["singleFileWindowCount"] == 20
-    deliver(event)                                   # the same message again
-    assert asset_record()["singleFileWindowCount"] == 20
-    assert [m["reason"] for m in sent_messages() if m["relativeFileKey"] == "/"] == []
-    deliver(file_sync_event([s3_event("ObjectCreated:Put", "a1/o1.csv", v)]))      # a new message counts
-    assert asset_record()["singleFileWindowCount"] == 40
+    run_id = asset_record()["pendingWholeAssetRunId"]
+    deliver(event)                                   # the same message again: absorbed by the run it recorded
+    deliver(file_sync_event([s3_event("ObjectCreated:Put", "a1/o1.csv", v)]))      # a new message joins it too
+    assert asset_record()["pendingWholeAssetRunId"] == run_id
+    assert [(m["relativeFileKey"], m["runId"]) for m in sent_messages()] == [("/", run_id)]
 
 
 def test_m4_a_record_bucket_sync_bound_to_an_asset_that_is_not_visible_yet_is_tried_again(data_catalog_env):

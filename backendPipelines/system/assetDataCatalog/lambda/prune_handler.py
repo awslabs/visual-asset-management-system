@@ -64,7 +64,8 @@ logger = safeLogger(service="AssetDataCatalogPrune")
 
 PRUNE_GUARD_ATTEMPTS = 3
 # The condition of the backend's ``dataCatalogState.record_pending_whole_asset_run`` (a test reads both).
-PENDING_RECORD_CONDITION = "attribute_exists(recordKey) AND attribute_not_exists(pendingWholeAssetRunId)"
+PENDING_RECORD_CONDITION = ("attribute_exists(recordKey) AND attribute_not_exists(pendingWholeAssetRunId) "
+                            "AND attribute_not_exists(nextWholeAssetRunId)")
 
 OPERATION_REMOVE_FILES = "removeFiles"
 OPERATION_DELETE_SUPERSEDED = "deleteSuperseded"
@@ -182,7 +183,7 @@ class _Ctx:
         self.s3 = catalogClients.client("s3")
         self.glue = catalogClients.client("glue")
         self.sqs = catalogClients.client("sqs")
-        self.state = catalogClients.table(os.environ["DATASET_CATALOG_STATE_STORAGE_TABLE_NAME"])
+        self.state = catalogClients.table(os.environ["ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME"])
         self.assets = catalogClients.table(os.environ["ASSET_STORAGE_TABLE_NAME"])
         self.buckets = catalogClients.table(os.environ["S3_ASSET_BUCKETS_STORAGE_TABLE_NAME"])
         self.db_key = dataCatalogKeys.db_key(self.db)

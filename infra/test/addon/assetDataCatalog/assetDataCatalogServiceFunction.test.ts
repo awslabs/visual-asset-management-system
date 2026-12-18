@@ -100,7 +100,7 @@ describe("assetDataCatalogService table reads", () => {
 
     test("writes only the catalog-state table (UpdateItem for the pending reprocess) and never the asset table", () => {
         const st = statementsOf(commercial, "assetDataCatalogService");
-        expect(actionsOn(st, onTable("DatasetCatalogStateStorageTable"))).toEqual(
+        expect(actionsOn(st, onTable("AssetDataCatalogStateStorageTable"))).toEqual(
             expect.arrayContaining(["dynamodb:UpdateItem", "dynamodb:Query"])
         );
         expect(
