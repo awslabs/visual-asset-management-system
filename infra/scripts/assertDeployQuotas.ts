@@ -38,6 +38,10 @@
  * quota fails late and rolls back. The check warns and does not block when the caller may not read the
  * summary.
  *
+ * It also counts the Region's VPCs, internet gateways and Elastic IP addresses when VAMS creates the VPC
+ * (see checkVpcResourceQuotas): a deploy into a Region already at one of those quotas fails when it
+ * creates the VPC or the NAT gateways' addresses, and rolls back.
+ *
  * Usage: `npm run check.quotas [-- --config-file <name>]` (or `--config-file=<name>`), with the same value
  * the deploy passes as CDK context `configFile` (default `config.json`).
  *
@@ -49,7 +53,11 @@ import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { configFileFromArgs, resolveConfigFilePath } from "../config/configFile";
-import { estimateSubnetAddresses, SubnetGroup } from "./subnetAddressEstimate";
+import {
+    availabilityZoneCount,
+    estimateSubnetAddresses,
+    SubnetGroup,
+} from "./subnetAddressEstimate";
 
 /** One quota that a config value must fit inside. */
 interface QuotaCheck {
@@ -635,6 +643,232 @@ export function checkIamRoleHeadroom(
     };
 }
 
+/**
+ * Whether a VAMS-created VPC gets public and private subnets, and with them an internet gateway and a NAT
+ * gateway (with an Elastic IP address) in each Availability Zone. Mirrors vpcHasPrivateAndPublicSubnets
+ * (lib/helper/vpcSubnetLayout.ts), which needs the full `getConfig()` result; this reads the raw file, so
+ * every key may be absent. test/config/deployQuotasVpcResources.test.ts keeps the two in step.
+ */
+export function createsPublicAndPrivateSubnets(config: any): boolean {
+    const app = config?.app ?? {};
+    const p = app.pipelines ?? {};
+    const on = (o: any) => o?.enabled === true;
+    const edh = app.addons?.useEdhWorkstations;
+    return (
+        (on(app.useAlb) && app.useAlb.usePublicSubnet === true) ||
+        on(p.useRapidPipeline?.useEcs) ||
+        on(p.useRapidPipeline?.useEks) ||
+        on(p.useModelOps) ||
+        on(p.useSplatToolbox) ||
+        on(p.useIsaacLabTraining) ||
+        on(p.useNvidiaCosmos) ||
+        on(p.useNvidiaCosmos3) ||
+        on(p.useNvidiaGr00t) ||
+        (on(p.useGenAiCadStepAgent) && p.useGenAiCadStepAgent.runtime === "fargate") ||
+        on(p.useImageTo3d) ||
+        (on(edh) && edh.lambdaSubnets === "private") ||
+        app.addons?.useMirisStreaming?.upload?.enabled === true
+    );
+}
+
+export interface VpcQuotaCheckResult {
+    status: "SKIP" | "OK" | "WARN" | "FAIL" | "UNKNOWN";
+    message: string;
+}
+
+/** One Region-level count that a VAMS-created VPC adds to. */
+interface VpcQuota {
+    what: string;
+    serviceCode: string;
+    quotaCode: string;
+    quotaName: string;
+    /** How many this deploy adds. */
+    adds: number;
+    /** The describe call, and how to count its output. */
+    describe: string[];
+    count: (out: any) => number;
+    permission: string;
+}
+
+/** The applied value of a Service Quotas quota through `exec`; undefined when it could not be read. */
+function readQuota(
+    region: string,
+    serviceCode: string,
+    quotaCode: string,
+    exec: ExecFn
+): number | undefined {
+    try {
+        const out = exec("aws", [
+            "service-quotas",
+            "get-service-quota",
+            "--region",
+            region,
+            "--service-code",
+            serviceCode,
+            "--quota-code",
+            quotaCode,
+            "--query",
+            "Quota.Value",
+            "--output",
+            "text",
+        ]).trim();
+        const value = Number(out);
+        return out !== "" && Number.isFinite(value) ? value : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * A VPC that VAMS creates (`app.useGlobalVpc.enabled` without `optionalExternalVpcId`) adds one VPC to the
+ * Region, and when it also has public and private subnets (createsPublicAndPrivateSubnets) one internet
+ * gateway and one NAT gateway, with an Elastic IP address, per Availability Zone (the CDK default; the VPC
+ * builder sets no `natGateways`). A Region already at one of those quotas fails the deploy when it creates
+ * the resource, and rolls it back, so the counts are compared with the quotas before the deploy.
+ *
+ * An existing core stack already holds its VPC, and may already hold the gateway and the addresses, so a
+ * count that leaves no room for them is a warning there. A count or a quota that cannot be read is
+ * UNKNOWN (exit 2).
+ */
+export function checkVpcResourceQuotas(
+    config: any,
+    region: string,
+    exec: ExecFn = runAws,
+    env: NodeJS.ProcessEnv = process.env
+): VpcQuotaCheckResult {
+    const vpc = config?.app?.useGlobalVpc;
+    const vpcId = String(vpc?.optionalExternalVpcId ?? "").trim();
+    if (vpc?.enabled !== true) {
+        return { status: "SKIP", message: "VPC quotas: not checked (app.useGlobalVpc is off)" };
+    }
+    if (vpcId && vpcId !== "UNDEFINED" && vpcId !== "null") {
+        return {
+            status: "SKIP",
+            message: `VPC quotas: not checked (the deploy uses the existing VPC ${vpcId})`,
+        };
+    }
+    const publicAndPrivate = createsPublicAndPrivateSubnets(config);
+    const zones = availabilityZoneCount(config);
+    const quotas: VpcQuota[] = [
+        {
+            what: "VPCs",
+            serviceCode: "vpc",
+            quotaCode: "L-F678F1CE",
+            quotaName: "VPCs per Region",
+            adds: 1,
+            describe: ["ec2", "describe-vpcs", "--query", "Vpcs[].VpcId"],
+            count: (ids) => (Array.isArray(ids) ? ids.length : 0),
+            permission: "ec2:DescribeVpcs",
+        },
+    ];
+    if (publicAndPrivate) {
+        quotas.push(
+            {
+                what: "internet gateways",
+                serviceCode: "vpc",
+                quotaCode: "L-A4707A72",
+                quotaName: "Internet gateways per Region",
+                adds: 1,
+                describe: [
+                    "ec2",
+                    "describe-internet-gateways",
+                    "--query",
+                    "InternetGateways[].InternetGatewayId",
+                ],
+                count: (ids) => (Array.isArray(ids) ? ids.length : 0),
+                permission: "ec2:DescribeInternetGateways",
+            },
+            {
+                what: "Elastic IP addresses",
+                serviceCode: "ec2",
+                quotaCode: "L-0263D0A3",
+                quotaName: "EC2-VPC Elastic IPs",
+                adds: zones,
+                // The addresses Elastic Load Balancing manages for internet-facing load balancers carry
+                // ServiceManaged and do not count against this quota.
+                describe: [
+                    "ec2",
+                    "describe-addresses",
+                    "--query",
+                    "Addresses[].{id: AllocationId, managed: ServiceManaged}",
+                ],
+                count: (list) =>
+                    Array.isArray(list) ? list.filter((a: any) => !a?.managed).length : 0,
+                permission: "ec2:DescribeAddresses",
+            }
+        );
+    }
+
+    const short: { q: VpcQuota; used: number; limit: number }[] = [];
+    const ok: string[] = [];
+    const unknown: string[] = [];
+    for (const q of quotas) {
+        let used: number;
+        try {
+            used = q.count(
+                JSON.parse(
+                    exec("aws", [
+                        q.describe[0],
+                        q.describe[1],
+                        "--region",
+                        region,
+                        ...q.describe.slice(2),
+                        "--output",
+                        "json",
+                    ])
+                )
+            );
+        } catch {
+            unknown.push(
+                `could not count the Region's ${q.what}. Grant ${q.permission} or check manually`
+            );
+            continue;
+        }
+        const limit = readQuota(region, q.serviceCode, q.quotaCode, exec);
+        if (limit === undefined) {
+            unknown.push(
+                `could not read the '${q.quotaName}' quota (${q.quotaCode}). Grant ` +
+                    "servicequotas:GetServiceQuota or check manually"
+            );
+            continue;
+        }
+        if (used + q.adds > limit) short.push({ q, used, limit });
+        else ok.push(`${q.what} ${used} of ${limit} (this deploy adds ${q.adds})`);
+    }
+
+    const unknownText = unknown.length > 0 ? ` ${unknown.join("; ")}.` : "";
+    if (short.length > 0) {
+        const findings = short
+            .map(
+                ({ q, used, limit }) =>
+                    `${region} has ${used} ${q.what} and its '${q.quotaName}' quota (${q.quotaCode}) is ` +
+                    `${limit}, so the ${q.adds} this VPC adds do not fit`
+            )
+            .join("; ");
+        const remedy =
+            " Request an increase of that quota, or deploy into an existing VPC with " +
+            "app.useGlobalVpc.optionalExternalVpcId.";
+        const baseStackName = config?.app?.baseStackName || env.STACK_NAME;
+        const exists =
+            config?.name && baseStackName
+                ? coreStackExists(region, `${config.name}-core-${baseStackName}-${region}`, exec)
+                : undefined;
+        if (exists === true) {
+            return {
+                status: unknown.length > 0 ? "UNKNOWN" : "WARN",
+                message:
+                    `${findings}.${remedy} This stack already exists, so its VPC, and any gateway and ` +
+                    `addresses it already has, are part of the count.${unknownText}`,
+            };
+        }
+        return { status: "FAIL", message: `${findings}.${remedy}${unknownText}` };
+    }
+    if (unknown.length > 0) {
+        return { status: "UNKNOWN", message: `VPC quotas:${unknownText}` };
+    }
+    return { status: "OK", message: `VPC quotas in ${region}: ${ok.join("; ")}` };
+}
+
 function configMtimeMs(): number {
     try {
         return fs.statSync(resolveConfigFilePath(configFileFromArgs(process.argv.slice(2))))
@@ -719,6 +953,12 @@ function main(): void {
     if (subnetsResult.status === "OK") checked++;
     if (subnetsResult.status === "UNKNOWN") process.exitCode = 2;
     if (subnetsResult.status === "FAIL") failures.push(subnetsResult.message);
+
+    const vpcResult = checkVpcResourceQuotas(config, region);
+    console.log(`  ${vpcResult.status === "OK" ? "OK  " : vpcResult.status} ${vpcResult.message}`);
+    if (vpcResult.status === "OK") checked++;
+    if (vpcResult.status === "UNKNOWN") process.exitCode = 2;
+    if (vpcResult.status === "FAIL") failures.push(vpcResult.message);
 
     const synthCount = countSynthesizedRoles(
         path.join(__dirname, "..", "cdk.out"),
