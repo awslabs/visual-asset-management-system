@@ -156,8 +156,30 @@ The default template, `point-cloud-labeling`, shows these options in the execute
 | Maximum points to load  | `MAX_POINTS`         | `20000000`       | 1,000,000 to 50,000,000       | Cap on the points read from a file that fits in memory. Larger LAS, LAZ and E57 files are processed in tiles and the cap does not apply. The sidecar records which route ran. |
 | Use colour              | `USE_COLOR`          | `true`           | `true`, `false`               | Feed RGB to the model when the file has it.                                                                                                                                   |
 | Use intensity           | `USE_INTENSITY`      | `false`          | `true`, `false`               | Feed the intensity channel to the model when the file has it.                                                                                                                 |
+| Write viewer tiles      | `VIEWER_TILES`       | `true`           | `true`, `false`               | After the sidecar is written, also write a thinned copy of the cloud for the viewer. See [Viewer Tiles](#viewer-tiles).                                                       |
 
 The ranges are enforced twice, in the `vamsExecute` function before any AWS Batch call and again in the container, and unknown keys are refused. The template form carries no minimum or maximum, so a value outside a range fails the run with a message that names the option.
+
+## Viewer Tiles
+
+After the sidecar and the attributes are written, the container also writes a thinned copy of the input cloud, in tiles a web viewer can stream, to the auxiliary bucket. The Point Cloud Labels viewer draws these points under the boxes. The tiles are written for each input file into its own preview folder:
+
+```
+{databaseId}/{file key}/preview/PointCloudLabels/index.json
+{databaseId}/{file key}/preview/PointCloudLabels/overview.bin
+{databaseId}/{file key}/preview/PointCloudLabels/detail_0000.bin ...
+```
+
+The pipeline registers the folder through `auxPreviewPipelineSuffix` (`/PointCloudLabels`), so the auxiliary data follows the file when it is moved, copied or deleted, like the other viewer folders.
+
+-   **Tile files.** Little-endian 32-bit floats, interleaved, with no header. A point is 3 values (`xyz`), 6 (`xyzrgb`, colour 0 to 1) or 7 (`xyzrgbi`, intensity 0 to 1). Intensity is written only together with colour.
+-   **Local coordinates.** The `xyz` in a tile is the world coordinate minus the index's `origin`, which is the floor of the cloud's minimum in whole metres, kept in 64-bit floats. A 32-bit float resolves only a few centimetres at the size of a UTM coordinate, so the origin keeps the points exact. Sidecar boxes stay in world coordinates, so a viewer subtracts `origin` before it draws them.
+-   **`index.json`.** `schemaVersion` `1`, `generator`, `pipelineExecutionId`, `sourceVersionId`, `totalPoints`, `tiledPoints`, `thinned`, `pointFormat`, `origin`, `boundsMin`, `boundsMax` (world coordinates) and `tiles`, each with `tileId`, `level`, `file` (a bare file name), `pointCount` and its bounds. It is written last, so a reader that follows the index never meets a half-written run, and tiles left from an older run are not named.
+-   **Levels.** `overview.bin` (level 0) holds at most 1,000,000 points. A cloud of more points also gets detail tiles (level 1) of at most 500,000 points each, made by splitting the sample at the middle of its longest axis. A cloud of at most 1,000,000 points gets the overview alone.
+-   **Thinning.** The step reads the file once, in chunks of 2,000,000 points, and keeps a seeded uniform sample of at most 5,000,000 points. Two runs on one file write the same tiles. `thinned` is `true` when the tiles hold fewer points than the file.
+-   **Memory and size.** The step holds the sample and one chunk, whatever the size of the file, so a scan that is processed in tiles by the detector is thinned in the same single pass. At the 5,000,000 point cap the files total about 165 MB. Measured on a synthetic 46,500,000-point cloud with colour and intensity: 7.5 seconds for the sampling and packing, 870 MB peak memory, 17 tiles. The time to decode a LAS, LAZ or E57 file comes on top and was not measured on a live run. The step stops at the earlier of 30 minutes and the job's remaining time less 5 minutes.
+-   **Best effort.** A failure in this step never fails the labeling run and never removes the sidecar. The container logs a warning and records it in `results/execution.status.json`. Without an index, the viewer shows the boxes alone.
+-   **Turn it off.** Set `VIEWER_TILES` to `false` in the template. The container then writes nothing, and deletes the input before its first upload.
 
 ## Output Name and Location
 
@@ -303,7 +325,7 @@ flowchart LR
 4. AWS Batch runs the job on one GPU with 4 vCPU and 28,000 MiB of memory. The container checks that the GPU runtime is available, checks the size of the input and the free disk, downloads the input at the version the run was launched on while it computes the SHA-256, downloads the weights and verifies their SHA-256, reads the class names from the file and runs detection.
 5. The container writes the sidecar and the attributes under the run's output paths and reports success or the named failure on the task token. `pipelineEnd` finishes the workflow execution, and VAMS copies the sidecar into the asset and applies the attributes.
 
-The job reads the asset bucket and writes only under the run's `output/` folders, and a failure after files landed is recorded in `results/execution.status.json`.
+The job reads the asset bucket and writes only under the run's `output/` folders and the viewer tile folders of the auxiliary bucket, and a failure after files landed is recorded in `results/execution.status.json`.
 
 ## Limits and Sizing
 
@@ -407,7 +429,7 @@ The execution's log view reads the pipeline's state machine log group and the co
 
 ## Security
 
-The job role reads the asset buckets, and the input at its launch version. It writes only under the `output/` folders of the run area of each registered bucket. It reads only the configured weights keys, has no list permission on the weights bucket, and cannot delete anything. It reports success or failure through the task token. The job definition is not privileged, maps no devices and reserves one GPU.
+The job role reads the asset buckets, and the input at its launch version. It writes only under the `output/` folders of the run area of each registered bucket, and, in the auxiliary bucket, only under `*/preview/PointCloudLabels/` (put and abort-multipart, with no read, list or delete). It reads only the configured weights keys, has no list permission on the weights bucket, and cannot delete anything. It reports success or failure through the task token. The job definition is not privileged, maps no devices and reserves one GPU.
 
 The container confines the input key to the asset root, reads the weights from a local path with no URL, loads them in weights-only mode, hardens its environment and runs as a non-root user.
 

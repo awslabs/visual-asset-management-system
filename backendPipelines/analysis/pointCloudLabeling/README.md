@@ -65,7 +65,22 @@ The definition carries `definitionVersion`, `jobName`, `assetId`, `databaseId`, 
 has one, `outputFiles`, `outputMetadata`, `outputResults`, `temporaryFiles`), `inputAsset`
 (`relativePath`, `assetRootS3Key`, `assetRootBucket`), `bucketRegions`, `options` (segmentation is always
 `false`), `weights` (or `null` under the non-commercial opt-in), `allowNonCommercial`, `maxInputFileBytes` and
-the metadata and configuration locations and the task token.
+the metadata and configuration locations and the task token. It also carries `viewerTiles`
+(`bucketName`, `objectDir`), the input file's folder `{databaseId}/{file key}/preview/PointCloudLabels/` in the
+auxiliary bucket, resolved by `pclLaunchOptions.viewer_tiles_location` from the manifest's per-file
+`auxPreviewS3Path` (the pipeline registers `auxPreviewPipelineSuffix` `/PointCloudLabels`); the key is absent
+when the launch has no usable location, and then no tiles are written. The key and the `viewerTiles` option are
+additive, so `definitionVersion` stays `1`.
+
+## Viewer tiles
+
+`container/src/vams_pointcloud_labeling/viewer_tiles.py` writes a thinned copy of the input (an overview of at
+most 1,000,000 points and detail tiles of at most 500,000, at most 5,000,000 points in all, float32 local
+coordinates and a float64 `origin`) and an `index.json` last, after the sidecar and the attributes. It reads the
+file once in chunks with a seeded sample, so memory is the sample plus one chunk on either route. A failure is
+logged and recorded in `results/execution.status.json`; it never fails the run. The `VIEWER_TILES` template tag
+(`viewerTiles` option, default on) turns it off. The job role may only put and abort multipart uploads under
+`*/preview/PointCloudLabels/*` in the auxiliary bucket. The format is in the docs page.
 
 ## Tiled scans: progress and early refusal
 
