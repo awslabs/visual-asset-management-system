@@ -102,8 +102,10 @@ class TestEveryBodyIsRead:
 
 @pytest.mark.unit
 @requires_real("cadquery", "OCP", "pyvista")
-class TestAnEmptyStepFileFails:
-    def test_it_fails_and_says_so(self, tmp_path):
+class TestAnEmptyStepFileSkipsItsRender:
+    def test_it_is_a_skipped_render_that_says_so(self, tmp_path):
+        from preview_pipeline.analysis import analysis
+
         path = tmp_path / "empty.step"
         path.write_text(
             "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('empty'),'2;1');\n"
@@ -111,8 +113,10 @@ class TestAnEmptyStepFileFails:
             "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n"
             "#1 = APPLICATION_CONTEXT('core data for automotive mechanical design processes');\n"
             "ENDSEC;\nEND-ISO-10303-21;\n", encoding="utf-8")
-        with pytest.raises(ValueError, match="No geometry found in CAD file"):
-            _analyse(str(path))
+        result = analysis.analyze_local_file(str(path), ".step", render=False)
+        assert result.render_skipped == analysis.RENDER_SKIPPED_ERROR
+        assert result.attributes == {} and result.frames == []
+        assert result.warnings == ["The input could not be read as a .step file (ValueError)"]
 
 
 @pytest.mark.unit
