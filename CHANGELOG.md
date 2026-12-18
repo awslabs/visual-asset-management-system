@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Documentation** The uninstall guide selects the DynamoDB tables, Amazon ECR repositories, Amazon Cognito user pool and provisioned OpenSearch domain from the AWS CloudFormation record of the stack, and computes the exact OpenSearch Serverless collection, collection group and security policy names, instead of matching names with `contains()`, which also selected the resources of other deployments whose names contain the stack name. ([#2766](https://github.com/awslabs/visual-asset-management-system/issues/2766))
+
 ### Chores
 
 -   **Security** Dependency update to resolve a security advisory: `vite` 8.3.7 (`web/` build tooling and development server; GHSA-p4f5-76q4-ffq7), with its `postcss` and `source-map-js` dependencies. Lockfile and exact pin only. (issue #2819)
