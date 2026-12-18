@@ -392,3 +392,11 @@ def test_the_module_names_no_add_on_or_capability_in_core_and_composes_no_key_fr
     source = inspect.getsource(dataCatalogCoverageDiff)
     assert "baseAssetsPrefix" not in source.replace("``baseAssetsPrefix``", "")
     assert "delete_object" not in source                                  # nothing here deletes an S3 object
+
+
+def test_the_diff_clears_the_dead_letter_time_with_the_flag(diff_env):
+    """Throughput round 2 (L7): the launcher's ``launchDeadLetteredAt`` goes when the diff answers it."""
+    seed_data_catalog_asset(coverageCheckDue=True, launchDeadLetteredAt="2026-11-07T09:00:00Z")
+    run_coverage_diff(diff_env, "db1", "a1", "a1/")
+    record = asset_record()
+    assert "launchDeadLetteredAt" not in record and "coverageCheckDue" not in record

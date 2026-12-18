@@ -164,7 +164,7 @@ const CORE_STORAGE_CATALOG_TABLE_LINES: RegExp[] = [
     /^\s*\/\/ .*Asset Data Catalog state/,
     /assetDataCatalog(State|Query)StorageTable\b/,
     /^\s*"AssetDataCatalog(State|Query)StorageTable",?$/,
-    /RESOURCE_PARAM_KEYS\.dynamoTables\.dataset(CatalogState|Query)Storage\]?:?,?$/,
+    /RESOURCE_PARAM_KEYS\.dynamoTables\.assetDataCatalog(State|Query)Storage\]?:?,?$/,
 ];
 
 /**
@@ -248,10 +248,25 @@ interface Scan {
     allowed: string[];
 }
 
+/**
+ * The resource-name keys of the two Asset Data Catalog state tables the core storage stack creates (the documented
+ * exception, infra/CLAUDE.md "Add-on state tables in core"): the only add-on lines the key registries hold.
+ */
+const CORE_AGGREGATOR_ADDON_LINES: Record<string, string[]> = {
+    "infra/common/resourceParamKeys.ts": [
+        'assetDataCatalogStateStorage: "dynamoTables/assetDataCatalogStateStorage",',
+        'assetDataCatalogQueryStorage: "dynamoTables/assetDataCatalogQueryStorage",',
+    ],
+    "backend/backend/common/resourceNames.py": [
+        'ASSET_DATA_CATALOG_STATE_STORAGE_TABLE = ResourceParamKey("dynamoTables/assetDataCatalogStateStorage", ("ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME",))',
+        'ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE = ResourceParamKey("dynamoTables/assetDataCatalogQueryStorage", ("ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE_NAME",))',
+    ],
+};
+
 const AGGREGATOR_SCANS: Scan[] = CORE_AND_ADDON_FILES.map(({ core }) => ({
     relative: core,
     detectors: ADDON_DETECTORS,
-    allowed: [],
+    allowed: CORE_AGGREGATOR_ADDON_LINES[core] ?? [],
 }));
 
 const SEAM_SCANS: Scan[] = CORE_FILES_WITHOUT_EDH.map((relative) => ({

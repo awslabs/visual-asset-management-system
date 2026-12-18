@@ -35,7 +35,10 @@ import {
 } from "../../../../common/addonSystemPipelines";
 import { functionMetricAlarm, queueBacklogAlarm } from "../../../helper/operationalAlarms";
 import { catalogBacklogAlarms } from "./assetDataCatalogBacklogAlarms";
-import { applySelfWriteFilter } from "./assetDataCatalogSelfWriteFilter";
+import {
+    SELF_WRITER_PRINCIPALS_ENV,
+    selfWriterPrincipals,
+} from "./assetDataCatalogSelfWriteFilter";
 import { requireTLSAndAdditionalPolicyAddToResourcePolicy } from "../../../helper/security";
 import { RouteRegistry, attachFunctionToApi } from "../../apiLambda/apiRouteRegistry";
 import { storageResources } from "../../storage/storageBuilder-nestedStack";
@@ -325,7 +328,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             ],
             true
         );
-        const fileSyncSubscription = storage.sns.fileIndexerSnsTopic.addSubscription(
+        storage.sns.fileIndexerSnsTopic.addSubscription(
             new subscriptions.SqsSubscription(fileSyncQueue)
         );
         storage.sns.assetIndexerSnsTopic.addSubscription(
@@ -358,9 +361,9 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         };
         const commonEnvironment = {
             ASSET_DATA_CATALOG_GLUE_DATABASE: this.glueDatabaseName,
-            DATASET_CATALOG_STATE_STORAGE_TABLE_NAME:
+            ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME:
                 storage.dynamo.assetDataCatalogStateStorageTable.tableName,
-            DATASET_QUERY_STORAGE_TABLE_NAME:
+            ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE_NAME:
                 storage.dynamo.assetDataCatalogQueryStorageTable.tableName,
             ASSET_DATA_CATALOG_WORKGROUP: this.workGroupName,
             ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL: launcher.queue.queueUrl,
@@ -431,11 +434,10 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         for (const caller of [fileSync, assetSync, sweep]) {
             grantPruneInvoke(caller, prune);
         }
-        // The catalog's own object creations under an asset folder never reach the file-sync queue (item 7).
-        applySelfWriteFilter(
-            fileSyncSubscription,
-            [...this.catalogPipeline.writerFunctions, prune],
-            config
+        // The file subscriber skips the catalog's own object creations before any read (item 7, round 2).
+        fileSync.addEnvironment(
+            SELF_WRITER_PRINCIPALS_ENV,
+            selfWriterPrincipals([...this.catalogPipeline.writerFunctions, prune], config)
         );
 
         grantAssetDataCatalogFunctions(this, {

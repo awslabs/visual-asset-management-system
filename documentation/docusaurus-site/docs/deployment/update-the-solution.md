@@ -1513,7 +1513,7 @@ No data migration step is needed. A v2.7 deployment deploys v2.8 directly.
 With the add-on on, the deployment creates:
 
 -   An AWS Glue database and an Amazon Athena workgroup, and a retained, encrypted bucket for query results (results expire after seven days by default).
--   Five Lambda functions, the catalog launcher, two subscriber queues with their dead-letter queues, a daily reconcile schedule, a five-minute query-cleanup schedule, nine API routes and five CloudWatch alarms that take no action.
+-   Five Lambda functions, the catalog launcher, two subscriber queues with their dead-letter queues, a daily reconcile schedule, a five-minute query-cleanup schedule, nine API routes and eight CloudWatch alarms that take no action.
 -   The catalog pipeline: an AWS Step Functions state machine with ten Lambda functions, four of them from one container image. The image is built with Docker during `cdk deploy`, or in AWS CodeBuild when the add-on's CodeBuild option is on, so a running Docker daemon is needed as for the other pipelines that use container images.
 -   21 more IAM roles in the commercial default configuration (136 to 157 roles across the stack in the commercial template's synthesized output). Check the count against the IAM role quota of the account before you deploy, especially in an account that holds several VAMS deployments.
 

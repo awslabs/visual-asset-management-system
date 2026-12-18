@@ -120,7 +120,7 @@ try:
     # Only a launcher that requires a capability reads the asset table.
     asset_table = (dynamodb.Table(get_table_name(ResourceKeys.ASSET_STORAGE_TABLE))
                    if required_asset_capabilities else None)
-    state_table = dynamodb.Table(get_table_name(ResourceKeys.DATASET_CATALOG_STATE_STORAGE_TABLE))
+    state_table = dynamodb.Table(get_table_name(ResourceKeys.ASSET_DATA_CATALOG_STATE_STORAGE_TABLE))
     locks_table_name = get_table_name(ResourceKeys.WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE)
 except Exception:
     logger.exception("Failed loading environment variables or resolving resource names")
@@ -163,11 +163,13 @@ def _now_iso() -> str:
     return dcs.iso_at(time.time())
 
 
-def _release(message: cl.CatalogLaunchMessageModel) -> None:
-    """The launch is given up: free the asset's waiting marker of this run and mark the asset for the sweep. A failure
-    here is logged and does not change the message's fate (the sweep's resend and coverage checks are the backstop)."""
+def _release(message: cl.CatalogLaunchMessageModel, mark_coverage: bool = True) -> None:
+    """The launch will start no run: free the asset's waiting marker of this run, and with ``mark_coverage`` mark the
+    asset for the sweep. A failure here is logged and does not change the message's fate (the sweep's resend and
+    coverage checks are the backstop)."""
     try:
-        dcs.release_dead_lettered_launch(state_table, message.databaseId, message.assetId, message.runId, _now_iso())
+        dcs.release_launch_marker(state_table, message.databaseId, message.assetId, message.runId, _now_iso(),
+                                  mark_coverage=mark_coverage)
     except Exception as error:  # noqa: BLE001
         logger.warning(f"Releasing the marker of a dead-lettered launch failed ({type(error).__name__})")
 
@@ -230,9 +232,13 @@ def _act_on(response_class: str, message: cl.CatalogLaunchMessageModel, body: st
     if response_class == cl.RESPONSE_LAUNCHED:
         return RESULT_LAUNCHED
     if response_class == cl.RESPONSE_REJECTED:
+        # No retry starts this run (a disconnected bucket, a pre-start refusal): its marker must not absorb later
+        # changes. The coverage mark lets the sweep catalogue the asset once the cause is fixed.
+        _release(message)
         return RESULT_REJECTED
     if response_class == cl.RESPONSE_CONFLICT:
         if _policy_for(message) != cl.CONFLICT_POLICY_DEFER:
+            _release(message, mark_coverage=False)
             return RESULT_DROPPED
         deferred = cl.next_defer(message)
         if deferred is None:
@@ -247,6 +253,8 @@ def _act_on(response_class: str, message: cl.CatalogLaunchMessageModel, body: st
 
 def _launch(message: cl.CatalogLaunchMessageModel, body: str) -> str:
     if not _asset_has_required_capabilities(message):
+        # The asset is gone, archived or no longer catalogued: its marker must not absorb a later re-enable.
+        _release(message, mark_coverage=False)
         return RESULT_DROPPED
     gate = _asset_gate(message)
     if gate == dcs.GATE_DUPLICATE:

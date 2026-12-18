@@ -3921,9 +3921,9 @@ export function storageResourcesBuilder(
             storageResources.dynamo.assetHistoryStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.syncTrackingOutboundStorage]:
             storageResources.dynamo.syncTrackingOutboundStorageTable.tableName,
-        [RESOURCE_PARAM_KEYS.dynamoTables.datasetCatalogStateStorage]:
+        [RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogStateStorage]:
             storageResources.dynamo.assetDataCatalogStateStorageTable.tableName,
-        [RESOURCE_PARAM_KEYS.dynamoTables.datasetQueryStorage]:
+        [RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogQueryStorage]:
             storageResources.dynamo.assetDataCatalogQueryStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.assetFileMetadataVersionsStorage]:
             storageResources.dynamo.assetFileMetadataVersionsStorageTable.tableName,

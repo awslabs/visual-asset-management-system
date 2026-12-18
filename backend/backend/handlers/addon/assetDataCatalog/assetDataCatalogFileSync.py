@@ -59,7 +59,7 @@ invoke_config = Config(retries={"total_max_attempts": 1}, read_timeout=910, conn
 try:
     asset_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
     bucket_table_name = get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)
-    state_table_name = get_table_name(ResourceKeys.DATASET_CATALOG_STATE_STORAGE_TABLE)
+    state_table_name = get_table_name(ResourceKeys.ASSET_DATA_CATALOG_STATE_STORAGE_TABLE)
 except Exception as error:
     logger.exception("Failed loading resource names")
     raise error
@@ -81,6 +81,27 @@ OPERATION_REMOVE_FILES = "removeFiles"
 OPERATION_RESTORE_FILE_INDEX = "restoreFileIndex"
 
 AUDIT_ACTION = "assetDataCatalogFileSync"
+
+# The catalog's own writer functions as S3 event principals (`AWS:<role id>:<function name>`, from the stack); an
+# object creation by one of them is skipped before any read (throughput item 7). Empty: nothing is skipped early.
+SELF_WRITER_PRINCIPALS = frozenset(
+    p for p in os.environ.get("ASSET_DATA_CATALOG_SELF_WRITER_PRINCIPALS", "").split(",") if p)
+SELF_WRITE_SCHEMA_SUFFIX = "catalog/schema.json"
+
+
+def is_early_self_write(record: Any) -> bool:
+    """An S3 event record that is an object creation by one of the catalog's writer functions, and not the inferred
+    ``catalog/schema.json`` (whose hash the routing decides on). Any record this cannot prove is routed as before."""
+    if not SELF_WRITER_PRINCIPALS or not isinstance(record, dict):
+        return False
+    if not str(record.get("eventName") or "").startswith("ObjectCreated"):
+        return False
+    principal = (record.get("userIdentity") or {}).get("principalId") if isinstance(
+        record.get("userIdentity"), dict) else None
+    if principal not in SELF_WRITER_PRINCIPALS:
+        return False
+    key = ((record.get("s3") or {}).get("object") or {}).get("key") if isinstance(record.get("s3"), dict) else None
+    return isinstance(key, str) and not key.endswith(SELF_WRITE_SCHEMA_SUFFIX)
 
 
 class FileSyncClients(NamedTuple):
@@ -149,6 +170,8 @@ def _apply(decision: RouteDecision, identifier: str, clients: FileSyncClients,
                 _audit(OPERATION_WHOLE_ASSET, database_id, asset_id)
             elif outcome == dataCatalogLaunches.ABSORBED:
                 counts["launchAbsorbed"] = counts.get("launchAbsorbed", 0) + 1
+            elif outcome == dataCatalogLaunches.RECORD_MISSING:
+                counts["catalogRecordMissing"] = counts.get("catalogRecordMissing", 0) + 1
         elif isinstance(action, RequestWholeAsset):
             outcome = dataCatalogState.send_whole_asset_run(
                 clients.state_table, clients.sqs, launch_ctx.queue_url, database_id, asset_id, action.reason,
@@ -249,6 +272,9 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> Dict[str, A
             failures.add(identifier)
             continue
         if kind != KIND_S3:
+            continue
+        if is_early_self_write(payload):
+            counts["selfWriteEarlySkip"] = counts.get("selfWriteEarlySkip", 0) + 1
             continue
         try:
             decision = route_s3(payload, route_ctx)

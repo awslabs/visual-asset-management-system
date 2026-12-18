@@ -75,7 +75,7 @@ invoke_config = Config(retries={"total_max_attempts": 1}, read_timeout=910, conn
 try:
     asset_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
     bucket_table_name = get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)
-    state_table_name = get_table_name(ResourceKeys.DATASET_CATALOG_STATE_STORAGE_TABLE)
+    state_table_name = get_table_name(ResourceKeys.ASSET_DATA_CATALOG_STATE_STORAGE_TABLE)
 except Exception as error:
     logger.exception("Failed loading resource names")
     raise error

@@ -40,6 +40,7 @@ SENT = "sent"
 DUPLICATE = "duplicate"
 ABSORBED = "absorbed"
 COALESCED = "coalesced"
+RECORD_MISSING = "recordMissing"
 
 DATA_CATALOG_BURST_WINDOW_SECONDS = 60
 DATA_CATALOG_BURST_COALESCE_THRESHOLD = 20
@@ -104,9 +105,14 @@ def launch_single_file(ctx: LaunchContext, database_id: str, asset_id: str, rela
     returns ``coalesced`` when that put a launch on the queue (a new waiting run) or ``absorbed`` when a waiting run
     already covers it."""
     if reason == REASON_UPLOAD:
-        outcome = dataCatalogState.request_whole_asset_run(
-            ctx.state_table, ctx.sqs_client, ctx.queue_url, database_id, asset_id, REASON_COALESCED,
-            utc_iso(ctx.now), event_time=event_time, delay_seconds=batching_window_seconds())
+        try:
+            outcome = dataCatalogState.request_whole_asset_run(
+                ctx.state_table, ctx.sqs_client, ctx.queue_url, database_id, asset_id, REASON_COALESCED,
+                utc_iso(ctx.now), event_time=event_time, delay_seconds=batching_window_seconds())
+        except dataCatalogState.CatalogRecordMissingError:
+            # The asset's catalog record went away after routing read it (a deregistration race): nothing to
+            # catalogue, and a redelivery would find the same. A recorded skip, never a failed record.
+            return RECORD_MISSING
         return COALESCED if outcome in dataCatalogState.SENT_OUTCOMES else ABSORBED
     record = dataCatalogState.get_asset_record(ctx.state_table, database_id, asset_id)
     if _absorbed_by_pending_run(record, event_time):

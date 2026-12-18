@@ -402,7 +402,7 @@ try:
     asset_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)))
     buckets_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)))
     catalog_state_table = gated(_dynamodb_resource.Table(catalog_state_table_name()))
-    query_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.DATASET_QUERY_STORAGE_TABLE)))
+    query_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE)))
 except Exception:
     logger.exception("Failed loading resource names")
     raise

@@ -103,7 +103,7 @@ def asset_reconcile_body(database_id: str, asset_id: str, deregister_pass: Optio
 
 def catalog_state_table_name() -> str:
     """The state table's name from the resource-name lookup (the environment override, else SSM)."""
-    return get_table_name(ResourceKeys.DATASET_CATALOG_STATE_STORAGE_TABLE)
+    return get_table_name(ResourceKeys.ASSET_DATA_CATALOG_STATE_STORAGE_TABLE)
 
 
 def partition_key(database_id: str, asset_id: str) -> str:
@@ -546,20 +546,23 @@ def promote_next_whole_asset_run(table: Any, record: dict, database_id: str, ass
         raise
 
 
-def release_dead_lettered_launch(table: Any, database_id: str, asset_id: str, run_id: str, now_iso: str) -> None:
-    """The launcher gave up on the launch of ``run_id`` (it goes to the DLQ). Its waiting marker is removed (the
-    pending marker only while the run has not listed the asset, or the next marker), so later changes start a new
-    run instead of joining one that never comes, and ``coverageCheckDue`` is set with ``launchDeadLetteredAt``, so
-    the reconcile sweep's next pass runs the coverage diff for the asset and launches what is missing. Each write is
-    conditional and best effort against a concurrent change; a missing record writes nothing."""
+def release_launch_marker(table: Any, database_id: str, asset_id: str, run_id: str, now_iso: str,
+                          mark_coverage: bool = True) -> None:
+    """The launch of ``run_id`` will not start a run: the launcher gave it up (DLQ), or dropped or rejected it. Its
+    waiting marker is removed (the pending marker only while the run has not listed the asset, or the next marker),
+    so later changes start a new run instead of joining one that never comes. With ``mark_coverage``,
+    ``coverageCheckDue`` is set with ``launchDeadLetteredAt``, so the reconcile sweep's next pass runs the coverage
+    diff for the asset and launches what is missing (the diff clears both). Each write is conditional and best
+    effort against a concurrent change; a missing record writes nothing."""
     key = catalog_state_key(database_id, asset_id, ASSET_RECORD_KEY)
-    attempts = (
+    attempts = [
         ("REMOVE pendingWholeAssetRunId, pendingWholeAssetReason, pendingSince, pendingLaunchSentAt",
          "pendingWholeAssetRunId = :run AND attribute_not_exists(plannedAt)", {":run": run_id}),
         ("REMOVE " + ", ".join(NEXT_WHOLE_ASSET_ATTRIBUTES), "nextWholeAssetRunId = :run", {":run": run_id}),
-        ("SET coverageCheckDue = :t, launchDeadLetteredAt = :at", "attribute_exists(recordKey)",
-         {":t": True, ":at": now_iso}),
-    )
+    ]
+    if mark_coverage:
+        attempts.append(("SET coverageCheckDue = :t, launchDeadLetteredAt = :at", "attribute_exists(recordKey)",
+                         {":t": True, ":at": now_iso}))
     for update, condition, values in attempts:
         try:
             table.update_item(Key=key, UpdateExpression=update, ConditionExpression=condition,
@@ -567,6 +570,11 @@ def release_dead_lettered_launch(table: Any, database_id: str, asset_id: str, ru
         except ClientError as error:
             if not _condition_failed(error):
                 raise
+
+
+def release_dead_lettered_launch(table: Any, database_id: str, asset_id: str, run_id: str, now_iso: str) -> None:
+    """``release_launch_marker`` with the asset marked for the sweep's coverage diff."""
+    release_launch_marker(table, database_id, asset_id, run_id, now_iso, mark_coverage=True)
 
 
 def send_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, database_id: str, asset_id: str,

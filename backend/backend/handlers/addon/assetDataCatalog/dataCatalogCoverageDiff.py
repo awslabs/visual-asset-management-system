@@ -246,7 +246,9 @@ def _clear_coverage_check_due(state_table: Any, database_id: str, asset_id: str)
     try:
         state_table.update_item(
             Key=dataCatalogState.catalog_state_key(database_id, asset_id, dataCatalogState.ASSET_RECORD_KEY),
-            UpdateExpression="REMOVE coverageCheckDue", ConditionExpression="attribute_exists(recordKey)")
+            # The diff answers a dead-lettered launch too, so its diagnostic time goes with the flag.
+            UpdateExpression="REMOVE coverageCheckDue, launchDeadLetteredAt",
+            ConditionExpression="attribute_exists(recordKey)")
     except ClientError as error:
         if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
             raise

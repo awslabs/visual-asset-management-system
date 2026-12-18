@@ -158,11 +158,11 @@ describe("Asset Data Catalog tables", () => {
     });
 
     test("the SSM keys are core keys, the add-on lane declares none for the tables", () => {
-        expect(RESOURCE_PARAM_KEYS.dynamoTables.datasetCatalogStateStorage).toBe(
-            "dynamoTables/datasetCatalogStateStorage"
+        expect(RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogStateStorage).toBe(
+            "dynamoTables/assetDataCatalogStateStorage"
         );
-        expect(RESOURCE_PARAM_KEYS.dynamoTables.datasetQueryStorage).toBe(
-            "dynamoTables/datasetQueryStorage"
+        expect(RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogQueryStorage).toBe(
+            "dynamoTables/assetDataCatalogQueryStorage"
         );
     });
 });
@@ -176,8 +176,8 @@ describe("both table names are published", () => {
     test.each(ALL_TEMPLATES)("%s: exactly one parameter per table key", (name) => {
         const s = assetDataCatalogSynth(name);
         for (const key of [
-            RESOURCE_PARAM_KEYS.dynamoTables.datasetCatalogStateStorage,
-            RESOURCE_PARAM_KEYS.dynamoTables.datasetQueryStorage,
+            RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogStateStorage,
+            RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogQueryStorage,
         ]) {
             expect(paramsEndingWith(s, key)).toHaveLength(1);
         }
@@ -212,8 +212,8 @@ describe("the add-on off still creates the two catalog state tables", () => {
             expect(query.logicalId).toMatch(/^AssetDataCatalogQueryStorageTable/);
             expect(query.raw.DeletionPolicy).toBe("Retain");
             for (const key of [
-                RESOURCE_PARAM_KEYS.dynamoTables.datasetCatalogStateStorage,
-                RESOURCE_PARAM_KEYS.dynamoTables.datasetQueryStorage,
+                RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogStateStorage,
+                RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogQueryStorage,
             ]) {
                 expect(
                     s.where("AWS::SSM::Parameter", (r) =>

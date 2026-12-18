@@ -1050,7 +1050,7 @@ export function buildAssetDataCatalogPruneFunction(
         timeout: Duration.seconds(900),
         environment: {
             ...dataCatalogConfigEnvironment(config),
-            DATASET_CATALOG_STATE_STORAGE_TABLE_NAME:
+            ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME:
                 dynamo.assetDataCatalogStateStorageTable.tableName,
             ASSET_STORAGE_TABLE_NAME: dynamo.assetStorageTable.tableName,
             S3_ASSET_BUCKETS_STORAGE_TABLE_NAME: dynamo.s3AssetBucketsStorageTable.tableName,
