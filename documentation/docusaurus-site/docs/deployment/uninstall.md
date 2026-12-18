@@ -229,7 +229,7 @@ empty_bucket_versions() {
     while true; do
         aws s3api list-object-versions --bucket "${bucket}" --no-paginate --output json \
             --query '{Objects: [Versions[].{Key:Key,VersionId:VersionId}, DeleteMarkers[].{Key:Key,VersionId:VersionId}][]}' \
-            > "${batch}" || break
+            >| "${batch}" || break
         grep -q '"Key"' "${batch}" || break
         errors=$(aws s3api delete-objects --bucket "${bucket}" --delete "file://${batch}" \
             --query 'length(Errors || `[]`)' --output text) || break
@@ -283,7 +283,11 @@ aws bedrock delete-guardrail --guardrail-identifier <GUARDRAIL_ID>
 
 Amazon S3 buckets with objects cannot be deleted by CloudFormation. Empty and delete each VAMS-managed bucket.
 
-Select the buckets from the AWS CloudFormation record of the deleted stack, with `vams_stack_resources` from [Back up DynamoDB tables](#back-up-dynamodb-tables), never by a name match. The loop below deletes every object version and delete marker, so S3 Versioning cannot bring the data back, and a name match also selects the buckets of every other deployment whose stack name contains this one (a stack named `vams-core-prod1` matches the buckets of `vams-core-prod10`). A deleted stack is addressed by its stack ID: use the stack ID of the `DELETE_COMPLETE` row whose creation time is that of the deployment you are removing, as [Step 4](#step-4-delete-amazon-cloudwatch-log-groups) describes, or of its `DELETE_FAILED` row when the destroy stopped. The list holds the buckets the stack kept or could not delete, and leaves out the buckets AWS CloudFormation deleted itself. External buckets configured through `externalAssetBuckets` are not stack resources, so they are never in it. Read the list before running the loop:
+Select the buckets from the AWS CloudFormation record of the deleted stack, never by a name match. The commands below delete every object version and delete marker, so S3 Versioning cannot bring the data back, and a name match also selects the buckets of every other deployment whose stack name contains this one (a stack named `vams-core-prod1` matches the buckets of `vams-core-prod10`). A deleted stack is addressed by its stack ID: use the stack ID of the `DELETE_COMPLETE` row whose creation time is that of the deployment you are removing, as [Step 4](#step-4-delete-amazon-cloudwatch-log-groups) describes, or of its `DELETE_FAILED` row when the destroy stopped. A row with any other status is a stack that exists now, such as a redeploy with the same stack name, and the commands refuse its stack ID. The list holds the buckets the stack kept or could not delete, and leaves out the buckets AWS CloudFormation deleted itself. External buckets configured through `externalAssetBuckets` are not stack resources, so they are never in it.
+
+With the Application Load Balancer front end, two of those buckets have fixed names: `<app.useAlb.domainHost>-webappaccesslogs`, which the destroy keeps, and `<app.useAlb.domainHost>`, when the destroy stopped on it. A later deployment with the same `app.useAlb.domainHost` creates buckets of the same names, and the deleted stack's record still names them. So the commands also read each bucket's `aws:cloudformation:stack-id` tag, which AWS CloudFormation sets to the stack that created the bucket, and leave out, with a message, every bucket that another stack created or whose tag cannot be read. Add a left-out bucket to the file by hand only once you know it is this deployment's.
+
+The first commands write the list to `vams-buckets-to-delete.txt` and delete nothing. They remove any earlier list first, and write the new one only when every AWS CLI call succeeded, so a failed lookup leaves no file:
 
 ```bash
 # Resolve the stack ID (list-stacks includes stacks deleted within the last 90 days)
@@ -291,11 +295,64 @@ aws cloudformation list-stacks \
     --query "StackSummaries[?StackName=='<VAMS_STACK_NAME>'].[StackId,StackStatus,CreationTime]" \
     --output text
 
-# List the buckets of the deleted stack
-vams_stack_resources "<VAMS_STACK_ID>" AWS::S3::Bucket > vams-buckets-to-delete.txt \
-    && cat vams-buckets-to-delete.txt \
-    || echo "The list is incomplete: fix the error above, then run this command again."
+# Print each bucket of a stack and its nested stacks that AWS CloudFormation did not delete
+# itself, with the ID of the stack that holds it
+vams_stack_buckets() {
+    STACKS="$1"
+    while [ -n "${STACKS}" ]; do
+        NEXT=""
+        for STACK in $(echo "${STACKS}"); do
+            LEVEL=$(aws cloudformation list-stack-resources \
+                --stack-name "${STACK}" \
+                --query 'StackResourceSummaries[].[ResourceType,PhysicalResourceId,ResourceStatus]' \
+                --output text) || return 1
+            printf '%s\n' "${LEVEL}" \
+                | awk -F '\t' -v stack="${STACK}" \
+                    '$1 == "AWS::S3::Bucket" && $2 != "None" && $3 != "DELETE_COMPLETE" { print $2 "\t" stack }'
+            NEXT="${NEXT} $(printf '%s\n' "${LEVEL}" \
+                | awk -F '\t' '$1 == "AWS::CloudFormation::Stack" && $2 != "None" { print $2 }')"
+        done
+        STACKS=$(echo ${NEXT})
+    done
+}
 
+# Write the buckets that the deleted stack, given by its stack ID, created and still names
+# to vams-buckets-to-delete.txt (>| writes even under set -o noclobber)
+vams_find_buckets() {
+    rm -f vams-buckets-to-delete.txt vams-buckets-to-delete.tmp
+    STATUS=$(aws cloudformation list-stacks \
+        --query "StackSummaries[?StackId=='$1'].StackStatus" --output text) || return 1
+    case "${STATUS}" in
+        DELETE_COMPLETE | DELETE_FAILED) ;;
+        *)
+            echo "Stack $1 is ${STATUS:-not found}, not DELETE_COMPLETE or DELETE_FAILED." >&2
+            return 1
+            ;;
+    esac
+    vams_stack_buckets "$1" >| vams-bucket-candidates.txt || return 1
+    : >| vams-buckets-to-delete.tmp
+    for BUCKET in $(cut -f1 vams-bucket-candidates.txt); do
+        OWNER=$(awk -F '\t' -v b="${BUCKET}" '$1 == b { print $2; exit }' vams-bucket-candidates.txt)
+        if ! CREATOR=$(aws s3api get-bucket-tagging --bucket "${BUCKET}" \
+            --query "TagSet[?Key=='aws:cloudformation:stack-id'].Value" --output text 2>/dev/null); then
+            echo "Leaving out ${BUCKET}: it does not exist, has no tags, or its tags cannot be read." >&2
+        elif [ "${CREATOR}" != "${OWNER}" ]; then
+            echo "Leaving out ${BUCKET}: it was created by ${CREATOR:-no stack}, not by ${OWNER}." >&2
+        else
+            echo "${BUCKET}" >> vams-buckets-to-delete.tmp
+        fi
+    done
+    mv vams-buckets-to-delete.tmp vams-buckets-to-delete.txt
+}
+
+vams_find_buckets "<VAMS_STACK_ID>" \
+    && cat vams-buckets-to-delete.txt \
+    || echo "No list was written: fix the error above, then run these commands again."
+```
+
+Read `vams-buckets-to-delete.txt` before you delete anything, and remove the line of any bucket you want to keep. If a deployment with the same `app.useAlb.domainHost` exists now, check that neither `<app.useAlb.domainHost>` nor `<app.useAlb.domainHost>-webappaccesslogs` is in the file, and remove the line if it is. Then empty and delete the buckets that the file lists, and no others, in the same folder:
+
+```bash
 # Delete every object version and delete marker of a bucket, 1,000 per call (the
 # delete-objects limit), until the bucket is empty. --no-paginate makes one listing call,
 # which returns at most 1,000 versions and delete markers together.
@@ -304,7 +361,7 @@ empty_bucket_versions() {
     while true; do
         aws s3api list-object-versions --bucket "${bucket}" --no-paginate --output json \
             --query '{Objects: [Versions[].{Key:Key,VersionId:VersionId}, DeleteMarkers[].{Key:Key,VersionId:VersionId}][]}' \
-            > "${batch}" || break
+            >| "${batch}" || break
         grep -q '"Key"' "${batch}" || break
         errors=$(aws s3api delete-objects --bucket "${bucket}" --delete "file://${batch}" \
             --query 'length(Errors || `[]`)' --output text) || break
@@ -317,18 +374,22 @@ empty_bucket_versions() {
 }
 
 # Empty and delete each bucket in the list (including versioned objects)
-for BUCKET in $(cat vams-buckets-to-delete.txt); do
-    if ! aws s3api head-bucket --bucket "${BUCKET}" 2>/dev/null; then
-        echo "s3://${BUCKET} no longer exists or is not readable; skipping"
-        continue
-    fi
-    echo "Emptying s3://${BUCKET}, all versions and delete markers..."
-    empty_bucket_versions "${BUCKET}"
+if [ ! -f vams-buckets-to-delete.txt ]; then
+    echo "vams-buckets-to-delete.txt is not in this folder: run the commands above first."
+else
+    for BUCKET in $(cat vams-buckets-to-delete.txt); do
+        if ! aws s3api head-bucket --bucket "${BUCKET}" 2>/dev/null; then
+            echo "s3://${BUCKET} no longer exists or is not readable; skipping"
+            continue
+        fi
+        echo "Emptying s3://${BUCKET}, all versions and delete markers..."
+        empty_bucket_versions "${BUCKET}"
 
-    # Delete the bucket
-    echo "Deleting s3://${BUCKET}..."
-    aws s3 rb "s3://${BUCKET}"
-done
+        # Delete the bucket
+        echo "Deleting s3://${BUCKET}..."
+        aws s3 rb "s3://${BUCKET}"
+    done
+fi
 ```
 
 VAMS creates the following S3 buckets. The asset, auxiliary, artefacts, access logs, web app access logs, and GPU model cache buckets use a `RETAIN` removal policy and require manual deletion. The web app bucket is emptied and deleted automatically during stack teardown, so it normally requires manual deletion only if the stack deletion fails partway.
@@ -926,21 +987,26 @@ After completing all cleanup steps, verify that no VAMS resources remain.
 # Check for remaining CloudFormation stacks
 aws cloudformation list-stacks \
     --stack-status-filter CREATE_COMPLETE UPDATE_COMPLETE \
-    --query "StackSummaries[?contains(StackName, '<STACK_NAME>')]"
+    --query "StackSummaries[?contains(StackName, '<VAMS_STACK_NAME>')]"
 
-# Check for remaining S3 buckets: each bucket listed in Step 2 that still exists
-for BUCKET in $(cat vams-buckets-to-delete.txt); do
-    aws s3api head-bucket --bucket "${BUCKET}" 2>/dev/null && echo "${BUCKET} still exists"
-done
+# Check for remaining S3 buckets: each bucket listed in Step 2 that still exists. Run this
+# in the folder where Step 2 wrote vams-buckets-to-delete.txt
+if [ -f vams-buckets-to-delete.txt ]; then
+    for BUCKET in $(cat vams-buckets-to-delete.txt); do
+        aws s3api head-bucket --bucket "${BUCKET}" 2>/dev/null && echo "${BUCKET} still exists"
+    done
+else
+    echo "vams-buckets-to-delete.txt is not in this folder: run this check where Step 2 wrote it."
+fi
 
 # Check for remaining DynamoDB tables
 aws dynamodb list-tables \
-    --query "TableNames[?contains(@, '<STACK_NAME>')]"
+    --query "TableNames[?contains(@, '<VAMS_STACK_NAME>')]"
 
 # Check for remaining Lambda functions. A function name AWS CloudFormation generated holds only
 # the first 25 characters of a longer stack name, so match on those; a function of another
 # deployment whose stack name starts with the same 25 characters also matches
-PREFIX=$(printf '%s' "<STACK_NAME>" | cut -c1-25)
+PREFIX=$(printf '%s' "<VAMS_STACK_NAME>" | cut -c1-25)
 aws lambda list-functions \
     --query "Functions[?starts_with(FunctionName, '${PREFIX}')].[FunctionName]" \
     --output text
