@@ -234,6 +234,7 @@ secrets** — just the command:
                 "list_buckets",
                 "list_assets",
                 "get_asset",
+                "list_asset_capabilities",
                 "list_asset_files",
                 "get_file_info",
                 "get_file_metadata",
@@ -314,7 +315,7 @@ call it, or why none does, or that it is not exposed yet.
 
 `vams_status`, `list_features`, `list_allowed_api_routes`, `list_api_routes`,
 `list_constraint_permission_objects`, `list_databases`, `get_database`, `list_buckets`,
-`list_assets`, `get_asset`, `list_asset_files`, `get_file_info`, `get_file_metadata`,
+`list_assets`, `get_asset`, `list_asset_capabilities`, `list_asset_files`, `get_file_info`, `get_file_metadata`,
 `get_asset_metadata`, `get_database_metadata`, `list_asset_versions`, `get_asset_version`,
 `get_asset_history`, `get_asset_links`, `get_asset_link_metadata`, `export_asset`,
 `search_assets`, `search_files`, `search_nlp`, `get_search_fields`, `list_workflows`,
@@ -681,8 +682,19 @@ above.
 
 ### Write (require `VAMS_ENABLE_WRITES=true`)
 
-`create_database`, `create_asset`, `update_asset`, `set_asset_metadata`,
+`create_database`, `update_database`, `create_asset`, `update_asset`, `set_asset_metadata`,
 `create_folder`, `create_asset_version`.
+
+Asset capabilities: `create_asset` takes `asset_capabilities` (omit it for the database's defaults,
+`[]` for none) and `update_asset` takes `assetCapabilities` in `updates` (replaces the list, `[]`
+clears it). `create_database` and `update_database` take `allowed_asset_capabilities` and
+`default_asset_capabilities` (a default must also be allowed). A capability must be available in the
+deployment and allowed by the database; a refusal is a 400 whose `code` names the reason
+(`CAPABILITY_NOT_AVAILABLE`, `CAPABILITY_NOT_ALLOWED_IN_DATABASE`, `CAPABILITY_NOT_AVAILABLE_FOR_ASSET`,
+`CAPABILITY_NOT_AVAILABLE_FOR_DATABASE`, `CAPABILITY_DEFAULT_NOT_ALLOWED`). There is no tool that lists
+every available id: the ids in use are the `assetCapabilities` of `get_asset` and the
+`allowedAssetCapabilities` / `defaultAssetCapabilities` of `get_database`, and the full list is in the
+web application's asset form.
 
 File metadata and roles: `set_file_metadata`, `set_primary_file`, `revert_file_version`.
 
@@ -1437,6 +1449,47 @@ status, or a build whose stack cannot be found, is refused (409).
     refuses, before any request, an id that is not a single path segment and
     any request path with an empty, `.` or `..` segment, so no workstation id
     can address the sign-in route.
+
+### Asset Data Catalog
+
+The Asset Data Catalog add-on's tools read the catalog of an asset or a database, run queries on its tables,
+page the results and resolve the files a query matched. The add-on's guide is in
+`documentation/docusaurus-site/docs/developer/addon/asset-data-catalog/`, and the tools are in
+`vams_mcp/addon_tools/data_catalog.py`. They form the `data-catalog` tool set.
+
+#### Read (always available)
+
+`get_asset_data_catalog_status`, `get_asset_data_catalog_schema`, `get_database_data_catalog_schema`,
+`get_data_catalog_query`, `query_asset_data_catalog`, `query_database_data_catalog`,
+`get_data_catalog_query_results` and `resolve_data_catalog_query_files`. On a deployment that has not enabled the
+add-on the server lists no Asset Data Catalog tool; should the profile sign in to such a deployment while the
+server runs, every one of them answers `The Asset Data Catalog add-on is not enabled for this deployment ...`
+until the server restarts. `get_data_catalog_query_results` and `resolve_data_catalog_query_files` page through
+`max_items` and `starting_token`: a walk that stops at `max_items` or `max_pages` sets `truncated` and a `note`
+and returns `NextToken`, which the agent passes back as `starting_token`. The results tool also returns
+`columns`, `warnings` and `resultTruncated` (the query's own row limit cut the result).
+
+The reads that are safe to add to the sample's `autoApprove`:
+
+```json
+[
+    "get_asset_data_catalog_status",
+    "get_asset_data_catalog_schema",
+    "get_database_data_catalog_schema",
+    "get_data_catalog_query",
+    "get_data_catalog_query_results",
+    "resolve_data_catalog_query_files"
+]
+```
+
+`query_asset_data_catalog` and `query_database_data_catalog` are not read-only: each creates a short-lived query
+record and runs an Amazon Athena query billed for the data it scans, so neither is in the `autoApprove` addition
+above and both carry `readOnlyHint: false`.
+
+#### Write (require `VAMS_ENABLE_WRITES=true`)
+
+`reprocess_asset_data_catalog` (starts a catalog pipeline run) and `cancel_data_catalog_query`. Both are compute
+tools and stay out of `autoApprove`.
 
 ## Adding tools in a fork
 
