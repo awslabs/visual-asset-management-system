@@ -106,6 +106,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Unreadable 3D input skips its render with a warning** — The SYSTEM GenAI metadata pipeline's 3D render step records a file its reader cannot read, such as a text file named `.las` or `.ply`, as a skipped render with the warning `The input could not be read as a <extension> file (<error type>)` in the analysis manifest, and logs it with a shortened detail at WARNING, instead of failing with an unhandled error. (issue #2666)
 -   **Blocked video windows leave the guardrail log marker** — A video window the Amazon Bedrock guardrail blocks logs the `guardrail_intervention` warning with `code` and `step` (`segments/<segmentKey>.failed.json`) as top-level keys, as a blocked file does, so the metric filter `{ $.event = "guardrail_intervention" }` counts blocked windows too. (issue #2691)
 -   **Uninstall guide selects only its own deployment** — The uninstall guide reads the tables, repositories, user pool and OpenSearch domain to delete from the stack's AWS CloudFormation record and computes the OpenSearch Serverless names, rather than matching names with `contains()`, which also selected other deployments' resources. (issue #2766)
+-   **GR00T base model license** — The GR00T fine-tuning pipeline page, `NOTICE.md` and the Notices page name the `nvidia/GR00T-N1.5-3B` license as the NVIDIA License, which allows research or evaluation use only, for the model and the checkpoints fine-tuned from it. (issue #2763)
 
 **Other changes:**
 
