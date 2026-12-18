@@ -85,6 +85,9 @@ const TABLE_FIELDS = [
     "constraintsStorageTable",
     "userRolesStorageTable",
     "rolesStorageTable",
+    // The launcher's own checks (throughput items 2 to 4): the catalog-state record and the slot rows.
+    "assetDataCatalogStateStorageTable",
+    "workflowExecutionLocksStorageTable",
 ];
 
 const nagStacks = new Map<object, cdk.Stack>();

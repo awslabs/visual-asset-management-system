@@ -153,7 +153,7 @@ def _apply(decision: RouteDecision, identifier: str, clients: FileSyncClients,
             outcome = dataCatalogState.send_whole_asset_run(
                 clients.state_table, clients.sqs, launch_ctx.queue_url, database_id, asset_id, action.reason,
                 dataCatalogLaunches.utc_iso(launch_ctx.now))
-            if outcome in (dataCatalogState.SENT, dataCatalogState.SENT_UNRECORDED):
+            if outcome in dataCatalogState.SENT_OUTCOMES:
                 _audit(OPERATION_WHOLE_ASSET, database_id, asset_id)
         elif isinstance(action, RemoveFile):
             archived = _removal_state(clients, action, counts)

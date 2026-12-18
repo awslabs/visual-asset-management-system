@@ -93,6 +93,20 @@ def set_coverage_check_due():
 # The pure comparison
 # --------------------------------------------------------------------------------------------------------------
 
+
+def _batched_files(mocker):
+    """The (path, version) of every upload the diff hands to ``launch_single_file``: the files it decided to launch,
+    which the batched run then catalogues together."""
+    calls = []
+    real = dataCatalogCoverageDiff.launch_single_file
+
+    def record(ctx, database_id, asset_id, path, version_id, reason, event_time):
+        if reason == "upload":
+            calls.append((path, version_id))
+        return real(ctx, database_id, asset_id, path, version_id, reason, event_time=event_time)
+    mocker.patch.object(dataCatalogCoverageDiff, "launch_single_file", side_effect=record)
+    return calls
+
 def test_equal_hints_mean_unchanged():
     assert diff_source_files([LISTED], [ROW]) == SourceDiff(changed=[], removed=[])
     same_second = {**LISTED, "LastModified": datetime(2026, 11, 7, 10, tzinfo=timezone.utc)}
@@ -122,14 +136,16 @@ def test_part_source_keys_reads_only_part_names():
 # The diff against the moto world
 # --------------------------------------------------------------------------------------------------------------
 
-def test_changes_launch_single_file_upload_runs(diff_env):
+def test_changes_join_the_assets_batched_run(diff_env, mocker):
     v = put_object("a1/a.csv", b"new", UPLOAD_STAMP)
     seed_file_record("/a.csv", "v0", hints={"sourceSize": 1, "sourceETag": '"old"',
                                             "sourceLastModified": "2026-11-06T10:00:00Z"})
+    files = _batched_files(mocker)
     result = run_coverage_diff(diff_env, "db1", "a1", "a1/")
-    assert sent_messages() == [build_launch_message("db1", "a1", "/a.csv", v,
-                                                    single_file_run_id("db1", "a1", "/a.csv", v), "upload")]
-    assert (result.outcome, result.launched) == ("ran", 1)
+    assert files == [("/a.csv", v)]
+    assert sent_messages() == [build_launch_message("db1", "a1", "/", "", asset_record()["pendingWholeAssetRunId"],
+                                                    "coalesced")]
+    assert (result.outcome, result.launched, result.coalesced) == ("ran", 1, True)
 
 
 def test_changes_above_threshold_record_one_coalesced_run(diff_env, mocker):
@@ -142,11 +158,13 @@ def test_changes_above_threshold_record_one_coalesced_run(diff_env, mocker):
     assert [(m["relativeFileKey"], m["reason"]) for m in sent_messages()] == [("/", "coalesced")]
 
 
-def test_twenty_changes_launch_each_file(diff_env):
+def test_twenty_changes_launch_each_file_in_one_batched_run(diff_env):
     for i in range(20):
         put_object(f"a1/f{i:02d}.csv", b"x", UPLOAD_STAMP)
     result = run_coverage_diff(diff_env, "db1", "a1", "a1/")
-    assert (result.launched, result.coalesced) == (20, False)
+    # Each changed file is launched by joining the asset's one batched run.
+    assert (result.launched, result.coalesced) == (20, True)
+    assert [m["relativeFileKey"] for m in sent_messages()] == ["/"]
 
 
 def test_a_coalesced_run_that_was_absorbed_after_planning_asks_for_another_diff(diff_env):
@@ -155,7 +173,11 @@ def test_a_coalesced_run_that_was_absorbed_after_planning_asks_for_another_diff(
     for i in range(21):
         put_object(f"a1/f{i:02d}.csv", b"x", UPLOAD_STAMP)
     run_coverage_diff(diff_env, "db1", "a1", "a1/")
-    assert asset_record()["coverageCheckDue"] is True and sent_messages() == []
+    # Per-asset micro-batching: the pending run has listed the asset, so the files become the asset's next run (sent
+    # now, started by the launcher once the pending run is over); no second diff is needed for them.
+    record = asset_record()
+    assert record.get("coverageCheckDue") is not True and record["nextWholeAssetReason"] == "coalesced"
+    assert [(m["relativeFileKey"], m["runId"]) for m in sent_messages()] == [("/", record["nextWholeAssetRunId"])]
 
 
 def test_removed_keys_update_rows_by_truth_and_invoke_prune(diff_env):
@@ -279,38 +301,43 @@ def test_listing_runs_under_the_asset_root_it_is_given(diff_env, mocker):
     v = put_object("data/a1/x.csv", b"x", UPLOAD_STAMP)
     put_object("a1/y.csv", b"y", UPLOAD_STAMP)
     listing = mocker.spy(diff_env.s3_client, "list_objects_v2")
+    files = _batched_files(mocker)
     run_coverage_diff(diff_env, "db1", "a1", "data/a1/")
     assert {c.kwargs["Prefix"] for c in listing.call_args_list} >= {"data/a1/"}
     assert "a1/" not in {c.kwargs["Prefix"] for c in listing.call_args_list}   # nothing built from the asset id
-    assert [(m["relativeFileKey"], m["versionId"]) for m in sent_messages()] == [("/x.csv", v)]
+    assert files == [("/x.csv", v)]
 
 
-def test_keys_of_an_asset_nested_in_the_location_are_left_out(diff_env):
+def test_keys_of_an_asset_nested_in_the_location_are_left_out(diff_env, mocker):
     seed_data_catalog_asset(asset="n1", root_key="a1/sub/")               # another asset stored inside a1's folder
     put_object("a1/sub/x.csv", b"x", UPLOAD_STAMP)
     v = put_object("a1/own.csv", b"y", UPLOAD_STAMP)
+    files = _batched_files(mocker)
     result = run_coverage_diff(diff_env, "db1", "a1", "a1/")
-    assert [(m["assetId"], m["relativeFileKey"], m["versionId"]) for m in sent_messages()] == [("a1", "/own.csv", v)]
+    assert files == [("/own.csv", v)]
+    assert [(m["assetId"], m["relativeFileKey"]) for m in sent_messages()] == [("a1", "/")]
     assert (result.launched, result.removed) == (1, 0) and prune_payloads(diff_env) == []
 
 
-def test_empty_segment_paths_are_neither_launched_nor_pruned(diff_env):
+def test_empty_segment_paths_are_neither_launched_nor_pruned(diff_env, mocker):
     put_object("a1//x.csv", b"x", UPLOAD_STAMP)
     v = put_object("a1/x.csv", b"y", UPLOAD_STAMP)
+    files = _batched_files(mocker)
     result = run_coverage_diff(diff_env, "db1", "a1", "a1/")
-    assert [(m["relativeFileKey"], m["versionId"]) for m in sent_messages()] == [("/x.csv", v)]
+    assert files == [("/x.csv", v)]
     assert (result.launched, result.removed) == (1, 0) and prune_payloads(diff_env) == []
 
 
-def test_staged_upload_under_a_root_that_is_the_bucket_area_is_left_out(diff_env):
+def test_staged_upload_under_a_root_that_is_the_bucket_area_is_left_out(diff_env, mocker):
     registration = seed_registration("b6", base_prefix="p/")
     seed_data_catalog_asset(asset="w1", bucket_id="b6", root_key="p/")    # the asset's folder is the registration's area
     put_object("p/temp-uploads/0123456789ab/p/data/x.csv", b"x", stamp("upload", asset_id="w1"))
     v = put_object("p/data/x.csv", b"x", stamp("upload", asset_id="w1"))
     assert skip_reason_for_key("p/temp-uploads/0123456789ab/p/data/x.csv", registration) == "reservedSegment"
+    files = _batched_files(mocker)
     run_coverage_diff(diff_env, "db1", "w1", "p/")
-    assert [(m["assetId"], m["relativeFileKey"], m["versionId"]) for m in sent_messages()] == [
-        ("w1", "/data/x.csv", v)]
+    assert files == [("/data/x.csv", v)]
+    assert [(m["assetId"], m["relativeFileKey"]) for m in sent_messages()] == [("w1", "/")]
 
 
 @pytest.mark.parametrize("attributes", [{"retired": True}, {"source": "runtime", "status": "disabled"}])
@@ -329,15 +356,16 @@ def test_a_registration_row_that_is_missing_is_not_connected(diff_env):
     assert run_coverage_diff(diff_env, "db1", "a1", "a1/").outcome == "bucketNotConnected"
 
 
-def test_listing_excludes_previews_reserved_segments_markers_and_pipeline_catalog(diff_env):
+def test_listing_excludes_previews_reserved_segments_markers_and_pipeline_catalog(diff_env, mocker):
     seed_table_record("t", "aaaaaaaaaaaa")
     seed_table_record("byo", None, source="catalog")
     for key in ("a1/x.previewFile.png", "a1/preview/p.png", "a1/folder/", "a1/catalog/schema.json",
                 "a1/catalog/tables/t/aaaaaaaaaaaa/part-x-00000.parquet", "a1/catalog/tables/byo/f.parquet",
                 "a1/data.csv"):
         put_object(key, b"x", UPLOAD_STAMP)
+    files = _batched_files(mocker)
     run_coverage_diff(diff_env, "db1", "a1", "a1/")
-    assert sorted(m["relativeFileKey"] for m in sent_messages()) == ["/catalog/tables/byo/f.parquet", "/data.csv"]
+    assert sorted(path for path, _version in files) == ["/catalog/tables/byo/f.parquet", "/data.csv"]
 
 
 @pytest.mark.parametrize("capabilities,state", [(("dataCatalogued",), "deregistering"),

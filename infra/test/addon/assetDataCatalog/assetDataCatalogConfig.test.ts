@@ -91,7 +91,7 @@ afterEach(() => {
 
 const DEFAULTS = {
     enabled: true,
-    launcher: { maxConcurrency: 5 },
+    launcher: { maxConcurrency: 5, batchingWindowSeconds: 60 },
     catalog: {
         distributedMapMaxConcurrency: 10,
         maxLambdaExtractFileSizeMb: 2048,
@@ -117,6 +117,7 @@ const block = (cfg: Config.Config) => cfg.app.addons.useAssetDataCatalog;
 const noPrep = (_a: any) => undefined;
 const RANGES: [string, number, number, (a: any) => void][] = [
     ["launcher.maxConcurrency", 2, 1000, noPrep],
+    ["launcher.batchingWindowSeconds", 0, 900, noPrep],
     ["catalog.distributedMapMaxConcurrency", 1, 100, noPrep],
     ["catalog.maxLambdaExtractFileSizeMb", 1, 8192, noPrep],
     ["catalog.reconcileSweepIntervalHours", 1, 168, noPrep],

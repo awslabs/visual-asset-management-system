@@ -18,7 +18,7 @@ message.
 import hashlib
 import json
 import random
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from aws_lambda_powertools.utilities.parser import BaseModel, validator
 from pydantic import Field, StrictInt, StrictStr, conint
@@ -39,12 +39,18 @@ LAUNCH_REASONS = ("upload", "coalesced", "schemaChange", "catalogEdit", "capabil
 RESPONSE_LAUNCHED, RESPONSE_CONFLICT, RESPONSE_REJECTED, RESPONSE_WAIT, RESPONSE_RETRY = (
     "launched", "conflict", "rejected", "wait", "retry")
 
-# Defers of a whole-asset launch that met a held lock: 30, 60, 120, 240 and 480 s, then the DLQ.
-MAX_DEFERS = 5
-# Waits for a free slot. Past it the message is reported as a failure and reaches the DLQ.
-MAX_SLOT_WAITS = 2000
+# Defers of a whole-asset launch that met a held lock: 30, 60, then 120 s (each jittered to between half and all of
+# it), at most MAX_DEFERS times (about 17 minutes in all), then the DLQ (throughput item 5; was 30 s doubling to 480 s,
+# five times).
+MAX_DEFERS = 10
+# Waits for a free slot or for the asset's run in flight: the same jittered 30, 60, then 120 s. Past MAX_SLOT_WAITS
+# (at most 6 hours, the catalog's claim lifetime) the launch goes to the DLQ with reason ``slotWaitLimit`` (was 30 s
+# doubling to 900 s, 2000 times, then a batch item failure).
+MAX_SLOT_WAITS = 180
 DLQ_REASON_INVALID_MESSAGE = "invalidMessage"
 DLQ_REASON_DEFER_LIMIT = "deferLimit"
+DLQ_REASON_SLOT_WAIT_LIMIT = "slotWaitLimit"
+DLQ_REASON_RECEIVE_LIMIT = "receiveLimit"
 CONFLICT_POLICY_DROP = "drop"
 CONFLICT_POLICY_DEFER = "defer"
 
@@ -53,7 +59,7 @@ CONFLICT_POLICY_DEFER = "defer"
 ERROR_CODE_EXECUTION_LOCK_CONFLICT = "EXECUTION_LOCK_CONFLICT"
 
 _DELAY_FIRST_SECONDS = 30
-_DELAY_MAX_SECONDS = 900
+_DELAY_MAX_SECONDS = 120
 
 # The 400 answers executeWorkflow gives only BEFORE start_execution, so no run exists for them and no retry
 # changes them: the zip service's list (handlers/assets/zipDownloadService.py) plus the two fixed early
@@ -163,9 +169,14 @@ def compose_execution_group_id(run_id: str) -> str:
     return "ana-" + hashlib.sha1(run_id.encode("utf-8")).hexdigest()[:16]  # nosec B324 - an id, not a secret
 
 
-def slot_request(count: int) -> Dict[str, Any]:
-    """The ``concurrencySlots`` object. Above the candidate limit execute tries only the first 16 slots when
-    none are named, so 16 distinct random candidates are sent and every slot can be claimed."""
+def slot_request(count: int, candidates: Optional[List[int]] = None) -> Dict[str, Any]:
+    """The ``concurrencySlots`` object. ``candidates`` are the slot indexes the launcher read as free (throughput
+    item 4); at most 16 distinct indexes below ``count`` are sent. Without them, above the candidate limit execute
+    tries only the first 16 slots, so 16 distinct random candidates are sent and every slot can be claimed."""
+    if candidates:
+        chosen = sorted({int(i) for i in candidates if 0 <= int(i) < count})[:sp.MAX_CONCURRENCY_SLOT_CANDIDATES]
+        if chosen:
+            return {"count": count, "candidates": chosen}
     if count <= sp.MAX_CONCURRENCY_SLOT_CANDIDATES:
         return {"count": count}
     return {"count": count,
@@ -185,7 +196,8 @@ def _execute_body(message: CatalogLaunchMessageModel, pipeline_id: str, template
 
 
 def build_execute_event(message: CatalogLaunchMessageModel, *, workflow_database_id: str, workflow_id: str,
-                        pipeline_id: str, template_id: str, slot_count: int) -> Dict[str, Any]:
+                        pipeline_id: str, template_id: str, slot_count: int,
+                        slot_candidates: Optional[List[int]] = None) -> Dict[str, Any]:
     """The executeWorkflowV2 cross-call: a marked system-pipeline launch (L-6, RC-28). The body carries no
     conflict field, reuse hint or template tags."""
     return {
@@ -199,7 +211,7 @@ def build_execute_event(message: CatalogLaunchMessageModel, *, workflow_database
         sp.SYSTEM_EXECUTION_EVENT_KEY: {
             "triggerType": ASSET_DATA_CATALOG_SYSTEM_TRIGGER,
             "context": {"v": 1, "reason": message.reason, "runId": message.runId, "chunk": message.chunk},
-            sp.SYSTEM_EXECUTION_SLOTS_KEY: slot_request(slot_count),
+            sp.SYSTEM_EXECUTION_SLOTS_KEY: slot_request(slot_count, slot_candidates),
         },
     }
 
@@ -249,22 +261,26 @@ def classify_execute_response(payload: Any) -> str:
     return RESPONSE_RETRY
 
 
+def backoff_delay(attempt: int) -> int:
+    """The delay before attempt ``attempt + 1`` of a wait or a defer: 30 s doubling to at most 120 s, then a random
+    point between half of it and all of it (jitter), so launches that waited together do not return together."""
+    ceiling = min(_DELAY_MAX_SECONDS, _DELAY_FIRST_SECONDS * 2 ** min(max(0, attempt), 4))
+    return int(random.uniform(ceiling / 2, ceiling))  # nosec B311 - spreading retries, not a secret
+
+
 def next_defer(message: CatalogLaunchMessageModel) -> Optional[Tuple[int, CatalogLaunchMessageModel]]:
-    """The delay (30 s doubling, at most 900 s) and the message with ``deferCount + 1``, or None past
-    MAX_DEFERS."""
+    """The jittered delay (``backoff_delay``) and the message with ``deferCount + 1``, or None past MAX_DEFERS."""
     if message.deferCount >= MAX_DEFERS:
         return None
-    delay = min(_DELAY_MAX_SECONDS, _DELAY_FIRST_SECONDS * 2 ** message.deferCount)
-    return delay, message.copy(update={"deferCount": message.deferCount + 1})
+    return backoff_delay(message.deferCount), message.copy(update={"deferCount": message.deferCount + 1})
 
 
 def next_slot_wait(message: CatalogLaunchMessageModel) -> Optional[Tuple[int, CatalogLaunchMessageModel]]:
-    """The delay (30 s doubling to 900 s) and the message with ``slotWaits + 1``, or None past
-    MAX_SLOT_WAITS. It reads no queue depth, so the launcher's role needs no sqs:GetQueueAttributes."""
+    """The jittered delay (``backoff_delay``) and the message with ``slotWaits + 1``, or None past MAX_SLOT_WAITS.
+    It reads no queue depth, so the launcher's role needs no sqs:GetQueueAttributes."""
     if message.slotWaits >= MAX_SLOT_WAITS:
         return None
-    delay = min(_DELAY_MAX_SECONDS, _DELAY_FIRST_SECONDS * 2 ** min(message.slotWaits, 5))
-    return delay, message.copy(update={"slotWaits": message.slotWaits + 1})
+    return backoff_delay(message.slotWaits), message.copy(update={"slotWaits": message.slotWaits + 1})
 
 
 def build_abort_event(workflow_execution_id: str) -> Dict[str, Any]:

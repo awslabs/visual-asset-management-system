@@ -31,7 +31,7 @@ export const ASSET_DATA_CATALOG_JSON_ONLY_PATHS: readonly string[] = [
 export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
     useAssetDataCatalog: {
         enabled: true,
-        launcher: { maxConcurrency: 5 },
+        launcher: { maxConcurrency: 5, batchingWindowSeconds: 60 },
         catalog: {
             distributedMapMaxConcurrency: 10,
             maxLambdaExtractFileSizeMb: 2048,
@@ -79,6 +79,14 @@ const RANGES: ReadonlyArray<{
         min: 2,
         max: 1000,
         help: "Whole number from 2 to 1000. The most catalog runs that hold a concurrency slot at once; a launch with none free waits in the launcher queue. Also the launcher's SQS event source maximum concurrency.",
+    },
+    {
+        ruleId: "data-catalog-launcher-batching-window",
+        key: "launcher.batchingWindowSeconds",
+        label: "Data Catalog: batching window (seconds)",
+        min: 0,
+        max: 900,
+        help: "Whole number from 0 to 900. How long the first upload of an asset's waiting catalog run is delayed, so the uploads that follow join that one run. Each asset has at most one catalog run in flight and one waiting.",
     },
     {
         ruleId: "data-catalog-distributed-map-max-concurrency",

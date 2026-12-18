@@ -278,14 +278,18 @@ def test_send_whole_asset_run_absorbs_before_plannedAt(table):
     assert _asset(table)["pendingWholeAssetRunId"] == "run-0"
 
 
-def test_send_whole_asset_run_sends_schemaChange_unrecorded_after_plannedAt(table):
+def test_send_whole_asset_run_after_plannedAt_records_the_assets_next_run(table):
     _seed_asset(table, pendingWholeAssetRunId="run-0", pendingWholeAssetReason="reconcile", pendingSince=NOW_ISO,
-                plannedAt="2026-12-11T10:01:00Z")
-    before = _asset(table)
+                plannedAt="2026-12-11T09:59:00Z")
     sqs = _sqs()
-    assert st.send_whole_asset_run(table, sqs, QUEUE_URL, DB, ASSET, "schemaChange", NOW_ISO) == "sentUnrecorded"
-    sqs.send_message.assert_called_once()
-    assert _asset(table) == before
+    assert st.send_whole_asset_run(table, sqs, QUEUE_URL, DB, ASSET, "schemaChange", NOW_ISO) == "queuedNext"
+    record = _asset(table)
+    assert (record["pendingWholeAssetRunId"], record["plannedAt"]) == ("run-0", "2026-12-11T09:59:00Z")
+    assert record["nextWholeAssetReason"] == "schemaChange" and record["nextSince"] == NOW_ISO
+    assert record["nextLaunchSentAt"] == NOW_ISO
+    sent = json.loads(sqs.send_message.call_args.kwargs["MessageBody"])
+    assert (sent["runId"], sent["reason"], sent["relativeFileKey"]) == (record["nextWholeAssetRunId"],
+                                                                        "schemaChange", "/")
 
 
 def test_send_whole_asset_run_absorbs_other_reasons_after_plannedAt(table):

@@ -3,6 +3,14 @@
 
 """Launch messages of the Asset Data Catalog file subscriber (spec 6.1, 6.5).
 
+Per-asset micro-batching (throughput item 2): an ``upload`` change no longer launches a run of its own. It requests
+the asset's waiting whole-asset run (``dataCatalogState.request_whole_asset_run``, reason ``coalesced``), so an asset
+has at most one run in flight and one waiting, and every upload that lands meanwhile joins the waiting run. The first
+request of a waiting run is delayed by the batching window (``DATA_CATALOG_LAUNCHER_BATCHING_WINDOW_SECONDS``, from
+``app.addons.useAssetDataCatalog.launcher.batchingWindowSeconds``, default 60), so a stream of uploads groups into one
+run. Other single-file reasons (``catalogEdit`` repairs, which a whole-asset run would reuse instead of re-extracting)
+keep the single-file launch below.
+
 A single-file launch is one message on the launcher queue, v1 (``CatalogLaunchMessageModel``) with no trigger
 type: the launcher marks every catalog run with the system trigger. Whole-asset launches go through
 ``dataCatalogState.send_whole_asset_run``.
@@ -17,6 +25,7 @@ second file.
 """
 
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -35,7 +44,20 @@ COALESCED = "coalesced"
 DATA_CATALOG_BURST_WINDOW_SECONDS = 60
 DATA_CATALOG_BURST_COALESCE_THRESHOLD = 20
 REASON_COALESCED = "coalesced"
+REASON_UPLOAD = "upload"
 _WORKFLOW_EXECUTION = "workflowExecution"
+BATCHING_WINDOW_ENV = "DATA_CATALOG_LAUNCHER_BATCHING_WINDOW_SECONDS"
+DEFAULT_BATCHING_WINDOW_SECONDS = 60
+
+
+def batching_window_seconds() -> int:
+    """The batching window from the function's environment, 0 to 900 seconds (SQS's delay bound); the default when
+    the variable is absent or unreadable."""
+    try:
+        value = int(os.environ.get(BATCHING_WINDOW_ENV, DEFAULT_BATCHING_WINDOW_SECONDS))
+    except (TypeError, ValueError):
+        return DEFAULT_BATCHING_WINDOW_SECONDS
+    return max(0, min(900, value))
 
 
 def now_epoch() -> float:
@@ -76,7 +98,16 @@ def launch_single_file(ctx: LaunchContext, database_id: str, asset_id: str, rela
     """Launch one file version. Returns ``absorbed`` (a pending whole-asset run will see it), ``duplicate`` (the
     same run id was already sent in this invocation), ``coalesced`` (the burst window is full, so one whole-asset
     run is requested instead) or ``sent``. The run id is derived from the path and the version, so a redelivered
-    record names the same run. Absorption comes first, so an absorbed record does not count in the window."""
+    record names the same run. Absorption comes first, so an absorbed record does not count in the window.
+
+    An ``upload`` is batched instead (per-asset micro-batching): it requests the asset's waiting whole-asset run and
+    returns ``coalesced`` when that put a launch on the queue (a new waiting run) or ``absorbed`` when a waiting run
+    already covers it."""
+    if reason == REASON_UPLOAD:
+        outcome = dataCatalogState.request_whole_asset_run(
+            ctx.state_table, ctx.sqs_client, ctx.queue_url, database_id, asset_id, REASON_COALESCED,
+            utc_iso(ctx.now), event_time=event_time, delay_seconds=batching_window_seconds())
+        return COALESCED if outcome in dataCatalogState.SENT_OUTCOMES else ABSORBED
     record = dataCatalogState.get_asset_record(ctx.state_table, database_id, asset_id)
     if _absorbed_by_pending_run(record, event_time):
         return ABSORBED
@@ -87,7 +118,7 @@ def launch_single_file(ctx: LaunchContext, database_id: str, asset_id: str, rela
     if count > DATA_CATALOG_BURST_COALESCE_THRESHOLD:
         outcome = dataCatalogState.send_whole_asset_run(ctx.state_table, ctx.sqs_client, ctx.queue_url, database_id,
                                                         asset_id, REASON_COALESCED, utc_iso(ctx.now))
-        if outcome in (dataCatalogState.SENT, dataCatalogState.SENT_UNRECORDED):
+        if outcome in dataCatalogState.SENT_OUTCOMES:
             return COALESCED
         # The whole-asset run is already pending. It absorbs this file only while it has not listed the asset;
         # after that the file would be in no run, so it is launched on its own.

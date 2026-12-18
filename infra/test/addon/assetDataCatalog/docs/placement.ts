@@ -46,8 +46,8 @@ export const identifiers: RegExp[] = [
 export const allowed: AddonDocsAllowance[] = [
     {
         page: "architecture/aws-resources.md",
-        sections: ["### Asset Data Catalog Tables (add-on)"],
-        reason: "Rule-mandated: the two tables the add-on stack creates, listed with every DynamoDB table.",
+        sections: ["### Asset Data Catalog Tables (core storage)"],
+        reason: "Rule-mandated: the two add-on state tables the core storage stack creates (documented exception), listed with every DynamoDB table.",
     },
     {
         page: "deployment/uninstall.md",

@@ -23,7 +23,7 @@ import type { Config } from "../config";
  * (assetDataCatalogEnabledByDefault).
  */
 const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled"> = {
-    launcher: { maxConcurrency: 5 },
+    launcher: { maxConcurrency: 5, batchingWindowSeconds: 60 },
     catalog: {
         distributedMapMaxConcurrency: 10,
         maxLambdaExtractFileSizeMb: 2048,
@@ -73,7 +73,14 @@ export const RESTRICTED_ASSET_SYNC_RESERVED_CONCURRENCY = 5;
 /** `app.addons.useAssetDataCatalog`. */
 export interface ConfigAssetDataCatalog {
     enabled: boolean;
-    launcher: { maxConcurrency: number };
+    launcher: {
+        maxConcurrency: number;
+        /**
+         * Seconds the first upload of an asset's waiting catalog run is delayed, so a stream of uploads joins that
+         * one run (per-asset micro-batching). 0 to 900 (the SQS message delay bound).
+         */
+        batchingWindowSeconds: number;
+    };
     catalog: {
         distributedMapMaxConcurrency: number;
         maxLambdaExtractFileSizeMb: number;
@@ -190,6 +197,7 @@ export function validateAssetDataCatalogConfig(config: Config): void {
 
     // Each range first, so an out-of-range value's message names its own key.
     integerInRange("launcher.maxConcurrency", launcher.maxConcurrency, 2, 1000);
+    integerInRange("launcher.batchingWindowSeconds", launcher.batchingWindowSeconds, 0, 900);
     integerInRange(
         "catalog.distributedMapMaxConcurrency",
         catalog.distributedMapMaxConcurrency,

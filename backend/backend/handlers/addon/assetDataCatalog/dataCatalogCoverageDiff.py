@@ -345,12 +345,9 @@ def _diff(ctx: CoverageContext, database_id: str, asset_id: str, asset_root: str
         outcome = dataCatalogState.send_whole_asset_run(
             ctx.state_table, launch_ctx.sqs_client, launch_ctx.queue_url, database_id, asset_id, REASON_COALESCED,
             now_iso)
-        coalesced = True
-        if outcome == dataCatalogState.ABSORBED:
-            latest = dataCatalogState.get_asset_record(ctx.state_table, database_id, asset_id) or {}
-            if latest.get("plannedAt"):
-                # The pending run has listed the asset already and will not see these files.
-                needs_next_pass = True
+        # ``absorbed`` means a waiting run (one that has not listed the asset) will see the files; a pending run that
+        # has listed it already makes this the asset's next run (``queuedNext``).
+        coalesced = outcome is not None
     else:
         for path in difference.changed:
             truth = dataCatalogFileRouting.classify_key_truth(ctx.s3_client, bucket,
@@ -359,9 +356,11 @@ def _diff(ctx: CoverageContext, database_id: str, asset_id: str, asset_root: str
                 continue  # the file went away since the listing; its removal is the next diff's
             outcome = launch_single_file(launch_ctx, database_id, asset_id, path, truth.current_version_id or "",
                                          dataCatalogFileRouting.REASON_UPLOAD, event_time=now_iso)
-            if outcome == "sent":
+            # An upload is batched into the asset's waiting whole-asset run: ``coalesced`` when this call put that
+            # run on the queue, ``absorbed`` when a waiting run already covers the file. Either way it is launched.
+            if outcome in ("sent", "coalesced", "absorbed"):
                 launched += 1
-            elif outcome == "coalesced":
+            if outcome == "coalesced":
                 coalesced = True
 
     # Files whose rows are current and whose object is archived or gone.

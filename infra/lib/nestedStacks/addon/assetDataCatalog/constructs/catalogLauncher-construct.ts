@@ -142,6 +142,22 @@ export class CatalogLauncherConstruct extends Construct {
             });
         }
 
+        // The launcher's own checks before it calls executeWorkflow (throughput items 2 to 5): one consistent
+        // GetItem of the asset's catalog-state ASSET record (the asset gate), UpdateItem on it (promoting the
+        // next run, releasing a dead-lettered launch's marker), and one consistent BatchGetItem of the workflow's
+        // slot rows on the execution locks table (no slot free: the launch waits without an executeWorkflow call).
+        // Exact actions on the two table ARNs; no Scan, Query or index.
+        iam.Grant.addToPrincipal({
+            grantee: this.function,
+            actions: ["dynamodb:GetItem", "dynamodb:UpdateItem"],
+            resourceArns: [storageResources.dynamo.assetDataCatalogStateStorageTable.tableArn],
+        });
+        iam.Grant.addToPrincipal({
+            grantee: this.function,
+            actions: ["dynamodb:BatchGetItem"],
+            resourceArns: [storageResources.dynamo.workflowExecutionLocksStorageTable.tableArn],
+        });
+
         // One event source mapping. GovCloud and EU Sovereign Lambda reject `Tags` on a mapping, so the
         // restricted branch builds the L1 and deletes the property CDK's tag propagation would set.
         // The concurrency cap is the mapping's `ScalingConfig` everywhere except the restricted partitions, where

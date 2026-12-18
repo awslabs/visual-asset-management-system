@@ -358,7 +358,8 @@ def _put_state(clients: AssetSyncClients, database_id: str, asset_id: str, recor
 
 # What a stored ``glueTableInput`` must say before it is sent back to Glue: its name, and a Location inside the
 # asset's own ``catalog/`` folder. A row that fails either is treated as missing and the catalog is built again.
-_PENDING_ATTRIBUTES = ("pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince", "plannedAt")
+_PENDING_ATTRIBUTES = ("pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince", "plannedAt",
+                       dataCatalogState.PENDING_LAUNCH_SENT_AT, *dataCatalogState.NEXT_WHOLE_ASSET_ATTRIBUTES)
 _NOT_FOUND_CODES = ("404", "NoSuchKey", "NotFound", "NoSuchVersion")
 
 

@@ -687,20 +687,32 @@ class _Sweep:
     def resend_pending_runs(self, record: dict, database_id: str, asset_id: str) -> None:
         open_ids = self.open_run_ids(record)
         cutoff = self.now - PENDING_RUN_RESEND_AFTER_SECONDS
-        run_id, since = record.get("pendingWholeAssetRunId"), _epoch_of(record.get("pendingSince"))
-        reason = record.get("pendingWholeAssetReason")
-        if (run_id and run_id not in open_ids and since is not None and since <= cutoff and not record.get("plannedAt")
-                and reason in dataCatalogState.WHOLE_ASSET_PENDING_REASONS):
+        # The waiting whole-asset runs (the pending run before it lists the asset, and the next run): sent again when
+        # their launch is presumed lost (never stamped as sent, or stamped longer ago than a launch can live).
+        due = []
+        for run_attribute, reason_attribute, since_attribute, sent_attribute, planned in (
+                ("pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince",
+                 dataCatalogState.PENDING_LAUNCH_SENT_AT, record.get("plannedAt")),
+                ("nextWholeAssetRunId", "nextWholeAssetReason", "nextSince", dataCatalogState.NEXT_LAUNCH_SENT_AT,
+                 None)):
+            run_id, reason = record.get(run_attribute), record.get(reason_attribute)
+            since = _epoch_of(record.get(since_attribute))
+            if (run_id and run_id not in open_ids and since is not None and since <= cutoff and not planned
+                    and reason in dataCatalogState.WHOLE_ASSET_PENDING_REASONS
+                    and dataCatalogState.launch_presumed_lost(record.get(since_attribute), record.get(sent_attribute),
+                                                              False, self.now, PENDING_RUN_RESEND_AFTER_SECONDS)):
+                due.append((run_id, reason))
+        for run_id, reason in due:
             self.record("resendPendingRun", database_id, asset_id, runId=run_id, reason=reason)
-            if not self.dry_run:
-                try:
-                    dataCatalogState.resend_pending_whole_asset_run(
-                        self.clients.state_table, self.clients.sqs, os.environ["ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"],
-                        database_id, asset_id, min_age_seconds=PENDING_RUN_RESEND_AFTER_SECONDS, now_epoch=self.now)
-                    self.audit("resendPendingRun", database_id, asset_id)
-                except ClientError as error:
-                    logger.error(f"Sending a pending run again failed: {_code(error)}")
-                    self.audit("resendPendingRun", database_id, asset_id, failed=True)
+        if due and not self.dry_run:
+            try:
+                dataCatalogState.resend_lost_launches(
+                    self.clients.state_table, self.clients.sqs, os.environ["ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"],
+                    database_id, asset_id, record, now_epoch=self.now, min_age_seconds=PENDING_RUN_RESEND_AFTER_SECONDS)
+                self.audit("resendPendingRun", database_id, asset_id)
+            except ClientError as error:
+                logger.error(f"Sending a pending run again failed: {_code(error)}")
+                self.audit("resendPendingRun", database_id, asset_id, failed=True)
         run_id, since = record.get("pendingReprocessRunId"), _epoch_of(record.get("pendingReprocessSince"))
         if run_id and run_id not in open_ids and since is not None and since <= cutoff:
             self.record("resendPendingRun", database_id, asset_id, runId=run_id, reason="reprocess")
