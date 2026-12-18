@@ -136,4 +136,15 @@ describe("TriggerForm excluded asset capabilities", () => {
 
         expect(screen.queryByText(/lower-case letter/)).not.toBeInTheDocument();
     });
+
+    it("renders the capability exclusion list read-only on a locked (system) trigger", () => {
+        renderForm({
+            locked: true,
+            draft: { ...emptyDraft("fileUpload"), excludeAssetCapabilities: ["dataCatalogued"] },
+        });
+        expect(screen.getByText("dataCatalogued")).toBeInTheDocument();
+        expect(screen.queryByLabelText("Remove dataCatalogued")).not.toBeInTheDocument();
+        expect(screen.getByLabelText("Add excluded asset capability")).toBeDisabled();
+        screen.getAllByText("Add").forEach((b) => expect(b).toBeDisabled());
+    });
 });

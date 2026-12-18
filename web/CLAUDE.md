@@ -76,7 +76,8 @@ web/
                             #   'Missing template <id>' option; TriggersEditor toasts the save's `warnings`; the form's
                             #   'Skip assets with these capabilities' list is `excludeAssetCapabilities`, ids typed in and
                             #   checked only for shape by `excludeCapabilitiesProblem`: the API decides, and a system
-                            #   trigger's list is read-only)
+                            #   trigger's list is read-only: the form passes `disabled` to each `StringListInput`, which then shows
+                            #   the entries with no remove button and disables the input and Add)
                             #   WorkflowSystemConfigFields.tsx DagPreview.tsx
                             #   WorkflowValidationPanel.tsx workflowValidation.ts
       executions/           # ExecutionsBoard.tsx ExecutionDetailPage.tsx ExecutionLogViewer.tsx
