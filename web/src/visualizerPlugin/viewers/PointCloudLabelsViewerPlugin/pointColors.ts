@@ -59,15 +59,31 @@ export function colorsAllZero(tile: Pick<TilePoints, "colors">): boolean {
     return true;
 }
 
+/** Whether a tile has stored intensity and every value of it is 0 (a LAS file whose scanner stored none). */
+export function intensityAllZero(tile: Partial<Pick<TilePoints, "intensity">>): boolean {
+    if (!tile.intensity) return false;
+    for (let i = 0; i < tile.intensity.length; i++) if (tile.intensity[i] !== 0) return false;
+    return true;
+}
+
+type FirstTile = Pick<TilePoints, "colors"> & Partial<Pick<TilePoints, "intensity">>;
+
+/**
+ * The modes to offer once the first tile is read: the layout's modes, without intensity when the
+ * first tile's intensity is all 0, which would draw a black cloud.
+ */
+export function usableColorModes(format: PointFormat, firstTile?: FirstTile): ColorMode[] {
+    const modes = availableColorModes(format);
+    if (firstTile && intensityAllZero(firstTile)) return modes.filter((m) => m !== "intensity");
+    return modes;
+}
+
 /**
  * The mode to start in: colour when the layout has it, unless the first tile's colour is all 0, then
- * intensity when the set has it, else height. Colour stays selectable.
+ * intensity when the set has a usable one, else height. Colour stays selectable.
  */
-export function startColorMode(
-    format: PointFormat,
-    firstTile?: Pick<TilePoints, "colors">
-): ColorMode {
-    const modes = availableColorModes(format);
+export function startColorMode(format: PointFormat, firstTile?: FirstTile): ColorMode {
+    const modes = usableColorModes(format, firstTile);
     if (modes[0] === "rgb" && firstTile && colorsAllZero(firstTile)) {
         return modes.includes("intensity") ? "intensity" : "height";
     }

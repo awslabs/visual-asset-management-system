@@ -451,7 +451,7 @@ describe("a tile set whose colour is 0 throughout", () => {
                 {
                     positions: new Float32Array(3),
                     colors: new Float32Array(3),
-                    intensity: new Float32Array(1),
+                    intensity: new Float32Array([0.5]),
                     count: 1,
                     dropped: 0,
                 }
@@ -467,6 +467,43 @@ describe("a tile set whose colour is 0 throughout", () => {
                 .getAllByRole("option")
                 .map((o) => o.textContent)
         ).toEqual(["Colour", "Intensity", "Height"]);
+    });
+});
+
+describe("a tile set whose intensity is 0 throughout", () => {
+    it("does not offer the intensity mode", async () => {
+        mockIndex.mockResolvedValue(indexOk({ pointFormat: "xyzrgbi" }));
+        mockTileSet.mockImplementation(async (_r: any, _a: string, _i: any, onTile: any) => {
+            onTile(
+                { file: "overview.bin", level: 0 },
+                {
+                    positions: new Float32Array(3),
+                    colors: new Float32Array([0.2, 0.3, 0.4]),
+                    intensity: new Float32Array(1),
+                    count: 1,
+                    dropped: 0,
+                }
+            );
+            return { loaded: 1, failed: 0, points: 1, skippedForBudget: 0, firstFailure: null };
+        });
+        renderViewer();
+        const select = await screen.findByLabelText("Colour points by");
+        await waitFor(() =>
+            expect(
+                within(select)
+                    .getAllByRole("option")
+                    .map((o) => o.textContent)
+            ).toEqual(["Colour", "Height"])
+        );
+        expect(select).toHaveValue("rgb");
+    });
+});
+
+describe("the file version the host opened", () => {
+    it("shows no notice when it is the version the tiles were made from", async () => {
+        renderViewer({ versionId: "v1" });
+        await screen.findByText("Boxes (2 of 3)");
+        expect(screen.queryByText(NOT_VERSIONED_NOTICE)).toBeNull();
     });
 
     it("starts in height when the set has no intensity", async () => {

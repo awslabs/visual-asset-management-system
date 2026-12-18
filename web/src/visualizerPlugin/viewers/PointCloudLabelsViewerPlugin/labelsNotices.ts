@@ -46,6 +46,8 @@ export type TileState =
           failedTiles: number;
           skippedForBudget: number;
           fromAnotherRun: boolean;
+          /** the file version the tiles were made from, or null when the tile set does not say */
+          sourceVersionId: string | null;
       };
 
 export interface NoticeInput {
@@ -82,7 +84,13 @@ export function viewerNotices(input: NoticeInput): string[] {
         }
         if (tiles.skippedForBudget > 0) notices.push(BUDGET_NOTICE);
     }
-    if (tiles.kind === "ready" && (input.openVersionId || input.assetVersionId)) {
+    // The file page always names the version it opened, the latest included, so the notice is for a
+    // version other than the one the tiles were made from, or one the tile set does not name.
+    if (
+        tiles.kind === "ready" &&
+        (input.assetVersionId ||
+            (input.openVersionId && tiles.sourceVersionId !== input.openVersionId))
+    ) {
         notices.push(NOT_VERSIONED_NOTICE);
     }
     if (input.hiddenBoxes && input.hiddenBoxes > 0) {
