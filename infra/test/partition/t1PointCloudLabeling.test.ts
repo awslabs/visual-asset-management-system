@@ -70,6 +70,24 @@ describe("Point Cloud Labeling is present when enabled", () => {
     );
 });
 
+describe("the POINTCLOUDLABELING feature switch follows the pipeline setting", () => {
+    const switchRows = (s: SynthResult) =>
+        s.grep("POINTCLOUDLABELING").filter((r) => !r.type.startsWith("AWS::Lambda"));
+
+    test.each(ALL_TEMPLATES)("%s: written when the pipeline is on", (name) => {
+        expect(switchRows(pclSynth(name)).length).toBeGreaterThan(0);
+    });
+
+    test.each(ALL_TEMPLATES)("%s: absent when the pipeline is off", (name) => {
+        const off = synthTemplate(name);
+        // The positive control is the "written when the pipeline is on" test above, on the same templates.
+        expectAbsent("POINTCLOUDLABELING switch row", switchRows(off), {
+            description: "feature switch rows of the same synth",
+            count: off.grep("GOVCLOUD").length || off.resources.length,
+        });
+    });
+});
+
 describe("Point Cloud Labeling holds no hardcoded partition", () => {
     const hardcoded = (partition: string) => new RegExp(`arn:${partition}:`);
 
