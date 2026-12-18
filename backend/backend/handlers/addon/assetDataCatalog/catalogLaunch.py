@@ -108,7 +108,7 @@ class CatalogLaunchMessageModel(BaseModel, extra='forbid'):
     assetId: StrictStr  # the asset id rule of the API (validate_asset_id), not the database id pattern
     relativeFileKey: StrictStr = Field(..., min_length=1, max_length=_MAX_KEY_LENGTH)  # "/" is the whole asset
     versionId: StrictStr = Field("", max_length=_MAX_KEY_LENGTH)
-    runId: StrictStr = Field(..., regex=r"^[-_a-zA-Z0-9]{1,64}$")
+    runId: StrictStr = Field(..., regex=r"^[-_a-zA-Z0-9]{1,64}\Z")
     chunk: _NonNegativeInt = 0
     deferCount: _NonNegativeInt = 0
     slotWaits: _NonNegativeInt = 0

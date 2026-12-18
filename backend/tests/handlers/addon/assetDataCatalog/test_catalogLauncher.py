@@ -320,3 +320,14 @@ class TestBatches:
             {"Records": [_record("m1"), _record("m2"), _record("m3")]}, MagicMock())
         assert _failures(response) == ["m2"]
         assert launcher.lambda_client.invoke.call_count == 3
+
+
+@pytest.mark.parametrize("run_id", ["run1\n", "run1\n\n", "\n", "run 1", "", "r" * 65])
+def test_a_run_id_with_a_trailing_newline_or_bad_text_is_refused(run_id):
+    with pytest.raises(Exception):
+        cl.CatalogLaunchMessageModel(**{**BODY, "runId": run_id})
+
+
+@pytest.mark.parametrize("run_id", ["run1", "a-b_C9", "r" * 64])
+def test_a_well_formed_run_id_is_accepted(run_id):
+    assert cl.CatalogLaunchMessageModel(**{**BODY, "runId": run_id}).runId == run_id
