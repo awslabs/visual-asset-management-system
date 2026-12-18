@@ -12,7 +12,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 -   **Pipelines** The SYSTEM GenAI metadata pipeline, its asset summary, their workflows and the upload trigger skip `/catalog/schema.json` and `/catalog/tables/*` at the asset root, in any letter case, for every asset whether or not the add-on is on. A file of your own at those paths no longer gets a GenAI run. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Pipelines** The SYSTEM GenAI metadata pipeline no longer analyzes `.parquet` files, which have no extractor. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
--   **CDK** The Asset Data Catalog add-on creates two DynamoDB tables (catalog state and query records), with `RETAIN`, only when it is on. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **CDK** The core storage stack creates two DynamoDB tables for the Asset Data Catalog add-on (catalog state and query records), with `RETAIN`, whether the add-on is on or off, so the catalog state survives turning it off and on. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
     -   Note: they are created empty and need no migration; delete them by hand after an uninstall.
 
 **Recommended Upgrade Path:** deploy with Docker running; no migration step is needed. The Asset Data Catalog add-on is on by default in the commercial templates, so set its `enabled` setting to `false` first to keep today's footprint, and check the IAM role quota (21 more roles). See the [v2.7 to v2.8 upgrade notes](https://awslabs.github.io/visual-asset-management-system/deployment/update-the-solution#v27-to-v28).

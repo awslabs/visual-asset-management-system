@@ -23,8 +23,7 @@ from boto3.dynamodb.conditions import Key
 from common import assetLocations
 from common.bucketRegistrations import bucket_status, require_connected
 from common.indexing.envelopeWalker import RECONCILE_EVENT_SOURCE
-from common.addonResourceNames import AddonResourceKeys
-from common.resourceNames import get_table_name
+from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import bucket_region_fields
 from models.common import VAMSGeneralErrorResponse
 from customLogging.logger import safeLogger
@@ -85,7 +84,7 @@ def asset_reconcile_body(database_id: str, asset_id: str, deregister_pass: Optio
 
 def catalog_state_table_name() -> str:
     """The state table's name from the resource-name lookup (the environment override, else SSM)."""
-    return get_table_name(AddonResourceKeys.ASSET_DATA_CATALOG_STATE_STORAGE_TABLE)
+    return get_table_name(ResourceKeys.DATASET_CATALOG_STATE_STORAGE_TABLE)
 
 
 def partition_key(database_id: str, asset_id: str) -> str:

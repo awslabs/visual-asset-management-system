@@ -111,7 +111,7 @@ export function catalogPipelineEnvironment(
     const dynamo = storage.dynamo;
     return {
         ...dataCatalogConfigEnvironment(config),
-        ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME:
+        DATASET_CATALOG_STATE_STORAGE_TABLE_NAME:
             dynamo.assetDataCatalogStateStorageTable.tableName,
         ASSET_STORAGE_TABLE_NAME: dynamo.assetStorageTable.tableName,
         S3_ASSET_BUCKETS_STORAGE_TABLE_NAME: dynamo.s3AssetBucketsStorageTable.tableName,

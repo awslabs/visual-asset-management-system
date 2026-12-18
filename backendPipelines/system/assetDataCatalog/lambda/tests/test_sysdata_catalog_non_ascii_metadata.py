@@ -155,7 +155,7 @@ def test_the_schema_file_metadata_reads_back_decoded():
 def test_the_copy_source_stamp_reads_back_decoded():
     resolve_schema = load_handler("resolveSchema", {"ASSET_AUXILIARY_BUCKET_NAME": "aux",
                                                     "ASSET_STORAGE_TABLE_NAME": "asset-table",
-                                                    "ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+                                                    "DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
     lookup = resolve_schema.S3ReuseLookup.__new__(resolve_schema.S3ReuseLookup)
     path = "/\u8bbe\u8ba1/\u6a21\u578b.usd"
     head = {"Metadata": {"vams-changedatabaseidfrom": "db1", "vams-changeassetidfrom": q_word("\u8d44\u4ea7-1"),

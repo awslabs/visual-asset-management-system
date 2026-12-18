@@ -37,11 +37,6 @@ import { functionMetricAlarm, queueBacklogAlarm } from "../../../helper/operatio
 import { requireTLSAndAdditionalPolicyAddToResourcePolicy } from "../../../helper/security";
 import { RouteRegistry, attachFunctionToApi } from "../../apiLambda/apiRouteRegistry";
 import { storageResources } from "../../storage/storageBuilder-nestedStack";
-import {
-    AssetDataCatalogTables,
-    buildAssetDataCatalogTables,
-    withCatalogTables,
-} from "./assetDataCatalogTables";
 import { publishAddonResourceName } from "../addonStackHelpers";
 import {
     ASSET_DATA_CATALOG_FILE_INDEX_TABLE,
@@ -127,7 +122,6 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
     public readonly fileIndexTable: glue.CfnTable;
     public readonly resultsBucket: s3.Bucket;
     /** The add-on's own DynamoDB tables (catalog state, query records). */
-    public readonly tables: AssetDataCatalogTables;
     public readonly kmsKey?: kms.IKey;
     public readonly stateMachineLogGroup: logs.LogGroup;
     public readonly fargateExtractLogGroup?: logs.LogGroup;
@@ -148,8 +142,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
                 ? kms.Key.fromKeyArn(this, "AssetDataCatalogKmsKeyRef", sharedKmsKey.keyArn)
                 : undefined;
 
-        // The add-on's own tables: created here so a deployment with the add-on off holds none of them.
-        this.tables = buildAssetDataCatalogTables(this, config, this.kmsKey);
+        // The state and query tables are core storage resources (infra/CLAUDE.md "Add-on state tables in core").
 
         // Glue database. databaseInput.name only: databaseName is not portable across partitions.
         this.glueDatabaseName = assetDataCatalogGlueDatabaseName(config);
@@ -287,7 +280,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
     private buildCompute(props: AssetDataCatalogBuilderNestedStackProps) {
         const config = props.config;
         const catalogConfig = config.app.addons.useAssetDataCatalog;
-        const storage = withCatalogTables(props.storageResources, this.tables);
+        const storage = props.storageResources;
         const inVpc = config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas;
         const vpc = inVpc ? props.vpc : undefined;
         const subnets = inVpc ? props.isolatedSubnets : undefined;
@@ -363,10 +356,10 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         };
         const commonEnvironment = {
             ASSET_DATA_CATALOG_GLUE_DATABASE: this.glueDatabaseName,
-            ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME:
-                this.tables.assetDataCatalogStateStorageTable.tableName,
-            ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE_NAME:
-                this.tables.assetDataCatalogQueryStorageTable.tableName,
+            DATASET_CATALOG_STATE_STORAGE_TABLE_NAME:
+                storage.dynamo.assetDataCatalogStateStorageTable.tableName,
+            DATASET_QUERY_STORAGE_TABLE_NAME:
+                storage.dynamo.assetDataCatalogQueryStorageTable.tableName,
             ASSET_DATA_CATALOG_WORKGROUP: this.workGroupName,
             ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL: launcher.queue.queueUrl,
             ASSET_DATA_CATALOG_ASSET_SYNC_QUEUE_URL: assetSyncQueue.queueUrl,

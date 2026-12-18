@@ -35,7 +35,7 @@ from customLogging.logger import safeLogger
 logger = safeLogger(service="PipelineEnd-AssetDataCatalog")
 
 sfn = catalogClients.client("stepfunctions")
-STATE_TABLE_NAME = os.environ.get("ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME", "")
+STATE_TABLE_NAME = os.environ.get("DATASET_CATALOG_STATE_STORAGE_TABLE_NAME", "")
 state_table = catalogClients.table(STATE_TABLE_NAME) if STATE_TABLE_NAME else None
 
 GENERIC_CAUSE = "See AWS cloudwatch logs for error cause."

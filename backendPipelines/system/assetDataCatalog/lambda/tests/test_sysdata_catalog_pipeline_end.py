@@ -81,7 +81,7 @@ def test_the_token_is_never_logged():
 
 
 def test_a_caught_error_releases_the_claims_before_the_token():
-    m = load_handler("pipelineEnd", {"ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
     order = []
     m.sfn = MagicMock()
     m.sfn.send_task_failure.side_effect = lambda **k: order.append("token")
@@ -93,7 +93,7 @@ def test_a_caught_error_releases_the_claims_before_the_token():
 
 
 def test_a_failed_release_still_reports_the_token():
-    m = load_handler("pipelineEnd", {"ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
     m.sfn = MagicMock()
     m.catalogClaims = MagicMock()
     m.catalogClaims.release_run_claims.side_effect = ClientError({"Error": {"Code": "ProvisionedThroughputExceeded",
@@ -104,7 +104,7 @@ def test_a_failed_release_still_reports_the_token():
 
 
 def test_a_recorded_outcome_releases_nothing():
-    m = load_handler("pipelineEnd", {"ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
     m.sfn = MagicMock()
     m.catalogClaims = MagicMock()
     m.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1",
@@ -114,7 +114,7 @@ def test_a_recorded_outcome_releases_nothing():
 
 
 def _end_with_state_table():
-    m = load_handler("pipelineEnd", {"ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
     m.sfn = MagicMock()
     m.catalogClaims = MagicMock()
     m.catalogState = MagicMock()

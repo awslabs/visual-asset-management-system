@@ -34,7 +34,7 @@ from customLogging.logger import safeLogger
 logger = safeLogger(service="WriteReport")
 
 AUXILIARY_BUCKET_NAME = os.environ["ASSET_AUXILIARY_BUCKET_NAME"]
-STATE_TABLE_NAME = os.environ["ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME"]
+STATE_TABLE_NAME = os.environ["DATASET_CATALOG_STATE_STORAGE_TABLE_NAME"]
 USE_FARGATE_EXTRACTOR = os.environ.get("DATA_CATALOG_CATALOG_USE_FARGATE_EXTRACTOR") == "true"
 READ_BYTES_LIMIT = 64 * 1024 * 1024
 CATALOG_RUN_PREFIX = "pipelines/system-asset-data-catalog/"

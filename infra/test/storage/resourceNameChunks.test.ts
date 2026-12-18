@@ -645,7 +645,7 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
             stacks: ["root"],
         });
         // The six late core names fill the last core chunk's spare room; the add-on name is the lone entry of the last chunk.
-        expect(namesPerChunk(s)).toEqual([13, 13, 13, 13, 10, 9, 13, 3]);
+        expect(namesPerChunk(s)).toEqual([13, 13, 13, 13, 11, 8, 15, 1]);
         expectLateCoreNamesLast(s, LATE_CORE_ORDER);
         // Every chunk waits for storage and for each stack a late core name is read from. With
         // CloudFront's own domain the web URL is a deploy-time value, so StaticWeb is one of them. The add-on
@@ -674,9 +674,7 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
         });
         // Each add-on stack's names are packed after the core's, late core names included, in a chunk
         // of its own, in the order the stacks first published: EDH, then the Asset Data Catalog.
-        const edhKeys = Object.values(ADDON_RESOURCE_PARAM_KEYS.dynamoTables).filter(
-            (k) => !k.includes("assetDataCatalog")
-        );
+        const edhKeys = Object.values(ADDON_RESOURCE_PARAM_KEYS.dynamoTables);
         const edhChunks = chunksOf(s).filter((c) => edhKeys.some((k) => k in c.parsed.m));
         expect(edhChunks.map((c) => c.index)).toEqual([7]);
         const catalogKeys = Object.values(ADDON_RESOURCE_PARAM_KEYS.s3Buckets);
@@ -699,8 +697,8 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
     });
 
     test.each([
-        ["govcloud", [13, 13, 13, 13, 10, 9, 12]],
-        ["eusovereign", [13, 13, 13, 13, 10, 10, 10]],
+        ["govcloud", [13, 13, 13, 13, 11, 8, 14]],
+        ["eusovereign", [13, 13, 13, 13, 11, 9, 12]],
     ] as [TemplateName, number[]][])("%s template", (name, perChunk) => {
         const s = synthFor(name, false);
         expect(namesPerChunk(s)).toEqual(perChunk);

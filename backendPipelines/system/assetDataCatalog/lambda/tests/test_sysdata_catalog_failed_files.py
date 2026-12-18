@@ -246,7 +246,7 @@ def test_the_plan_reads_a_bounded_number_of_markers(monkeypatch):
     with mock_aws():
         module = load_handler("resolveSchema", {"ASSET_AUXILIARY_BUCKET_NAME": "aux",
                                                 "ASSET_STORAGE_TABLE_NAME": "asset-table",
-                                                "ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+                                                "DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
         states = create_state_table("state-table")
         module.state_table = states
         keys = load_local("dataCatalogKeys")

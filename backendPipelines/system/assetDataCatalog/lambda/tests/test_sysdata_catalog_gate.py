@@ -24,7 +24,7 @@ BUCKET = "vams-asset-bucket-test"
 KEY_ARN = "arn:aws:kms:us-east-1:111122223333:key/cmk"
 VALID_SCHEMA = b'{"schemaVersion": 1, "tables": []}'
 ENV = {"ASSET_STORAGE_TABLE_NAME": "asset-table", "S3_ASSET_BUCKETS_STORAGE_TABLE_NAME": "buckets-table",
-       "ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"}
+       "DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"}
 CONFIG_KEY = "pipelines/system-asset-data-catalog/exec-1/config.json"
 CONFIG_URI = f"s3://{BUCKET}/{CONFIG_KEY}"
 

@@ -71,7 +71,7 @@ describe("the prune function", () => {
         const s = assetDataCatalogSynth("commercial");
         const variables = pruneFunction(s).properties.Environment.Variables;
         for (const name of [
-            "ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME",
+            "DATASET_CATALOG_STATE_STORAGE_TABLE_NAME",
             "ASSET_STORAGE_TABLE_NAME",
             "S3_ASSET_BUCKETS_STORAGE_TABLE_NAME",
             "ASSET_DATA_CATALOG_GLUE_DATABASE",

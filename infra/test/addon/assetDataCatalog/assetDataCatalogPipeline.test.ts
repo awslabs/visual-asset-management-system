@@ -531,7 +531,7 @@ describe("the ten functions", () => {
         for (const handler of ALL_HANDLERS) {
             const env = catalogFunction(commercial, handler).properties.Environment.Variables;
             for (const key of [
-                "ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME",
+                "DATASET_CATALOG_STATE_STORAGE_TABLE_NAME",
                 "ASSET_STORAGE_TABLE_NAME",
                 "S3_ASSET_BUCKETS_STORAGE_TABLE_NAME",
                 "WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME",
@@ -1223,7 +1223,7 @@ describe("the Fargate job carries the names its modules read at import", () => {
         expect([...required]).toEqual(
             expect.arrayContaining([
                 "ASSET_STORAGE_TABLE_NAME",
-                "ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME",
+                "DATASET_CATALOG_STATE_STORAGE_TABLE_NAME",
                 "ASSET_AUXILIARY_BUCKET_NAME",
             ])
         );

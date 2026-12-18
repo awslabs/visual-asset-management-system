@@ -144,12 +144,27 @@ const CORE_FILES_WITHOUT_EDH: string[] = [
 ];
 
 /**
- * Core files that hold tables an add-on keeps across a disable, under generic names. They name the
- * Garnet and Physna consumers of a core table, so they are scanned for the asset data catalog name
- * alone.
+ * Core files that hold tables an add-on keeps across a disable. They name the Garnet and Physna
+ * consumers of a core table, so they are scanned for the asset data catalog name alone. Empty: the one
+ * documented exception (the two catalog state tables, `infra/CLAUDE.md` "Add-on state tables in core")
+ * is pinned by `CORE_STORAGE_CATALOG_TABLE_LINES` below.
  */
-const CORE_FILES_WITHOUT_ASSET_DATA_CATALOG: string[] = [
-    "infra/lib/nestedStacks/storage/storageBuilder-nestedStack.ts",
+const CORE_FILES_WITHOUT_ASSET_DATA_CATALOG: string[] = [];
+// (kept so a core file that holds a table an add-on keeps can be listed here; none today)
+
+/**
+ * The storage stack creates the two Asset Data Catalog state tables so their state survives an add-on off
+ * and on. Every line in it that names the catalog must match one of these patterns: the two tables, the
+ * three index names and the two resource-name keys. Anything else (a handler, a function, a wiring line)
+ * belongs in the add-on.
+ */
+const CORE_STORAGE_FILE = "infra/lib/nestedStacks/storage/storageBuilder-nestedStack.ts";
+const CORE_STORAGE_CATALOG_TABLE_LINES: RegExp[] = [
+    /^\s*\/\/ .*(Asset Data Catalog|asset data catalog)/,
+    /^\s*\/\/ .*Asset Data Catalog state/,
+    /assetDataCatalog(State|Query)StorageTable\b/,
+    /^\s*"AssetDataCatalog(State|Query)StorageTable",?$/,
+    /RESOURCE_PARAM_KEYS\.dynamoTables\.dataset(CatalogState|Query)Storage\]?:?,?$/,
 ];
 
 /**
@@ -356,15 +371,18 @@ describe("core files behind a generic add-on seam name no EDH identifier", () =>
 });
 
 describe("core files that hold an add-on's tables name no asset data catalog identifier", () => {
-    test.each(rows(DATA_CATALOG_SEAM_SCANS))("%s", (_relative, entry) => {
-        // Keep the table under its generic name; the add-on's own files name the add-on.
-        expect(scan(entry)).toEqual([]);
+    test("the storage stack names the catalog only on the lines of its two state tables", () => {
+        const offending = read(CORE_STORAGE_FILE)
+            .split("\n")
+            .filter((line) => DATA_CATALOG_NAME.test(line))
+            .filter((line) => !CORE_STORAGE_CATALOG_TABLE_LINES.some((rx) => rx.test(line)));
+        expect(offending).toEqual([]);
     });
 
-    test("[control] every file exists and is non-trivial", () => {
-        for (const relative of CORE_FILES_WITHOUT_ASSET_DATA_CATALOG) {
-            expect(read(relative).length).toBeGreaterThan(500);
-        }
+    test("[control] the storage stack does name the two tables", () => {
+        const text = read(CORE_STORAGE_FILE);
+        expect(text).toContain('"AssetDataCatalogStateStorageTable"');
+        expect(text).toContain('"AssetDataCatalogQueryStorageTable"');
     });
 });
 

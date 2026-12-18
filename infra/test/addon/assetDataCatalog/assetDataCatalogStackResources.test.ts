@@ -300,7 +300,11 @@ describe("the results bucket", () => {
         );
         expect(storage.length).toBeGreaterThan(0);
         for (const [, template] of storage) {
-            expect(JSON.stringify(template)).not.toMatch(/AssetDataCatalog/);
+            // The two state tables live in the storage stack (documented exception); nothing else of the add-on does.
+            expect(JSON.stringify(template)).not.toMatch(/AddonBuilder|AssetDataCatalogBuilder/);
+            expect(
+                JSON.stringify(template).replace(/AssetDataCatalog(State|Query)StorageTable/g, "")
+            ).not.toMatch(/AssetDataCatalog/);
         }
     });
 

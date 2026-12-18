@@ -18,9 +18,6 @@ export const ADDON_RESOURCE_PARAM_KEYS: Record<string, Record<string, string>> =
         edhAmiRecipeStorage: "addon/dynamoTables/edhAmiRecipeStorage",
         // Miris Spatial Streaming: per-view viewer key records
         mirisViewerKeyStorage: "addon/dynamoTables/mirisViewerKeyStorage",
-        // Asset Data Catalog: per-asset catalog state and the query records
-        assetDataCatalogStateStorage: "addon/dynamoTables/assetDataCatalogStateStorage",
-        assetDataCatalogQueryStorage: "addon/dynamoTables/assetDataCatalogQueryStorage",
     },
     s3Buckets: {
         // Asset Data Catalog: the Athena query results bucket

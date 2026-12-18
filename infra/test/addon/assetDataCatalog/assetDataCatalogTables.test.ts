@@ -6,13 +6,13 @@
 /**
  * T1 tier: the two Asset Data Catalog tables across every shipped config template.
  *
- * Both live in the add-on stack, so a deployment with the add-on off holds neither. They follow the add-on
+ * Both live in the core storage stack (documented exception, infra/CLAUDE.md "Add-on state tables in core"), so a
+ * deployment with the add-on off holds both and the state survives an add-on off and on. They follow the core
  * table settings (retained, auto-named, on-demand, point-in-time recovery, the VAMS customer managed key
  * when `app.useKmsCmkEncryption.enabled`), carry TTL on `expiresAt`, have no stream, and publish their names
  * under the add-on resource-name keys.
  */
 
-import { ADDON_RESOURCE_PARAM_KEYS } from "../../../common/addonResourceParamKeys";
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import {
     CATALOGED_ASSETS_BY_DATABASE_INDEX,
@@ -157,20 +157,17 @@ describe("Asset Data Catalog tables", () => {
         }
     });
 
-    test("the SSM keys sit in the add-on lane and not in the core lane", () => {
-        expect(ADDON_RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogStateStorage).toBe(
-            "addon/dynamoTables/assetDataCatalogStateStorage"
+    test("the SSM keys are core keys, the add-on lane declares none for the tables", () => {
+        expect(RESOURCE_PARAM_KEYS.dynamoTables.datasetCatalogStateStorage).toBe(
+            "dynamoTables/datasetCatalogStateStorage"
         );
-        expect(ADDON_RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogQueryStorage).toBe(
-            "addon/dynamoTables/assetDataCatalogQueryStorage"
-        );
-        expect(Object.keys(RESOURCE_PARAM_KEYS.dynamoTables).join(" ")).not.toMatch(
-            /assetDataCatalog|dataset/i
+        expect(RESOURCE_PARAM_KEYS.dynamoTables.datasetQueryStorage).toBe(
+            "dynamoTables/datasetQueryStorage"
         );
     });
 });
 
-describe("the add-on publishes both table names", () => {
+describe("both table names are published", () => {
     const paramsEndingWith = (s: SynthResult, suffix: string) =>
         s.where("AWS::SSM::Parameter", (r) =>
             SynthResult.flatten(r.properties.Name).endsWith(`/${suffix}`)
@@ -179,28 +176,59 @@ describe("the add-on publishes both table names", () => {
     test.each(ALL_TEMPLATES)("%s: exactly one parameter per table key", (name) => {
         const s = assetDataCatalogSynth(name);
         for (const key of [
-            ADDON_RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogStateStorage,
-            ADDON_RESOURCE_PARAM_KEYS.dynamoTables.assetDataCatalogQueryStorage,
+            RESOURCE_PARAM_KEYS.dynamoTables.datasetCatalogStateStorage,
+            RESOURCE_PARAM_KEYS.dynamoTables.datasetQueryStorage,
         ]) {
             expect(paramsEndingWith(s, key)).toHaveLength(1);
         }
     });
 });
 
-describe("the add-on off creates no catalog table", () => {
-    test.each(ALL_TEMPLATES)("%s: no catalog table, index or parameter", (name) => {
-        const s = synthTemplate(name, {
-            mutate: disableAssetDataCatalog,
-            mutateKey: "assetDataCatalogOff",
-        });
-        expect(
-            s.where("AWS::DynamoDB::Table", (r) => keyNames(r) === "databaseId:assetId,recordKey")
-        ).toEqual([]);
-        expect(s.where("AWS::DynamoDB::Table", (r) => keyNames(r) === "queryKey")).toEqual([]);
-        expect(s.grep("AssetDataCatalogStateStorage")).toEqual([]);
-        expect(s.grep("AssetDataCatalogQueryStorage")).toEqual([]);
-        expect(s.grep("assetDataCatalogStateStorage")).toEqual([]);
-        expect(s.grep("assetDataCatalogQueryStorage")).toEqual([]);
-        expect(s.grep("CatalogedAssetsGSI")).toEqual([]);
-    });
+describe("the add-on off still creates the two catalog state tables", () => {
+    // Owner decision 2026-12-17: the tables live in core so the state survives an add-on off and on.
+    test.each(ALL_TEMPLATES)(
+        "%s: both tables, their indexes and names, and nothing else of the add-on",
+        (name) => {
+            const s = synthTemplate(name, {
+                mutate: disableAssetDataCatalog,
+                mutateKey: "assetDataCatalogOff",
+            });
+            const state = oneTable(s, "databaseId:assetId,recordKey");
+            expect(state.logicalId).toMatch(/^AssetDataCatalogStateStorageTable/);
+            expect(state.raw.DeletionPolicy).toBe("Retain");
+            expect(state.raw.UpdateReplacePolicy).toBe("Retain");
+            expect(
+                ((state.properties.GlobalSecondaryIndexes ?? []) as any[])
+                    .map((g) => g.IndexName)
+                    .sort()
+            ).toEqual(
+                [
+                    CATALOGED_ASSETS_BY_DATABASE_INDEX,
+                    CATALOGED_ASSETS_INDEX,
+                    DEREGISTERED_ASSETS_INDEX,
+                ].sort()
+            );
+            const query = oneTable(s, "queryKey");
+            expect(query.logicalId).toMatch(/^AssetDataCatalogQueryStorageTable/);
+            expect(query.raw.DeletionPolicy).toBe("Retain");
+            for (const key of [
+                RESOURCE_PARAM_KEYS.dynamoTables.datasetCatalogStateStorage,
+                RESOURCE_PARAM_KEYS.dynamoTables.datasetQueryStorage,
+            ]) {
+                expect(
+                    s.where("AWS::SSM::Parameter", (r) =>
+                        SynthResult.flatten(r.properties.Name).endsWith(`/${key}`)
+                    )
+                ).toHaveLength(1);
+            }
+            // Nothing else of the add-on: no Glue database, no catalog state machine, no launcher.
+            expect(s.where("AWS::Glue::Database", () => true)).toEqual([]);
+            expect(
+                s.where("AWS::StepFunctions::StateMachine", (r) => /DataCatalog/i.test(r.logicalId))
+            ).toEqual([]);
+            expect(
+                s.where("AWS::Lambda::Function", (r) => /AssetDataCatalog/i.test(r.logicalId))
+            ).toEqual([]);
+        }
+    );
 });

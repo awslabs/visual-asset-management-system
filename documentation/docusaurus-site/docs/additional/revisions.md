@@ -47,7 +47,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 -   **GenAI skips the catalog paths.** The SYSTEM GenAI metadata pipeline, its asset summary, their workflows and the upload trigger skip `/catalog/schema.json` and `/catalog/tables/*` at the asset root, in any letter case, for every asset whether or not the add-on is on. A file of your own at those paths no longer gets a GenAI run. (issue #2530)
 -   **`.parquet` files leave GenAI handling.** The SYSTEM GenAI metadata pipeline no longer analyzes `.parquet` files, which have no extractor. (issue #2530)
--   **Two retained DynamoDB tables.** The Asset Data Catalog add-on creates two tables (catalog state and query records), with `RETAIN`, only when it is on. They are created empty and need no migration; delete them by hand after an uninstall. (issue #2530)
+-   **Two retained DynamoDB tables.** The core storage stack creates two tables for the Asset Data Catalog add-on (catalog state and query records), with `RETAIN`, whether the add-on is on or off, so the catalog state survives turning it off and on. They are created empty and need no migration; delete them by hand after an uninstall. (issue #2530)
 
 **Added:**
 

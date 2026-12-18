@@ -46,7 +46,7 @@ logger = safeLogger(service="CatalogGate")
 
 ASSET_TABLE_NAME = os.environ["ASSET_STORAGE_TABLE_NAME"]
 BUCKETS_TABLE_NAME = os.environ["S3_ASSET_BUCKETS_STORAGE_TABLE_NAME"]
-STATE_TABLE_NAME = os.environ["ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME"]
+STATE_TABLE_NAME = os.environ["DATASET_CATALOG_STATE_STORAGE_TABLE_NAME"]
 
 s3 = catalogClients.client("s3")
 asset_table = catalogClients.table(ASSET_TABLE_NAME)

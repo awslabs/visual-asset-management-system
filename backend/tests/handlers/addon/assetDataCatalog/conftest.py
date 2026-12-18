@@ -50,8 +50,8 @@ os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 os.environ.setdefault("AWS_REGION", "us-east-1")
 
 # Table names the dataset catalog handlers read through ResourceKeys.
-os.environ.setdefault("ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME", "test-dataset-catalog-state-table")
-os.environ.setdefault("ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE_NAME", "test-dataset-query-table")
+os.environ.setdefault("DATASET_CATALOG_STATE_STORAGE_TABLE_NAME", "test-dataset-catalog-state-table")
+os.environ.setdefault("DATASET_QUERY_STORAGE_TABLE_NAME", "test-dataset-query-table")
 os.environ.setdefault("WORKFLOW_EXECUTION_INPUTS_STORAGE_TABLE_NAME", "test-workflow-execution-inputs-table")
 
 # Environment the five add-on functions carry (infra: assetDataCatalogFunctions.ts).
