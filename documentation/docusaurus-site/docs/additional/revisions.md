@@ -47,6 +47,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **Potree viewer on a file an earlier step wrote** — The Point Cloud Potree Viewer pipeline, run as a later workflow step on a file an earlier step of the same run wrote, fails the step with a message that the file is not an asset file yet and has no viewer data location, instead of a `not enough values to unpack` error. (issue #2700)
+
 **Other changes:**
 
 -   **Dependency security update: vite** — `vite` 8.3.7 resolves a security advisory (GHSA-p4f5-76q4-ffq7) in the `web/` build tooling and development server. (issue #2819)

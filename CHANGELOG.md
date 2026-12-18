@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Pipelines** The Point Cloud Potree Viewer pipeline, run as a later workflow step on a file an earlier step wrote, fails the step with a message saying the file is not an asset file yet and has no viewer data location, instead of `ValueError: not enough values to unpack` in `constructPipeline`. ([#2700](https://github.com/awslabs/visual-asset-management-system/issues/2700))
+
 ### Chores
 
 -   **Security** Dependency update to resolve a security advisory: `vite` 8.3.7 (`web/` build tooling and development server; GHSA-p4f5-76q4-ffq7), with its `postcss` and `source-map-js` dependencies. Lockfile and exact pin only. (issue #2819)
