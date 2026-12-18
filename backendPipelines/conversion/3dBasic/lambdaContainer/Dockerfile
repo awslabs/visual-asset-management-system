@@ -96,8 +96,9 @@ CMD []
 # Batch (Fargate, X86_64) image that holds NVIDIA's `usd-convert-cad` converter. It is a separate stage on
 # a separate base because the converter's wheel is tagged manylinux_2_35 and needs glibc 2.35 or newer,
 # while the Amazon Linux 2023 base of the stages above carries glibc 2.34, so the wheel cannot be
-# installed there. Nothing in the `lambda` and `batch` targets changes: neither depends on this stage,
-# and a build of either target does not build it.
+# installed there. The content of the `lambda` and `batch` targets does not change: neither depends on
+# this stage and a build of either target does not build it. The Dockerfile is part of the build context
+# CDK hashes, so both images are published under a new tag on the upgrade that adds this stage.
 #
 # The base is Debian 12 (bookworm, glibc 2.36) with Python 3.12, pinned by digest like the other Debian
 # pipeline images. The digest is the multi-arch INDEX carrying linux/amd64, resolved with:
@@ -131,11 +132,14 @@ COPY . .
 # The converter lives in its own virtual environment: it bundles an OpenUSD that conflicts with other
 # OpenUSD installs, so the `usd-core` of the conversion code stays in the main interpreter and the
 # converter runs as a subprocess of /opt/cad-venv/bin/usd-convert-cad. The wheel has no Python
-# dependencies, and --require-hashes makes pip refuse any file whose SHA-256 is not the pinned one.
+# dependencies, and --require-hashes makes pip refuse any file whose SHA-256 is not the pinned one. The
+# files are made readable by the task user in this same layer: a chmod in a later layer would copy the
+# whole 1.9 GB environment up a second time.
 RUN python -m venv /opt/cad-venv \
     && printf 'usd-convert-cad==%s --hash=sha256:%s\n' "${NATIVE_CAD_WHEEL_VERSION}" "${NATIVE_CAD_WHEEL_SHA256}" > /tmp/native-cad-requirements.txt \
     && /opt/cad-venv/bin/pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /tmp/native-cad-requirements.txt \
-    && rm -f /tmp/native-cad-requirements.txt
+    && rm -f /tmp/native-cad-requirements.txt \
+    && chmod -R a+rX /opt/cad-venv
 
 # The license, the third-party notices and the per-package licenses travel with the software. The build
 # fails if any of them is missing from the installed wheel.
@@ -151,7 +155,7 @@ RUN SITE="$(/opt/cad-venv/bin/python -c 'import sysconfig; print(sysconfig.get_p
 # Not routed yet: no workflow starts this image, and the entrypoint says so instead of doing nothing. The
 # worker arrives with the routing change.
 RUN groupadd --gid 10001 vams && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin vams \
-    && chmod -R a+rX /var/task /opt/cad-venv
+    && chmod -R a+rX /var/task
 USER 10001:10001
 ENTRYPOINT ["python", "-u", "-c", "import sys; sys.stderr.write('VAMS_CONVERSION_ERROR: native CAD conversion is not routed to this image yet; it arrives in a later change.\\n'); sys.exit(1)"]
 CMD []

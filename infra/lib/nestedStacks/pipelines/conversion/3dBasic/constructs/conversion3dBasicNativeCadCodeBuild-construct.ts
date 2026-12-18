@@ -31,7 +31,7 @@ export interface Conversion3dBasicNativeCadCodeBuildProps {
 /**
  * The AWS CodeBuild build of the 3D Basic Conversion `batch-cad` image
  * (app.pipelines.useConversion3dBasic.nativeCad.useCodeBuild). It builds only that Dockerfile target:
- * the Lambda image and the standard `batch` image keep their own build path. The image is about 2.5 GB,
+ * the Lambda image and the standard `batch` image keep their own build path. The image is about 2.4 GB,
  * which is why the build runs here and not on the deploying host.
  *
  * The same pattern as the COG conversion pipeline: an Amazon ECR repository, a source asset, a
@@ -246,7 +246,13 @@ export class Conversion3dBasicNativeCadCodeBuild extends Construct {
                 },
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: "ecr:GetAuthorizationToken requires resource '*' as it is an account-level operation, not scoped to a specific repository.",
+                    reason:
+                        "The build project's role holds four wildcards, each bound to this build: ecr:GetAuthorizationToken " +
+                        "requires resource '*' (an account-level operation, not scoped to a repository); the grant to read the " +
+                        "source asset gives s3:GetBucket*, s3:GetObject* and s3:List* on the CDK assets bucket (the object " +
+                        "keys of the asset are content-hashed and the grant is read only); the build log group and the " +
+                        "report group carry a stream or report suffix (:* and -*) that CodeBuild generates per build. " +
+                        "The role holds no write action outside this repository and the log and report groups.",
                 },
             ],
             true

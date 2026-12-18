@@ -1484,7 +1484,10 @@ export function resolveConversion3dBasicBatchTier(config: { app: any }): void {
  * - `enableAutoCadRevitInput`: absent or null is false; a JSON boolean otherwise. It extends native CAD
  *   input with DWG, DXF and Revit, so it requires `enableNativeCadInput`.
  * - `nativeCad.useCodeBuild`: absent or null is false; a JSON boolean otherwise. On, the `batch-cad` image
- *   (about 2.5 GB) is built in AWS CodeBuild instead of on the deploying host.
+ *   (about 2.4 GB) is built in AWS CodeBuild instead of on the deploying host.
+ *
+ * All three keys are validated whatever `useConversion3dBasic.enabled` says, and have no effect while the
+ * pipeline is off. There is no option to use a pre-built image repository for the `batch-cad` image.
  *
  * A config.json written before these keys deploys exactly what it did. Call after
  * resolveConversion3dBasicBatchTier, which supplies `batchTier`.

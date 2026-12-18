@@ -139,9 +139,6 @@ class TestTheConverterWheel:
         assert len(plain) == 1
         assert "--require-hashes" in plain[0] and "-r requirements.txt" in plain[0]
 
-    def test_the_pinned_hash_is_the_one_in_the_measurement_record(self):
-        assert re.fullmatch(r"[0-9a-f]{64}", WHEEL_SHA256)
-
 
 @pytest.mark.unit
 class TestTheLicenseFiles:

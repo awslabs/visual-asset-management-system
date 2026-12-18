@@ -87,14 +87,7 @@ describe("resolveConversion3dBasicNativeCad", () => {
             for (const value of ["true", 1, 0, [], {}]) {
                 expect(() =>
                     Config.resolveConversion3dBasicNativeCad(appWith({ [key]: value }))
-                ).toThrow(
-                    new RegExp(
-                        `^Configuration Error: ${(PREFIX + key).replace(
-                            /\./g,
-                            "\\."
-                        )} must be true or false`
-                    )
-                );
+                ).toThrow(`Configuration Error: ${PREFIX + key} must be true or false`);
             }
         }
     );

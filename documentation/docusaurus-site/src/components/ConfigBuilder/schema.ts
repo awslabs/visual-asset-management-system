@@ -1258,7 +1258,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-standard",
         advanced: true,
-        help: "Also read DWG, DXF, RVT and RFA through the native CAD converter. Requires native CAD input.",
+        help: "Also read DWG, DXF, RVT and RFA through the native CAD converter. Requires native CAD input. No effect in this release.",
         visibleWhen: (c) =>
             !!getByPath(c, "app.pipelines.useConversion3dBasic.enableNativeCadInput"),
     },
@@ -1268,7 +1268,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-standard",
         advanced: true,
-        help: "Build the native CAD image (about 2.5 GB) in AWS CodeBuild instead of on the deploying host.",
+        help: "Build the native CAD image (about 2.4 GB) in AWS CodeBuild instead of on the deploying host.",
         visibleWhen: (c) =>
             !!getByPath(c, "app.pipelines.useConversion3dBasic.enableNativeCadInput"),
     },
