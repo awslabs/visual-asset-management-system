@@ -176,7 +176,7 @@ SCHEMA_READ_LIMIT = 262145
 # Listing pages the probe for a first file and the version listing of ``catalog/schema.json`` walk at most.
 _PROBE_PAGE_LIMIT = 1000
 _VERSION_PAGE_LIMIT = 100
-_TABLE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+_TABLE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}\Z")
 _ID = re.compile(id_pattern)
 _ASSET_TABLE_ARN = re.compile(r":table/([^/]+)/stream/")
 
@@ -502,7 +502,7 @@ def _live_schema_hash(s3: Any, bucket: str, key: str) -> Optional[str]:
 # that carries another field (``TargetTable``, a view definition) is not sent to Glue.
 _TABLE_INPUT_FIELDS = frozenset({"Name", "Description", "Retention", "StorageDescriptor", "PartitionKeys",
                                  "TableType", "Parameters"})
-_INDEX_FOLDER = re.compile(r"^catalog/tables/file_index/[0-9a-f]{12}/$")
+_INDEX_FOLDER = re.compile(r"^catalog/tables/file_index/[0-9a-f]{12}/\Z")
 
 
 def _plain_relative(path: Any) -> bool:

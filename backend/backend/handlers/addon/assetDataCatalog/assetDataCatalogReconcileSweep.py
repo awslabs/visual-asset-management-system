@@ -108,7 +108,7 @@ GLUE_PARTITION_DELETE_BATCH = 25
 ORPHAN_MIN_AGE_SECONDS = 3600
 SCHEMA_RELATIVE_KEY = "catalog/schema.json"
 FILE_INDEX_TABLE = "file_index"
-_ORPHAN_TABLE = re.compile(r"^a_[0-9a-f]{32}_.+$")
+_ORPHAN_TABLE = re.compile(r"^a_[0-9a-f]{32}_.+\Z")
 AUDIT_ACTION = "assetDataCatalogSweep"
 DELETED_SUFFIX = "#deleted"
 

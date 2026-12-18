@@ -26,7 +26,7 @@ FILE_INDEX_SOURCE_KEY = "all"
 
 EMPTY_SEGMENT_REASON = "emptySegment"
 
-_SCHEMA_HASH = re.compile(r"^[0-9a-f]{64}$")
+_SCHEMA_HASH = re.compile(r"^[0-9a-f]{64}\Z")
 
 
 class NonCanonicalKeyError(ValueError):
@@ -135,7 +135,7 @@ def failed_record_key(relative_file_key: str, version_id: str) -> str:
 
 # A content identity is ``ALGORITHM:value``: the algorithm in upper case, then the checksum as S3 returns it. That
 # canonical form is what ``FILE#.contentIdentity`` stores and what every comparison uses.
-_CANONICAL_IDENTITY = re.compile(r"^[A-Z0-9]{1,16}:[^\s]{1,256}$")
+_CANONICAL_IDENTITY = re.compile(r"^[A-Z0-9]{1,16}:[^\s]{1,256}\Z")
 
 
 def display_content_identity(canonical: str) -> str:
