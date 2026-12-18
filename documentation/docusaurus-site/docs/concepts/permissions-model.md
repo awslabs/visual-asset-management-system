@@ -145,6 +145,10 @@ The matchers component evaluates whether the requesting user belongs to the poli
 
 Every rule VAMS generates from a constraint first requires the object to be of the constraint's object type, so a check evaluates only the rules for the requested object's type; rules for other types cannot match it and are not evaluated. A deployment's constraints on one object type therefore do not add to the cost of checks on another.
 
+### How a query across a database is authorized
+
+When a request covers every asset in one database, VAMS classifies the database for the caller from their asset read rules. If every asset is allowed, archived assets included, one database-level filter is enough. If none is allowed, the database is excluded. If only some are allowed, or VAMS cannot tell, each asset is checked individually, and that check is the authoritative one. This applies to the `asset` object type.
+
 ## Object types and constraint fields
 
 Each object type supports specific constraint fields that can be used in criteria conditions.
@@ -657,6 +661,19 @@ The EDH Workstations add-on registers these routes only when `app.addons.useEdhW
 | `/addon/edh/containers/catalog`                                     | GET              | `edhContainer` (`GET`, per job definition; queues and clusters are not filtered)                                                                                                                                           | `edhJobDefinition`                                                         |
 | `/addon/edh/containers/jobs`                                        | GET, POST        | `edhContainer`: `GET` per listed job; `POST` against the request's job definition                                                                                                                                          | `edhJobDefinition`                                                         |
 | `/addon/edh/containers/jobs/{jobId}`                                | DELETE           | `edhContainer` (`DELETE`), from the listed job's definition                                                                                                                                                                | `edhJobDefinition`                                                         |
+
+#### Asset Data Catalog routes
+
+The Asset Data Catalog add-on registers these routes only when `app.addons.useAssetDataCatalog.enabled` is `true`, and it adds no object type.
+
+| Route                                                                  | Methods | Tier 2 Object Type                                         | Tier 2 Fields                                  |
+| ---------------------------------------------------------------------- | ------- | ---------------------------------------------------------- | ---------------------------------------------- |
+| `/addon/data-catalog/database/{databaseId}/assets/{assetId}/status`    | GET     | `asset` (`GET`)                                            | `assetName`, `databaseId`, `assetType`, `tags` |
+| `/addon/data-catalog/database/{databaseId}/assets/{assetId}/schema`    | GET     | `asset` (`GET`)                                            | `assetName`, `databaseId`, `assetType`, `tags` |
+| `/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess` | POST    | `asset` (`POST`)                                           | `assetName`, `databaseId`, `assetType`, `tags` |
+| `/addon/data-catalog/database/{databaseId}/schema`                     | GET     | `database` (`GET`), then `asset` (`GET`) per asset counted | `databaseId`; the asset fields                 |
+
+A database aggregate query computes its answer once, from what the caller could read when it started, and keeps it for `query.resultsRetentionDays` days (7 by default). A permission revoked after the start does not change a stored aggregate; rows results are filtered again on every page. The add-on's user guide describes this and the way to shorten the window.
 
 Routes of other add-ons are listed on each add-on's page.
 
