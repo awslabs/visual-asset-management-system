@@ -5,9 +5,9 @@ name: Build and Scan for Vulnerabilities
 # `documentation/`, `.kiro/steering/`, `.claude/commands/` and Markdown files (infra/test/docs).
 on:
     push:
-        branches: [main, "release/**", development, "development-*"]
+        branches: [main, "release/**", "support/**", development, "development-*"]
     pull_request:
-        branches: [main, "release/**", development, "development-*"]
+        branches: [main, "release/**", "support/**", development, "development-*"]
 
 # A new commit on a pull request cancels that pull request's older run. Push runs are keyed on their
 # own run ID, so they are never cancelled.
@@ -22,7 +22,7 @@ permissions:
 # One full run per commit. A pull request whose head is a release/** branch of this repository (for
 # example release -> main) tests a commit the push to that branch already runs in full, so every job
 # carries the same `if` and skips on that pull request. Fork pull requests always run: a fork's push
-# does not run here. Every push to main, development, development-* and release/** still runs in full.
+# does not run here. Every push to main, development, development-*, release/** and support/** still runs in full.
 jobs:
     # Lockfile sync check, root dependency audit, Prettier and ESLint.
     lint:
