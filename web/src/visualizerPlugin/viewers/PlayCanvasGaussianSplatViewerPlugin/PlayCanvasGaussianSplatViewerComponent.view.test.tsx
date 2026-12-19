@@ -168,7 +168,7 @@ describe("PlayCanvasGaussianSplatViewerComponent view", () => {
         serve(false);
         render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
         await screen.findByTitle("Hide panel (Esc)");
-        expect(entities.GaussianSplat.setLocalEulerAngles).toHaveBeenCalledWith(0, 0, 180);
+        expect(entities.GaussianSplat.setLocalEulerAngles).toHaveBeenLastCalledWith(0, 0, 180);
     });
 
     it("opens at the capture camera named in the camera file beside the splat", async () => {
