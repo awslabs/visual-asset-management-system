@@ -6,8 +6,7 @@ database and NONE allows none (PARTIAL claims nothing)."""
 
 import pytest
 
-# hypothesis joins the backend dev group with the response-budget helpers (Task 8a); until that lands the
-# property test is skipped where it is not installed.
+# The backend dev requirements pin hypothesis; the property test is skipped where it is not installed.
 hypothesis = pytest.importorskip("hypothesis")
 from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
 
