@@ -410,8 +410,16 @@ export function validateInputSelection(
                       workflowInputs[0]?.relativeFileKey || inputs[0]?.relativeFileKey
                   })`
                 : "";
+            // D5: the validator text is generic. A DWG, DXF or Revit file has one reader, behind a
+            // deployment switch, so name it. This is a hint on a refusal; the API decides and enforces.
+            const autoCadHint = workflowInputs.some((entry) =>
+                /\.(dwg|dxf|rvt)$/i.test(entry.relativeFileKey || "")
+            )
+                ? " DWG, DXF and Revit files are read only by the AutoCAD and Revit to USD template, " +
+                  "and only when an administrator has set enableAutoCadRevitInput to true."
+                : "";
             errors.push(
-                `${label}${withTemplate} requires input files but its input-file filters exclude all selected inputs${example}.`
+                `${label}${withTemplate} requires input files but its input-file filters exclude all selected inputs${example}.${autoCadHint}`
             );
             return;
         }
