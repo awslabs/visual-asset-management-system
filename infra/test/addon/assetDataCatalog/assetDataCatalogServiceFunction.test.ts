@@ -4,7 +4,7 @@
  */
 
 /**
- * The `assetDataCatalogService` function (routes A1, A2, A3 and A5) and the `dataCatalogQueryService`
+ * The `assetDataCatalogService` function (the asset status, schema, reprocess and database schema routes) and the `dataCatalogQueryService`
  * function: the environment names the handlers read, the table reads the service holds beside the baseline
  * grants, and the compliance quarantine setting the query scope module requires (it answers 503 on an unset
  * value, so the query function carries "true" or "false", and while "true" the one `BatchGetItem` statement; the

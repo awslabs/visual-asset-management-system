@@ -4,7 +4,7 @@
  */
 
 /**
- * The `dataCatalogQueryService` function (A4, A6, A7 and the five-minute reaper): the deltas the query lifecycle
+ * The `dataCatalogQueryService` function (the query start and status routes and the five-minute reaper): the deltas the query lifecycle
  * adds to the grants of the add-on stack, and the environment names its handler reads at import. The handler
  * starts, observes and stops Athena queries as the caller's scope, so each statement is checked for what it
  * grants and what it does not.
@@ -159,7 +159,7 @@ describe("the query function role", () => {
         expect(statements.some((x) => x.actions.some((a) => a.startsWith("s3:DeleteObject")))).toBe(
             false
         );
-        // Control: the schema.json read of A4 needs GetObject.
+        // Control: the schema.json read of the asset query start route needs GetObject.
         expect(statements.some((x) => x.actions.includes("s3:GetObject"))).toBe(true);
     });
 });
