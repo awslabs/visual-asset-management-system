@@ -1,13 +1,11 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Adversarial properties for CasbinEnforcer.classify. Skipped where hypothesis is not installed (the backend
-dev requirements pin it)."""
+"""Adversarial properties for CasbinEnforcer.classify."""
 
 import pytest
 
-hypothesis = pytest.importorskip("hypothesis")
-from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+from hypothesis import HealthCheck, given, settings, strategies as st
 
 import backend.backend.handlers.authz as authz_module
 from backend.tests.handlers.authz.search_authz_harness import CLAIMS, ROLE, OTHER_ROLE, USER_ID, constraint, crit, policies
