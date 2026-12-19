@@ -31,6 +31,9 @@ list no add-on extends stays empty.
   append-only. A key matches ``^[A-Za-z][A-Za-z0-9_-]{1,63}$`` and does not repeat a core or custom
   key in any letter case.
 
+The module also holds add-on system-pipeline ids as plain constants, which ``constants.py`` does not
+merge.
+
 This file is pure data: the backend test harness loads it by path.
 """
 
@@ -95,3 +98,8 @@ ADDON_LOG_SENSITIVE_KEYS: List[str] = [
     "session_local_admin_password",
     "broker_session_id",
 ]
+
+# Asset Data Catalog system pipeline; infra/common/addonSystemPipelines.ts declares the same ids.
+SYSTEM_ASSET_DATA_CATALOG_CATALOG_PIPELINE_ID = "system-asset-data-catalog"
+SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID = "system-asset-data-catalog"
+SYSTEM_ASSET_DATA_CATALOG_CATALOG_TEMPLATE_ID = "system-asset-data-catalog-default"

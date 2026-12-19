@@ -142,6 +142,23 @@ const sidebars: SidebarsConfig = {
                         },
                         {
                             type: "category",
+                            label: "Asset Data Catalog",
+                            collapsed: true,
+                            items: [
+                                "developer/addon/asset-data-catalog/overview",
+                                "developer/addon/asset-data-catalog/enable",
+                                "developer/addon/asset-data-catalog/user-guide",
+                                "developer/addon/asset-data-catalog/resources",
+                                "developer/addon/asset-data-catalog/uninstall",
+                                "developer/addon/asset-data-catalog/cli-commands",
+                                "developer/addon/asset-data-catalog/cli-troubleshooting",
+                                "developer/addon/asset-data-catalog/external-producers",
+                                "developer/addon/asset-data-catalog/catalog-pipeline",
+                                "developer/addon/asset-data-catalog/mcp-tools",
+                            ],
+                        },
+                        {
+                            type: "category",
                             label: "Miris Spatial Streaming",
                             collapsed: true,
                             items: [
