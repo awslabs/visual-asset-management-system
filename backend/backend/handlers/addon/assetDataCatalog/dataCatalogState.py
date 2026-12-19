@@ -599,13 +599,13 @@ STATUS_FAILED = "failed"
 
 # A reprocess marker (`pendingReprocessRunId` with `pendingReprocessSince`, or a per-file `REPROCESS#` record) is
 # live for the longest time the launcher can still be working on its message: the queue's visibility timeout
-# (960 s) times its receive count (3) plus 900 s for a conflict defer or a slot wait, which send the message
+# (960 s) times its receive count (5) plus 900 s for a conflict defer or a slot wait, which send the message
 # again. `infra/.../catalogLauncherConstruct.ts` holds the two queue numbers and a test pins them here. After that
 # the launch has finished or been dead-lettered, and the marker is stale: the status route ignores it, and the reprocess route replaces it. The
 # commit and the reconcile sweep also clear a marker; this bound keeps a dead-lettered launch from
 # blocking reprocess until the next sweep.
 LAUNCHER_VISIBILITY_TIMEOUT_SECONDS = 960
-LAUNCHER_MAX_RECEIVE_COUNT = 3
+LAUNCHER_MAX_RECEIVE_COUNT = 5
 REPROCESS_MARKER_MARGIN_SECONDS = 900
 REPROCESS_MARKER_TTL_SECONDS = (LAUNCHER_VISIBILITY_TIMEOUT_SECONDS * LAUNCHER_MAX_RECEIVE_COUNT
                                 + REPROCESS_MARKER_MARGIN_SECONDS)

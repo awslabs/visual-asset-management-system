@@ -515,7 +515,7 @@ def test_the_lease_is_taken_before_glue_and_released_after(enable, monkeypatch):
 
 
 def test_lease_held_is_waited_out_with_a_delayed_message(enable):
-    """A long commit keeps the lease past the queue's three receives; the record is acknowledged and the
+    """A long commit keeps the lease past the queue's five receives; the record is acknowledged and the
     asset's reconcile body is sent again with a delay, so it never reaches the dead-letter queue."""
     seed_catalogued(enable, commitLeaseOwner="commit-1", commitLeaseExpiresAt=w.NOW + 600)
     response = deliver(enable, w.reconcile_body())
