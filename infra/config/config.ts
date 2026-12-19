@@ -1475,6 +1475,69 @@ export function resolveConversion3dBasicBatchTier(config: { app: any }): void {
     }
 }
 
+/**
+ * Native CAD input of the 3D Basic Conversion pipeline (issue 2852):
+ *
+ * - `enableNativeCadInput`: absent or null is false; any other value must be a JSON boolean. On, the
+ *   pipeline gets AWS Batch job definitions for the `batch-cad` image, which reads kernel and interchange
+ *   CAD formats. It runs only on the Batch tier, so it requires `batchTier.enabled`.
+ * - `enableAutoCadRevitInput`: absent or null is false; a JSON boolean otherwise. It extends native CAD
+ *   input with DWG, DXF and Revit, so it requires `enableNativeCadInput`.
+ * - `nativeCad.useCodeBuild`: absent or null is false; a JSON boolean otherwise. On, the `batch-cad` image
+ *   (about 2.4 GB) is built in AWS CodeBuild instead of on the deploying host.
+ *
+ * All three keys are validated whatever `useConversion3dBasic.enabled` says, and have no effect while the
+ * pipeline is off. There is no option to use a pre-built image repository for the `batch-cad` image.
+ *
+ * A config.json written before these keys deploys exactly what it did. Call after
+ * resolveConversion3dBasicBatchTier, which supplies `batchTier`.
+ */
+export function resolveConversion3dBasicNativeCad(config: { app: any }): void {
+    const block = config.app.pipelines.useConversion3dBasic;
+    const prefix = "app.pipelines.useConversion3dBasic.";
+    const readBoolean = (holder: any, key: string, path: string): boolean => {
+        const value = holder[key];
+        if (value === undefined || value === null) {
+            holder[key] = false;
+            return false;
+        }
+        if (typeof value !== "boolean") {
+            throw new Error(
+                `Configuration Error: ${path} must be true or false (a JSON boolean). Leave it out to keep it off.`
+            );
+        }
+        return value;
+    };
+    const nativeCadInput = readBoolean(
+        block,
+        "enableNativeCadInput",
+        prefix + "enableNativeCadInput"
+    );
+    const autoCadRevitInput = readBoolean(
+        block,
+        "enableAutoCadRevitInput",
+        prefix + "enableAutoCadRevitInput"
+    );
+    if (block.nativeCad === undefined || block.nativeCad === null) {
+        block.nativeCad = { useCodeBuild: false };
+    } else if (typeof block.nativeCad !== "object" || Array.isArray(block.nativeCad)) {
+        throw new Error(
+            "Configuration Error: app.pipelines.useConversion3dBasic.nativeCad must be an object with useCodeBuild. Leave it out to build the image on the deploying host."
+        );
+    }
+    readBoolean(block.nativeCad, "useCodeBuild", prefix + "nativeCad.useCodeBuild");
+    if (nativeCadInput && block.batchTier.enabled !== true) {
+        throw new Error(
+            "Configuration Error: app.pipelines.useConversion3dBasic.enableNativeCadInput requires app.pipelines.useConversion3dBasic.batchTier.enabled to be true, because native CAD files are converted only on AWS Batch. Enable the Batch tier (which needs app.useGlobalVpc.enabled) or set enableNativeCadInput to false."
+        );
+    }
+    if (autoCadRevitInput && !nativeCadInput) {
+        throw new Error(
+            "Configuration Error: app.pipelines.useConversion3dBasic.enableAutoCadRevitInput requires app.pipelines.useConversion3dBasic.enableNativeCadInput to be true, because DWG, DXF and Revit input uses the native CAD converter. Set enableNativeCadInput to true or set enableAutoCadRevitInput to false."
+        );
+    }
+}
+
 /** Reject an app.pipelines.useZipDownloads value outside its type or bounds, and an invalid Fargate size. */
 export function validateZipDownloadsConfig(config: ConfigPublic): void {
     const block = config.app.pipelines.useZipDownloads;
@@ -2798,6 +2861,7 @@ export function getConfig(app: cdk.App): Config {
     }
     resolveConversion3dBasicStepInput(config);
     resolveConversion3dBasicBatchTier(config);
+    resolveConversion3dBasicNativeCad(config);
 
     if (config.app.pipelines.useConversionCoordinateTransform == undefined) {
         config.app.pipelines.useConversionCoordinateTransform = {
@@ -3459,6 +3523,14 @@ export function getConfig(app: cdk.App): Config {
             config.app.pipelines.useZipDownloads.useCodeBuild === true
         ) {
             enabledOutsideSupport.push("app.pipelines.useZipDownloads");
+        }
+        const conversion3dBasic = config.app.pipelines.useConversion3dBasic;
+        if (
+            conversion3dBasic.enabled &&
+            conversion3dBasic.enableNativeCadInput &&
+            conversion3dBasic.nativeCad.useCodeBuild === true
+        ) {
+            enabledOutsideSupport.push("app.pipelines.useConversion3dBasic.nativeCad");
         }
         if (enabledOutsideSupport.length > 0) {
             console.warn(
@@ -6992,6 +7064,19 @@ export interface ConfigPublic {
                     enabled: boolean;
                     /** Memory in GiB of the largest job the tier may start: 30, 60 or 120. */
                     maxMemoryGiB: number;
+                };
+                /** Native CAD input (Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid,
+                 *  ACIS, DGN, IFC, IGES) through the `batch-cad` image. Needs batchTier.enabled. The
+                 *  operator accepts the converter vendor's licence terms by building the image.
+                 *  Absent = false. */
+                enableNativeCadInput: boolean;
+                /** DWG, DXF, Revit (RVT, RFA) input through the same converter. Needs
+                 *  enableNativeCadInput. Absent = false. */
+                enableAutoCadRevitInput: boolean;
+                nativeCad: {
+                    /** Build the `batch-cad` image in AWS CodeBuild instead of on the deploying host.
+                     *  Absent = false. */
+                    useCodeBuild: boolean;
                 };
             };
             useConversionCoordinateTransform: {

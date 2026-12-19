@@ -6,6 +6,7 @@ import * as path from "path";
 import * as cdk from "aws-cdk-lib";
 import { Duration, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
+import * as ecs from "aws-cdk-lib/aws-ecs";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as logs from "aws-cdk-lib/aws-logs";
@@ -46,6 +47,7 @@ import {
     buildVamsExecuteConversion3dBasicLauncherFunction,
 } from "../lambdaBuilder/conversion3dBasicLauncherFunctions";
 import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
+import { Conversion3dBasicNativeCadCodeBuild } from "./conversion3dBasicNativeCadCodeBuild-construct";
 
 /**
  * Bounds of the Batch tier. A job's own attempt limit sits a little above the 4-hour bound the
@@ -89,6 +91,11 @@ export class Conversion3dBasicBatchTier extends Construct {
     public readonly launcherFunction: lambda.Function;
     public readonly stateMachine: sfn.StateMachine;
     public readonly batchPipeline: BatchFargatePipelineConstruct;
+    /**
+     * The native CAD job definition and its queue (app.pipelines.useConversion3dBasic.enableNativeCadInput),
+     * undefined while the switch is off. Nothing starts a job on it yet: the routing arrives in a later change.
+     */
+    public readonly nativeCadBatchPipeline?: BatchFargatePipelineConstruct;
     public readonly jobRole: iam.Role;
 
     constructor(scope: Construct, id: string, props: Conversion3dBasicBatchTierProps) {
@@ -261,6 +268,82 @@ export class Conversion3dBasicBatchTier extends Construct {
                     props.config.app.baseStackName,
             }
         );
+
+        /**
+         * Native CAD (enableNativeCadInput): a second job definition beside the one above, for the
+         * Dockerfile's `batch-cad` target. It is pinned to X86_64 Fargate because the converter's DWG, DXF
+         * and Revit readers do not run on aarch64. It takes the same job role, execution role, log group,
+         * size, ephemeral storage, attempt limit and retry as the job definition above, so its IAM is
+         * exactly that role's and no wider. With nativeCad.useCodeBuild the image comes from the CodeBuild
+         * build below; otherwise it is built from the Dockerfile on the deploying host. Inert for now:
+         * no launcher or state machine names this job definition.
+         */
+        if (tierConfig.enableNativeCadInput === true) {
+            const nativeCadCodeBuild =
+                tierConfig.nativeCad.useCodeBuild === true
+                    ? new Conversion3dBasicNativeCadCodeBuild(this, "NativeCadCodeBuild", {
+                          config: props.config,
+                          kmsKey,
+                      })
+                    : undefined;
+            if (nativeCadCodeBuild) {
+                new cdk.CfnOutput(this, "Conversion3dBasicNativeCadCodeBuildProject", {
+                    value: nativeCadCodeBuild.codeBuildProjectName,
+                    description:
+                        "CodeBuild project name for the 3D Basic native CAD container image. Check build status before a native CAD run: aws codebuild batch-get-builds --ids \"$(aws codebuild list-builds-for-project --project-name <value> --no-paginate --query 'ids[0]' --output text)\" --query 'builds[0].buildStatus' --output text",
+                });
+            }
+            this.nativeCadBatchPipeline = new BatchFargatePipelineConstruct(
+                this,
+                "BatchFargatePipeline_Conversion3dBasicNativeCad",
+                {
+                    attemptDuration: CONVERSION_3D_BASIC_BATCH_ATTEMPT_TIMEOUT,
+                    cpu: Config.CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES[0].vcpu,
+                    memoryMiB: Config.fargateMemoryMiB(
+                        Config.CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES[0].memoryGiB
+                    ),
+                    config: props.config,
+                    vpc: props.vpc,
+                    subnets: props.pipelineSubnets,
+                    securityGroups: props.pipelineSecurityGroups,
+                    jobRole: this.jobRole,
+                    executionRole: executionRole,
+                    logGroup: containerLogGroup,
+                    imageAssetPath: path.join(
+                        "..",
+                        "..",
+                        "..",
+                        "..",
+                        "..",
+                        "backendPipelines",
+                        "conversion",
+                        "3dBasic",
+                        "lambdaContainer"
+                    ),
+                    dockerfileName: "Dockerfile",
+                    imageTarget: "batch-cad",
+                    ecrImage: nativeCadCodeBuild
+                        ? {
+                              repository: nativeCadCodeBuild.repository,
+                              tag: nativeCadCodeBuild.imageTag,
+                          }
+                        : undefined,
+                    ephemeralStorageGiB: CONVERSION_3D_BASIC_BATCH_EPHEMERAL_STORAGE_GIB,
+                    maxvCpus: CONVERSION_3D_BASIC_BATCH_MAX_VCPUS,
+                    fargateCpuArchitecture: ecs.CpuArchitecture.X86_64,
+                    environment: {
+                        AWS_REGION: region,
+                        AWS_DEFAULT_REGION: region,
+                    },
+                    retry: infrastructureFaultRetry(3),
+                    batchJobDefinitionName:
+                        "Conversion3dBasicCadJob" +
+                        props.config.name +
+                        "_" +
+                        props.config.app.baseStackName,
+                }
+            );
+        }
 
         /**
          * Launcher Lambdas

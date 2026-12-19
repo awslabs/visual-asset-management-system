@@ -238,17 +238,35 @@ Enable this pipeline in `infra/config/config.json`:
 
 ### Configuration Options
 
-| Option                   | Default | Description                                                                                                                                                                                                                  |
-| ------------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled`                | `true`  | Deploy the 3D basic conversion pipeline. All three templates enable it; the commercial template also enables SYSTEM - GenAI Metadata Generation.                                                                             |
-| `autoRegisterWithVAMS`   | `true`  | Automatically register the pipeline and workflow during CDK deployment.                                                                                                                                                      |
-| `enableStepInput`        | `false` | Read STEP (`.step`, `.stp`) input; adds cascadio (Open CASCADE, LGPL-2.1 with the OCCT exception) to the image.                                                                                                              |
-| `batchTier.enabled`      | `false` | Continue a model the function cannot convert on an AWS Batch Fargate job (see [AWS Batch tier](#aws-batch-tier)). Needs `app.useGlobalVpc.enabled`; a configuration error names the key when it is off. Not enabled for you. |
-| `batchTier.maxMemoryGiB` | `120`   | Memory of the largest job: `30`, `60` or `120`. Any other value is a configuration error.                                                                                                                                    |
+| Option                    | Default | Description                                                                                                                                                                                                                  |
+| ------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`                 | `true`  | Deploy the 3D basic conversion pipeline. All three templates enable it; the commercial template also enables SYSTEM - GenAI Metadata Generation.                                                                             |
+| `autoRegisterWithVAMS`    | `true`  | Automatically register the pipeline and workflow during CDK deployment.                                                                                                                                                      |
+| `enableStepInput`         | `false` | Read STEP (`.step`, `.stp`) input; adds cascadio (Open CASCADE, LGPL-2.1 with the OCCT exception) to the image.                                                                                                              |
+| `batchTier.enabled`       | `false` | Continue a model the function cannot convert on an AWS Batch Fargate job (see [AWS Batch tier](#aws-batch-tier)). Needs `app.useGlobalVpc.enabled`; a configuration error names the key when it is off. Not enabled for you. |
+| `batchTier.maxMemoryGiB`  | `120`   | Memory of the largest job: `30`, `60` or `120`. Any other value is a configuration error.                                                                                                                                    |
+| `enableNativeCadInput`    | `false` | Build the `batch-cad` image and its AWS Batch job definition for native CAD input (see [Native CAD input](#native-cad-input)). Needs `batchTier.enabled`. Not routed yet: no run uses it.                                    |
+| `enableAutoCadRevitInput` | `false` | Also read DWG, DXF, RVT and RFA through the same converter. Needs `enableNativeCadInput`. No effect in this release.                                                                                                         |
+| `nativeCad.useCodeBuild`  | `false` | Build the `batch-cad` image in AWS CodeBuild instead of on the deploying host.                                                                                                                                               |
 
 :::tip[Enabled by Default]
 Unlike most built-in pipelines, the 3D Basic Conversion pipeline is enabled by default (`enabled: true`) because, with the Batch tier off, it is a lightweight Lambda-based pipeline that does not require a VPC or additional compute infrastructure.
 :::
+
+## Native CAD input
+
+:::info[Behind switches, not routed yet]
+The switches below provision the image and the AWS Batch job definition. No workflow step starts them in this release, so a native CAD file is still refused as before.
+:::
+
+`app.pipelines.useConversion3dBasic.enableNativeCadInput` adds a third image target, `batch-cad`, to the pipeline. It holds NVIDIA's `usd-convert-cad` converter, which reads kernel and interchange CAD formats (Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC, IGES) and writes USD. The converter's wheel needs glibc 2.35 or newer, and the Lambda and standard Batch images (Amazon Linux 2023, glibc 2.34) cannot hold it, so the target is a separate stage on Debian 12. The content of the Lambda and standard `batch` images does not change. Because the Dockerfile is part of the build context, both images are published under a new tag on the upgrade that adds the target: the converter function's code is updated and the standard Batch job definition gets a new revision, with identical image content.
+
+-   **Requirements.** The switches apply only while `useConversion3dBasic.enabled` is `true`; with the pipeline off they are validated and ignored. `batchTier.enabled` must be `true` (which needs `app.useGlobalVpc.enabled`); `getConfig()` fails with an error that names the keys otherwise. `enableAutoCadRevitInput` needs `enableNativeCadInput`.
+-   **Compute.** AWS Fargate on X86_64 only, in the same isolated subnets, with the same job size, 200 GiB of ephemeral storage, attempt limit and job role as the standard Batch job definition.
+-   **Image.** About 2.4 GB. The wheel is fetched from PyPI at build time and installed only if its SHA-256 matches; VAMS does not redistribute it. The converter lives in its own virtual environment (`/opt/cad-venv`). Its license, third-party notices and per-package licenses are copied to `/licenses/native-cad/` in the image, and the build fails if any is missing. By building the image you accept NVIDIA's license terms for the converter.
+-   **Build location.** The image builds on the deploying host by default. With `nativeCad.useCodeBuild` set to `true` it builds in AWS CodeBuild and the job definition names the pushed tag; only this image uses CodeBuild.
+-   **No pre-built image option.** The image comes from a host build or from CodeBuild; there is no setting that points the job definition at an existing Amazon ECR repository. Either build path needs network access to `public.ecr.aws`, the Debian package mirrors and PyPI, which matters in partitions where the CodeBuild build is unverified.
+-   **No egress at run time.** The converter ran with no network in the checks made for this change.
 
 ## Input Parameters
 

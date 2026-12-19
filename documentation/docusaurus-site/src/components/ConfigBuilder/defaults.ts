@@ -294,6 +294,11 @@ const COMMERCIAL: ConfigShape = {
                     enabled: false,
                     maxMemoryGiB: 120,
                 },
+                enableNativeCadInput: false,
+                enableAutoCadRevitInput: false,
+                nativeCad: {
+                    useCodeBuild: false,
+                },
             },
             usePreview3dThumbnail: {
                 enabled: false,
