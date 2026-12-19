@@ -317,6 +317,27 @@ describe("native CAD on, image built in AWS CodeBuild", () => {
         });
     });
 
+    test("the build wait ends after the project timeout and before CloudFormation's 1 hour limit (L1)", () => {
+        const [project] = Object.values<any>(template.findResources("AWS::CodeBuild::Project"));
+        const projectMinutes = project.Properties.TimeoutInMinutes;
+        expect(projectMinutes).toBe(45);
+        // The framework's waiter retries every 30 s for totalTimeout: MaxAttempts x IntervalSeconds.
+        const waits: number[] = [];
+        for (const machine of Object.values<any>(
+            template.findResources("AWS::StepFunctions::StateMachine")
+        )) {
+            const text = JSON.stringify(machine.Properties.DefinitionString ?? "");
+            const interval = /IntervalSeconds\\?":(\d+)/.exec(text);
+            const attempts = /MaxAttempts\\?":(\d+)/.exec(text);
+            if (interval && attempts && text.includes("isComplete")) {
+                waits.push(Number(interval[1]) * Number(attempts[1]));
+            }
+        }
+        expect(waits).toHaveLength(1);
+        expect(waits[0]).toBeGreaterThan(projectMinutes * 60);
+        expect(waits[0]).toBeLessThan(60 * 60);
+    });
+
     test("the CAD job definition names the tag the build pushes", () => {
         const [project] = Object.values<any>(template.findResources("AWS::CodeBuild::Project"));
         const tag = project.Properties.Environment.EnvironmentVariables.find(

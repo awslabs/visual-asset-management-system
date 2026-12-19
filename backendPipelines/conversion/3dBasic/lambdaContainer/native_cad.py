@@ -24,10 +24,10 @@ A run:
    when that list is unknown;
 4. runs the converter as a subprocess with a fixed argument list, a time limit, an address-space limit, a
    file-size limit, a scrubbed environment and no shell; its output is captured, capped and redacted;
-   The converter names no component it could not find, so ``unresolved`` in the result lists only files of
-   the asset folder that could not be staged, never an assembly part absent from the asset.
 5. succeeds only when the converter exits 0, wrote a non-empty output and reported at least one mesh or
-   curve (an assembly whose components were missing exits 0 with an empty USD);
+   curve (an assembly whose components were all missing exits 0 with an empty USD). The converter names no
+   component it could not find, so ``unresolved`` in the result lists only files of the asset folder that
+   could not be staged, never an assembly part absent from the asset;
 6. uploads the whole output folder (the layer and its ``Textures/``) and writes ``native-cad-result.json``
    and ``conversion-run.json`` under the run's results folder.
 """
