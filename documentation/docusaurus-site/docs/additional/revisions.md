@@ -50,6 +50,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **Recorded profile email kept at sign-in** — Signing in to the web application no longer clears a profile email recorded with `POST /auth/loginProfile/{userId}` when the sign-in token has no email, so subscriptions keep reaching that user. A token email or a request email still replaces it. (issue #2237)
 -   **Blocked video windows leave the guardrail log marker** — A video window the Amazon Bedrock guardrail blocks logs the `guardrail_intervention` warning with `code` and `step` (`segments/<segmentKey>.failed.json`) as top-level keys, as a blocked file does, so the metric filter `{ $.event = "guardrail_intervention" }` counts blocked windows too. (issue #2691)
 -   **GR00T base model license** — The GR00T fine-tuning pipeline page, `NOTICE.md` and the Notices page name the `nvidia/GR00T-N1.5-3B` license as the NVIDIA License, which allows research or evaluation use only, for the model and the checkpoints fine-tuned from it. (issue #2763)
 -   **Uninstall guide selects only its own deployment** — The uninstall guide reads the tables, repositories, user pool and OpenSearch domain to delete from the stack's AWS CloudFormation record and computes the OpenSearch Serverless names, rather than matching names with `contains()`, which also selected other deployments' resources. (issue #2766)
