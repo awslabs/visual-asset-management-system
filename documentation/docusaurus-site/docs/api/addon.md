@@ -1465,7 +1465,7 @@ For a `files`-mode query. The body is optional: `{"startingToken": "<token>", "p
 }
 ```
 
-`versionId` is `null` for a file read in place, meaning the latest version. A key held by an asset nested inside the query's asset, and a path or key longer than 2,048 characters, are left out of the answer. Any other mode answers `400 DATA_CATALOG_QUERY_INVALID` ("Only a files-mode query can be resolved"). An asset query whose asset is in a disconnected or retired bucket answers the `409` of the other asset routes.
+`versionId` is `null` for a file read in place, meaning the latest version. A key held by an asset nested inside the query's asset, and a path or key longer than 2,048 characters, are left out of the answer, as is a file whose extension is on the deployment's blocked extension list. Only the extension half of the download blocklist is applied here: the catalog does not hold a file's content type, so the content-type half is not checked on a result. A download of a returned file still goes through the core download route, which checks both. Any other mode answers `400 DATA_CATALOG_QUERY_INVALID` ("Only a files-mode query can be resolved"). An asset query whose asset is in a disconnected or retired bucket answers the `409` of the other asset routes.
 
 ### Read-only roles
 
