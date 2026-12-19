@@ -78,6 +78,28 @@ describe("neutralizeCell", () => {
         (text) => expect(neutralizeCell(text)).toBe(`'${text}`)
     );
 
+    // OWASP CSV injection guidance: the importer may drop leading white space and invisible characters
+    // before it reads the first visible one, so the value is tested after them.
+    it.each([
+        "\u3000=1+1",
+        "\u2003+1",
+        "\u2009@SUM(A1)",
+        "\u200b=1+1",
+        "\u200d-1+2",
+        "\ufeff=1+1",
+        "\u2060=cmd|' /C calc'!A0",
+        "\u00ad=1+1",
+        "\u200e@x",
+        "\u202e=1+1",
+        "\u0001=1+1",
+        '\u3000\u200b \u00a0=HYPERLINK("http://x")',
+    ])("prefixes a formula that follows white space or an invisible character: %j", (text) =>
+        expect(neutralizeCell(text)).toBe(`'${text}`)
+    );
+    it.each(["\u3000abc", "\u200b abc", "\ufeffname", "\u2003 12 apples", "a\u200b=1"])(
+        "leaves text that does not start like a formula alone: %j",
+        (text) => expect(neutralizeCell(text)).toBe(text)
+    );
     it("leaves text with a space inside alone", () => expect(neutralizeCell("a =1")).toBe("a =1"));
     it("keeps a plain negative number in a numeric column", () =>
         expect(neutralizeCell("-5", "bigint")).toBe("-5"));
