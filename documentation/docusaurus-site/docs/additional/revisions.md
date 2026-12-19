@@ -50,17 +50,23 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **Recorded profile email kept at sign-in** — Signing in to the web application no longer clears a profile email recorded with `POST /auth/loginProfile/{userId}` when the sign-in token has no email, so subscriptions keep reaching that user. A token email or a request email still replaces it. (issue #2237)
 -   **Blocked video windows leave the guardrail log marker** — A video window the Amazon Bedrock guardrail blocks logs the `guardrail_intervention` warning with `code` and `step` (`segments/<segmentKey>.failed.json`) as top-level keys, as a blocked file does, so the metric filter `{ $.event = "guardrail_intervention" }` counts blocked windows too. (issue #2691)
+-   **CLI token-override login names the flag it needs** — `vamscli auth login` with a token override and no `--user-id` is refused before the piped token is read, names the flag that was passed, and with `-u` says that `-u` is `--username` on `auth login` and the user ID goes in `--user-id`; a `-u` beside `--user-id` is reported as ignored. (issue #2608)
 -   **GR00T base model license** — The GR00T fine-tuning pipeline page, `NOTICE.md` and the Notices page name the `nvidia/GR00T-N1.5-3B` license as the NVIDIA License, which allows research or evaluation use only, for the model and the checkpoints fine-tuned from it. (issue #2763)
+-   **Isaac Sim connector transfer errors say why** — A refused upload or download names the reason vamscli reports for each failed file, such as `Access forbidden. Not Authorized`, beside the file's key. (issue #2609)
 -   **Uninstall guide selects only its own deployment** — The uninstall guide reads the tables, repositories, user pool and OpenSearch domain to delete from the stack's AWS CloudFormation record and computes the OpenSearch Serverless names, rather than matching names with `contains()`, which also selected other deployments' resources. (issue #2766)
+-   **Workflow logging migration step says why a workflow failed** — The `workflowStateMachineLogging` step reports the service's message with a `failed` workflow and, for a state machine whose role Step Functions cannot assume (a role an IAM role-name change deleted), the role and the repair: save the workflow again with its pipeline list. (issue #2606)
 -   **Potree viewer on a file an earlier step wrote** — The Point Cloud Potree Viewer pipeline, run as a later workflow step on a file an earlier step of the same run wrote, fails the step with a message that the file is not an asset file yet and has no viewer data location, instead of a `not enough values to unpack` error. (issue #2700)
+-   **Asset version revert change source** — Each file an asset version revert copies forward is recorded as a file revert (`fileRevert`), with the acting user and the source version, instead of the change source of the version it was copied from. Like a single-file revert, each copied file now starts matching `fileUpload` triggers. (issue #2006)
 -   **Unreadable 3D input skips its render with a warning** — The SYSTEM GenAI metadata pipeline's 3D render step records a file its reader cannot read, such as a text file named `.las` or `.ply`, as a skipped render with the warning `The input could not be read as a <extension> file (<error type>)` in the analysis manifest, and logs it with a shortened detail at WARNING, instead of failing with an unhandled error. (issue #2666)
+-   **Users in Roles buttons follow the role** — The Users in Roles page offers Create Users in Role only to a role allowed POST on `/user-roles`, Edit only to one allowed PUT, and Delete Selected only to one allowed DELETE. (issue #2563)
 
 **Other changes:**
 
+-   **Unused SNS grants removed** — The subscription and unsubscribe functions no longer hold `sns:GetSubscriptionAttributes`, the unsubscribe function no longer holds `sns:Subscribe`, and the bucket sync functions no longer hold `sns:DeleteTopic`; none of them calls those actions. (issue #2694)
 -   **Dependency security update: vite** — `vite` 8.3.7 resolves a security advisory (GHSA-p4f5-76q4-ffq7) in the `web/` build tooling and development server. (issue #2819)
 -   **Tests** — The backend unit tests send no real AWS request: the test setup refuses any request that neither moto nor a stub answered and fails the test that sent it, so a run gives the same result with or without AWS credentials. (PR #2761, PR #2767)
--   **Unused SNS grants removed** — The subscription and unsubscribe functions no longer hold `sns:GetSubscriptionAttributes`, the unsubscribe function no longer holds `sns:Subscribe`, and the bucket sync functions no longer hold `sns:DeleteTopic`; none of them calls those actions. (issue #2694)
 
 **Known issues:**
 
