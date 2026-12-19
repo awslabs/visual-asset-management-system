@@ -131,6 +131,6 @@ describe("PlayCanvasGaussianSplatViewerComponent view", () => {
     it("rotates the splat 180 degrees about Z", async () => {
         render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
         await screen.findByTitle("Hide panel (Esc)");
-        expect(entities.GaussianSplat.setLocalEulerAngles).toHaveBeenCalledWith(0, 0, 180);
+        expect(entities.GaussianSplat.setLocalEulerAngles).toHaveBeenLastCalledWith(0, 0, 180);
     });
 });
