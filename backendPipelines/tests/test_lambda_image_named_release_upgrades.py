@@ -51,8 +51,8 @@ _COMMON_UPGRADES = {
 REQUIRED_UPGRADES = {
     "backendPipelines/conversion/3dBasic/lambdaContainer/Dockerfile": _COMMON_UPGRADES,
     "backendPipelines/preview/3dThumbnail/container/Dockerfile.lambda":
-        _COMMON_UPGRADES | {"xorg-x11-server-Xvfb", "xorg-x11-server-common", "libfontenc"},
-    "backendPipelines/system/genAiMetadata/containers/blender/Dockerfile": _COMMON_UPGRADES | {"dbus-libs"},
+        _COMMON_UPGRADES | {"xorg-x11-server-Xvfb", "xorg-x11-server-common", "libfontenc", "expat"},
+    "backendPipelines/system/genAiMetadata/containers/blender/Dockerfile": _COMMON_UPGRADES | {"dbus-libs", "expat"},
     "backendPipelines/system/genAiMetadata/containers/media/Dockerfile": _COMMON_UPGRADES,
 }
 
