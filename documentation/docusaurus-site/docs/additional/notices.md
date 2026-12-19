@@ -138,6 +138,20 @@ The Isaac Lab training pipeline container is built on the NVIDIA Isaac Lab 3.0.0
 These terms apply only when this optional pipeline is enabled (`app.pipelines.useIsaacLabTraining.enabled`, which also requires `acceptNvidiaEula: true`). Review the license requirements with your legal team before enabling it. See the [NVIDIA Isaac Lab pipeline](../pipelines/nvidia-isaac-lab.md) page.
 :::
 
+### Native CAD Converter Notice (3D Basic Conversion)
+
+The 3D Basic Conversion pipeline can convert native CAD files to OpenUSD with NVIDIA's `usd-convert-cad` converter. This is off by default and an administrator turns it on with `app.pipelines.useConversion3dBasic.enableNativeCadInput` (and, for DWG, DXF and Revit files, `enableAutoCadRevitInput`). See [3D Basic Conversion](../pipelines/3d-conversion.md#native-cad-input).
+
+-   **What the build fetches.** Only when `enableNativeCadInput` is on, and only into the `batch-cad` image, the image build downloads the `usd-convert-cad` 0.4.0 wheel from the Python Package Index (PyPI) and installs it only if its SHA-256 hash matches the hash pinned in the repository. VAMS does not store or redistribute the wheel.
+-   **Whose terms apply.** The converter is proprietary NVIDIA software governed by the [NVIDIA Software License Agreement](https://docs.nvidia.com/ngc/gpu-cloud/ngc-catalog-user-guide/index.html#ngc-software-license) and the [Product Specific Terms for NVIDIA AI Products](https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/). The operator who builds the image accepts those terms by building it. The package's `LICENSE.md`, `THIRD_PARTY_NOTICES.md` and `PACKAGE-LICENSES/` are copied into the image under `/licenses/native-cad/`, and the build fails if any is missing.
+-   **Embedded components.** The converter embeds the proprietary HOOPS Exchange SDK from Tech Soft 3D, which Tech Soft 3D licenses to NVIDIA. For DWG, DXF and Revit files, HOOPS Exchange uses components from the Open Design Alliance (ODA), which Tech Soft 3D states it licenses for distribution within HOOPS Exchange applications. "Open Design Alliance", "Teigha" and "ODA" are trademarks of the Open Design Alliance. "AutoCAD", "DWG", "DXF" and "Revit" are trademarks of Autodesk, Inc., which is not affiliated with this project.
+-   **Operator responsibility.** VAMS ships neither the converter nor the ODA components, and this page does not say what NVIDIA's or Tech Soft 3D's terms allow for running the converter in a deployment used by several people. The operator is responsible for confirming that those terms fit their deployment.
+-   **Support.** Community support only, unless the operator holds NVIDIA AI Enterprise.
+
+:::warning
+These terms apply only when `enableNativeCadInput` is `true`. Review the license requirements with your legal team before turning it on.
+:::
+
 ### Gaussian Splat Toolbox Pipeline Model Notice
 
 The Gaussian Splat Toolbox container image ships the segmentation model weights its optional
@@ -184,6 +198,8 @@ The `isaacsim` recipe (`backendAddons/edh/amiRecipes/isaacsim/`) downloads and i
 ### NVIDIA License Notices
 
 **Isaac Lab Training Pipeline:** Uses the NVIDIA Isaac Lab 3.0.0 container image, which carries NVIDIA Isaac Sim 6.2. NVIDIA Isaac Sim container images are subject to the [NVIDIA Software License Agreement](https://docs.nvidia.com/ngc/gpu-cloud/ngc-catalog-user-guide/index.html#ngc-software-license). Users must accept the NVIDIA EULA by setting `acceptNvidiaEula: true` in the deployment configuration to use this pipeline.
+
+**Native CAD Converter (3D Basic Conversion):** Uses NVIDIA's proprietary `usd-convert-cad` converter, subject to the [NVIDIA Software License Agreement](https://docs.nvidia.com/ngc/gpu-cloud/ngc-catalog-user-guide/index.html#ngc-software-license) and the [Product Specific Terms for NVIDIA AI Products](https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/). See [Native CAD Converter Notice](#native-cad-converter-notice-3d-basic-conversion). The terms apply only when `enableNativeCadInput` is `true`.
 
 **NVIDIA Cosmos Predict Pipeline (v1 -- Predict1):** The v1 pipeline is not a deployable pipeline. Its container definition is retained under `backendPipelines/genAi/nvidia/cosmos/predict/containerv1/` as a reference implementation for anyone building an equivalent pipeline of their own, and there is no configuration key that deploys it — `app.pipelines.useNvidiaCosmos` provisions the v2.5 pipeline described below. The licence terms are recorded here because the container definition ships in the repository.
 

@@ -556,6 +556,10 @@ through [rembg](https://github.com/danielgatis/rembg) (MIT), which supplies each
 verifies its checksum. The torchvision checkpoints come from `download.pytorch.org` and are named by
 content hash.
 
+### Native CAD Converter (3D Basic Conversion)
+
+Only when `app.pipelines.useConversion3dBasic.enableNativeCadInput` is on, the `batch-cad` image build downloads NVIDIA's proprietary `usd-convert-cad` 0.4.0 wheel from PyPI and installs it only if its SHA-256 matches the pinned hash. VAMS does not store or redistribute it. It is governed by the NVIDIA Software License Agreement and the Product Specific Terms for NVIDIA AI Products, which the operator accepts by building the image. The converter embeds the Tech Soft 3D HOOPS Exchange SDK (licensed to NVIDIA), which reads DWG, DXF and Revit through Open Design Alliance components. The package's license, third-party notices and per-package licenses are copied into the image under `/licenses/native-cad/`. See the Notices page of the documentation.
+
 ### Isaac Lab Training Pipeline
 
 **Isaac Lab Training Pipeline Dependencies**
