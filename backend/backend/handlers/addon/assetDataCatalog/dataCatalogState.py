@@ -75,8 +75,9 @@ NEXT_LAUNCH_SENT_AT = "nextLaunchSentAt"
 LOST_LAUNCH_AFTER_SECONDS = 30
 # A launch stamped as sent that never started a run after this long was lost after the send (the launcher dead-letters
 # a launch it gives up on and clears its marker, so this is a backstop): the launcher's bounded wait (catalogLaunch
-# MAX_SLOT_WAITS at the 120 s cap) plus the queue's visibility timeout times its receives.
-LAUNCH_MAX_LIFETIME_SECONDS = 180 * 120 + 960 * 3
+# MAX_SLOT_WAITS at the 120 s cap) plus the queue's visibility timeout (960 s) times its receive count (5); a test pins
+# these two numbers to LAUNCHER_VISIBILITY_TIMEOUT_SECONDS and LAUNCHER_MAX_RECEIVE_COUNT below.
+LAUNCH_MAX_LIFETIME_SECONDS = 180 * 120 + 960 * 5
 
 # Attempts to record a pending run when the one that blocked it is cleared between the two reads.
 _RECORD_ATTEMPTS = 3
@@ -599,13 +600,13 @@ STATUS_FAILED = "failed"
 
 # A reprocess marker (`pendingReprocessRunId` with `pendingReprocessSince`, or a per-file `REPROCESS#` record) is
 # live for the longest time the launcher can still be working on its message: the queue's visibility timeout
-# (960 s) times its receive count (3) plus 900 s for a conflict defer or a slot wait, which send the message
+# (960 s) times its receive count (5) plus 900 s for a conflict defer or a slot wait, which send the message
 # again. `infra/.../catalogLauncherConstruct.ts` holds the two queue numbers and a test pins them here. After that
 # the launch has finished or been dead-lettered, and the marker is stale: the status route ignores it, and the reprocess route replaces it. The
 # commit and the reconcile sweep also clear a marker; this bound keeps a dead-lettered launch from
 # blocking reprocess until the next sweep.
 LAUNCHER_VISIBILITY_TIMEOUT_SECONDS = 960
-LAUNCHER_MAX_RECEIVE_COUNT = 3
+LAUNCHER_MAX_RECEIVE_COUNT = 5
 REPROCESS_MARKER_MARGIN_SECONDS = 900
 REPROCESS_MARKER_TTL_SECONDS = (LAUNCHER_VISIBILITY_TIMEOUT_SECONDS * LAUNCHER_MAX_RECEIVE_COUNT
                                 + REPROCESS_MARKER_MARGIN_SECONDS)

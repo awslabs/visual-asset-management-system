@@ -8,19 +8,19 @@ Auto-loaded when working within `web/src/addons/assetDataCatalog/`. The web half
 
 This section records the add-on's files in this directory, one line each.
 
--   `api/assetDataCatalogAPIService.ts`: the A1-A9 calls; the only file that imports `apiClient`. Each call resolves to `[true, body]` or `[false, DataCatalogApiFailure]`.
+-   `api/assetDataCatalogAPIService.ts`: the calls of all nine routes; the only file that imports `apiClient`. Each call resolves to `[true, body]` or `[false, DataCatalogApiFailure]`.
 -   `constants.ts`: the switch reading, `FAILURE_REASON_TEXT`, poll timing, `DATA_CATALOG_API_ROUTES`, the web route and the messages.
--   `dataCatalogStatusCache.ts`: the A1 body cache, the once-per-session route listing and the tab predicate.
+-   `dataCatalogStatusCache.ts`: the status route body cache, the once-per-session route listing and the tab predicate.
 -   `DataCatalogTab.tsx`: the asset page's Data tab (status header, Reprocess, polling, empty state).
--   `DataCatalogPanel.tsx`: the schema explorer beside the query builder, which the tab and the page both host. An asset scope reads its columns from A2, a database scope takes the tables of A5. It adds no outer padding.
+-   `DataCatalogPanel.tsx`: the schema explorer beside the query builder, which the tab and the page both host. An asset scope reads its columns from the asset schema route, a database scope takes the tables of the database schema route. It adds no outer padding.
 -   `dslTypes.ts`: the DSL types, `DSL_BOUNDS`, `parseColumnType`, `validateQuery`, `toRequestBody` (a `bigint` above 2^53 goes out through `JSON.rawJSON`), `parseQueryJson` and `FILE_INDEX_COLUMNS`. The backend model `backend/backend/models/addon/assetDataCatalog.py` is the authority for every bound.
 -   `dslPreview.ts`: the readable request preview (words and symbols, never SQL, never sent).
 -   `queryForm.ts`: the builder's form state; literals stay text until `formToRequest` parses them (`BigInt` for integers, never `Number`).
 -   `SchemaExplorer.tsx`, `QueryBuilder.tsx`: the table and column explorer, and the form that emits the DSL with its Run button. Run is gated by `DATA_CATALOG_API_ROUTES.assetQueries` or `.databaseQueries` through `useAllowedRoutes`, and on the asset scope also greyed with `NOT_DISTRIBUTABLE_MESSAGE` when the asset record the API returned has `isDistributable: false` (passed down as the tab prop `isDistributable`; a display hint only, the API refuses the query).
--   `useDataCatalogQuery.ts`: the query lifecycle (start A4 or A6, poll A7 at 1, 2, 4, 8, then 10 s, cancel, retry, refresh, the 429 and WAF texts, a start with no reply says the outcome is unknown; status reads stop on 404, on two 403s or WAF blocks in a row and after about 5 minutes of other failures, and pause while the tab is hidden) and the session-only history (`sessionStorage`, key per signed-in user, 20 newest, cleared on sign-out by a listener on the core's `onPresignedUrlCacheCleared`).
--   `QueryResultsTable.tsx`: one results page at a time (A8, `NextToken` paging with cached pages), warnings, **Download page as CSV** and **Open files**; it loads `OpenFilesPanel` lazily. **Chart** opens `TimeseriesChart` (from the viewer lane, loaded lazily) on the page's columns and rows.
+-   `useDataCatalogQuery.ts`: the query lifecycle (start the asset or database query route, poll the query status route at 1, 2, 4, 8, then 10 s, cancel, retry, refresh, the 429 and WAF texts, a start with no reply says the outcome is unknown; status reads stop on 404, on two 403s or WAF blocks in a row and after about 5 minutes of other failures, and pause while the tab is hidden) and the session-only history (`sessionStorage`, key per signed-in user, 20 newest, cleared on sign-out by a listener on the core's `onPresignedUrlCacheCleared`).
+-   `QueryResultsTable.tsx`: one results page at a time (the results route, `NextToken` paging with cached pages), warnings, **Download page as CSV** and **Open files**; it loads `OpenFilesPanel` lazily. **Chart** opens `TimeseriesChart` (from the viewer lane, loaded lazily) on the page's columns and rows.
 -   `csvExport.ts`: RFC 4180 export with a UTF-8 byte-order mark; a cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return gains a leading `'`, except a plain number in a numeric column. No cell passes through a number conversion (a test reads the file).
--   `datasetSelection.ts`, `OpenFilesPanel.tsx`: A9 files as dataset `FileInfo` (the key exactly as given), the time window and each file's start from `file_index`, and the dialog that opens `DynamicViewer` in dataset mode.
+-   `datasetSelection.ts`, `OpenFilesPanel.tsx`: The file resolution route files as dataset `FileInfo` (the key exactly as given), the time window and each file's start from `file_index`, and the dialog that opens `DynamicViewer` in dataset mode.
 -   `RefreshFailedLine.tsx`: the "Could not refresh" line of a failed read.
 -   `pages/DatabaseDataCatalogPage.tsx`: the database page, opened from "Query this database". Its root is `<Box padding={{ top: "m", horizontal: "l" }}>` and its `h1` sits in a `TextContent` in its own `Grid` row.
 
@@ -41,7 +41,7 @@ This section records the `ASSET_DATA_CATALOG_ADDON` switch and what the web app 
 
 The three gates:
 
--   The tab predicate reads the switch from the cached config (`isAssetDataCatalogFeatureEnabled`), then the API's route listing (no status request for a role without `GET` on the status route), then the A1 answer (`capabilityEnabled`).
+-   The tab predicate reads the switch from the cached config (`isAssetDataCatalogFeatureEnabled`), then the API's route listing (no status request for a role without `GET` on the status route), then the status route answer (`capabilityEnabled`).
 -   The database page is mounted by its route restriction, which `AppRoutes` applies from `useFeaturesEnabled()`. With the switch off its URL reaches the not-found panel and Create Constraint does not offer it.
 -   Route gates, all decided by the API: `DATA_CATALOG_API_ROUTES` through `useAllowedRoutes` and `routeDisabledReason` (Reprocess, Run, Cancel and Open files), the route listing for the tab predicate and the database page's no-access panel, and `useWebRouteAllowed` for the "Query this database" link only. The listing reports a route only when the grant matches the `{param}` template. The web app derives no permission.
 -   Disconnected bucket: under `BucketDisconnectedContext` the tab shows `BUCKET_DISCONNECTED_REASON` in place of Reprocess and does not poll; a 409 is shown as the API's own message.
@@ -50,7 +50,7 @@ The three gates:
 
 This section records the service module in `api/` and the routes it calls.
 
-`api/assetDataCatalogAPIService.ts` holds the calls. A4 and A6 pass `retryOnThrottle: false`; A1, A7, A8 and A9 take the caller's `AbortSignal`, which polling and cancel use. A read that got no reply shows `NETWORK_FAILURE_MESSAGE`; a start (Reprocess here) says the outcome is unknown (`REPROCESS_OUTCOME_UNKNOWN_MESSAGE`) and reads the status once. A1 bodies are cached per asset for the life of the page (`dataCatalogStatusCache.ts`). A failed poll keeps the last status and shows `RefreshFailedLine`. An action outcome is announced with `useToast().notify` (an error with `duration: 0`) and a failure's text also stays inline.
+`api/assetDataCatalogAPIService.ts` holds the calls. the asset and database query routes pass `retryOnThrottle: false`; the status, query status, results and file resolution routes take the caller's `AbortSignal`, which polling and cancel use. A read that got no reply shows `NETWORK_FAILURE_MESSAGE`; a start (Reprocess here) says the outcome is unknown (`REPROCESS_OUTCOME_UNKNOWN_MESSAGE`) and reads the status once. The status route bodies are cached per asset for the life of the page (`dataCatalogStatusCache.ts`). A failed poll keeps the last status and shows `RefreshFailedLine`. An action outcome is announced with `useToast().notify` (an error with `duration: 0`) and a failure's text also stays inline.
 
 ## Content Security Policy
 

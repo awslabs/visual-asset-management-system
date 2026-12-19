@@ -173,7 +173,7 @@ ADDON_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
     **route_entries(API_ADDON_MIRIS_VIEWER_KEY, {
         POST: spec("mirisViewerKeyMint", "file", group=GROUP_AUTH_OTHER, legacy_type="mirisViewerKeyMint"),
     }),
-    # Asset Data Catalog: the asset and database routes, and the query routes (A4 and A6 to A9).
+    # Asset Data Catalog: the asset and database routes, and the query routes.
     **route_entries(API_ADDON_DATA_CATALOG_ASSET_STATUS, {GET: read("assetDataCatalogStatusGet", "asset")}),
     **route_entries(API_ADDON_DATA_CATALOG_ASSET_SCHEMA, {GET: read("assetDataCatalogSchemaGet", "asset")}),
     **route_entries(API_ADDON_DATA_CATALOG_ASSET_REPROCESS, {POST: spec("assetDataCatalogReprocess", "asset")}),
@@ -188,7 +188,7 @@ ADDON_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
     **route_entries(API_ADDON_DATA_CATALOG_QUERY_RESOLVE, {POST: read("dataCatalogQueryResolve", "search")}),
 }
 
-# Add-on route-methods that record no action. None today: the Asset Data Catalog query routes A8 and A9 were the
+# Add-on route-methods that record no action. None today: the Asset Data Catalog results and file resolution routes were the
 # last, and each records its read.
 ADDON_AUDIT_EXEMPT: Dict[RouteMethod, str] = {}
 
