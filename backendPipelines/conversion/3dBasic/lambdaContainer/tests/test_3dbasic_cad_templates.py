@@ -209,3 +209,11 @@ class TestTheTemplateIsRegisteredOnlyWithItsSwitch:
         text = self._source()
         assert f'file: "{TEMPLATE_ID}.json"' in text
         assert "block.enableNativeCadInput === true" in text
+
+
+class TestTheInstructionsPromiseOnlyWhatTheWorkerDoes:
+    def test_a_missing_assembly_part_is_not_promised_in_the_results(self):
+        # D3: the converter names no component it cannot find, so the results cannot list one.
+        text = _template()["inputInstructions"]
+        assert "listed in the run's results" not in text
+        assert "nothing in the results names the missing ones" in text

@@ -24,6 +24,8 @@ A run:
    when that list is unknown;
 4. runs the converter as a subprocess with a fixed argument list, a time limit, an address-space limit, a
    file-size limit, a scrubbed environment and no shell; its output is captured, capped and redacted;
+   The converter names no component it could not find, so ``unresolved`` in the result lists only files of
+   the asset folder that could not be staged, never an assembly part absent from the asset.
 5. succeeds only when the converter exits 0, wrote a non-empty output and reported at least one mesh or
    curve (an assembly whose components were missing exits 0 with an empty USD);
 6. uploads the whole output folder (the layer and its ``Textures/``) and writes ``native-cad-result.json``
@@ -294,6 +296,19 @@ def run_converter(argv, work_dir, timeout_seconds, environ, address_space_bytes,
     return ConverterResult(code, output, timed_out, -code if code is not None and code < 0 else None)
 
 
+def converter_peak_memory_mib():
+    """The most resident memory the largest child process of this worker has held, in MiB (None when the
+    platform does not report it). The converter is the worker's only child, so after it has exited this is
+    its peak. Linux reports kilobytes, macOS bytes."""
+    try:
+        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not peak:
+        return None
+    return round(peak / (1024 * 1024 if sys.platform == "darwin" else 1024), 1)
+
+
 def read_head_and_tail(path, limit=OUTPUT_READ_BYTES, head=OUTPUT_HEAD_BYTES):
     """The converter's output file as text, at most ``limit`` bytes: the whole file when it fits, else its
     first ``head`` bytes and its last ``limit - head`` bytes with a mark between them. The mesh and curve
@@ -462,6 +477,7 @@ def convert_native_cad(data, impl=None, converter=CONVERTER, runner=None, enviro
     logger.info("Native CAD conversion request received")
 
     timer = conversion_service.PhaseTimer()
+    peak_memory = None
     timer.phase("head")
     configuration = impl.fetch_input_configuration(data.get("inputConfigurationS3Location", ""))
     output_filetype = (configuration or {}).get("outputType") or data.get("outputType") or ".usdc"
@@ -526,6 +542,7 @@ def convert_native_cad(data, impl=None, converter=CONVERTER, runner=None, enviro
             argv, work_dir, timeout, impl.worker_environment(work_dir=work_dir),
             (memory or 0) + ADDRESS_SPACE_OVERHEAD_BYTES,
             size_check.file_size_limit_bytes(size_check.free_disk_bytes(work_dir)))
+        peak_memory = converter_peak_memory_mib()
         output_text = result.output or ""
         safe_output = redact(output_text, work_dir)
         report = cad_formats.parse_output(output_text)
@@ -584,7 +601,8 @@ def convert_native_cad(data, impl=None, converter=CONVERTER, runner=None, enviro
         timer.stop()
         impl.write_run_document(conversion_service.run_document(
             size_check.TIER_BATCH, (memory // size_check.MB) if memory else None, impl._task_vcpu(),
-            timer.seconds, message=f"{type(error).__name__}: {error}", failed=True))
+            timer.seconds, message=f"{type(error).__name__}: {error}", failed=True,
+            peak_memory_mib=peak_memory))
         raise
     finally:
         impl.reap_stray_processes()
@@ -593,7 +611,7 @@ def convert_native_cad(data, impl=None, converter=CONVERTER, runner=None, enviro
     logger.info("Native CAD conversion complete")
     impl.write_run_document({**conversion_service.run_document(
         size_check.TIER_BATCH, (memory // size_check.MB) if memory else None, impl._task_vcpu(), timer.seconds,
-        message=message), "nativeCad": {"format": extension, "meshes": report.get("meshes"),
+        message=message, peak_memory_mib=peak_memory), "nativeCad": {"format": extension, "meshes": report.get("meshes"),
                                          "curves": report.get("curves"), "outputFiles": len(exported)}})
     if message:
         logger.warning(message)
