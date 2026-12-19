@@ -26,7 +26,7 @@ These are not add-ons, even when they call an AWS service outside the tier-1 set
 -   **Settings that point core at a deployment's own resources**, such as an external OAuth, SAML or OIDC identity provider, existing asset buckets, a VPC or a KMS key.
 -   **Client-side connectors** in `tools/ExternalIntegrations/`, such as the ArcGIS Pro connector and the Isaac Sim integration. They run inside the external application, call VAMS through the CLI, and deploy nothing.
 
-Every add-on has an on/off setting in the deployment configuration and is off by default, except the Asset Data Catalog add-on, which is on by default in the commercial templates and off in the GovCloud and EU Sovereign templates.
+Every add-on has an on/off setting in the deployment configuration and is off when the configuration has no block for it. The shipped commercial templates turn the Asset Data Catalog add-on on for a new installation; the GovCloud and EU Sovereign templates leave it off.
 
 Four core features run on AWS services outside the tier-1 set and are the exceptions to this rule: search and indexing on Amazon OpenSearch Service (`app.openSearch`), the maps on Amazon Location Service (`app.useLocationService`), vector search, which embeds the query with Amazon Bedrock at search time (`app.vectorSearch.enabled`), and the AWS Deadline Cloud pipeline execution type (`app.pipelines.deadlineCloudExecutionTypeEnabled`, off by default). Other new functionality that needs one of these services is an add-on, unless an exemption above covers it: a new pipeline that runs on the Deadline Cloud execution type is a pipeline, not an add-on.
 
