@@ -342,3 +342,43 @@ class TestOpenPipelineRefusesACadFileUnderAnotherTemplate:
         assert "template" not in response["body"]["message"]
         module.sfn.start_execution.assert_not_called()
         module.sfn.send_task_failure.assert_called_once()
+
+
+@pytest.mark.unit
+class TestWithBothSwitchesOnEachFormatNeedsItsOwnTemplate:
+    """The AutoCAD and Revit template (``cadTemplate: autocad-revit``) converts .dwg, .dxf, .rvt and .rfa; the native
+    template converts the rest. A run with the other template's marker is refused naming the right one."""
+
+    @pytest.mark.parametrize("name", ["a.dwg", "a.dxf", "a.rvt", "a.rfa", "A.RVT"])
+    def test_an_autocad_or_revit_file_with_its_marker_starts(self, name):
+        module = _open("true", "true")
+        module.native_cad_configuration = lambda event: {"cadTemplate": "autocad-revit"}
+        assert module.lambda_handler(_event(name), MagicMock())["statusCode"] == 200
+        assert _started(module)["nativeCad"] is True
+
+    @pytest.mark.parametrize("name", ["a.sldprt", "a.jt", "u.prt.16"])
+    def test_a_native_file_under_the_autocad_revit_marker_is_refused_naming_the_native_template(self, name):
+        module = _open("true", "true")
+        module.native_cad_configuration = lambda event: {"cadTemplate": "autocad-revit"}
+        response = module.lambda_handler(_event(name), MagicMock())
+        assert response["statusCode"] == 400 and "'Native CAD to USD' template" in response["body"]["message"]
+        module.sfn.start_execution.assert_not_called()
+
+    def test_the_two_names_the_launcher_gives_are_the_templates_names(self):
+        assert cadFormats.TEMPLATE_NAMES == {"native": "Native CAD to USD", "autocad-revit": "AutoCAD and Revit to USD"}
+
+    @pytest.mark.parametrize("name", ["a.rvt", "a.rfa"])
+    def test_a_revit_file_of_2_gib_is_refused_with_the_limit_in_the_runs_error(self, name):
+        module = _open("true", "true", size_bytes=2 * GIB)
+        module.native_cad_configuration = lambda event: {"cadTemplate": "autocad-revit"}
+        response = module.lambda_handler(_event(name), MagicMock())
+        message = response["body"]["message"]
+        assert response["statusCode"] == 400 and "2 GiB or more cannot be converted" in message
+        assert module.sfn.send_task_failure.call_args.kwargs["cause"] == message
+        module.sfn.start_execution.assert_not_called()
+
+    def test_a_drawing_of_2_gib_is_not_subject_to_the_revit_limit(self):
+        module = _open("true", "true", size_bytes=2 * GIB)
+        module.native_cad_configuration = lambda event: {"cadTemplate": "autocad-revit"}
+        response = module.lambda_handler(_event("a.dwg"), MagicMock())
+        assert "2 GiB or more" not in str(response["body"])

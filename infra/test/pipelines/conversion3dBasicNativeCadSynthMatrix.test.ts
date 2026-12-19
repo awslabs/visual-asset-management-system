@@ -88,6 +88,22 @@ const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boo
         true,
         false,
     ],
+    [
+        "GovCloud, native CAD plus AutoCAD and Revit, host build",
+        "govcloud",
+        "t2852-gov-ar",
+        nativeOn({ codeBuild: false, autoCadRevit: true }),
+        true,
+        false,
+    ],
+    [
+        "EU Sovereign, native CAD plus AutoCAD and Revit, CodeBuild",
+        "eusovereign",
+        "t2852-eusc-ar",
+        nativeOn({ codeBuild: true, autoCadRevit: true }),
+        true,
+        true,
+    ],
 ];
 
 describe("3D Basic Conversion native CAD synth matrix", () => {

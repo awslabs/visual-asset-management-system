@@ -1,7 +1,8 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Native CAD to USD template of the 3D Basic Conversion bundle, held to the backend's own rules.
+"""The Native CAD to USD template of the 3D Basic Conversion bundle (the AutoCAD and Revit template is in
+`test_3dBasic_autocad_revit_template.py`), held to the backend's own rules.
 
 The bundle's pipeline has one pipeline-level input allow list (the mesh and STEP formats). A template's
 `overrides.inputFileFilters` REPLACES that list for a run that chooses the template
@@ -78,7 +79,8 @@ def _file_names(extension):
     return [f"/model{extension}", f"/sub/Model{extension.upper()}"]
 
 
-MESH_TEMPLATES = sorted(set(_templates()) - {CAD_TEMPLATE_ID})
+AUTOCAD_REVIT_TEMPLATE_ID = "convert-autocad-revit-to-usd"
+MESH_TEMPLATES = sorted(set(_templates()) - {CAD_TEMPLATE_ID, AUTOCAD_REVIT_TEMPLATE_ID})
 
 
 @pytest.mark.unit

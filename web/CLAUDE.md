@@ -101,9 +101,11 @@ web/
                             #   RestrictionSummary, resolveRestrictions.ts (resolveStepConfig /
                             #   resolveCandidateFilters: until a step's template is chosen the file
                             #   filters are the union over every template of the pipeline; fed by
-                            #   usePipelineTemplateOverrides in api/queries.ts; WorkflowPicker.selectionErrorsFor, which gates
+                            #   usePipelineTemplateOverrides in api/queries.ts, which gives null for a list that failed to load
+                            #   and nothing for one still loading; WorkflowPicker.selectionErrorsFor, which gates
                             #   Continue for files already selected, uses the same resolver and reads the
-                            #   template lists of the offered require-template pipelines) resolveTemplate.ts
+                            #   template lists of the offered require-template pipelines and, for a null list, says it could not be read
+                            #   and keeps Continue disabled) resolveTemplate.ts
       types.ts reservedTagKeys.ts
 
     FedAuth/Auth.tsx        # Dual-mode auth orchestrator (Cognito OR External OAuth2)

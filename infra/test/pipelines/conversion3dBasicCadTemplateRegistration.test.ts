@@ -28,8 +28,23 @@ import {
 } from "../../lib/nestedStacks/pipelines/conversion/3dBasic/constructs/conversion3dBasic-construct";
 import { makePipelineHarness } from "../support/pipelineConstructHarness";
 import { newTestApp } from "../support/testApp";
+import type * as Config from "../../config/config";
+
+/** A synthesized CloudFormation resource, as far as these tests read it. */
+interface CfnResource {
+    Type: string;
+    Properties: { bundleS3Keys?: string; schemaHash?: string; SourceObjectKeys?: unknown };
+}
+
+/** A partial switch block, as an older or hand-written configuration holds it. */
+type SwitchBlock = Partial<Config.Config["app"]["pipelines"]["useConversion3dBasic"]>;
+const gated = (block: SwitchBlock) =>
+    unregisteredConversion3dBasicTemplates(
+        block as Config.Config["app"]["pipelines"]["useConversion3dBasic"]
+    );
 
 const CAD_TEMPLATE = "convert-native-cad-to-usd.json";
+const AUTOCAD_REVIT_TEMPLATE = "convert-autocad-revit-to-usd.json";
 const MESH_TEMPLATES = [
     "convert-to-glb.json",
     "convert-to-gltf.json",
@@ -82,7 +97,7 @@ function registration(dir: string, exclude?: string[]): Registered {
     // The content hash the BucketDeployment's source asset is named by: it covers only the files the asset
     // keeps, so an excluded template must not be part of it.
     const deployment = Object.values(
-        assembly.getStackByName("S").template.Resources as Record<string, any>
+        assembly.getStackByName("S").template.Resources as Record<string, CfnResource>
     ).find((r) => r.Type === "Custom::CDKBucketDeployment")!;
     const assetKey = JSON.stringify(deployment.Properties.SourceObjectKeys);
     return {
@@ -135,7 +150,7 @@ describe("VamsSchemaRegistration.excludeTemplateFiles", () => {
     });
 });
 
-function synthBundle(id: string, native: boolean): Registered {
+function synthBundle(id: string, native: boolean, autoCadRevit = false): Registered {
     const h = makePipelineHarness(id, (c) => {
         const block = c.app.pipelines.useConversion3dBasic;
         block.enabled = true;
@@ -143,7 +158,7 @@ function synthBundle(id: string, native: boolean): Registered {
         block.enableStepInput = false;
         block.batchTier = { enabled: true, maxMemoryGiB: 120 };
         block.enableNativeCadInput = native;
-        block.enableAutoCadRevitInput = false;
+        block.enableAutoCadRevitInput = autoCadRevit;
         block.nativeCad = { useCodeBuild: false };
     });
     const construct = new Conversion3dBasicConstruct(h.stack, "Conversion3dBasicPipeline", {
@@ -156,15 +171,15 @@ function synthBundle(id: string, native: boolean): Registered {
         importGlobalPipelineWorkflowV2FunctionName: "importGlobalPipelineWorkflow",
     });
     const template = Template.fromStack(construct);
-    const all = Object.values(template.toJSON().Resources as Record<string, any>).filter(
+    const all = Object.values(template.toJSON().Resources as Record<string, CfnResource>).filter(
         (r) => r.Properties?.bundleS3Keys !== undefined
     );
     expect(all).toHaveLength(1);
     const properties = all[0].Properties;
-    const keys = JSON.parse(properties.bundleS3Keys) as { templates?: string[] };
+    const keys = JSON.parse(properties.bundleS3Keys ?? "{}") as { templates?: string[] };
     return {
         templates: (keys.templates ?? []).map((key) => path.basename(key)),
-        schemaHash: properties.schemaHash,
+        schemaHash: properties.schemaHash ?? "",
         assetKey: "",
     };
 }
@@ -172,6 +187,7 @@ function synthBundle(id: string, native: boolean): Registered {
 describe("the 3D Basic bundle registers the CAD template only with enableNativeCadInput", () => {
     const off = synthBundle("t2852tplOff", false);
     const on = synthBundle("t2852tplOn", true);
+    const both = synthBundle("t2852tplBoth", true, true);
 
     test("with the switch off the seven mesh templates are registered and the CAD template is not", () => {
         expect(off.templates).toEqual(MESH_TEMPLATES);
@@ -183,6 +199,22 @@ describe("the 3D Basic bundle registers the CAD template only with enableNativeC
 
     test("the two registrations differ, so turning the switch on registers the template", () => {
         expect(on.schemaHash).not.toBe(off.schemaHash);
+    });
+
+    test("with enableAutoCadRevitInput on as well the AutoCAD and Revit template is registered too", () => {
+        expect(both.templates).toEqual(
+            [...MESH_TEMPLATES, CAD_TEMPLATE, AUTOCAD_REVIT_TEMPLATE].sort()
+        );
+        expect(both.schemaHash).not.toBe(on.schemaHash);
+    });
+
+    test("the AutoCAD and Revit switch alone registers nothing: the config refuses it, the gate repeats it", () => {
+        expect(
+            gated({
+                enableNativeCadInput: false,
+                enableAutoCadRevitInput: true,
+            })
+        ).toEqual([CAD_TEMPLATE, AUTOCAD_REVIT_TEMPLATE]);
     });
 
     test("every template file of the bundle is either a mesh template or a gated one", () => {
@@ -208,13 +240,16 @@ describe("the 3D Basic bundle registers the CAD template only with enableNativeC
 });
 
 describe("unregisteredConversion3dBasicTemplates", () => {
-    test("names the CAD template when the switch is off or absent, and nothing when it is on", () => {
+    test("names each CAD template whose switches are not both on, and nothing when they are", () => {
+        const names = [CAD_TEMPLATE, AUTOCAD_REVIT_TEMPLATE];
+        expect(gated({ enableNativeCadInput: false })).toEqual(names);
+        expect(gated({})).toEqual(names);
+        expect(gated({ enableNativeCadInput: true })).toEqual([AUTOCAD_REVIT_TEMPLATE]);
         expect(
-            unregisteredConversion3dBasicTemplates({ enableNativeCadInput: false } as any)
-        ).toEqual([CAD_TEMPLATE]);
-        expect(unregisteredConversion3dBasicTemplates({} as any)).toEqual([CAD_TEMPLATE]);
-        expect(
-            unregisteredConversion3dBasicTemplates({ enableNativeCadInput: true } as any)
+            gated({
+                enableNativeCadInput: true,
+                enableAutoCadRevitInput: true,
+            })
         ).toEqual([]);
     });
 });

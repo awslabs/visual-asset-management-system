@@ -9,6 +9,7 @@ import React from "react";
 import { render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { usePipelineTemplateOverrides, qk } from "./queries";
+import * as pipelinesModule from "./pipelines";
 
 jest.mock("./pipelines", () => ({ listTemplates: jest.fn(), getTemplate: jest.fn() }));
 jest.mock("./workflows", () => ({}));
@@ -16,8 +17,8 @@ jest.mock("./executions", () => ({}));
 jest.mock("./databases", () => ({}));
 jest.mock("./assets", () => ({}));
 
-const svc = () => require("./pipelines");
-let seen: Record<string, any[]> = {};
+const svc = () => pipelinesModule as any;
+let seen: Record<string, any[] | null> = {};
 
 const Inner: React.FC<{ targets: any[] }> = ({ targets }) => {
     seen = usePipelineTemplateOverrides(targets);
@@ -54,8 +55,20 @@ describe("usePipelineTemplateOverrides", () => {
         );
         await waitFor(() => expect(seen["db:p1"]).toBeDefined());
         expect(seen["db:p1"]).toEqual([{}, { inputFileFilters: { allow: ["*.x"] } }]);
-        // A list that failed is absent: the step resolves against the pipeline's own rules.
-        expect(seen["db:p2"]).toBeUndefined();
+        // A list that failed is null (could not be read), which is not the same as absent (not read yet).
+        await waitFor(() => expect(seen["db:p2"]).toBeNull());
+    });
+
+    it("leaves a list that is still loading absent", async () => {
+        svc().listTemplates.mockImplementation(() => new Promise(() => undefined));
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <QueryClientProvider client={client}>
+                <Inner targets={[{ databaseId: "db", pipelineId: "p1" }]} />
+            </QueryClientProvider>
+        );
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect("db:p1" in seen).toBe(false);
     });
 
     it("reads the cache the prefetch wrote, without another request", async () => {

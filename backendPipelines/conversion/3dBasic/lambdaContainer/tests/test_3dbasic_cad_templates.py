@@ -6,6 +6,7 @@
 - every drop-down of the template offers exactly the values ``cad_formats`` reads, and no other;
 - the template's body names only configuration keys the worker reads, and what it writes with every option
   empty is a configuration the worker accepts;
+- (the AutoCAD and Revit template has its own file, ``test_3dbasic_autocad_revit_template.py``)
 - the template's input filter is the native CAD set of the worker plus STEP, and the pipeline-level list
   holds no CAD extension, so only a CAD template reaches a CAD format;
 - the marker the template writes (``cadTemplate``) is the launcher's, and the CDK registers the template only
@@ -190,7 +191,7 @@ class TestTheFiltersAndTheMarker:
 
     def test_a_mesh_template_never_writes_the_marker(self):
         for name in os.listdir(os.path.join(_SCHEMA, "templates")):
-            if name[:-5] != TEMPLATE_ID and name.endswith(".json"):
+            if name[:-5] not in (TEMPLATE_ID, "convert-autocad-revit-to-usd") and name.endswith(".json"):
                 body = json.loads(_load("templates", name)["configBody"])
                 assert cadFormats.TEMPLATE_KEY not in body, name
 

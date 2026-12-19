@@ -693,7 +693,8 @@ export const ExecuteWizardBody: React.FC<ExecuteWizardBodyProps> = ({
                     templateKnown:
                         !pipeline?.systemConfig?.requireTemplate ||
                         !!pipelineData[compositeKey]?.templateId,
-                    candidateTemplateOverrides: templateOverridesByPipeline[compositeKey],
+                    candidateTemplateOverrides:
+                        templateOverridesByPipeline[compositeKey] ?? undefined,
                     templateLabel:
                         pipelineData[compositeKey]?.templateName ||
                         pipelineData[compositeKey]?.templateId,

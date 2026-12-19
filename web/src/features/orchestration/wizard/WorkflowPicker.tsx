@@ -44,10 +44,24 @@ export function selectionErrorsFor(
     workflow: Workflow,
     pipelinesByKey: Record<string, Pipeline>,
     presetInputFiles?: ExecuteInputFile[],
-    templateOverridesByPipeline: Record<string, Array<Record<string, any>>> = {}
+    templateOverridesByPipeline: Record<string, Array<Record<string, any>> | null> = {}
 ): string[] {
     if (!presetInputFiles?.length) return [];
     const steps = stepsFromWorkflow(workflow, pipelinesByKey);
+    // A pipeline whose template is chosen later and whose template list could not be read (`null`) cannot be
+    // judged. Say so, rather than leave Continue enabled for the wizard to refuse the file against the pipeline's
+    // own list with a message about its filters.
+    const unreadable = (workflow.specifiedPipelines || []).filter(
+        (ref, index) =>
+            steps[index]?.templateKnown === false &&
+            templateOverridesByPipeline[pipelineKeyFor(workflow, ref)] === null
+    );
+    if (unreadable.length > 0) {
+        return unreadable.map(
+            (ref) =>
+                `Pipeline "${ref.pipelineId}": its templates could not be read, so the selected files cannot be checked. Close this dialog and open it again.`
+        );
+    }
     return validateInputSelection(
         workflow.systemConfig,
         steps.map((step, index) => {
@@ -64,7 +78,7 @@ export function selectionErrorsFor(
                 // template lists are read a filter refusal would be the pipeline's own list alone, so it
                 // is not raised.
                 templateKnown: step.templateKnown,
-                candidateTemplateOverrides: candidates,
+                candidateTemplateOverrides: candidates ?? undefined,
                 filtersPending: step.templateKnown === false && candidates === undefined,
             };
         }),
@@ -106,7 +120,7 @@ interface WorkflowPickerProps {
     loadFailed?: boolean;
     onRetry?: () => void;
     /** Each pipeline's template overrides (`usePipelineTemplateOverrides`), keyed `databaseId:pipelineId`. */
-    templateOverridesByPipeline?: Record<string, Array<Record<string, any>>>;
+    templateOverridesByPipeline?: Record<string, Array<Record<string, any>> | null>;
 }
 
 /**
