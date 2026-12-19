@@ -1,10 +1,10 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""CatalogGateTask (spec 7.3): the checks every catalog run passes before it does any work.
+"""CatalogGateTask: the checks every catalog run passes before it does any work.
 
 Pipelines never receive asset record fields, so the gate reads the asset row, the asset's bucket registration and
-the ``ASSET`` catalog-state record itself. The checks run in the order of the spec's table; the first one that
+the ``ASSET`` catalog-state record itself. The checks run in a fixed order; the first one that
 fails ends the run with a recorded failure (a ``failed`` outcome the state machine routes to the report step), and
 one check ends it without a failure (a bucket registration that is no longer active: the run records a skip and
 the reconcile sweep launches the asset again after a reconnect).
@@ -32,7 +32,7 @@ import dataCatalogKeys
 import dataCatalogPreflight
 import executionLogKeys
 from catalogConstants import (
-    ARCHIVED_DATABASE_SUFFIX, ASSET_LOCATION_INDEX, ERROR_ASSET_BUCKET_NOT_VERSIONED,
+    ARCHIVED_DATABASE_SUFFIX, CAUSE_NESTED_IN_CATALOG, ASSET_LOCATION_INDEX, ERROR_ASSET_BUCKET_NOT_VERSIONED,
     ERROR_ASSET_LOCATION_NOT_SUPPORTED, ERROR_ASSET_LOCATION_SHARED, ERROR_ASSET_NOT_SET_FOR_DATA_CATALOG,
     ERROR_BUCKET_KEY_NOT_CONFIGURED, ERROR_CATALOG_FOLDER_CONFLICT, ERROR_TEMPLATE_VALUE_INVALID,
     HIDDEN_ROOT_SEGMENTS_SUPPORTED, LOCATION_BUCKET_ATTRIBUTE, LOCATION_KEY_ATTRIBUTE, NOT_SET_CAUSE,
@@ -48,7 +48,7 @@ logger = safeLogger(service="CatalogGate")
 ASSET_TABLE_NAME = os.environ["ASSET_STORAGE_TABLE_NAME"]
 BUCKETS_TABLE_NAME = os.environ["S3_ASSET_BUCKETS_STORAGE_TABLE_NAME"]
 STATE_TABLE_NAME = os.environ["ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME"]
-# {bucketName: kmsKeyArn} of every eligible bucket (spec 7.3); a KMS-encrypted bucket not in it is refused. The
+# {bucketName: kmsKeyArn} of every eligible bucket; a KMS-encrypted bucket not in it is refused. The
 # state's ``bucketKmsKeyArns`` takes its place when the state machine passes one (see ``_key_map``).
 BUCKET_KMS_KEY_ARNS = json.loads(os.environ.get("DATA_CATALOG_BUCKET_KMS_KEY_ARNS") or "{}")
 
@@ -64,7 +64,6 @@ CAUSE_NOT_VERSIONED = ("This asset's bucket does not have S3 versioning enabled,
                      "Contact your administrator.")
 CAUSE_TEMPLATE_VALUE = "The Data Catalog system template holds an invalid value. Contact your administrator."
 CAUSE_PREFLIGHT = "The asset has a catalog/ folder without a valid catalog/schema.json."
-CAUSE_NESTED_IN_CATALOG = "Another asset is stored inside this asset's catalog/ folder."
 CAUSE_BUCKET_KEY = "The asset's bucket is not configured for Data Catalog. Contact your administrator."
 CAUSE_ID_NOT_SUPPORTED = "This asset's id cannot be used by Data Catalog."
 CAUSE_NO_FOLDER_LOCATION = "The asset has no folder location."
@@ -204,9 +203,7 @@ def lambda_handler(state, context=None):
     key_unconfigured = _bucket_algorithm(bucket) in KMS_ALGORITHMS and bucket not in _key_map(state)
 
     if root is not None:
-        exclude = state.get("excludeLocations") or []
-        if any(isinstance(location, str) and location.startswith(root + catalogLayout.CATALOG_FOLDER)
-               for location in exclude):
+        if catalogLayout.nested_location_in_catalog_folder(root, state.get("excludeLocations")):
             return _fail(state, ERROR_CATALOG_FOLDER_CONFLICT, CAUSE_NESTED_IN_CATALOG)
         try:
             preflight = dataCatalogPreflight.run_preflight(s3, bucket, root, _schema_is_valid)

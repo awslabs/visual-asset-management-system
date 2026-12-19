@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The query lifecycle against the REAL ``CasbinEnforcer`` (policies built with the authorization harness): who may
-start, see, stop and list what, and that a stored scope is decided again on every A7 call. Tier 1 (the route
+start, see, stop and list what, and that a stored scope is decided again on every call to the query status route. Tier 1 (the route
 check) is stood in by an enforcer that allows the route, so every denial below is a Tier 2 decision of the real
 enforcer. Tables are moto; Athena, Glue and S3 are fakes."""
 
@@ -111,7 +111,7 @@ def test_a_database_query_status_follows_the_callers_live_class(world):
         _, query_id = world.start(a6())
     with as_user(world, NOT_THE_ASSET):
         # The stored class was FULL; the live classification is PARTIAL, which still passes the database GET. The
-        # status of the query answers; the rows (A8) are filtered per asset by the page filter.
+        # status of the query answers; the result rows are filtered per asset by the page filter.
         assert world.run(a7_get(query_id))["statusCode"] == 200
     with as_user(world, []):
         assert world.run(a7_get(query_id))["statusCode"] == 403

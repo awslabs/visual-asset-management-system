@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Asset Data Catalog query compiler (spec 8.2 to 8.6): golden outputs, the operator matrix, the skeleton, the
+"""The Asset Data Catalog query compiler: golden outputs, the operator matrix, the skeleton, the
 chunks, reuse and the Athena call shape."""
 
 import json

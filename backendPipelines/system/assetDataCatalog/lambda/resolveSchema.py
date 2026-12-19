@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""ResolveSchemaTask (spec 7.3): resolve or infer the schema, list the files, and plan the run.
+"""ResolveSchemaTask: resolve or infer the schema, list the files, and the run.
 
 The run's files are the asset's own: a key that a nested asset's location holds, a key whose path has an empty
 segment, ``catalog/``, previews, reserved folders and folder markers are not files of the run. Keys come from

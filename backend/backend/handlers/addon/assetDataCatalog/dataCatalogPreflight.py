@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pre-flight for an existing ``catalog/`` folder (spec 5.5). Pure: standard library only, no AWS SDK import and
+"""Pre-flight for an existing ``catalog/`` folder. Pure: standard library only, no AWS SDK import and
 no schema parser, so the catalog pipeline vendors this file byte for byte (``backendPipelines/system/
 assetDataCatalog/lambda/dataCatalogPreflight.py``) and a parity test keeps the two equal. Each caller passes its
 S3 client and a validator for the bytes of ``schema.json``: the pipeline one over its own schema parser, the

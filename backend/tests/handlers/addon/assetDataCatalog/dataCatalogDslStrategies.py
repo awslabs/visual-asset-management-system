@@ -3,7 +3,7 @@
 
 """Fixtures, golden cases and (for the property tests) strategies of the Asset Data Catalog query compiler.
 
-This is not a test module. ``test_dataCatalogQueryCompiler.py`` and the C13 and property tests import it.
+This is not a test module. ``test_dataCatalogQueryCompiler.py`` and the self-check and property tests import it.
 """
 
 import json
@@ -216,8 +216,8 @@ GOLDEN_CASES: List[GoldenCase] = [
            "orderBy": [{"ref": {"column": "m", "mapKey": "k"}, "direction": "asc", "nulls": "last"}]},
           'SELECT count(*) AS "c0", substr(element_at("m", ?), 1, 2048) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
           'GROUP BY 2 ORDER BY "c1" ASC NULLS LAST, "c0" LIMIT 1000' % (GLUE_DATABASE, T.glue_table), ("'k'",)),
-    # The cases below pin the text of round 5 (review H1, H2, M1). They check the SQL text only; that Athena accepts
-    # these forms is verified by the live probes of S0d (GB5-*), not by any test in this repository.
+    # The cases below pin the SQL text of cases found earlier. They check the SQL text only; that Athena accepts
+    # these forms is verified by hand-run live probes, not by any test in this repository.
     _case("group:order-by-a-plain-string-ref-matches-its-group-expression",
           {"table": "t", "mode": "aggregate", "select": [_col("s"), {"kind": "aggregate", "fn": "count", "as": "n"}],
            "groupBy": [{"column": "s"}], "orderBy": [{"ref": {"column": "s"}, "direction": "asc"}]},
@@ -272,7 +272,7 @@ GOLDEN_CASES: List[GoldenCase] = [
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Strategies for the property tests (Task 48b)
+# Strategies for the property tests
 # ---------------------------------------------------------------------------------------------------------------
 
 HEX = "0123456789abcdef"
@@ -596,7 +596,7 @@ _TYPED_RE = re.compile(r"^(DATE|TIMESTAMP|DOUBLE|DECIMAL) '(.*)'$", re.S)
 
 
 def parse_rendered_literal(text: str, kind: str) -> Any:
-    """The reference parser of P2 and P9, written apart from ``render_literal``. It un-doubles quotes in a string and
+    """The reference parser of the property tests, written apart from ``render_literal``. It un-doubles quotes in a string and
     reads each typed literal; any text that is not exactly one literal of ``kind`` raises ``ValueError``."""
     if kind == "string":
         if len(text) < 2 or text[0] != "'" or text[-1] != "'":

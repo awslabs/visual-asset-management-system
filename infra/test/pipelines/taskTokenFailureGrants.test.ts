@@ -48,7 +48,7 @@ const ADDON_PIPELINE_BUILDERS: Record<string, string> = Object.fromEntries(
 const PIPELINES_AWAITING_BUILDER: Record<string, { builderDir: string; reason: string }> = {
     "system/assetDataCatalog": {
         builderDir: path.join(REPO, "infra", "lib", "nestedStacks", "addon", "assetDataCatalog"),
-        reason: "The catalog pipeline's functions and their grants are built by the pipeline CDK slice (Task 35b).",
+        reason: "The catalog pipeline's functions and their grants are built by the catalog pipeline construct (#2837).",
     },
 };
 

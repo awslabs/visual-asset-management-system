@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Which schema a run uses (spec 5.4, resolution order 1 to 4). No AWS call is made here except the one
+"""Which schema a run uses (resolution order 1 to 4). No AWS call is made here except the one
 ``get_object`` of ``read_schema_file``, which takes the S3 client as an argument.
 
 1. A valid ``catalog/schema.json`` without catalog-workflow provenance is used as is (``schemaSource`` user).
@@ -15,7 +15,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-from catalogInference import serialise_schema, validated_schema_bytes  # noqa: F401 - re-exported for Task 36/37
+from catalogInference import serialise_schema, validated_schema_bytes  # noqa: F401 - re-exported for the schema writer
 from catalogSchema import MAX_SCHEMA_BYTES, CatalogSchemaInvalid, parse_catalog_schema
 from dataCatalogKeys import schema_hash
 

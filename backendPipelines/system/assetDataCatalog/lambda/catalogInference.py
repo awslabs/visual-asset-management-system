@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Schema inference for the catalog pipeline (spec 5.4).
+"""Schema inference for the catalog pipeline.
 
 ``infer_schema`` turns the listing of an asset into a ``schema.json`` v1 document. It reads files only through
 the two readers its caller passes, never calls AWS, never executes or evaluates file content (no ``eval``, no
@@ -16,7 +16,7 @@ Readers (the caller's ``s3`` adapters):
   size.
 * ``read_object(file, max_bytes) -> bytes``: at most the first ``max_bytes`` bytes of the listed file version.
 
-Decisions the spec leaves open (also in the catalog pipeline page):
+Decisions the format rules leave open (also in the catalog pipeline page):
 
 * A file at the asset root forms no table: a table ``location`` is a non-empty folder inside the asset and the
   schema cannot name the root. Such a file is in ``unmatched_files`` (``file_index`` only).
@@ -184,7 +184,7 @@ def validated_schema_bytes(document: Dict[str, Any], execution_id: Optional[str]
                            generated_at: Optional[str] = None) -> bytes:
     """The exact bytes to write to ``catalog/schema.json`` for an inferred document, validated by
     ``parse_catalog_schema`` in the form they are written (with the ``writtenBy`` stamp when ``execution_id`` and
-    ``generated_at`` are given). Task 36/37's writer must put these bytes, and no others, in the file: a document
+    ``generated_at`` are given). The schema writer must put these bytes, and no others, in the file: a document
     this module returns is within ``DOCUMENT_BYTES_BUDGET`` unstamped, so the stamped bytes always fit the
     262,144-byte limit. Raises ``InferenceDocumentInvalid`` (a defect, never a data condition)."""
     stamped = document
@@ -696,7 +696,7 @@ def _read_jsonl(file: ListedFile, read_object) -> _Columns:
     if _tree_size(row_nodes.values(), TYPE_NODE_LIMIT) > TYPE_NODE_LIMIT:
         raise _Skip(REASON_UNREADABLE)
     # Any conflict (1 with "a", 1 with 1.5, mixed array elements) keeps the table out of place, in one file as
-    # across files: a string column over non-string JSON values has no spike evidence.
+    # across files: a string column over non-string JSON values has no live evidence.
     exact = builder.exact and not builder.duplicate_keys and not merger.conflict
     return _Columns(names=order, nodes=[row_nodes[name] for name in order], exact=exact)
 
@@ -1745,7 +1745,7 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
                 total_deadline()
         if check_exclusive(dict(table, source="inPlace"), below) is None:
             table["source"] = "inPlace"
-    # An inPlace Location is read recursively by Athena, so it overlaps no other table's Location (spec 5.2): a
+    # An inPlace Location is read recursively by Athena, so it overlaps no other table's Location: a
     # table that would is extracted instead.
     for table in tables:
         if table["source"] == "inPlace" and any(other is not table and _overlaps(table, other) for other in tables):

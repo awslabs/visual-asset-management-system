@@ -12,19 +12,19 @@ The add-on uses the AWS Glue Data Catalog in IAM-only mode. Accounts where AWS L
 -   [User Guide](user-guide.md)
 -   [Resources](resources.md)
 -   [Uninstall](uninstall.md)
--   [CLI Commands](cli-commands.md)
--   [CLI Troubleshooting](cli-troubleshooting.md)
--   [External Producers](external-producers.md)
--   [Catalog Pipeline](catalog-pipeline.md)
--   [MCP Tools](mcp-tools.md)
+-   CLI Commands
+-   CLI Troubleshooting
+-   External Producers
+-   Catalog Pipeline
+-   MCP Tools
 
 ## Limits for producers
 
-A producer that writes files into asset folders meets these limits. [External Producers](external-producers.md#limits) lists them with their effect.
+A producer that writes files into asset folders meets these limits. External Producers lists them with their effect.
 
 -   **Batching.** Uploads to an asset do not start a run each. Each asset has at most one catalog run in flight and one waiting, and every upload that lands meanwhile joins the waiting run. The first upload of a waiting run delays its launch by `launcher.batchingWindowSeconds` (60 s by default), so a stream of uploads groups into one run.
 -   **Upload and key limits.** An upload request holds at most 1,000 files. An object key written directly to Amazon S3 is at most 1,024 UTF-8 bytes. A file sent through the upload API is staged under a longer key first, so its key is at most 998 UTF-8 bytes less the bucket's prefix.
--   **Concurrency.** At most `launcher.maxConcurrency` catalog runs (5 by default) hold a slot at once, and at most one of them per asset, so a busy asset cannot keep other assets waiting. A launch with no free slot waits in the queue without calling the execute-workflow function, for 30, 60, then 120 s (jittered) each time, at most 180 times; past that it goes to the launcher dead-letter queue and the reconcile sweep catalogues the asset on its next pass. See [Throughput and capacity](throughput.md).
+-   **Concurrency.** At most `launcher.maxConcurrency` catalog runs (5 by default) hold a slot at once, and at most one of them per asset, so a busy asset cannot keep other assets waiting. A launch with no free slot waits in the queue without calling the execute-workflow function, for 30, 60, then 120 s (jittered) each time, at most 180 times; past that it goes to the launcher dead-letter queue and the reconcile sweep catalogues the asset on its next pass. See Throughput and capacity.
 
 ## Other pipelines on catalogued assets
 
@@ -44,7 +44,7 @@ A run's outputs manifest lists at most 10,000 of the objects it wrote; the rest 
 
 ## Partitions
 
-AWS Glue and Amazon Athena are available in the `aws`, `aws-us-gov` and `aws-eusc` partitions. The add-on is on by default in the commercial templates and off in the GovCloud and EU Sovereign templates. Only the commercial partition is live-tested; the other two are checked by synthesizing the templates, so a deployment there is the operator's first run.
+AWS Glue and Amazon Athena are available in the `aws`, `aws-us-gov` and `aws-eusc` partitions. The shipped commercial templates turn the add-on on for a new installation, the GovCloud and EU Sovereign templates leave it off, and a configuration with no block for it leaves it off. Only the commercial partition is live-tested; the other two are checked by synthesizing the templates, so a deployment there is the operator's first run.
 
 | Concern                                                     | `aws`                                                  | `aws-us-gov`                                                                                                                                                                                                                                         | `aws-eusc`                         |
 | ----------------------------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |

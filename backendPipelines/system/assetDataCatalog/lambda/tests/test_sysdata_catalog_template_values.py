@@ -43,7 +43,7 @@ def values(result):
 
 
 def test_a_run_without_a_launch_context_is_the_fixed_manual_run(module, s3):
-    """M1: the template tags are user-editable, so a hand-started run does not read them."""
+    """The template tags are user-editable, so a hand-started run does not read them."""
     for body in ({"schemaVersion": 1, "reason": "reprocess", "runId": "run-123"},
                  {"schemaVersion": 1, "reason": "bogus", "runId": "bad id!"}, b"not json", b"[1]", b"{}"):
         put(s3, body)

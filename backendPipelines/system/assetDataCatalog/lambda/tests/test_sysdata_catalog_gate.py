@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""CatalogGateTask: one test per row of the spec's gate table, the order of the rows, and the open-run entry
+"""CatalogGateTask: one test per row of the gate table, the order of the rows, and the open-run entry
 (moto S3 and DynamoDB)."""
 
 import json
@@ -194,7 +194,7 @@ def test_launch_context_is_the_only_source_of_reason_and_run_id(world):
 
 
 def test_a_hand_started_run_ignores_the_template_tags(world):
-    """M1: a user who edits the template (or sets its tags) cannot start a reprocess or take a launcher's run id."""
+    """A user who edits the template (or sets its tags) cannot start a reprocess or take a launcher's run id."""
     world.put_template({"schemaVersion": 1, "reason": "reprocess", "runId": "run-123"})
     world.put_asset_record(pendingWholeAssetRunId="run-123")
     result = world.run(world.state(systemExecutionContext=None))
@@ -400,7 +400,7 @@ def test_a_hidden_segment_is_refused_when_the_rule_is_switched_back(world):
 def test_unsupported_location_character(world):
     world.asset(assetLocation={"Key": "assets/day 1/a1/"})
     state = world.state(assetRootS3Key="assets/day 1/a1/")
-    assert "run" in world.run(state)  # S0a: no character is unreadable
+    assert "run" in world.run(state)  # the Athena probe found no unreadable character
     with mock.patch.object(world.module.catalogLayout, "UNSUPPORTED_LOCATION_CHARACTERS", (" ",)):
         refused(world.run(state), "DataCatalogAssetLocationNotSupported")
 

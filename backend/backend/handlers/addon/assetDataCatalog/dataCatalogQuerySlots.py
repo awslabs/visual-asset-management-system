@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Query slots, the per-user scan counter and the keys of the query-state table (spec 4.3, 9.6).
+"""Query slots, the per-user scan counter and the keys of the query-state table.
 
 One table (``queryKey`` hash key, TTL ``expiresAt``) holds four kinds of row:
 

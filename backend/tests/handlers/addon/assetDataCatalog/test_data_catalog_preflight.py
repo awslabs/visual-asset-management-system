@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pre-flight for an existing catalog/ folder (spec 5.5): the listing rules, the page and key bounds, the
+"""Pre-flight for an existing catalog/ folder: the listing rules, the page and key bounds, the
 foreign object behind a long list of table files, and the module's purity (standard library only)."""
 
 import ast

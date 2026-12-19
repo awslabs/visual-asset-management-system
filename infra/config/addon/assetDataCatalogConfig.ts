@@ -19,8 +19,8 @@ import type { Config } from "../config";
 
 /**
  * Defaults for `app.addons.useAssetDataCatalog`, each applied when its own field is absent. `enabled`
- * is not listed: it is true unless the deployment is in a restricted partition
- * (assetDataCatalogEnabledByDefault).
+ * is not listed: it is false when absent, so a configuration with no block deploys none of the add-on.
+ * The shipped commercial `config.json` and template set it to true for a new installation.
  */
 const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled"> = {
     launcher: { maxConcurrency: 5 },
@@ -83,15 +83,6 @@ export interface ConfigAssetDataCatalog {
     };
 }
 
-/**
- * Whether the add-on is on when the operator did not say: in the commercial partition unless
- * `app.govCloud.enabled` is set. A restricted partition ships off (export-controlled data must not reach
- * Athena and Glue by default); an operator may still enable it there.
- */
-function assetDataCatalogEnabledByDefault(config: Config): boolean {
-    return config.app.govCloud?.enabled !== true && config.env.partition === "aws";
-}
-
 /** Fills in the add-on block: absent objects and keys take their defaults, a given value is kept. */
 export function applyAssetDataCatalogDefaults(config: Config): void {
     const addons = config.app.addons;
@@ -100,7 +91,7 @@ export function applyAssetDataCatalogDefaults(config: Config): void {
     }
     const block = addons.useAssetDataCatalog;
     if (block.enabled == undefined) {
-        block.enabled = assetDataCatalogEnabledByDefault(config);
+        block.enabled = false;
     }
     for (const group of ["launcher", "catalog", "query"] as const) {
         const given = block[group] as Record<string, unknown> | undefined;
@@ -167,6 +158,14 @@ export function validateAssetDataCatalogConfig(config: Config): void {
                 `true or false (a JSON boolean). Received: ${JSON.stringify(
                     catalog.useFargateExtractor
                 )}`
+        );
+    }
+
+    if (catalog.useFargateExtractor) {
+        throw new Error(
+            "Configuration Error: app.addons.useAssetDataCatalog.catalog.useFargateExtractor cannot be true " +
+                "in this release: the Fargate extractor is not supported. Set it to false. Files above " +
+                "catalog.maxLambdaExtractFileSizeMb are skipped with the reason fileTooLargeForLambda."
         );
     }
 

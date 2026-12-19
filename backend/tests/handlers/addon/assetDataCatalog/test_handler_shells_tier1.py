@@ -26,7 +26,7 @@ pytestmark = [pytest.mark.unit,
 
 SERVICE = {routes.API_ADDON_DATA_CATALOG_ASSET_STATUS, routes.API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
            routes.API_ADDON_DATA_CATALOG_ASSET_REPROCESS, routes.API_ADDON_DATA_CATALOG_DATABASE_SCHEMA}
-# The query lifecycle handler (A4, A6, A7) replaced its shell: A4 and A6 answer 400 to an event with no path
+# The query lifecycle handler (A4, A6, A7) replaced its shell: the asset and database query start routes answer 400 to an event with no path
 # parameters, A7 answers its own 404 for an id that is not a query id. A8 and A9 are still shells.
 QUERY_START = {routes.API_ADDON_DATA_CATALOG_ASSET_QUERIES, routes.API_ADDON_DATA_CATALOG_DATABASE_QUERIES}
 QUERY_STATUS = {routes.API_ADDON_DATA_CATALOG_QUERY}

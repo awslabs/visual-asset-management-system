@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The catalog-state writes the pipeline makes (spec 4.2, 7.3): the ``ASSET`` record of an asset's partition.
+"""The catalog-state writes the pipeline makes: the ``ASSET`` record of an asset's partition.
 
 Every write is one conditional ``UpdateItem`` or ``PutItem``, so a retried step cannot double-write and a race
 between two writers has one winner. The backend's ``dataCatalogState.py`` owns the same record; the key shape and
@@ -101,7 +101,7 @@ def append_open_run(table: Any, database_id: str, asset_id: str, entry: Dict[str
 
 def set_planned_at(table: Any, database_id: str, asset_id: str, run_id: str, now_iso: str) -> bool:
     """Set ``plannedAt`` when the record's pending whole-asset run is ``run_id``: the run has listed the asset, so
-    a later change launches its own run (spec 6.5). ``False`` when the pending run is another run or none."""
+    a later change launches its own run. ``False`` when the pending run is another run or none."""
     try:
         table.update_item(
             Key=asset_record_key(database_id, asset_id),

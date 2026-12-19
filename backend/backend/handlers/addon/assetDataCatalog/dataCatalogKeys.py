@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Key derivation for the Asset Data Catalog (spec 4.5). Pure: standard library only, no AWS import, so the
+"""Key derivation for the Asset Data Catalog. Pure: standard library only, no AWS import, so the
 catalog pipeline vendors this file byte for byte (``backendPipelines/system/assetDataCatalog/lambda/
 dataCatalogKeys.py``) and a parity test keeps the two equal.
 
@@ -138,7 +138,7 @@ def _hash_normalised(node):
 
 
 def schema_hash(parsed_schema: dict) -> str:
-    """The ``schemaHash`` of spec 5.3: sha256 of the canonical form of a parsed ``schema.json`` with
+    """The ``schemaHash``: sha256 of the canonical form of a parsed ``schema.json`` with
     ``writtenBy``, every ``description`` and every column ``role`` removed, defaults filled (``nullable``
     true, ``csv.header`` true for a CSV table), tables sorted by ``name`` and each ``match`` and ``topics``
     sorted. Column order is kept (it is meaningful for CSV). Canonical JSON has sorted keys, no whitespace and

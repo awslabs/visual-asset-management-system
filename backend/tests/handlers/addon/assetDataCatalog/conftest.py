@@ -78,7 +78,7 @@ os.environ.setdefault("DATA_CATALOG_QUERY_MAX_BYTES_SCANNED_PER_USER_PER_HOUR", 
 
 
 # The query service holds the current request's deadline in a context variable. A test that leaves one set would
-# make every later gated call in the same process fail with "deadline" (round 4, R4-H1), so this fixture fails the
+# make every later gated call in the same process fail with "deadline", so this fixture fails the
 # test that leaks it and resets it, whatever the order the tests run in.
 _QUERY_SERVICE_MODULES = (
     "backend.backend.handlers.addon.assetDataCatalog.dataCatalogQueryService",
@@ -105,7 +105,7 @@ def _no_leaked_query_deadline():
 
 # The query modules' clients, tables and helpers are patched by many tests. A patch that is undone in the wrong
 # order (patch.object inside a fixture with monkeypatch on top) puts a fake back for every later test in the process,
-# which only shows when the files run in another order (round 5). This fixture is set up before, and torn down
+# which only shows when the files run in another order. This fixture is set up before, and torn down
 # after, every other fixture of the test, so it sees the module as the test left it: it restores any attribute that
 # was rebound and fails the test.
 _GUARDED_MODULES = _QUERY_SERVICE_MODULES + (

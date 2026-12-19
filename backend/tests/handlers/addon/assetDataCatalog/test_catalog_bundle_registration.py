@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The SHIPPED catalog bundle, registered by the REAL importer (the #1125 D9 lesson): it carries no unknown key, its
+"""The SHIPPED catalog bundle, registered by the REAL importer (a lesson from #1125): it carries no unknown key, its
 workflow saves, it launches the selection shapes the catalog launcher sends, refuses the others, and declares no
 metadata input (the catalog reads none, so the run manifest must carry none)."""
 

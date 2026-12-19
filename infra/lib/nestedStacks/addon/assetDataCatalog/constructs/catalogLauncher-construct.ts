@@ -11,13 +11,19 @@ import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
-import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import { NagSuppressions } from "cdk-nag";
 import * as Config from "../../../../../config/config";
 import { IAMArn } from "../../../../helper/service-helper";
 import { storageResources } from "../../../storage/storageBuilder-nestedStack";
+import {
+    addCatalogSqsEventSource,
+    capConcurrencyWithReservation,
+    grantCatalogQueueConsume,
+    grantCatalogQueueSend,
+} from "../lambdaBuilder/assetDataCatalogFunctions";
 import { buildCatalogLauncherFunction } from "../lambdaBuilder/catalogLauncherFunctions";
+import { attachExecutionLockPolicy } from "../../../../lambdaBuilder/workflowFunctions";
 
 /** What a launch that meets a held lock does: end, or wait in the queue and try again (a bounded number of times). */
 export type CatalogConflictPolicy = "drop" | "defer";
@@ -112,9 +118,10 @@ export class CatalogLauncherConstruct extends Construct {
 
         // Consume, and send again (a wait or a defer) to the queue; the DLQ send parks an invalid message or
         // a launch that ran out of defers. The launcher reads no queue attribute.
-        this.queue.grantConsumeMessages(this.function);
-        this.queue.grantSendMessages(this.function);
-        this.dlq.grantSendMessages(this.function);
+        // The key-less forms: the key comes only through `grantCatalogKms` (`kms:ViaService` sqs and dynamodb).
+        grantCatalogQueueConsume(this.function, this.queue);
+        grantCatalogQueueSend(this.function, this.queue);
+        grantCatalogQueueSend(this.function, this.dlq);
 
         // The execute-workflow Lambda lives in ApiBuilder2; its ARN is composed from the name so no function
         // object crosses the nested-stack boundary. This is the one execute grant the add-on adds: a grant to
@@ -136,12 +143,33 @@ export class CatalogLauncherConstruct extends Construct {
             });
         }
 
+        // The launcher's own checks before it calls executeWorkflow: one consistent
+        // GetItem of the asset's catalog-state ASSET record (the asset gate), UpdateItem on it (promoting the
+        // next run, releasing a dead-lettered launch's marker), and one consistent BatchGetItem of the workflow's
+        // slot rows on the execution locks table (no slot free: the launch waits without an executeWorkflow call).
+        // Exact actions on the two table ARNs; no Scan, Query or index.
+        iam.Grant.addToPrincipal({
+            grantee: this.function,
+            actions: ["dynamodb:GetItem", "dynamodb:UpdateItem"],
+            resourceArns: [storageResources.dynamo.assetDataCatalogStateStorageTable.tableArn],
+        });
+        // The lock-table statement sits in the function's own ExecutionLockPolicy, as every lock handler's does
+        // (test/security/workflowExecutionLockGrants.test.ts).
+        attachExecutionLockPolicy(this.function, [
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["dynamodb:BatchGetItem"],
+                resources: [storageResources.dynamo.workflowExecutionLocksStorageTable.tableArn],
+            }),
+        ]);
+
         // One event source mapping. GovCloud and EU Sovereign Lambda reject `Tags` on a mapping, so the
         // restricted branch builds the L1 and deletes the property CDK's tag propagation would set.
+        // The concurrency cap is the mapping's `ScalingConfig` everywhere except the restricted partitions, where
+        // it is the function's reserved concurrency instead (the asset-sync mapping follows the same rule).
         const settings = {
             batchSize: 1,
             reportBatchItemFailures: true,
-            maxConcurrency,
         };
         if (config.app.govCloud.enabled) {
             const esm = new lambda.EventSourceMapping(this, "CatalogLaunchSqsEventSource", {
@@ -149,11 +177,12 @@ export class CatalogLauncherConstruct extends Construct {
                 target: this.function,
                 ...settings,
             });
+            capConcurrencyWithReservation(this.function, maxConcurrency);
             (esm.node.defaultChild as lambda.CfnEventSourceMapping).addPropertyDeletionOverride(
                 "Tags"
             );
         } else {
-            this.function.addEventSource(new eventsources.SqsEventSource(this.queue, settings));
+            addCatalogSqsEventSource(this.function, this.queue, { ...settings, maxConcurrency });
         }
 
         NagSuppressions.addResourceSuppressions(

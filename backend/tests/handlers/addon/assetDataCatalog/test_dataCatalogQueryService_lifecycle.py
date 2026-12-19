@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The query lifecycle routes (A4 start, A6 start, A7 status and cancel), the slots, the bytes budget, the
+"""The query lifecycle routes (the asset and database query start routes and the query status and cancel route), the slots, the bytes budget, the
 takeover and the reaper. Tables are moto; Athena, Glue and S3 are fakes that record every call. Every error case
 asserts the full JSON body."""
 
@@ -122,7 +122,7 @@ def test_a8_and_a9_still_answer_the_shell_404(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Start (A4)
+# Start (asset query)
 # --------------------------------------------------------------------------------------------------------------
 
 def test_start_call_shape(world):
@@ -287,6 +287,13 @@ def test_a4_capability_absent_400(world):
     assert world.athena.started == [] and world.rows("SLOT#") == []
 
 
+def test_a4_not_distributable_400(world):
+    world.asset("closed", isDistributable=False)
+    response = world.run(a4(asset="closed"))
+    assert response["statusCode"] == 400 and body_of(response) == {"message": "Asset not distributable"}
+    assert world.athena.started == [] and world.rows("SLOT#") == []
+
+
 def test_a4_deregistered_400(world):
     world.record(state="deregistered")
     response = world.run(a4())
@@ -408,7 +415,7 @@ def test_a4_per_asset_table_runs_against_its_own_glue_table(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Start (A6)
+# Start (database query)
 # --------------------------------------------------------------------------------------------------------------
 
 def test_a6_starts_over_the_readable_assets(world):
@@ -485,7 +492,7 @@ def test_a6_database_with_over_chunk_limit_assets_is_too_large(world, monkeypatc
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Status (A7 GET)
+# Status (the query status route)
 # --------------------------------------------------------------------------------------------------------------
 
 def _status(world, query_id, claims=None):
@@ -695,7 +702,7 @@ def test_a_zero_byte_query_writes_no_counter_row(world):
 def _serialize_moto_dynamodb(monkeypatch):
     """DynamoDB applies each request atomically; moto does not. Its ``transact_write_items`` deep-copies the table
     and RESTORES that copy when the transaction fails, so a concurrent loser can roll back the winner's committed
-    write, and two condition checks can interleave. That race is moto's, not the handler's (round 4 found it once
+    write, and two condition checks can interleave. That race is moto's, not the handler's (it was seen once
     the calls ran on the call-cap pool), so the concurrency tests hold one lock per moto request, which is the
     atomicity the real service gives."""
     from moto.dynamodb.models import DynamoDBBackend
@@ -749,7 +756,7 @@ def test_a_lost_write_is_not_half_recorded(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Cancel (A7 DELETE), takeover and the reaper
+# Cancel (the query cancel route), takeover and the reaper
 # --------------------------------------------------------------------------------------------------------------
 
 def test_cancel_stops_non_terminal_chunks_and_releases(world, monkeypatch):

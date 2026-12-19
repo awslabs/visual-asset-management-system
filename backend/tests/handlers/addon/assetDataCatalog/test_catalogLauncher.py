@@ -112,7 +112,7 @@ class TestLaunch:
         assert kwargs["FunctionName"] == "vams-execute-fn"
         event = json.loads(kwargs["Payload"])
         assert event["systemExecution"]["triggerType"] == "System-AssetDataCatalog"
-        # The launcher read every slot as free and names them as the candidates (throughput item 4).
+        # The launcher read every slot as free and names them as the candidates.
         assert event["systemExecution"]["concurrencySlots"] == {"count": 5, "candidates": [0, 1, 2, 3, 4]}
         assert _sent(launcher) == []
         assert launcher.log_action.call_args.args[1] == "assetDataCatalogLaunch"

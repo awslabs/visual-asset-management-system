@@ -27,9 +27,10 @@ TERMINAL_EXECUTION_STATUSES = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", "S
 # The `error` vamsExecute sends for a failure no catalog code names.
 TASK_FAILURE_ERROR = "AssetDataCatalogPipelineError"
 
-# The thirteen catalog pipeline codes (spec 9.3).
+# The thirteen catalog pipeline codes.
 ERROR_ASSET_NOT_SET_FOR_DATA_CATALOG = "AssetNotSetForDataCatalog"
 ERROR_CATALOG_FOLDER_CONFLICT = "DataCatalogFolderConflict"
+CAUSE_NESTED_IN_CATALOG = "Another asset is stored inside this asset's catalog/ folder."
 ERROR_SCHEMA_INCOMPATIBLE = "DataCatalogSchemaIncompatible"
 ERROR_BUCKET_KEY_NOT_CONFIGURED = "DataCatalogBucketKeyNotConfigured"
 ERROR_ASSET_LOCATION_NOT_SUPPORTED = "DataCatalogAssetLocationNotSupported"
@@ -81,10 +82,14 @@ STATE_DEREGISTERING = "deregistering"
 STATE_DEREGISTERED = "deregistered"
 CATALOG_LIST_PARTITION = "assetCatalog"
 OPEN_RUNS_MAX = 20
-CLAIM_TTL_SECONDS = 41400
+# A file's extraction claim outlives the longest run that can hold it: the state machine's 20,700 s timeout plus 900 s
+# (equal to the bundle's 21,600 s task timeout). A run that ends TIMED_OUT skips every Catch, so nothing releases its
+# claims; the expiry is what lets a retry take the files again, after at most 6 h instead of 11.5 h.
+CATALOG_STATE_MACHINE_TIMEOUT_SECONDS = 20700
+CLAIM_TTL_SECONDS = CATALOG_STATE_MACHINE_TIMEOUT_SECONDS + 900
 COMMIT_LEASE_SECONDS = 960
 
-# The S0a record (2026-12-11): a root with a "_"- or "."-leading segment reads, so the hidden-root-segment refusal is
+# The Athena Location probe (2026-12-11): a root with a "_"- or "."-leading segment reads, so the hidden-root-segment refusal is
 # lifted; only names below a table Location are hidden. Equal to the backend's value in addonAssetCapabilities.py,
 # which the gate test compares.
 HIDDEN_ROOT_SEGMENTS_SUPPORTED = True

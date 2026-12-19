@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Asset Data Catalog asset and database routes (A1 status, A2 schema, A3 reprocess, A5 database schema):
+"""The Asset Data Catalog asset and database routes (status, schema, reprocess, database schema):
 authorization order, the status derivation, the schema read, the reprocess pre-flight and dedupe, the disconnected
 bucket 409, the audit records and the logging rule. Tables are moto; Glue, S3 and SQS are fakes."""
 
@@ -43,6 +43,7 @@ NOW = "2026-11-07T12:00:00Z"
 NOW_EPOCH = calendar.timegm(time.strptime(NOW, "%Y-%m-%dT%H:%M:%SZ"))
 STALE = st.iso_at(NOW_EPOCH - st.REPROCESS_MARKER_TTL_SECONDS - 60)
 LIVE = st.iso_at(NOW_EPOCH - st.REPROCESS_MARKER_TTL_SECONDS + 60)
+RUN_STARTED = int(NOW_EPOCH) - 60
 CAP = "dataCatalogued"
 VALID_SCHEMA = json.dumps({"schemaVersion": 1, "tables": []}).encode()
 
@@ -235,7 +236,7 @@ class World:
                                     "bucketName": BUCKET, "baseAssetsPrefix": "/", **extra})
 
     def asset(self, asset_id=A, database_id=D, caps=(CAP,), location=None, **fields):
-        row = {"databaseId": database_id, "assetId": asset_id, "assetCapabilities": list(caps), "bucketId": "b1",
+        row = {"databaseId": database_id, "assetId": asset_id, "assetCapabilities": list(caps), "isDistributable": True, "bucketId": "b1",
                "assetLocation": {"Key": location or f"{asset_id}/"}, **fields}
         self.assets.put_item(Item=row)
         return row
@@ -384,7 +385,7 @@ def test_rest_event_shape_a3_post(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# A1
+# The status route
 # --------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("record,expected", [
@@ -395,11 +396,12 @@ def test_rest_event_shape_a3_post(world):
     ({"state": "enabling", "failureReason": "DataCatalogFolderConflict"}, "failed"),
     ({"state": "deregistering", "failureReason": "DataCatalogFolderConflict"}, "deregistered"),
     ({"state": "enabling"}, "building"),
-    ({"state": "enabled", "openRuns": [{"runId": "r"}]}, "building"),
+    ({"state": "enabled", "openRuns": [{"runId": "r", "startedAt": RUN_STARTED}]}, "building"),
+    ({"state": "enabled", "openRuns": [{"runId": "r", "startedAt": RUN_STARTED, "endedAt": RUN_STARTED}]}, "ready"),
     ({"state": "enabled", "pendingWholeAssetRunId": "r"}, "building"),
     ({"state": "enabled", "pendingReprocessRunId": "r", "pendingReprocessSince": LIVE}, "building"),
     ({"state": "enabled", "pendingReprocessRunId": "r", "pendingReprocessSince": STALE}, "ready"),
-    ({"state": "enabled", "pendingReprocessRunId": "r"}, "ready"),  # no time: not written by A3, so stale
+    ({"state": "enabled", "pendingReprocessRunId": "r"}, "ready"),  # no time: not written by the reprocess route, so stale
     ({"state": "unknownState"}, "ready"),
     ({"state": "enabled"}, "ready"),
 ])
@@ -467,7 +469,7 @@ def test_a1_and_a5_do_not_read_the_bucket_row(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# A2
+# The asset schema route
 # --------------------------------------------------------------------------------------------------------------
 
 def _schema_json(description="Event rows", nullable=False):
@@ -571,7 +573,7 @@ def test_disconnected_bucket_checked_after_tier2(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# A3
+# The reprocess route
 # --------------------------------------------------------------------------------------------------------------
 
 def _sent(world):
@@ -741,8 +743,8 @@ def test_a3_a_long_tables_listing_does_not_hide_a_foreign_child_or_block_a_clean
 
 
 def test_a3_an_unknown_listing_is_refused_as_a_folder_conflict_and_claims_nothing(world):
-    """Spec 5.5: the check passes only when it can show the folder holds nothing foreign. A tables/ folder whose
-    first 10,000 keys are all folder markers (no schema.json) cannot be shown empty, so A3 answers the
+    """The check passes only when it can show the folder holds nothing foreign. A tables/ folder whose
+    first 10,000 keys are all folder markers (no schema.json) cannot be shown empty, so the reprocess route answers the
     catalogFolderConflict 400, sends nothing and writes no marker."""
     world.asset()
     world.record()
@@ -815,7 +817,7 @@ def test_a3_invalid_body_is_400_and_after_tier2(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# A5
+# The database schema route
 # --------------------------------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -1033,7 +1035,7 @@ def test_the_function_environment_names_the_handler_reads_are_seeded():
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Round 2: the schema.json read, stale markers, single-file coalescing
+# The schema.json read, stale markers, single-file coalescing
 # --------------------------------------------------------------------------------------------------------------
 
 SCHEMA_KEY = f"{A}/catalog/schema.json"
@@ -1198,12 +1200,12 @@ def test_the_marker_window_covers_the_launchers_redelivery(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Round 3: a refused request never writes a marker, so no concurrent caller is told a run is queued (D1)
+# A refused request never writes a marker, so no concurrent caller is told a run is queued
 # --------------------------------------------------------------------------------------------------------------
 
 def _slow(world, delay=0.25):
     """Hold each S3 read for a moment so that concurrent callers overlap in the pre-flight and the HeadObject,
-    which is where the round-2 code held a claim that a refusal then released."""
+    which is where the earlier code held a claim that a refusal then released."""
     real_list, real_head = world.s3.list_objects_v2, world.s3.head_object
 
     def list_objects_v2(**kwargs):

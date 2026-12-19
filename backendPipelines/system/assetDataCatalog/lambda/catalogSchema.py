@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The pipeline's validator for ``catalog/schema.json`` v1 (spec 5.2).
+"""The pipeline's validator for ``catalog/schema.json`` v1.
 
 It validates the same document as the backend's Pydantic model (``DataCatalogSchemaModel``), in the same rule
 order and with the same rule ids: the byte rules, then the JSON Schema (``schema/catalog-schema-v1.json``, with a
