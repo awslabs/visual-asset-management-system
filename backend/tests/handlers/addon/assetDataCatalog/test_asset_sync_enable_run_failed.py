@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset sync and the generic failure code of a run that ended on an unhandled error (in-dev D22).
+"""Asset sync and the generic failure code of a run that ended on an unhandled error.
 
 The asset sync used to clear ``DataCatalogRunFailed`` on the next asset-table write and send nothing, because the
 failed run's pending marker absorbed the launch: the asset stayed ``building`` with no run and no code. The code now
@@ -53,7 +53,7 @@ def test_the_generic_code_equals_the_pipelines():
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The cool-down after a failed whole-asset run (C-M2): an asset-table write starts no new run for a while
+# The cool-down after a failed whole-asset run: an asset-table write starts no new run for a while
 # --------------------------------------------------------------------------------------------------------------
 
 def failed_ago(world, seconds):

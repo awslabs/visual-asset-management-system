@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Catalog lag (throughput item 6): the time from the first change a whole-asset run covers to its commit.
+"""Catalog lag: the time from the first change a whole-asset run covers to its commit.
 
 The run's ``pendingSince`` on the ``ASSET`` record is the time the first change requested it (the file subscriber, the
 coverage diff, asset sync or the sweep wrote it; a promoted next run keeps the time of its first change). The commit

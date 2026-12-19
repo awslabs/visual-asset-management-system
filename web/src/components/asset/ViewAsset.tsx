@@ -491,6 +491,11 @@ export default function ViewAsset() {
                                             requestedTabId={requestedTabId}
                                             onTabChange={handleTabChange}
                                             onVersionsChanged={handleVersionsChanged}
+                                            isDistributable={
+                                                assetLoaded
+                                                    ? asset.isDistributable === true
+                                                    : undefined
+                                            }
                                         />
 
                                         {/* Metadata - New MetadataV2 Component */}

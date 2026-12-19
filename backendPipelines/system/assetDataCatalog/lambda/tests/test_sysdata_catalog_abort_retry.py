@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Spec 7.8 on moto, each case driving the handlers in sequence: a retried extraction, a commit retried after its
+""" On moto, each case driving the handlers in sequence: a retried extraction, a commit retried after its
 guarded update applied, an abort before the commit, a duplicate launch and a re-run after a failure."""
 
 import json

@@ -6,9 +6,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import * as fs from "fs";
 import * as path from "path";
-import { Annotations, CustomResource, Duration, Stack } from "aws-cdk-lib";
+import { CustomResource, Duration, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
@@ -67,13 +66,13 @@ import {
  * The timeout chain (`infra/lib/nestedStacks/pipelines/CLAUDE.md` "A Batch State Bounds Its Own Queue Wait"): one
  * Fargate extraction may run 1 h 45 min (the job attempt, 6,300 s) and wait 15 min in the queue (the state's own
  * bound, 7,200 s), so one Fargate-routed item fits inside the Map's budget with the Lambda items of its run
- * (supervisor ruling 2026-12-12, replacing the spec's 4.5 h / 1 h). The machine stays 20,700 s and the bundle's
+ * (decided 2026-12-12, replacing 4.5 h / 1 h). The machine stays 20,700 s and the bundle's
  * `taskTimeout` 21,600 s.
  */
 export const CATALOG_EXTRACT_ATTEMPT_SECONDS = 6300;
 export const CATALOG_EXTRACT_STATE_SECONDS = 7200;
 export const CATALOG_STATE_MACHINE_TIMEOUT_SECONDS = 20700;
-/** Attempts of an extraction job whose task failed to start (L-14). */
+/** Attempts of an extraction job whose task failed to start. */
 export const CATALOG_EXTRACT_ATTEMPTS = 3;
 
 /**
@@ -94,7 +93,7 @@ export const CATALOG_LAMBDA_RETRY_INTERVAL_SECONDS = 2;
 export const CATALOG_LAMBDA_RETRY_WAIT_SECONDS = 2 + 4 + 8;
 
 /**
- * The replay retrier of CommitTask (live smoke E, D5). A step after the commit's guard that raises
+ * The replay retrier of CommitTask. A step after the commit's guard that raises
  * (`CommitReplayPending`) is run again from the commit intent, which is idempotent; the handler counts the replays
  * and takes the commit back on the last one, so `CATALOG_COMMIT_REPLAY_ATTEMPTS` equals the handler's
  * `REPLAY_MAX_RETRIES`. A replay does a fixed few DynamoDB, S3, Glue and SQS calls and raises its own name, never a
@@ -210,7 +209,7 @@ export interface AssetDataCatalogConstructProps {
 }
 
 /**
- * The catalog pipeline (spec 7.2):
+ * The catalog pipeline:
  *
  *   CatalogGateTask -> GateOutcomeChoice -> ResolveSchemaTask -> ResolveOutcomeChoice -> ExtractChoice
  *     ExtractChoice ($.itemCount > 0) -> ExtractMap | NoItemsPass -> CommitTask -> CommitOutcomeChoice
@@ -632,7 +631,7 @@ export class AssetDataCatalogConstruct extends Construct {
 
     /**
      * The Fargate extractor: one job definition from the pipeline's own image (`CATALOG_RUN_MODE=batch`), in the
-     * isolated subnets behind the endpoint security group, with its own job role (spec 3.5 "Fargate extractor job
+     * isolated subnets behind the endpoint security group, with its own job role ("Fargate extractor job
      * role") and the infrastructure-fault retry.
      */
     private buildFargateExtractor(
@@ -642,13 +641,6 @@ export class AssetDataCatalogConstruct extends Construct {
     ): BatchFargatePipelineConstruct {
         const config = props.config;
         const storage = props.storageResources;
-        // The batch entry module ships with the extraction task (plan Task 37); until it exists the image's entry
-        // point refuses batch mode with a clear message, and synth warns.
-        if (!fs.existsSync(path.join(CATALOG_LAMBDA_DIR, "fargateExtract.py"))) {
-            Annotations.of(this).addWarning(
-                "addons.useAssetDataCatalog.catalog.useFargateExtractor is on, but the extractor module (fargateExtract.py) is not in this release; every Fargate-routed file fails until it ships."
-            );
-        }
         if (!props.vpceSecurityGroup) {
             throw new Error(
                 "addons.useAssetDataCatalog.catalog.useFargateExtractor needs the VPC endpoint security group"

@@ -44,7 +44,7 @@ A run's outputs manifest lists at most 10,000 of the objects it wrote; the rest 
 
 ## Partitions
 
-AWS Glue and Amazon Athena are available in the `aws`, `aws-us-gov` and `aws-eusc` partitions. The add-on is on by default in the commercial templates and off in the GovCloud and EU Sovereign templates. Only the commercial partition is live-tested; the other two are checked by synthesizing the templates, so a deployment there is the operator's first run.
+AWS Glue and Amazon Athena are available in the `aws`, `aws-us-gov` and `aws-eusc` partitions. The shipped commercial templates turn the add-on on for a new installation, the GovCloud and EU Sovereign templates leave it off, and a configuration with no block for it leaves it off. Only the commercial partition is live-tested; the other two are checked by synthesizing the templates, so a deployment there is the operator's first run.
 
 | Concern                                                     | `aws`                                                  | `aws-us-gov`                                                                                                                                                                                                                                         | `aws-eusc`                         |
 | ----------------------------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |

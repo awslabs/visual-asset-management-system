@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The delayed ``deleteSuperseded`` message (spec 6.6, OI-02): each commit and each prune sends one to the asset
+"""The delayed ``deleteSuperseded`` message (OI-02): each commit and each prune sends one to the asset
 sync queue, so the run folders a swap superseded are deleted ``maxQueryRuntimeSeconds`` + 60 s after the swap,
 when no query that started before it can still read them. The reconciler re-sends the message while ``notBefore``
 is in the future (a grace above SQS's 900 s maximum delay) and then invokes prune, which deletes only the entries

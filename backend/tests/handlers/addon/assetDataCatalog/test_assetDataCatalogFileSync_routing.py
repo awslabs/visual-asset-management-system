@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The file subscriber's routing (spec 6.2 and the M1 to M20 matrix of the gap analysis): provenance from the
+"""The file subscriber's routing (the routing matrix): provenance from the
 pinned version, the bind, the gate, removals, the catalog's own folder and the handler's batch behaviour."""
 
 import hashlib
@@ -70,13 +70,13 @@ def test_live_source_file_routes_by_pinned_provenance(data_catalog_env, case_id,
         assert (a.relative_file_key, a.version_id, a.reason) == (REL, v, expected[1])
         assert (a.change_source, a.change_workflow_id) == (source or "direct", workflow_id)
 
-def test_unstamped_pinned_version_binds_by_location_and_launches_the_current_version(data_catalog_env):  # M3
+def test_unstamped_pinned_version_binds_by_location_and_launches_the_current_version(data_catalog_env):
     v1 = put_object(KEY, b"a", {})                                     # no stamp at all: the location index binds
     v2 = put_object(KEY, b"b", stamp("fileCopy"))
     [a] = route(s3_event("ObjectCreated:Put", KEY, v1)).actions
     assert (a.relative_file_key, a.version_id, a.reason, a.change_source) == (REL, v2, "upload", "direct")
 
-def test_provenance_is_read_from_the_pinned_version(data_catalog_env):          # §6.2 steps 3 and 5
+def test_provenance_is_read_from_the_pinned_version(data_catalog_env):
     catalog = {"vams-changesource": "workflowExecution",
                "vams-changeworkflowid": SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID}
     v1 = put_object(KEY, b"a", catalog); put_object(KEY, b"a", stamp("fileCopy"))      # the newer version is not read
@@ -211,14 +211,14 @@ def test_key_with_delete_markers_only_is_gone_and_a_longer_key_is_not_read():
     s3.list_object_versions.return_value = {"Versions": [_entry(KEY, "v2", True), _entry(KEY, "v1")]}
     assert classify_key_truth(s3, "vams-assets", KEY) == KeyTruth("LIVE", "v2")   # control
 
-def test_removal_event_on_live_key_is_a_restore_pinned_to_the_listed_version(data_catalog_env):  # F6, M12
+def test_removal_event_on_live_key_is_a_restore_pinned_to_the_listed_version(data_catalog_env):
     v1 = put_object(KEY, b"a", UPLOAD_STAMP)
     marker = archive_object(KEY)
     restore_object(KEY, marker)
     [a] = route(s3_event("ObjectRemoved:Delete", KEY, marker)).actions
     assert (a.relative_file_key, a.version_id, a.reason) == (REL, v1, "upload")
 
-def test_f6_restore_of_a_file_metadata_update_version_launches_upload(data_catalog_env):  # F6 "whatever change source"
+def test_f6_restore_of_a_file_metadata_update_version_launches_upload(data_catalog_env):
     v1 = put_object(KEY, b"a", stamp("fileMetadataUpdate"))
     assert route(s3_event("ObjectCreated:Put", KEY, v1)).actions == [Ignore("metadataOnly")]   # control
     marker = archive_object(KEY)
@@ -232,19 +232,19 @@ def test_created_event_on_archived_or_gone_key_is_superseded(data_catalog_env):
     v2 = put_object("a1/y.csv", b"a", UPLOAD_STAMP); delete_object_version("a1/y.csv", v2)
     assert route(s3_event("ObjectCreated:Put", "a1/y.csv", v2)).actions == [Ignore("supersededEvent")]  # GONE
 
-def test_archived_source_marks_rows_and_removes(data_catalog_env):          # M6 source, M7
+def test_archived_source_marks_rows_and_removes(data_catalog_env):          # a moved or renamed source; an archived one
     v1 = put_object(KEY, b"a", UPLOAD_STAMP); marker = archive_object(KEY)
     assert route(s3_event("ObjectRemoved:DeleteMarkerCreated", KEY, marker)).actions == [RemoveFile(REL, True)]
 
-def test_gone_source_deletes_rows_and_removes(data_catalog_env):            # M10
+def test_gone_source_deletes_rows_and_removes(data_catalog_env):
     v1 = put_object(KEY, b"a", UPLOAD_STAMP); delete_object_version(KEY, v1)
     assert route(s3_event("ObjectRemoved:Delete", KEY, v1)).actions == [RemoveFile(REL, False)]
 
-def test_asset_archive_closes_the_gate_and_asset_delete_is_unbound(data_catalog_env):  # M11, M13
+def test_asset_archive_closes_the_gate_and_asset_delete_is_unbound(data_catalog_env):
     v1 = put_object(KEY, b"a", UPLOAD_STAMP); marker = archive_object(KEY)
-    archive_asset_row("db1", "a1")                                     # M11: the `#deleted` row binds
+    archive_asset_row("db1", "a1")                                     # the `#deleted` row binds
     assert route(s3_event("ObjectRemoved:DeleteMarkerCreated", KEY, marker)).actions == [Ignore("assetNotIndexable")]
-    delete_asset_rows("db1", "a1")                                     # M13: both rows removed
+    delete_asset_rows("db1", "a1")                                     # both rows removed
     assert route(s3_event("ObjectRemoved:DeleteMarkerCreated", KEY, marker)).actions == [Ignore("unboundKey")]
 
 @pytest.mark.parametrize("capabilities,state", [((), "enabled"), (("dataCatalogued",), "deregistered"),
@@ -384,13 +384,13 @@ def test_an_upload_sends_the_v1_message_of_the_assets_recorded_waiting_run(data_
     assert hashlib.sha1(f"db1|a1|{REL}|{v}".encode()).hexdigest()[:32] == single_file_run_id("db1", "a1", REL, v)
 
 # handler level
-def test_stream_units_on_the_file_topic_launch_nothing(data_catalog_env, prune_stub):  # M16, M17, M18, M20
+def test_stream_units_on_the_file_topic_launch_nothing(data_catalog_env, prune_stub):
     out = invoke_file_sync([], extra_messages=[
-        stream_message("MODIFY", "assetFileMetadata", {"databaseId:assetId": "db1:a1", "filePath": REL}),  # M16
-        stream_message("INSERT", "fileAttribute", {"databaseId:assetId": "db1:a1", "filePath": REL}),      # M17
-        stream_message("MODIFY", "assetFileMetadata", {"databaseId:assetId": "db1:a1", "filePath": "/"}),  # M18
+        stream_message("MODIFY", "assetFileMetadata", {"databaseId:assetId": "db1:a1", "filePath": REL}),
+        stream_message("INSERT", "fileAttribute", {"databaseId:assetId": "db1:a1", "filePath": REL}),
+        stream_message("MODIFY", "assetFileMetadata", {"databaseId:assetId": "db1:a1", "filePath": "/"}),
         stream_message("INSERT", "assetFileMetadata", {"databaseId:assetId": "db1:a1",
-                                                       "filePath": "REINDEX_METADATA_RECORD"})])           # M20
+                                                       "filePath": "REINDEX_METADATA_RECORD"})])
     assert out["batchItemFailures"] == [] and sent_messages() == [] and prune_stub.payloads == []
 
 def test_removals_grouped_into_one_prune_invoke_per_asset(data_catalog_env, prune_stub):
@@ -457,7 +457,7 @@ def test_decode_failure_fails_only_its_record(data_catalog_env):
     out = invoke_file_sync([s3_event("ObjectCreated:Put", KEY, v)], extra_messages=["not json"])
     assert out["batchItemFailures"] == [{"itemIdentifier": "m1"}] and len(sent_messages()) == 1
 
-def test_applied_writes_are_audited_as_asset_data_catalog_file_sync(data_catalog_env, prune_stub, mocker):  # L-10
+def test_applied_writes_are_audited_as_asset_data_catalog_file_sync(data_catalog_env, prune_stub, mocker):
     audit = mocker.patch.object(assetDataCatalogFileSync, "log_action")
     mocker.patch.object(assetDataCatalogFileSync, "current_audit_context", return_value=SimpleNamespace(event={}))
     v = put_object(KEY, b"a", UPLOAD_STAMP)

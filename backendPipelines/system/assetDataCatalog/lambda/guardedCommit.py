@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The guarded commit's DynamoDB and compensation helpers (spec 7.6 steps 3, 4 and 6).
+"""The guarded commit's DynamoDB and compensation helpers (4 and 6).
 
 The commit swaps what readers see in this order: S3 parts (``prepare_commit``), Glue (the tables' Locations, the
 ``file_index`` partition), then ONE conditional ``UpdateItem`` on the ``ASSET`` record (``commit_asset_record``), then
@@ -37,7 +37,7 @@ ACTION_DEREGISTERED = "deregistered"
 REASON_QUOTA = "glueTableQuotaExceeded"
 # Glue refused the table's input (InvalidInputException), or the commit's own check of the input refused it.
 REASON_TABLE_REJECTED = "glueTableInputRejected"
-# An inPlace Parquet table with a file that does not read: not registered over the folder (live smoke D4).
+# An inPlace Parquet table with a file that does not read: not registered over the folder.
 REASON_IN_PLACE_FILE_UNREADABLE = "inPlaceFileUnreadable"
 # A path the guard builds into an expression is one of these shapes (an attribute, an indexed attribute, or an
 # attribute of an indexed entry); the commit builds them from its own code and an integer index, never from input.
@@ -118,7 +118,7 @@ def clear_undo_marker(state_table: Any, database_id: str, asset_id: str, uri: st
 
 def undo_asset_record(state_table: Any, database_id: str, asset_id: str, execution_id: str,
                       before: Dict[str, Any], rows_pending: Optional[str] = None) -> bool:
-    """Take back the claim of ``execution_id``'s guarded update (live smoke E, D5): the attributes the guard set go
+    """Take back the claim of ``execution_id``'s guarded update: the attributes the guard set go
     back to the values it replaced (``before["set"]``) or are removed (``before["absent"]``), the run's ``openRuns``
     entry (``before["openRun"]``) is put back so the reconcile sweep still finds the run's folders, and
     ``coverageCheckDue`` makes the next check look at the asset again. The generation is NOT lowered: it is a counter
@@ -162,7 +162,7 @@ def undo_asset_record(state_table: Any, database_id: str, asset_id: str, executi
 
 
 def already_committed(record: Optional[Dict[str, Any]], execution_id: str, generation_at_start: int = 0) -> bool:
-    """True when an earlier attempt of this execution's commit already applied its guarded update (spec 7.8): the
+    """True when an earlier attempt of this execution's commit already applied its guarded update: the
     guard sets ``lastCatalogExecutionId`` to the execution and ``lastCatalogGeneration`` to the generation it left,
     for a commit and for a no-change commit alike (the no-change guard does not increment the generation, so the
     generation alone cannot tell). Execution ids are unique, and a retry comes back while this execution still
@@ -175,7 +175,7 @@ def already_committed(record: Optional[Dict[str, Any]], execution_id: str, gener
 
 
 def registration_failure_reason(table_entries: Iterable[Dict[str, Any]]) -> Optional[str]:
-    """The ``failureReason`` of a commit from its table entries (R27): ``None`` when no entry has ``failed`` or
+    """The ``failureReason`` of a commit from its table entries: ``None`` when no entry has ``failed`` or
     ``deregistered`` as its action; ``DataCatalogSchemaIncompatible`` when every table the run touched is
     ``deregistered`` with reason ``schemaIncompatible``; ``DataCatalogTableRegistrationFailed`` otherwise. A
     lowerCamel per-table reason is never returned."""
@@ -271,7 +271,7 @@ def _plain(value: Any) -> Any:
 
 
 def write_committed_rows(state_table: Any, database_id: str, asset_id: str, rows: CommittedRows) -> None:
-    """Write the run's rows in the §7.6 step 3 order: the ``FILE#`` rows (``state "current"``), the deletes of the
+    """Write the run's rows in the commit order: the ``FILE#`` rows (``state "current"``), the deletes of the
     superseded ``FILE#`` rows, the ``hint_refresh`` attributes of their rows, the ``TABLE#`` rows, the deletes of the
     deregistered tables' ``TABLE#`` rows, the deletes of the run's ``CLAIM#`` rows, the ``FAILED#`` markers and their
     deletes, the single-file ``REPROCESS#`` marker of this run, and last the removal of ``run_id`` from
@@ -374,7 +374,7 @@ def read_state_rows(state_table: Any, database_id: str, asset_id: str, failed_li
 
 def registration_holds(record: Optional[Dict[str, Any]], execution_id: str) -> bool:
     """Whether the asset is still registered as this execution's guard left it: ``enabling`` or ``enabled``, and no
-    other commit or deregistration has replaced the guard's stamp since (review M2)."""
+    other commit or deregistration has replaced the guard's stamp since."""
     return bool(record) and record.get("state") in (STATE_ENABLING, STATE_ENABLED) and \
         record.get("lastCatalogExecutionId") == execution_id
 
@@ -417,7 +417,7 @@ def set_coverage_check_due(state_table: Any, database_id: str, asset_id: str) ->
 
 def remove_open_run(state_table: Any, database_id: str, asset_id: str, execution_id: str,
                     attempts: int = 3) -> bool:
-    """Remove the ``openRuns`` entry whose ``executionId`` is ``execution_id`` (R35, never by ``runId`` alone: two
+    """Remove the ``openRuns`` entry whose ``executionId`` is ``execution_id`` (never by ``runId`` alone: two
     runs of one ``runId`` can be open). The index is read first and the removal is conditional on the entry still
     being at it, so a concurrent change leaves the list as it was and the read repeats. ``True`` when an entry was
     removed or none is there; ``False`` when the record is gone."""
@@ -449,7 +449,7 @@ def open_run_index(record: Dict[str, Any], execution_id: str) -> Optional[int]:
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Compensation (§7.6 steps 4 and 6)
+# Compensation
 # ---------------------------------------------------------------------------------------------------------------
 
 @dataclass
@@ -466,7 +466,7 @@ def restore_after_conflict(glue: Any, s3: Any, state_table: Any, commit_plan: An
                            run: Dict[str, Any], *, database_name: str, table_rows: Dict[str, Dict[str, Any]],
                            new_prune_key: str, now: Optional[int] = None, max_workers: int = 8,
                            file_index_swapped: bool = True, swapped_tables: Optional[Iterable[str]] = None) -> RestoreResult:
-    """The §7.6 step 4 restore. It puts every rebuilt table's Location and the ``file_index`` partition back to the
+    """The restore step of the compensation. It puts every rebuilt table's Location and the ``file_index`` partition back to the
     values in the committed ``TABLE#`` rows (a table with no row was created by this run and is deleted), and
     rebuilds each table the run appended to, without the run's parts, into a fresh folder
     ``run_key(new_prune_key)`` (a table that an append switched to a rebuild counts as appended). That table's
@@ -474,7 +474,7 @@ def restore_after_conflict(glue: Any, s3: Any, state_table: Any, commit_plan: An
     ``databaseId``, ``assetId``, ``runId``, ``executionId``, ``bucketName``, ``assetRoot``, ``changeUserId``,
     ``assetKey`` and ``dbKey``. ``swapped_tables`` names the tables whose Location this run changed in Glue (``None``:
     every rebuilt table of the plan); ``file_index_swapped`` says whether it changed the partition. It raises when a restore or rebuild call fails; ``run.runId`` leaves
-    ``appendPendingRunIds`` only after every restore and rebuild completed (B34), so a failed compensation leaves
+    ``appendPendingRunIds`` only after every restore and rebuild completed, so a failed compensation leaves
     the run for the sweep. Returns what it did."""
     now = int(time.time()) if now is None else int(now)
     bucket, root = run["bucketName"], run["assetRoot"]
@@ -506,7 +506,7 @@ def restore_after_conflict(glue: Any, s3: Any, state_table: Any, commit_plan: An
                 if v.get("IsLatest") and not v["IsDeleteMarker"] and "/" not in v["Key"][len(current):]
                 and compaction.part_source_key(v["Key"])} - run_sources
         folder = root + catalogLayout.run_folder(name, prune_key)
-        carried = compaction.rebuild_table(s3, bucket, current, folder, keep, stamp, max_workers=max_workers)
+        carried = compaction.rebuild_table(s3, bucket, current, folder, keep, stamp, max_workers=max_workers, root=root)
         new_relative = _relative(root, folder)
         _point_table(glue, database_name, glue_name, committed, root, bucket, new_relative)
         superseded = list(committed.get("supersededLocations") or [])
@@ -537,7 +537,7 @@ def _input_at(committed: Dict[str, Any], root: str, bucket: str, location: str,
     if not stored:
         return None
     # A stored input is replayed only when it names this asset's table (the name the commit builds from the asset
-    # key, ``glue_name``) and a Location under the asset's root (review H1).
+    # key, ``glue_name``) and a Location under the asset's root.
     import itemValidation
     descriptor = stored.get("StorageDescriptor") if isinstance(stored, dict) else None
     if (glue_name is None or not isinstance(stored, dict) or stored.get("Name") != glue_name

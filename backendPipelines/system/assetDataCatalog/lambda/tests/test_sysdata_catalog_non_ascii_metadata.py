@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Non-ASCII asset ids, file paths and user ids in S3 user metadata (in-dev D20, #2578 scheme).
+"""Non-ASCII asset ids, file paths and user ids in S3 user metadata (the #2578 scheme).
 
 Amazon S3 user metadata is US-ASCII only: botocore refuses the request before it is sent. The catalog writes the
 asset id into every object it stamps, so every write encodes the stamp and every stamp read decodes it. Each test
@@ -74,7 +74,8 @@ def test_the_stamp_keeps_the_logical_asset_id(asset_id):
 @pytest.mark.parametrize("asset_id", IDS)
 def test_a_put_sends_an_ascii_encoded_stamp(asset_id):
     writes, s3 = load_local("catalogWrites"), ValidatingS3()
-    writes.put_stamped_object(s3, "b", "a/catalog/schema.json", b"x", _stamp(asset_id, user="\u7528\u6237"))
+    writes.put_stamped_object(s3, "b", "a/catalog/schema.json", b"x", _stamp(asset_id, user="\u7528\u6237"),
+                              root="a/")
     sent = s3.calls[0][1]["Metadata"]
     assert sent["assetid"] == b_word(asset_id) and sent["vams-changeuserid"] == b_word("\u7528\u6237")
     assert sent["databaseid"] == "db1"
@@ -84,7 +85,7 @@ def test_a_put_sends_an_ascii_encoded_stamp(asset_id):
 @pytest.mark.parametrize("asset_id", IDS)
 def test_a_copy_sends_an_ascii_encoded_stamp(asset_id):
     writes, s3 = load_local("catalogWrites"), ValidatingS3()
-    writes.copy_stamped_object(s3, "b", "a/k", "v1", "a/catalog/k2", _stamp(asset_id))
+    writes.copy_stamped_object(s3, "b", "a/k", "v1", "a/catalog/k2", _stamp(asset_id), root="a/")
     assert s3.calls[0][1]["Metadata"]["assetid"] == b_word(asset_id)
 
 
@@ -131,7 +132,7 @@ def test_the_purge_deletes_its_own_encoded_versions_and_refuses_a_foreign_one(mo
         (own, "v1"): {"vams-changeworkflowexecutionid": q_word("\u6267\u884c-1"), "vams-changeworkflowid": workflow},
         (foreign, "v2"): {"vams-changeworkflowexecutionid": q_word("\u522b\u4eba-9"),
                           "vams-changeworkflowid": workflow}})
-    result = compaction.purge_unwritten_versions(s3, "b", folder, [], "\u6267\u884c-1")
+    result = compaction.purge_unwritten_versions(s3, "b", folder, [], "\u6267\u884c-1", root="a/")
     assert result.deleted == 1 and result.foreign == [foreign]
     assert [call[1]["VersionId"] for call in s3.calls if call[0] == "delete_object"] == ["v1"]
 

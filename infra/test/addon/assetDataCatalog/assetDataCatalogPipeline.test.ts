@@ -4,14 +4,14 @@
  */
 
 /**
- * The Asset Data Catalog catalog pipeline (spec 7.2, plan Task 35b): the state machine's states, routes, Map,
+ * The Asset Data Catalog catalog pipeline: the state machine's states, routes, Map,
  * retrier and timeout chain read from the rendered ASL; the ten functions; each role's statements; the
  * Fargate job role; the registration; and a structural check of the whole ASL (every state reachable, every
  * Next, Default and Catch target exists, a terminal state is reachable from each state).
  *
  * The test imports nothing from the modules it tests except the reason constants: every value is read from the
  * synthesized templates. Synth cannot prove IAM or a change set: `iam-derivation.md` derives each action from
- * the AWS Service Reference and the live smoke runs each grant.
+ * the AWS Service Reference and the live runs each grant.
  */
 
 import * as fs from "fs";
@@ -117,7 +117,7 @@ beforeAll(() => {
     fargate = assetDataCatalogSynth("commercial", FARGATE);
 });
 
-describe("the machine has the spec 7.2 states", () => {
+describe("the machine has the documented states", () => {
     test("top-level states, choices and the timeout", () => {
         const def = asl(commercial);
         expect(Object.keys(def.States).sort()).toEqual(
@@ -364,7 +364,7 @@ describe("CommitTask retries a held lease", () => {
                 },
             ])
         );
-        // The replay retrier (live smoke E, D5): a step after the guard that raised is run again, bounded, and the
+        // The replay retrier: a step after the guard that raised is run again, bounded, and the
         // retrier names an error only the handler raises (never a timeout or States.ALL).
         expect(commit.Retry).toEqual(
             expect.arrayContaining([
@@ -636,7 +636,7 @@ describe("least privilege of the five functions whose handlers exist", () => {
             expect(actions(sts).has(a)).toBe(true);
         }
         // The plan files go to the auxiliary bucket's pipelines/ prefix; the only asset-bucket write is the
-        // stamped catalog/schema.json (Task 37).
+        // stamped catalog/schema.json.
         const puts = sts.filter((st) => st.actions.includes("s3:PutObject"));
         expect(puts).toHaveLength(2);
         const aux = puts.filter((st) => JSON.stringify(st.raw).includes("AssetAuxiliary"));
@@ -821,7 +821,7 @@ describe("the item cap bounds the Map below the machine timeout", () => {
     });
 });
 
-describe("the five later steps take the spec 3.5 catalogWrite row", () => {
+describe("the five later steps take the catalogWrite row", () => {
     const LATER = [
         "claimAndRoute.lambda_handler",
         "extractFile.lambda_handler",
@@ -1018,7 +1018,7 @@ describe("the Fargate job role", () => {
     });
 });
 
-describe("the commit, report and end roles hold exactly their handlers' calls (Tasks 39 and 40)", () => {
+describe("the commit, report and end roles hold exactly their handlers' calls", () => {
     test("commit: the Glue calls glueRegistration.py makes and their dependents, add-on database only", () => {
         const sts = fnStatements(commercial, "commitCatalog.lambda_handler");
         const glue = [...actions(sts)].filter((a) => a.startsWith("glue:")).sort();
@@ -1047,7 +1047,7 @@ describe("the commit, report and end roles hold exactly their handlers' calls (T
                 )
             )
         );
-        // Each call's own action plus the actions Glue also authorises for it (live smoke D2).
+        // Each call's own action plus the actions Glue also authorises for it.
         const DEPENDENT: Record<string, string[]> = {
             BatchUpdatePartition: ["UpdatePartition"],
             BatchDeletePartition: ["DeletePartition"],
@@ -1060,7 +1060,7 @@ describe("the commit, report and end roles hold exactly their handlers' calls (T
         expect([...needed].sort()).toEqual(glue);
     });
 
-    test("commit: table calls only on the per-asset tables, partition calls only on file_index (review L2)", () => {
+    test("commit: table calls only on the per-asset tables, partition calls only on file_index", () => {
         const sts = fnStatements(commercial, "commitCatalog.lambda_handler");
         const glue = sts.filter((st) => st.actions.some((a) => a.startsWith("glue:")));
         expect(glue).toHaveLength(2);
@@ -1124,7 +1124,7 @@ describe("the commit, report and end roles hold exactly their handlers' calls (T
     });
 });
 
-describe("the roles that parse untrusted files (P10a review H2)", () => {
+describe("the roles that parse untrusted files", () => {
     const PARSERS = ["extractFile.lambda_handler", "collectFargateResult.lambda_handler"];
     test("hold no DynamoDB action and reach only their own run objects in the auxiliary bucket", () => {
         for (const handler of PARSERS) {

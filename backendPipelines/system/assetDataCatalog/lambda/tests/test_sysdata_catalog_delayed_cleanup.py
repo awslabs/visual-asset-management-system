@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The delayed deleteSuperseded message (spec 6.6)."""
+"""The delayed deleteSuperseded message."""
 
 import json
 from unittest.mock import MagicMock

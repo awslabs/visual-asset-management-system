@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""CollectFargateResultTask (spec 7.3): the ``ItemResult`` the Fargate job wrote at ``resultS3Uri``.
+"""CollectFargateResultTask: the ``ItemResult`` the Fargate job wrote at ``resultS3Uri``.
 
 A Batch ``.sync`` task returns the job description, not the container's output, so the job writes its result to
 the run's auxiliary prefix and this step reads it. A missing object is a failed item with

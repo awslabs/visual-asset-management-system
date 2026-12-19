@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""ClaimAndRouteTask (spec 7.3): the first state of each Map child.
+"""ClaimAndRouteTask: the first state of each Map child.
 
 The input is the Map's ``ItemSelector`` object ``{item, run, databaseId, assetId, changeUserId,
 workflowExecutionId, auxRunPrefix, schema}``; the output is that object plus ``route``:

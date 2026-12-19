@@ -1,10 +1,10 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""P6b round 5: SQL-text goldens for the review findings H1, H2, M1 and L1.
+"""SQL-text goldens for the GROUP BY and ORDER BY forms.
 
 These tests pin the text the compiler writes. They cannot show that Athena accepts it: engine acceptance is verified
-only by the live probes of ``s0d_group_by_forms.py`` (GB5-*, DEC-13), which are run by hand against an Athena
+only by the live probes of a hand-run script, which are run by hand against an Athena
 engine v3 workgroup. Do not read a green run here as a statement about the engine."""
 
 import json
@@ -39,7 +39,7 @@ def dec(text):
     return DataCatalogDecimalLiteralModel(kind="decimal", value=text)
 
 
-# H1: a string column in ORDER BY must match its GROUP BY expression ---------------------------------------------
+# A string column in ORDER BY must match its GROUP BY expression ---------------------------------------------
 
 @pytest.mark.parametrize("direction", ["asc", "desc"])
 def test_h1_a_string_group_column_is_ordered_by_the_same_expression_it_is_grouped_by(direction):
@@ -55,7 +55,7 @@ def test_h1_a_wrapped_column_is_never_grouped_by_position():
         assert group_clause(text) == f'"{column}"'
 
 
-# M1: two long strings that share their first 2,048 characters stay two groups ----------------------------------
+# Two long strings that share their first 2,048 characters stay two groups ----------------------------------
 
 def test_m1_a_long_string_is_grouped_by_the_column_and_not_by_its_2048_character_projection():
     text, parameters = compile_text([{"kind": "column", "ref": {"column": "s"}}, COUNT], [{"column": "s"}])
@@ -63,7 +63,7 @@ def test_m1_a_long_string_is_grouped_by_the_column_and_not_by_its_2048_character
     assert group_clause(text) == '"s"' and parameters == ()  # the grouping is not
 
 
-# H2: a map key selected twice has two parameters, so both positions are grouped ---------------------------------
+# A map key selected twice has two parameters, so both positions are grouped ---------------------------------
 
 def test_h2_a_map_key_selected_twice_is_grouped_by_both_positions():
     key = {"column": "m", "mapKey": "k"}
@@ -87,7 +87,7 @@ def test_h2_ordering_by_a_twice_selected_map_key_uses_the_first_alias():
     assert group_clause(text) == "2, 3" and ' ORDER BY "c1" ASC, ' in text
 
 
-# L1: DECIMAL '0' is decimal(1,0), so decimal(38,38) cannot be compared with it ---------------------------------
+# DECIMAL '0' is decimal(1,0), so decimal(38,38) cannot be compared with it ---------------------------------
 
 @pytest.mark.parametrize("literal", ["0", "-0", "00", 0, -0])
 def test_l1_zero_is_refused_against_decimal_38_38(literal):

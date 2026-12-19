@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The plan of a catalog run (spec 7.3, ResolveSchemaTask): which files need work and how.
+"""The plan of a catalog run (ResolveSchemaTask): which files need work and how.
 
 Pure apart from the reads ``reuse_lookup`` makes (HEAD and list calls the caller supplies). Every key is built with
 ``dataCatalogKeys``: this module slices the asset root off a listed key and never strips slashes, so ``//x.csv`` is
@@ -40,7 +40,7 @@ REASON_REPROCESS = "reprocess"
 REASON_CATALOG_EDIT = "catalogEdit"
 FILE_RECORD_PREFIX = "FILE#"
 STATE_CURRENT = "current"
-# A file row the commit records for a file version whose extraction failed (Tasks 37 and 39 write it). The plan keeps
+# A file row the commit records for a file version whose extraction failed (the extractor and the commit step write it). The plan keeps
 # planning such a file, but after every file not yet attempted, so failing files cannot hold the head of every run.
 STATE_FAILED = "failed"
 # The failed-file markers (``FAILED#{sha1(path)}#{version}``) the commit writes, read into the plan beside the
@@ -114,7 +114,7 @@ def has_dot_segment(relative_key: str) -> bool:
 
 def is_uncatalogable_path(relative_key: str) -> bool:
     """A path the catalog cannot key: an empty segment (``//``) or a ``.`` or ``..`` segment. Such a path is left out
-    of a run and recorded as a skip; it never ends a run. The spec's skip table has one reason for a path that
+    of a run and recorded as a skip; it never ends a run. There is one skip reason for a path that
     cannot be keyed, ``emptySegment``, and that reason is used for both."""
     return has_empty_segment(relative_key) or has_dot_segment(relative_key)
 
@@ -174,7 +174,7 @@ def columns_hash(table: Dict[str, Any]) -> str:
 
 
 def apply_exclusivity(document: Dict[str, Any], schema_source: str, all_keys: Sequence[str]) -> ExclusivityResult:
-    """Re-check every ``inPlace`` table's folder exclusivity (spec 5.4). A table whose folder is not exclusive is
+    """Re-check every ``inPlace`` table's folder exclusivity. A table whose folder is not exclusive is
     left out of a ``user`` document and listed in ``tables_to_deregister``; in an ``inferred`` document it becomes
     an ``extract`` table. The input document is not changed."""
     planning = copy.deepcopy(document)

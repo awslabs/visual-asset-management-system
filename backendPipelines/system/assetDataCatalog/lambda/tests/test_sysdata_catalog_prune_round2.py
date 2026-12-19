@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Prune round 2: the swap-back failure, the empty Glue folder, the liveness gate of deleteSuperseded, the folder
+"""The swap-back failure, the empty Glue folder, the liveness gate of deleteSuperseded, the folder
 shape guard, the lease-first re-check, the time reserve and the advisory generation."""
 
 from unittest import mock
@@ -30,7 +30,7 @@ def fail_swap_and_swap_back(w):
     return real
 
 
-def test_a_failed_swap_back_keeps_the_new_folders_objects_and_delete_run_folder_heals_it(h):  # M1
+def test_a_failed_swap_back_keeps_the_new_folders_objects_and_delete_run_folder_heals_it(h):
     w = h.w
     old = seed_b_archived(w)
     real = fail_swap_and_swap_back(w)
@@ -50,7 +50,7 @@ def test_a_failed_swap_back_keeps_the_new_folders_objects_and_delete_run_folder_
     assert w.versions(new) == []
 
 
-def test_a_successful_swap_back_still_deletes_the_new_objects(h):  # M1 control
+def test_a_successful_swap_back_still_deletes_the_new_objects(h):  # control for the swap-back failure
     w = h.w
     seed_b_archived(w)
     w.glue.batch_update_partition.side_effect = RuntimeError("partition boom")
@@ -59,7 +59,7 @@ def test_a_successful_swap_back_still_deletes_the_new_objects(h):  # M1 control
     assert w.versions(w.folder("t", h.run_key())) == []
 
 
-def test_delete_run_folder_swaps_back_a_glue_location_that_names_an_empty_folder(h):  # M1
+def test_delete_run_folder_swaps_back_a_glue_location_that_names_an_empty_folder(h):
     w = h.w
     y = w.seed_table("t", ["/a.csv"], run_key="aaaaaaaaaaaa")
     empty = w.folder("t", "dddddddddddd")
@@ -71,7 +71,7 @@ def test_delete_run_folder_swaps_back_a_glue_location_that_names_an_empty_folder
     assert h.invoke(run_folder_payload())["outcome"] == "noChange"  # healed: nothing left to do
 
 
-def test_delete_superseded_is_gated_on_the_live_state(h):  # M3
+def test_delete_superseded_is_gated_on_the_live_state(h):
     w = h.w
     w.seed_table("t", ["/a.csv"])
     [x] = w.seed_superseded("t", [NOW - 700])
@@ -93,7 +93,7 @@ def _ctx(h, root=ROOT):
                                     "a1/catalog/tables/t/aaaaaaaaaaaa", "a1/catalog/tables/t/AAAAAAAAAAAA/",
                                     "a1/catalog/tables/t/aaaaaaaaaaaa/sub/", "a1/other/tables/t/aaaaaaaaaaaa/",
                                     "a2/catalog/tables/t/aaaaaaaaaaaa/", "", "a1/", "a1/catalog/tables/../x/aaaaaaaaaaaa/"])
-def test_delete_folder_refuses_everything_but_a_run_folder(h, folder):  # L1
+def test_delete_folder_refuses_everything_but_a_run_folder(h, folder):
     w = h.w
     w.put_object(ROOT + "catalog/tables/t/user-file.csv", stamp=False)
     w.put_object(ROOT + "catalog/tables/t/aaaaaaaaaaaa/part-all-00000.parquet")
@@ -102,13 +102,13 @@ def test_delete_folder_refuses_everything_but_a_run_folder(h, folder):  # L1
     assert w.s3.all_deletes() == []
 
 
-def test_delete_folder_accepts_a_run_folder(h):  # L1 control
+def test_delete_folder_accepts_a_run_folder(h):  # control for the folder check
     w = h.w
     folder = w.seed_run_folder("t", "aaaaaaaaaaaa")
     assert h.prune._delete_folder(_ctx(h), ROOT + folder)[0] == 1 and w.versions(folder) == []
 
 
-def test_delete_run_folder_rechecks_open_runs_under_the_lease(h):  # L4
+def test_delete_run_folder_rechecks_open_runs_under_the_lease(h):
     w = h.w
     w.seed_table("t", ["/a.csv"])
     folder = w.seed_run_folder("t", "dddddddddddd")
@@ -123,7 +123,7 @@ def test_delete_run_folder_rechecks_open_runs_under_the_lease(h):  # L4
     assert "commitLeaseOwner" not in w.record()
 
 
-def test_remove_files_stops_before_a_table_when_little_time_is_left_and_the_next_prune_continues(h):  # L5
+def test_remove_files_stops_before_a_table_when_little_time_is_left_and_the_next_prune_continues(h):
     w = h.w
     w.seed_table("t", ["/a.csv", "/b.csv"])
     w.seed_table("u", ["/a.csv", "/b.csv"], run_key="eeeeeeeeeeee", file_rows=False)
@@ -146,7 +146,7 @@ def test_remove_files_stops_before_a_table_when_little_time_is_left_and_the_next
     assert w.index_keys() == ["/a.csv"]
 
 
-def test_generation_seen_is_advisory_and_logged_never_compared(h):  # L6
+def test_generation_seen_is_advisory_and_logged_never_compared(h):
     w = h.w
     seed_b_archived(w)
     with mock.patch.object(h.prune, "logger") as logger:

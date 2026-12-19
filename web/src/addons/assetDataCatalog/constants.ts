@@ -73,4 +73,5 @@ export const REPROCESS_OUTCOME_UNKNOWN_MESSAGE =
 
 export const REPROCESS_DENIED_MESSAGE = `You do not have permission to reprocess this ${Synonyms.asset}.`;
 export const DATABASE_QUERY_DENIED_MESSAGE = `You do not have permission to query this ${Synonyms.database}.`;
+export const NOT_DISTRIBUTABLE_MESSAGE = `${Synonyms.Asset} not distributable: a query returns file content, so it is turned off for this ${Synonyms.asset}.`;
 export const ASSET_QUERY_DENIED_MESSAGE = `You do not have permission to query this ${Synonyms.asset}.`;

@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The catalog prune function (spec 6.3, 6.6, 7.4, 7.5, 15.1; RI-19).
+"""The catalog prune function (RI-19).
 
 One Lambda, four operations on one asset, all inside the asset's ``catalog/`` folder:
 
@@ -324,10 +324,10 @@ def _delete_folder(ctx: _Ctx, folder_key: str) -> Tuple[int, int]:
     verdicts = _run_all([lambda v=v: classify(v) for v in data])
     foreign_keys = {key for key, _, verdict in verdicts if verdict in ("foreign", None)}
     own = [(key, version_id) for key, version_id, verdict in verdicts if verdict == "own"]
-    _run_all([lambda k=k, i=i: delete_version(ctx.s3, ctx.bucket, k, i) for k, i in own])
+    _run_all([lambda k=k, i=i: delete_version(ctx.s3, ctx.bucket, k, i, root=ctx.root) for k, i in own])
     markers = [(v["Key"], v.get("VersionId")) for v in versions
                if v["IsDeleteMarker"] and v["Key"] not in foreign_keys and v.get("VersionId")]
-    _run_all([lambda k=k, i=i: delete_version(ctx.s3, ctx.bucket, k, i) for k, i in markers])
+    _run_all([lambda k=k, i=i: delete_version(ctx.s3, ctx.bucket, k, i, root=ctx.root) for k, i in markers])
     foreign = sum(1 for _, _, verdict in verdicts if verdict in ("foreign", None))
     return len(own) + len(markers), foreign
 
@@ -337,7 +337,7 @@ def _delete_written(ctx: _Ctx, writes: Iterable[WriteRecord]) -> None:
     for record in writes:
         try:
             if record.get("versionId"):
-                delete_version(ctx.s3, ctx.bucket, record["key"], record["versionId"])
+                delete_version(ctx.s3, ctx.bucket, record["key"], record["versionId"], root=ctx.root)
         except Exception as error:
             logger.warning("Deleting an unreferenced prune write failed", errorType=type(error).__name__)
 
@@ -546,7 +546,7 @@ def _remove_files(ctx: _Ctx) -> Dict[str, str]:
                     continue
                 new = catalogLayout.run_folder(table, ctx.run_key)
                 carried = compaction.rebuild_table(ctx.s3, ctx.bucket, ctx.root + previous, ctx.root + new, current,
-                                                   ctx.stamp)
+                                                   ctx.stamp, root=ctx.root)
                 plan.writes.extend(carried)
                 plan.moves[table] = (previous, new)
             if not stopped_early:
@@ -584,7 +584,8 @@ def _rebuild_index(ctx: _Ctx, rows: Dict[str, Dict[str, Any]], current: Set[str]
         return
     merged = fileIndex.merge_file_index_table(table, removed, [], [])
     new = catalogLayout.run_folder(FILE_INDEX_TABLE, ctx.run_key)
-    plan.writes.append(fileIndex.write_file_index_table(ctx.s3, ctx.bucket, ctx.root + new, merged, ctx.stamp))
+    plan.writes.append(fileIndex.write_file_index_table(ctx.s3, ctx.bucket, ctx.root + new, merged, ctx.stamp,
+                                                           root=ctx.root))
     plan.moves[FILE_INDEX_TABLE] = (previous, new)
 
 
@@ -593,7 +594,7 @@ def _rebuild_index(ctx: _Ctx, rows: Dict[str, Dict[str, Any]], current: Set[str]
 # ---------------------------------------------------------------------------------------------------------------
 
 def _record_pending_reconcile(ctx: _Ctx) -> None:
-    """What ``dataCatalogState.record_pending_whole_asset_run`` writes; the sweep sends the run (spec 6.9)."""
+    """What ``dataCatalogState.record_pending_whole_asset_run`` writes; the sweep sends the run."""
     try:
         ctx.state.update_item(
             Key=catalogState.asset_record_key(ctx.db, ctx.asset),
@@ -621,7 +622,7 @@ def _restore_file_index(ctx: _Ctx) -> Dict[str, str]:
         try:
             plan.writes.append(copy_stamped_object(ctx.s3, ctx.bucket, source["Key"], source["VersionId"],
                                                    ctx.root + new + fileIndex.FILE_INDEX_PART, ctx.stamp,
-                                                   source_size=int(source.get("Size", 0))))
+                                                   source_size=int(source.get("Size", 0)), root=ctx.root))
         except Exception:
             _delete_written(ctx, plan.writes)
             raise

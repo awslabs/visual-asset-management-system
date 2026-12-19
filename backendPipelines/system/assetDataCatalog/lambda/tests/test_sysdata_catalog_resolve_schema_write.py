@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""ResolveSchemaTask's stamped ``catalog/schema.json`` write (spec 5.4 step 4, 7.4)."""
+"""ResolveSchemaTask's stamped ``catalog/schema.json`` write (7.4)."""
 
 import json
 

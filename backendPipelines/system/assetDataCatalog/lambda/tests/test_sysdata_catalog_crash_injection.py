@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Crash and error injection over CommitTask (the P10b reviewer's harness, made permanent). The handler is killed (a
+"""Crash and error injection over CommitTask . The handler is killed (a
 BaseException no handler catches, the lease left behind) before each mutating call (S3 write, delete or copy, Glue
 write, DynamoDB write including batch puts and deletes, SQS send); then what a reader sees is checked, the same
 execution is retried (retryCount 1) and checked again. A second pass raises a ClientError at each point instead, so
@@ -115,7 +115,7 @@ def reader_view(world):
     for vals, p in world.glue.partitions.items():
         if not live_parts(world, p["StorageDescriptor"]["Location"]):
             bad.append("I1 file_index partition points at a location with no live part")
-    # I2: a current FILE# row's parts must be visible in each of its tables
+    # A current FILE# row's parts must be visible in each of its tables
     for row in world.rows("FILE#"):
         if row.get("state") != "current":
             continue
@@ -127,7 +127,7 @@ def reader_view(world):
             sk = row["sourceKey"] if "sourceKey" in row else keys.source_key(row["relativeFileKey"])
             if not any(f"part-{sk}-" in k for k in loc[gname]):
                 bad.append(f"I2 current row {row['relativeFileKey']} but table {t} has no part for it")
-    # I3: a TABLE# row's recorded location must still hold its parts
+    # A TABLE# row's recorded location must still hold its parts
     for row in world.rows("TABLE#"):
         if row["recordKey"] == "TABLE#file_index":
             continue

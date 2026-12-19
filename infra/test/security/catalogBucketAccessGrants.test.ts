@@ -188,7 +188,7 @@ describe("catalogWrite scope", () => {
                 )
         );
         expect(writes.length).toBeGreaterThan(0); // control
-        // Two statements: the writes that carry an ACL, held to the one ACL VAMS sends (P10a review M1), and the
+        // Two statements: the writes that carry an ACL, held to the one ACL VAMS sends, and the
         // version delete and multipart abort, whose requests carry no ACL key.
         const sorted = writes.map((s) => ([] as string[]).concat(s.Action).sort());
         expect(sorted).toEqual(

@@ -79,7 +79,7 @@ describe("the Glue database and file_index", () => {
     test.each(ALL_TEMPLATES)(
         "file_index has a Location (Glue adds no partition to a table without one) on %s",
         (name) => {
-            // P10b live smoke D1: BatchCreatePartition answered "Cannot add partition to a table without location".
+            // A live run: BatchCreatePartition answered "Cannot add partition to a table without location".
             const synth = assetDataCatalogSynth(name);
             const table = only(synth.ofType("AWS::Glue::Table"));
             const location = SynthResult.flatten(
@@ -134,7 +134,7 @@ describe("the Glue database and file_index", () => {
         expect(input.StorageDescriptor.SerdeInfo.SerializationLibrary).toBe(
             "org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe"
         );
-        // Live smoke D1: the table needs its own Location (see the test above); this pin used to assert none.
+        // A live run: the table needs its own Location (see the test above); this pin used to assert none.
         expect(input.StorageDescriptor.Location).toBeDefined();
     });
 

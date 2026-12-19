@@ -1,8 +1,8 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Asset Data Catalog asset reconciler (Task 30a): routing, the desired state, deregistration, the permanent
-delete, the second pass and the delayed ``deleteSuperseded`` cleanup (spec 6.1, 6.6, 6.7)."""
+"""The Asset Data Catalog asset reconciler: routing, the desired state, deregistration, the permanent
+delete, the second pass and the delayed ``deleteSuperseded`` cleanup."""
 
 import json
 from unittest.mock import MagicMock, patch
@@ -212,7 +212,7 @@ def test_abort_targets_open_catalog_runs_once_each(asset_sync):
 
 
 def test_the_second_deregister_pass_aborts_the_runs_the_first_pass_cap_left(asset_sync, monkeypatch):
-    """More runs than one pass takes (C-L3): the first pass aborts the newest ``MAX_ABORTS_PER_PASS`` and the second
+    """More runs than one pass takes: the first pass aborts the newest ``MAX_ABORTS_PER_PASS`` and the second
     pass the next ones, so no run past the cap is left to its commit guard."""
     world = asset_sync
     monkeypatch.setattr(world.module, "MAX_ABORTS_PER_PASS", 3)
@@ -459,7 +459,7 @@ def test_delete_superseded_invokes_prune_asynchronously_when_due(asset_sync, off
     assert deliver(asset_sync, w.delete_superseded_body(not_before=w.NOW + offset)) == {"batchItemFailures": []}
     call = asset_sync.lambda_client.invoke.call_args
     assert call.kwargs["FunctionName"] == "assetDataCatalogPrune"
-    assert call.kwargs["InvocationType"] == "Event"  # a slow prune cannot hold the batch (round 1 M-2)
+    assert call.kwargs["InvocationType"] == "Event"  # a slow prune cannot hold the batch
     assert json.loads(call.kwargs["Payload"]) == {"operation": "deleteSuperseded", "databaseId": "db1",
                                                   "assetId": "a1"}
     assert not asset_sync.sqs.send_message.called

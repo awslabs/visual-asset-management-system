@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The query DSL and request models of the Asset Data Catalog (spec 8.1, 9.1 to 9.5)."""
+"""The query DSL and request models of the Asset Data Catalog."""
 
 import base64
 import json

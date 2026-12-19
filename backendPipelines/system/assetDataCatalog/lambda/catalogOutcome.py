@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The outcome a run records in its state when it ends without more work (spec 7.2, 7.3).
+"""The outcome a run records in its state when it ends without more work.
 
 A recorded failure carries one of the catalog pipeline codes and a short cause; a recorded skip is a run that ends
 with nothing to do and no failure. The state machine routes any present ``$.outcome`` to the report step, so both

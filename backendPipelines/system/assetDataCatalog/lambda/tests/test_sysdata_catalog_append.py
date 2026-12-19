@@ -67,7 +67,7 @@ def stamp(execution="exec-1"):
 
 def append(stub, parts, repeat=False):
     return load_local("appendTables").append_table(stub, "b", parts, CURRENT, stamp(), "exec-1", repeat, True,
-                                                   max_workers=1)
+                                                   max_workers=1, root="a1/")
 
 
 def dest(part):
@@ -90,7 +90,7 @@ def test_pending_run_id_precedes_the_first_copy(monkeypatch):
         states_spy.update_item.side_effect = lambda **k: (order.append("pending"), real_update(**k))[1]
         stub.copy_object = lambda **k: (order.append("copy"), real_copy(**k))[1]
         module.add_append_pending(states_spy, "db1", "a1", "run-1")
-        module.append_table(stub, "b", staged(), CURRENT, stamp(), "exec-1", False, True, max_workers=1)
+        module.append_table(stub, "b", staged(), CURRENT, stamp(), "exec-1", False, True, max_workers=1, root="a1/")
         assert order[0] == "pending" and "copy" in order
         item = states.get_item(Key={"databaseId:assetId": "db1:a1", "recordKey": "ASSET"})["Item"]
         assert item["appendPendingRunIds"] == {"run-1"}
@@ -148,7 +148,7 @@ def test_repeat_heads_first():
 
 def test_append_needs_conditional_copy():
     with pytest.raises(ValueError):
-        load_local("appendTables").append_table(Stub(), "b", staged(), CURRENT, stamp(), "exec-1", False, False)
+        load_local("appendTables").append_table(Stub(), "b", staged(), CURRENT, stamp(), "exec-1", False, False, root="a1/")
 
 
 def test_a_copy_error_other_than_412_raises():

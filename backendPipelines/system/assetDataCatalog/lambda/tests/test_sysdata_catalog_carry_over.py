@@ -44,7 +44,7 @@ def test_only_parts_with_a_current_row_are_carried(world):
     # /b.csv is written by this run, so it is not carried either.
     keep = current - {world.sk("/b.csv")}
     records = load_local("compaction").rebuild_table(world.s3, BUCKET, old, world.folder("t", NEW), keep,
-                                                     world.stamp, max_workers=1)
+                                                     world.stamp, max_workers=1, root="a1/")
     assert [r["key"].rsplit("/", 1)[-1] for r in records] == [f"part-{world.sk('/a.csv')}-00000.parquet"]
     assert world.latest(world.folder("t", NEW)) == [records[0]["key"]]
     copy = world.s3.named("copy_object")[0]
@@ -65,7 +65,7 @@ def test_step3_deletes_only_this_runs_unwritten_versions(world):
     other_run = world.put_part(new, "/yy.csv", metadata=dict(world.stamp,
                                                              **{"vams-changeworkflowexecutionid": "exec-9"}))
     user_file = world.raw.put_object(Bucket=BUCKET, Key=new + "notes.txt", Body=b"mine")
-    result = load_local("compaction").purge_unwritten_versions(world.s3, BUCKET, new, [mine], "exec-1")
+    result = load_local("compaction").purge_unwritten_versions(world.s3, BUCKET, new, [mine], "exec-1", root="a1/")
     assert result.deleted == 4
     assert sorted(result.foreign) == sorted([foreign["key"], other_run["key"], new + "notes.txt"])
     versions, markers = world.versions(new)
@@ -81,7 +81,7 @@ def test_step3_deletes_only_this_runs_unwritten_versions(world):
 
 def test_a_purge_names_its_execution(world):
     with pytest.raises(ValueError):
-        load_local("compaction").purge_unwritten_versions(world.s3, BUCKET, world.folder("t", NEW), [], "")
+        load_local("compaction").purge_unwritten_versions(world.s3, BUCKET, world.folder("t", NEW), [], "", root="a1/")
 
 
 def test_prepare_commit_refuses_a_foreign_object_in_its_run_folder(world):

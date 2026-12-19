@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The trust boundary between the extractors and the commit (P10b review H1).
+"""The trust boundary between the extractors and the commit.
 
 The extract and Fargate roles parse hostile bytes and hold no DynamoDB access; their ``ItemResult`` reaches the commit,
 which does, through the Map payload. So the commit never writes a value it took from a result unchecked: every result
@@ -225,7 +225,7 @@ def validate_results(results: Iterable[Dict[str, Any]], plan_items: Iterable[Dic
     rejected = 0
     for result in results:
         # A key or a version that is not a string (a list or a dict is unhashable) names no planned file: the result
-        # is rejected as one item and never reaches a lookup (review M1).
+        # is rejected as one item and never reaches a lookup.
         ids = (result.get("relativeFileKey"), result.get("versionId")) if isinstance(result, dict) else (None, None)
         if not all(isinstance(part, str) for part in ids):
             ids = (None, None)

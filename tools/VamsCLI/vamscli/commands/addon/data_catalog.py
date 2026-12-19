@@ -36,10 +36,10 @@ from ...utils.json_output import output_error, output_info, output_result
 QUERY_TERMINAL_STATUSES = ("SUCCEEDED", "FAILED", "CANCELLED")
 
 # maxQueryRuntimeSeconds (600) plus one reaper interval (300 s): the longest a query can stay QUEUED or
-# RUNNING before the service ends it (spec 9.4).
+# RUNNING before the service ends it.
 DEFAULT_WAIT_TIMEOUT_SECONDS = 900
 
-# Polling back-off: 1, 2, 4, 8 s, then 10 s (spec 9.4).
+# Polling back-off: 1, 2, 4, 8 s, then 10 s.
 POLL_MAX_DELAY_SECONDS = 10
 
 # The limits are the API's (addon_constants.py, compared with the backend model by a test); the CLI check only

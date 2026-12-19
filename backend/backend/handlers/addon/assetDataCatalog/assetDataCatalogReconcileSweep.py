@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset Data Catalog reconcile sweep (schedule and operator invoke, spec 6.9, Task 44b).
+"""Asset Data Catalog reconcile sweep (schedule and operator invoke).
 
 The sweep backs up every event the catalog depends on: it finds work the subscribers missed and finishes work the
 pipeline left half done. One pass walks four phases in order and continues itself when time runs short:
@@ -9,7 +9,7 @@ pipeline left half done. One pass walks four phases in order and continues itsel
 * ``assetScan``: a ``Scan`` of the asset table for assets that carry the capability and have no catalog record, which
   get a synthetic ``vams:reconcile`` body (a lost stream event, and the add-on switched on over existing assets).
 * ``catalogedAssets``: each ``enabling`` or ``enabled`` record (``CatalogedAssetsGSI``, or the per-database index):
-  synthetic reconcile for a gone, archived or opted-out asset, a record of another Glue database (F14) and a stuck
+  synthetic reconcile for a gone, archived or opted-out asset, a record of another Glue database and a stuck
   ``enabling`` record; the coverage diff for ``coverageCheckDue`` and for a stored root the location index does not
   cover yet; stale pending runs sent again; schema drift; superseded run folders; finished ``openRuns`` entries
   (their folders deleted through the prune function, their pending markers cleared); ``appendPendingRunIds``.
@@ -584,7 +584,7 @@ class _Sweep:
             asset_root = catalogPaths.asset_root_key(live_row, registration)
 
         # Each step runs on its own: one that keeps failing (a schema read that answers 403, say) never keeps the
-        # open runs of the record from being cleaned. The steps are in the order of spec 6.9, with the cleanup
+        # open runs of the record from being cleaned. The steps are in order, with the cleanup
         # of finished runs before the schema read.
         if phase == "catalogedAssets" and live:
             if asset_root is not None:
@@ -814,7 +814,7 @@ class _Sweep:
 
     def entry_is_terminal(self, entry: dict) -> Tuple[bool, str]:
         if entry.get("endedAt") is not None:
-            return True, "ENDED"                          # a recorded exit stamps endedAt (spec 6.9, 2026-12-14)
+            return True, "ENDED"                          # a recorded exit stamps endedAt
         started = _number(entry.get("startedAt"))
         if started is None:
             return False, ""

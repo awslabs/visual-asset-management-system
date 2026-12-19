@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Extraction of one item (Task 37): parts, row values, limits, pinned reads, keys and the file_index row (moto)."""
+"""Extraction of one item: parts, row values, limits, pinned reads, keys and the file_index row (moto)."""
 
 import datetime as dt
 import os
@@ -223,7 +223,7 @@ def test_file_index_row_keys_follow_the_infra_list(world):
     assert list(result["fileIndexRow"]) == columns
     identity = result["fileIndexRow"]["content_identity"]
     canonical = result["fileRow"]["contentIdentity"]
-    # Both forms come from the same checksum field (L5): the index shows the display form of the row's value.
+    # Both forms come from the same checksum field: the index shows the display form of the row's value.
     assert canonical and identity == world.keys.display_content_identity(canonical)
     assert result["fileIndexRow"]["schema_hash"] == SH and result["fileIndexRow"]["cataloged_at"]
 

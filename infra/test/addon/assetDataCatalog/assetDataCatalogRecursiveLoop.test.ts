@@ -11,7 +11,7 @@
  *
  * Detection stays on for the file subscriber, the asset subscriber and the prune function, as it does for both
  * bucket-sync functions (`test/storage/bucketSyncRecursiveLoop.test.ts`): the catalog workflow's stamp ends every
- * chain at its first return, three to four hops in, under the detection limit (`LG2` of spec 6.4). The sweep
+ * chain at its first return, three to four hops in, under the detection limit (`LG2`). The sweep
  * continues itself by a direct asynchronous invoke, not through a queue, so it adds no member to the queue set.
  * The `RecursiveLoop` of each function is pinned in `assetDataCatalogStackFunctions.test.ts`.
  */

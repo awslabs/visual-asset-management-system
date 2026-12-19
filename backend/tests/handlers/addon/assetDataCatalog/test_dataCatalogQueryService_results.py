@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""A8 (results, paged) and A9 (file identities) of the query service. Tables are moto; Athena is a fake with
+"""The results route (results, paged) and the resolve route (file identities) of the query service. Tables are moto; Athena is a fake with
 real paging. Every error case asserts the full JSON body."""
 
 import json
@@ -383,7 +383,7 @@ def test_quarantine_off_reads_no_state(world, monkeypatch):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# A9
+# The resolve route
 # --------------------------------------------------------------------------------------------------------------
 
 FILE_ALIASES = ("c0", "c1", "c2", "c3")

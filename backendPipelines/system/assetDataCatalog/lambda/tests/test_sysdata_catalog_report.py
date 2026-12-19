@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The run report (spec 7.7): key order, counts before arrays, generations, table entries, caps, skips."""
+"""The run report: key order, counts before arrays, generations, table entries, caps, skips."""
 
 import json
 
@@ -150,7 +150,11 @@ def test_reason_direct_for_a_user_execute():
     assert build(state())["reason"] == "upload"
 
 
-def test_extract_timeout_recommends_the_fargate_arm():
+EXPECTED_ADVICE = ("The file was skipped because extraction timed out. Split the file or convert it to MCAP or "
+                 "Parquet within the documented size bound, then upload it again.")
+
+
+def test_extract_timeout_recommends_splitting_or_converting_the_file():
     skips = [{"status": "failed", "reason": "extractTimeout", "relativeFileKey": "/bag/big.mcap", "versionId": "v1"},
              {"status": "skipped", "reason": "fileTooLargeForLambda", "relativeFileKey": "/bag/huge.mcap",
               "versionId": "v2"}]
@@ -158,7 +162,8 @@ def test_extract_timeout_recommends_the_fargate_arm():
     s["commit"]["counts"]["failed"] = 1
     report = build(s, item_skips=skips)
     assert {"relativeFileKey": "/bag/big.mcap", "versionId": "v1", "reason": "extractTimeout",
-            "recommendation": "useFargateExtractor"} in report["skipped"]
+            "recommendation": EXPECTED_ADVICE} in report["skipped"]
+    assert "useFargateExtractor" not in EXPECTED_ADVICE
     assert "recommendation" not in next(e for e in report["skipped"] if e["reason"] == "fileTooLargeForLambda")
     assert report["files"]["failed"] == 1
     on = build(s, item_skips=skips, use_fargate_extractor=True)
@@ -173,7 +178,7 @@ def test_a_recorded_failure_is_a_failed_report():
 
 
 def test_files_left_out_after_a_final_failure_are_counted():
-    # Live smoke F6: the plan's skippedPreviouslyFailed reaches the report.
+    # The plan's skippedPreviouslyFailed reaches the report.
     s = state()
     s["counts"]["skippedPreviouslyFailed"] = 3
     assert build(s)["files"]["skippedPreviouslyFailed"] == 3
