@@ -15,7 +15,25 @@ The Gaussian Splatting pipeline generates 3D Gaussian splat reconstructions from
 | Format | Extension | Description                                        |
 | :----- | :-------- | :------------------------------------------------- |
 | PLY    | `.ply`    | Standard 3D Gaussian splat point cloud for viewing |
+| SOG    | `.sog`    | Compressed splat format for the PlayCanvas viewers |
 | SPZ    | `.spz`    | Compressed splat format optimized for web viewing  |
+
+### Camera file
+
+Each run also writes `<name>.cameras.json` beside its splat files. It holds the training camera poses, which the PlayCanvas Gaussian Splat Viewer uses to open at a capture camera (see [Gaussian splat orientation and starting camera](../concepts/viewers.md#gaussian-splat-orientation-and-starting-camera)).
+
+| Field         | Description                                                                                                                                                                            |
+| :------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schema`      | `vams.splat.cameras`                                                                                                                                                                   |
+| `version`     | `1`                                                                                                                                                                                    |
+| `frame`       | `model`: positions and directions are in the trained model's frame                                                                                                                     |
+| `up`          | Mean camera up direction in that frame                                                                                                                                                 |
+| `nearPlane`   | Near plane the model was trained with, in model units (0.01 for Splatfacto)                                                                                                            |
+| `files`       | Per extension (`.ply`, `.sog`, `.spz`), a 3x3 `matrix` that maps the model frame onto the coordinates stored in that file                                                              |
+| `initialView` | `camera`, the index of the training image in which COLMAP triangulated the most points, weighted by their median depth, and `target`, the point at that depth along its view direction |
+| `cameras`     | One entry per training image: `image`, `position`, `forward`, `up`, and `fovY` (vertical field of view, degrees) and `aspect` when the run recorded the intrinsics                     |
+
+The pipeline measures each `matrix` by matching the file's gaussians against the trained model's, so it holds whichever export rotation settings the run used. The file is written for runs trained with nerfstudio (Splatfacto), which records the transform from the reconstruction to the model frame in `dataparser_transforms.json`. A run without that transform, or one whose files do not match the model, has no camera file, and the viewer frames the splat's bounding box instead.
 
 ## Architecture
 
@@ -247,7 +265,7 @@ Left at `false`, the image is built locally during `cdk deploy`.
 1. A user uploads images (ZIP) or video (MP4/MOV) to VAMS and triggers the Gaussian Splatting workflow.
 2. The `vamsExecute` Lambda function receives the workflow event and forwards it with all S3 output paths to the `constructPipeline` Lambda function.
 3. The `constructPipeline` Lambda function checks for duplicate jobs, then builds a `SPLAT` stage definition directing output to `outputS3AssetFilesPath` (asset bucket) and temporary files to `inputOutputS3AssetAuxiliaryFilesPath` (auxiliary bucket).
-4. AWS Batch submits a GPU job. The container downloads the input, runs the full reconstruction pipeline (SfM + Gaussian Splatting + export), and uploads the resulting PLY/SPZ files to Amazon S3.
+4. AWS Batch submits a GPU job. The container downloads the input, runs the full reconstruction pipeline (SfM + Gaussian Splatting + export), and uploads the resulting PLY/SOG/SPZ files and the camera file to Amazon S3.
 5. AWS Step Functions receives the task token callback, and the `pipelineEnd` Lambda function finalizes the execution. The process-output step registers the generated 3D files in VAMS.
 6. Users can view the generated Gaussian splat in the VAMS web interface using the built-in splat viewer plugin.
 

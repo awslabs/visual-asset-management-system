@@ -521,7 +521,7 @@ When adding a viewer that needs `eval`, add the feature-flag gate and update the
 
 ---
 
-## Gaussian Splat Orientation
+## Gaussian Splat Orientation and Capture Camera
 
 A Gaussian splat in `.ply`, `.sog` or `.splat` is stored in PLY space, where +Y points down, and splat
 tools display that space rotated 180 degrees about Z: SuperSplat and the PlayCanvas viewer that
@@ -530,6 +530,13 @@ space `Transform.PLY`. The PlayCanvas Gaussian Splat viewer does the same
 (`PlayCanvasGaussianSplatViewerPlugin/splatOrientation.ts`). A splat that looks upside down in a viewer
 is fixed in that viewer, not in the pipeline that wrote it: the Splat Toolbox exports follow the
 convention, and rotating them would turn them upside down in SuperSplat and in every tool outside VAMS.
+
+The Splat Toolbox pipeline writes `<stem>.cameras.json` beside its outputs (`vams_utils/camera_sidecar.py`
+in its container): the training cameras in the trained model's frame, a `files[extension].matrix` per
+output format that maps that frame onto the file's stored coordinates, and an `initialView`. A viewer that
+opens at that camera reads the file through `downloadAsset` beside the viewed key, maps the pose with the
+viewed file's matrix and then with its own display rotation (`plySpaceToWorld`), and frames the bounding
+box when the file is absent or has no matrix for the format.
 
 ## A Framed Viewer Must Not Receive a Signed URL in the Query String
 

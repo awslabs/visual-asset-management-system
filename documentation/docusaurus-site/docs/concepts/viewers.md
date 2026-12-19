@@ -126,9 +126,11 @@ The tables in this section list every built-in viewer, not only those available 
 The `.ply` extension is used for both point cloud data and Gaussian splat data. Three viewers match at priority 1 (Potree Viewer, Gaussian Splat Viewer (BabylonJS), Three.js Viewer), and the SuperSplat Editor is a fourth when `ALLOWUNSAFEEVAL` is enabled. `.spz` likewise matches the Gaussian Splat Viewer (BabylonJS), which opens SPZ versions 2 and 3, and, when `ALLOWUNSAFEEVAL` is enabled, the SuperSplat Editor, which also opens SPZ version 4. VAMS presents all compatible viewers and you can select the appropriate one for your data type. The Three.js Viewer draws a `.ply` file with no faces as a point cloud, and uses the file's per-vertex colours for points and meshes when it has them; a `.ply` without colours is drawn in grey. A point cloud selected in its scene graph or 3D view is drawn in the highlight green, and the Controls tab's Wireframe Mode applies to meshes only.
 :::
 
-### Gaussian splat orientation
+### Gaussian splat orientation and starting camera
 
 `.ply`, `.sog` and `.splat` files store their gaussians in PLY space, where +Y points down. The PlayCanvas Gaussian Splat Viewer displays that space rotated 180 degrees about the Z axis, the same rotation the SuperSplat Editor applies, so the scene appears upright.
+
+When a `<name>.cameras.json` file sits beside the splat, as the [Gaussian Splatting pipeline](../pipelines/gaussian-splatting.md#camera-file) writes it, the PlayCanvas Gaussian Splat Viewer opens at the capture camera that file names, with that camera's field of view and the near plane the splat was trained with, so floaters in front of the camera that training never saw are not drawn. **Reset View** returns to it. Without the file, the viewer frames the splat's bounding box.
 
 ### USD extensions
 

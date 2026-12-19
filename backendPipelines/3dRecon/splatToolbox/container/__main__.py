@@ -857,6 +857,14 @@ def main():
                 print("Failure callback sent")
             sys.exit(1)
 
+        # The training camera poses, beside the splat outputs, for the viewers to open at a capture
+        # camera. Best-effort: a run that cannot produce them keeps its outputs as they are. Imported
+        # here because it needs numpy and scipy, which the image has and the entry module does not.
+        from vams_utils import camera_sidecar
+        camera_sidecar.publish(
+            os.environ['DATASET_PATH'], '/opt/ml/code', output_bucket, output_prefix,
+            vams_s3.client_for_bucket(output_bucket))
+
         # Send success callback if task token exists
         if task_token:
             print(f"Sending success callback with task token")
