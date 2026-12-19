@@ -205,7 +205,9 @@ export class Conversion3dBasicNativeCadCodeBuild extends Construct {
                 path: sourceAsset.s3ObjectKey,
             }),
             buildSpec: codebuild.BuildSpec.fromObject(buildSpecObject),
-            timeout: Duration.hours(1),
+            // A build of this image takes about 10 to 20 minutes. The project stops it at 45 minutes, so
+            // CodeBuild reports TIMED_OUT before the 55-minute wait below ends.
+            timeout: Duration.minutes(45),
             cache: codebuild.Cache.local(
                 codebuild.LocalCacheMode.DOCKER_LAYER,
                 codebuild.LocalCacheMode.CUSTOM
@@ -259,13 +261,18 @@ export class Conversion3dBasicNativeCadCodeBuild extends Construct {
             })
         );
 
-        // The wait outlasts the project's own one-hour build timeout, so a timed-out build is reported by
-        // its status.
+        // CloudFormation ends a custom resource after 1 hour (the default `serviceTimeout`, and the most
+        // it allows), whatever the provider's `totalTimeout` says. The wait therefore ends at 55 minutes,
+        // after the project's 45-minute timeout and before CloudFormation's 60, so a TIMED_OUT build is
+        // reported with its status and build id and not as a bare resource timeout. A failed Update
+        // rolls back with the old properties, and that Update starts and waits for a build again; if
+        // that build fails too, the stack ends in UPDATE_ROLLBACK_FAILED (continue the rollback after
+        // fixing the build).
         const triggerProvider = new cr.Provider(this, "BuildProvider-Conversion3dBasicNativeCad", {
             onEventHandler: triggerFunction,
             isCompleteHandler: waitFunction,
             queryInterval: Duration.seconds(30),
-            totalTimeout: Duration.hours(2),
+            totalTimeout: Duration.minutes(55),
         });
 
         // EcrRepositoryUri, ImageTag and BuildSpecHash are trigger inputs, not decoration: a custom
