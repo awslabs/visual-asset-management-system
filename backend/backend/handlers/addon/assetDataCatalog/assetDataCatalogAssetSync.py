@@ -139,7 +139,7 @@ RESULT_COOLING_DOWN = "coolingDown"
 
 SECOND_PASS_DELAY_SECONDS = 60
 # An enable that finds the commit lease held is sent again after this delay instead of being reported: the queue
-# gives a message three receives, and a long commit (its replays keep the lease) outlasts them. After
+# gives a message five receives, and a long commit (its replays keep the lease) outlasts them. After
 # ``MAX_LEASE_WAITS`` waits (about 100 minutes) the record is reported.
 LEASE_WAIT_SECONDS = 300
 MAX_LEASE_WAITS = 20
@@ -755,7 +755,7 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
     except dataCatalogFileRouting.PruneInvokeError as error:
         # The tables are registered and the diff left its retry signal (``coverageCheckDue`` and ``pruneDue``), so
         # the asset is usable: it is enabled now and the sweep repeats the diff. Failing the message would only
-        # redeliver it into the same prune call (and, after three receives, the dead-letter queue).
+        # redeliver it into the same prune call (and, after five receives, the dead-letter queue).
         logger.error(f"The coverage diff of asset {asset_id} in database {database_id} could not finish its prune "
                      f"call: {exception_log_summary(error)}")
     # The stored tables and the ``file_index`` partition are registered in the current Glue database. The status route compares the
