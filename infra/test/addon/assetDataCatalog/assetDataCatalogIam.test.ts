@@ -4,12 +4,12 @@
  */
 
 /**
- * The IAM of the five Asset Data Catalog stack functions (design section 3.5): what each role may call,
+ * The IAM of the five Asset Data Catalog stack functions (the design): what each role may call,
  * the exact DynamoDB statements of asset sync and the sweep, the sweep's standalone self-invoke policy,
  * the cdk-nag reasons and the inline policy size of every add-on role.
  *
- * Synth cannot prove an action list is sufficient; `planning/.../evidence/iam-derivation.md` derives each
- * statement from the AWS Service Reference and the sandbox smoke exercises each grant.
+ * Synth cannot prove an action list is sufficient; each statement is derived from the AWS Service Reference
+ * and the sandbox smoke exercises each grant.
  */
 
 import {
@@ -184,10 +184,10 @@ describe("the query role", () => {
     });
 });
 
-describe("table grants follow the section 3.5 rows", () => {
+describe("table grants follow the design rows", () => {
     test("dataCatalogQueryService", () => {
         const st = statementsOf(commercial, "dataCatalogQueryService");
-        // The query table is read and written by exact point calls (P7c): records, slots, counters, the reaper's
+        // The query table is read and written by exact point calls: records, slots, counters, the reaper's
         // BatchGetItem and the terminal transaction's UpdateItem. No Query, no Scan, no BatchWriteItem.
         const queryTable = dynamoActions(st, (r) => onTable(r, "query"));
         expect(queryTable).toEqual([
@@ -435,7 +435,7 @@ describe("cross-calls and the sweep's self-invoke", () => {
         expect(holds(st, "sqs:SendMessage", (r) => r.includes("CatalogLaunchQueue"))).toBe(true);
     });
 
-    test("asset sync holds what the enable path calls, each on its own resource (Task 30b)", () => {
+    test("asset sync holds what the enable path calls, each on its own resource", () => {
         const st = statementsOf(commercial, "assetDataCatalogAssetSync");
         const aTables = (r: string) => /\/a_\*$/.test(r);
         const fileIndex = (r: string) => /\/file_index$/.test(r);
@@ -458,7 +458,7 @@ describe("cross-calls and the sweep's self-invoke", () => {
         }
     });
 
-    test("the status route reads the Glue database's creation time (F14)", () => {
+    test("the status route reads the Glue database's creation time", () => {
         const st = statementsOf(commercial, "assetDataCatalogService");
         const glue = st.filter((x) => x.actions.some((a) => a.startsWith("glue:")));
         expect(glue.flatMap((x) => x.actions).sort()).toEqual([
@@ -675,7 +675,7 @@ describe("KMS grants", () => {
     });
 });
 
-describe("the cdk-nag suppressions carry the section 3.5 reasons", () => {
+describe("the cdk-nag suppressions carry the design reasons", () => {
     const suppressionsOf = (s: SynthResult, name: FunctionName) => {
         const roleId = roleIdOf(fnResource(s, name));
         return policyResources(s, roleId, ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"]).flatMap(

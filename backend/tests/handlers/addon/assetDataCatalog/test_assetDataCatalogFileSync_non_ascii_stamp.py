@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The file subscriber reads the stamp of a pinned version whose asset ID is not ASCII (in-dev D20, #2578 scheme).
+"""The file subscriber reads the stamp of a pinned version whose asset ID is not ASCII (the #2578 scheme).
 
 Amazon S3 user metadata is ASCII only, so a writer stores a non-ASCII asset ID as one RFC 2047 encoded word and
 Amazon S3 returns it in its own form (one ``Q`` word). The subscriber decodes the stamp before attribution, so the

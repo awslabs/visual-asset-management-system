@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The query slots and the per-user scan counter (spec 9.6), over a moto query-state table. The races are staged
+"""The query slots and the per-user scan counter, over a moto query-state table. The races are staged
 at the write: a callback or a thread runs between the read of a slot and its conditional put."""
 
 import os

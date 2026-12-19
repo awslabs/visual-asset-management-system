@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Rebuild or append (spec 7.5, AD-02, AF-A11, AF-A12).
+"""Rebuild or append.
 
 A touched pipeline-owned table is rebuilt into the run's folder when the run replaces or removes any of its parts,
 changes its columns incompatibly, adds at least as many parts as the table holds, or builds it for the first time;
@@ -91,8 +91,9 @@ def _record(key: str, head: Dict[str, Any]) -> WriteRecord:
 
 def append_table(s3: Any, bucket: str, staging_parts: List[WriteRecord], current_location: str,
                  stamp: Dict[str, str], execution_id: str, repeat: bool, conditional_copy_supported: bool,
-                 max_workers: int = APPEND_CONCURRENCY) -> AppendResult:
-    """Copy ``staging_parts`` (this run's parts in its unregistered folder) into ``current_location``."""
+                 max_workers: int = APPEND_CONCURRENCY, *, root: str) -> AppendResult:
+    """Copy ``staging_parts`` (this run's parts in its unregistered folder) into ``current_location``; ``root`` is the
+    run's asset root."""
     if not conditional_copy_supported:
         raise ValueError("append needs conditional CopyObject")
 
@@ -104,7 +105,7 @@ def append_table(s3: Any, bucket: str, staging_parts: List[WriteRecord], current
                 return ("done", _record(dest, head)) if _own(head, execution_id) else ("foreign", None)
         try:
             return "done", copy_stamped_object(s3, bucket, part["key"], part["versionId"], dest, stamp,
-                                               if_none_match=True, source_size=part["bytes"])
+                                               if_none_match=True, source_size=part["bytes"], root=root)
         except ClientError as error:
             # 412 PreconditionFailed: an object is at the key. 409 ConditionalRequestConflict: another write to the
             # key is in flight. They mean different things, but the HEAD below resolves both: this execution's
@@ -127,12 +128,12 @@ def append_table(s3: Any, bucket: str, staging_parts: List[WriteRecord], current
                           switched_to_rebuild=any(kind == "foreign" for kind, _ in outcomes))
     if not result.switched_to_rebuild and not repeat:
         for part in parts:
-            delete_version(s3, bucket, part["key"], part["versionId"])
+            delete_version(s3, bucket, part["key"], part["versionId"], root=root)
     elif not result.switched_to_rebuild:
         # A repeat may find staging versions an earlier attempt deleted: delete only those still present.
         for part in parts:
             try:
-                delete_version(s3, bucket, part["key"], part["versionId"])
+                delete_version(s3, bucket, part["key"], part["versionId"], root=root)
             except ClientError as error:
                 if _code(error) not in ("404", "NoSuchKey", "NoSuchVersion"):
                     raise

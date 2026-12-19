@@ -484,14 +484,14 @@ def test_no_change_keeps_the_generation(make):
     world.committed_file_index()
     world.asset_record(schemaHash=SH, schemaVersionId="sv1")
     result = world.commit()
-    # Glue is read (the tables are checked to be there, live smoke E D6) and written to only when one is missing.
+    # Glue is read (the tables are checked to be there, a lost table) and written to only when one is missing.
     assert result["commit"]["outcome"] == "noChange" and {c for c, _ in world.glue.calls} == {"get_table"}
     assert world.record()["generation"] == 7
     assert [r["executionId"] for r in world.record()["openRuns"]] == ["exec-1"]
 
 
 def test_a_no_change_commit_clears_the_generic_run_failure_code(make):
-    # D21: a run that raised an unhandled error records DataCatalogRunFailed and commits nothing; the next run that
+    # A run that raised an unhandled error records DataCatalogRunFailed and commits nothing; the next run that
     # finds nothing to change is a success and returns the asset to ready. Any other code stays.
     world = make()
     world.committed_table("imu", keys=("/o1.csv",))

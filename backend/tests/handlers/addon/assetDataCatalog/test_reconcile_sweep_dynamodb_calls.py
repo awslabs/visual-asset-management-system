@@ -56,7 +56,7 @@ def _drive_every_case(prune_stub):
     cases.delete_record("db1", "a1")
     cases.seed_orphan_table()
     invoke({"operation": "both"})
-    # a custom root diffed for real (M23), with a file row whose object is gone
+    # a custom root diffed for real, with a file row whose object is gone
     cases.use_real_coverage_diff()
     seed_data_catalog_asset(root_key="data/a1/", indexed=False)
     cases.seed_record(coverageCheckDue=True)

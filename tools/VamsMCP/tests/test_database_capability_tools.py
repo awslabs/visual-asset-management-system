@@ -1,4 +1,4 @@
-"""The asset and database capability controls of the MCP tools (issue #2530, slice P3e).
+"""The asset and database capability controls of the MCP tools (issue #2530).
 
 The tools stay generic: ids are plain strings the API validates, and every test uses a synthetic id.
 What is pinned here: omitted versus empty lists, the tier and tool set of each tool, the schema text an

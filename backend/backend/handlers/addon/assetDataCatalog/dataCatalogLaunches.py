@@ -1,9 +1,9 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Launch messages of the Asset Data Catalog file subscriber (spec 6.1, 6.5).
+"""Launch messages of the Asset Data Catalog file subscriber.
 
-Per-asset micro-batching (throughput item 2): an ``upload`` change no longer launches a run of its own. It requests
+Per-asset micro-batching: an ``upload`` change no longer launches a run of its own. It requests
 the asset's waiting whole-asset run (``dataCatalogState.request_whole_asset_run``, reason ``coalesced``), so an asset
 has at most one run in flight and one waiting, and every upload that lands meanwhile joins the waiting run. The first
 request of a waiting run is delayed by the batching window (``DATA_CATALOG_LAUNCHER_BATCHING_WINDOW_SECONDS``, from
@@ -15,7 +15,7 @@ A single-file launch is one message on the launcher queue, v1 (``CatalogLaunchMe
 type: the launcher marks every catalog run with the system trigger. Whole-asset launches go through
 ``dataCatalogState.send_whole_asset_run``.
 
-Burst coalescing (spec 6.5): single-file launches of one asset are counted in a window of
+Burst coalescing: single-file launches of one asset are counted in a window of
 ``DATA_CATALOG_BURST_WINDOW_SECONDS`` on the asset's ``ASSET`` record. A record that arrives while a whole-asset
 run is pending and has not listed the asset yet (``plannedAt`` absent, or the record is not newer than it) is
 absorbed by that run and neither sent nor counted. The launch that would take the window past

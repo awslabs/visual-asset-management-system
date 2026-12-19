@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""CatalogGateTask: one test per row of the spec's gate table, the order of the rows, and the open-run entry
+"""CatalogGateTask: one test per row of the gate table, the order of the rows, and the open-run entry
 (moto S3 and DynamoDB)."""
 
 import json
@@ -202,7 +202,7 @@ def test_launch_context_is_the_only_source_of_reason_and_run_id(world):
 
 
 def test_a_hand_started_run_ignores_the_template_tags(world):
-    """M1: a user who edits the template (or sets its tags) cannot start a reprocess or take a launcher's run id."""
+    """A user who edits the template (or sets its tags) cannot start a reprocess or take a launcher's run id."""
     world.put_template({"schemaVersion": 1, "reason": "reprocess", "runId": "run-123"})
     world.put_asset_record(pendingWholeAssetRunId="run-123")
     result = world.run(world.state(systemExecutionContext=None))
@@ -404,7 +404,7 @@ def test_a_hidden_segment_is_refused_when_the_rule_is_switched_back(world):
 def test_unsupported_location_character(world):
     world.asset(assetLocation={"Key": "assets/day 1/a1/"})
     state = world.state(assetRootS3Key="assets/day 1/a1/")
-    assert "run" in world.run(state)  # S0a: no character is unreadable
+    assert "run" in world.run(state)  # the Athena probe found no unreadable character
     with mock.patch.object(world.module.catalogLayout, "UNSUPPORTED_LOCATION_CHARACTERS", (" ",)):
         refused(world.run(state), "DataCatalogAssetLocationNotSupported")
 
@@ -495,7 +495,7 @@ def test_gate_order(world):
 
 
 def test_open_runs_full_raises(world):
-    # Amended with spec 6.9 (2026-12-14): the cap counts runs still running; 20 of them refuse the gate.
+    # Amended with (2026-12-14): the cap counts runs still running; 20 of them refuse the gate.
     now = int(time.time())
     runs = [{"runId": f"r{n}", "runKey": f"k{n}", "executionId": f"e{n}", "startedAt": now - 100 + n}
             for n in range(20)]
@@ -523,7 +523,7 @@ def test_no_log_line_holds_the_task_token(world):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# D9 (live smoke H): a single-file launch for a version that is already catalogued runs nothing
+# A single-file launch for a version that is already catalogued runs nothing
 # ---------------------------------------------------------------------------------------------------------------
 
 def file_row(world, key="/a.csv", version="v1", state="current", schema_hash="h1"):

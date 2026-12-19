@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The catalog lag metric (throughput item 6): one embedded metric format line per committed whole-asset run that was
+"""The catalog lag metric: one embedded metric format line per committed whole-asset run that was
 the asset's pending run, from its ``pendingSince`` to the commit, with the asset as a property, not a dimension."""
 
 import json

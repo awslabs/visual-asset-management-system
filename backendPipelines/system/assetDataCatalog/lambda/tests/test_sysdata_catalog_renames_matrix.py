@@ -1,9 +1,9 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Spec 7.9 on moto, one case per row: new file, new version, rename or move, copy from another catalogued asset,
+""" On moto, one case per row: new file, new version, rename or move, copy from another catalogued asset,
 unarchive inside and after the grace window, file and asset version revert, and a restored schema.json. Archive and
-delete (prune) are Task 43's rows; lifecycle expiration is Task 44a's."""
+delete (prune) are the prune function's rows; lifecycle expiration is the coverage diff's."""
 
 import io
 import json
@@ -184,7 +184,7 @@ def test_a_revert_to_a_catalogued_version_extracts_nothing(pipeline):
 
 
 def test_a_revert_to_a_superseded_version_is_extracted_again(pipeline):
-    """Spec 7.9: an asset version revert re-extracts or reuses. The row of a superseded version is deleted at the
+    """An asset version revert re-extracts or reuses. The row of a superseded version is deleted at the
     commit that replaced it, so the from-keys name no row and the file is extracted."""
     v1 = put(pipeline, "/d/a.csv", b"v\n1\n")
     run_planned(pipeline, "exec-1")

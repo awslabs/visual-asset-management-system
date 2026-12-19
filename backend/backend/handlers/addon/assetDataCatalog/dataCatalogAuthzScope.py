@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Query scope and authorization for the Asset Data Catalog (spec 8.5, 9.4, 9.5, 9.7).
+"""Query scope and authorization for the Asset Data Catalog.
 
 The API decides every scope with Casbin on every call. Nothing here is derived from the request: a handler
 passes the claims its authorizer produced, the ids from the path and the stored query record, and this module
@@ -25,10 +25,10 @@ builds the one ``CompileScope`` the compiler accepts, or refuses.
   asset they are denied.
 - Logs carry counts and milliseconds, never an id or a key.
 
-CONTRACT FOR THE QUERY HANDLERS (P7b):
+CONTRACT FOR THE QUERY HANDLERS:
 
 1. A whole-database scope names no asset key, so its SQL can read quarantined, just-archived and capability-removed
-   assets, and a key-list scope can go stale the same way. Every page of rows and every file resolution (A8, A9)
+   assets, and a key-list scope can go stale the same way. Every page of rows and every file resolution (results and file resolution)
    MUST go through ``authorize_page`` before a byte or a value leaves the API, and the handler returns only
    ``PageResult.rows``. It is the single entry point; the lower-level ``filter_page_assets`` and
    ``recheck_stored_scope`` are exported for it and for tests.
@@ -67,7 +67,7 @@ from .dataCatalogQueryCompiler import CompileScope, DataCatalogScopeTooLarge
 
 logger = safeLogger(child=True)
 
-# How long the enumeration may run, checked between GSI pages (spec 8.5).
+# How long the enumeration may run, checked between GSI pages.
 ENUMERATION_BUDGET_SECONDS = 5.0
 # One GSI page. It bounds the work between two budget checks, so the budget can be overshot by one page only.
 ENUMERATION_PAGE_LIMIT = 500
@@ -139,8 +139,14 @@ def has_data_catalog_capability(asset_row: Optional[Dict[str, Any]]) -> bool:
     return isinstance(capabilities, (list, tuple, set, frozenset)) and DATA_CATALOG_INDEXABLE_CAPABILITY_ID in capabilities
 
 
+def is_distributable(asset_row: Optional[Dict[str, Any]]) -> bool:
+    """Whether the asset may serve file content, read as the download routes read it: a missing flag is false."""
+    return isinstance(asset_row, dict) and bool(asset_row.get("isDistributable", False))
+
+
 def _is_live_row(asset_row: Optional[Dict[str, Any]], database_id: str, asset_id: str) -> bool:
-    """A row read under the live key that still names this asset, is not archived and carries the capability."""
+    """A row read under the live key that still names this asset, is not archived, is distributable and carries the
+    capability."""
     if not isinstance(asset_row, dict):
         return False
     if asset_row.get("databaseId") != database_id or asset_row.get("assetId") != asset_id:
@@ -148,6 +154,10 @@ def _is_live_row(asset_row: Optional[Dict[str, Any]], database_id: str, asset_id
     if str(asset_row.get("databaseId", "")).endswith(_ARCHIVED_DATABASE_SUFFIX):
         return False
     if asset_row.get("status") == _ARCHIVED_STATUS:
+        return False
+    # The core download rule: an asset that is not distributable serves no file content, so a query over it
+    # returns none either (``common.downloadEligibility.require_distributable_asset``).
+    if not is_distributable(asset_row):
         return False
     return has_data_catalog_capability(asset_row)
 
@@ -343,7 +353,7 @@ def _authorize_database(claims_and_roles: Dict[str, Any], database_id: str, enfo
 def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mode: str, *, max_assets: int,
                          catalog_table, asset_table_name: str, dynamodb, enforcer=None,
                          clock: Callable[[], float] = time.monotonic) -> ScopeResult:
-    """The scope of a database query for this caller (spec 8.5). Raises ``DataCatalogScopeForbidden`` when the
+    """The scope of a database query for this caller. Raises ``DataCatalogScopeForbidden`` when the
     caller may not read the database or none of its assets, ``DataCatalogScopeTooLarge`` for an aggregate over the
     cap or the budget, and ``DataCatalogScopeUnavailable`` when the scope cannot be decided in full."""
     if mode not in _MODES:
@@ -446,14 +456,14 @@ class CountResult:
 def count_readable_cataloged_assets(claims_and_roles: Dict[str, Any], database_id: str, *, max_assets: int,
                                     catalog_table, asset_table_name: str, dynamodb, enforcer=None,
                                     clock: Callable[[], float] = time.monotonic) -> CountResult:
-    """How many catalogued assets of the database the caller may read (the A5 schema count).
+    """How many catalogued assets of the database the caller may read (the schema count of the database schema route).
 
     This is a count and nothing else: it builds no compile scope, so no query can be started from it, and it
     is a separate function so the scope builder has no switch that a query handler could copy. It applies the
     same rules as ``build_database_scope`` to each candidate (database GET, classification, a live non-archived
     row that carries the capability, and ``enforce(asset, GET)`` for a PARTIAL caller) and so never counts an
     asset the caller may not read, whatever the class. It does not read the compliance state: a quarantined asset
-    is catalogued, and quarantine applies to what a query returns (spec L-33). Raises
+    is catalogued, and quarantine applies to what a query returns. Raises
     ``DataCatalogScopeForbidden`` and ``DataCatalogScopeUnavailable`` as the builder does."""
     if isinstance(max_assets, bool) or not isinstance(max_assets, int) or max_assets < 1:
         raise ValueError("max_assets must be a positive integer")
@@ -565,7 +575,7 @@ def filter_page_assets(database_id: str, asset_ids: Iterable[str], claims_and_ro
 
 def recheck_stored_scope(query_record: Dict[str, Any], claims_and_roles: Dict[str, Any], *, asset_table,
                          enforcer=None) -> Optional[str]:
-    """Tier 2 again on a stored query's scope (A7 to A9). Returns ``None`` when the caller is refused (for every
+    """Tier 2 again on a stored query's scope (status, results and file resolution). Returns ``None`` when the caller is refused (for every
     reason alike), else the CURRENT class: ``"asset"`` for an asset scope (live row, asset GET, capability) or
     FULL or PARTIAL for a database scope (database GET and the caller's classification now). Never read
     ``scopeClass`` from the query record instead of this result. A read that fails raises
@@ -609,7 +619,7 @@ HIDDEN_DATABASE_ID_FIELD = "database_id"
 def authorize_page(query_record: Dict[str, Any], rows: Iterable[Dict[str, Any]], claims_and_roles: Dict[str, Any], *,
                    asset_table, asset_table_name: str, dynamodb, enforcer=None,
                    strip_hidden: bool = True) -> PageResult:
-    """THE ENTRY POINT for every result page (A8) and every file resolution (A9). A handler must pass each page of
+    """THE ENTRY POINT for every result page and every file resolution. A handler must pass each page of
     rows (or of files) through this function before a byte or a value of it leaves the API, and return only
     ``PageResult.rows``. Nothing else makes a whole-database scope safe: its SQL names no key, so it can still read
     quarantined, just-archived and capability-removed assets, and a stored FULL class may be stale.

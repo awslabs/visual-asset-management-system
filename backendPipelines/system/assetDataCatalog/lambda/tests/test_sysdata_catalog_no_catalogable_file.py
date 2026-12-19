@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 
 """Review Focus 3: an asset with no catalogable file (three .glb files, and an empty asset) commits a file_index
-partition, an empty schema, and no failure; the next run passes the gate (R33)."""
+partition, an empty schema, and no failure; the next run passes the gate."""
 
 import json
 

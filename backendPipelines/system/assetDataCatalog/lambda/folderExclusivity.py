@@ -1,11 +1,11 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Folder exclusivity of an ``inPlace`` table (spec 5.4). Pure: standard library only.
+"""Folder exclusivity of an ``inPlace`` table. Pure: standard library only.
 
-Athena reads every object at or below a Location, recursively (S0a, 2026-12-11: probe P8). An ``inPlace`` Location
+Athena reads every object at or below a Location, recursively (an Athena probe, 2026-12-11). An ``inPlace`` Location
 therefore holds only files of that table. Names below a Location that start with ``_`` or ``.`` are hidden by
-Athena (probe P9), so they never count as data, but the rule still refuses them: a folder with such a name is
+Athena (the same probe), so they never count as data, but the rule still refuses them: a folder with such a name is
 not a folder that holds only the table's data.
 """
 

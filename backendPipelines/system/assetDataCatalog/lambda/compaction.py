@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Rebuild carry-over, version purge and per-source-file compaction (spec 7.5 steps 2 to 4; AD-02).
+"""Rebuild carry-over, version purge and per-source-file compaction.
 
 Part names are ``part-{sourceKey}-{nnnnn}.parquet`` (``catalogLayout.part_name``); the source key is read from the
 name only through ``part_source_key``, which accepts exactly that form. Every deletion names a ``VersionId`` through
@@ -70,9 +70,9 @@ def _run_all(tasks: List[Any], max_workers: int) -> List[Any]:
 
 def rebuild_table(s3: Any, bucket: str, current_location: Optional[str], new_location: str,
                   keep_source_keys: Iterable[str], metadata: Dict[str, str],
-                  max_workers: int = COPY_CONCURRENCY) -> List[WriteRecord]:
+                  max_workers: int = COPY_CONCURRENCY, *, root: str) -> List[WriteRecord]:
     """Copy the current Location's latest parts whose source key is in ``keep_source_keys`` into ``new_location``
-    (stamped, pinned to the listed version). The records carry ``unchangedCopy: True`` and the listed ``Size``."""
+    (stamped, pinned to the listed version; ``root`` is the run's asset root). The records carry ``unchangedCopy: True`` and the listed ``Size``."""
     if not current_location or current_location == new_location:
         return []
     keep = set(keep_source_keys)
@@ -87,7 +87,8 @@ def rebuild_table(s3: Any, bucket: str, current_location: Optional[str], new_loc
 
         def copy(version=version, name=name):
             return copy_stamped_object(s3, bucket, version["Key"], version.get("VersionId"), new_location + name,
-                                       metadata, source_size=int(version.get("Size", 0)), unchanged_copy=True)
+                                       metadata, source_size=int(version.get("Size", 0)), unchanged_copy=True,
+                                       root=root)
         tasks.append(copy)
     return _run_all(tasks, max_workers)
 
@@ -115,7 +116,7 @@ def _own_version(s3: Any, bucket: str, key: str, version_id: str, execution_id: 
 
 
 def purge_unwritten_versions(s3: Any, bucket: str, folder: str, written: Iterable[WriteRecord],
-                             execution_id: str) -> PurgeResult:
+                             execution_id: str, *, root: str) -> PurgeResult:
     """Delete, by ``VersionId``, the versions under this run's ``folder`` that this execution wrote and the write
     list does not hold (an earlier version of a retried part, a merged-away input, the parts of a skipped item),
     and the delete markers on part names. Any other object (a name that is not a catalog part, or a version another
@@ -130,7 +131,7 @@ def purge_unwritten_versions(s3: Any, bucket: str, folder: str, written: Iterabl
             continue
         part = "/" not in key[len(folder):] and part_source_key(key) is not None
         if part and (version["IsDeleteMarker"] or _own_version(s3, bucket, key, version_id, execution_id)):
-            delete_version(s3, bucket, key, version_id)
+            delete_version(s3, bucket, key, version_id, root=root)
             result.deleted += 1
         else:
             result.foreign.append(key)
@@ -147,7 +148,7 @@ def _exists(s3: Any, bucket: str, key: str, version_id: str) -> bool:
         raise
 
 
-def _merge(s3: Any, bucket: str, inputs: List[WriteRecord], dest_key: str, metadata: Dict[str, str]
+def _merge(s3: Any, bucket: str, inputs: List[WriteRecord], dest_key: str, metadata: Dict[str, str], root: str
            ) -> WriteRecord:
     workdir = tempfile.mkdtemp(prefix="catalog-compact-")
     try:
@@ -174,7 +175,8 @@ def _merge(s3: Any, bucket: str, inputs: List[WriteRecord], dest_key: str, metad
             if writer is not None:
                 writer.close()
         with open(out_path, "rb") as handle:
-            return put_stamped_object(s3, bucket, dest_key, handle, metadata, size=os.path.getsize(out_path))
+            return put_stamped_object(s3, bucket, dest_key, handle, metadata, size=os.path.getsize(out_path),
+                                      root=root)
     finally:
         for name in os.listdir(workdir):
             os.unlink(os.path.join(workdir, name))
@@ -198,7 +200,7 @@ def _batches(parts: List[WriteRecord], budget: int) -> List[List[WriteRecord]]:
 
 
 def compact_source_parts(s3: Any, bucket: str, folder: str, written: List[WriteRecord], metadata: Dict[str, str],
-                         below: int = COMPACT_BELOW_BYTES, part_max: int = PART_MAX_BYTES) -> List[WriteRecord]:
+                         below: int = COMPACT_BELOW_BYTES, part_max: int = PART_MAX_BYTES, *, root: str) -> List[WriteRecord]:
     """Merge, per source key, this run's parts in ``folder`` that are each below ``below`` bytes into one part named
     with the next free index of that source key (more than one when their total passes ``part_max``), delete the
     merged inputs by ``VersionId``, and return ``written`` with the inputs replaced by the merged parts. Parts of
@@ -218,9 +220,9 @@ def compact_source_parts(s3: Any, bucket: str, folder: str, written: List[WriteR
             dest_key = folder + catalogLayout.part_name(source_key, next_number)
             next_number += 1
             if all(_exists(s3, bucket, r["key"], r["versionId"]) for r in group):
-                merged = _merge(s3, bucket, group, dest_key, metadata)
+                merged = _merge(s3, bucket, group, dest_key, metadata, root)
                 for record in group:
-                    delete_version(s3, bucket, record["key"], record["versionId"])
+                    delete_version(s3, bucket, record["key"], record["versionId"], root=root)
             else:
                 # A repeat: an earlier attempt merged the group (and, for an appended table, may have copied the
                 # merged part and deleted it from the staging folder; the append's HEAD-first repeat then finds

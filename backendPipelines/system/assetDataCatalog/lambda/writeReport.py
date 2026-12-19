@@ -1,11 +1,11 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""WriteReportTask (spec 7.3, 7.7): write the run's report and its outputs manifest to the run's results path, and
+"""WriteReportTask: write the run's report and its outputs manifest to the run's results path, and
 for a recorded failure the ``execution.status.json`` that marks the execution FAILED with the catalog code.
 
 * A committed (or superseded, or no-change) run writes the report and the manifest, and no status file: the
-  ``failureReason`` the commit set (``DataCatalogTableRegistrationFailed`` for a failed table) stays (B7).
+  ``failureReason`` the commit set (``DataCatalogTableRegistrationFailed`` for a failed table) stays.
 * A recorded failure also writes the status file and records its code as the asset's ``failureReason`` (only when
   the catalog-state record exists; none is created).
 * A recorded skip (a disconnected bucket) writes a ``noChange`` report with one entry and an empty manifest, no

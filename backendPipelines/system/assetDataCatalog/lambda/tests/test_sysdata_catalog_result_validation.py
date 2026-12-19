@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The extractor-to-commit trust boundary (P10b review H1; the reviewer's hostile-row cases made permanent): a crafted
+"""The extractor-to-commit trust boundary (hostile-row cases): a crafted
 ItemResult cannot choose a record key, plant a TABLE# row or a Glue table input, add attributes, or name a table or a
 part outside the run; the intent a retry replays is checked the same way."""
 
@@ -183,7 +183,7 @@ def test_hint_refresh_entries_are_restricted():
 @pytest.mark.parametrize("field, value", [("relativeFileKey", ["x"]), ("versionId", {"x": 1}),
                                            ("relativeFileKey", 7), ("versionId", None)])
 def test_an_unhashable_or_untyped_identity_rejects_one_item_and_never_the_commit(make, field, value):
-    """Review M1: the lookup of a result ran outside the ``try``, so an unhashable key raised ``TypeError`` and every
+    """The lookup of a result ran outside the ``try``, so an unhashable key raised ``TypeError`` and every
     retry failed the whole run."""
     world = make()
     world.item("/imu/good.csv")

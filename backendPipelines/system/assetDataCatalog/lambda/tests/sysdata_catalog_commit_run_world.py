@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""A moto world for the commit handler (Task 39) and the report handler (Task 40): a versioned asset bucket, the
+"""A moto world for the commit handler and the report handler: a versioned asset bucket, the
 auxiliary bucket, the state table, an SQS queue and a fake Glue that records every call and can be told to fail.
 Items are staged the way ExtractFileTask leaves them (stamped parts in the run's folder, an ``ItemResult`` in the
 Map's ResultWriter form), so the real ``catalogCommit.prepare_commit`` runs against them."""
@@ -56,7 +56,7 @@ class FakeGlue:
         self.fail: Dict[str, List[Optional[Exception]]] = {}
         self.versions: Dict[str, int] = {}
         # The shared file_index table's own Location, as the add-on stack creates it. Glue refuses to add a partition
-        # to a table without a Location (live smoke D1), and so does this fake.
+        # to a table without a Location, and so does this fake.
         self.file_index_location: Optional[str] = "s3://results-bucket/file_index/"
         self.file_index_exists = True
 
@@ -106,7 +106,7 @@ class FakeGlue:
         return {}
 
     # The shared file_index table has two partition keys (database key, asset key) and, in a deployment, a Location.
-    # Glue refuses a partition call on a table without a Location, and a value list of another length (review L4).
+    # Glue refuses a partition call on a table without a Location, and a value list of another length.
     def _check_partition_call(self, operation, value_lists):
         if not self.file_index_location or not self.file_index_exists:
             raise client_error("InvalidInputException" if self.file_index_exists else "EntityNotFoundException",

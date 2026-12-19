@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""CommitTask (spec 7.5 and 7.6): the run's one commit of an asset's catalog.
+"""CommitTask: the run's one commit of an asset's catalog.
 
 The step takes the asset's commit lease first and does nothing before it (a held lease raises ``CommitLeaseHeld`` at
 once, which the state machine retries; on the last retry, ``RetryCount`` 12, the run ends with
@@ -58,7 +58,7 @@ import guardedCommit
 import itemValidation
 import manifestHelper
 import mapResults
-from catalogConstants import (ERROR_CATALOG_COMMIT_CONFLICT, ERROR_CATALOG_COMMIT_FAILED,
+from catalogConstants import (CAUSE_NESTED_IN_CATALOG, ERROR_CATALOG_COMMIT_CONFLICT, ERROR_CATALOG_FOLDER_CONFLICT, ERROR_CATALOG_COMMIT_FAILED,
                               ERROR_CATALOG_RUN_FAILED, ERROR_GLUE_CATALOG_ACCESS_DENIED, ERROR_SCHEMA_INCOMPATIBLE, ITEM_STATUS_FAILED,
                               ITEM_STATUS_OK, ITEM_STATUS_SKIPPED, REASON_FILE_TOO_LARGE_FOR_EXTRACTOR,
                               REASON_FILE_TOO_LARGE_FOR_LAMBDA, REASON_IN_PLACE_NOT_EXCLUSIVE,
@@ -85,13 +85,13 @@ sqs = catalogClients.client("sqs")
 state_table = catalogClients.table(STATE_TABLE_NAME)
 
 COMMIT_FOLDER = "catalog-commit/"
-# Every object a catalog run keeps in the auxiliary bucket is under this prefix (review L3).
+# Every object a catalog run keeps in the auxiliary bucket is under this prefix.
 CATALOG_RUN_PREFIX = "pipelines/system-asset-data-catalog/"
 WRITES_NAME = "writes.json"
 SKIPPED_NAME = "skipped.json"
 INTENT_NAME = "intent.json"
 SKIPPED_CAP = 1000
-# The check statuses of an inPlace Parquet file that prove it does not read (live smoke D4, review M2): an unreadable
+# The check statuses of an inPlace Parquet file that prove it does not read: an unreadable
 # footer or missing column, an empty file, a file the reader refused. A file the check skipped or timed out on
 # (``fileTooLargeForLambda``, ``fileTooLargeForExtractor``, ``extractLimitExceeded``, ``extractTimeout``) proves
 # nothing and leaves the table registered.
@@ -108,7 +108,7 @@ CAUSE_STEP = "The commit failed at the {step} step."
 
 
 # A step after the guard that raised is replayed by the state machine (its retrier names ``CommitReplayPending``);
-# this many replays are allowed before the run is taken back (live smoke E, D5). The CDK retrier's ``maxAttempts``
+# this many replays are allowed before the run is taken back. The CDK retrier's ``maxAttempts``
 # equals it, so the last replay is the one that undoes instead of raising.
 REPLAY_MAX_RETRIES = 2
 
@@ -311,8 +311,8 @@ class _Commit:
         return dict(self.state, outcome=recorded_failure(error, cause), commit=block)
 
     def _release_run(self) -> None:
-        """Release the run's claims at once (carry-forward hard requirement 3). The ``openRuns`` entry stays: the
-        reconcile sweep reads it to delete this run's unregistered run folders (``deleteRunFolder``, §6.9) and then
+        """Release the run's claims at once. The ``openRuns`` entry stays: the
+        reconcile sweep reads it to delete this run's unregistered run folders (``deleteRunFolder``) and then
         removes it; removing it here would orphan those folders."""
         try:
             catalogClaims.release_run_claims(state_table, self.database_id, self.asset_id, self.execution_id)
@@ -321,8 +321,8 @@ class _Commit:
         _stamp_ended(self.database_id, self.asset_id, self.execution_id)
 
     def _compensate(self, plan: Optional[catalogCommit.CommitPlan], record: Optional[Dict[str, Any]]) -> bool:
-        """The §7.6 step 4 restore. ``True`` when it completed; a failure leaves the run's id in
-        ``appendPendingRunIds`` for the sweep (B34)."""
+        """The restore step of the compensation. ``True`` when it completed; a failure leaves the run's id in
+        ``appendPendingRunIds`` for the sweep."""
         if plan is None:
             return True
         try:
@@ -339,11 +339,10 @@ class _Commit:
             return False
 
     def _restore_in_place(self) -> None:
-        """Put back the inPlace and catalog tables this attempt registered (live smoke F1): a table that had no
+        """Put back the inPlace and catalog tables this attempt registered: a table that had no
         committed row is deleted, one that had a row gets its committed ``glueTableInput`` again."""
         # An invocation killed after it registered a table (a timeout, out of memory) kept nothing in memory, so a
         # retry that ends here cannot know it: a declared inPlace table with no committed row is deleted too
-        # (review L2).
         for name in sorted(self.declared - set(self.table_rows) - set(self.in_place_registered)):
             if name not in self.table_rows and self._is_in_place(name):
                 self.in_place_registered[name] = None
@@ -374,6 +373,10 @@ class _Commit:
             return self._superseded(0, dict(state.get("counts") or {}), [])
         if record.get(guardedCommit.UNDO_ROWS_ATTRIBUTE):
             self._heal_undone_rows(record)
+        # The gate refused a nested asset inside this asset's catalog/ folder; the commit refuses it again, so a write
+        # list built for another folder can never reach a nested asset's catalog.
+        if catalogLayout.nested_location_in_catalog_folder(self.root, state.get("excludeLocations")):
+            return self._failure(ERROR_CATALOG_FOLDER_CONFLICT, CAUSE_NESTED_IN_CATALOG)
 
         document = _read_planning_document(state)
         items = self._read_items()
@@ -423,8 +426,7 @@ class _Commit:
         results = mapResults.read_map_results(s3, self.aux_bucket, prefix)
         plan_items = _get_json(self.aux_bucket, _aux_key(self.state.get("planS3Key") or ""), None)
         if not isinstance(plan_items, list):
-            # A missing or unreadable plan would reject every result as "not planned" and commit zero files (review
-            # L10): the run fails as a raised error, and the coverage diff plans the files again.
+            # A missing or unreadable plan would reject every result as "not planned" and commit zero files: the run fails as a raised error, and the coverage diff plans the files again.
             raise PlanObjectMissing("the run's plan object is missing or is not a list")
         schema_hash = (self.state.get("schema") or {}).get("schemaHash") or ""
         items, rejected = itemValidation.validate_results(results, plan_items,
@@ -441,7 +443,7 @@ class _Commit:
         try:
             if not self.declared:
                 # Reached before the run read its planning document: an earlier invocation may still have
-                # registered any table the document declares (review L2).
+                # registered any table the document declares.
                 self.declared = {t["name"] for t in (_read_planning_document(self.state) or {}).get("tables") or []}
             glueRegistration.delete_asset_registration(
                 glue, GLUE_DATABASE_NAME, self.db_key, self.asset_key,
@@ -499,7 +501,7 @@ class _Commit:
             if plan is not None:
                 self._register(plan, decls, tables_to_deregister, kept, entries, table_updates, failed_tables)
                 if failed_tables:
-                    # The index must not name a table Glue refused (review H2): rewrite it before the swap.
+                    # The index must not name a table Glue refused: rewrite it before the swap.
                     catalogCommit.rewrite_file_index({"s3": s3, "state": state_table}, self.run_for_plan, plan,
                                                      failed_tables)
                 self._swap_index(plan)
@@ -509,7 +511,7 @@ class _Commit:
             logger.warning("A Glue table version was stale; the guard repeats", **glueRegistration.error_fields(error))
             return None
         except glueRegistration.GlueCatalogAccessDenied as error:
-            # The error code and operation make a denied call diagnosable (live smoke D2), with no table name.
+            # The error code and operation make a denied call diagnosable, with no table name.
             logger.error("A Glue call was denied", **glueRegistration.error_fields(error))
             if not self.swapped and not (plan and plan.first_append_done):
                 return self._failure(ERROR_GLUE_CATALOG_ACCESS_DENIED, CAUSE_GLUE_DENIED, generation, counts, skips)
@@ -636,15 +638,14 @@ class _Commit:
                 continue
             if decl.get("format") == "parquet" and ((checked is not None and checked["anyFailed"])
                                                     or self._has_failed_file(decl, kept)):
-                # A file of an inPlace Parquet folder that does not read fails every query of the table (live
-                # smoke D4): the table is not registered over that folder until the file is fixed or removed.
+                # A file of an inPlace Parquet folder that does not read fails every query of the table: the table is not registered over that folder until the file is fixed or removed.
                 entries.append(self._entry(name, decl, guardedCommit.ACTION_DEREGISTERED, 0,
                                            guardedCommit.REASON_IN_PLACE_FILE_UNREADABLE))
                 continue
             committed = self.table_rows.get(name)
             relative = decl["location"]
             hash_now = _columns_hash(decl)
-            # The stored row is trusted only while Glue still holds the table (live smoke E, D6): after the add-on
+            # The stored row is trusted only while Glue still holds the table: after the add-on
             # was switched off and on, or a table was deleted out of band, the row outlives the table.
             if (committed and committed.get("glueTableInput") and committed.get("columnsHash") == hash_now
                     and committed.get("location") == relative
@@ -682,8 +683,7 @@ class _Commit:
         return glueRegistration.table_exists(glue, GLUE_DATABASE_NAME, glue_name)
 
     def _heal_registration(self, entries: List[Dict[str, Any]]) -> None:
-        """A run that changes nothing still makes Glue hold what the committed ``TABLE#`` rows say (live smoke E,
-        D6): a table Glue lost is registered again from its stored input, and then the ``file_index`` partition,
+        """A run that changes nothing still makes Glue hold what the committed ``TABLE#`` rows say: a table Glue lost is registered again from its stored input, and then the ``file_index`` partition,
         which the loss of the database also removed, is written again from its row."""
         healed = 0
         for name, row in sorted(self.table_rows.items()):
@@ -695,7 +695,7 @@ class _Commit:
             itemValidation.check_table_input(stored, self.asset_key, name, self.location_prefix)
             glueRegistration.register_table(glue, GLUE_DATABASE_NAME, stored, exists=False)
             self.registered_names.add(name)
-            # The run report names every table registered again (live smoke F, F15), not only the log.
+            # The run report names every table registered again, not only the log.
             entries.append(self._entry(name, {"source": row.get("source")}, guardedCommit.ACTION_UPDATED, 0))
             healed += 1
         index = self.table_rows.get(catalogLayout.FILE_INDEX_TABLE)
@@ -708,7 +708,7 @@ class _Commit:
 
     def _table_input(self, glue_name: str, decl: Dict[str, Any], relative: str) -> Dict[str, Any]:
         """The ``TableInput`` built by the commit from the validated planning document (never from a result), with
-        its Location and SerDe values checked (review L4)."""
+        its Location and SerDe values checked."""
         table_input = glueRegistration.build_table_input(
             glue_name, decl, catalogLayout.location_uri(self.bucket, self.root, relative))
         glueRegistration.check_serde_parameters(table_input)
@@ -785,7 +785,7 @@ class _Commit:
             key, version = item["relativeFileKey"], item["versionId"]
             written_versions[key] = version
             if refused & set(file_row.get("tableNames") or []):
-                # A table of this file was not registered (review H2): no current row, so a later run plans the
+                # A table of this file was not registered: no current row, so a later run plans the
                 # file again; the older version's row is still removed below (its parts were replaced).
                 continue
             rows.file_rows.append(dict(file_row, state="current", executionId=self.execution_id,
@@ -799,7 +799,7 @@ class _Commit:
                 elif record_key.startswith("FAILED#"):
                     # The marker of this version, or of an older one this run replaced: the file is catalogued now.
                     rows.failed_delete_keys.append(record_key)
-        # An inPlace file whose live version no longer reads (D10): the older version's row is superseded too, so no
+        # An inPlace file whose live version no longer reads: the older version's row is superseded too, so no
         # row stays current for a version the table does not read, and none outlives that version's deletion.
         for key, version in catalogCommit.unfit_in_place_keys(kept, file_rows).items():
             for row in file_rows.get(key, []):
@@ -873,7 +873,7 @@ class _Commit:
                 remove.append("failedFilesUncounted")
         elif record.get("failureReason") == ERROR_CATALOG_RUN_FAILED:
             # A run that raised an unhandled error recorded the generic code and committed nothing; a run that finds
-            # nothing to change is the success that returns the asset to ready (D21). Any other code stays.
+            # nothing to change is the success that returns the asset to ready. Any other code stays.
             remove.append("failureReason")
         if counts.get("skippedClaimed", 0) > 0 or counts.get("leftForLaterRun", 0) > 0:
             updates["coverageCheckDue"] = True
@@ -884,7 +884,7 @@ class _Commit:
             self.lag_since = record.get("pendingSince")
         elif self._pending_run_ended(record):
             # A whole-asset run that ended without committing (an error exit, or one the sweep has not removed yet)
-            # left its marker; this commit has listed the asset itself, so the marker no longer stands for a run (D22).
+            # left its marker; this commit has listed the asset itself, so the marker no longer stands for a run.
             pending = record["pendingWholeAssetRunId"]
             remove += ["pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince", "plannedAt"]
             conditions["pendingWholeAssetRunId"] = pending
@@ -916,7 +916,7 @@ class _Commit:
         return self._after_guard(intent, record)
 
     def _after_guard(self, intent: Dict[str, Any], record: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-        """The steps after the applied guard, replayed on failure (live smoke E, D5). A failed step raises
+        """The steps after the applied guard, replayed on failure. A failed step raises
         ``CommitReplayPending`` and the state machine runs the commit again, which lands here through
         ``already_committed``; the intent counts the replays. When the last replay still fails before the rows are
         written, the guard is taken back (``_undo_applied``) and the run ends as a recorded failure, so the asset
@@ -944,7 +944,7 @@ class _Commit:
         """Take the applied commit back: Glue points at the committed locations again (a table the run created is
         deleted), the guard is undone (``guardedCommit.undo_asset_record``) so the asset claims no run that did not
         land, and then, best effort, the run's rows are removed and the old ``TABLE#`` rows put back. The guard is
-        undone BEFORE the rows are touched (live smoke F, D7): a write that stays denied cannot keep the claim, and
+        undone BEFORE the rows are touched: a write that stays denied cannot keep the claim, and
         the same write that sets the undo marker names the intent, so the next commit takes the rows back
         (``_heal_undone_rows``). Rows the run deleted (superseded ``FILE#`` rows) are not written back: the next run
         catalogs those files again. Parts a run appended into a table's current folder are left to the sweep through
@@ -1039,7 +1039,7 @@ class _Commit:
         message, write the write list and return the state. Every step is idempotent, so a retried commit that
         finds its guard applied calls this and nothing earlier."""
         self.swap_time = int(intent.get("swapTime") or self.swap_time)
-        # The intent is replayed only after its rows are checked to be this asset's and this run's (review H1).
+        # The intent is replayed only after its rows are checked to be this asset's and this run's.
         itemValidation.validate_committed_rows(intent["rows"], self.asset_key, self.location_prefix, self.run_id,
                                                self.execution_id)
         itemValidation.validate_table_names(intent.get("deleteTables") or [])
@@ -1047,8 +1047,8 @@ class _Commit:
             glueRegistration.delete_table(glue, GLUE_DATABASE_NAME, glueRegistration.glue_table_name(self.asset_key,
                                                                                                    table))
         rows = guardedCommit.CommittedRows(**intent["rows"])
-        # Review M2: rows are written only while the registration is the one this guard committed, and removed
-        # again when a deregistration started while they were written (a deregistration that takes the lease, Task
+        # Rows are written only while the registration is the one this guard committed, and removed
+        # again when a deregistration started while they were written (a deregistration that takes the lease, the removal half
         # 30b, cannot interleave at all).
         current = catalogState.get_asset_record(state_table, self.database_id, self.asset_id)
         if not guardedCommit.registration_holds(current, self.execution_id):
@@ -1063,9 +1063,9 @@ class _Commit:
         self.phase = "tail"
         cleanup_queued = True
         if intent["outcome"] == OUTCOME_COMMITTED:
-            # Best effort (live smoke E, D5): a run that is committed and recorded is not failed for a lost delayed
+            # Best effort: a run that is committed and recorded is not failed for a lost delayed
             # message. The superseded folders stay listed in the TABLE# rows (``supersededLocations``), where the
-            # prune (Task 43) finds them.
+            # prune finds them.
             try:
                 self._send_cleanup()
             except Exception as error:

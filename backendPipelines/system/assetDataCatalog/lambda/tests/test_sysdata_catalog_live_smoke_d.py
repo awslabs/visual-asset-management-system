@@ -1,10 +1,10 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Regression tests for the defects the first live end-to-end run found (P10b smoke D), driven through the real
-handlers on moto: D3 (JSON Lines folders with different key sets), D4 (one unreadable file in an inPlace Parquet
-folder), F1 (a failed first commit leaves no inPlace table behind) and F3 (a failed run clears its reprocess marker).
-D1 and D2 are in test_sysdata_catalog_glue_grants.py."""
+"""Regression tests for defects the first live end-to-end run found, driven through the real
+handlers on moto: JSON Lines folders with different key sets, one unreadable file in an inPlace Parquet
+folder), a failed first commit that leaves no inPlace table behind and a failed run that clears its reprocess marker.
+The Glue grant cases are in test_sysdata_catalog_glue_grants.py."""
 
 import io
 import json
@@ -54,7 +54,7 @@ def schema_of(pipeline):
     return json.loads(pipeline.raw.get_object(Bucket=BUCKET, Key=ROOT + "catalog/schema.json")["Body"].read())
 
 
-# -- D3 ----------------------------------------------------------------------------------------------------------
+# -- JSON Lines folders with different key sets ----------------------------------------------------------------------
 
 def test_a_json_lines_folder_with_different_key_sets_checks_every_file(pipeline):
     pipeline.put("/events/events.jsonl", jsonl({"event": "a", "kind": "x", "ok": True, "score": 1},
@@ -86,7 +86,7 @@ def test_a_json_lines_table_no_file_fits_is_deregistered(pipeline):
     assert glue_name(pipeline, "ev") not in pipeline.glue.tables and "ev" not in table_rows(pipeline)
 
 
-# -- D4 ----------------------------------------------------------------------------------------------------------
+# -- an unreadable file in an inferred Parquet folder ----------------------------------------------------------------
 
 def test_an_unreadable_file_makes_an_inferred_parquet_folder_extract(pipeline):
     pipeline.put("/metrics/metrics.parquet", parquet())
@@ -121,7 +121,7 @@ def test_an_unreadable_file_keeps_a_user_inplace_parquet_table_unregistered(pipe
     assert glue_name(pipeline, "m") in pipeline.glue.tables
 
 
-# -- F1 ----------------------------------------------------------------------------------------------------------
+# -- a failed first commit leaves no inPlace table -------------------------------------------------------------------
 
 def test_a_failed_first_commit_leaves_no_inplace_table(pipeline):
     pipeline.put("/sales/s.csv", b"a,b\n1,2\n")
@@ -134,7 +134,7 @@ def test_a_failed_first_commit_leaves_no_inplace_table(pipeline):
     assert pipeline.run("exec-2")["commit"]["outcome"] == "committed" and pipeline.glue.tables
 
 
-# -- F3 ----------------------------------------------------------------------------------------------------------
+# -- a failed run clears its reprocess marker ------------------------------------------------------------------------
 
 @pytest.mark.parametrize("marker, cleared", [("rp1", True), ("other-run", False)])
 def test_a_failed_run_clears_its_reprocess_marker(pipeline, marker, cleared):

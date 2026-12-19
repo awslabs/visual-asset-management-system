@@ -143,7 +143,7 @@ export class CatalogLauncherConstruct extends Construct {
             });
         }
 
-        // The launcher's own checks before it calls executeWorkflow (throughput items 2 to 5): one consistent
+        // The launcher's own checks before it calls executeWorkflow: one consistent
         // GetItem of the asset's catalog-state ASSET record (the asset gate), UpdateItem on it (promoting the
         // next run, releasing a dead-lettered launch's marker), and one consistent BatchGetItem of the workflow's
         // slot rows on the execution locks table (no slot free: the launch waits without an executeWorkflow call).

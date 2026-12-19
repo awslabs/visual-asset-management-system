@@ -58,7 +58,7 @@ def test_skip_reason_for_key_order():
 def test_staged_upload_key_is_a_reserved_segment(key, registration):
     assert skip_reason_for_key(key, registration) == "reservedSegment"       # staged_upload_key, s3PathPatterns.py:119
 
-def test_init_marker_is_the_core_function():                                # P-5
+def test_init_marker_is_the_core_function():
     assert dataCatalogFileRouting.is_init_marker.__module__.split(".")[-2:] == ["common", "s3PathPatterns"]
 
 @pytest.mark.parametrize("key", ["a1/./x.csv", "a1/../a1/x.csv", "a1/a/../x.csv", "a1/x.csv/."])

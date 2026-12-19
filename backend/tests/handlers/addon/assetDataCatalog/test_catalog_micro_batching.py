@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Per-asset micro-batching (throughput item 2): at most one catalog run in flight and one waiting per asset, every
+"""Per-asset micro-batching: at most one catalog run in flight and one waiting per asset, every
 upload that arrives meanwhile joins the waiting run, the batching window delays its launch, and no file is lost in
 the races the load test named (a file arriving while the pending run lists the asset, a redelivery, a crash between
 the marker write and the send)."""
@@ -194,7 +194,7 @@ def test_a_stamp_an_earlier_run_left_does_not_hide_a_new_markers_lost_launch(dat
 
 
 def test_a_launch_stamped_as_sent_is_not_sent_again_by_each_asset_write(data_catalog_env):
-    # Load test P3: every asset-table write re-sent the pending run, and each copy waited for a slot.
+    # A load test showed that every asset-table write re-sent the pending run, and each copy waited for a slot.
     seed_data_catalog_asset(pendingWholeAssetRunId=PENDING, pendingWholeAssetReason="capabilityEnabled",
                             pendingSince="2026-11-07T09:50:00Z", pendingLaunchSentAt="2026-11-07T09:50:00Z")
     state = launch_ctx()

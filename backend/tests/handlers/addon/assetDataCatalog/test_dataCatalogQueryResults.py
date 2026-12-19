@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The pure parts of A8 and A9: value conversion, the header row, the paging arithmetic, the response budget and
+"""The pure parts of the results and resolve routes: value conversion, the header row, the paging arithmetic, the response budget and
 the mapping of a result row to a file identity. The Athena client is a fake; no table is read."""
 
 import json
@@ -388,6 +388,14 @@ def test_file_index_rows_resolve_to_relative_key_and_version():
     assert files == [
         {"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/runs/a.csv", "versionId": "v1"},
         {"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/runs/b.csv", "versionId": None}]
+
+
+def test_a_file_whose_extension_the_download_routes_refuse_is_not_named():
+    rec = _files_record(["c0", "c1", "c2", "c3"])
+    page = _page([["db1", "a1", "/runs/a.csv", "v1"], ["db1", "a1", "/runs/tool.exe", "v1"],
+                  ["db1", "a1", "/runs/Setup.EXE", "v1"], ["db1", "a1", "/runs/b.jar", None]])
+    files = res.resolve_page(rec, page, {}, {})
+    assert files == [{"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/runs/a.csv", "versionId": "v1"}]
 
 
 def test_extract_table_rows_take_ids_from_the_record():

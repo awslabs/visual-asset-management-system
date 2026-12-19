@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset Data Catalog query results (spec 9.1 A8) and resolution of result rows to file identities (A9).
+"""Asset Data Catalog query results and resolution of result rows to file identities.
 
 This module holds the pure parts: Athena rows to JSON values, the paging arithmetic, the response budget and the
 mapping of a result row to ``{databaseId, assetId, relativeFileKey, versionId}``. It makes exactly one Athena call
@@ -33,6 +33,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from common import assetLocations
 from common.catalogPaths import asset_root_key, canonical_relative_key
 from common.responseBudget import fits, wire_bytes
+from common.unallowedFileExtensions import has_unallowed_file_extension
 from customLogging.logger import safeLogger
 from models.addon.assetDataCatalog import (
     INVALID_PAGING_TOKEN_MESSAGE,
@@ -49,7 +50,7 @@ from .dataCatalogQueryCompiler import MAX_CELL_CHARS
 logger = safeLogger(service_name="DataCatalogQueryResults")
 
 # --------------------------------------------------------------------------------------------------------------
-# Constants (spec 17.15 response budget, 15.1 Athena contract)
+# Constants (response budget, 15.1 Athena contract)
 # --------------------------------------------------------------------------------------------------------------
 
 # A page is built while it stays under this many WIRE bytes (the body counted as the Lambda proxy sends it) and is
@@ -59,7 +60,7 @@ RESULTS_WIRE_CEILING = 5632 * 1024
 # The most one request asks Athena for, estimated from the columns before the call.
 RESULTS_FETCH_BUDGET_BYTES = 16 * 1024 * 1024
 MAX_SAFE_INTEGER = 2**53 - 1
-# The form in which Athena returns "$path" for a table whose Location is written raw (spike S0a and S0b, P-PATH.1:
+# The form in which Athena returns "$path" for a table whose Location is written raw (probes, 2026-12-11:
 # the key comes back raw, spaces, plus signs, accents and hash signs included). No percent-decoding is applied.
 IN_PLACE_PATH_ENCODING = "raw"
 RESULTS_NOT_READY_MESSAGE = "Query results are available only after the query succeeds"
@@ -159,7 +160,7 @@ class ResultsPage:
     athena_token: Optional[str] = None
     skip: int = 0
     cell_types: List[str] = field(default_factory=list)
-    # Rows (indexes into ``rows``) with a cell cut at ``MAX_CELL_CHARS``: A9 never resolves such a row, because a cut
+    # Rows (indexes into ``rows``) with a cell cut at ``MAX_CELL_CHARS``: the resolve route never resolves such a row, because a cut
     # path or key names another file.
     cut_rows: frozenset = frozenset()
 
@@ -229,7 +230,7 @@ def _get_results(athena: Any, request: Dict[str, Any], least_rows: int) -> Dict[
 
 def read_results_page(athena: Any, record: Dict[str, Any], token: Optional[PagingToken], page_size: int
                       ) -> ResultsPage:
-    """One page of a finished query's results (spec 9.5). Makes one ``GetQueryResults`` call."""
+    """One page of a finished query's results. Makes one ``GetQueryResults`` call."""
     query_id = str(record["queryId"])
     execution_ids = [str(item) for item in (record.get("athenaQueryExecutionIds") or [])]
     if not execution_ids:
@@ -294,7 +295,7 @@ def read_results_page(athena: Any, record: Dict[str, Any], token: Optional[Pagin
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The A8 response
+# The results route response
 # --------------------------------------------------------------------------------------------------------------
 
 # A page filter answers, for each row of the page, whether the caller may see it NOW, and whether any row was
@@ -373,7 +374,7 @@ def _final_wire_check(envelope: Dict[str, Any], kept: List[Tuple[int, Any]], key
 
 def results_response(record: Dict[str, Any], page: ResultsPage, *, post_filter: Optional[PostFilter] = None
                      ) -> Dict[str, Any]:
-    """The A8 body for a page: logical column names, hidden columns stripped, rows the caller may see now, ended
+    """The results route body for a page: logical column names, hidden columns stripped, rows the caller may see now, ended
     early when the response would pass the ceiling."""
     visible = visible_count(record)
     columns = [{"name": str(column["name"]), "type": str(column["type"])} for column in (record.get("columns") or [])]
@@ -403,12 +404,12 @@ def results_response(record: Dict[str, Any], page: ResultsPage, *, post_filter: 
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Resolution to file identities (A9)
+# Resolution to file identities
 # --------------------------------------------------------------------------------------------------------------
 
 def path_to_key(path: str, bucket_name: str, encoding: Optional[str] = None) -> Optional[str]:
     """The object key of an Athena ``"$path"`` value, or ``None`` when the path is not in the asset's bucket. The
-    ``raw`` form (what Athena returns for a raw Location, spike P-PATH.1) is the key as it stands; the
+    ``raw`` form (what Athena returns for a raw Location, as probed) is the key as it stands; the
     ``percentEncoded`` form is decoded with ``unquote``, never ``unquote_plus``, so a ``+`` stays a plus."""
     if not isinstance(path, str):
         return None
@@ -447,7 +448,7 @@ def resolve_in_place_path(path: Any, asset_row: Dict[str, Any], registration: Di
                           nested: Any = None) -> Optional[str]:
     """The asset-relative path of a ``"$path"`` value of an in-place table, or ``None`` when the asset cannot name it:
     not a string, a cell that may have been cut, outside the asset's bucket or folder, held by a nested asset, or
-    not canonical (an empty, ``.`` or ``..`` segment, a trailing slash). A9 resolves with this and A8 keeps a row of
+    not canonical (an empty, ``.`` or ``..`` segment, a trailing slash). The resolve route resolves with this and the results route keeps a row of
     an in-place files query only when it returns a path, so the two routes answer for the same files."""
     if not isinstance(path, str) or len(path) >= MAX_CELL_CHARS:
         return None
@@ -514,6 +515,8 @@ def resolve_rows(record: Dict[str, Any], page: ResultsPage, keep: Sequence[bool]
             continue
         if not isinstance(key, str) or not is_canonical_relative_key(key):
             continue
+        if has_unallowed_file_extension(key):
+            continue  # a file the download routes refuse by extension is not named to a caller either
         if nested is not None and record.get("assetId") is not None and _held_by_nested(
                 nested, asset_rows.get((row_db, row_asset_id)), registration_by_asset.get((row_db, row_asset_id)),
                 key):
@@ -530,14 +533,14 @@ def resolve_rows(record: Dict[str, Any], page: ResultsPage, keep: Sequence[bool]
 def resolve_page(record: Dict[str, Any], page: ResultsPage, asset_rows: Dict[Tuple[str, str], Any],
                  registration_by_asset: Dict[Tuple[str, str], Dict[str, Any]],
                  keep: Optional[Sequence[bool]] = None, nested: Any = None) -> List[Dict[str, Any]]:
-    """The distinct file identities of a page (A9), in order."""
+    """The distinct file identities of a page, in order."""
     mask = list(keep) if keep is not None else [True] * len(page.rows)
     return [item for _, item in resolve_rows(record, page, mask, asset_rows, registration_by_asset, nested)]
 
 
 def resolve_response(record: Dict[str, Any], page: ResultsPage, resolved: List[Tuple[int, Dict[str, Any]]]
                      ) -> Dict[str, Any]:
-    """The A9 body: the identities that fit the response ceiling, and the token that continues after them."""
+    """The resolve route body: the identities that fit the response ceiling, and the token that continues after them."""
     envelope: Dict[str, Any] = {"files": [], "NextToken": None}
     kept, cut_at = _fit_rows(envelope, list(resolved))
 
@@ -555,7 +558,7 @@ def resolve_response(record: Dict[str, Any], page: ResultsPage, resolved: List[T
 def in_place_path_mask(record: Dict[str, Any], rows: Sequence[List[Any]], asset_row: Dict[str, Any],
                        registration: Optional[Dict[str, Any]], nested: Any = None) -> List[bool]:
     """For the rows of an in-place FILES query over one asset: whether the asset can name each row's file
-    (``resolve_in_place_path``). The rows of such a query hold no visible cell, so the row count is all A8 returns,
+    (``resolve_in_place_path``). The rows of such a query hold no visible cell, so the row count is all the results route returns,
     and a count that included paths the asset does not own (a table registered over another asset's folder, a
     nested asset's files) would tell how many objects that folder holds. A row the asset cannot name is dropped. With
     no registration (a bucket that is not connected) no row is named. Rows of a query with no path column are all

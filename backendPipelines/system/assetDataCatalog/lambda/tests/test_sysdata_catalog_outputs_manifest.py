@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""execution.outputs.json (spec 7.7, 17.6): groups, cap, what is never listed, validation and core parity."""
+"""execution.outputs.json: groups, cap, what is never listed, validation and core parity."""
 
 import os
 import re

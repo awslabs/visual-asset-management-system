@@ -47,7 +47,7 @@ export interface CatalogLauncherEnvironment {
  * chain and stops it after about 16 hops, so a long wait would end part-way. ALLOW turns the detection off
  * for this function; the handler bounds its chain itself (`MAX_SLOT_WAITS` and `MAX_DEFERS` in
  * `catalogLaunch.py`) and sends what it cannot place to its DLQ. The reconcile sweep, which will re-send to
- * its own queue too, is to import this helper in a later slice.
+ * its own queue too, is to import this helper.
  *
  * Set in the partitions that have the detection, where it is on by default: commercial (`aws`) and the AWS
  * European Sovereign Cloud (`aws-eusc`). The AWS GovCloud (US) user guide lists it as not available, so

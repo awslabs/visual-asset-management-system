@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Round 3 (D1 of the re-review): what a failed start tells the handler. A start that never left the machine
+"""What a failed start tells the handler. A start that never left the machine
 (a connect timeout, an unreachable endpoint) is a definite failure: nothing can be running, both slots are freed at
 once and the answer is 503. Only a failure after the request left (a read timeout, a closed connection) may have
 started a query and keeps the slots for the reaper. Every botocore exception class is classified explicitly and each
@@ -109,7 +109,7 @@ def test_every_class_drives_a_start_to_the_outcome_the_table_gives(world, klass)
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The scenario of the re-review (reproduced on a test deployment)
+# The scenario reproduced on a test deployment
 # --------------------------------------------------------------------------------------------------------------
 
 def test_two_starts_that_never_reached_athena_do_not_lock_the_user_out(world):

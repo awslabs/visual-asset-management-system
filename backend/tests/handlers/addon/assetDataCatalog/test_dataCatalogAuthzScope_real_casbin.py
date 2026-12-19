@@ -67,7 +67,7 @@ def test_full_real(real):
 
 
 def test_equals_database_policy_classifies_partial_and_contains_all_is_full(real):
-    """R21: `databaseId equals d1` cannot allow the archived form, so it is PARTIAL."""
+    """`databaseId equals d1` cannot allow the archived form, so it is PARTIAL."""
     real.asset("a1")
     with policies([ALLOW_DB], [ROLE]):
         assert build(real).scope_class == "PARTIAL"
@@ -139,7 +139,7 @@ def test_no_roles_is_forbidden(real):
             build(real)
 
 
-# ---- H1: a stored class is never trusted ----------------------------------------------------------------------------
+# ---- A stored class is never trusted ----------------------------------------------------------------------------
 
 def test_a_stored_full_class_does_not_outlive_a_narrowed_policy(real):
     """The caller started as FULL and is now limited to typeX. Whatever class the query record stored, the page
@@ -187,7 +187,7 @@ def test_recheck_returns_the_current_class(real):
         assert scope.recheck_stored_scope(record, CL, asset_table=real.assets, enforcer=enf()) is None
 
 
-# ---- M3: the single entry point ---------------------------------------------------------------------------------------
+# ---- The single entry point ---------------------------------------------------------------------------------------
 
 def _rows(*asset_ids, database_id=D):
     return [{"asset_id": a, "database_id": database_id, "size_bytes": i} for i, a in enumerate(asset_ids)]
@@ -266,7 +266,7 @@ def test_authorize_page_is_the_documented_single_entry_point():
     assert "COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD" in doc and "never trusted" in doc
 
 
-# ---- L1: no token never reaches the real enforcer ------------------------------------------------------------------------
+# ---- No token never reaches the real enforcer ------------------------------------------------------------------------
 
 @pytest.mark.parametrize("claims", [{"tokens": []}, {}, None])
 def test_no_token_is_forbidden_before_the_real_enforcer_is_built(real, claims):

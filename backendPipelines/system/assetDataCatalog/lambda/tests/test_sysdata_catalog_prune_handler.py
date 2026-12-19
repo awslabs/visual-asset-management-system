@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The catalog prune function (Task 43; spec 6.3, 6.6, 7.4, 7.5, 15.1; moto S3, DynamoDB and SQS, a Glue mock)."""
+"""The catalog prune function (moto S3, DynamoDB and SQS, a Glue mock)."""
 
 import ast
 import contextlib
@@ -454,7 +454,7 @@ def test_every_catalog_deletion_names_a_version_id(h):
     assert w.markers(ROOT + "catalog/") == []
 
 
-def test_null_version_id_is_deleted_by_version_id(h):  # spec 15.1 "Unversioned buckets", AF-A18
+def test_null_version_id_is_deleted_by_version_id(h):  # "Unversioned buckets"
     w = h.w
     w.seed_table("t", ["/a.csv"])
     [x] = w.seed_superseded("t", [NOW - 700])

@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Extraction of one plan item (spec 7.3 ``ExtractFileTask`` / ``FargateExtractJob``, 7.4, 5.4, 4.4; AD-10).
+"""Extraction of one plan item (``ExtractFileTask`` / ``FargateExtractJob``).
 
 ``extract_item`` reads the pinned version of one source file, decodes it against the run's table declarations and
 writes ``catalog/tables/{table}/{runKey}/part-{sourceKey}-{nnnnn}.parquet`` (Snappy, row groups at most
@@ -73,11 +73,11 @@ from s3MetadataEncoding import decode_metadata
 # ---------------------------------------------------------------------------------------------------------------
 # Bounds. Every one is a named constant with a boundary test.
 # ---------------------------------------------------------------------------------------------------------------
-ROW_GROUP_MAX_BYTES = 33554432          # 32 MiB, AD-10
-PART_MAX_BYTES = 134217728              # 128 MiB, AD-10
+ROW_GROUP_MAX_BYTES = 33554432          # 32 MiB
+PART_MAX_BYTES = 134217728              # 128 MiB
 ROWS_PER_BATCH = 65536                  # rows held in memory before they are converted to Arrow
 DOWNLOAD_CHUNK_BYTES = 8 * 1024 * 1024  # one read of the source body
-LAMBDA_MAX_FILE_BYTES = 8192 * 1024 * 1024   # the most a Lambda item downloads (spec 7.3; 10,240 MB of storage)
+LAMBDA_MAX_FILE_BYTES = 8192 * 1024 * 1024   # the most a Lambda item downloads (10,240 MB of storage)
 # The Lambda extractor's own deadline, below its 900 s function timeout so the item ends with its own result.
 LAMBDA_ITEM_SECONDS = 840.0
 # The Fargate extractor's deadline: the job attempt is 6,300 s; 300 s are left for the start and the uploads.
@@ -449,7 +449,7 @@ def _sanitised(value: Dict[Any, Any]) -> Dict[str, Any]:
 
 def table_columns(table: Dict[str, Any]) -> List[Tuple[str, str]]:
     """The ``(name, Hive type)`` columns of an extract table's parts: the declared columns, then the extractor
-    columns. Task 39 registers the same list."""
+    columns. The commit step registers the same list."""
     declared = [(column["name"], column["type"]) for column in table.get("columns") or []]
     names = {name for name, _ in declared}
     return declared + [(name, kind) for name, kind in EXTRACTOR_COLUMN_TYPES if name not in names]
@@ -640,7 +640,7 @@ def plan_identity(head: Dict[str, Any]) -> Optional[str]:
 
 
 def content_identity(head: Dict[str, Any], sha256_hex: Optional[str]) -> Optional[str]:
-    """The ``file_index.content_identity`` display value (spec 4.4): the display form of the same checksum the
+    """The ``file_index.content_identity`` display value: the display form of the same checksum the
     ``FILE#`` row carries (``dataCatalogKeys.display_content_identity`` of ``plan_identity``), else
     ``sha256:<hex>`` of the bytes read, else ``None``. It is never compared; the canonical form is."""
     canonical = plan_identity(head)
@@ -1322,14 +1322,15 @@ def _upload(s3: Any, bucket: str, run: Dict[str, Any], table_name: str, parts: L
         with open(path, "rb") as handle:
             try:
                 records.append(put_stamped_object(s3, bucket, key, handle, stamp, size=os.path.getsize(path),
-                                                  if_none_match=True))
+                                                  if_none_match=True, root=run["assetRoot"]))
                 continue
             except ObjectExists:
                 pass
         if _stamp_execution(s3, bucket, key) != stamp.get("vams-changeworkflowexecutionid"):
             raise _Skip(REASON_PART_NAME_COLLISION)
         with open(path, "rb") as handle:
-            records.append(put_stamped_object(s3, bucket, key, handle, stamp, size=os.path.getsize(path)))
+            records.append(put_stamped_object(s3, bucket, key, handle, stamp, size=os.path.getsize(path),
+                                                  root=run["assetRoot"]))
     return records
 
 
@@ -1372,7 +1373,7 @@ def _in_place_check(path: str, kind: str, table: Dict[str, Any], deadline: _Dead
     if kind == "jsonl":
         # JSON Lines is read by key and every column is nullable: inference makes the table the union of the
         # files' keys, so a file fits when its objects carry at least one declared key (a file with some keys, or
-        # an object without an optional key, is valid; live smoke D3). Only a file none of whose first
+        # an object without an optional key, is valid). Only a file none of whose first
         # JSONL_CHECK_ROWS objects names a declared column holds nothing the table can read.
         for number, row in enumerate(_read_jsonl(path, {"columns": [{"name": n} for n in declared]}, deadline)):
             if row:

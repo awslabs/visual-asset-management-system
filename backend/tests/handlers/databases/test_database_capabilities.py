@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""A database's allowed and default capability lists on create, update, get and list (spec 17.19), driven
+"""A database's allowed and default capability lists on create, update, get and list, driven
 only by synthetic probe capabilities.
 
 Create stores both lists inside `create_database()` (so bucket sync's direct call gets the same lists): the

@@ -1,12 +1,12 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""P10a review M7 (round 1) and M3 (round 2): the commit merges file_index as a stream whose memory does not grow
+"""The commit merges file_index as a stream whose memory does not grow
 with the row count, and a part above the row bound is refused with a named error before any row is read.
 
-Measured on the developer host (round 3, realistic width: a 60-character key, every string column filled, three
+Measured on the developer host (realistic width: a 60-character key, every string column filled, three
 topics per row), merge alone: 1,000,000 rows 306 MB peak in 1.5 s; 4,000,000 rows 304 MB in 5.4 s; 8,000,000 rows
-304 MB in 10.7 s. The round 2 whole-table merge peaked at 3,983 MB at 2,500,000 rows."""
+304 MB in 10.7 s. The earlier whole-table merge peaked at 3,983 MB at 2,500,000 rows."""
 
 import io
 import json
@@ -24,7 +24,7 @@ pytestmark = pytest.mark.unit
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 CHILD = os.path.join(TESTS_DIR, "sysdata_catalog_file_index_child.py")
 ROWS = 1_000_000
-# 70 % of the commit function's 4,096 MB is the ruling's ceiling; the streaming merge stays far below it.
+# 70 % of the commit function's 4,096 MB is the memory ceiling; the streaming merge stays far below it.
 PEAK_RSS_MB = 1024
 
 
@@ -72,7 +72,7 @@ def test_the_streaming_merge_drops_replaces_and_keeps_order(monkeypatch):
     s3 = _S3(_previous(module, ["/a", "/b", "/c", "/d", "/e"]))
     record, rows = module.merge_file_index_streaming(
         s3, "b", "old/", LOC, ["/b"], ["/d"], [{"relative_key": "/c"}, {"relative_key": "/bb"},
-                                               {"relative_key": "/z"}], {})
+                                               {"relative_key": "/z"}], {}, root="a1/")
     written = pq.read_table(io.BytesIO(s3.puts[0][1]))
     assert written.column("relative_key").to_pylist() == ["/a", "/bb", "/c", "/e", "/z"]
     assert rows == 5 and record["key"] == LOC + "part-all-00000.parquet"
@@ -82,9 +82,9 @@ def test_the_streaming_merge_drops_replaces_and_keeps_order(monkeypatch):
 def test_no_previous_part_writes_the_new_rows():
     module = load_local("fileIndex")
     s3 = _S3()
-    _, rows = module.merge_file_index_streaming(s3, "b", "old/", LOC, [], [], [{"relative_key": "/x"}], {})
+    _, rows = module.merge_file_index_streaming(s3, "b", "old/", LOC, [], [], [{"relative_key": "/x"}], {}, root="a1/")
     assert rows == 1
-    _, rows = module.merge_file_index_streaming(s3, "b", None, LOC, [], [], [], {})
+    _, rows = module.merge_file_index_streaming(s3, "b", None, LOC, [], [], [], {}, root="a1/")
     assert rows == 0 and len(s3.puts) == 2
 
 
@@ -93,7 +93,7 @@ def test_the_row_bound_is_read_from_the_footer_before_any_row(monkeypatch):
     monkeypatch.setattr(module, "FILE_INDEX_ROWS_LIMIT", 2)
     s3 = _S3(_previous(module, ["/a", "/b"]))
     with pytest.raises(module.FileIndexTooLarge) as raised:
-        module.merge_file_index_streaming(s3, "b", "old/", LOC, [], [], [{"relative_key": "/c"}], {})
+        module.merge_file_index_streaming(s3, "b", "old/", LOC, [], [], [{"relative_key": "/c"}], {}, root="a1/")
     assert s3.puts == []
     assert (raised.value.reason, raised.value.bound, raised.value.limit) == ("fileIndexTooLarge", "rows", 2)
 
@@ -102,7 +102,7 @@ def test_the_byte_bound_stops_the_download(monkeypatch):
     module = load_local("fileIndex")
     monkeypatch.setattr(module, "FILE_INDEX_READ_BYTES_LIMIT", 10)
     with pytest.raises(module.FileIndexTooLarge) as raised:
-        module.merge_file_index_streaming(_S3(_previous(module, ["/a"])), "b", "old/", LOC, [], [], [], {})
+        module.merge_file_index_streaming(_S3(_previous(module, ["/a"])), "b", "old/", LOC, [], [], [], {}, root="a1/")
     assert (raised.value.reason, raised.value.bound, raised.value.limit) == ("fileIndexTooLarge", "bytes", 10)
 
 

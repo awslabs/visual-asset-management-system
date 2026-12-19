@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The vendored pre-flight in use with the pipeline's own schema validator (spec 5.5)."""
+"""The vendored pre-flight in use with the pipeline's own schema validator."""
 
 import io
 import json

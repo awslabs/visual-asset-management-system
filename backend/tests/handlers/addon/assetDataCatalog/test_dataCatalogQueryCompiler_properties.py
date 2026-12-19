@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The compiler properties P1 to P9 (spec 8.7), run with hostile inputs. No test takes a pytest fixture, which
+"""The compiler's nine properties, run with hostile inputs. No test takes a pytest fixture, which
 ``@given`` refuses."""
 
 import dataclasses
@@ -85,7 +85,7 @@ def test_p2_no_literal_in_query_string(case):
         group = [tokens[i] for i in range(start, end)]
         positions = [token.text for token in group if token.kind == "NUMBER"]
         assert all(1 <= int(text) <= len(request.select) for text in positions)
-        # a position is written only for a select item that is a map key (round 5)
+        # a position is written only for a select item that is a map key
         assert all(request.select[int(text) - 1].ref is not None and request.select[int(text) - 1].ref.mapKey is not None
                    for text in positions)
         group_ids = {id(token) for token in group}

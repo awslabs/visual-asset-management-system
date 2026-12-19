@@ -1555,33 +1555,22 @@ describe("user guide", () => {
 });
 
 describe("changelog, revision history, and notices", () => {
-    // Pinned to the 2.7.0 release these notes describe. Development already carries the dated
-    // `## [2.8.0] (2027-02-26)` section that feature work for the next release adds its lines to, while
-    // the package version stays 2.7.0 until the version roll; the roll moves this pin.
-    const RELEASE_NOTES_VERSION = "2.7.0";
-    const version = RELEASE_NOTES_VERSION;
-    const packageVersion = (JSON.parse(readRepo("package.json")) as { version: string }).version;
+    const version = (JSON.parse(readRepo("package.json")) as { version: string }).version;
 
     test("control: the version is a 2.x release", () => {
         expect(version).toMatch(/^2\.\d+\.\d+$/);
     });
 
-    test("CHANGELOG.md's dated release headings start with the package version or a newer release", () => {
+    test("CHANGELOG.md's newest dated release heading is the package version", () => {
         const changelog = readRepo("CHANGELOG.md");
-        // A section for the next release (dated, or `(TBD)`) may sit above the one this package version
-        // ships; every heading above it names a newer version.
+        // An unreleased section (`## [x.y.z] (TBD)`, as development opens one for the next release) may sit
+        // above it; the newest heading that carries a date is the release this package version ships.
         const headings = [...changelog.matchAll(/^## \[(\d+\.\d+\.\d+)\] \(([^)]*)\)/gm)];
         const dated = headings.filter((heading) => /^\d{4}-\d{2}-\d{2}$/.test(heading[2]));
         expect(dated.length).toBeGreaterThan(1);
-        expect(packageVersion).toBe(version);
-        const shipped = headings.findIndex((heading) => heading[1] === version);
-        expect(shipped).toBeGreaterThanOrEqual(0);
-        expect(headings[shipped][2]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-        const asNumber = (v: string) => v.split(".").map(Number);
-        for (const heading of headings.slice(0, shipped)) {
-            const [a, b, c] = asNumber(heading[1]);
-            const [x, y, z] = asNumber(version);
-            expect(a * 1e6 + b * 1e3 + c).toBeGreaterThan(x * 1e6 + y * 1e3 + z);
+        expect(dated[0][1]).toBe(version);
+        for (const heading of headings.slice(0, headings.indexOf(dated[0]))) {
+            expect(heading[2]).toBe("TBD");
         }
         const release = section(changelog, `## [${version}]`);
         expect(release).toContain("### Major Change Summary:");

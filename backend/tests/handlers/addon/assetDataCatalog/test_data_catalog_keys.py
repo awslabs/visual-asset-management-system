@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Key derivation for the Asset Data Catalog: golden values over the spec vectors, the agreement with core's
+"""Key derivation for the Asset Data Catalog: golden values over fixed vectors, the agreement with core's
 asset-location arithmetic, and the module's purity."""
 
 import ast
@@ -234,11 +234,11 @@ def _assert_vendored_copy_matches(pipeline_dir: Path, canonical: Path) -> None:
 
 
 def test_the_vendored_pipeline_copy_is_byte_identical_once_the_pipeline_exists():
-    """Skips only while the pipeline directory does not exist (Task 38). Once it exists, a missing or differing
+    """Skips only while the pipeline directory does not exist. Once it exists, a missing or differing
     copy fails."""
     pipeline_dir = MODULE.parents[5] / "backendPipelines" / "system" / "assetDataCatalog"
     if not pipeline_dir.is_dir():
-        pytest.skip("the pipeline directory does not exist yet (Task 38)")
+        pytest.skip("the pipeline directory does not exist yet")
     _assert_vendored_copy_matches(pipeline_dir, MODULE)
 
 

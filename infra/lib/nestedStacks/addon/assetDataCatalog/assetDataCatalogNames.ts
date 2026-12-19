@@ -50,7 +50,7 @@ export function assetDataCatalogPartitionIndexName(keyNames: string[]): string {
     return `${ASSET_DATA_CATALOG_FILE_INDEX_PARTITION_INDEX}_${digest}`;
 }
 
-/** Name of the vended state-machine log group, shared with the catalog pipeline of a later slice. */
+/** Name of the vended state-machine log group, shared with the catalog pipeline. */
 export function assetDataCatalogStateMachineLogGroupName(config: Config.Config): string {
     return (
         "/aws/vendedlogs/VAMSStateMachine-AssetDataCatalog" +

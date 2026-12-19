@@ -8,7 +8,7 @@
  * folder and schema-file grants, the bucket object grants). `getConfig()` (through
  * `validateExternalAssetBuckets()`) rejects a prefix with an IAM wildcard (`*`, `?`), a policy variable (`${`)
  * or a control character, naming `baseAssetsPrefix`, instead of leaving a wildcard to a cdk-nag IAM5 failure at
- * synth and letting a policy variable into the grant (#2530, P10a review round 3 L1). The ConfigBuilder carries
+ * synth and letting a policy variable into the grant (#2530). The ConfigBuilder carries
  * the same rule.
  */
 
