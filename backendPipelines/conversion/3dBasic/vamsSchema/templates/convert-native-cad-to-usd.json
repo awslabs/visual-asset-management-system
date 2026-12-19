@@ -1,0 +1,117 @@
+{
+    "templateId": "convert-native-cad-to-usd",
+    "templateName": "Native CAD to USD",
+    "description": "Convert a native CAD file (Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC, IGES) to OpenUSD, keeping the assembly structure, and write it back to the asset. Only this template accepts these formats.",
+    "configFormat": "json",
+    "configBody": "{\"cadTemplate\":\"native\",\"outputType\":\"{{OUTPUT_FORMAT}}\",\"cadUpAxis\":\"{{CAD_UP_AXIS}}\",\"cadTessellation\":\"{{CAD_TESSELLATION}}\",\"cadMaterials\":\"{{CAD_MATERIALS}}\",\"cadMetadata\":\"{{CAD_METADATA}}\",\"cadInstancing\":\"{{CAD_INSTANCING}}\",\"cadComposition\":\"{{CAD_COMPOSITION}}\",\"cadConstraints\":\"{{CAD_CONSTRAINTS}}\",\"cadViewLayer\":\"{{CAD_VIEW_LAYER}}\"}",
+    "allowCustomEdit": false,
+    "inputInstructions": "Converts a native CAD file to OpenUSD with NVIDIA's CAD converter, on an AWS Batch job. Select the CAD file as the input file; the result is written back to the asset beside it, in a folder named after the model when it has textures.\n\nAccepted: Creo (.prt, .asm and versioned names such as part.prt.16), JT, CATIA V5 (.CATPart, .CATProduct, .cgr), SolidWorks (.sldprt, .sldasm), Inventor (.ipt, .iam), Solid Edge (.par, .psm), Parasolid (.x_t, .x_b, .xmt_txt, .xmt_bin), ACIS (.sat, .sab), MicroStation (.dgn), IFC (.ifc) and IGES (.igs, .iges). STEP (.step, .stp) is accepted too. Which CAD system wrote a .prt or .asm file is read from its content, not its name.\n\nAn assembly names its parts as separate files. Upload the parts into the same asset, in the same folders as the assembly, before you run it: a part that is missing is left out and listed in the run's results (native-cad-result.json), and a run with no geometry at all fails.\n\nEvery option is optional. An option left empty keeps the converter's own default. The options are checked before the file is downloaded, so an illegal combination (a .usdz output with a composition style other than none) is refused straight away.\n\nThe file's size is checked against the largest AWS Batch job the deployment allows, and a larger file is refused with the limit. This template needs the native CAD input switch of the deployment; without it the run is refused and says which setting an administrator changes.",
+    "tagSchema": [
+        {
+            "tagKey": "OUTPUT_FORMAT",
+            "type": "enum",
+            "required": false,
+            "default": ".usdc",
+            "enumValues": [".usdc", ".usda", ".usdz"],
+            "label": "Output format",
+            "description": ".usdc is binary, .usda is text, .usdz is a single file with its textures and needs the composition style left empty."
+        },
+        {
+            "tagKey": "CAD_UP_AXIS",
+            "type": "enum",
+            "required": false,
+            "default": "file",
+            "enumValues": ["file", "y", "z"],
+            "label": "Up axis",
+            "description": "Metadata only: the axis the result declares as up. file keeps the axis the converter reads from the file. The geometry is not rotated."
+        },
+        {
+            "tagKey": "CAD_TESSELLATION",
+            "type": "enum",
+            "required": false,
+            "enumValues": ["0", "1", "2", "3", "4"],
+            "label": "Tessellation level",
+            "description": "How finely curved surfaces are turned into triangles: 0 is the coarsest and 4 the finest. Leave empty for the converter's default."
+        },
+        {
+            "tagKey": "CAD_MATERIALS",
+            "type": "enum",
+            "required": false,
+            "enumValues": ["on", "off"],
+            "label": "Materials",
+            "description": "off writes the geometry without materials. Leave empty for the converter's default (materials on)."
+        },
+        {
+            "tagKey": "CAD_METADATA",
+            "type": "enum",
+            "required": false,
+            "enumValues": ["on", "off"],
+            "label": "Convert metadata",
+            "description": "on writes the CAD properties of each part into the USD. Leave empty for the converter's default."
+        },
+        {
+            "tagKey": "CAD_INSTANCING",
+            "type": "enum",
+            "required": false,
+            "enumValues": ["none", "reference", "instanceable-reference"],
+            "label": "Instancing style",
+            "description": "How repeated parts are written. Leave empty for the converter's default."
+        },
+        {
+            "tagKey": "CAD_COMPOSITION",
+            "type": "enum",
+            "required": false,
+            "enumValues": ["none", "reference", "payload"],
+            "label": "Composition style",
+            "description": "How the sub-assemblies of an assembly are written: none composes them into one layer, reference and payload keep each in its own layer. A .usdz output needs none or empty. Leave empty for the converter's default."
+        },
+        {
+            "tagKey": "CAD_CONSTRAINTS",
+            "type": "enum",
+            "required": false,
+            "enumValues": ["on", "off"],
+            "label": "Assembly constraints",
+            "description": "on reads the assembly constraints. Leave empty for the converter's default."
+        },
+        {
+            "tagKey": "CAD_VIEW_LAYER",
+            "type": "string",
+            "required": false,
+            "label": "View layer name",
+            "description": "Name of the CAD view layer to convert, for a format that has layers. At most 128 characters. Leave empty for the converter's default."
+        }
+    ],
+    "overrides": {
+        "inputFileFilters": {
+            "allow": [
+                "*.prt",
+                "*.asm",
+                "*.jt",
+                "*.catpart",
+                "*.catproduct",
+                "*.cgr",
+                "*.sldprt",
+                "*.sldasm",
+                "*.ipt",
+                "*.iam",
+                "*.par",
+                "*.psm",
+                "*.x_t",
+                "*.x_b",
+                "*.xmt_txt",
+                "*.xmt_bin",
+                "*.sat",
+                "*.sab",
+                "*.dgn",
+                "*.ifc",
+                "*.igs",
+                "*.iges",
+                "*.prt.*",
+                "*.asm.*",
+                "*.step",
+                "*.stp"
+            ],
+            "exclude": []
+        }
+    }
+}

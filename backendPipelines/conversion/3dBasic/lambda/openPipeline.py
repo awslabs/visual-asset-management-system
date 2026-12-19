@@ -160,6 +160,19 @@ def forced_tier(event):
     return tier, size
 
 
+def native_cad_configuration(event):
+    """The run's input configuration, which a CAD template marks (``cadTemplate``). ``None`` when there is none or it
+    cannot be read: the run is then refused as one that does not come from a CAD template."""
+    location = event.get("inputConfigurationS3Location", "")
+    if not location:
+        return None
+    try:
+        return manifestHelper.fetch_input_configuration(s3_client, location)
+    except Exception as e:
+        logger.warning(f"Input configuration unreadable for the CAD template check: {e}")
+        return None
+
+
 def conversion_request(event):
     """The request body the converter receives (the same fields the workflow's task body carries),
     with ``allowEscalation`` set by the state machine on the Lambda attempt. It also carries the
@@ -223,6 +236,12 @@ def lambda_handler(event, context):
     file_root, extension = os.path.splitext(input_s3_asset_files_uri)
     if native_cad:
         extension = cadFormats.cad_extension(input_s3_asset_files_uri)
+        # A CAD file converts only with the template written for its format: the run's configuration names it.
+        try:
+            cadFormats.check_template(input_s3_asset_files_uri, extension, native_cad_configuration(event))
+        except cadFormats.CadRefused as refusal:
+            abort_external_workflow(str(refusal), external_sfn_task_token, cause=str(refusal))
+            return {'statusCode': 400, 'body': {"message": str(refusal)}}
 
     logger.info("Checking for valid file")
     # Validate the extension against exact members of the comma-separated allow list. A containment
