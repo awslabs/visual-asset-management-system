@@ -27,6 +27,7 @@ import {
     useAllPipelines,
     useExecuteWorkflow,
     usePrefetchPipelineTemplates,
+    usePipelineTemplateOverrides,
 } from "../api/queries";
 import { resolvePipelineParams } from "./resolveTemplate";
 import { LAUNCH_OUTCOME_UNKNOWN_MESSAGE } from "../api/executions";
@@ -91,7 +92,7 @@ type InputFileFilters = { allow?: string[]; exclude?: string[] };
 // The effective-config merge lives in the pure resolveRestrictions module (a component module is the
 // wrong home for it: mocking this file in a test would strip the function out from under other
 // importers). Re-exported here because existing callers import it from the wizard.
-import { resolveEffectivePipelineConfig } from "./resolveRestrictions";
+import { resolveEffectivePipelineConfig, resolveStepConfig } from "./resolveRestrictions";
 
 export { resolveEffectivePipelineConfig };
 
@@ -291,6 +292,9 @@ export interface PipelineInputConstraints {
     /** False while this step requires a template that has not been chosen yet, so its overrides may
      *  still narrow the resolution. */
     templateKnown?: boolean;
+    /** The `overrides` of every template of the pipeline, used while the template is not yet known,
+     *  so a file one of them would accept is not reported as excluded before it is chosen. */
+    candidateTemplateOverrides?: Array<Record<string, any>>;
 }
 
 /**
@@ -353,8 +357,9 @@ export function validateInputSelection(
     // as the first step — it writes outputs a later step can read. A later step's own assetScope is
     // still judged against the selected entries that reach it, and a single-file later step is
     // refused when two or more selected files already pass its filters.
-    pipelineConstraints.forEach(({ label, systemConfig, templateOverrides }, position) => {
-        const effective = resolveEffectivePipelineConfig(systemConfig, templateOverrides);
+    pipelineConstraints.forEach((constraint, position) => {
+        const { label } = constraint;
+        const effective = resolveStepConfig(constraint);
         const arity = effective.inputFileArity || "one";
         // A 'none' pipeline never consumes files, whatever the workflow selected.
         if (arity === "none") return;
@@ -601,6 +606,9 @@ export const ExecuteWizardBody: React.FC<ExecuteWizardBodyProps> = ({
         [effectiveWorkflow.specifiedPipelines, pipelineData, databaseId]
     );
     usePrefetchPipelineTemplates(templatePrefetchTargets);
+    // The overrides of every template of each pipeline (the prefetch's own cache entries), so the Inputs
+    // step, which comes before the template step, offers a file any of them would accept.
+    const templateOverridesByPipeline = usePipelineTemplateOverrides(templatePrefetchTargets);
 
     // When the workflow allows output override and the selected inputs span more than one asset,
     // the output asset cannot be inferred from a single input asset, so it must be chosen explicitly
@@ -661,9 +669,16 @@ export const ExecuteWizardBody: React.FC<ExecuteWizardBodyProps> = ({
                     templateKnown:
                         !pipeline?.systemConfig?.requireTemplate ||
                         !!pipelineData[compositeKey]?.templateId,
+                    candidateTemplateOverrides: templateOverridesByPipeline[compositeKey],
                 };
             }),
-        [effectiveWorkflow.specifiedPipelines, pipelines, pipelineData, databaseId]
+        [
+            effectiveWorkflow.specifiedPipelines,
+            pipelines,
+            pipelineData,
+            databaseId,
+            templateOverridesByPipeline,
+        ]
     );
 
     // A disabled or archived workflow cannot run whatever is selected. The Inputs step is then its
@@ -707,6 +722,7 @@ export const ExecuteWizardBody: React.FC<ExecuteWizardBodyProps> = ({
                     systemConfig: c.systemConfig,
                     templateOverrides: c.templateOverrides,
                     templateKnown: c.templateKnown,
+                    candidateTemplateOverrides: c.candidateTemplateOverrides,
                 }))
             ),
         [effectiveWorkflow.systemConfig, pipelineInputConstraints]

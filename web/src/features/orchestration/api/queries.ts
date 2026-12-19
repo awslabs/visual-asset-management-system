@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
     useQuery,
+    useQueries,
     useInfiniteQuery,
     useMutation,
     useQueryClient,
@@ -362,6 +363,41 @@ export function useTemplate(databaseId: string, pipelineId: string, templateId: 
             ),
         enabled: !!databaseId && !!pipelineId && !!templateId,
     });
+}
+
+/**
+ * The `overrides` of every template of each target pipeline, keyed `databaseId:pipelineId`, read from the
+ * same query keys the template list and `usePrefetchPipelineTemplates` use (so no extra request). A
+ * pipeline whose list has not loaded, or failed, is absent from the result: its step then resolves
+ * against the pipeline's own rules, as before. Templates without overrides contribute an empty object,
+ * which reads as "the pipeline's own list".
+ */
+export function usePipelineTemplateOverrides(
+    targets: Array<{ databaseId: string; pipelineId: string }>
+): Record<string, Array<Record<string, any>>> {
+    const results = useQueries({
+        queries: targets.map(({ databaseId, pipelineId }) => ({
+            queryKey: qk.templates(databaseId, pipelineId),
+            queryFn: () =>
+                callService<Template[]>(() =>
+                    pipelineService.listTemplates(databaseId, pipelineId)
+                ),
+            enabled: !!databaseId && !!pipelineId,
+        })),
+    });
+    const signature = JSON.stringify(results.map((r) => r.dataUpdatedAt));
+    return useMemo(() => {
+        const byPipeline: Record<string, Array<Record<string, any>>> = {};
+        targets.forEach(({ databaseId, pipelineId }, index) => {
+            const templates = results[index]?.data;
+            if (!Array.isArray(templates)) return;
+            byPipeline[`${databaseId}:${pipelineId}`] = templates.map(
+                (template) => template.overrides || {}
+            );
+        });
+        return byPipeline;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [signature, JSON.stringify(targets.map((t) => [t.databaseId, t.pipelineId]))]);
 }
 
 /**

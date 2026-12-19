@@ -330,12 +330,15 @@ class TestOpenPipelineRefusesACadFileUnderAnotherTemplate:
             assert module.lambda_handler(event, MagicMock())["statusCode"] == 200
         fetch.assert_called_once_with(module.s3_client, "s3://aux/config.json")
 
-    def test_an_unreadable_configuration_is_refused_not_started(self):
+    def test_an_unreadable_configuration_is_reported_as_unreadable_not_as_a_wrong_template(self):
         module = _open("true", "false")
         module.native_cad_configuration = module.real_native_cad_configuration
         event = _event("a.sldprt")
         event["inputConfigurationS3Location"] = "s3://aux/config.json"
         with patch.object(module.manifestHelper, "fetch_input_configuration", side_effect=RuntimeError("denied")):
             response = module.lambda_handler(event, MagicMock())
-        assert response["statusCode"] == 400
+        assert response["statusCode"] == 500
+        assert "could not be read" in response["body"]["message"]
+        assert "template" not in response["body"]["message"]
         module.sfn.start_execution.assert_not_called()
+        module.sfn.send_task_failure.assert_called_once()

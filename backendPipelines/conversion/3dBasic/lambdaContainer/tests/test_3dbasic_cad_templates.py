@@ -139,9 +139,14 @@ class TestTheFiltersAndTheMarker:
     def test_the_template_filter_is_the_native_cad_set_plus_step_and_versioned_creo_names(self):
         allow = _template()["overrides"]["inputFileFilters"]["allow"]
         assert {p[1:] for p in allow if p.count(".") == 1} == set(cad_formats.NATIVE_CAD_EXTENSIONS) | STEP
-        assert {p for p in allow if p.count(".") == 2} == {"*.prt.*", "*.asm.*"}
+        assert {p for p in allow if p.count(".") == 2} == {
+            f"*.{ext}." + "[0-9]" * digits for ext in ("prt", "asm") for digits in range(1, 5)}
         assert _template()["overrides"]["inputFileFilters"]["exclude"] == []
         assert set(_template()["overrides"]) == {"inputFileFilters"}
+
+    def test_the_template_says_the_cad_options_do_not_apply_to_step(self):
+        text = _template()["inputInstructions"] + _template()["description"]
+        assert "STEP" in text and "do not apply" in text
 
     def test_the_filter_has_no_autocad_or_revit_extension(self):
         allow = {p[1:] for p in _template()["overrides"]["inputFileFilters"]["allow"] if p.count(".") == 1}

@@ -161,16 +161,13 @@ def forced_tier(event):
 
 
 def native_cad_configuration(event):
-    """The run's input configuration, which a CAD template marks (``cadTemplate``). ``None`` when there is none or it
-    cannot be read: the run is then refused as one that does not come from a CAD template."""
+    """The run's input configuration, which a CAD template marks (``cadTemplate``). ``None`` when the run names
+    none (it is then refused as one that does not come from a CAD template). A configuration that cannot be
+    read raises, and the caller reports that, not a wrong template."""
     location = event.get("inputConfigurationS3Location", "")
     if not location:
         return None
-    try:
-        return manifestHelper.fetch_input_configuration(s3_client, location)
-    except Exception as e:
-        logger.warning(f"Input configuration unreadable for the CAD template check: {e}")
-        return None
+    return manifestHelper.fetch_input_configuration(s3_client, location)
 
 
 def conversion_request(event):
@@ -238,7 +235,16 @@ def lambda_handler(event, context):
         extension = cadFormats.cad_extension(input_s3_asset_files_uri)
         # A CAD file converts only with the template written for its format: the run's configuration names it.
         try:
-            cadFormats.check_template(input_s3_asset_files_uri, extension, native_cad_configuration(event))
+            configuration = native_cad_configuration(event)
+        except Exception as e:
+            # A read error is not a wrong template: say what failed, so the run can be started again.
+            logger.exception(e)
+            message = ("The run's configuration could not be read, so the native CAD input was not "
+                       "checked or started. Run the workflow again.")
+            abort_external_workflow(message, external_sfn_task_token, cause=message)
+            return {'statusCode': 500, 'body': {"message": message}}
+        try:
+            cadFormats.check_template(input_s3_asset_files_uri, extension, configuration)
         except cadFormats.CadRefused as refusal:
             abort_external_workflow(str(refusal), external_sfn_task_token, cause=str(refusal))
             return {'statusCode': 400, 'body': {"message": str(refusal)}}
