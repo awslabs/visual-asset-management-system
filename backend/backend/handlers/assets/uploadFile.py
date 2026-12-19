@@ -2974,8 +2974,9 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
                     executable_header = uploadHeaderIsExecutable(
                         bucket_name, temp_s3_key, head_response.get('ContentLength'))
                 except Exception as e:
-                    # A read error is not a verdict on the content: the file fails, the staged
-                    # object stays so the upload can be completed again.
+                    # A read error is not a verdict on the content: the file fails and the staged
+                    # object stays, but this upload cannot be completed again (a completed
+                    # multipart upload answers NoSuchUpload), so the file is uploaded again.
                     logger.exception(f"Could not read the header of {temp_s3_key}: {e}")
                     file_results.append(FileCompletionResult(
                         relativeKey=file.relativeKey,
