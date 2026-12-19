@@ -766,7 +766,7 @@ def test_a_removed_asset_reenabled_clears_the_old_markers(enable):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Smoke E F3: the delete-marked file_index part
+# The delete-marked file_index part
 # ---------------------------------------------------------------------------------------------------------------
 
 def test_a_delete_marked_file_index_part_is_restored_by_prune(enable, prune_stub):

@@ -114,7 +114,7 @@ describe("the prune function", () => {
         }
     );
 
-    test("grants the section 3.5 row and nothing wider", () => {
+    test("grants the design row and nothing wider", () => {
         const s = assetDataCatalogSynth("commercial");
         const statements = allowStatements(s, roleIdOf(pruneFunction(s)));
 

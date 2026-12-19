@@ -173,7 +173,7 @@ def test_a_recorded_failure_is_a_failed_report():
 
 
 def test_files_left_out_after_a_final_failure_are_counted():
-    # Live smoke F6: the plan's skippedPreviouslyFailed reaches the report.
+    # The plan's skippedPreviouslyFailed reaches the report.
     s = state()
     s["counts"]["skippedPreviouslyFailed"] = 3
     assert build(s)["files"]["skippedPreviouslyFailed"] == 3

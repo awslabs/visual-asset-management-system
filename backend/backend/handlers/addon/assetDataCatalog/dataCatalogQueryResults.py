@@ -60,7 +60,7 @@ RESULTS_WIRE_CEILING = 5632 * 1024
 # The most one request asks Athena for, estimated from the columns before the call.
 RESULTS_FETCH_BUDGET_BYTES = 16 * 1024 * 1024
 MAX_SAFE_INTEGER = 2**53 - 1
-# The form in which Athena returns "$path" for a table whose Location is written raw (spike S0a and S0b, P-PATH.1:
+# The form in which Athena returns "$path" for a table whose Location is written raw (probes, 2026-12-11:
 # the key comes back raw, spaces, plus signs, accents and hash signs included). No percent-decoding is applied.
 IN_PLACE_PATH_ENCODING = "raw"
 RESULTS_NOT_READY_MESSAGE = "Query results are available only after the query succeeds"
@@ -409,7 +409,7 @@ def results_response(record: Dict[str, Any], page: ResultsPage, *, post_filter: 
 
 def path_to_key(path: str, bucket_name: str, encoding: Optional[str] = None) -> Optional[str]:
     """The object key of an Athena ``"$path"`` value, or ``None`` when the path is not in the asset's bucket. The
-    ``raw`` form (what Athena returns for a raw Location, spike P-PATH.1) is the key as it stands; the
+    ``raw`` form (what Athena returns for a raw Location, as probed) is the key as it stands; the
     ``percentEncoded`` form is decoded with ``unquote``, never ``unquote_plus``, so a ``+`` stays a plus."""
     if not isinstance(path, str):
         return None

@@ -15,7 +15,7 @@ Two rules run through the whole module:
 * An error message never echoes a value the caller sent. The text is the dotted location plus Pydantic's message,
   which names a constraint and not the offending value (``format_validation_error``).
 * A pattern that ends in ``$`` also matches before a final newline. Patterns here end in ``\\Z``, and the schema
-  document's JSON Schema patterns keep the spec text and are re-checked with ``re.fullmatch`` (rule
+  document's JSON Schema patterns keep the documented text and are re-checked with ``re.fullmatch`` (rule
   ``patternFullMatch``).
 """
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The pipeline's asset root agrees with the backend's and with the manifest's, and the eligibility constants
-follow the S0a record."""
+follow the Athena probe record."""
 
 import importlib.util
 from pathlib import Path
@@ -76,7 +76,7 @@ ROOTS = ["assets/a1/", "assets/_tmp/a1/", "assets/.x/a1/", "assets/a_1/", "asset
 
 
 def test_eligibility_location_constants_follow_the_s0a_record():
-    # S0a (2026-12-11): P1 and P2 read, so a hidden root segment is supported; no character is unreadable.
+    # Athena probe (2026-12-11): both roots read, so a hidden root segment is supported; no character is unreadable.
     assert lane.HIDDEN_ROOT_SEGMENTS_SUPPORTED is True
     assert lane.UNSUPPORTED_LOCATION_CHARACTERS == ()
     assert catalogLayout.LOCATION_ENCODING == "raw"

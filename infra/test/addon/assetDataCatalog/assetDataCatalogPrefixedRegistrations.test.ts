@@ -84,7 +84,7 @@ const CELLS: [string, boolean, boolean][] = [
     ["Fargate extractor and key", true, true],
 ];
 
-describe("prefixed external asset bucket registrations (P10a round 2 H1)", () => {
+describe("prefixed external asset bucket registrations", () => {
     test.each(CELLS)("%s: no Nag error anywhere in the app", (label, kms, fargate) => {
         const s = synthTemplate("commercial", {
             nag: true,
@@ -170,7 +170,7 @@ describe("prefixed external asset bucket registrations (P10a round 2 H1)", () =>
     });
 });
 
-describe("the schema-file Nag suppression patterns (P10a review round 3 L2)", () => {
+describe("the schema-file Nag suppression patterns", () => {
     const patterns = CATALOG_SCHEMA_NAG_APPLIES_TO.map(({ regex }) => {
         const body = regex.slice(1, regex.lastIndexOf("/"));
         return new RegExp(body);

@@ -23,7 +23,7 @@ either enables an empty asset, re-registers the stored Glue tables under the com
 Every state write is conditional on the ``generation`` that was read, so two reconcilers (or a reconciler and a commit)
 never overwrite each other; a lost race is read again, up to ``MAX_RECONCILE_ATTEMPTS`` times, then reported.
 Nothing here deletes an S3 object: a deregistration removes Glue entries and catalog-state rows only, so a user's
-file is never touched, and ``catalog/`` files are kept or purged by the asset delete (KF-C6). The enable half
+file is never touched, and ``catalog/`` files are kept or purged by the asset delete. The enable half
 reads S3 (a prefix listing, the ``catalog/`` folder's versions and ``schema.json``) and writes nothing to it.
 
 Logs carry message ids, database and asset ids, execution ids and counts, never a record, a body or an image.
@@ -283,7 +283,7 @@ def _now_epoch() -> float:
 # --------------------------------------------------------------------------------------------------------------
 
 def derive_desired_state(live_row: Optional[dict], deleted_row: Optional[dict]) -> Tuple[str, Optional[str]]:
-    """The §6.6 table. It reads the live row's ``assetCapabilities`` as a level, never as a change: a MODIFY stream
+    """The routing table of the asset stream. It reads the live row's ``assetCapabilities`` as a level, never as a change: a MODIFY stream
     record carries only the new image, so what was removed cannot be read from it."""
     if live_row is not None:
         if DATA_CATALOG_INDEXABLE_CAPABILITY_ID in (live_row.get("assetCapabilities") or []):
@@ -600,7 +600,7 @@ def _reregister(clients: AssetSyncClients, database_id: str, asset_id: str, buck
 
 
 def _restore_index_part(clients: AssetSyncClients, database_id: str, asset_id: str) -> bool:
-    """The ``file_index`` part is a delete marker (smoke E F3): the prune function copies the newest catalog-stamped
+    """The ``file_index`` part is a delete marker: the prune function copies the newest catalog-stamped
     version into a new run folder. When there is none it records a whole-asset run, which is then sent here (the
     reconcile sweep also sends one). Returns ``True`` when a whole-asset run is on its way."""
     answer = dataCatalogFileRouting.invoke_prune(
@@ -965,7 +965,7 @@ def _audit(operation: str, database_id: str, asset_id: str, failed: bool = False
 
 
 class _Lease:
-    """The commit lease (AD-13) held while Glue and the rows are cleaned, so a commit or prune cannot interleave
+    """The commit lease held while Glue and the rows are cleaned, so a commit or prune cannot interleave
     with the cleanup. A lease another owner holds raises ``CommitLeaseHeld``; the record is redelivered."""
 
     def __init__(self, clients: AssetSyncClients, database_id: str, asset_id: str):
@@ -1144,7 +1144,7 @@ def _from_asset_table(message: Dict[str, Any]) -> bool:
 
 
 def _modify_agrees_with_record(message: Dict[str, Any], database_id: str, asset_id: str) -> bool:
-    """RC-45: a MODIFY whose new image agrees with the ``ASSET`` record (the capability present on an ``enabled``
+    """A MODIFY whose new image agrees with the ``ASSET`` record (the capability present on an ``enabled``
     record, or absent on a missing or ``deregistered`` one) changes nothing the reconciler reads; most asset writes
     are provenance stamps. It costs one catalog-state read and no Glue call."""
     if message.get("eventName") != "MODIFY":

@@ -463,7 +463,7 @@ def count_readable_cataloged_assets(claims_and_roles: Dict[str, Any], database_i
     same rules as ``build_database_scope`` to each candidate (database GET, classification, a live non-archived
     row that carries the capability, and ``enforce(asset, GET)`` for a PARTIAL caller) and so never counts an
     asset the caller may not read, whatever the class. It does not read the compliance state: a quarantined asset
-    is catalogued, and quarantine applies to what a query returns (spec L-33). Raises
+    is catalogued, and quarantine applies to what a query returns. Raises
     ``DataCatalogScopeForbidden`` and ``DataCatalogScopeUnavailable`` as the builder does."""
     if isinstance(max_assets, bool) or not isinstance(max_assets, int) or max_assets < 1:
         raise ValueError("max_assets must be a positive integer")

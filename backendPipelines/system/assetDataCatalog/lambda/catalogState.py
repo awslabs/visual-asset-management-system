@@ -165,8 +165,7 @@ REPROCESS_RECORD_PREFIX = "REPROCESS#"
 
 def clear_reprocess_markers(table: Any, database_id: str, asset_id: str, run_id: Optional[str],
                             relative_file_key: Optional[str] = None) -> None:
-    """Clear the reprocess markers A3 wrote for ``run_id`` once that run ended with a recorded failure (live smoke
-    F3): ``pendingReprocessRunId``/``pendingReprocessSince`` on the ``ASSET`` record and, for a single-file run, the
+    """Clear the reprocess markers A3 wrote for ``run_id`` once that run ended with a recorded failure: ``pendingReprocessRunId``/``pendingReprocessSince`` on the ``ASSET`` record and, for a single-file run, the
     marker of its ``REPROCESS#`` record. Each update is conditioned on the marker naming this run, so a newer
     request's marker is left alone; a marker that is gone is not an error."""
     if not run_id:

@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset Data Catalog query lifecycle (A6, A7; 9.4, 9.6): start, list-free status, cancel, and the
+"""Asset Data Catalog query lifecycle (A6, A7): start, list-free status, cancel, and the
 scheduled reaper, and the two reads of a finished query: A8 (results, paged) and A9 (file identities). The pure
 parts of A8 and A9 are in ``dataCatalogQueryResults``.
 
@@ -1484,7 +1484,7 @@ def _page_filter(record: Dict[str, Any], claims_and_roles: Dict[str, Any]) -> re
 def _finished_record(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query_id: str, deadline: _Deadline,
                      *, resolve: bool) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]],
                                                 Optional[Dict[str, Any]], Optional[APIGatewayProxyResponseV2]]:
-    """The checks A8 and A9 share, in the spec's order: the caller's own live record, Tier 2 on its stored scope
+    """The checks A8 and A9 share, in this order: the caller's own live record, Tier 2 on its stored scope
     (``_owned_record``), the quarantine refusal of an asset scope, for A9 on an asset scope the asset's bucket
     registration (the core 409), then the observation of the query and the state checks. Returns the observed record,
     the asset row and the registration (A9 on an asset scope only), or a response."""

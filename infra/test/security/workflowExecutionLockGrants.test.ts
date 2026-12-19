@@ -37,8 +37,7 @@ const EXPECTED: Record<string, string[]> = {
 const LAUNCHER: Record<string, string[]> = {
     VectorIndexingsystemWorkflowLauncherServiceRole: ["dynamodb:BatchGetItem"],
 };
-// The same read by an add-on's system-pipeline launcher before it calls executeWorkflow (the Asset Data Catalog's,
-// throughput item 4). Present where that add-on is on.
+// The same read by an add-on's system-pipeline launcher before it calls executeWorkflow (the Asset Data Catalog's). Present where that add-on is on.
 const ADDON_LAUNCHER: Record<string, string[]> = {
     AssetDataCatalogLaunchercatalogLauncherServiceRole: ["dynamodb:BatchGetItem"],
 };

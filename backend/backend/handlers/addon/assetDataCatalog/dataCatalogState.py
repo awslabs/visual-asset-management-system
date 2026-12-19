@@ -383,7 +383,7 @@ def resend_pending_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_u
     ``min_age_seconds``, or stamped longer ago than a launch can live). A run another function recorded (the prune
     function records one when it has no version of the ``file_index`` part to restore) has no stamp, so with no
     ``min_age_seconds`` it is sent at once. A launch already stamped as sent is not sent again: before this rule
-    every asset-table write re-sent a pending run, and each copy waited for a slot (load test P3). Returns ``True``
+    every asset-table write re-sent a pending run, and each copy waited for a slot (a load test showed it). Returns ``True``
     when a launch was sent."""
     record = get_asset_record(table, database_id, asset_id)
     return resend_lost_launches(table, sqs_client, launcher_queue_url, database_id, asset_id, record, now_epoch,
@@ -414,7 +414,7 @@ def _epoch_of_iso_any(value: Any) -> Optional[float]:
 def request_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, database_id: str, asset_id: str,
                             reason: str, now_iso: str, event_time: Optional[str] = None,
                             delay_seconds: int = 0) -> str:
-    """Request a whole-asset run for a change of the asset (throughput item 2, per-asset micro-batching).
+    """Request a whole-asset run for a change of the asset (per-asset micro-batching).
 
     At most one run is in flight per asset (the pending run once it has ``plannedAt``) and one waits (the pending run
     before it lists the asset, or the ``next`` run while the pending one is in flight); every change that arrives
@@ -468,7 +468,7 @@ def request_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str
     return SENT_UNRECORDED
 
 
-# What the launcher decides from the ASSET record before it calls executeWorkflow (throughput items 2 and 3).
+# What the launcher decides from the ASSET record before it calls executeWorkflow.
 GATE_LAUNCH = "launch"
 GATE_DUPLICATE = "duplicate"
 GATE_ASSET_BUSY = "assetBusy"
@@ -686,7 +686,7 @@ def catalog_status(asset_record: Optional[dict], capability_present: bool, now_e
     ``database_created_at`` is the Glue database's creation time (``catalog_instance_id`` form), when the caller could
     read it, and ``database_unreadable`` says it tried and could not. An ``enabled`` record whose last commit
     (``lastCatalogCompletedAt``) is older than the database was committed into a database that no longer exists (the
-    add-on was switched off and on, smoke F14): its tables are gone, so the answer is ``building`` until a run
+    add-on was switched off and on): its tables are gone, so the answer is ``building`` until a run
     commits into the new one or asset sync registers the stored tables again (a reprocess does the same). Both put the
     tables in the current database, and each leaves its time on the record: ``lastCatalogCompletedAt`` for a commit
     and ``tablesRegisteredAt`` for a re-registration that started no run (the coverage diff found nothing to do), so

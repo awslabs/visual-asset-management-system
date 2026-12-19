@@ -88,7 +88,7 @@ export const CATALOG_COMMIT_GLUE_PARTITION_ACTIONS = [
  * `glue:UpdatePartition`: proven on a live deployment (a live test: clone roles with the commit policy were denied
  * `glue:UpdatePartition` on the catalog; the same role with it succeeded). `BatchDeletePartition` is granted
  * `glue:DeletePartition` by the same rule (not yet proven live: the smoke only met a missing partition, which answers
- * EntityNotFound before the check). `BatchCreatePartition` needed nothing more live (smoke D W1). The pipeline test
+ * EntityNotFound before the check). `BatchCreatePartition` needed nothing more live. The pipeline test
  * `test_sysdata_catalog_glue_grants.py` holds the same map and fails when a Glue call lacks a grant.
  */
 export const CATALOG_GLUE_DEPENDENT_ACTIONS: Record<string, string[]> = {

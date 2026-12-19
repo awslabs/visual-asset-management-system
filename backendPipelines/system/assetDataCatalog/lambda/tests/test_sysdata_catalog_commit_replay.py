@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 
 """The commit's steps after the guard are replayed, a commit that
-cannot finish is taken back, add-on off and on restores the Glue tables, and the medium and low findings of the earlier
+cannot finish is taken back, add-on off and on restores the Glue tables, and the findings of the earlier
 static review. Each test fails on the code before the fix."""
 
 import json
@@ -54,7 +54,7 @@ def fail_rows(world, times):
     return calls
 
 
-# -- D5 ----------------------------------------------------------------------------------------------------------
+# -- steps after the guard are replayed ------------------------------------------------------------------------------
 
 def test_a_failed_row_write_after_the_guard_is_replayed_to_completion(make):
     world = committed_world(make)
@@ -156,7 +156,7 @@ def test_the_state_machine_retries_the_replay_name():
     assert int(re.search(r"^REPLAY_MAX_RETRIES = (\d+)$", source, re.M).group(1)) == attempts
 
 
-# -- D6 ----------------------------------------------------------------------------------------------------------
+# -- a stored table row counts only while Glue holds the table -------------------------------------------------------
 
 IN_PLACE_SCHEMA = {"schemaVersion": 1, "tables": [
     {"name": "d", "source": "inPlace", "format": "csv", "location": "d/", "match": ["d/*.csv"],
@@ -207,7 +207,7 @@ def test_a_table_still_in_glue_is_not_written_again(pipeline):
     assert pipeline.glue.named("create_table") == [] and pipeline.glue.named("update_table") == []
 
 
-# -- M2 ----------------------------------------------------------------------------------------------------------
+# -- which check results take an inPlace table offline ---------------------------------------------------------------
 
 @pytest.mark.parametrize("reason, status, unreadable", [
     ("schemaIncompatible", "failed", True), ("emptyFile", "skipped", True), ("unreadableFile", "skipped", True),
@@ -221,7 +221,7 @@ def test_only_a_reason_that_proves_a_corrupt_file_takes_a_parquet_table_offline(
     assert checked["anyFailed"] is unreadable
 
 
-# -- L2, L9, L10 -------------------------------------------------------------------------------------------------
+# -- orphaned inPlace tables, validated deleteTables, a missing plan object ------------------------------------------
 
 def test_an_inplace_table_a_killed_invocation_registered_is_deleted_when_the_asset_is_gone(make):
     class Killed(BaseException):
@@ -265,7 +265,7 @@ def test_the_intent_names_to_delete_are_validated(make):
     assert world.glue.named("delete_table") == []
 
 
-# -- L4 (the Glue fake as strict as the service) -----------------------------------------------------------------
+# -- the Glue fake as strict as the service --------------------------------------------------------------------------
 
 @pytest.mark.parametrize("call, kwargs", [
     ("update_partition", {"PartitionValueList": ["a", "b"]}),
@@ -309,7 +309,7 @@ def run_to_undo(world, state):
 
 
 def deny_row_deletes(world):
-    """Every DynamoDB batch write is denied from now on (the live fault of smoke F)."""
+    """Every DynamoDB batch write is denied from now on (a fault seen on a live run)."""
     real = world.states
 
     class Denied:

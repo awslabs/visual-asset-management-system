@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Key derivation for the Asset Data Catalog: golden values over the spec vectors, the agreement with core's
+"""Key derivation for the Asset Data Catalog: golden values over fixed vectors, the agreement with core's
 asset-location arithmetic, and the module's purity."""
 
 import ast

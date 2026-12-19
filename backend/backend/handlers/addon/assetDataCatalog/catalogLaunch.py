@@ -31,7 +31,7 @@ from common.workflows import systemPipelines as sp
 # The system trigger value every catalog run is recorded under. Not passed through the environment.
 ASSET_DATA_CATALOG_SYSTEM_TRIGGER = "System-AssetDataCatalog"
 SYSTEM_LAUNCH_SCHEMA_VERSION = 1
-# The launch reasons, in the order of the spec's table. A literal tuple: the pipeline's tests read it with
+# The launch reasons, in a fixed order. A literal tuple: the pipeline's tests read it with
 # ast.literal_eval.
 LAUNCH_REASONS = ("upload", "coalesced", "schemaChange", "catalogEdit", "capabilityEnabled", "reprocess",
                   "reconcile")
@@ -40,7 +40,7 @@ RESPONSE_LAUNCHED, RESPONSE_CONFLICT, RESPONSE_REJECTED, RESPONSE_WAIT, RESPONSE
     "launched", "conflict", "rejected", "wait", "retry")
 
 # Defers of a whole-asset launch that met a held lock: 30, 60, then 120 s (each jittered to between half and all of
-# it), at most MAX_DEFERS times (about 17 minutes in all), then the DLQ (throughput item 5; was 30 s doubling to 480 s,
+# it), at most MAX_DEFERS times (about 17 minutes in all), then the DLQ (it was 30 s doubling to 480 s,
 # five times).
 MAX_DEFERS = 10
 # Waits for a free slot or for the asset's run in flight: the same jittered 30, 60, then 120 s. Past MAX_SLOT_WAITS
@@ -100,7 +100,7 @@ _NonNegativeInt = conint(strict=True, ge=0)
 
 class CatalogLaunchMessageModel(BaseModel, extra='forbid'):
     """Message v1. Strict: an unknown key, a coerced number (``true``, ``"1"``) or an out-of-range text is
-    invalid and goes to the DLQ. It has no ``triggerType`` field (RC-26) and no workflow, pipeline, template
+    invalid and goes to the DLQ. It has no ``triggerType`` field and no workflow, pipeline, template
     or conflict field: those come only from the launcher's environment, so a message that names one is
     refused, never ignored."""
     schemaVersion: StrictInt
@@ -198,7 +198,7 @@ def _execute_body(message: CatalogLaunchMessageModel, pipeline_id: str, template
 def build_execute_event(message: CatalogLaunchMessageModel, *, workflow_database_id: str, workflow_id: str,
                         pipeline_id: str, template_id: str, slot_count: int,
                         slot_candidates: Optional[List[int]] = None) -> Dict[str, Any]:
-    """The executeWorkflowV2 cross-call: a marked system-pipeline launch (L-6, RC-28). The body carries no
+    """The executeWorkflowV2 cross-call: a marked system-pipeline launch. The body carries no
     conflict field, reuse hint or template tags."""
     return {
         "requestContext": {"http": {"method": "POST",

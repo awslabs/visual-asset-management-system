@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Every DynamoDB call the asset reconciler makes, per table, is one its role is granted (RC-55).
+"""Every DynamoDB call the asset reconciler makes, per table, is one its role is granted.
 
 ``ASSET_SYNC_GRANTS`` mirrors ``ASSET_SYNC_DYNAMO_CALLS`` in
 ``infra/lib/nestedStacks/addon/assetDataCatalog/lambdaBuilder/assetDataCatalogFunctions.ts``, the exact DynamoDB

@@ -114,7 +114,7 @@ def has_dot_segment(relative_key: str) -> bool:
 
 def is_uncatalogable_path(relative_key: str) -> bool:
     """A path the catalog cannot key: an empty segment (``//``) or a ``.`` or ``..`` segment. Such a path is left out
-    of a run and recorded as a skip; it never ends a run. The spec's skip table has one reason for a path that
+    of a run and recorded as a skip; it never ends a run. There is one skip reason for a path that
     cannot be keyed, ``emptySegment``, and that reason is used for both."""
     return has_empty_segment(relative_key) or has_dot_segment(relative_key)
 

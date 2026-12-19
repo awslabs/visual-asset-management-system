@@ -16,7 +16,7 @@ Readers (the caller's ``s3`` adapters):
   size.
 * ``read_object(file, max_bytes) -> bytes``: at most the first ``max_bytes`` bytes of the listed file version.
 
-Decisions the spec leaves open (also in the catalog pipeline page):
+Decisions the format rules leave open (also in the catalog pipeline page):
 
 * A file at the asset root forms no table: a table ``location`` is a non-empty folder inside the asset and the
   schema cannot name the root. Such a file is in ``unmatched_files`` (``file_index`` only).
@@ -696,7 +696,7 @@ def _read_jsonl(file: ListedFile, read_object) -> _Columns:
     if _tree_size(row_nodes.values(), TYPE_NODE_LIMIT) > TYPE_NODE_LIMIT:
         raise _Skip(REASON_UNREADABLE)
     # Any conflict (1 with "a", 1 with 1.5, mixed array elements) keeps the table out of place, in one file as
-    # across files: a string column over non-string JSON values has no spike evidence.
+    # across files: a string column over non-string JSON values has no live evidence.
     exact = builder.exact and not builder.duplicate_keys and not merger.conflict
     return _Columns(names=order, nodes=[row_nodes[name] for name in order], exact=exact)
 

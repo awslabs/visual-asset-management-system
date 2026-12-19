@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The asset's commit lease (AD-13): one conditional ``UpdateItem`` on the ``ASSET`` record.
+"""The asset's commit lease: one conditional ``UpdateItem`` on the ``ASSET`` record.
 
 The commit, the prune function and the reconciler's re-registration take it; a held lease raises
 ``CommitLeaseHeld`` at once, which the state machine's retrier on CommitTask retries (12 attempts, the machine's time

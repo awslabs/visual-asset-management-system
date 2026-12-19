@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""CatalogGateTask: one test per row of the spec's gate table, the order of the rows, and the open-run entry
+"""CatalogGateTask: one test per row of the gate table, the order of the rows, and the open-run entry
 (moto S3 and DynamoDB)."""
 
 import json
@@ -404,7 +404,7 @@ def test_a_hidden_segment_is_refused_when_the_rule_is_switched_back(world):
 def test_unsupported_location_character(world):
     world.asset(assetLocation={"Key": "assets/day 1/a1/"})
     state = world.state(assetRootS3Key="assets/day 1/a1/")
-    assert "run" in world.run(state)  # S0a: no character is unreadable
+    assert "run" in world.run(state)  # the Athena probe found no unreadable character
     with mock.patch.object(world.module.catalogLayout, "UNSUPPORTED_LOCATION_CHARACTERS", (" ",)):
         refused(world.run(state), "DataCatalogAssetLocationNotSupported")
 

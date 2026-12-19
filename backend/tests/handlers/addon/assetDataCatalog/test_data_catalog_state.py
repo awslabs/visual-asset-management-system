@@ -321,7 +321,7 @@ def test_sent_message_is_a_valid_v1_whole_asset_launch(table):
 
 
 def test_a_non_ascii_asset_id_is_recorded_and_launched(table):
-    # Recorded for the owner decision on non-ASCII ids: nothing in this slice refuses one.
+    # Recorded for the owner decision on non-ASCII ids: nothing here refuses one.
     asset = "资产-1"
     table.put_item(Item={**st.catalog_state_key(DB, asset, st.ASSET_RECORD_KEY), "state": st.STATE_ENABLED})
     sqs = _sqs()

@@ -76,7 +76,7 @@ def test_unstamped_pinned_version_binds_by_location_and_launches_the_current_ver
     [a] = route(s3_event("ObjectCreated:Put", KEY, v1)).actions
     assert (a.relative_file_key, a.version_id, a.reason, a.change_source) == (REL, v2, "upload", "direct")
 
-def test_provenance_is_read_from_the_pinned_version(data_catalog_env):          # §6.2 steps 3 and 5
+def test_provenance_is_read_from_the_pinned_version(data_catalog_env):
     catalog = {"vams-changesource": "workflowExecution",
                "vams-changeworkflowid": SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID}
     v1 = put_object(KEY, b"a", catalog); put_object(KEY, b"a", stamp("fileCopy"))      # the newer version is not read
@@ -218,7 +218,7 @@ def test_removal_event_on_live_key_is_a_restore_pinned_to_the_listed_version(dat
     [a] = route(s3_event("ObjectRemoved:Delete", KEY, marker)).actions
     assert (a.relative_file_key, a.version_id, a.reason) == (REL, v1, "upload")
 
-def test_f6_restore_of_a_file_metadata_update_version_launches_upload(data_catalog_env):  # F6 "whatever change source"
+def test_f6_restore_of_a_file_metadata_update_version_launches_upload(data_catalog_env):
     v1 = put_object(KEY, b"a", stamp("fileMetadataUpdate"))
     assert route(s3_event("ObjectCreated:Put", KEY, v1)).actions == [Ignore("metadataOnly")]   # control
     marker = archive_object(KEY)

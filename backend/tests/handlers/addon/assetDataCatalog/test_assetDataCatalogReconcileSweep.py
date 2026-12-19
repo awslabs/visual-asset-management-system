@@ -805,7 +805,7 @@ def test_m23_lifecycle_expiration_is_found_by_the_next_coverage_diff(sweep_env, 
 # --------------------------------------------------------------------------------------------------------------
 
 def test_a_dead_lettered_launch_is_caught_by_the_next_sweep_pass(sweep_env):
-    """Load test P3 left 12 files uncatalogued behind 9 dead-lettered whole-asset launches. Now the launcher releases
+    """A load test left 12 files uncatalogued behind 9 dead-lettered whole-asset launches. Now the launcher releases
     the run's marker and sets coverageCheckDue when it gives a launch up, and the sweep's next pass runs the coverage
     diff, which launches the files the lost run would have catalogued."""
     seed_record(pendingWholeAssetRunId=RUN_ID, pendingWholeAssetReason="capabilityEnabled",

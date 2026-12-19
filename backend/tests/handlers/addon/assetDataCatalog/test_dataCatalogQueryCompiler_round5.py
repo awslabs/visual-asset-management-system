@@ -4,7 +4,7 @@
 """SQL-text goldens for the GROUP BY and ORDER BY forms.
 
 These tests pin the text the compiler writes. They cannot show that Athena accepts it: engine acceptance is verified
-only by the live probes of ``s0d_group_by_forms.py`` (GB5-*, DEC-13), which are run by hand against an Athena
+only by the live probes of a hand-run script, which are run by hand against an Athena
 engine v3 workgroup. Do not read a green run here as a statement about the engine."""
 
 import json

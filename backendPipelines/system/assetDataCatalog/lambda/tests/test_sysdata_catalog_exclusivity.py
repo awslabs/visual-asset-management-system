@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Folder exclusivity of an inPlace table (S0a: Athena reads a Location recursively and hides names
+"""Folder exclusivity of an inPlace table (an Athena probe: Athena reads a Location recursively and hides names
 that start with _ or . below it)."""
 
 import pytest

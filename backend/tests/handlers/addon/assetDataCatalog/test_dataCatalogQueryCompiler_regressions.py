@@ -201,7 +201,7 @@ def test_a_renderer_that_raises_something_else_is_still_a_400(monkeypatch):
             cq.render_literal(5, parse_hive_type("bigint"))
 
 
-# ---- C13 derives each parameter's kind and value from the request -----------------------------------------
+# ---- the self-check derives each parameter's kind and value from the request -----------------------------------------
 
 MUTATIONS = [
     ("string: quotes not doubled", {"_render_string": lambda v: "'" + v + "'"}, cmp("s", "it's ok")),

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The decimal literal is bounded by the column type, a group by a parameterised map key is refused until a
-form is verified live (S0d), a rejected scalar literal reads clearly, and C13 compares canonical text."""
+form is verified live, a rejected scalar literal reads clearly, and the self-check compares canonical text."""
 
 import json
 
@@ -106,7 +106,7 @@ def test_leading_zeros_do_not_count_towards_the_bound():
     assert state == "model" and text == "where.literal.value: invalid decimal"
 
 
-# ---- a rejected scalar literal reads clearly (N4) ------------------------------------------------------------------
+# ---- a rejected scalar literal reads clearly ------------------------------------------------------------------
 
 def test_the_39_digit_refusal_names_the_reason_and_no_union_member():
     state, text = run(cmp("n", {"kind": "decimal", "value": "1" * 39}))
@@ -149,7 +149,7 @@ def test_other_errors_keep_their_pydantic_text():
     assert state == "model" and text.startswith("where.op: ")
 
 
-# ---- GROUP BY a select position (verified live in S0d) -------------------------------------------------------------
+# ---- GROUP BY a select position (verified live) -------------------------------------------------------------
 
 def aggregate(group_ref, project_ref=None):
     return dict(mode="aggregate", select=[{"kind": "column", "ref": project_ref or group_ref},
@@ -224,7 +224,7 @@ def test_the_refusal_switch_is_gone():
     assert not hasattr(cq, "GROUP_BY_MAP_KEY_FORM") and not hasattr(cq, "_refuse_map_key_group")
 
 
-# ---- C13 knows the ordinal form: a wrong, missing or out-of-range position fails the self-check ----------------------
+# ---- the self-check knows the ordinal form: a wrong, missing or out-of-range position fails the self-check ----------------------
 
 def _grouped_compile():
     select = [{"kind": "column", "ref": {"column": "s"}}, {"kind": "column", "ref": {"column": "m", "mapKey": "k"}},
@@ -253,7 +253,7 @@ def _verify_with_text(request, compiled, text):
     ('GROUP BY 2, "s"', "GROUP BY 2, 0"),            # position zero
     ('GROUP BY 2, "s"', 'GROUP BY "s", 2'),          # swapped
     ('GROUP BY 2, "s"', "GROUP BY 2, 1"),            # the position of the plain column (groups by the truncation)
-    ('GROUP BY 2, "s"', 'GROUP BY element_at("m", ?), "s"'),  # the S0c form
+    ('GROUP BY 2, "s"', 'GROUP BY element_at("m", ?), "s"'),  # the form that fails as a parameter
     ('GROUP BY 2, "s"', 'GROUP BY 2, "s" OR 1'),     # an injected term
 ])
 def test_a_wrong_missing_or_out_of_range_group_position_fails_the_self_check(old, new):
@@ -283,7 +283,7 @@ def test_a_compiler_that_drops_a_group_item_is_caught(monkeypatch):
         _grouped_compile()
 
 
-# ---- C13 compares canonical text (N1) ---------------------------------------------------------------------------------
+# ---- the self-check compares canonical text ---------------------------------------------------------------------------------
 
 CANONICAL = [
     ("int: leading zero", {"_render_int": lambda v, k: "0" + str(v)}, cmp("i", 5)),

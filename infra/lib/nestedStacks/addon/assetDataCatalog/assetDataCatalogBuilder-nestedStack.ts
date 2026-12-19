@@ -247,7 +247,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             },
         });
 
-        // Vended log groups the catalog pipeline of a later slice writes to. Named, so a copy left
+        // Vended log groups the catalog pipeline writes to. Named, so a copy left
         // behind by a failed stack deletion blocks re-creation (the add-on's uninstall page says how
         // to remove it).
         this.stateMachineLogGroup = new logs.LogGroup(

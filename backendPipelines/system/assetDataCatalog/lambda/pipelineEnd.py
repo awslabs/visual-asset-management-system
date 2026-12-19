@@ -115,7 +115,7 @@ def _clear_pending_run(state) -> None:
 
 
 def _clear_reprocess(state) -> None:
-    """A run that ended with a failure clears the reprocess marker A3 set for its run id (live smoke F3), so the next
+    """A run that ended with a failure clears the reprocess marker A3 set for its run id, so the next
     reprocess request starts a run instead of answering ``alreadyQueued`` for the marker window."""
     run_id = _run_id(state)
     if state_table is None or not run_id or not state.get("databaseId") or not state.get("assetId"):

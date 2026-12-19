@@ -12,7 +12,7 @@ span, the required asset capabilities and the slot count come only from this fun
 
 The answer decides what happens to the message (``catalogLaunch.classify_execute_response``):
 
-Before any executeWorkflow call the launcher reads two things itself (throughput items 2 to 4):
+Before any executeWorkflow call the launcher reads two things itself:
 
 - the asset's catalog-state ``ASSET`` record (``dataCatalogState.launch_gate``): a copy of a whole-asset launch whose
   run already started is dropped; a launch for an asset with another run active, or the asset's next run while its

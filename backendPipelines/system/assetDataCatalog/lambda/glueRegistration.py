@@ -5,10 +5,10 @@
 
 Every function takes the Glue client and the add-on database's name; none builds a client. A Glue name is derived
 here from a validated asset key and a validated table name and from nothing else: no file name, key or schema text
-becomes a Glue name. No user description or other free text is written to Glue (AD-03): the table input carries
+becomes a Glue name. No user description or other free text is written to Glue: the table input carries
 names, types, a Location and the SerDe's own parameters.
 
-Locations are the raw ``s3://`` form (S0a, ``catalogLayout.LOCATION_ENCODING``): a percent-encoded Location is
+Locations are the raw ``s3://`` form (``catalogLayout.LOCATION_ENCODING``): a percent-encoded Location is
 taken literally by Athena and reads as an empty table.
 
 Glue errors are mapped to the failures the commit decides on: ``GlueTableQuotaExceeded`` (the table is reported

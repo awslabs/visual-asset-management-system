@@ -163,7 +163,7 @@ describe("the exclusion module", () => {
         expect(buildAssetDataCatalogWafRuleExclusions(configFor(shippedPolicy, false))).toEqual([]);
     });
 
-    test("returns the section 9.8 exclusion with the add-on on", () => {
+    test("returns the exclusion with the add-on on", () => {
         const exclusions = buildAssetDataCatalogWafRuleExclusions(configFor(shippedPolicy, true));
         expect(exclusions).toEqual([
             {

@@ -50,7 +50,7 @@ def test_a_failed_swap_back_keeps_the_new_folders_objects_and_delete_run_folder_
     assert w.versions(new) == []
 
 
-def test_a_successful_swap_back_still_deletes_the_new_objects(h):  # M1 control
+def test_a_successful_swap_back_still_deletes_the_new_objects(h):  # control for the swap-back failure
     w = h.w
     seed_b_archived(w)
     w.glue.batch_update_partition.side_effect = RuntimeError("partition boom")
@@ -102,7 +102,7 @@ def test_delete_folder_refuses_everything_but_a_run_folder(h, folder):
     assert w.s3.all_deletes() == []
 
 
-def test_delete_folder_accepts_a_run_folder(h):  # L1 control
+def test_delete_folder_accepts_a_run_folder(h):  # control for the folder check
     w = h.w
     folder = w.seed_run_folder("t", "aaaaaaaaaaaa")
     assert h.prune._delete_folder(_ctx(h), ROOT + folder)[0] == 1 and w.versions(folder) == []

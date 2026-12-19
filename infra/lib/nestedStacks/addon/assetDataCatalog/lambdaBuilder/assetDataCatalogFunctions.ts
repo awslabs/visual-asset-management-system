@@ -434,8 +434,8 @@ export const DATA_CATALOG_QUERY_S3_NAG_REASON =
     "Athena reads catalog and in-place dataset objects with the query Lambda's identity through forward access sessions; there is no execution role.";
 
 /**
- * Reason for the object wildcards of the catalog pipeline's write grant (passed by the pipeline and prune
- * roles of later slices).
+ * Reason for the object wildcards of the catalog pipeline's write grant (passed for the pipeline and prune
+ * roles).
  *
  * IAM `*` spans `/`, so one pattern per registration covers the `catalog/` folder of every asset without
  * enumerating them; the code confines each write to the executing asset's own folder.
@@ -683,7 +683,7 @@ const RESULTS_BUCKET_ACTIONS = [
     "s3:ListBucketMultipartUploads",
 ];
 
-/** The §3.5 grants of the five stack functions. The stack calls it once, after the queues and functions exist. */
+/** The grants of the five stack functions. The stack calls it once, after the queues and functions exist. */
 export function grantAssetDataCatalogFunctions(
     scope: Construct,
     props: AssetDataCatalogGrantProps

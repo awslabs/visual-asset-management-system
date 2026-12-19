@@ -454,7 +454,7 @@ def test_every_catalog_deletion_names_a_version_id(h):
     assert w.markers(ROOT + "catalog/") == []
 
 
-def test_null_version_id_is_deleted_by_version_id(h):  # "Unversioned buckets", AF-A18
+def test_null_version_id_is_deleted_by_version_id(h):  # "Unversioned buckets"
     w = h.w
     w.seed_table("t", ["/a.csv"])
     [x] = w.seed_superseded("t", [NOW - 700])

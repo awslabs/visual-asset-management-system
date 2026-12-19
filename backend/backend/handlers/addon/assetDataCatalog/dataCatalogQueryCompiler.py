@@ -11,7 +11,7 @@ rules below are the contract and each has a test:
   generated: ``c0``..``c63`` and ``h0``..``h2``), numbers the compiler computes (``LIMIT``) and the scope keys,
   which are checked against ``^[0-9a-f]{32}$`` first. No request text is ever put in the SQL text.
 * Every value the caller typed (a literal, a ``mapKey``) becomes one positional ``?`` whose ``ExecutionParameters``
-  entry is one rendered SQL literal. The S0b spike (2026-12-11, probes P-EP2 and P-EP3) showed that Athena parses
+  entry is one rendered SQL literal. A probe (2026-12-11) showed that Athena parses
   a parameter as an expression, so the compiler never relies on binding: each rendered literal is quoted and
   escaped here, and ``verify_compiled`` re-reads each one as exactly one literal token whose kind and value the
   request and the column type explain (not the renderer).
@@ -97,7 +97,7 @@ class DataCatalogCompilerError(Exception):
 
 
 class DataCatalogCompilerSelfCheckError(DataCatalogCompilerError):
-    """The C13 re-read of the compiled text found a token the request does not explain."""
+    """The self-check re-read of the compiled text found a token the request does not explain."""
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -310,10 +310,10 @@ def _decimal_digits(text: str) -> Tuple[int, int]:
 def _render_decimal(value: Any, hive: HiveType) -> str:
     """``DECIMAL '<value>'``, bounded by the column's ``decimal(p,s)``. Athena compares the column with the literal
     in their common type, ``decimal(max(p-s, li) + max(s, lf), max(s, lf))``, and refuses a comparison whose
-    common type needs more than 38 digits (S0c: a 38-digit literal against ``decimal(10,2)`` failed with
+    common type needs more than 38 digits (a probe: a 38-digit literal against ``decimal(10,2)`` failed with
     INVALID_CAST_ARGUMENT). The compiler refuses at least that case before any query: it is stricter for fraction digits
-    (DEC-08, DEC-12), and it counts ``0`` as one integer digit because Trino types ``DECIMAL '0'`` as
-    ``decimal(1,0)`` (DEC-13). A literal with more
+    (a probe accepted more), and it counts ``0`` as one integer digit because Trino types ``DECIMAL '0'`` as
+    ``decimal(1,0)``. A literal with more
     fractional digits than ``s`` is allowed while the common type fits: it compares exactly, so ``n = 1.234`` on
     ``decimal(10,2)`` matches no row."""
     text = value.value if isinstance(value, DataCatalogDecimalLiteralModel) else str(int(value))
@@ -348,7 +348,7 @@ def _render_timestamp(value: DataCatalogTimestampLiteralModel) -> str:
 
 
 def _render_cmp(value_sql: str, op: str) -> str:
-    """The one seam of the comparison text. The wiring test of the C13 check replaces it."""
+    """The one seam of the comparison text. The wiring test of the self-check replaces it."""
     return f"{value_sql} {CMP_OPS[op]} ?"
 
 
@@ -728,9 +728,9 @@ class _Compiler:
     def _group_by(self) -> str:
         """``GROUP BY``. A plain or struct-field column is grouped by its quoted expression, so the grouping keeps the
         full value (a position would group by the 2,048-character projection and merge long strings) and an
-        ``ORDER BY`` on the column stays a grouping expression. A map key is grouped by select position: S0c
+        ``ORDER BY`` on the column stays a grouping expression. A map key is grouped by select position: a probe
         showed that ``GROUP BY element_at(m, ?)`` fails as a parameter (each ``?`` is a separate parameter, so the
-        select item and the grouping expression differ), and S0d (2026-12-11, Athena engine v3) showed ``GROUP BY 1``
+        select item and the grouping expression differ), and a later probe (2026-12-11, Athena engine v3) showed ``GROUP BY 1``
         works for a parameterised map key; ``GROUP BY`` a select alias fails. The position is an integer the compiler
         counts, never caller text. A map key selected twice has a ``?`` per select item, so every position of that key
         is listed (``GROUP BY 1, 2``). A map key that is not selected would need a second parameter and is refused."""
@@ -1014,7 +1014,7 @@ def tokenize_sql_spans(text: str) -> List[Tuple[SqlToken, int, int]]:
 
 
 def tokenize_sql(text: str) -> List[SqlToken]:
-    """The hand-written scanner of C13. Raises ``SqlTokenError`` for a comment (``--``, ``/*``, ``*/``), a ``;``,
+    """The hand-written scanner of the self-check. Raises ``SqlTokenError`` for a comment (``--``, ``/*``, ``*/``), a ``;``,
     a ``*`` outside ``count(*)``, an unterminated quote or any other character."""
     return [token for token, _start, _end in tokenize_sql_spans(text)]
 
@@ -1383,7 +1383,7 @@ def _parameter_matches(token: SqlToken, expectation: ParamExpectation) -> bool:
 def verify_compiled(compiled: CompiledQuery, table: ResolvedTable, scope: CompileScope,
                     expected_tokens: Sequence[Tuple[SqlToken, ...]],
                     expected_parameter_list: Sequence[Any]) -> None:
-    """C13. Re-read each chunk's text and each parameter with the tokenizer. The text must be exactly the expected
+    """The self-check. Re-read each chunk's text and each parameter with the tokenizer. The text must be exactly the expected
     token sequence; every identifier must be an allow-list segment, a generated alias, the Glue database or table,
     ``db_key``, ``asset_key`` or ``$path``; every word must be a fixed keyword or an allowed function; every
     string must be a scope key, the generation, ``''`` or ``'\\'``; and each parameter must be exactly one literal
