@@ -334,6 +334,22 @@ class TestTheOutcome:
         run_document = json.loads(s3.puts[(fakes.OUTPUT_BUCKET, fakes.RESULTS + "conversion-run.json")])
         assert run_document["tier"] == "batch" and run_document["nativeCad"]["outputFiles"] == 3
 
+    def test_the_converter_peak_memory_is_recorded_on_success_and_on_failure(self, task, monkeypatch):
+        # D6: the run document carried no measured memory, so the memory factors could not be measured.
+        monkeypatch.setattr(native_cad, "converter_peak_memory_mib", lambda: 1234.5)
+        s3 = fakes.FakeS3()
+        run(s3, fakes.FakeRunner())
+        document = json.loads(s3.puts[(fakes.OUTPUT_BUCKET, fakes.RESULTS + "conversion-run.json")])
+        assert document["peakWorkerMemoryMiB"] == 1234.5
+
+    def test_the_peak_memory_reader_reports_mebibytes_or_nothing(self, monkeypatch):
+        usage = types.SimpleNamespace(ru_maxrss=2048 * 1024)
+        monkeypatch.setattr(native_cad.resource, "getrusage", lambda who: usage)
+        monkeypatch.setattr(native_cad.sys, "platform", "linux")
+        assert native_cad.converter_peak_memory_mib() == 2048.0
+        usage.ru_maxrss = 0
+        assert native_cad.converter_peak_memory_mib() is None
+
     def test_a_single_file_output_lands_beside_the_input(self, task):
         s3 = fakes.FakeS3()
         run(s3, fakes.FakeRunner(), input_relative="sub/m.sldprt")
