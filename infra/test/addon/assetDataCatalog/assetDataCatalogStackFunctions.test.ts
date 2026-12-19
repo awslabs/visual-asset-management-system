@@ -192,7 +192,7 @@ describe("the subscriber queues", () => {
                 const expected = /AssetSyncQueue/.test(q.logicalId) ? 5 : 3;
                 expect(q.properties.RedrivePolicy.maxReceiveCount).toBe(expected);
             }
-            if (/^LauncherCatalogLaunchQueue/.test(q.logicalId)) {
+            if (/LauncherCatalogLaunchQueue/.test(q.logicalId)) {
                 expect(q.properties.RedrivePolicy.maxReceiveCount).toBe(5);
             }
             const kms = q.properties.KmsMasterKeyId !== undefined;

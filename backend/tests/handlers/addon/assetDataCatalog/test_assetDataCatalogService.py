@@ -1244,6 +1244,13 @@ def test_the_marker_window_covers_the_launchers_redelivery(world):
     assert st.REPROCESS_MARKER_TTL_SECONDS == 960 * 5 + 900
 
 
+def test_a_stamped_launch_is_presumed_lost_only_after_every_receive():
+    """The lost-launch bound covers the launcher's bounded slot wait plus every receive of its queue."""
+    from backend.backend.handlers.addon.assetDataCatalog import catalogLaunch
+    assert st.LAUNCH_MAX_LIFETIME_SECONDS == (
+        catalogLaunch.MAX_SLOT_WAITS * 120 + st.LAUNCHER_VISIBILITY_TIMEOUT_SECONDS * st.LAUNCHER_MAX_RECEIVE_COUNT)
+
+
 # --------------------------------------------------------------------------------------------------------------
 # A refused request never writes a marker, so no concurrent caller is told a run is queued
 # --------------------------------------------------------------------------------------------------------------
