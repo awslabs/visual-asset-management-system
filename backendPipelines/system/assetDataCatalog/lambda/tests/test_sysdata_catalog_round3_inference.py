@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Regression tests for the P8a round-2 review: the document-size budget, a failed read versus a bad file, the
+"""Regression tests for the review of the inference reader: the document-size budget, a failed read versus a bad file, the
 per-key cost, the guard around building a table, and one rule for JSON type conflicts.
 
 The corpus cases come from review-logs/round2 (r2_h2size.py, r2_inject.py, r2_deep.py)."""
@@ -26,7 +26,7 @@ GOOD_CSV = csv_bytes(["id", "value"], [["1", "x"], ["2", "y"]])
 
 
 class Source(_Source):
-    """The round-2 helper, bound to this file's copy of the module (each ``load_local`` makes a new one)."""
+    """The earlier helper, bound to this file's copy of the module (each ``load_local`` makes a new one)."""
 
     def infer(self):
         return inference.infer_schema(self.files(), self.read_range, self.read_object)

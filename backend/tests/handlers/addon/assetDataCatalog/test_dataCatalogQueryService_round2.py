@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The bytes a stopped query scanned are charged, timeouts and connection errors
-take the 503 path and never leak a slot or stop the reaper, the time budget is real, and the Lows of the
+take the 503 path and never leak a slot or stop the reaper, the time budget is real, and the minor findings of the
 review (legacy ids, slot leaks, a lowered slot limit, final statistics)."""
 
 import threading

@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The reviewer's adversarial cases as regression tests, and the fixes for a file held by an asset
+"""Adversarial cases as regression tests, and the fixes for a file held by an asset
 nested in the caller's asset (A4 refusal, A8 and A9 per page), the audit fields, cut cells, integer text and the
 repeat of a slow results read."""
 
@@ -272,7 +272,7 @@ def test_other_failures_are_not_repeated(world, code):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The reviewer's adversarial cases, kept as regressions
+# Adversarial cases, kept as regressions
 # --------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("key", ["x\ny.csv", "a\\b.csv", "tab\tx.csv", "e\u0301.csv"])
@@ -415,7 +415,7 @@ def test_the_nested_rules_of_round_2_still_hold(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# A foreign folder answers exactly as an empty one (M-A), wrapped reads
+# A foreign folder answers exactly as an empty one, wrapped reads
 # --------------------------------------------------------------------------------------------------------------
 
 def _in_place_files(world, query_id, paths, page_cap=1000):

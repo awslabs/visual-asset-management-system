@@ -130,7 +130,7 @@ def test_a_follow_up_run_that_is_not_forced_advances_past_the_planned_files():
 
 
 def test_a_reprocess_follow_up_would_plan_the_same_files_again():
-    """R2-M1 (b), the reason the follow-up must not use ``reprocess``: a forced plan ignores the rows, so the capped
+    """The reason the follow-up must not use ``reprocess``: a forced plan ignores the rows, so the capped
     run takes the same head of the list every time and the tail is never reached."""
     plan = _plan()
     files, rows = _files(plan, 7), {}

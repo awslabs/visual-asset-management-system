@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The compiler properties P1 to P9, run with hostile inputs. No test takes a pytest fixture, which
+"""The compiler's nine properties, run with hostile inputs. No test takes a pytest fixture, which
 ``@given`` refuses."""
 
 import dataclasses

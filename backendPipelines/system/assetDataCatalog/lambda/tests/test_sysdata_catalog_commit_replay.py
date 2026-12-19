@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 
 """The commit's steps after the guard are replayed, a commit that
-cannot finish is taken back, add-on off and on restores the Glue tables, and the Mediums and Lows of the round-2
+cannot finish is taken back, add-on off and on restores the Glue tables, and the medium and low findings of the earlier
 static review. Each test fails on the code before the fix."""
 
 import json
@@ -299,7 +299,7 @@ def test_a_tampered_undo_record_cannot_write_another_attribute(make):
                                   {"set": {}, "absent": ["state"], "openRun": dict(entry, executionId="other")})
 
 
-# -- D7, the undo's own failures, F15 -------------------------------------------------------------------
+# -- the undo's own failures -------------------------------------------------------------------
 
 def run_to_undo(world, state):
     for retry in range(world.module.REPLAY_MAX_RETRIES):

@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The reviewer's own hostile corpus and renderer mutations, the calendar and
+"""A hostile corpus and renderer mutations, the calendar and
 text edge cases that raised an unhandled exception, the scope that must fail closed, and the keys module."""
 
 import json
@@ -44,7 +44,7 @@ def cmp(column, literal, op="eq", **ref):
     return {"kind": "cmp", "ref": {"column": column, **ref}, "op": op, "literal": literal}
 
 
-# ---- the reviewer's hostile corpus ---------------------------------------------------------------------------
+# ---- the hostile corpus ---------------------------------------------------------------------------
 
 HOSTILE = [
     "'", "''", "' OR 1=1 --", "'); SELECT 1; --", "a\\' OR \\'1", "\\", "\\\\", "%", "_", "\\%",

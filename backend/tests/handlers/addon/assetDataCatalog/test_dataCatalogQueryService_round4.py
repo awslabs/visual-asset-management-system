@@ -1,12 +1,14 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Round 4 of the P7c review, against REAL botocore clients and local servers bound to 127.0.0.1 only.
+"""Failures against REAL botocore clients and local servers bound to 127.0.0.1 only.
 
-R3-M1: an ``SSLError`` can be raised after the whole request reached the server, so a start that ends in one is
+
+An ``SSLError`` can be raised after the whole request reached the server, so a start that ends in one is
 UNCERTAIN (the record and the slots are kept), not NOT_SENT.
 
-R3-M2: botocore tries every address a name resolves to, each with the full connect timeout, so the per-attempt
+
+Botocore tries every address a name resolves to, each with the full connect timeout, so the per-attempt
 arithmetic did not bound a call. Each gated call is now held to CALL_CAP_SECONDS on a worker thread, and the
 connect timeout is low enough that MAX_ENDPOINT_ADDRESSES silent addresses end as a ``ConnectTimeoutError`` (the
 request never left) before the cap. These tests measure wall-clock time, not a fake clock.

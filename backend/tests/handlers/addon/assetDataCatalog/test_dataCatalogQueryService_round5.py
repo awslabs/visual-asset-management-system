@@ -1,14 +1,16 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Round 5 of the P7c review.
+"""Further query service failure cases.
 
-R4-H1: the request deadline was a module variable saved and restored by ``_deadline_scope``, so two threads in the
+
+The request deadline was a module variable saved and restored by ``_deadline_scope``, so two threads in the
 handler at once (a concurrency test) could restore each other's deadline and leave a stale one set for every later
 test in the process. It is now a context variable (one per thread, copied into the call-cap worker), and the
 directory's conftest fails any test that leaves one set.
 
-R4-I1: the DynamoDB ``Table`` resources are shared by the call-cap workers. boto3 resources are not documented as
+
+The DynamoDB ``Table`` resources are shared by the call-cap workers. boto3 resources are not documented as
 thread safe because of their loaded data and helpers (``load``, ``reload``, ``batch_writer``); the actions the
 handler calls build their parameters from the immutable ``Name`` identifier and run on the thread-safe client.
 These tests keep it that way.

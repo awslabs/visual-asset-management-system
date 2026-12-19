@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Round 2 of the coverage diff and the reconcile sweep ."""
+"""Further cases for the coverage diff and the reconcile sweep."""
 
 import json
 from types import SimpleNamespace

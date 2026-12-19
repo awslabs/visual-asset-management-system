@@ -1,8 +1,8 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Round-2 regressions: no key can end a run, what inference leaves out is reported, the bundle declares no
-metadata input and the start failure cause is fixed text. Several cases are the reviewer's probes."""
+"""Regressions: no key can end a run, what inference leaves out is reported, the bundle declares no
+metadata input and the start failure cause is fixed text. Several cases are review probes."""
 
 import json
 import random
@@ -92,7 +92,7 @@ def test_the_skip_list_is_bounded(plan):
     assert len(bounded) == 1001 and bounded[-1] == {"moreSkipped": 5, "reason": "unreadableFile"}
 
 
-# ---- whole-asset and single-file runs with the reviewer's keys (moto)
+# ---- whole-asset and single-file runs with hostile keys (moto)
 
 @pytest.mark.parametrize("bad", ["a1/data/../x.csv", "a1/./x.csv", "a1/data/./y.csv"])
 def test_a_whole_asset_run_survives_a_dot_segment_key(world, bad):
