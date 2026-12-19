@@ -15,11 +15,10 @@ import * as Config from "../../../../../config/config";
 import { LAMBDA_PYTHON_RUNTIME } from "../../../../../config/config";
 import {
     globalLambdaEnvironmentsAndPermissions,
-    kmsKeyLambdaPermissionAddToResourcePolicy,
-    setupSecurityAndLoggingEnvironmentAndPermissions,
     suppressCdkNagLambda,
 } from "../../../../helper/security";
 import { storageResources } from "../../../storage/storageBuilder-nestedStack";
+import { grantCatalogAuthorizationTables, grantCatalogKms } from "./assetDataCatalogFunctions";
 
 /** The environment of the catalog launcher: the eleven names `catalogLauncher.py` reads. */
 export interface CatalogLauncherEnvironment {
@@ -48,7 +47,7 @@ export interface CatalogLauncherEnvironment {
  * chain and stops it after about 16 hops, so a long wait would end part-way. ALLOW turns the detection off
  * for this function; the handler bounds its chain itself (`MAX_SLOT_WAITS` and `MAX_DEFERS` in
  * `catalogLaunch.py`) and sends what it cannot place to its DLQ. The reconcile sweep, which will re-send to
- * its own queue too, is to import this helper in a later slice.
+ * its own queue too, is to import this helper.
  *
  * Set in the partitions that have the detection, where it is on by default: commercial (`aws`) and the AWS
  * European Sovereign Cloud (`aws-eusc`). The AWS GovCloud (US) user guide lists it as not available, so
@@ -91,8 +90,9 @@ export function buildCatalogLauncherFunction(
         recursiveLoop: dataCatalogRecursiveLoop(config),
         environment: { ...environment },
     });
-    kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
-    setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    // Its queue (consume and the wait and defer re-sends) and its table reads; no handler calls AWS KMS itself.
+    grantCatalogKms(fun, storageResources.encryption.kmsKey, ["dynamodb", "sqs"]);
+    grantCatalogAuthorizationTables(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     // The function has no S3 access and its one table grant names exact actions on the table ARN, so it
     // needs no grant-wildcard suppression beyond the Lambda helper's.

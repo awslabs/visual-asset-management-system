@@ -44,10 +44,10 @@ ADDON_ASSET_CAPABILITIES = [
     },
 ]
 
-# Location rules of the Asset Data Catalog (spec 7.3 and 17.2). The catalog's key arithmetic works on a
+# Location rules of the Asset Data Catalog. The catalog's key arithmetic works on a
 # folder root only, so a location is refused when it is not stored, is a single file, is being moved, is
-# shared with another asset, or holds a character or hidden folder the catalog cannot address. Task 33
-# sets the two values below from the S0a record and compares them with ``catalogLayout`` in its own test.
+# shared with another asset, or holds a character or hidden folder the catalog cannot address. The two
+# values below are set from a recorded Athena probe, and a test compares them with ``catalogLayout``.
 HIDDEN_ROOT_SEGMENTS_SUPPORTED = False
 UNSUPPORTED_LOCATION_CHARACTERS: Tuple[str, ...] = ()
 

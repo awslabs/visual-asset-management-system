@@ -81,7 +81,7 @@ def test_partition_and_record_keys():
     assert (st.STATE_ENABLING, st.STATE_ENABLED, st.STATE_DEREGISTERING, st.STATE_DEREGISTERED) == (
         "enabling", "enabled", "deregistering", "deregistered")
     assert st.CATALOG_LIST_PARTITION == "assetCatalog"
-    assert (st.COMMIT_LEASE_SECONDS, st.CLAIM_TTL_SECONDS, st.OPEN_RUNS_MAX) == (960, 41400, 20)
+    assert (st.COMMIT_LEASE_SECONDS, st.CLAIM_TTL_SECONDS, st.OPEN_RUNS_MAX) == (960, 21600, 20)
     assert st.WHOLE_ASSET_PENDING_REASONS == ("schemaChange", "capabilityEnabled", "reconcile", "coalesced")
 
 
@@ -265,14 +265,18 @@ def test_send_whole_asset_run_absorbs_before_plannedAt(table):
     assert _asset(table)["pendingWholeAssetRunId"] == "run-0"
 
 
-def test_send_whole_asset_run_sends_schemaChange_unrecorded_after_plannedAt(table):
+def test_send_whole_asset_run_after_plannedAt_records_the_assets_next_run(table):
     _seed_asset(table, pendingWholeAssetRunId="run-0", pendingWholeAssetReason="reconcile", pendingSince=NOW_ISO,
-                plannedAt="2026-12-11T10:01:00Z")
-    before = _asset(table)
+                plannedAt="2026-12-11T09:59:00Z")
     sqs = _sqs()
-    assert st.send_whole_asset_run(table, sqs, QUEUE_URL, DB, ASSET, "schemaChange", NOW_ISO) == "sentUnrecorded"
-    sqs.send_message.assert_called_once()
-    assert _asset(table) == before
+    assert st.send_whole_asset_run(table, sqs, QUEUE_URL, DB, ASSET, "schemaChange", NOW_ISO) == "queuedNext"
+    record = _asset(table)
+    assert (record["pendingWholeAssetRunId"], record["plannedAt"]) == ("run-0", "2026-12-11T09:59:00Z")
+    assert record["nextWholeAssetReason"] == "schemaChange" and record["nextSince"] == NOW_ISO
+    assert record["nextLaunchSentAt"] == NOW_ISO
+    sent = json.loads(sqs.send_message.call_args.kwargs["MessageBody"])
+    assert (sent["runId"], sent["reason"], sent["relativeFileKey"]) == (record["nextWholeAssetRunId"],
+                                                                        "schemaChange", "/")
 
 
 def test_send_whole_asset_run_absorbs_other_reasons_after_plannedAt(table):
@@ -304,7 +308,7 @@ def test_sent_message_is_a_valid_v1_whole_asset_launch(table):
 
 
 def test_a_non_ascii_asset_id_is_recorded_and_launched(table):
-    # Recorded for the owner decision on non-ASCII ids: nothing in this slice refuses one.
+    # Recorded for the owner decision on non-ASCII ids: nothing here refuses one.
     asset = "资产-1"
     table.put_item(Item={**st.catalog_state_key(DB, asset, st.ASSET_RECORD_KEY), "state": st.STATE_ENABLED})
     sqs = _sqs()
@@ -365,4 +369,16 @@ def test_delete_partition_retries_unprocessed_items(table):
     finally:
         table.meta.client = real
     assert len(calls) == 2
+    assert st.query_partition_items(table, DB, ASSET) == []
+
+
+
+def test_delete_partition_removes_the_pipeline_records_too(table):
+    """Deregistration (asset delete, capability off) removes the pipeline's own records with the rest: failed-file
+    markers, claims and reprocess markers ."""
+    _seed_asset(table)
+    for record_key in ("FAILED#" + "a" * 40 + "#v1", "CLAIM#" + "b" * 40 + "#v1#" + "c" * 64,
+                       "REPROCESS#" + "d" * 40, "FILE#" + "e" * 40 + "#v1"):
+        table.put_item(Item={**st.catalog_state_key(DB, ASSET, record_key), "expiresAt": 1})
+    assert st.delete_partition(table, DB, ASSET) == 5
     assert st.query_partition_items(table, DB, ASSET) == []

@@ -4,12 +4,12 @@
  */
 
 /**
- * The IAM of the five Asset Data Catalog stack functions (design section 3.5): what each role may call,
+ * The IAM of the five Asset Data Catalog stack functions (the design): what each role may call,
  * the exact DynamoDB statements of asset sync and the sweep, the sweep's standalone self-invoke policy,
  * the cdk-nag reasons and the inline policy size of every add-on role.
  *
- * Synth cannot prove an action list is sufficient; `planning/.../evidence/iam-derivation.md` derives each
- * statement from the AWS Service Reference and the sandbox smoke exercises each grant.
+ * Synth cannot prove an action list is sufficient; each statement is derived from the AWS Service Reference
+ * and the sandbox smoke exercises each grant.
  */
 
 import {
@@ -183,7 +183,7 @@ describe("the query role", () => {
     });
 });
 
-describe("table grants follow the section 3.5 rows", () => {
+describe("table grants follow the design rows", () => {
     test("dataCatalogQueryService", () => {
         const st = statementsOf(commercial, "dataCatalogQueryService");
         // Positive control: the query table is read and written.
@@ -497,7 +497,7 @@ describe("KMS grants", () => {
     });
 });
 
-describe("the cdk-nag suppressions carry the section 3.5 reasons", () => {
+describe("the cdk-nag suppressions carry the design reasons", () => {
     const suppressionsOf = (s: SynthResult, name: FunctionName) => {
         const roleId = roleIdOf(fnResource(s, name));
         return policyResources(s, roleId, ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"]).flatMap(

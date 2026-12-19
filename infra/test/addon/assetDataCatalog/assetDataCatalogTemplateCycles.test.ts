@@ -42,7 +42,7 @@ describe("the cycle check reads references", () => {
         ).toEqual([]);
     });
 
-    test("finds the round 2 shape: a rule that depends on a permission naming the rule by GetAtt", () => {
+    test("finds the earlier cycle shape: a rule that depends on a permission naming the rule by GetAtt", () => {
         const template = {
             Resources: {
                 Rule: { Type: "AWS::Events::Rule", DependsOn: ["Perm"] },

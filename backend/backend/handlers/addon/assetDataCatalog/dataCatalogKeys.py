@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Key derivation for the Asset Data Catalog (spec 4.5). Pure: standard library only, no AWS import, so the
+"""Key derivation for the Asset Data Catalog. Pure: standard library only, no AWS import, so the
 catalog pipeline vendors this file byte for byte (``backendPipelines/system/assetDataCatalog/lambda/
 dataCatalogKeys.py``) and a parity test keeps the two equal.
 

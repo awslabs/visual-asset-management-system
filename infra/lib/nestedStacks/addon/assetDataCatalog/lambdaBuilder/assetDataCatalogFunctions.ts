@@ -7,9 +7,10 @@
  */
 
 import * as path from "path";
-import { Duration, Stack } from "aws-cdk-lib";
+import { Duration, Names, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
+import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import * as s3 from "aws-cdk-lib/aws-s3";
@@ -23,6 +24,7 @@ import {
 import {
     addIamNagSuppressions,
     globalLambdaEnvironmentsAndPermissions,
+    grantAuditLogWritePermissions,
     grantCatalogAccessToAllAssetBuckets,
     kmsKeyLambdaPermissionAddToResourcePolicy,
     setupSecurityAndLoggingEnvironmentAndPermissions,
@@ -37,6 +39,214 @@ import {
     storageResources,
 } from "../../../storage/storageBuilder-nestedStack";
 import { dataCatalogRecursiveLoop } from "./catalogLauncherFunctions";
+
+/** The AWS services an Asset Data Catalog principal reaches data encrypted with the deployment key through. */
+export type CatalogKmsService = "dynamodb" | "s3" | "sqs" | "events" | "athena";
+
+/**
+ * The deployment key, only through the services a principal uses it by (`kms:ViaService`). No add-on handler calls
+ * AWS KMS directly, so no statement allows a direct call, and none lists keys or aliases (those actions have no
+ * resource type).
+ *
+ * - Amazon S3 (SSE-KMS objects), Amazon SQS (KMS queues), Amazon EventBridge (the CMK bus) and Amazon Athena (its
+ *   SSE_KMS results) use `kms:Decrypt`, `kms:GenerateDataKey*` and `kms:DescribeKey`.
+ * - Amazon DynamoDB under a customer managed key documents `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`,
+ *   `kms:GenerateDataKey*`, `kms:DescribeKey` and `kms:CreateGrant` ("Authorizing use of your KMS key"); those come
+ *   only through DynamoDB, and `kms:CreateGrant` only with `kms:GrantIsForAWSResource`.
+ */
+export function grantCatalogKms(
+    grantee: iam.IGrantable,
+    kmsKey: kms.IKey | undefined,
+    services: CatalogKmsService[]
+): void {
+    if (!kmsKey || services.length === 0) return;
+    const principal = grantee.grantPrincipal;
+    const via = (list: CatalogKmsService[]) => ({
+        StringLike: { "kms:ViaService": list.map((service) => `${service}.*`) },
+    });
+    const others = services.filter((service) => service !== "dynamodb");
+    if (others.length > 0) {
+        principal.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"],
+                resources: [kmsKey.keyArn],
+                conditions: via(others),
+            })
+        );
+    }
+    if (services.includes("dynamodb")) {
+        principal.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: [
+                    "kms:Decrypt",
+                    "kms:Encrypt",
+                    "kms:ReEncrypt*",
+                    "kms:GenerateDataKey*",
+                    "kms:DescribeKey",
+                ],
+                resources: [kmsKey.keyArn],
+                conditions: via(["dynamodb"]),
+            })
+        );
+        principal.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["kms:CreateGrant"],
+                resources: [kmsKey.keyArn],
+                conditions: {
+                    Bool: { "kms:GrantIsForAWSResource": "true" },
+                    ...via(["dynamodb"]),
+                },
+            })
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Table and queue grants without the key: CDK's `table.grant*Data`, `queue.grantSendMessages`,
+// `queue.grantConsumeMessages` and `SqsEventSource` each add an unconditioned statement on the table's or queue's
+// KMS key. Every add-on role takes these instead, and the key only through `grantCatalogKms` (`kms:ViaService`).
+// ---------------------------------------------------------------------------------------------------------------
+
+/** CDK's table read actions without the stream ones (no add-on function reads a stream). */
+export const CATALOG_TABLE_READ_ACTIONS = [
+    "dynamodb:BatchGetItem",
+    "dynamodb:ConditionCheckItem",
+    "dynamodb:DescribeTable",
+    "dynamodb:GetItem",
+    "dynamodb:Query",
+    "dynamodb:Scan",
+];
+/** CDK's table write actions. */
+export const CATALOG_TABLE_WRITE_ACTIONS = [
+    "dynamodb:BatchWriteItem",
+    "dynamodb:DeleteItem",
+    "dynamodb:PutItem",
+    "dynamodb:UpdateItem",
+];
+/** `queue.grantSendMessages`'s actions. */
+export const CATALOG_QUEUE_SEND_ACTIONS = [
+    "sqs:SendMessage",
+    "sqs:GetQueueAttributes",
+    "sqs:GetQueueUrl",
+];
+/** `queue.grantConsumeMessages`'s actions (what a Lambda event source mapping polls with). */
+export const CATALOG_QUEUE_CONSUME_ACTIONS = [
+    "sqs:ReceiveMessage",
+    "sqs:ChangeMessageVisibility",
+    "sqs:GetQueueUrl",
+    "sqs:DeleteMessage",
+    "sqs:GetQueueAttributes",
+];
+
+/**
+ * A table, read (and written with `write`), with no statement on the table's key. `indexes` adds the table's
+ * `index/*` ARN and is true only for a table that has global secondary indexes (asset, constraints, catalog
+ * state, bucket registrations), as CDK's own grant does; the other tables get the table ARN alone.
+ */
+export function grantCatalogTable(
+    grantee: iam.IGrantable,
+    tableArn: string,
+    options: { indexes: boolean; write?: boolean }
+): void {
+    grantee.grantPrincipal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: [
+                ...CATALOG_TABLE_READ_ACTIONS,
+                ...(options.write ? CATALOG_TABLE_WRITE_ACTIONS : []),
+            ],
+            resources: options.indexes ? [tableArn, `${tableArn}/index/*`] : [tableArn],
+        })
+    );
+}
+
+/** Send to a queue, with no statement on the queue's key. */
+export function grantCatalogQueueSend(grantee: iam.IGrantable, queue: sqs.IQueue): void {
+    grantee.grantPrincipal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: CATALOG_QUEUE_SEND_ACTIONS,
+            resources: [queue.queueArn],
+        })
+    );
+}
+
+/** Consume a queue (the event source mapping's poll), with no statement on the queue's key. */
+export function grantCatalogQueueConsume(grantee: iam.IGrantable, queue: sqs.IQueue): void {
+    grantee.grantPrincipal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: CATALOG_QUEUE_CONSUME_ACTIONS,
+            resources: [queue.queueArn],
+        })
+    );
+}
+
+/**
+ * The event source mapping `SqsEventSource` would add, under the same construct id (`SqsEventSource:<queue id>`
+ * on the function), so the synthesized logical ID is unchanged and an upgrade updates the mapping in place (Lambda
+ * refuses a second SQS mapping for the same function and queue, so a replacement would fail), plus the consume
+ * grant without the key.
+ */
+export function addCatalogSqsEventSource(
+    fn: lambda.Function,
+    queue: sqs.IQueue,
+    settings: {
+        enabled?: boolean;
+        batchSize?: number;
+        maxBatchingWindow?: Duration;
+        maxConcurrency?: number;
+        reportBatchItemFailures?: boolean;
+    }
+): lambda.EventSourceMapping {
+    const esm = fn.addEventSourceMapping(`SqsEventSource:${Names.nodeUniqueId(queue.node)}`, {
+        eventSourceArn: queue.queueArn,
+        ...settings,
+    });
+    grantCatalogQueueConsume(fn, queue);
+    return esm;
+}
+
+/**
+ * Caps a queue consumer's concurrent invocations where the event source mapping carries no `ScalingConfig`: the
+ * restricted partitions (`govCloud.enabled`, which includes the EU Sovereign templates), where the mapping's
+ * `ScalingConfig.MaximumConcurrency` is not confirmed. The cap is the function's own reserved concurrency, so the
+ * same number bounds the consumer. Whether those partitions accept `ScalingConfig` is decided by the restricted
+ * partition validation; until then neither catalog queue mapping sets it there.
+ */
+export function capConcurrencyWithReservation(fn: lambda.Function, maxConcurrency: number): void {
+    (fn.node.defaultChild as lambda.CfnFunction).reservedConcurrentExecutions = maxConcurrency;
+}
+
+/**
+ * The add-on's form of the core `setupSecurityAndLoggingEnvironmentAndPermissions` (which stays as it is for every
+ * other VAMS function): read on the authorization tables (constraints, user roles, roles) without their key, and the
+ * audit log write grant.
+ */
+export function grantCatalogAuthorizationTables(
+    fn: lambda.Function,
+    storageResources: storageResources
+): void {
+    const dynamo = storageResources.dynamo;
+    // Only the constraints table has indexes (the enforcer queries them); user roles and roles have none.
+    grantCatalogTable(fn, dynamo.constraintsStorageTable.tableArn, { indexes: true });
+    grantCatalogTable(fn, dynamo.userRolesStorageTable.tableArn, { indexes: false });
+    grantCatalogTable(fn, dynamo.rolesStorageTable.tableArn, { indexes: false });
+    grantAuditLogWritePermissions(fn, storageResources);
+    addIamNagSuppressions(fn, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason:
+                "Index ARNs of the constraints table: the authorization check queries its global secondary " +
+                "indexes, and a GSI query is denied without the `index/*` resource. One named table, no " +
+                "other index wildcard.",
+            appliesTo: [{ regex: "/^Resource::<.*Table.*\\.Arn>/index/\\*$/g" }],
+        },
+    ]);
+}
 
 /** What every builder takes. `environment` is merged over the configuration environment. */
 export interface AssetDataCatalogFunctionProps {
@@ -116,7 +326,7 @@ function buildBackendFunction(
     return fn;
 }
 
-/** Backs A1, A2, A3 and A5. API default timeout. */
+/** Backs the asset status, schema, reprocess and database schema routes. API default timeout. */
 export function buildAssetDataCatalogServiceFunction(
     scope: Construct,
     props: AssetDataCatalogFunctionProps
@@ -124,7 +334,7 @@ export function buildAssetDataCatalogServiceFunction(
     return buildBackendFunction(scope, { name: "assetDataCatalogService", kind: "api" }, props);
 }
 
-/** Backs A4, A6 to A9 and the five-minute query reaper. API default timeout. */
+/** Backs the query start, status, results and resolve routes and the five-minute query reaper. API default timeout. */
 export function buildDataCatalogQueryServiceFunction(
     scope: Construct,
     props: AssetDataCatalogFunctionProps
@@ -185,8 +395,8 @@ export const DATA_CATALOG_QUERY_S3_NAG_REASON =
     "Athena reads catalog and in-place dataset objects with the query Lambda's identity through forward access sessions; there is no execution role.";
 
 /**
- * Reason for the object wildcards of the catalog pipeline's write grant (passed by the pipeline and prune
- * roles of later slices).
+ * Reason for the object wildcards of the catalog pipeline's write grant (passed for the pipeline and prune
+ * roles).
  *
  * IAM `*` spans `/`, so one pattern per registration covers the `catalog/` folder of every asset without
  * enumerating them; the code confines each write to the executing asset's own folder.
@@ -364,7 +574,7 @@ const RESULTS_BUCKET_ACTIONS = [
     "s3:ListBucketMultipartUploads",
 ];
 
-/** The §3.5 grants of the five stack functions. The stack calls it once, after the queues and functions exist. */
+/** The grants of the five stack functions. The stack calls it once, after the queues and functions exist. */
 export function grantAssetDataCatalogFunctions(
     scope: Construct,
     props: AssetDataCatalogGrantProps
@@ -453,7 +663,10 @@ export function grantAssetDataCatalogFunctions(
 
     dynamo.assetDataCatalogStateStorageTable.grantReadData(fns.assetDataCatalogService);
     fns.assetDataCatalogService.addToRolePolicy(
-        dynamoStatement(["dynamodb:UpdateItem"], [dynamo.assetDataCatalogStateStorageTable.tableArn])
+        dynamoStatement(
+            ["dynamodb:UpdateItem"],
+            [dynamo.assetDataCatalogStateStorageTable.tableArn]
+        )
     );
     dynamo.assetStorageTable.grantReadData(fns.assetDataCatalogService);
 
