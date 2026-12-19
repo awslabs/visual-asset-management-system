@@ -181,7 +181,13 @@ describe("the subscriber queues", () => {
             }
             if (/^AssetDataCatalog(FileSync|AssetSync)Queue/.test(q.logicalId)) {
                 expect(q.properties.VisibilityTimeout).toBe(960);
-                expect(q.properties.RedrivePolicy.maxReceiveCount).toBe(3);
+                // The consumers that reserved concurrency can throttle (the launcher and asset sync in the
+                // restricted partitions) get five receives; file sync has no cap and keeps three.
+                const expected = /AssetSyncQueue/.test(q.logicalId) ? 5 : 3;
+                expect(q.properties.RedrivePolicy.maxReceiveCount).toBe(expected);
+            }
+            if (/LauncherCatalogLaunchQueue/.test(q.logicalId)) {
+                expect(q.properties.RedrivePolicy.maxReceiveCount).toBe(5);
             }
             const kms = q.properties.KmsMasterKeyId !== undefined;
             const sse = q.properties.SqsManagedSseEnabled === true;
