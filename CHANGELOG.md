@@ -38,6 +38,7 @@ All notable changes to this project will be documented in this file. See [standa
 ### Chores
 
 -   **Security** Dependency update to resolve a security advisory: `vite` 8.3.7 (`web/` build tooling and development server; GHSA-p4f5-76q4-ffq7), with its `postcss` and `source-map-js` dependencies. Lockfile and exact pin only. (issue #2819)
+-   **Pipelines** Image to 3D dependency security updates: Pillow 13.0.0 in the TripoSR and Step1X-3D images, pytorch-lightning 2.6.6 in Step1X-3D and lightning 2.6.6 in SAM 3D (checkpoint deserialization and remote code execution advisories); TripoSR and Step1X-3D no longer install the demo-only gradio (and Step1X-3D spaces), and their builds check that the job modules import without them. SAM 3D keeps Pillow 11.3.0 because its inference module imports gradio. ([PR #2772](https://github.com/awslabs/visual-asset-management-system/pull/2772))
 -   **Tests** The backend unit tests send no real AWS request: the root test setup refuses every request that neither moto nor a stub answered and fails the test that sent it, and the module-level clients that handler tests reach without stubbing answer as for a missing resource, so a run gives the same result with or without AWS credentials. ([#2761](https://github.com/awslabs/visual-asset-management-system/pull/2761), [#2767](https://github.com/awslabs/visual-asset-management-system/pull/2767))
 
 ### Known Outstanding Issues
