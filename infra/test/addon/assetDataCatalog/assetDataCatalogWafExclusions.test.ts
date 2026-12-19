@@ -6,7 +6,7 @@
 /**
  * The Asset Data Catalog add-on's web ACL rule exclusion.
  *
- * The database routes (A1 to A6) take JSON queries whose literals are caller text, so an operator who adds the
+ * The database routes take JSON queries whose literals are caller text, so an operator who adds the
  * SQL injection managed group in block mode would block valid queries on `SQLi_BODY` and
  * `SQLiExtendedPatterns_BODY`. With the add-on on, those two rules count under `/api/addon/data-catalog/database`
  * and one VAMS rule blocks their labels on every other path, in both web ACLs. The shipped policy carries no

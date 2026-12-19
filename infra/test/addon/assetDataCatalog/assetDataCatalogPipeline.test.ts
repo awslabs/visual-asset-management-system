@@ -11,7 +11,7 @@
  *
  * The test imports nothing from the modules it tests except the reason constants: every value is read from the
  * synthesized templates. Synth cannot prove IAM or a change set: `iam-derivation.md` derives each action from
- * the AWS Service Reference and the live smoke runs each grant.
+ * the AWS Service Reference and the live runs each grant.
  */
 
 import * as fs from "fs";

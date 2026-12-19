@@ -474,7 +474,7 @@ def restore_after_conflict(glue: Any, s3: Any, state_table: Any, commit_plan: An
     ``databaseId``, ``assetId``, ``runId``, ``executionId``, ``bucketName``, ``assetRoot``, ``changeUserId``,
     ``assetKey`` and ``dbKey``. ``swapped_tables`` names the tables whose Location this run changed in Glue (``None``:
     every rebuilt table of the plan); ``file_index_swapped`` says whether it changed the partition. It raises when a restore or rebuild call fails; ``run.runId`` leaves
-    ``appendPendingRunIds`` only after every restore and rebuild completed (B34), so a failed compensation leaves
+    ``appendPendingRunIds`` only after every restore and rebuild completed, so a failed compensation leaves
     the run for the sweep. Returns what it did."""
     now = int(time.time()) if now is None else int(now)
     bucket, root = run["bucketName"], run["assetRoot"]

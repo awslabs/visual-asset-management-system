@@ -5,7 +5,7 @@
 schema.
 
 Every request runs Tier 1 (the route check of the core enforcer) first and answers the generic 403 to a role
-without the route, then Tier 2 on the asset (A1 to A3) or the database (A5), decided by the real Casbin enforcer
+without the route, then Tier 2 on the asset (status, schema, reprocess) or the database (database schema), decided by the real Casbin enforcer
 on the stored row. Nothing is derived from the request: a missing asset and a denied one answer alike until Tier 2
 has passed, and a bucket that is not connected answers the core 409 after Tier 2 and before any S3 call or write.
 A1 and A5 read no bucket row. Raw Glue, S3 and DynamoDB error text is never returned.

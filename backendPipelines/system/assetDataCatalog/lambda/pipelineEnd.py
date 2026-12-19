@@ -13,7 +13,7 @@ also removes the pending whole-asset markers that name this run.
 
 Every end stamps ``endedAt`` on the run's ``openRuns`` entry when one is still there (a committed run's entry is
 gone, so that is a no-op), so a failed run stops counting against the gate's cap while the entry stays for the
-reconcile sweep. On a caught error the step also releases every extraction claim the run holds (carry-forward hard requirement 3),
+reconcile sweep. On a caught error the step also releases every extraction claim the run holds,
 so a retry can take the files at once instead of after ``CLAIM_TTL_SECONDS``. A release that fails is logged and
 the token is still reported: the claims then expire, or the reconcile sweep releases them. A run that ends
 ``TIMED_OUT`` or ``ABORTED`` never reaches this step; the sweep releases its claims.

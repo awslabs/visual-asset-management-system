@@ -149,7 +149,7 @@ ABORT_LOOKBACK_SECONDS = 43200
 MAX_SQS_DELAY_SECONDS = 900
 MAX_RECONCILE_ATTEMPTS = 3
 # Distinct executions one pass aborts. A catalog run that this cap leaves running ends at its commit, whose guard
-# (state ``enabling``/``enabled`` and the generation) refuses it once the record is no longer enabled (W4). If the
+# (state ``enabling``/``enabled`` and the generation) refuses it once the record is no longer enabled. If the
 # asset is enabled again before such a run ends, the generation condition still refuses its commit, because every
 # state put moved the generation on.
 MAX_ABORTS_PER_PASS = 500
@@ -1009,7 +1009,7 @@ def _partition_has_rows(clients: AssetSyncClients, database_id: str, asset_id: s
 
 def _cleanup_pass(clients: AssetSyncClients, database_id: str, asset_id: str, record: Optional[dict], gone: bool,
                   work: _Work) -> str:
-    """The second pass (W5): the Glue cleanup again, plus the table listing by prefix, and for a permanently
+    """The second pass: the Glue cleanup again, plus the table listing by prefix, and for a permanently
     deleted asset the rows again. It leaves the record's state alone."""
     work.wrote = True
     # The runs past the first pass's cap (an asset that launched more than ``MAX_ABORTS_PER_PASS`` catalog runs in the

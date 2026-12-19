@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset Data Catalog query results and resolution of result rows to file identities (A9).
+"""Asset Data Catalog query results and resolution of result rows to file identities.
 
 This module holds the pure parts: Athena rows to JSON values, the paging arithmetic, the response budget and the
 mapping of a result row to ``{databaseId, assetId, relativeFileKey, versionId}``. It makes exactly one Athena call
@@ -404,7 +404,7 @@ def results_response(record: Dict[str, Any], page: ResultsPage, *, post_filter: 
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Resolution to file identities (A9)
+# Resolution to file identities
 # --------------------------------------------------------------------------------------------------------------
 
 def path_to_key(path: str, bucket_name: str, encoding: Optional[str] = None) -> Optional[str]:
@@ -533,7 +533,7 @@ def resolve_rows(record: Dict[str, Any], page: ResultsPage, keep: Sequence[bool]
 def resolve_page(record: Dict[str, Any], page: ResultsPage, asset_rows: Dict[Tuple[str, str], Any],
                  registration_by_asset: Dict[Tuple[str, str], Dict[str, Any]],
                  keep: Optional[Sequence[bool]] = None, nested: Any = None) -> List[Dict[str, Any]]:
-    """The distinct file identities of a page (A9), in order."""
+    """The distinct file identities of a page, in order."""
     mask = list(keep) if keep is not None else [True] * len(page.rows)
     return [item for _, item in resolve_rows(record, page, mask, asset_rows, registration_by_asset, nested)]
 

@@ -7,9 +7,9 @@
 and checks every entry against the real policy generation and Casbin evaluation of every template in
 ``documentation/permissionsTemplates``. A template absent from a route's entry allows no method on it.
 ``asset-data-catalog-user.json`` reaches every method of each route: it runs and resolves queries,
-reprocesses an asset (A3) and cancels a query (A7 DELETE). ``asset-data-catalog-readonly.json`` reads the
+reprocesses an asset (the reprocess route) and cancels a query (the query DELETE route). ``asset-data-catalog-readonly.json`` reads the
 status, schema and query result routes (GET on A1, A2, A5, A7 and A8) and runs and resolves queries
-(POST on A4, A6 and A9), but cannot reprocess an asset (A3) or cancel a query (A7 DELETE). No core
+(POST on the asset query, database query and file resolution routes), but cannot reprocess an asset or cancel a query. No core
 template allows a data catalog route.
 """
 

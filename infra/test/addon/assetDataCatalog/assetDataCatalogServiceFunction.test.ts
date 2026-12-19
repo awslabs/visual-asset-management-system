@@ -129,7 +129,7 @@ describe("assetDataCatalogService table reads", () => {
 });
 
 describe("the compliance quarantine setting of the query function", () => {
-    // The service function counts assets (A5) and reads no quarantine state, so it holds neither the variable nor the read.
+    // The service function counts assets (database schema route) and reads no quarantine state, so it holds neither the variable nor the read.
     const BOTH: FunctionName[] = ["dataCatalogQueryService"];
 
     test("assetDataCatalogService carries no quarantine variable and no compliance table read", () => {

@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset Data Catalog query lifecycle (A6, A7): start, list-free status, cancel, and the
+"""Asset Data Catalog query lifecycle: start, list-free status, cancel, and the
 scheduled reaper, and the two reads of a finished query: A8 (results, paged) and A9 (file identities). The pure
 parts of A8 and A9 are in ``dataCatalogQueryResults``.
 
@@ -10,7 +10,7 @@ so the scope written into the SQL and the page filter of A8 and A9 are the only 
 who may see what is therefore taken from the API and the stored rows, never from the request:
 
 - Tier 1 (the route check of the core enforcer) runs first and answers the generic 403.
-- Tier 2 is the real enforcer on the stored asset row (A4) or the database classification (A6); a missing and a
+- Tier 2 is the real enforcer on the stored asset row (asset query) or the database classification (database query); a missing and a
   denied asset answer alike until it has passed.
 - The SQL comes only from ``dataCatalogQueryCompiler``; the stored record keeps its digest and never the request.
 - A query record is visible, stoppable and observable only to its creator (a non-owner and an unknown id answer the
@@ -866,7 +866,7 @@ def _reap(now: float, deadline: _Deadline) -> Dict[str, int]:
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Start (A4, A6)
+# Start (asset and database queries)
 # --------------------------------------------------------------------------------------------------------------
 
 def _read_asset(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str, asset_id: str,
@@ -1298,7 +1298,7 @@ def _start_database_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Status and cancel (A7)
+# Status and cancel
 # --------------------------------------------------------------------------------------------------------------
 
 def _query_not_found(event: Dict[str, Any]) -> APIGatewayProxyResponseV2:
@@ -1367,7 +1367,7 @@ def _cancel_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Results and file resolution (A8, A9)
+# Results and file resolution
 # --------------------------------------------------------------------------------------------------------------
 
 MAX_RESOLVE_BODY_BYTES = 8192

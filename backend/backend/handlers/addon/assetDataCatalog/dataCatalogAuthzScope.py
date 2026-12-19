@@ -28,7 +28,7 @@ builds the one ``CompileScope`` the compiler accepts, or refuses.
 CONTRACT FOR THE QUERY HANDLERS:
 
 1. A whole-database scope names no asset key, so its SQL can read quarantined, just-archived and capability-removed
-   assets, and a key-list scope can go stale the same way. Every page of rows and every file resolution (A8, A9)
+   assets, and a key-list scope can go stale the same way. Every page of rows and every file resolution (results and file resolution)
    MUST go through ``authorize_page`` before a byte or a value leaves the API, and the handler returns only
    ``PageResult.rows``. It is the single entry point; the lower-level ``filter_page_assets`` and
    ``recheck_stored_scope`` are exported for it and for tests.
@@ -575,7 +575,7 @@ def filter_page_assets(database_id: str, asset_ids: Iterable[str], claims_and_ro
 
 def recheck_stored_scope(query_record: Dict[str, Any], claims_and_roles: Dict[str, Any], *, asset_table,
                          enforcer=None) -> Optional[str]:
-    """Tier 2 again on a stored query's scope (A7 to A9). Returns ``None`` when the caller is refused (for every
+    """Tier 2 again on a stored query's scope (status, results and file resolution). Returns ``None`` when the caller is refused (for every
     reason alike), else the CURRENT class: ``"asset"`` for an asset scope (live row, asset GET, capability) or
     FULL or PARTIAL for a database scope (database GET and the caller's classification now). Never read
     ``scopeClass`` from the query record instead of this result. A read that fails raises
@@ -619,7 +619,7 @@ HIDDEN_DATABASE_ID_FIELD = "database_id"
 def authorize_page(query_record: Dict[str, Any], rows: Iterable[Dict[str, Any]], claims_and_roles: Dict[str, Any], *,
                    asset_table, asset_table_name: str, dynamodb, enforcer=None,
                    strip_hidden: bool = True) -> PageResult:
-    """THE ENTRY POINT for every result page (A8) and every file resolution (A9). A handler must pass each page of
+    """THE ENTRY POINT for every result page and every file resolution. A handler must pass each page of
     rows (or of files) through this function before a byte or a value of it leaves the API, and return only
     ``PageResult.rows``. Nothing else makes a whole-database scope safe: its SQL names no key, so it can still read
     quarantined, just-archived and capability-removed assets, and a stored FULL class may be stale.

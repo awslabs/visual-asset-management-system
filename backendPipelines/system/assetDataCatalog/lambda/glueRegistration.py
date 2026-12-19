@@ -272,7 +272,7 @@ def swap_file_index_partition(glue: Any, database_name: str, db_key: str, asset_
                               exists: Optional[bool] = None) -> None:
     """The asset's ``file_index`` partition at ``location`` (values ``[db_key, asset_key]``, an explicit
     Location): ``BatchCreatePartition`` when new, ``BatchUpdatePartition`` otherwise. The per-partition ``Errors``
-    are checked (AF29): an ``AlreadyExistsException`` of the create (and an ``EntityNotFoundException`` of the update)
+    are checked: an ``AlreadyExistsException`` of the create (and an ``EntityNotFoundException`` of the update)
     switches to the other call once; any other error raises ``GluePartitionError``."""
     values = _partition_values(db_key, asset_key)
     partition = _partition_input(values, location)

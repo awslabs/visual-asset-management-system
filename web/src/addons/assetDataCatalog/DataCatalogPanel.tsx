@@ -49,7 +49,7 @@ export type DataCatalogScope =
 
 /**
  * The schema explorer beside the query builder for a scope. An asset scope reads its columns from
- * the schema route (A2); a database scope takes the tables the page read (A5). It adds no outer
+ * the schema route; a database scope takes the tables the page read. It adds no outer
  * padding: the page and the tab both host it.
  */
 export default function DataCatalogPanel({

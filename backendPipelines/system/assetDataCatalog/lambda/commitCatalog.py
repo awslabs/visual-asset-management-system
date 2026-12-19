@@ -311,7 +311,7 @@ class _Commit:
         return dict(self.state, outcome=recorded_failure(error, cause), commit=block)
 
     def _release_run(self) -> None:
-        """Release the run's claims at once (carry-forward hard requirement 3). The ``openRuns`` entry stays: the
+        """Release the run's claims at once. The ``openRuns`` entry stays: the
         reconcile sweep reads it to delete this run's unregistered run folders (``deleteRunFolder``) and then
         removes it; removing it here would orphan those folders."""
         try:
@@ -322,7 +322,7 @@ class _Commit:
 
     def _compensate(self, plan: Optional[catalogCommit.CommitPlan], record: Optional[Dict[str, Any]]) -> bool:
         """The restore step of the compensation. ``True`` when it completed; a failure leaves the run's id in
-        ``appendPendingRunIds`` for the sweep (B34)."""
+        ``appendPendingRunIds`` for the sweep."""
         if plan is None:
             return True
         try:

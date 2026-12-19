@@ -549,7 +549,7 @@ export function buildCatalogPipelineEndFunction(
         taskTokenStatement(fun, ["states:SendTaskSuccess", "states:SendTaskFailure"])
     );
     // catalogClaims.release_run_claims on $.error (a Query of the asset's CLAIM# records and a conditional DeleteItem
-    // of each one the run holds, carry-forward hard requirement 3), and catalogState.stamp_open_run_ended on every
+    // of each one the run holds), and catalogState.stamp_open_run_ended on every
     // end (a GetItem of the ASSET record and one conditional UpdateItem).
     fun.addToRolePolicy(
         dynamoStatement(
