@@ -1517,7 +1517,8 @@ A Gaussian splat in `.ply`, `.sog` or `.splat` is stored in PLY space, where +Y 
 tools display that space rotated 180 degrees about Z: SuperSplat and the PlayCanvas viewer that
 splat-transform writes both call `entity.setLocalEulerAngles(0, 0, 180)`, and splat-transform labels the
 space `Transform.PLY`. The PlayCanvas Gaussian Splat viewer does the same
-(`PlayCanvasGaussianSplatViewerPlugin/splatOrientation.ts`). A splat that looks upside down in a viewer
+(`PlayCanvasGaussianSplatViewerPlugin/splatOrientation.ts`), and its Reset Splat Transform restores that
+rotation rather than zero. A splat that looks upside down in a viewer
 is fixed in that viewer, not in the pipeline that wrote it: the Splat Toolbox exports follow the
 convention, and rotating them would turn them upside down in SuperSplat and in every tool outside VAMS.
 
