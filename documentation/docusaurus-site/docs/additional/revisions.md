@@ -42,6 +42,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 **Major changes:**
 
 -   Behavior changes to review before upgrading:
+    -   Scripts that read the text of the `400` a pipeline, workflow or template request gets for an unknown key: the allowed keys are listed as `allow, exclude` instead of as a Python tuple; the `... has unknown key '<key>'` part is unchanged. (issue #1147)
     -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm on the metric filter `{ $.event = "guardrail_intervention" }`: the filter also counts the video windows the Amazon Bedrock guardrail blocks, so the alarm can fire for a video upload. (issue #2691)
 
 **Breaking changes:**
@@ -51,6 +52,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 **Key fixes:**
 
 -   **Recorded profile email kept at sign-in** — Signing in to the web application no longer clears a profile email recorded with `POST /auth/loginProfile/{userId}` when the sign-in token has no email, so subscriptions keep reaching that user. A token email or a request email still replaces it. (issue #2237)
+-   **Unknown-key errors list the allowed keys as plain text** — Pipeline validation errors for an unknown key list the allowed keys as `allow, exclude` instead of as a Python tuple. Which requests are refused does not change. (issue #1147)
 -   **Blocked video windows leave the guardrail log marker** — A video window the Amazon Bedrock guardrail blocks logs the `guardrail_intervention` warning with `code` and `step` (`segments/<segmentKey>.failed.json`) as top-level keys, as a blocked file does, so the metric filter `{ $.event = "guardrail_intervention" }` counts blocked windows too. (issue #2691)
 -   **CLI token-override login names the flag it needs** — `vamscli auth login` with a token override and no `--user-id` is refused before the piped token is read, names the flag that was passed, and with `-u` says that `-u` is `--username` on `auth login` and the user ID goes in `--user-id`; a `-u` beside `--user-id` is reported as ignored. (issue #2608)
 -   **GR00T base model license** — The GR00T fine-tuning pipeline page, `NOTICE.md` and the Notices page name the `nvidia/GR00T-N1.5-3B` license as the NVIDIA License, which allows research or evaluation use only, for the model and the checkpoints fine-tuned from it. (issue #2763)

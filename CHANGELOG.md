@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file. See [standa
 ### Major Change Summary:
 
 -   Behavior changes to review before upgrading:
+    -   Scripts that read the text of the `400` a pipeline, workflow or template request gets for an unknown key: the allowed keys after `allowed:` and in `overrides may only contain` are listed as `allow, exclude` instead of as a Python tuple (`('allow', 'exclude')`). The `... has unknown key '<key>'` part is unchanged. ([#1147](https://github.com/awslabs/visual-asset-management-system/issues/1147))
     -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm on the metric filter `{ $.event = "guardrail_intervention" }`: the filter also counts the video windows the Amazon Bedrock guardrail blocks, so the alarm can fire for a video upload. ([#2691](https://github.com/awslabs/visual-asset-management-system/issues/2691))
 
 ### ⚠ BREAKING CHANGES
@@ -16,6 +17,7 @@ All notable changes to this project will be documented in this file. See [standa
 ### Bug Fixes
 
 -   **Backend** Signing in to the web application no longer clears a profile email recorded with `POST /auth/loginProfile/{userId}` when the sign-in token has no email: a request with no email keeps the stored one, and a token email or a request email still replaces it. ([#2237](https://github.com/awslabs/visual-asset-management-system/issues/2237))
+-   **Backend** Pipeline validation errors for an unknown key list the allowed keys as plain text (`allowed: allow, exclude`) instead of as a Python tuple (`allowed: ('allow', 'exclude')`). Which requests are refused does not change. ([#1147](https://github.com/awslabs/visual-asset-management-system/issues/1147))
 -   **Pipelines** A video window the SYSTEM GenAI metadata pipeline skips because the Amazon Bedrock guardrail blocked it logs the same `guardrail_intervention` warning as a blocked file, with `code` and `step` (`segments/<segmentKey>.failed.json`) as top-level keys, so the metric filter `{ $.event = "guardrail_intervention" }` counts blocked video windows. ([#2691](https://github.com/awslabs/visual-asset-management-system/issues/2691))
 -   **CLI** `vamscli auth login` with `--token-override-stdin` or `--token-override` and no `--user-id` is refused before the token is read from stdin, and the message names the flag that was passed. With `-u` (which is `--username` on `auth login`) it says that the user ID goes in `--user-id`; a `-u` given beside `--user-id` is reported as ignored. ([#2608](https://github.com/awslabs/visual-asset-management-system/issues/2608))
 -   **Documentation** The NVIDIA GR00T fine-tuning pipeline page, `NOTICE.md` and the Notices page name the `nvidia/GR00T-N1.5-3B` base model's license as the NVIDIA License, link its `LICENSE` file and state its limits: research or evaluation use only for the model and the checkpoints fine-tuned from it, and redistribution only with a copy of the license. ([#2763](https://github.com/awslabs/visual-asset-management-system/issues/2763))
