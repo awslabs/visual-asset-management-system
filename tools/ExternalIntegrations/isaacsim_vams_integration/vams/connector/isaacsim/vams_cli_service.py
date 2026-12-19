@@ -18,7 +18,7 @@ import subprocess
 import shutil
 import tempfile
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .storage_adapter.cli_version import MIN_CLI_VERSION, parse_version, version_problem
 
@@ -30,6 +30,8 @@ _MATCH_EVERYTHING_PATTERNS = ("*", "**", "*.*", "/*", "/**")
 
 # How many failed file keys a transfer-failure message names before it summarizes the rest.
 _MAX_NAMED_TRANSFER_FAILURES = 5
+# The longest failure reason a transfer-failure message carries for one file.
+_MAX_TRANSFER_REASON_CHARS = 200
 
 # The Amazon CA bundle an operator may place in the extension's certs directory (see certs/README.md).
 _BUNDLED_CA_FILE = os.path.normpath(
@@ -144,32 +146,52 @@ def _is_open_allow_list(allow: Optional[List[str]]) -> bool:
     return not patterns or all(p in _MATCH_EVERYTHING_PATTERNS for p in patterns)
 
 
-def _failed_transfer_keys(payload: Dict[str, Any]) -> List[str]:
-    """The relative keys a transfer report says failed.
+def _transfer_reason(value: Any) -> Optional[str]:
+    """A reported failure reason as one bounded line, or None when the report gives none."""
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())
+    if not text:
+        return None
+    if len(text) > _MAX_TRANSFER_REASON_CHARS:
+        text = text[:_MAX_TRANSFER_REASON_CHARS - 3] + "..."
+    return text
 
-    ``assets download`` reports them as ``failed_downloads`` entries carrying ``relative_key``;
-    ``file upload`` reports them as a per-sequence ``failed_files`` list of relative keys under
-    ``sequence_results`` (its top-level ``failed_files`` is a count, not a list).
+
+def _failed_transfer_entries(payload: Dict[str, Any]) -> List[Tuple[str, Optional[str]]]:
+    """The relative keys a transfer report says failed, each with the reason it gives.
+
+    ``assets download`` reports them as ``failed_downloads`` entries carrying ``relative_key`` and
+    ``error``; ``file upload`` reports them as a per-sequence ``failed_files`` list of relative keys
+    under ``sequence_results`` (its top-level ``failed_files`` is a count, not a list), with each
+    file's reason in the sequence's ``failed_file_errors`` and the whole sequence's in its ``error``.
     """
-    keys: List[str] = []
+    entries: List[Tuple[str, Optional[str]]] = []
     for entry in payload.get("failed_downloads") or []:
         if isinstance(entry, dict):
-            keys.append(entry.get("relative_key") or entry.get("local_path") or "?")
+            entries.append((entry.get("relative_key") or entry.get("local_path") or "?",
+                            _transfer_reason(entry.get("error"))))
         else:
-            keys.append(str(entry))
+            entries.append((str(entry), None))
     for sequence in payload.get("sequence_results") or []:
         if not isinstance(sequence, dict):
             continue
+        recorded = {entry.get("relative_key"): entry.get("error")
+                    for entry in sequence.get("failed_file_errors") or []
+                    if isinstance(entry, dict)}
         for entry in sequence.get("failed_files") or []:
-            keys.append(entry if isinstance(entry, str) else str(entry))
-    return keys
+            key = entry if isinstance(entry, str) else str(entry)
+            entries.append((key, _transfer_reason(recorded.get(key))
+                            or _transfer_reason(sequence.get("error"))))
+    return entries
 
 
 def _describe_transfer_failure(payload: Dict[str, Any]) -> str:
     """A one-line summary of a transfer report, distinguishing a partial from a total failure."""
     total = payload.get("total_files") or 0
     successful = payload.get("successful_files") or 0
-    keys = _failed_transfer_keys(payload)
+    entries = _failed_transfer_entries(payload)
+    keys = [f"{key}: {reason}" if reason else key for key, reason in entries]
     failed_count = payload.get("failed_files")
     if not isinstance(failed_count, int):
         failed_count = len(keys)
