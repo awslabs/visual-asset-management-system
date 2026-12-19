@@ -249,10 +249,10 @@ class TestGivenUp:
     def test_the_last_receive_of_a_retried_launch_releases_the_marker(self, launcher):
         launcher.lambda_client.invoke.return_value = _answer(500, {"message": "boom"})
         record = _record(body=WHOLE)
-        record["attributes"] = {"ApproximateReceiveCount": "2"}
+        record["attributes"] = {"ApproximateReceiveCount": "4"}
         assert _failures(_run(launcher, record)) == ["m1"]
         assert _updates(launcher) == []                                     # SQS will deliver it again
-        record["attributes"] = {"ApproximateReceiveCount": "3"}
+        record["attributes"] = {"ApproximateReceiveCount": "5"}
         assert _failures(_run(launcher, record)) == ["m1"]                  # then SQS dead-letters it
         assert len(_updates(launcher)) == 3
 

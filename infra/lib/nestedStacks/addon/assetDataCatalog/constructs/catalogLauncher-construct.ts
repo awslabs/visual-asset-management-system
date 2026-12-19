@@ -50,8 +50,11 @@ export interface CatalogLauncherConstructProps {
     requiredAssetCapabilities: string[];
 }
 
-// Deliveries a message gets before the launch queue moves it to the dead-letter queue.
-const QUEUE_MAX_RECEIVE_COUNT = 3;
+// Deliveries a message gets before the launch queue moves it to the dead-letter queue. Five, not three: where
+// reserved concurrency is the only cap (GovCloud and EU Sovereign) SQS can deliver to a throttled function, and each
+// throttled delivery counts as a receive (AWS guidance: at least 5 with reserved concurrency). One value in every
+// partition keeps the backend's reprocess marker window (dataCatalogState.py) a single number.
+const QUEUE_MAX_RECEIVE_COUNT = 5;
 // The launcher times out at 900 s.
 const CONSUMER_VISIBILITY_TIMEOUT = cdk.Duration.seconds(960);
 const DLQ_RETENTION = cdk.Duration.days(14);
