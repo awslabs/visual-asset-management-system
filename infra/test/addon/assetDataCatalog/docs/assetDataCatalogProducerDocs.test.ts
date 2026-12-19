@@ -163,7 +163,7 @@ describe("Asset Data Catalog external producers page matches the code", () => {
             num(source, "LAUNCHER_VISIBILITY_TIMEOUT_SECONDS") *
                 num(source, "LAUNCHER_MAX_RECEIVE_COUNT") +
             num(source, "REPROCESS_MARKER_MARGIN_SECONDS");
-        expect(seconds).toBe(3780);
+        expect(seconds).toBe(5700);
         expect(producers()).toContain(`${seconds.toLocaleString("en-US")} seconds`);
     });
 });

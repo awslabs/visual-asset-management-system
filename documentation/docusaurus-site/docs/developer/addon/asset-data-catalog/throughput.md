@@ -24,7 +24,7 @@ The launcher reads the workflow's slot rows itself (one consistent `BatchGetItem
 
 Launches that wait retry on their own jittered timers, so when more assets wait than there are slots, the next free slot goes to whichever launch's timer comes up first, not to the one that has waited longest; every launch is still bounded by its 180 waits, and the sweep catalogues what a dead-lettered launch missed. While every held slot's run is older than 900 s, those slots are offered as candidates on each wait (a lost holder can only be told apart by the execute-workflow function), so each of those waits calls it again, as before this change. Single-file repair launches (`catalogEdit`) are not serialised by a marker: two of them for one asset can both pass the asset check in the seconds between an execute-workflow answer and the run's claim on the asset, and the second one then meets the asset's execution lock.
 
-A launch that waits (no free slot, or its asset busy) or defers (a held lock) is sent back to the launch queue after 30, 60, then 120 s, each delay a random point between half of it and all of it. A launch waits at most 180 times (about 6 hours) and defers at most 10 times; past that it goes to the launcher dead-letter queue with the reason `slotWaitLimit` or `deferLimit`. A launch given up this way, or one dead-lettered after its third receive, releases the asset's waiting run and sets `coverageCheckDue` on the asset, so the reconcile sweep's next pass (`catalog.reconcileSweepIntervalHours`, daily by default) runs the coverage diff and launches what the lost run would have catalogued.
+A launch that waits (no free slot, or its asset busy) or defers (a held lock) is sent back to the launch queue after 30, 60, then 120 s, each delay a random point between half of it and all of it. A launch waits at most 180 times (about 6 hours) and defers at most 10 times; past that it goes to the launcher dead-letter queue with the reason `slotWaitLimit` or `deferLimit`. A launch given up this way, or one dead-lettered after its fifth receive, releases the asset's waiting run and sets `coverageCheckDue` on the asset, so the reconcile sweep's next pass (`catalog.reconcileSweepIntervalHours`, daily by default) runs the coverage diff and launches what the lost run would have catalogued.
 
 ## Backlog alarms and catalog lag
 
@@ -83,6 +83,10 @@ Each hot asset makes at most one run per batching window or per run, whichever i
 4.  Watch `assetDataCatalogLaunchBacklog` and `assetDataCatalogLag` (above). Beyond the tested 50 hot assets there is no measurement.
 
 The earlier figure of about 15 hot assets for 5 slots was derived from 15 single-file runs a minute (before batching) and one run per hot asset per minute. The 2026-12-18 run, with 50 hot assets on 5 slots and a worst lag of 382 s, shows that it was a lower bound for short runs; treat it as derived, not as the limit.
+
+### Receive limits where reserved concurrency is the cap
+
+With `app.govCloud.enabled` (the GovCloud and EU Sovereign templates) the launcher and asset-sync event source mappings carry no maximum concurrency, and the same number is the function's reserved concurrency. SQS can then deliver a message to a function that is throttled, and each such delivery counts as a receive. So the launcher queue and the asset-sync queue move a message to their dead-letter queue after five receives (AWS guidance for SQS with reserved concurrency is at least five), in every partition so that one number holds. The file-sync queue has no cap and keeps three. The launcher's reprocess marker window grows with the launcher's receive count, from 3,780 to 5,700 seconds (960 s visibility x 5 + 900 s). The reconcile sweep re-sends a pending run after 1,200 seconds and attempts a reconcile three times, and the backlog and lag alarms read queue depth, message age and catalog lag, so none of them depends on the receive count.
 
 ## Messages per uploaded file
 
