@@ -53,8 +53,8 @@ export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
 };
 
 /**
- * Turns the add-on off in a restricted-partition preset (GovCloud, EU Sovereign): the add-on is on by
- * default in the commercial partition only, as `getConfig()` defaults it.
+ * Turns the add-on off in a restricted-partition preset (GovCloud, EU Sovereign): the presets turn it on
+ * in the commercial partition only. `getConfig()` treats a configuration with no block as off.
  */
 export function applyAssetDataCatalogRestrictedPartitionDefaults(cfg: ConfigShape): void {
     const block = getByPath(cfg, BLOCK);
@@ -206,7 +206,7 @@ export const ASSET_DATA_CATALOG_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "addons",
         advanced: true,
-        help: "Extract files too large for Lambda on AWS Batch (Fargate). Requires app.useGlobalVpc.enabled.",
+        help: "Not available in this release: the Fargate extractor is not supported. Leave this off. Files above the Lambda size limit are skipped.",
         visibleWhen: enabled,
     },
     {
@@ -244,6 +244,15 @@ function num(c: ConfigShape, key: string): number | undefined {
 }
 
 export const ASSET_DATA_CATALOG_RULES: Rule[] = [
+    // ----- Fargate extractor (assetDataCatalogConfig.ts: "cannot be true in this release") -----
+    {
+        id: "data-catalog-fargate-extractor-unavailable",
+        severity: "error",
+        fieldPaths: [`${BLOCK}.catalog.useFargateExtractor`],
+        appliesWhen: (c) => enabled(c) && g(c, `${BLOCK}.catalog.useFargateExtractor`) === true,
+        message:
+            "addons.useAssetDataCatalog.catalog.useFargateExtractor cannot be true in this release: the Fargate extractor is not supported. Set it to false.",
+    },
     // ----- Ranges (assetDataCatalogConfig.ts: "must be a whole number from ... to ...") -----
     ...RANGES.map((r): Rule => {
         const range = r.max === null ? `at least ${r.min}` : `from ${r.min} to ${r.max}`;

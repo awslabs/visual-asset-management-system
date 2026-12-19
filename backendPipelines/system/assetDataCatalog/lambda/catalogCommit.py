@@ -1,9 +1,9 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The commit's S3 half (spec 7.5 steps 2 to 6): ``prepare_commit`` decides rebuild or append per touched table,
+"""The commit's S3 half: ``prepare_commit`` decides rebuild or append per touched table,
 carries kept parts over, purges what the run did not write, compacts per source file, rebuilds ``file_index`` and
-appends. It never calls Glue and writes no catalog-state row except ``appendPendingRunIds``; Task 39 takes the
+appends. It never calls Glue and writes no catalog-state row except ``appendPendingRunIds``; the commit step takes the
 commit lease first, passes the step 1 re-reads (``record``, ``file_rows``, ``table_rows``), registers the tables and
 makes the guarded commit, and writes the run's write list under its auxiliary prefix.
 
@@ -49,15 +49,15 @@ class CommitPlan:
     write_list: List[WriteRecord] = field(default_factory=list)
     appended_tables: List[str] = field(default_factory=list)
     first_append_done: bool = False
-    # The failed-file markers Task 39 writes (one PutItem each) beside the FILE# rows, and the items over the
-    # per-asset marker cap by reason (Task 39 adds them to the ASSET record's failedFilesUncounted).
+    # The failed-file markers the commit step writes (one PutItem each) beside the FILE# rows, and the items over the
+    # per-asset marker cap by reason (the commit step adds them to the ASSET record's failedFilesUncounted).
     failed_rows: List[Dict[str, Any]] = field(default_factory=list)
     failed_overflow: Dict[str, int] = field(default_factory=dict)
 
 
 class ForeignObjectInRunFolder(Exception):
     """An object this execution did not write is in one of its unregistered run folders. Nothing is deleted;
-    Task 39 records the run as ``DataCatalogCommitConflict``. ``keys`` names at most ten of them."""
+    the commit step records the run as ``DataCatalogCommitConflict``. ``keys`` names at most ten of them."""
 
     def __init__(self, keys: List[str]):
         super().__init__("objects this run did not write are in its run folder")
@@ -115,8 +115,8 @@ def failed_markers(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[s
     return rows, overflow
 
 
-def _purge(s3: Any, bucket: str, folder: str, writes: List[WriteRecord], execution_id: str) -> None:
-    result = compaction.purge_unwritten_versions(s3, bucket, folder, writes, execution_id)
+def _purge(s3: Any, bucket: str, folder: str, writes: List[WriteRecord], execution_id: str, root: str) -> None:
+    result = compaction.purge_unwritten_versions(s3, bucket, folder, writes, execution_id, root=root)
     if result.foreign:
         raise ForeignObjectInRunFolder(result.foreign)
 
@@ -154,7 +154,7 @@ def _replaced_keys(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[s
 def unfit_in_place_keys(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[str, Any]]]) -> Dict[str, str]:
     """``{relativeFileKey: versionId}`` of ``inPlace`` files this run checked and found unreadable in their live version
     (a header, key set or schema the table no longer reads: ``inPlaceHeaderMismatch``, ``schemaIncompatible``) that
-    still have a ``current`` ``FILE#`` row at another version (live smoke H, D10). An ``inPlace`` table reads the live
+    still have a ``current`` ``FILE#`` row at another version. An ``inPlace`` table reads the live
     object, so the older version's row no longer describes anything the table holds; the failed version gets a
     ``FAILED#`` marker, not a row. An extract table keeps the older version's parts until a run replaces them, so
     only ``inPlaceCheck`` items count."""
@@ -241,13 +241,13 @@ def _prepare_commit(plan: CommitPlan, clients: Dict[str, Any], run: Dict[str, An
                   "existing": existing, "column_change": column_changes.get(name)}
         path = appendTables.decide_table_path(table_row, change, conditional_copy_supported)
         switched = False
-        staged = compaction.compact_source_parts(s3, bucket, run_folder, staged, stamp)
+        staged = compaction.compact_source_parts(s3, bucket, run_folder, staged, stamp, root=root)
         if path == appendTables.APPEND:
             if staged and not plan.first_append_done:
                 appendTables.add_append_pending(state, database_id, asset_id, run["runId"])
                 plan.first_append_done = True
             result = appendTables.append_table(s3, bucket, staged, previous, stamp, execution_id, repeat,
-                                               conditional_copy_supported, max_workers=max_workers)
+                                               conditional_copy_supported, max_workers=max_workers, root=root)
             if not result.switched_to_rebuild:
                 plan.tables.append({"table": name, "path": appendTables.APPEND, "newLocation": previous,
                                     "previousLocation": previous, "writes": result.copied,
@@ -255,7 +255,7 @@ def _prepare_commit(plan: CommitPlan, clients: Dict[str, Any], run: Dict[str, An
                 plan.appended_tables.append(name)
                 plan.write_list.extend(result.copied)
                 # Earlier versions a retried merge left in the staging folder go too (never registered).
-                _purge(s3, bucket, run_folder, [], execution_id)
+                _purge(s3, bucket, run_folder, [], execution_id, root)
                 continue
             path = appendTables.REBUILD
             switched = True
@@ -264,9 +264,10 @@ def _prepare_commit(plan: CommitPlan, clients: Dict[str, Any], run: Dict[str, An
         if current_keys is None:
             current_keys = current_source_keys(state, database_id, asset_id)
         keep = current_keys - sources_by_table.get(name, set()) - removed_sources
-        carried = compaction.rebuild_table(s3, bucket, previous, run_folder, keep, stamp, max_workers=max_workers)
+        carried = compaction.rebuild_table(s3, bucket, previous, run_folder, keep, stamp, max_workers=max_workers,
+                                          root=root)
         writes = staged + carried
-        _purge(s3, bucket, run_folder, writes, execution_id)
+        _purge(s3, bucket, run_folder, writes, execution_id, root)
         plan.tables.append({"table": name, "path": appendTables.REBUILD, "newLocation": run_folder,
                             "previousLocation": previous, "writes": writes, "switchedFromAppend": switched})
         plan.write_list.extend(writes)
@@ -278,8 +279,8 @@ def _prepare_commit(plan: CommitPlan, clients: Dict[str, Any], run: Dict[str, An
     new_rows = [item["fileIndexRow"] for item in items if item.get("fileIndexRow")]
     index_write, index_rows = fileIndex.merge_file_index_streaming(
         s3, bucket, index_previous if index_previous != index_folder else None, index_folder, removed,
-        replaced_files | set(unfit_in_place_keys(items, file_rows)), new_rows, stamp)
-    _purge(s3, bucket, index_folder, [index_write], execution_id)
+        replaced_files | set(unfit_in_place_keys(items, file_rows)), new_rows, stamp, root=root)
+    _purge(s3, bucket, index_folder, [index_write], execution_id, root)
     plan.file_index = {"location": index_folder, "previousLocation": index_previous, "write": index_write,
                        "rows": index_rows, "removed": sorted(removed),
                        "replaced": sorted(replaced_files | set(unfit_in_place_keys(items, file_rows))),
@@ -292,7 +293,7 @@ def _prepare_commit(plan: CommitPlan, clients: Dict[str, Any], run: Dict[str, An
 
 def rewrite_file_index(clients: Dict[str, Any], run: Dict[str, Any], plan: CommitPlan,
                        failed_tables: Iterable[str]) -> None:
-    """Write the run's ``file_index`` part again without the tables Glue refused (P10b review H2), so the index never
+    """Write the run's ``file_index`` part again without the tables Glue refused, so the index never
     names a table that is not registered. Called after the table registration and before the partition swap, so the
     run's index folder is still unregistered: the new version replaces the first one, which the purge deletes (this
     execution wrote it), and the write list names the new one."""
@@ -311,8 +312,9 @@ def rewrite_file_index(clients: Dict[str, Any], run: Dict[str, Any], plan: Commi
     previous = index["previousLocation"] if index["previousLocation"] != index["location"] else None
     old_write = index["write"]
     write, count = fileIndex.merge_file_index_streaming(s3, bucket, previous, index["location"], index["removed"],
-                                                        index["replaced"], rows, stamp)
-    _purge(s3, bucket, index["location"], [write], execution_id)
+                                                        index["replaced"], rows, stamp,
+                                                        root=run["assetRoot"])
+    _purge(s3, bucket, index["location"], [write], execution_id, run["assetRoot"])
     plan.write_list = [w for w in plan.write_list if w is not old_write and w["key"] != old_write["key"]] + [write]
     index.update(write=write, rows=count, newRows=rows)
 

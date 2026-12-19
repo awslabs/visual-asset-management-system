@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Loop guards of the file subscriber (spec 6.4): the catalog's own writes under ``catalog/`` never start a run,
+"""Loop guards of the file subscriber: the catalog's own writes under ``catalog/`` never start a run,
 metadata and attribute changes never launch, and an asset archive's fan-out requests no whole-asset run."""
 
 import ast
@@ -60,7 +60,7 @@ def test_lg2_never_calls_chaining_allows_trigger(data_catalog_env, mocker):
     for name in ("common.workflows.triggerMatching", "backend.backend.common.workflows.triggerMatching"):
         mocker.patch.object(importlib.import_module(name), "chaining_allows_trigger",
                             side_effect=AssertionError("must not be called"))
-    # fileUnarchive routes F1; chaining_allows_trigger would return False for it (triggerMatching.py:83-84 @CUR)
+    # fileUnarchive routes through the launch rule; chaining_allows_trigger would return False for it (triggerMatching.py:83-84 @CUR)
     v = put_object("a1/x.csv", b"x", stamp("fileUnarchive"))
     [a] = route(s3_event("ObjectCreated:Put", "a1/x.csv", v)).actions
     assert (a.reason, a.version_id) == ("upload", v)

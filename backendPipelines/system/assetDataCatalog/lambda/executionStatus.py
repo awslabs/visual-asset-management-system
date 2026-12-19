@@ -1,9 +1,9 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""``execution.status.json`` (spec 7.7, 9.3): written beside the report for a recorded failure, so core's
+"""``execution.status.json``: written beside the report for a recorded failure, so core's
 process-output step marks the execution FAILED with the catalog code. The ``error`` is only ever one of the fourteen
-``CATALOG_ERROR_CODES`` (R27); a per-table or skip reason is never a status error."""
+``CATALOG_ERROR_CODES``; a per-table or skip reason is never a status error."""
 
 from typing import Dict
 

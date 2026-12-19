@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The values of a catalog run that come from its launch context or its rendered template (spec 7.1, SD-14).
+"""The values of a catalog run that come from its launch context or its rendered template (SD-14).
 
 A launcher run carries a launch context in its run manifest (core writes it for a system run it started); that
 context is validated and is the only source of the run's reason and run id. A run without one was started by hand

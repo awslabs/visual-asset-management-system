@@ -134,7 +134,7 @@ class TestEdgeCases:
 
 
 class TestTruncationHints:
-    """`truncated` is the query limit; only a NextToken means a next page exists (D16)."""
+    """`truncated` is the query limit; only a NextToken means a next page exists."""
 
     @staticmethod
     def _run(cli_runner, generic_command_mocks, body, *flags):

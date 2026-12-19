@@ -4,7 +4,7 @@
  */
 
 /**
- * P10a review round 2, H1: external asset bucket registrations with a base prefix. With the Nag pack on, the
+ * External asset bucket registrations with a base prefix. With the Nag pack on, the
  * whole app synthesizes with no unsuppressed finding (a Nag error fails `cdk synth`), the schema-file grant names
  * each registration's prefix, nothing in it widens to the bucket root, and the roles that parse untrusted files
  * still hold no DynamoDB action, in the default, key-on and Fargate cells.
@@ -84,7 +84,7 @@ const CELLS: [string, boolean, boolean][] = [
     ["Fargate extractor and key", true, true],
 ];
 
-describe("prefixed external asset bucket registrations (P10a round 2 H1)", () => {
+describe("prefixed external asset bucket registrations", () => {
     test.each(CELLS)("%s: no Nag error anywhere in the app", (label, kms, fargate) => {
         const s = synthTemplate("commercial", {
             nag: true,
@@ -170,7 +170,7 @@ describe("prefixed external asset bucket registrations (P10a round 2 H1)", () =>
     });
 });
 
-describe("the schema-file Nag suppression patterns (P10a review round 3 L2)", () => {
+describe("the schema-file Nag suppression patterns", () => {
     const patterns = CATALOG_SCHEMA_NAG_APPLIES_TO.map(({ regex }) => {
         const body = regex.slice(1, regex.lastIndexOf("/"));
         return new RegExp(body);

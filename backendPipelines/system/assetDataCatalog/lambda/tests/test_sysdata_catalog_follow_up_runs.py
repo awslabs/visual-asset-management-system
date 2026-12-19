@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Carry-forward hard requirement 2 (P9a review R2-M1): a capped run leaves files for a later run, the commit marks
+"""A capped run leaves files for a later run, the commit marks
 the asset for the coverage check, and a follow-up run that is not forced advances past what the first committed."""
 
 import pytest

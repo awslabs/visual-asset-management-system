@@ -334,19 +334,6 @@ def _check_allowed_in_database(capability_id: str, allowed: FrozenSet[str], data
                 f"Capability refused: not allowed in database {database_id}")
 
 
-def validate_allowed_in_database(capability_ids: Iterable[str], database_item: Optional[dict]) -> None:
-    """Refuse an id the database does not allow. An id the registry does not know is refused as
-    CAPABILITY_NOT_AVAILABLE with the generic message; a registry id outside the database's allowed list
-    is CAPABILITY_NOT_ALLOWED_IN_DATABASE. Neither message carries the database id."""
-    allowed = database_allowed_ids(database_item)
-    database_id = (database_item or {}).get("databaseId")
-    for capability_id in sorted(set(capability_ids)):
-        if capability_by_id(capability_id) is None:
-            _refuse(capability_id, CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_AVAILABLE_MESSAGE,
-                    f"Capability refused: unknown id {capability_id}")
-        _check_allowed_in_database(capability_id, allowed, database_id)
-
-
 def has_location_check(capability_ids: Iterable[str]) -> bool:
     """Whether any of the ids has a registered location check. The create and update callers build the
     location facts (a few index reads) only when it does, so a request that adds no such capability costs
@@ -586,12 +573,27 @@ def governing_route(capability_id: str) -> Optional[Tuple[str, str]]:
     return (route["method"], route["pathTemplate"]) if route else None
 
 
+_ARCHIVED_DATABASE_ID_SUFFIX = "#deleted"
+
+
+def live_database_id(database_id: str) -> str:
+    """The database an id belongs to: an archived asset's partition key ``<databaseId>#deleted`` loses every
+    trailing suffix, the same way the authorizer decides an archived record (``_evaluated_database_id``).
+    Database ids cannot contain ``#``, so the suffix is unambiguous."""
+    while isinstance(database_id, str) and database_id.endswith(_ARCHIVED_DATABASE_ID_SUFFIX):
+        database_id = database_id[: -len(_ARCHIVED_DATABASE_ID_SUFFIX)]
+    return database_id
+
+
 def render_governing_route(capability_id: str, database_id: str, asset_id: str) -> Optional[Tuple[str, str]]:
+    """The method and path a caller is probed on for ``capability_id``. The path carries the LIVE database id even
+    when ``database_id`` is the archived form, so a route rule written on the live database applies to an archived
+    asset as it does to a live one."""
     route = governing_route(capability_id)
     if route is None:
         return None
     method, template = route
-    return method, template.replace("{databaseId}", database_id).replace("{assetId}", asset_id)
+    return method, template.replace("{databaseId}", live_database_id(database_id)).replace("{assetId}", asset_id)
 
 
 def denied_governing_route_for_database(enforcer: Any, capability_ids: Iterable[str], database_id: str,

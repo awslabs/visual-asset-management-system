@@ -14,7 +14,7 @@ import {
 import { SYSTEM_WORKFLOW_DATABASE_ID } from "../../common/systemPipelines";
 
 describe("add-on system pipeline id constants", () => {
-    test("carry the ids the spec fixes", () => {
+    test("carry the fixed ids", () => {
         expect(SYSTEM_ASSET_DATA_CATALOG_CATALOG_PIPELINE_ID).toBe("system-asset-data-catalog");
         expect(SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID).toBe("system-asset-data-catalog");
         expect(SYSTEM_ASSET_DATA_CATALOG_CATALOG_TEMPLATE_ID).toBe(

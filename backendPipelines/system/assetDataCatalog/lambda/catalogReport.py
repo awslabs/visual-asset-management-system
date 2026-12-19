@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""``data-catalog-catalog-report.json`` v1 (spec 7.7): the run's human-readable report, kept as a results file.
+"""``data-catalog-catalog-report.json`` v1: the run's human-readable report, kept as a results file.
 
 The counts (``files``, ``carryOverCopies``, ``writesOmitted``, ``outputsManifestOmitted``, ``durationMs``) come
 before the ``skipped``, ``writes`` and ``deletes`` arrays, so they survive when process-output stores only the start
@@ -29,7 +29,8 @@ REPORT_KEYS = ("schemaVersion", "workflowExecutionId", "databaseId", "assetId", 
 FILE_COUNT_KEYS = ("considered", "extracted", "reused", "checked", "indexOnly", "skippedAlreadyCatalogued",
                    "skippedClaimed", "skippedTooLarge", "skippedSuperseded", "skippedPreviouslyFailed", "failed")
 TABLE_ENTRY_KEYS = ("table", "source", "action", "rows", "reason")
-RECOMMEND_FARGATE_EXTRACTOR = "useFargateExtractor"
+EXTRACT_TIMEOUT_ADVICE = ("The file was skipped because extraction timed out. Split the file or convert it to MCAP or "
+                          "Parquet within the documented size bound, then upload it again.")
 WHOLE_ASSET_KEY = "/"
 
 
@@ -65,7 +66,7 @@ def _skip_entry(entry: Dict[str, Any], use_fargate_extractor: bool) -> Dict[str,
         value["versionId"] = entry["versionId"]
     value["reason"] = entry.get("reason") or "unknown"
     if value["reason"] == REASON_EXTRACT_TIMEOUT and not use_fargate_extractor:
-        value["recommendation"] = RECOMMEND_FARGATE_EXTRACTOR
+        value["recommendation"] = EXTRACT_TIMEOUT_ADVICE
     return value
 
 

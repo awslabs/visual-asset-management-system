@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The prune function's stamp check with a non-ASCII asset id (in-dev D20, #2578 scheme).
+"""The prune function's stamp check with a non-ASCII asset id (the #2578 scheme).
 
 A catalog write stores the asset id as an encoded word and Amazon S3 returns it as one ``Q`` word (or several ``B``
 words). The check decodes it before it compares, so the prune still deletes the catalog's own versions and still

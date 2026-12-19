@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""``execution.outputs.json`` (spec 7.7, 17.6): the run's direct writes into the asset, which core's process-output
+"""``execution.outputs.json``: the run's direct writes into the asset, which core's process-output
 step records as ``directWrite`` rows (``directWriteCopy`` for a carry-over copy). Standard library only: the
 backend parity test loads this file by path.
 

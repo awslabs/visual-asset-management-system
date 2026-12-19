@@ -4,7 +4,7 @@
  */
 
 /**
- * Partition pins for the Asset Data Catalog add-on (design section 17.13, pins 1 to 4).
+ * Partition pins for the Asset Data Catalog add-on (four pins).
  *
  * The commercial template ships the add-on on and the GovCloud and EU Sovereign templates ship it off, so
  * these pins are the add-on's only restricted-partition coverage. Each pin selects the add-on's resources

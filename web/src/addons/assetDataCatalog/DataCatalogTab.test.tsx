@@ -439,3 +439,34 @@ describe("polling", () => {
         expect(mockStatus).toHaveBeenCalledTimes(calls);
     });
 });
+
+describe("a non-distributable asset", () => {
+    const renderWith = (isDistributable: boolean | undefined) =>
+        render(
+            <BucketDisconnectedContext.Provider value={false}>
+                <DataCatalogTab
+                    databaseId="db1"
+                    assetId="a1"
+                    assetName="asset"
+                    isActive={true}
+                    isDistributable={isDistributable}
+                />
+            </BucketDisconnectedContext.Provider>
+        );
+    const runButton = async () => {
+        await flush();
+        await flush();
+        return screen.getByRole("button", { name: "Run" });
+    };
+
+    test("greys Run with the reason when the asset record says so", async () => {
+        seed();
+        renderWith(false);
+        const button = await runButton();
+        expect(
+            button.hasAttribute("disabled") || button.getAttribute("aria-disabled") === "true"
+        ).toBe(true);
+        fireEvent.focus(button);
+        expect(document.body.textContent).toContain("not distributable");
+    });
+});

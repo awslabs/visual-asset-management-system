@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Round 2 of the file subscriber (static review findings): no file left in no run, a missing prune name that fails
+"""No file left in no run, a missing prune name that fails
 only removals, a removal that yields to a restore, event-time order, redelivery that does not add burst weight twice,
 a bounded retry for an asset that is not visible yet, and a bound on one key's history."""
 

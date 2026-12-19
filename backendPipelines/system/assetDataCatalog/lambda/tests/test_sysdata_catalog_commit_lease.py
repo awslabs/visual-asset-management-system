@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The commit lease (spec 7.5, AD-13; moto DynamoDB)."""
+"""The commit lease (moto DynamoDB)."""
 
 import os
 import re

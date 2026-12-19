@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Resolution order 1 to 4 (spec 5.4)."""
+"""Resolution order 1 to 4."""
 
 import copy
 import json

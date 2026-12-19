@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Extraction claims (spec 7.3, ``ClaimAndRouteTask``): one ``CLAIM#`` row per ``(file, version, schemaHash)`` in
+"""Extraction claims (``ClaimAndRouteTask``): one ``CLAIM#`` row per ``(file, version, schemaHash)`` in
 the asset's catalog-state partition, so two runs never extract the same file version at once.
 
 Every write is one conditional ``PutItem`` or ``DeleteItem``; DynamoDB evaluates the condition and the write as
@@ -9,8 +9,8 @@ one step, so of two concurrent takers exactly one wins (moto does not model that
 conditions one call at a time). A claim names the VAMS workflow execution that holds it (``executionId``) and
 expires after ``CLAIM_TTL_SECONDS``.
 
-``release_run_claims`` removes every claim one run holds. ``pipelineEnd`` (Task 40, on ``$.error``) and the
-reconcile sweep (Task 44b, for runs that ended ``TIMED_OUT`` or ``ABORTED`` and so skipped every Catch) call it.
+``release_run_claims`` removes every claim one run holds. ``pipelineEnd`` (on ``$.error``) and the
+reconcile sweep (for runs that ended ``TIMED_OUT`` or ``ABORTED`` and so skipped every Catch) call it.
 """
 
 from typing import Any, Dict, Optional

@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Asset Data Catalog coverage diff (Task 44a)."""
+"""The Asset Data Catalog coverage diff."""
 
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
@@ -395,7 +395,7 @@ def test_the_module_names_no_add_on_or_capability_in_core_and_composes_no_key_fr
 
 
 def test_the_diff_clears_the_dead_letter_time_with_the_flag(diff_env):
-    """Throughput round 2 (L7): the launcher's ``launchDeadLetteredAt`` goes when the diff answers it."""
+    """The launcher's ``launchDeadLetteredAt`` goes when the diff answers it."""
     seed_data_catalog_asset(coverageCheckDue=True, launchDeadLetteredAt="2026-11-07T09:00:00Z")
     run_coverage_diff(diff_env, "db1", "a1", "a1/")
     record = asset_record()

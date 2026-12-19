@@ -156,7 +156,6 @@ const sidebars: SidebarsConfig = {
                                 "developer/addon/asset-data-catalog/external-producers",
                                 "developer/addon/asset-data-catalog/throughput",
                                 "developer/addon/asset-data-catalog/catalog-pipeline",
-                                "developer/addon/asset-data-catalog/mcp-tools",
                             ],
                         },
                         {

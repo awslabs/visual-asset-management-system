@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The launcher's own checks before executeWorkflow (throughput items 2 to 5): the asset gate (a copy of a started
+"""The launcher's own checks before executeWorkflow: the asset gate (a copy of a started
 run, an asset with a run in flight, the next run's promotion), fair launch slots across assets, the slot read that
 replaces a 5 GB synchronous call per wait, and the release of a dead-lettered launch so the reconcile sweep
 catalogues what it would have."""
@@ -124,7 +124,7 @@ class TestAssetGate:
 
 class TestFairness:
     """At most one catalog run per asset holds a launch slot, so 50 busy assets cannot keep an ordinary asset from a
-    slot (load test P3: the probe waited 3,267 s behind 50 hot assets)."""
+    slot (a load test: the probe waited 3,267 s behind 50 hot assets)."""
 
     def test_busy_assets_hold_one_slot_each_and_an_ordinary_asset_launches_at_once(self, launcher):
         slots = {}

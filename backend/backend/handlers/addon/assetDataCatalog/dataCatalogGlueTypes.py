@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hive type parser for the Asset Data Catalog (spec 5.2, 8.3 C2). Pure: standard library only, so the catalog
+"""Hive type parser for the Asset Data Catalog. Pure: standard library only, so the catalog
 pipeline vendors this file byte for byte (``backendPipelines/system/assetDataCatalog/lambda/
 dataCatalogGlueTypes.py``) and a parity test keeps the two equal.
 

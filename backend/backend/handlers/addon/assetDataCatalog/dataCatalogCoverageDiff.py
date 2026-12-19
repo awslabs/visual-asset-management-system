@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Coverage diff of the Asset Data Catalog (spec 6.8, Task 44a).
+"""Coverage diff of the Asset Data Catalog.
 
 ``run_coverage_diff`` compares what an asset's folder holds with what the catalog-state rows say was catalogued, and
 repairs the difference: a file that is new or changed gets a single-file run (or, past the burst threshold, one

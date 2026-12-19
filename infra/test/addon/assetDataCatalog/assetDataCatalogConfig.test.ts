@@ -6,8 +6,9 @@
 /**
  * Configuration contract of the Asset Data Catalog add-on (`app.addons.useAssetDataCatalog`):
  *
- *  * the defaults `getConfig()` fills in, and the default-on rule (on in the commercial partition, off in a
- *    restricted partition or with `app.govCloud.enabled`; the shipped templates agree);
+ *  * the defaults `getConfig()` fills in, and the default-off rule (a configuration with no block, or no
+ *    `enabled` key, deploys none of the add-on; the commercial template ships it on and the restricted
+ *    templates off);
  *  * the range and cross-field checks, the two warnings and the VPC requirement of the Fargate extractor;
  *  * the ConfigBuilder mirror, whose rules are evaluated against the builder presets with the same inputs
  *    `getConfig()` is given;
@@ -252,6 +253,12 @@ const BUILDER_CASES: [string, (c: any) => void][] = [
         },
     ],
     [
+        "data-catalog-fargate-extractor-unavailable",
+        (c) => {
+            A(c).catalog.useFargateExtractor = true;
+        },
+    ],
+    [
         "vpc-required-asset-data-catalog-fargate-extractor",
         (c) => {
             A(c).catalog.useFargateExtractor = true;
@@ -261,18 +268,26 @@ const BUILDER_CASES: [string, (c: any) => void][] = [
 ];
 
 describe("defaults", () => {
-    test("an absent block resolves to the defaults, on in the commercial partition", () => {
+    test("an absent block resolves to the defaults with the add-on off, so an upgrade deploys none of it", () => {
         const cfg = resolve((c) => {
             delete c.app.addons.useAssetDataCatalog;
         })();
-        expect(block(cfg)).toEqual(DEFAULTS);
+        expect(block(cfg)).toEqual({ ...DEFAULTS, enabled: false });
     });
 
-    test("an absent enabled key is on in the commercial partition", () => {
+    test("an absent enabled key is off in the commercial partition", () => {
         const cfg = resolve((c) => {
             delete A(c).enabled;
         })();
-        expect(block(cfg).enabled).toBe(true);
+        expect(block(cfg).enabled).toBe(false);
+    });
+
+    test("an absent enabled key in a partial block is off", () => {
+        const cfg = resolve((c) => {
+            c.app.addons.useAssetDataCatalog = { query: { maxConcurrentQueries: 8 } };
+        })();
+        expect(block(cfg).enabled).toBe(false);
+        expect(block(cfg).query.maxConcurrentQueries).toBe(8);
     });
 
     test("an absent block is off in a restricted partition", () => {
@@ -315,7 +330,7 @@ describe("defaults", () => {
         });
     });
 
-    test("each shipped template carries the default block; the restricted ones ship it off", () => {
+    test("each shipped template carries the default block; the commercial one ships it on, the restricted ones off", () => {
         const of = (t: any) => t.app.addons.useAssetDataCatalog;
         expect(of(commercialTemplate)).toEqual(DEFAULTS);
         expect(of(govcloudTemplate)).toEqual({ ...DEFAULTS, enabled: false });
@@ -454,24 +469,24 @@ describe("validation", () => {
         expect(warn.mock.calls.some(([m]) => /export-controlled/.test(String(m)))).toBe(false);
     });
 
-    test("the Fargate extractor requires the global VPC", () => {
+    test("the Fargate extractor is refused while it is not supported in the release", () => {
         const set = (vpc: boolean, enabled = true) =>
             resolve((c) => {
                 A(c).enabled = enabled;
                 A(c).catalog.useFargateExtractor = true;
                 c.app.useGlobalVpc.enabled = vpc;
             });
-        expect(set(false)).toThrow(/addons\.useAssetDataCatalog\.catalog\.useFargateExtractor/);
-        expect(set(true)).not.toThrow();
+        const refusal = /useFargateExtractor cannot be true in this release/;
+        expect(set(true)).toThrow(refusal);
+        expect(set(false)).toThrow();
+        // The setting is not read while the add-on is off.
         expect(set(false, false)).not.toThrow();
     });
 
     test("the lane reports the Fargate extractor as a VPC-requiring feature", () => {
-        const cfgOn = resolve((c) => {
-            A(c).catalog.useFargateExtractor = true;
-            c.app.useGlobalVpc.enabled = true;
-        })();
-        expect(addonVpcRequiringFeatures(cfgOn)).toContain(
+        const stub: any = JSON.parse(JSON.stringify(commercialTemplate));
+        stub.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
+        expect(addonVpcRequiringFeatures(stub)).toContain(
             "addons.useAssetDataCatalog.catalog.useFargateExtractor"
         );
         const cfgOff = resolve(() => undefined)();
@@ -482,7 +497,7 @@ describe("validation", () => {
 });
 
 describe("the default commercial configuration needs no VPC", () => {
-    test("the add-on is on, the global VPC is off, and no VPC-requiring feature is reported", () => {
+    test("the shipped add-on setting is on, the global VPC is off, and no VPC-requiring feature is reported", () => {
         const cfg = resolve(() => undefined)();
         expect(block(cfg).enabled).toBe(true);
         expect(block(cfg).catalog.useFargateExtractor).toBe(false);
@@ -568,7 +583,7 @@ describe("partitions", () => {
     });
 });
 
-describe("reserved concurrency where app.govCloud.enabled (B-M1, review M-2)", () => {
+describe("reserved concurrency where app.govCloud.enabled", () => {
     // The shipped templates: each restricted one with the add-on switched on, its own block and partition.
     const TEMPLATES: [string, any, string][] = [
         ["commercial", commercialTemplate, "aws"],
@@ -652,7 +667,7 @@ describe("ConfigBuilder mirror", () => {
     test("every data catalog builder rule is registered", () => {
         const registered = RULES.map((r) => r.id);
         for (const id of ids) expect(registered).toContain(id);
-        expect(new Set(ids).size).toBe(18);
+        expect(new Set(ids).size).toBe(19);
     });
 
     test.each(BUILDER_CASES)(
@@ -703,12 +718,11 @@ describe("ConfigBuilder mirror", () => {
             (r) => r.id === "vpc-required-asset-data-catalog-fargate-extractor"
         );
         expect(JSON.stringify(rule)).toContain(label);
-        expect(
-            resolve((c) => {
-                A(c).catalog.useFargateExtractor = true;
-                c.app.useGlobalVpc.enabled = false;
-            })
-        ).toThrow(label);
+        // getConfig() refuses the setting before it reaches the VPC check, so the label is checked on the
+        // lane's own report.
+        const stub: any = JSON.parse(JSON.stringify(commercialTemplate));
+        stub.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
+        expect(addonVpcRequiringFeatures(stub)).toContain(label);
     });
 });
 

@@ -1,10 +1,10 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract of the Asset Data Catalog asset and database routes (A1, A2, A3, A5) in documentation/VAMS_API.yaml
+"""Contract of the Asset Data Catalog asset and database routes (status, schema, reprocess, database schema) in documentation/VAMS_API.yaml
 with the route lane and the models: every route is documented, the error code enum equals the constants, the
-list bounds equal the model bounds, and the 409 of a disconnected bucket is on A2 and A3 only. The query routes
-A4, A6 and A7 are documented too; A8 and A9 are documented with their handler."""
+list bounds equal the model bounds, and the 409 of a disconnected bucket is on the asset schema and reprocess routes only. The query start and
+query status routes are documented too; the results and resolve routes are documented with their handler."""
 
 import re
 from pathlib import Path

@@ -4,7 +4,7 @@
 """The state the catalog state machine carries stays far below the 256 KiB Step Functions limit at a large plan, and
 one run plans at most its item cap (the rest are left for a later run, never failed).
 
-Only locations and counts travel in state (spec 7.2); the plan items go to the auxiliary bucket. These tests plan a
+Only locations and counts travel in state; the plan items go to the auxiliary bucket. These tests plan a
 large asset (many files, many folders, so many inferred tables) and measure the gate-to-commit state and the
 largest Map child input the ItemSelector builds (item, run, ids, auxRunPrefix and schema).
 """

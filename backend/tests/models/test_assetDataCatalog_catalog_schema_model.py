@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The catalog schema model (spec 5.2): the shared corpus, the byte rules and the closed objects."""
+"""The catalog schema model: the shared corpus, the byte rules and the closed objects."""
 
 import base64
 import copy

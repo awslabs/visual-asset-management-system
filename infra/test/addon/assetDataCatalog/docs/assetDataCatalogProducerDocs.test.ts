@@ -8,7 +8,7 @@
  * reads the value from its source file and looks for it on the page, so a page that drifts from the code
  * fails here instead of shipping. A control in each test shows the parse found the value it is checking.
  *
- * Durable (root CLAUDE.md Rule 13): the constants can change with the next slice.
+ * Durable (root CLAUDE.md Rule 13): the constants can change with the next release.
  */
 
 import {

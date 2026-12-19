@@ -21,8 +21,8 @@ import {
  * body for the shape of an injection and cannot tell a quoted literal from an attack, so an operator who
  * adds `AWSManagedRulesSQLiRuleSet` in block mode would block valid queries.
  * The two body rules, `SQLi_BODY` and `SQLiExtendedPatterns_BODY`, are therefore relaxed under the
- * database routes (`/addon/data-catalog/database`, the asset and database routes A1 to A6) and re-blocked
- * on every other path, including the query routes under `/addon/data-catalog/queries` (A7 to A9), which
+ * database routes (`/addon/data-catalog/database`, the asset and database routes) and re-blocked
+ * on every other path, including the query routes under `/addon/data-catalog/queries` (status, results and file resolution), which
  * take no caller literal. The group's other rules (query arguments, header, cookie, URI path) keep their
  * action everywhere.
  *

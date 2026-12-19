@@ -7,7 +7,7 @@ title: Asset Data Catalog CLI Commands
 
 The `vamscli data-catalog` command group shows an asset's catalog status and schemas, reprocesses an asset, and starts, follows, cancels and pages queries and resolves their files. The group is present in every CLI build. `vamscli --help` lists it only when the profile's feature switches, read at its last `vamscli auth login`, include `ASSET_DATA_CATALOG_ADDON`. `vamscli data-catalog ...` still runs elsewhere, and each command refuses to run, before any API call, when the deployment has not enabled the add-on.
 
-An AI agent can run the same operations through the VAMS MCP server; see [MCP tools](mcp-tools.md).
+An AI agent can run the same operations through the VAMS MCP server; see MCP tools.
 
 ---
 

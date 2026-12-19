@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 
 """WriteReportTask on moto: the report and manifest, the status file of a recorded failure, the failureReason rules
-(B7), the recorded skip, the listing skips and the Fargate recommendation switch."""
+the recorded skip, the listing skips and the Fargate recommendation switch."""
 
 import json
 from unittest import mock

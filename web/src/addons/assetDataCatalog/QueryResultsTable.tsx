@@ -75,7 +75,7 @@ interface Props {
     mode: string;
     request: DataCatalogQueryRequest;
     scope: { databaseId: string; assetId?: string };
-    /** The warnings of the start response (A4 or A6). */
+    /** The warnings of the start response (the asset or database query start route). */
     startWarnings?: string[];
     dataScannedInBytes?: number;
 }
