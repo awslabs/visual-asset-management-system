@@ -218,9 +218,9 @@ describe.each(CELLS)("CatalogLauncherConstruct ($name)", (cell) => {
         for (const q of queues) expect(q.Properties).not.toHaveProperty("QueueName");
     });
 
-    test("the queue redrives to the DLQ after three receives and has a 960 s visibility timeout", () => {
+    test("the queue redrives to the DLQ after five receives and has a 960 s visibility timeout", () => {
         expect(launchQueue.Properties.VisibilityTimeout).toBe(960);
-        expect(launchQueue.Properties.RedrivePolicy.maxReceiveCount).toBe(3);
+        expect(launchQueue.Properties.RedrivePolicy.maxReceiveCount).toBe(5);
         const dlqId = launchQueue.Properties.RedrivePolicy.deadLetterTargetArn["Fn::GetAtt"][0];
         expect(dlqId).toMatch(/^LauncherCatalogLaunchDLQ/);
         expect(
