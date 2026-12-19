@@ -2,6 +2,7 @@
  * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  * SPDX-License-Identifier: Apache-2.0
  */
+import * as crypto from "crypto";
 import * as path from "path";
 import * as cdk from "aws-cdk-lib";
 import { Construct } from "constructs";
@@ -21,6 +22,22 @@ import {
     addIamNagSuppressions,
 } from "../../../../../helper/security";
 import { codeBuildTriggerCode } from "../../../constructs/codeBuildTrigger";
+
+/** The shared isComplete handler that polls a CodeBuild build until it is terminal. */
+const BUILD_WAIT_CODE_PATH = path.join(
+    __dirname,
+    "..",
+    "..",
+    "..",
+    "..",
+    "..",
+    "..",
+    "..",
+    "backendPipelines",
+    "genAi",
+    "cadStepAgent",
+    "lambda"
+);
 
 export interface Conversion3dBasicNativeCadCodeBuildProps {
     config: Config.Config;
@@ -121,6 +138,44 @@ export class Conversion3dBasicNativeCadCodeBuild extends Construct {
         // from this one literal so the two sides cannot name different images.
         const imageTag = contentImageTag(sourceAsset.assetHash);
 
+        const buildSpecObject = {
+            version: "0.2",
+            env: {
+                // Mutable alias pushed beside the immutable IMAGE_TAG and used for the layer cache.
+                // IMAGE_TAG itself comes from the project and is deliberately not defaulted here.
+                variables: { CACHE_TAG: "latest" },
+            },
+            phases: {
+                pre_build: {
+                    commands: [
+                        'test -n "${IMAGE_TAG}" || (echo "IMAGE_TAG was not supplied by the CodeBuild project" && exit 1)',
+                        "echo Logging in to ECR...",
+                        // The registry host comes from the CDK-supplied repository URI, which is
+                        // partition-aware.
+                        "aws ecr get-login-password --region ${AWS_DEFAULT_REGION} | docker login --username AWS --password-stdin ${ECR_REPO_URI%%/*}",
+                        'IMAGE_URI="${ECR_REPO_URI}:${IMAGE_TAG}"',
+                        'CACHE_URI="${ECR_REPO_URI}:${CACHE_TAG}"',
+                        "docker pull ${CACHE_URI} || true",
+                    ],
+                },
+                build: {
+                    commands: [
+                        "echo 'Building the native CAD image. The build installs the converter wheel from PyPI by SHA-256 and copies its license files into the image. Building it means accepting the converter vendor license terms.'",
+                        "docker build --target batch-cad --cache-from ${CACHE_URI} -t ${IMAGE_URI} -t ${CACHE_URI} .",
+                    ],
+                },
+                post_build: {
+                    commands: [
+                        "docker push ${IMAGE_URI}",
+                        "docker push ${CACHE_URI}",
+                        'echo "${IMAGE_URI}" > image_uri.txt',
+                        "echo Build completed successfully",
+                    ],
+                },
+            },
+            artifacts: { files: ["image_uri.txt"] },
+        };
+
         const project = new codebuild.Project(this, "CodeBuild-Conversion3dBasicNativeCad", {
             description: "Build the 3D Basic Conversion native CAD container image and push to ECR",
             environment: {
@@ -142,43 +197,7 @@ export class Conversion3dBasicNativeCadCodeBuild extends Construct {
                 bucket: sourceAsset.bucket,
                 path: sourceAsset.s3ObjectKey,
             }),
-            buildSpec: codebuild.BuildSpec.fromObject({
-                version: "0.2",
-                env: {
-                    // Mutable alias pushed beside the immutable IMAGE_TAG and used for the layer cache.
-                    // IMAGE_TAG itself comes from the project and is deliberately not defaulted here.
-                    variables: { CACHE_TAG: "latest" },
-                },
-                phases: {
-                    pre_build: {
-                        commands: [
-                            'test -n "${IMAGE_TAG}" || (echo "IMAGE_TAG was not supplied by the CodeBuild project" && exit 1)',
-                            "echo Logging in to ECR...",
-                            // The registry host comes from the CDK-supplied repository URI, which is
-                            // partition-aware.
-                            "aws ecr get-login-password --region ${AWS_DEFAULT_REGION} | docker login --username AWS --password-stdin ${ECR_REPO_URI%%/*}",
-                            'IMAGE_URI="${ECR_REPO_URI}:${IMAGE_TAG}"',
-                            'CACHE_URI="${ECR_REPO_URI}:${CACHE_TAG}"',
-                            "docker pull ${CACHE_URI} || true",
-                        ],
-                    },
-                    build: {
-                        commands: [
-                            "echo Building the native CAD image. The build installs the converter wheel from PyPI by SHA-256 and copies its license files into the image; building it means accepting the converter vendor's license terms.",
-                            "docker build --target batch-cad --cache-from ${CACHE_URI} -t ${IMAGE_URI} -t ${CACHE_URI} .",
-                        ],
-                    },
-                    post_build: {
-                        commands: [
-                            "docker push ${IMAGE_URI}",
-                            "docker push ${CACHE_URI}",
-                            'echo "${IMAGE_URI}" > image_uri.txt',
-                            "echo Build completed successfully",
-                        ],
-                    },
-                },
-                artifacts: { files: ["image_uri.txt"] },
-            }),
+            buildSpec: codebuild.BuildSpec.fromObject(buildSpecObject),
             timeout: Duration.hours(1),
             cache: codebuild.Cache.local(
                 codebuild.LocalCacheMode.DOCKER_LAYER,
@@ -195,6 +214,10 @@ export class Conversion3dBasicNativeCadCodeBuild extends Construct {
             })
         );
 
+        // The build is synchronous from CloudFormation's point of view: the shared trigger starts it and
+        // returns `Data.BuildId`, and the isComplete handler is polled until that build is terminal. A
+        // failed, stopped or timed-out build fails the resource and so the deployment, and the next
+        // deployment starts the build again because the failed update rolled the resource back.
         const triggerFunction = new cdk.aws_lambda.Function(
             this,
             "BuildTrigger-Conversion3dBasicNativeCad",
@@ -212,13 +235,36 @@ export class Conversion3dBasicNativeCadCodeBuild extends Construct {
             })
         );
 
+        const waitFunction = new cdk.aws_lambda.Function(
+            this,
+            "BuildWait-Conversion3dBasicNativeCad",
+            {
+                runtime: cdk.aws_lambda.Runtime.PYTHON_3_12,
+                handler: "imageBuildCustomResource.is_complete",
+                timeout: Duration.minutes(1),
+                code: cdk.aws_lambda.Code.fromAsset(BUILD_WAIT_CODE_PATH),
+            }
+        );
+        waitFunction.addToRolePolicy(
+            new iam.PolicyStatement({
+                actions: ["codebuild:BatchGetBuilds"],
+                resources: [project.projectArn],
+            })
+        );
+
+        // The wait outlasts the project's own one-hour build timeout, so a timed-out build is reported by
+        // its status.
         const triggerProvider = new cr.Provider(this, "BuildProvider-Conversion3dBasicNativeCad", {
             onEventHandler: triggerFunction,
+            isCompleteHandler: waitFunction,
+            queryInterval: Duration.seconds(30),
+            totalTimeout: Duration.hours(2),
         });
 
-        // EcrRepositoryUri and ImageTag are trigger inputs, not decoration: a custom resource's Update
-        // runs only when a property changes, and a repository rename (the `-kms` flip) replaces the
-        // repository and its images while the project name and source hash stay the same.
+        // EcrRepositoryUri, ImageTag and BuildSpecHash are trigger inputs, not decoration: a custom
+        // resource's Update runs only when a property changes. A repository rename (the `-kms` flip)
+        // replaces the repository and its images while the project name and source hash stay the same,
+        // and a build-script change leaves the source hash alone.
         new cdk.CustomResource(this, "BuildTriggerCR-Conversion3dBasicNativeCad", {
             serviceToken: triggerProvider.serviceToken,
             properties: {
@@ -226,6 +272,10 @@ export class Conversion3dBasicNativeCadCodeBuild extends Construct {
                 SourceHash: sourceAsset.assetHash,
                 EcrRepositoryUri: this.repository.repositoryUri,
                 ImageTag: imageTag,
+                BuildSpecHash: crypto
+                    .createHash("sha256")
+                    .update(JSON.stringify(buildSpecObject))
+                    .digest("hex"),
             },
         });
 
@@ -268,6 +318,14 @@ export class Conversion3dBasicNativeCadCodeBuild extends Construct {
                     id: "AwsSolutions-L1",
                     reason: "Custom resource provider framework Lambda runtime is managed by CDK and may not use the latest runtime version.",
                 },
+                {
+                    id: "AwsSolutions-SF1",
+                    reason: "The provider framework's isComplete waiter state machine is CDK-managed infrastructure; it carries no data worth logging beyond the build id.",
+                },
+                {
+                    id: "AwsSolutions-SF2",
+                    reason: "The provider framework's isComplete waiter state machine is CDK-managed infrastructure; X-Ray tracing is not exposed on it.",
+                },
             ],
             true
         );
@@ -279,23 +337,25 @@ export class Conversion3dBasicNativeCadCodeBuild extends Construct {
             },
             NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
         ]);
-        NagSuppressions.addResourceSuppressions(
-            triggerFunction,
-            [
+        for (const handler of [triggerFunction, waitFunction]) {
+            NagSuppressions.addResourceSuppressions(
+                handler,
+                [
+                    {
+                        id: "AwsSolutions-IAM5",
+                        reason: "Build trigger Lambda role requires wildcard for log stream creation under its log group.",
+                    },
+                ],
+                true
+            );
+            addIamNagSuppressions(handler, [
                 {
-                    id: "AwsSolutions-IAM5",
-                    reason: "Build trigger Lambda role requires wildcard for log stream creation under its log group.",
+                    id: "AwsSolutions-IAM4",
+                    reason: "Build trigger Lambda uses AWSLambdaBasicExecutionRole managed policy for CloudWatch logging.",
+                    appliesTo: [NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY],
                 },
-            ],
-            true
-        );
-        addIamNagSuppressions(triggerFunction, [
-            {
-                id: "AwsSolutions-IAM4",
-                reason: "Build trigger Lambda uses AWSLambdaBasicExecutionRole managed policy for CloudWatch logging.",
-                appliesTo: [NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY],
-            },
-            NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
-        ]);
+                NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
+            ]);
+        }
     }
 }
