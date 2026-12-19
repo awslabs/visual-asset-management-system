@@ -9,7 +9,9 @@ rendered as a dot. A backdrop -- a near-flat sheet whose largest extent is at le
 framing, and every loader that merges parts drops it before the merge, so it is not drawn either:
 drawn, it filled the whole frame. The scene then loads and draws exactly as the model alone does. A
 scene with no such part loads and frames exactly as before, and so does a scene made only of flat
-parts (a sign, a floor plan).
+parts (a sign, a floor plan). Separate objects spread over a large ground that they leave mostly empty
+(#1637) make the same sheet a backdrop when it is at least ``BACKDROP_SCALE`` times their largest
+object (``TestSpreadObjects``).
 
 The rule tests run anywhere; the loading and render tests need the real pyvista/VTK/trimesh/pxr and
 run inside the pipeline image (or a venv holding its requirements).
@@ -164,6 +166,147 @@ class TestBackdropRule:
         assert scene_parts.part_limit(0) == 2
 
 
+def _cube(size, x, y, z):
+    half = size / 2.0
+    return _box((x - half, y - half, z - half), (x + half, y + half, z + half))
+
+
+def _z_ground(half_x, half_y):
+    """A Z-up ground of zero thickness, centred on the origin."""
+    return _box((-half_x, -half_y, 0.0), (half_x, half_y, 0.0))
+
+
+_RIVET = 0.015
+# A 2.5 m robot of six touching links: four stacked 0.5 m cubes and two 1 m arms.
+ROBOT = [_box((-0.25, -0.25, 0.5 * i), (0.25, 0.25, 0.5 * i + 0.5)) for i in range(4)] + [
+    _box((-1.25, -0.15, 1.35), (-0.25, 0.15, 1.65)), _box((0.25, -0.15, 1.35), (1.25, 0.15, 1.65))]
+
+
+def _rivets(points):
+    return [_box((x - _RIVET / 2, y - _RIVET / 2, 0.0), (x + _RIVET / 2, y + _RIVET / 2, _RIVET)) for x, y in points]
+
+
+# The scenes of the #1637 plan (Z-up): sheet first, then its content, and whether the sheet is a backdrop.
+SPREAD_SCENES = {
+    # The issue: two 10 m models 600 m apart on a 2,000 m ground.
+    "two_models_600m_apart_on_2000m": ([_z_ground(1000, 1000), _cube(10, -300, 0, 5), _cube(10, 300, 0, 5)], True),
+    "four_models_on_a_600m_square_on_2000m": (
+        [_z_ground(1000, 1000)] + [_cube(10, x, y, 5) for x, y in ((-300, -300), (300, -300), (-300, 300), (300, 300))],
+        True),
+    # The issue's control: one 10 m model on a 500 m ground (the union rule, as on v2.7.0).
+    "one_model_on_500m": ([_z_ground(250, 250), _cube(10, 0, 0, 5)], True),
+    # The spread guard: the two models cover most of an 800 m ground.
+    "two_models_600m_apart_on_800m": ([_z_ground(400, 400), _cube(10, -300, 0, 5), _cube(10, 300, 0, 5)], False),
+    "robot_of_touching_links_on_20m": ([_z_ground(10, 10)] + ROBOT, False),
+    # A room: six 1.5 m pieces of furniture spread over 8 m of a 10 m floor.
+    "furniture_on_a_10m_floor": (
+        [_z_ground(5, 5)] + [_box((x - 0.75, y - 0.4, 0.0), (x + 0.75, y + 0.4, 0.9))
+                             for x, y in ((-4, -4), (4, -4), (-4, 4), (4, 4), (0, 0), (2, -1))], False),
+    # The 1 m x 0.6 m x 2 mm panel with one centred 40 mm bracket that set the 50x rule.
+    "panel_with_one_centred_40mm_bracket": (
+        [_box((-0.5, -0.3, 0.0), (0.5, 0.3, 0.002)), _box((-0.02, -0.02, 0.002), (0.02, 0.02, 0.042))], False),
+    # A zero-thickness 1 m panel with four 15 mm rivets near its corners.
+    "panel_with_rivets_near_its_corners": (
+        [_z_ground(0.5, 0.3)] + _rivets(((-0.45, -0.25), (0.45, -0.25), (-0.45, 0.25), (0.45, 0.25))), False),
+    # The behaviour change: the same rivets grouped in a 0.2 m square at the panel's centre.
+    "panel_with_rivets_grouped_at_its_centre": (
+        [_z_ground(0.5, 0.3)] + _rivets(((-0.1, -0.1), (0.1, -0.1), (-0.1, 0.1), (0.1, 0.1))), True),
+}
+
+
+@pytest.mark.unit
+class TestSpreadObjects:
+    """#1637: separate objects spread over a large ground. Against the union of the objects the ground
+    was kept and framed, so the objects drew as dots; against the largest object, with the objects
+    leaving most of the sheet empty, it is a backdrop."""
+
+    @pytest.mark.parametrize("name", sorted(SPREAD_SCENES))
+    def test_the_plan_scenes(self, name):
+        scene, backdrop = SPREAD_SCENES[name]
+        assert scene_parts.backdrop_parts(scene).tolist() == [backdrop] + [False] * (len(scene) - 1)
+
+    def test_a_normal_single_mesh_has_no_backdrop(self):
+        assert not scene_parts.backdrop_parts([_cube(10, 0, 0, 5)]).any()
+
+    def test_only_spread_objects_are_marked_as_selected_by_the_spread_test(self):
+        _, spread = scene_parts._backdrop_selection(SPREAD_SCENES["two_models_600m_apart_on_2000m"][0])
+        assert spread.tolist() == [True, False, False]
+        _, spread = scene_parts._backdrop_selection(SPREAD_SCENES["one_model_on_500m"][0])
+        assert not spread.any()
+
+    def test_a_robot_of_touching_links_is_one_object(self):
+        """On a 60 m ground the robot (2.5 m) is under 50x, though each of its links (1 m at most) is
+        not: the links touch, so they are one object and the ground is kept."""
+        assert not scene_parts.backdrop_parts([_z_ground(30, 30)] + ROBOT).any()
+
+    def test_parts_closer_than_the_gap_tolerance_are_one_object(self):
+        """Two 1 m boxes on a centred 60 m ground: 5 mm apart (under 1% of the 2 m content) they are one
+        2 m object and the ground is kept; 50 mm apart they are two 1 m objects and it is a backdrop."""
+        ground = _z_ground(30, 30)
+        assert scene_parts.OBJECT_GAP_SHARE == 0.01
+        close = [ground, _box((-1.0025, -0.5, 0), (-0.0025, 0.5, 1)), _box((0.0025, -0.5, 0), (1.0025, 0.5, 1))]
+        apart = [ground, _box((-1.025, -0.5, 0), (-0.025, 0.5, 1)), _box((0.025, -0.5, 0), (1.025, 0.5, 1))]
+        assert not scene_parts.backdrop_parts(close).any()
+        assert scene_parts.backdrop_parts(apart).tolist() == [True, False, False]
+
+    def test_spread_objects_off_the_centre_of_the_ground_keep_it(self):
+        """Two 10 m models 200 m apart, 700 m from the centre of a 2,000 m ground (more than a quarter
+        of it): the centring test still applies."""
+        scene = [_z_ground(1000, 1000), _cube(10, 600, 0, 5), _cube(10, 800, 0, 5)]
+        assert not scene_parts.backdrop_parts(scene).any()
+
+    def test_the_spread_guard_is_twice_the_union(self):
+        assert scene_parts.BACKDROP_SPREAD_SCALE == 2.0
+        # Two 10 m models 600 m apart (a 610 m union): a 1,219 m ground is kept, a 1,221 m one is not.
+        models = [_cube(10, -300, 0, 5), _cube(10, 300, 0, 5)]
+        assert not scene_parts.backdrop_parts([_z_ground(609.5, 609.5)] + models).any()
+        assert scene_parts.backdrop_parts([_z_ground(610.5, 610.5)] + models).tolist() == [True, False, False]
+
+    def test_over_the_object_cap_the_union_rule_alone_applies(self, monkeypatch):
+        scene = SPREAD_SCENES["four_models_on_a_600m_square_on_2000m"][0]
+        assert scene_parts._largest_object(np.asarray(scene[1:], dtype=float), 610.0) == pytest.approx(10.0)
+        monkeypatch.setattr(scene_parts, "MAX_OBJECT_PARTS", 3)
+        assert scene_parts._largest_object(np.asarray(scene[1:], dtype=float), 610.0) is None
+        assert not scene_parts.backdrop_parts(scene).any()
+        assert scene_parts.backdrop_parts(SPREAD_SCENES["one_model_on_500m"][0]).tolist() == [True, False]
+
+    def test_the_grouping_matches_a_dense_overlap_graph(self):
+        """The blocked grouping against the connected components of the full overlap matrix, on scenes
+        of up to three blocks of parts."""
+        from scipy.sparse import csr_matrix
+        from scipy.sparse.csgraph import connected_components
+
+        rng = np.random.default_rng(1637)
+        for n in (2, 7, 511, 512, 513, 1400):
+            centres = rng.uniform(-100.0, 100.0, size=(n, 3))
+            sizes = rng.uniform(0.1, 8.0, size=(n, 3))
+            bounds = np.hstack([centres - sizes / 2, centres + sizes / 2])
+            extent = float((bounds[:, 3:].max(axis=0) - bounds[:, :3].min(axis=0)).max())
+            gap = scene_parts.OBJECT_GAP_SHARE * extent / 2.0
+            lo, hi = bounds[:, :3] - gap, bounds[:, 3:] + gap
+            touch = np.all((lo[:, None, :] <= hi[None, :, :]) & (lo[None, :, :] <= hi[:, None, :]), axis=2)
+            _, labels = connected_components(csr_matrix(touch), directed=False)
+            dense = max(float((bounds[labels == g, 3:].max(axis=0) - bounds[labels == g, :3].min(axis=0)).max())
+                        for g in np.unique(labels))
+            assert scene_parts._largest_object(bounds, extent) == pytest.approx(dense, abs=1e-12)
+
+    def test_grouping_four_thousand_parts_is_fast(self):
+        """4,096 separate 1 m cubes on a 10 km ground (the cap, every part compared) and 4,096 cubes in
+        one touching chain: each well under a second."""
+        import time
+
+        ground = _z_ground(5000, 5000)
+        grid = [_cube(1, 10.0 * (i % 64) - 320.0, 10.0 * (i // 64) - 320.0, 0.5) for i in range(4096)]
+        chain = [_cube(1, 0.9 * i - 1843.0, 0.0, 0.5) for i in range(4096)]
+        scene_parts.backdrop_parts([ground] + grid[:600])  # the first call imports scipy's graph module
+        for content, backdrop in ((grid, True), (chain, False)):
+            start = time.perf_counter()
+            mask = scene_parts.backdrop_parts([ground] + content)
+            elapsed = time.perf_counter() - start
+            assert bool(mask[0]) is backdrop and not mask[1:].any()
+            assert elapsed < 1.0, f"{elapsed:.2f} s"
+
+
 def _corners(box):
     """The eight corners of a box, as a part's points."""
     lo, hi = box[:3], box[3:]
@@ -183,6 +326,20 @@ class TestBackdropKeep:
     def test_a_part_without_points_is_kept(self):
         keep = scene_parts.backdrop_keep([_corners(MODEL), np.empty((0, 3)), _corners(GROUND)], max_parts=100)
         assert keep.tolist() == [True, True, False]
+
+    def test_the_log_names_the_test_that_selected_the_ground(self, caplog):
+        spread_text = "at least 50x its largest object and 2x the extent of all its objects"
+        with caplog.at_level("INFO"):
+            keep = scene_parts.backdrop_keep(
+                [_corners(b) for b in SPREAD_SCENES["two_models_600m_apart_on_2000m"][0]], max_parts=100)
+        assert keep.tolist() == [False, True, True]
+        assert "Preview leaves out 1 of 3 parts as a backdrop" in caplog.text
+        assert spread_text in caplog.text
+        caplog.clear()
+        with caplog.at_level("INFO"):
+            scene_parts.backdrop_keep([_corners(b) for b in SPREAD_SCENES["one_model_on_500m"][0]], max_parts=100)
+        assert "(near-flat, at least 50x the rest of the scene and centred on it)" in caplog.text
+        assert spread_text not in caplog.text
 
     @pytest.mark.parametrize("boxes", [
         [MODEL],
@@ -294,6 +451,20 @@ class TestFraming:
         assert "leaves out 1 of 2 parts as a backdrop" in caplog.text
         assert "(50.00, 0.00, 50.00)" in caplog.text
 
+    def test_the_camera_frames_spread_models_not_their_ground(self, caplog):
+        """#1637, for data whose parts were recorded without the drop: the framing leaves the 2,000 m
+        ground out and frames the two models (a 610 m extent), not the ground's 2,828 m diagonal."""
+        from preview_pipeline import renderer
+
+        scene = SPREAD_SCENES["two_models_600m_apart_on_2000m"][0]
+        with caplog.at_level("INFO"):
+            _, radius, _ = renderer._compute_camera_framing(_merged(*scene), use_full_bounds=True)
+        _, models_radius, _ = renderer._compute_camera_framing(_merged(*scene[1:]), use_full_bounds=True)
+        assert radius == pytest.approx(models_radius, rel=1e-6)
+        assert radius < 1000.0
+        assert "Camera framing leaves out 1 of 3 parts as a backdrop" in caplog.text
+        assert "at least 50x its largest object and 2x the extent of all its objects" in caplog.text
+
     def test_with_no_backdrop_the_framing_is_unchanged(self):
         """The same data with and without recorded parts frames identically when no part qualifies,
         and percentile framing never looks at the parts."""
@@ -396,6 +567,22 @@ def Xform "World"
 """
 
 
+def _spread_usda(ground=True):
+    """The #1637 stage (Z-up): two red 10 m cubes 600 m apart on a grey 2,000 m ground (or the cubes
+    alone)."""
+    cubes = "".join(
+        f'    def Cube "{name}"\n    {{\n        double size = 10\n'
+        f'        double3 xformOp:translate = ({x}, 0, 5)\n'
+        f'        uniform token[] xformOpOrder = ["xformOp:translate"]\n'
+        f'        color3f[] primvars:displayColor = [(1, 0.1, 0.1)]\n    }}\n'
+        for name, x in (("A", -300), ("B", 300)))
+    plane = ('    def Mesh "Ground"\n    {\n        int[] faceVertexCounts = [4]\n'
+             '        int[] faceVertexIndices = [0, 1, 2, 3]\n'
+             '        point3f[] points = [(-1000, -1000, 0), (1000, -1000, 0), (1000, 1000, 0), (-1000, 1000, 0)]\n'
+             '        color3f[] primvars:displayColor = [(0.6, 0.6, 0.6)]\n    }\n') if ground else ""
+    return f'#usda 1.0\n(\n    upAxis = "Z"\n)\ndef Xform "World"\n{{\n{plane}{cubes}}}\n'
+
+
 def _assert_drawn_as_alone(data, alone, ext):
     """The scene loaded with its backdrop is the model loaded alone: the same points and cells, drawn
     into the same pixels, with a transparent background around the model."""
@@ -429,6 +616,31 @@ class TestUsdStage:
         np.testing.assert_allclose(focal, [0.0, 0.5, 0.0], atol=1e-6)
         assert radius < 5.0
         _assert_drawn_as_alone(data, usd_handler.load(str(alone)), ".usda")
+
+    def test_the_issue_stage_draws_two_spread_models_without_their_ground(self, tmp_path, caplog):
+        """#1637: a 2,000 m ground with two 10 m models 600 m apart. The ground was drawn and framed, so
+        the models covered 0.002% of the preview; it is now left out and the camera frames the models."""
+        from preview_pipeline import core, renderer
+        from preview_pipeline.format_handlers import usd_handler
+
+        path = tmp_path / "spread.usda"
+        path.write_text(_spread_usda(ground=True))
+        alone = tmp_path / "spread_alone.usda"
+        alone.write_text(_spread_usda(ground=False))
+        with caplog.at_level("INFO"):
+            data = usd_handler.load(str(path))
+        assert "Preview leaves out 1 of 3 parts as a backdrop" in caplog.text
+        assert "at least 50x its largest object" in caplog.text
+        _, radius, _ = renderer._compute_camera_framing(core._normalize_up_axis(data, ".usda"),
+                                                        use_full_bounds=True)
+        assert radius < 1000.0  # 4,552 m with the ground framed
+        _assert_drawn_as_alone(usd_handler.load(str(path)), usd_handler.load(str(alone)), ".usda")
+        frame = renderer.generate_static_frame(core._normalize_up_axis(usd_handler.load(str(path)), ".usda"),
+                                               resolution=(400, 300))
+        transparent = float((frame[..., 3] == 0).mean())
+        (red,) = colour_shares(frame, [(255, 25, 25)])
+        assert transparent > 0.99
+        assert red * (1.0 - transparent) > 0.0005  # the models' share of the whole frame
 
     def test_a_single_prim_stage_records_no_parts(self, tmp_path):
         from preview_pipeline.format_handlers import usd_handler
@@ -498,6 +710,26 @@ class TestGlbScene:
         full = renderer._compute_camera_framing(plain, use_full_bounds=True)
         assert np.array_equal(framed[0], full[0]) and framed[1:] == full[1:]
 
+    def test_a_glb_of_two_spread_models_on_a_large_ground_draws_the_models_alone(self, tmp_path):
+        """#1637 as a glTF scene: two 10 m models 600 m apart on a 2,000 m ground (Y-up)."""
+        import trimesh
+
+        from preview_pipeline import core
+
+        for ground in (True, False):
+            scene = trimesh.Scene()
+            for name, x in (("a", -300.0), ("b", 300.0)):
+                scene.add_geometry(trimesh.creation.box(extents=(10, 10, 10)).apply_translation((x, 5, 0)),
+                                   geom_name=name)
+            if ground:
+                scene.add_geometry(trimesh.Trimesh(
+                    vertices=[[-1000, 0, -1000], [1000, 0, -1000], [1000, 0, 1000], [-1000, 0, 1000]],
+                    faces=[[0, 2, 1], [0, 3, 2]]), geom_name="ground")
+            scene.export(str(tmp_path / f"spread-{ground}.glb"))
+        data = core._load_file(str(tmp_path / "spread-True.glb"), ".glb")
+        assert np.ptp(np.asarray(data.points)[:, 2]) == pytest.approx(10.0)
+        _assert_drawn_as_alone(data, core._load_file(str(tmp_path / "spread-False.glb"), ".glb"), ".glb")
+
     def test_a_glb_robot_on_its_platform_on_a_ground_keeps_and_frames_the_platform(self, tmp_path):
         import trimesh
 
@@ -555,9 +787,9 @@ def _box_corners(lo, hi):
     return [[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
 
 
-def _write_3mf(path, ground=True):
-    """A 3MF (Z-up by specification) of a 1 x 0.6 x 0.7 box on a 50 x 50 ground, two build items (or
-    the box alone)."""
+def _write_3mf(path, ground=True, models=(((-0.5, -0.3, 0), (0.5, 0.3, 0.7)),), ground_half=25):
+    """A 3MF (Z-up by specification) of a 1 x 0.6 x 0.7 box (or the ``models`` boxes, each (lo, hi)) on a
+    50 x 50 ground (``2 * ground_half`` across), one build item each (or the boxes alone)."""
     def obj(object_id, vertices, triangles):
         return (f'<object id="{object_id}" type="model"><mesh><vertices>'
                 + "".join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in vertices)
@@ -565,20 +797,22 @@ def _write_3mf(path, ground=True):
                 + "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in triangles)
                 + "</triangles></mesh></object>")
 
-    ground_vertices = [[-25, -25, 0], [25, -25, 0], [25, 25, 0], [-25, 25, 0]]
+    g = ground_half
+    ground_vertices = [[-g, -g, 0], [g, -g, 0], [g, g, 0], [-g, g, 0]]
+    ground_id = len(models) + 1
     model = ('<?xml version="1.0" encoding="UTF-8"?><model unit="meter" '
              'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>'
-             + obj(1, _box_corners((-0.5, -0.3, 0), (0.5, 0.3, 0.7)), _BOX_TRIANGLES)
-             + (obj(2, ground_vertices, [[0, 1, 2], [0, 2, 3]]) if ground else "")
-             + '</resources><build><item objectid="1"/>'
-             + ('<item objectid="2"/>' if ground else "") + '</build></model>')
+             + "".join(obj(i + 1, _box_corners(lo, hi), _BOX_TRIANGLES) for i, (lo, hi) in enumerate(models))
+             + (obj(ground_id, ground_vertices, [[0, 1, 2], [0, 2, 3]]) if ground else "")
+             + '</resources><build>' + "".join(f'<item objectid="{i + 1}"/>' for i in range(len(models)))
+             + (f'<item objectid="{ground_id}"/>' if ground else "") + '</build></model>')
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("3D/3dmodel.model", model)
 
 
-def _write_dae(path, ground=True):
-    """A Y-up COLLADA scene of a 1 x 0.7 x 0.6 box on a 50 x 50 ground, one node per geometry (or the
-    box alone)."""
+def _write_dae(path, ground=True, models=(((-0.5, 0, -0.3), (0.5, 0.7, 0.3)),), ground_half=25):
+    """A Y-up COLLADA scene of a 1 x 0.7 x 0.6 box (or the ``models`` boxes, each (lo, hi)) on a 50 x 50
+    ground (``2 * ground_half`` across), one node per geometry (or the boxes alone)."""
     def geometry(name, vertices, triangles):
         flat = " ".join(str(c) for vertex in vertices for c in vertex)
         indices = " ".join(str(i) for triangle in triangles for i in triangle)
@@ -590,15 +824,17 @@ def _write_dae(path, ground=True):
                 f'<triangles count="{len(triangles)}"><input semantic="VERTEX" source="#{name}-v" offset="0"/>'
                 f"<p>{indices}</p></triangles></mesh></geometry>")
 
-    ground_vertices = [[-25, 0, -25], [25, 0, -25], [25, 0, 25], [-25, 0, 25]]
+    g = ground_half
+    ground_vertices = [[-g, 0, -g], [g, 0, -g], [g, 0, g], [-g, 0, g]]
+    names = ["model"] if len(models) == 1 else [f"model{i}" for i in range(len(models))]
     path.write_text(
         '<?xml version="1.0" encoding="utf-8"?>'
         '<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">'
         "<asset><up_axis>Y_UP</up_axis></asset><library_geometries>"
-        + geometry("model", _box_corners((-0.5, 0, -0.3), (0.5, 0.7, 0.3)), _BOX_TRIANGLES)
+        + "".join(geometry(name, _box_corners(lo, hi), _BOX_TRIANGLES) for name, (lo, hi) in zip(names, models))
         + (geometry("ground", ground_vertices, [[0, 2, 1], [0, 3, 2]]) if ground else "")
         + '</library_geometries><library_visual_scenes><visual_scene id="s">'
-        '<node><instance_geometry url="#model"/></node>'
+        + "".join(f'<node><instance_geometry url="#{name}"/></node>' for name in names)
         + ('<node><instance_geometry url="#ground"/></node>' if ground else "")
         + '</visual_scene></library_visual_scenes><scene><instance_visual_scene url="#s"/></scene></COLLADA>')
 
@@ -614,6 +850,22 @@ class TestXmlScenes:
         writer(path)
         writer(alone, ground=False)
         _assert_drawn_as_alone(core._load_file(str(path), ext), core._load_file(str(alone), ext), ext)
+
+    @pytest.mark.parametrize("ext,writer,models", [
+        (".3mf", _write_3mf, (((-305, -5, 0), (-295, 5, 10)), ((295, -5, 0), (305, 5, 10)))),
+        (".dae", _write_dae, (((-305, 0, -5), (-295, 10, 5)), ((295, 0, -5), (305, 10, 5)))),
+    ])
+    def test_two_models_spread_on_a_large_ground_draw_alone(self, tmp_path, ext, writer, models, caplog):
+        """#1637: two 10 m models 600 m apart on a 2,000 m ground, as separate build items or nodes."""
+        from preview_pipeline import core
+
+        path, alone = tmp_path / f"spread{ext}", tmp_path / f"spread-alone{ext}"
+        writer(path, models=models, ground_half=1000)
+        writer(alone, ground=False, models=models)
+        with caplog.at_level("INFO"):
+            data = core._load_file(str(path), ext)
+        assert "Preview leaves out 1 of 3 parts as a backdrop" in caplog.text
+        _assert_drawn_as_alone(data, core._load_file(str(alone), ext), ext)
 
 
 @pytest.mark.unit
