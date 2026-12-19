@@ -140,13 +140,25 @@ class TestTheFiltersAndTheMarker:
         allow = _template()["overrides"]["inputFileFilters"]["allow"]
         assert {p[1:] for p in allow if p.count(".") == 1} == set(cad_formats.NATIVE_CAD_EXTENSIONS) | STEP
         assert {p for p in allow if p.count(".") == 2} == {
-            f"*.{ext}." + "[0-9]" * digits for ext in ("prt", "asm") for digits in range(1, 5)}
+            f"*.{ext}." + "[0-9]" * digits for ext in ("prt", "asm") for digits in range(1, cadFormats.CREO_VERSION_MAX_DIGITS + 1)}
         assert _template()["overrides"]["inputFileFilters"]["exclude"] == []
         assert set(_template()["overrides"]) == {"inputFileFilters"}
 
     def test_the_template_says_the_cad_options_do_not_apply_to_step(self):
         text = _template()["inputInstructions"] + _template()["description"]
         assert "STEP" in text and "do not apply" in text
+
+    def test_the_creo_version_bound_is_one_in_the_filter_the_launcher_and_the_worker(self):
+        assert cadFormats.CREO_VERSION_MAX_DIGITS == cad_formats.CREO_VERSION_MAX_DIGITS == 6
+        assert cadFormats._CREO_VERSIONED.pattern == cad_formats._CREO_VERSIONED.pattern
+        digits = {p.count("[0-9]") for p in _template()["overrides"]["inputFileFilters"]["allow"] if "[0-9]" in p}
+        assert digits == set(range(1, cadFormats.CREO_VERSION_MAX_DIGITS + 1))
+        for count in (1, 6):
+            assert cadFormats.cad_extension("part.prt." + "7" * count) == ".prt"
+            assert cad_formats.cad_extension("part.asm." + "7" * count) == ".asm"
+        for name in ("part.prt." + "7" * 7, "part.prt.1a", "part.prt.stl"):
+            assert cadFormats.cad_extension(name) != ".prt"
+            assert cad_formats.cad_extension(name) != ".prt"
 
     def test_the_filter_has_no_autocad_or_revit_extension(self):
         allow = {p[1:] for p in _template()["overrides"]["inputFileFilters"]["allow"] if p.count(".") == 1}

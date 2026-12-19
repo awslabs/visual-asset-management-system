@@ -182,7 +182,7 @@ class TestHowTheTemplateFilterCombinesWithThePipelineList:
         assert extensions == _native_cad_extensions() | STEP_EXTENSIONS
         versioned = sorted(pattern for pattern in allow if pattern.count(".") == 2)
         assert versioned == sorted(
-            f"*.{ext}." + "[0-9]" * digits for ext in ("prt", "asm") for digits in range(1, 5))
+            f"*.{ext}." + "[0-9]" * digits for ext in ("prt", "asm") for digits in range(1, 7))
         assert _templates()[CAD_TEMPLATE_ID]["overrides"]["inputFileFilters"]["exclude"] == []
 
 
@@ -222,12 +222,12 @@ class TestTheCadTemplateAcceptsOnlyCadAndStep:
     def test_it_refuses_a_mesh_and_an_autocad_or_revit_file(self, extension):
         assert _errors(_templates()[CAD_TEMPLATE_ID], f"/model{extension}")
 
-    @pytest.mark.parametrize("key", ["/part.prt.0012", "/a.b.prt.9999", "/Assembly.ASM.1"])
-    def test_it_accepts_creo_version_suffixes_of_one_to_four_digits(self, key):
+    @pytest.mark.parametrize("key", ["/part.prt.0012", "/a.b.prt.9999", "/Assembly.ASM.1", "/part.prt.12345", "/part.prt.999999"])
+    def test_it_accepts_creo_version_suffixes_of_one_to_six_digits(self, key):
         assert _errors(_templates()[CAD_TEMPLATE_ID], key) == []
 
     @pytest.mark.parametrize("key", [
-        "/a.prt.glb", "/part.prt.stl", "/x.prt.1.stl", "/part.prt.12.bak", "/part.prt.12345", "/part.prt.",
+        "/a.prt.glb", "/part.prt.stl", "/x.prt.1.stl", "/part.prt.12.bak", "/part.prt.1234567", "/part.prt.",
         "/part.prt.1a", "/dir.prt.12/model.stl", "/part.asm.foo", "/part.asm.12.stl"])
     def test_a_name_that_only_looks_versioned_is_refused(self, key):
         # The version suffix is digits only, so a mesh file that has a CAD name inside it is not

@@ -383,6 +383,8 @@ export function usePipelineTemplateOverrides(
                     pipelineService.listTemplates(databaseId, pipelineId)
                 ),
             enabled: !!databaseId && !!pipelineId,
+            // The wizard prefetch's freshness, so a window focus does not read every list again.
+            staleTime: WIZARD_SESSION_STALE_TIME,
         })),
     });
     const signature = JSON.stringify(results.map((r) => r.dataUpdatedAt));

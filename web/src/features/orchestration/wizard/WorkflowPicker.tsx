@@ -43,19 +43,53 @@ const MAX_CATEGORY_CHIPS = 3;
 export function selectionErrorsFor(
     workflow: Workflow,
     pipelinesByKey: Record<string, Pipeline>,
-    presetInputFiles?: ExecuteInputFile[]
+    presetInputFiles?: ExecuteInputFile[],
+    templateOverridesByPipeline: Record<string, Array<Record<string, any>>> = {}
 ): string[] {
     if (!presetInputFiles?.length) return [];
     const steps = stepsFromWorkflow(workflow, pipelinesByKey);
     return validateInputSelection(
         workflow.systemConfig,
-        steps.map((step, index) => ({
-            label: `Pipeline "${workflow.specifiedPipelines?.[index]?.pipelineId || index + 1}"`,
-            systemConfig: step.systemConfig,
-            templateOverrides: step.templateOverrides,
-        })),
+        steps.map((step, index) => {
+            const ref = workflow.specifiedPipelines?.[index];
+            const candidates = ref
+                ? templateOverridesByPipeline[pipelineKeyFor(workflow, ref)]
+                : undefined;
+            return {
+                label: `Pipeline "${ref?.pipelineId || index + 1}"`,
+                systemConfig: step.systemConfig,
+                templateOverrides: step.templateOverrides,
+                // The template is chosen after this step, so the files a pipeline takes are what any of
+                // its templates takes (the wizard's Inputs step resolves them the same way). Until the
+                // template lists are read a filter refusal would be the pipeline's own list alone, so it
+                // is not raised.
+                templateKnown: step.templateKnown,
+                candidateTemplateOverrides: candidates,
+                filtersPending: step.templateKnown === false && candidates === undefined,
+            };
+        }),
         presetInputFiles
     );
+}
+
+/** The pipelines of these workflows whose template is chosen later and so decides what they accept:
+ *  the template lists to read before judging a preset selection against them. */
+export function templateChoiceTargets(
+    workflows: Array<Pick<Workflow, "databaseId" | "specifiedPipelines">>,
+    pipelinesByKey: Record<string, Pipeline>
+): Array<{ databaseId: string; pipelineId: string }> {
+    const seen = new Map<string, { databaseId: string; pipelineId: string }>();
+    workflows.forEach((wf) =>
+        (wf.specifiedPipelines || []).forEach((ref) => {
+            const key = pipelineKeyFor(wf, ref);
+            if (seen.has(key) || !pipelinesByKey[key]?.systemConfig?.requireTemplate) return;
+            seen.set(key, {
+                databaseId: ref.pipelineDatabaseId || wf.databaseId,
+                pipelineId: ref.pipelineId,
+            });
+        })
+    );
+    return Array.from(seen.values());
 }
 
 interface WorkflowPickerProps {
@@ -71,6 +105,8 @@ interface WorkflowPickerProps {
     /** The workflow list could not be read; `onRetry` reads it again. */
     loadFailed?: boolean;
     onRetry?: () => void;
+    /** Each pipeline's template overrides (`usePipelineTemplateOverrides`), keyed `databaseId:pipelineId`. */
+    templateOverridesByPipeline?: Record<string, Array<Record<string, any>>>;
 }
 
 /**
@@ -87,6 +123,7 @@ const WorkflowPicker: React.FC<WorkflowPickerProps> = ({
     loading = false,
     loadFailed = false,
     onRetry,
+    templateOverridesByPipeline,
 }) => {
     const [query, setQuery] = useState("");
 
@@ -100,9 +137,14 @@ const WorkflowPicker: React.FC<WorkflowPickerProps> = ({
                     stepsFromWorkflow(wf, pipelinesByKey)
                 ),
                 categories: workflowCategories(wf, pipelinesByKey),
-                errors: selectionErrorsFor(wf, pipelinesByKey, presetInputFiles),
+                errors: selectionErrorsFor(
+                    wf,
+                    pipelinesByKey,
+                    presetInputFiles,
+                    templateOverridesByPipeline
+                ),
             })),
-        [workflows, pipelinesByKey, presetInputFiles]
+        [workflows, pipelinesByKey, presetInputFiles, templateOverridesByPipeline]
     );
 
     const filtered = useMemo(() => {

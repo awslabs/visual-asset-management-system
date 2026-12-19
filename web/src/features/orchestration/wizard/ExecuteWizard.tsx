@@ -295,6 +295,12 @@ export interface PipelineInputConstraints {
     /** The `overrides` of every template of the pipeline, used while the template is not yet known,
      *  so a file one of them would accept is not reported as excluded before it is chosen. */
     candidateTemplateOverrides?: Array<Record<string, any>>;
+    /** True while the pipeline's template list has not been read and the template is not chosen, so a
+     *  filter refusal would only be the pipeline's own rules and is not raised (the check is repeated
+     *  once the lists are in, and the server's check at launch is unchanged). */
+    filtersPending?: boolean;
+    /** Name of the chosen template, so a refusal names it. */
+    templateLabel?: string;
 }
 
 /**
@@ -360,17 +366,27 @@ export function validateInputSelection(
     pipelineConstraints.forEach((constraint, position) => {
         const { label } = constraint;
         const effective = resolveStepConfig(constraint);
+        const pendingFilters = !!constraint.filtersPending;
         const arity = effective.inputFileArity || "one";
         // A 'none' pipeline never consumes files, whatever the workflow selected.
         if (arity === "none") return;
 
-        const pipelineInputs = applyInputFileFilters(workflowInputs, effective.inputFileFilters);
+        const pipelineInputs = applyInputFileFilters(
+            workflowInputs,
+            pendingFilters ? undefined : effective.inputFileFilters
+        );
         if (position > 0) {
             errors.push(...scopeErrors(effective.assetScope, pipelineInputs, label, true));
             // The one later-step arity failure the selection already proves: two or more selected
             // files passing a single-file step's filters. Earlier steps' outputs only add entries or
             // replace one at the same path, so the step is certain to receive them all.
-            if (arity === "one") {
+            // While this step's template is not chosen, its filters are the union over its templates,
+            // which can admit files that no single template admits together: the count is judged once
+            // the template is chosen.
+            const unionOfTemplates =
+                constraint.templateKnown === false &&
+                !!constraint.candidateTemplateOverrides?.length;
+            if (arity === "one" && !unionOfTemplates && !pendingFilters) {
                 const reaching = laterStepSelectionEntries(
                     workflowInputs,
                     effective.inputFileFilters
@@ -386,8 +402,16 @@ export function validateInputSelection(
             return;
         }
         if (workflowInputs.length > 0 && pipelineInputs.length === 0) {
+            const withTemplate = constraint.templateLabel
+                ? ` with the template "${constraint.templateLabel}"`
+                : "";
+            const example = constraint.templateLabel
+                ? ` (for example ${
+                      workflowInputs[0]?.relativeFileKey || inputs[0]?.relativeFileKey
+                  })`
+                : "";
             errors.push(
-                `${label} requires input files but its input-file filters exclude all selected inputs.`
+                `${label}${withTemplate} requires input files but its input-file filters exclude all selected inputs${example}.`
             );
             return;
         }
@@ -670,6 +694,9 @@ export const ExecuteWizardBody: React.FC<ExecuteWizardBodyProps> = ({
                         !pipeline?.systemConfig?.requireTemplate ||
                         !!pipelineData[compositeKey]?.templateId,
                     candidateTemplateOverrides: templateOverridesByPipeline[compositeKey],
+                    templateLabel:
+                        pipelineData[compositeKey]?.templateName ||
+                        pipelineData[compositeKey]?.templateId,
                 };
             }),
         [

@@ -199,3 +199,114 @@ describe("resolveCandidateFilters does not widen what the templates allow", () =
         ).toEqual(pipelineConfig.inputFileFilters);
     });
 });
+
+describe("after a template is chosen, the refusal names it and the file", () => {
+    it("says which template and which file", () => {
+        const errors = validateInputSelection(
+            workflowConfig,
+            [
+                {
+                    label: 'Pipeline "3D"',
+                    systemConfig: pipelineConfig,
+                    templateKnown: true,
+                    templateOverrides: meshOverrides,
+                    templateLabel: "Convert to STL",
+                },
+            ],
+            [cadFile]
+        );
+        expect(errors).toEqual([
+            'Pipeline "3D" with the template "Convert to STL" requires input files but its input-file ' +
+                "filters exclude all selected inputs (for example /part.sldprt).",
+        ]);
+    });
+
+    it("keeps the plain message when no template is named", () => {
+        const errors = validateInputSelection(
+            workflowConfig,
+            [{ label: 'Pipeline "3D"', systemConfig: pipelineConfig, templateKnown: true }],
+            [cadFile]
+        );
+        expect(errors).toEqual([
+            'Pipeline "3D" requires input files but its input-file filters exclude all selected inputs.',
+        ]);
+    });
+});
+
+describe("a later step before its template is chosen", () => {
+    const single = { inputFileArity: "one", inputFileFilters: { allow: ["*.a"] } } as any;
+    const first = { label: 'Pipeline "first"', systemConfig: { inputFileArity: "multi" } as any };
+    const files = [
+        { databaseId: "db", assetId: "a1", relativeFileKey: "/x.a" },
+        { databaseId: "db", assetId: "a1", relativeFileKey: "/y.b" },
+    ];
+    const multiWorkflow = { inputFileArity: "multi", inputFileFilters: {}, assetScope: {} } as any;
+
+    it("does not report a single-file step as overfilled by the union of its templates", () => {
+        const candidates = [
+            { inputFileFilters: { allow: ["*.a"] } },
+            { inputFileFilters: { allow: ["*.b"] } },
+        ];
+        const before = validateInputSelection(
+            multiWorkflow,
+            [
+                first,
+                {
+                    label: 'Pipeline "second"',
+                    systemConfig: { ...single, requireTemplate: true },
+                    templateKnown: false,
+                    candidateTemplateOverrides: candidates,
+                },
+            ],
+            files
+        );
+        expect(before.join(" ")).not.toMatch(/single input file/);
+    });
+
+    it("still reports it once the template is chosen and both files pass it", () => {
+        const after = validateInputSelection(
+            multiWorkflow,
+            [
+                first,
+                {
+                    label: 'Pipeline "second"',
+                    systemConfig: { ...single, requireTemplate: true },
+                    templateKnown: true,
+                    templateOverrides: { inputFileFilters: { allow: ["*.a", "*.b"] } },
+                },
+            ],
+            files
+        );
+        expect(after.join(" ")).toMatch(/single input file/);
+    });
+});
+
+describe("a pipeline that does not require a template", () => {
+    it("is resolved on its own list with no template chosen, whatever its templates override", () => {
+        const optional = { ...pipelineConfig, requireTemplate: false };
+        const r = resolveRestrictions(workflowConfig, [
+            {
+                systemConfig: optional,
+                templateKnown: true,
+                candidateTemplateOverrides: [cadOverrides],
+            },
+        ]);
+        expect(r.allow).toEqual(MESH);
+        expect(r.templatesResolved).toBe(true);
+    });
+});
+
+describe("filters pending", () => {
+    it("raises no filter refusal while the template lists are unread, and keeps the other checks", () => {
+        const constraint = {
+            label: 'Pipeline "3D"',
+            systemConfig: pipelineConfig,
+            templateKnown: false,
+            filtersPending: true,
+        };
+        expect(validateInputSelection(workflowConfig, [constraint], [cadFile])).toEqual([]);
+        expect(
+            validateInputSelection(workflowConfig, [constraint], [cadFile, stlFile]).join(" ")
+        ).toMatch(/single input file|accepts a single/);
+    });
+});

@@ -73,6 +73,11 @@ export function resolveCandidateFilters(
 }
 
 /**
+ * A pipeline that does NOT require a template is never resolved through its candidates: with no
+ * template chosen it runs on its own list, so `templateKnown` is true for it and the candidates are not
+ * used (choosing one of its templates, which may override the list, then applies that template's list).
+ * No shipped pipeline has that shape; revisit if one needs its optional templates' files offered first.
+ *
  * A step's effective config for the input-file selection: the chosen template's overrides when there
  * is one; while the template is not yet known and the pipeline's templates are, their candidate filters
  * (resolveCandidateFilters); otherwise the pipeline's own. Only `inputFileFilters` differs between the
