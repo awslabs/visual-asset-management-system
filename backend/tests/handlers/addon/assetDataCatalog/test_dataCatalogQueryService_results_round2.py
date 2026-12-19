@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Adversarial cases as regression tests, and the fixes for a file held by an asset
-nested in the caller's asset (A4 refusal, A8 and A9 per page), the audit fields, cut cells, integer text and the
+nested in the caller's asset (the asset query start route refusal, the results and resolve routes per page), the audit fields, cut cells, integer text and the
 repeat of a slow results read."""
 
 import json
@@ -115,7 +115,7 @@ def test_a8_in_place_files_rows_in_a_nested_location_are_dropped(world):
                                ["garbage"], ["s3://elsewhere/a1/own.csv"]],
                          mode="files", aliases=("h2",), types=("varchar",), columns=[], hidden={"path": "h2"})
     body = body_of(world.run(a8(Q1)))
-    # A8 keeps a row only when the asset can name its file, as A9 does: the nested path, the unreadable cell and
+    # The results route keeps a row only when the asset can name its file, as the resolve route does: the nested path, the unreadable cell and
     # the path in another bucket are dropped.
     assert len(body["rows"]) == 1 and body["warnings"] == []  # no warning: the page says nothing about them
 
@@ -349,7 +349,7 @@ def test_a_file_index_row_whose_ids_disagree_is_dropped(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The cut cell warning and the A8 row count of an in-place files query
+# The cut cell warning and the results route row count of an in-place files query
 # --------------------------------------------------------------------------------------------------------------
 
 def test_a_cell_over_2048_characters_is_cut_and_warned_in_a8(world):
@@ -374,8 +374,8 @@ def test_a9_refuses_a_row_whose_cell_was_cut(world):
 
 
 def test_a8_of_a_table_registered_over_another_assets_folder_names_no_rows(world):
-    """A table registered under a1 over b1's folder (not nested in a1): its files-mode rows are b1's objects. A9
-    drops them; A8 must not return one empty row per object either, or the row count tells how many b1 holds."""
+    """A table registered under a1 over b1's folder (not nested in a1): its files-mode rows are b1's objects. The resolve route
+    drops them; the results route must not return one empty row per object either, or the row count tells how many b1 holds."""
     world.asset("b1", assetLocation={"Key": "b1/"})
     paths = [f"s3://vams-assets/b1/f{i}.csv" for i in range(7)]
     world.finished_query(Q1, rows=[[p] for p in paths], mode="files", aliases=("h2",), types=("varchar",),
@@ -404,7 +404,7 @@ def test_a8_in_place_files_of_a_disconnected_bucket_serve_no_row_but_answer(worl
 
 
 def test_the_nested_rules_of_round_2_still_hold(world):
-    """A4 refuses a non-extract table with a nested asset, and A8 and A9 drop the nested asset's paths."""
+    """The asset query start route refuses a non-extract table with a nested asset, and the results and resolve routes drop the nested asset's paths."""
     world.table(A, "raw", source="inPlace")
     nested_asset(world)
     request = {"table": "raw", "select": [{"kind": "column", "ref": {"column": "i"}}], "limit": 10}

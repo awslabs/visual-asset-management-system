@@ -406,7 +406,7 @@ def _write_enabling(clients: AssetSyncClients, database_id: str, asset_id: str, 
 def _set_failure_reason(clients: AssetSyncClients, database_id: str, asset_id: str, record: dict,
                         reason: Optional[str]) -> dict:
     """Set (or clear) ``failureReason`` on the record, on its generation. It does not move the generation: the reason
-    is a note for A1, and a commit that is under way is not refused because of it."""
+    is a note for the status route, and a commit that is under way is not refused because of it."""
     if (record.get("failureReason") or None) == reason:
         return record
     condition, values = _generation_condition(record)
@@ -702,7 +702,7 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
         answer 404 for the missing input, which the launcher retries until the dead-letter queue. The files
         come back through the file subscriber (a restore is an upload to it), which launches the run."""
         if not _asset_has_files(clients.s3, bucket, asset_root, nested):
-            # Stored table rows with nothing registered in Glue: say so on the record, so A1 lists no table and a
+            # Stored table rows with nothing registered in Glue: say so on the record, so the status route lists no table and a
             # query naming one gets its own error code until a commit or a re-registration lands.
             extra = {"tablesNotRegisteredAt": iso_now()} if table_rows else None
             _put_state(clients, database_id, asset_id, record, dataCatalogState.STATE_ENABLED, extra=extra)
@@ -758,9 +758,9 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
         # redeliver it into the same prune call (and, after three receives, the dead-letter queue).
         logger.error(f"The coverage diff of asset {asset_id} in database {database_id} could not finish its prune "
                      f"call: {exception_log_summary(error)}")
-    # The stored tables and the ``file_index`` partition are registered in the current Glue database. A1 compares the
+    # The stored tables and the ``file_index`` partition are registered in the current Glue database. The status route compares the
     # time of the last commit with the database's creation; a re-registration that starts no run writes no commit, so
-    # it leaves its own time for A1 to read.
+    # it leaves its own time for the status route to read.
     _put_state(clients, database_id, asset_id, record, dataCatalogState.STATE_ENABLED,
                extra={"tablesRegisteredAt": iso_now()})
     return RESULT_REREGISTERED

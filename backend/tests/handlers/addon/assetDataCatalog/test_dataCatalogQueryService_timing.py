@@ -148,7 +148,7 @@ def test_the_model_holds_the_limit_with_the_cold_start_margin():
 @pytest.mark.parametrize("failure,factor", list(itertools.product(FAILURES, FACTORS)))
 def test_a4_start_returns_inside_the_bound(harness, failure, factor):
     response, elapsed = _run(harness, a4(), factor=factor, timeouts=_timeouts(failure))
-    _assert_within_model(elapsed, "A4 start")
+    _assert_within_model(elapsed, "asset query start")
     assert response["statusCode"] in (200, 503)
 
 
@@ -156,7 +156,7 @@ def test_a4_start_returns_inside_the_bound(harness, failure, factor):
 def test_a6_start_returns_inside_the_bound(harness, failure, factor):
     harness.asset("a2")
     response, elapsed = _run(harness, a6(), factor=factor, timeouts=_timeouts(failure))
-    _assert_within_model(elapsed, "A6 start")
+    _assert_within_model(elapsed, "database query start")
     assert response["statusCode"] in (200, 503)
 
 
@@ -165,14 +165,14 @@ def test_a_start_that_must_clean_up_returns_inside_the_bound(harness, failure, f
     """The chunk start times out, so the handler runs its cleanup after the request budget may be spent."""
     _, elapsed = _run(harness, a4(), factor=factor, timeouts=("start_query_execution", "put_item")
                       if failure != "slow" else ("start_query_execution",))
-    _assert_within_model(elapsed, "A4 start with cleanup")
+    _assert_within_model(elapsed, "asset query start with cleanup")
 
 
 @pytest.mark.parametrize("failure,factor", list(itertools.product(FAILURES, FACTORS)))
 def test_status_of_a_running_query_returns_inside_the_bound(harness, failure, factor):
     query_id = body(harness.run(a4()))
     response, elapsed = _run(harness, a7_get(query_id), factor=factor, timeouts=_timeouts(failure))
-    _assert_within_model(elapsed, "A7 status")
+    _assert_within_model(elapsed, "query status")
     assert response["statusCode"] in (200, 503)
 
 
@@ -183,7 +183,7 @@ def test_the_terminal_write_returns_inside_the_bound(harness, failure, factor):
     harness.athena.set_all("SUCCEEDED", scanned=5)
     _, elapsed = _run(harness, a7_get(query_id), factor=factor,
                       timeouts=("transact_write_items",) if failure == "writes-timeout" else _timeouts(failure))
-    _assert_within_model(elapsed, "A7 terminal write")
+    _assert_within_model(elapsed, "query status terminal write")
 
 
 @pytest.mark.parametrize("failure,factor", list(itertools.product(FAILURES, FACTORS)))
@@ -192,19 +192,19 @@ def test_cancel_returns_inside_the_bound(harness, failure, factor):
     harness.athena.stop_lag = 3
     harness.athena.will_scan(next(iter(harness.athena.executions)), 100)
     response, elapsed = _run(harness, a7_delete(query_id), factor=factor, timeouts=_timeouts(failure))
-    _assert_within_model(elapsed, "A7 cancel")
+    _assert_within_model(elapsed, "query cancel")
     assert response["statusCode"] in (200, 503)
 
 
 @pytest.mark.parametrize("failure,factor", list(itertools.product(FAILURES, FACTORS)))
 def test_a8_of_a_finished_query_returns_inside_the_bound(harness, failure, factor):
-    """A8 observes the query (the terminal write), reads a page, reads the row counts and filters the page."""
+    """The results route observes the query (the terminal write), reads a page, reads the row counts and filters the page."""
     query_id = body(harness.run(a4()))
     execution = harness.query_row(query_id)["athenaQueryExecutionIds"][0]
     harness.athena.set_all("SUCCEEDED", scanned=5)
     harness.athena.set_results(execution, ["c0"], [["a"], ["b"]], ["varchar"])
     response, elapsed = _run(harness, a8(query_id), factor=factor, timeouts=_timeouts(failure))
-    _assert_within_model(elapsed, "A8 results")
+    _assert_within_model(elapsed, "results route")
     assert response["statusCode"] in (200, 503)
 
 
@@ -213,7 +213,7 @@ def test_a8_that_must_read_missing_row_counts_returns_inside_the_bound(harness, 
     harness.finished_query(rows=[["1"]], output_rows=None)
     harness.athena.fail_stats = True
     response, elapsed = _run(harness, a8("1" * 32), factor=factor, timeouts=_timeouts(failure))
-    _assert_within_model(elapsed, "A8 row counts")
+    _assert_within_model(elapsed, "results row counts")
     assert response["statusCode"] in (200, 503)
 
 
@@ -235,7 +235,7 @@ def test_a8_database_scope_and_a9_return_inside_the_bound(harness, failure, fact
                            aliases=("h2",), types=("varchar",), columns=[], hidden={"path": "h2"})
     for request in (a8("2" * 32), a9("3" * 32), a9("4" * 32)):
         response, elapsed = _run(harness, request, factor=factor, timeouts=_timeouts(failure))
-        _assert_within_model(elapsed, "A8/A9 page")
+        _assert_within_model(elapsed, "results/resolve page")
         assert response["statusCode"] in (200, 503)
 
 
@@ -245,7 +245,7 @@ def test_a8_with_a_repeated_results_read_returns_inside_the_bound(harness, failu
     harness.finished_query(rows=[["1"], ["2"]])
     harness.athena.inject["results"] = [ReadTimeoutError(endpoint_url="https://athena.example")]
     response, elapsed = _run(harness, a8("1" * 32), factor=factor, timeouts=_timeouts(failure))
-    _assert_within_model(elapsed, "A8 repeated read")
+    _assert_within_model(elapsed, "results repeated read")
     assert response["statusCode"] in (200, 503)
 
 
@@ -261,7 +261,7 @@ def test_a9_in_place_with_the_nested_lookup_returns_inside_the_bound(harness, fa
 
     monkeypatch.setattr(svc, "nested_locations_of_asset", nested)
     response, elapsed = _run(harness, a9("1" * 32), factor=factor, timeouts=_timeouts(failure))
-    _assert_within_model(elapsed, "A9 in place")
+    _assert_within_model(elapsed, "resolve in place")
     assert response["statusCode"] in (200, 503)
 
 
@@ -272,7 +272,7 @@ def test_a_start_that_takes_over_an_expired_slot_returns_inside_the_bound(harnes
     body(harness.run(a4()))
     harness.now = NOW + RUNTIME + slots.LEASE_GRACE_SECONDS + 5
     _, elapsed = _run(harness, a4(), factor=factor, timeouts=_timeouts(failure))
-    _assert_within_model(elapsed, "A4 start with takeover")
+    _assert_within_model(elapsed, "asset query start with takeover")
 
 
 @pytest.mark.parametrize("failure,factor", list(itertools.product(FAILURES, FACTORS)))
@@ -282,7 +282,7 @@ def test_a_start_with_a_stalled_slot_loop_returns_inside_the_bound(harness, fail
                             max_per_user=2, max_runtime_seconds=RUNTIME, now=NOW, on_expired=lambda owner: None)
     monkeypatch.setattr(svc, "MAX_CONCURRENT_QUERIES", 200)  # a configuration with many slots
     _, elapsed = _run(harness, a4(), factor=factor, timeouts=_timeouts(failure))
-    _assert_within_model(elapsed, "A4 start, slot loop")
+    _assert_within_model(elapsed, "asset query start, slot loop")
 
 
 @pytest.mark.parametrize("failure,factor", list(itertools.product(FAILURES, FACTORS)))

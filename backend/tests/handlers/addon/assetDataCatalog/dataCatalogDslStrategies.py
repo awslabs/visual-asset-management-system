@@ -216,7 +216,7 @@ GOLDEN_CASES: List[GoldenCase] = [
            "orderBy": [{"ref": {"column": "m", "mapKey": "k"}, "direction": "asc", "nulls": "last"}]},
           'SELECT count(*) AS "c0", substr(element_at("m", ?), 1, 2049) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
           'GROUP BY 2 ORDER BY "c1" ASC NULLS LAST, "c0" LIMIT 1000' % (GLUE_DATABASE, T.glue_table), ("'k'",)),
-    # The cases below pin the SQL text of earlier findings. They check the SQL text only; that Athena accepts
+    # The cases below pin the SQL text of cases found earlier. They check the SQL text only; that Athena accepts
     # these forms is verified by hand-run live probes, not by any test in this repository.
     _case("group:order-by-a-plain-string-ref-matches-its-group-expression",
           {"table": "t", "mode": "aggregate", "select": [_col("s"), {"kind": "aggregate", "fn": "count", "as": "n"}],

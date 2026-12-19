@@ -120,7 +120,7 @@ const pageParameters = (page?: { startingToken?: string; pageSize?: number }) =>
     return parameters;
 };
 
-/** A1 */
+/** The status route */
 export const getAssetDataCatalogStatus = (
     databaseId: string,
     assetId: string,
@@ -130,7 +130,7 @@ export const getAssetDataCatalogStatus = (
         apiClient.get(assetPath(databaseId, assetId, "status"), { signal: options?.signal })
     );
 
-/** A2 */
+/** The asset schema route */
 export const getAssetDataCatalogSchema = (
     databaseId: string,
     assetId: string
@@ -143,7 +143,7 @@ export const getAssetDataCatalogSchema = (
     }>
 > => call(() => apiClient.get(assetPath(databaseId, assetId, "schema")));
 
-/** A3 */
+/** The reprocess route */
 export const reprocessAssetDataCatalog = (
     databaseId: string,
     assetId: string,
@@ -161,7 +161,7 @@ export const reprocessAssetDataCatalog = (
         })
     );
 
-/** A4: no retry on a 429, the user decides. */
+/** The asset query start route: no retry on a 429, the user decides. */
 export const startAssetDataCatalogQuery = (
     databaseId: string,
     assetId: string,
@@ -178,7 +178,7 @@ export const startAssetDataCatalogQuery = (
         apiClient.post(assetPath(databaseId, assetId, "queries"), { body, retryOnThrottle: false })
     );
 
-/** A5 */
+/** The database schema route */
 export const getDatabaseDataCatalogSchema = (
     databaseId: string
 ): Promise<
@@ -189,7 +189,7 @@ export const getDatabaseDataCatalogSchema = (
     }>
 > => call(() => apiClient.get(databasePath(databaseId, "schema")));
 
-/** A6: no retry on a 429. */
+/** The database query start route: no retry on a 429. */
 export const startDatabaseDataCatalogQuery = (
     databaseId: string,
     body: DataCatalogQueryBody
@@ -198,21 +198,21 @@ export const startDatabaseDataCatalogQuery = (
         apiClient.post(databasePath(databaseId, "queries"), { body, retryOnThrottle: false })
     );
 
-/** A7 GET */
+/** The query status route (GET) */
 export const getDataCatalogQuery = (
     queryId: string,
     options?: DataCatalogCallOptions
 ): Promise<DataCatalogResult<DataCatalogQueryStatus>> =>
     call(() => apiClient.get(queryPath(queryId), { signal: options?.signal }));
 
-/** A7 DELETE */
+/** The query cancel route (DELETE) */
 export const cancelDataCatalogQuery = (
     queryId: string,
     options?: DataCatalogCallOptions
 ): Promise<DataCatalogResult<{ queryId: string; status: string }>> =>
     call(() => apiClient.del(queryPath(queryId), { signal: options?.signal }));
 
-/** A8 */
+/** The results route */
 export const getDataCatalogQueryResults = (
     queryId: string,
     page?: { startingToken?: string; pageSize?: number },
@@ -225,7 +225,7 @@ export const getDataCatalogQueryResults = (
         })
     );
 
-/** A9 */
+/** The resolve route */
 export const resolveDataCatalogQueryFiles = (
     queryId: string,
     page?: { startingToken?: string; pageSize?: number },

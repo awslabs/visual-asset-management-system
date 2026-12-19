@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Schema evolution of a table's columns (D-04)."""
+"""Schema evolution of a table's columns."""
 
 import pytest
 

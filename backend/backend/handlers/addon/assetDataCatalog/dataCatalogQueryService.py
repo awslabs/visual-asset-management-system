@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Asset Data Catalog query lifecycle: start, list-free status, cancel, and the
-scheduled reaper, and the two reads of a finished query: A8 (results, paged) and A9 (file identities). The pure
-parts of A8 and A9 are in ``dataCatalogQueryResults``.
+scheduled reaper, and the two reads of a finished query: the results route (results, paged) and the resolve route (file identities). The pure
+parts of the results and resolve routes are in ``dataCatalogQueryResults``.
 
 A query runs as the CALLER's scope, never the Lambda's: Athena reads the asset buckets with this function's role,
-so the scope written into the SQL and the page filter of A8 and A9 are the only fences. Everything that decides
+so the scope written into the SQL and the page filter of the results and resolve routes are the only fences. Everything that decides
 who may see what is therefore taken from the API and the stored rows, never from the request:
 
 - Tier 1 (the route check of the core enforcer) runs first and answers the generic 403.
@@ -14,7 +14,7 @@ who may see what is therefore taken from the API and the stored rows, never from
   denied asset answer alike until it has passed.
 - The SQL comes only from ``dataCatalogQueryCompiler``; the stored record keeps its digest and never the request.
 - A query record is visible, stoppable and observable only to its creator (a non-owner and an unknown id answer the
-  same 404), and every A7 call runs Tier 2 again on the stored scope.
+  same 404), and every call to the query status route runs Tier 2 again on the stored scope.
 
 Lifecycle (one conditional write decides each race, DynamoDB being the arbiter):
 
@@ -709,7 +709,7 @@ def refresh_status(record: Dict[str, Any], *, athena: Any, table: Any, now: floa
     Returns the record as it now stands: terminal (``SUCCEEDED``, ``FAILED`` or ``CANCELLED``) or, while a chunk
     still runs, a copy whose ``status`` is ``RUNNING`` (never Athena's ``QUEUED``) and which is not written.
 
-    ``cancel_reason`` ``"user"`` (A7 DELETE) or ``"runtime"`` (a takeover) stops the live chunks and records
+    ``cancel_reason`` ``"user"`` (the query cancel route) or ``"runtime"`` (a takeover) stops the live chunks and records
     ``CANCELLED``. A query whose chunks have all finished is recorded as it finished, so a stop that races a finish
     leaves the finished result. A failed chunk, the bytes cutoff and the runtime cap end the query too, and every
     other live chunk is stopped. A write that cannot be made raises (``SlotsUnavailable`` or ``UpstreamUnavailable``)
@@ -772,7 +772,7 @@ def refresh_status(record: Dict[str, Any], *, athena: Any, table: Any, now: floa
         if all(value is not None for value in rows):
             terminal["chunkOutputRows"] = rows
         else:
-            # Not an error: the terminal state is not held back for the counts, and A8 reads them again.
+            # Not an error: the terminal state is not held back for the counts, and the results route reads them again.
             unready_query_id = record["queryId"]
             logger.warning("The row counts of a finished query were not ready at the terminal write",
                            extra={"queryId": unready_query_id, "chunks": len(chunks)})
@@ -1413,7 +1413,7 @@ def _parse_resolve_request(event: Dict[str, Any]) -> DataCatalogResolveRequestMo
 
 def _with_row_counts(record: Dict[str, Any], deadline: _Deadline) -> Dict[str, Any]:
     """A finished query's ``chunkOutputRows``. The terminal write does not hold the observation back for them, so a
-    record can lack them; A8 then reads them from Athena, inside its budget, and keeps them (a conditional write that
+    record can lack them; the results route then reads them from Athena, inside its budget, and keeps them (a conditional write that
     only fills an absent attribute). Counts that cannot be had leave the record as it is and ``truncated`` is true."""
     if isinstance(record.get("chunkOutputRows"), list):
         return record
@@ -1440,7 +1440,7 @@ def _with_row_counts(record: Dict[str, Any], deadline: _Deadline) -> Dict[str, A
 
 
 def _page_filter(record: Dict[str, Any], claims_and_roles: Dict[str, Any]) -> results.PostFilter:
-    """The page filter of A8 and A9, on every page: ``authorize_page`` is the one entry point. It re-runs Tier 2 on
+    """The page filter of the results and resolve routes, on every page: ``authorize_page`` is the one entry point. It re-runs Tier 2 on
     the stored scope, takes the caller's CURRENT class, and for a database scope keeps a row only while its asset is
     live, not archived, capable, allowed and not quarantined. An aggregate over a database carries no asset column,
     so it is returned as computed (its scope was fixed at start)."""
@@ -1458,7 +1458,7 @@ def _page_filter(record: Dict[str, Any], claims_and_roles: Dict[str, Any]) -> re
         mask = [index in kept for index in range(len(rows))]
         dropped = page.dropped
         if record.get("assetId") is not None and (record.get("hidden") or {}).get("path"):
-            # An in-place files query: keep a row only when the asset can name its file, as A9 does.
+            # An in-place files query: keep a row only when the asset can name its file, as the resolve route does.
             asset_row = _asset_row_of(record["databaseId"], record["assetId"])
             if not asset_row:
                 return [False] * len(rows), True, page.quarantine_dropped
@@ -1484,10 +1484,10 @@ def _page_filter(record: Dict[str, Any], claims_and_roles: Dict[str, Any]) -> re
 def _finished_record(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query_id: str, deadline: _Deadline,
                      *, resolve: bool) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]],
                                                 Optional[Dict[str, Any]], Optional[APIGatewayProxyResponseV2]]:
-    """The checks A8 and A9 share, in this order: the caller's own live record, Tier 2 on its stored scope
-    (``_owned_record``), the quarantine refusal of an asset scope, for A9 on an asset scope the asset's bucket
+    """The checks the results and resolve routes share, in this order: the caller's own live record, Tier 2 on its stored scope
+    (``_owned_record``), the quarantine refusal of an asset scope, for the resolve route on an asset scope the asset's bucket
     registration (the core 409), then the observation of the query and the state checks. Returns the observed record,
-    the asset row and the registration (A9 on an asset scope only), or a response."""
+    the asset row and the registration (the resolve route on an asset scope only), or a response."""
     record, refusal = _owned_record(event, claims_and_roles, query_id)
     if refusal:
         return None, None, None, refusal

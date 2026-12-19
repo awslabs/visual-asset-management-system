@@ -4,7 +4,7 @@ sidebar_label: Networking
 
 # Asset Data Catalog Add-on Networking
 
-With the default configuration the add-on needs no VPC: its functions run outside it, and Amazon Athena, the AWS Glue Data Catalog and Amazon S3 are reached over their public AWS endpoints. Two settings put add-on resources in the VPC:
+With the default configuration the add-on needs no VPC: its functions run outside it, and Amazon Athena, the AWS Glue Data Catalog and Amazon S3 are reached over their public AWS endpoints. One setting puts add-on resources in the VPC, `useForAllLambdas`. `useFargateExtractor` is listed too, but it is not available in this release:
 
 -   `app.useGlobalVpc.useForAllLambdas`: the add-on's functions run in the isolated subnets, and the add-on adds the Amazon Athena and AWS Glue interface endpoints (unless `useGlobalVpc.addVpcEndpoints` is `false`).
 -   `app.addons.useAssetDataCatalog.catalog.useFargateExtractor`: not available in 2.8.0 (configuration validation refuses `true`). It adds nothing to the VPC in this release, so this page gives no sizing for it.

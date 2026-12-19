@@ -426,7 +426,7 @@ def test_reregistration_of_an_asset_too_large_for_a_diff_falls_back_to_the_whole
 
 def test_d13_the_off_then_on_sequence_ends_with_a_status_a1_calls_ready_and_no_run(enable):
     """The add-on was switched off and on: the record was committed into the old Glue database (created 2026-01-01
-    in this world is the NEW one). Before the reconcile A1 says building; after the re-registration that started no
+    in this world is the NEW one). Before the reconcile the status route says building; after the re-registration that started no
     run it says ready, and it says building again while the tables are not registered."""
     old = "2025-06-01T00:00:00Z"
     new_database = "2026-01-01T00:00:00Z"
@@ -595,7 +595,7 @@ def test_d11_an_asset_unarchived_without_its_files_is_enabled_empty_and_launches
     assert record["state"] == "enabled" and "deregisterCause" not in record and "failureReason" not in record
     assert launches(enable) == [] and "pendingWholeAssetRunId" not in record
     assert not enable.glue.create_table.called
-    # stored table rows with nothing registered in Glue: A1 reads this marker
+    # stored table rows with nothing registered in Glue: the status route reads this marker
     assert record["tablesNotRegisteredAt"] and not dataCatalogState.tables_are_registered(record)
     # the stored rows stay for the run a restored file starts
     assert {r["recordKey"] for r in enable.partition()} >= {"TABLE#file_index", "TABLE#imu"}
@@ -883,7 +883,7 @@ def test_m22_type_recompute_on_an_enabled_asset_changes_nothing(enable):
 
 
 def test_readd_during_deregistration_converges(enable, monkeypatch):
-    """W6: the capability is added back while a removal is under way; the first write loses its generation."""
+    """The capability is added back while a removal is under way; the first write loses its generation."""
     seed_catalogued(enable, state="deregistering", generation=6, deregisterCause="capabilityRemoved")
     stale = dict(enable.record(), state="deregistered", generation=5)
     real = dataCatalogState.get_asset_record

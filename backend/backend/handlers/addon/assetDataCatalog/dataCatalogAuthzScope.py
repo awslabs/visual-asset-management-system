@@ -456,7 +456,7 @@ class CountResult:
 def count_readable_cataloged_assets(claims_and_roles: Dict[str, Any], database_id: str, *, max_assets: int,
                                     catalog_table, asset_table_name: str, dynamodb, enforcer=None,
                                     clock: Callable[[], float] = time.monotonic) -> CountResult:
-    """How many catalogued assets of the database the caller may read (the A5 schema count).
+    """How many catalogued assets of the database the caller may read (the schema count of the database schema route).
 
     This is a count and nothing else: it builds no compile scope, so no query can be started from it, and it
     is a separate function so the scope builder has no switch that a query handler could copy. It applies the

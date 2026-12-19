@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Asset Data Catalog asset and database routes (A1 status, A2 schema, A3 reprocess, A5 database schema):
+"""The Asset Data Catalog asset and database routes (status, schema, reprocess, database schema):
 authorization order, the status derivation, the schema read, the reprocess pre-flight and dedupe, the disconnected
 bucket 409, the audit records and the logging rule. Tables are moto; Glue, S3 and SQS are fakes."""
 
@@ -393,7 +393,7 @@ def test_rest_event_shape_a3_post(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# A1
+# The status route
 # --------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("record,expected", [
@@ -409,7 +409,7 @@ def test_rest_event_shape_a3_post(world):
     ({"state": "enabled", "pendingWholeAssetRunId": "r"}, "building"),
     ({"state": "enabled", "pendingReprocessRunId": "r", "pendingReprocessSince": LIVE}, "building"),
     ({"state": "enabled", "pendingReprocessRunId": "r", "pendingReprocessSince": STALE}, "ready"),
-    ({"state": "enabled", "pendingReprocessRunId": "r"}, "ready"),  # no time: not written by A3, so stale
+    ({"state": "enabled", "pendingReprocessRunId": "r"}, "ready"),  # no time: not written by the reprocess route, so stale
     ({"state": "unknownState"}, "ready"),
     ({"state": "enabled"}, "ready"),
 ])
@@ -514,7 +514,7 @@ def test_a1_and_a5_do_not_read_the_bucket_row(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# A2
+# The asset schema route
 # --------------------------------------------------------------------------------------------------------------
 
 def _schema_json(description="Event rows", nullable=False):
@@ -618,7 +618,7 @@ def test_disconnected_bucket_checked_after_tier2(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# A3
+# The reprocess route
 # --------------------------------------------------------------------------------------------------------------
 
 def _sent(world):
@@ -789,7 +789,7 @@ def test_a3_a_long_tables_listing_does_not_hide_a_foreign_child_or_block_a_clean
 
 def test_a3_an_unknown_listing_is_refused_as_a_folder_conflict_and_claims_nothing(world):
     """The check passes only when it can show the folder holds nothing foreign. A tables/ folder whose
-    first 10,000 keys are all folder markers (no schema.json) cannot be shown empty, so A3 answers the
+    first 10,000 keys are all folder markers (no schema.json) cannot be shown empty, so the reprocess route answers the
     catalogFolderConflict 400, sends nothing and writes no marker."""
     world.asset()
     world.record()
@@ -862,7 +862,7 @@ def test_a3_invalid_body_is_400_and_after_tier2(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# A5
+# The database schema route
 # --------------------------------------------------------------------------------------------------------------
 
 @pytest.fixture

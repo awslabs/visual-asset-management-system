@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The query lifecycle against the REAL ``CasbinEnforcer`` (policies built with the authorization harness): who may
-start, see, stop and list what, and that a stored scope is decided again on every A7 call. Tier 1 (the route
+start, see, stop and list what, and that a stored scope is decided again on every call to the query status route. Tier 1 (the route
 check) is stood in by an enforcer that allows the route, so every denial below is a Tier 2 decision of the real
 enforcer. Tables are moto; Athena, Glue and S3 are fakes."""
 
@@ -152,7 +152,7 @@ def test_a_scope_class_stored_on_the_record_is_never_trusted(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# A8 and A9 with the real policy: the page filter and the stored-scope check on every page
+# The results and resolve routes with the real policy: the page filter and the stored-scope check on every page
 # --------------------------------------------------------------------------------------------------------------
 
 FILE_ALIASES = ("c0", "c1", "c2", "c3", "h0", "h1")

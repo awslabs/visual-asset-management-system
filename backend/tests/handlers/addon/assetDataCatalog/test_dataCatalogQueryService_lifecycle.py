@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The query lifecycle routes (A4 start, A6 start, A7 status and cancel), the slots, the bytes budget, the
+"""The query lifecycle routes (the asset and database query start routes and the query status and cancel route), the slots, the bytes budget, the
 takeover and the reaper. Tables are moto; Athena, Glue and S3 are fakes that record every call. Every error case
 asserts the full JSON body."""
 
@@ -493,7 +493,7 @@ def test_a6_database_with_over_chunk_limit_assets_is_too_large(world, monkeypatc
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Status (A7 GET)
+# Status (the query status route)
 # --------------------------------------------------------------------------------------------------------------
 
 def _status(world, query_id, claims=None):
@@ -757,7 +757,7 @@ def test_a_lost_write_is_not_half_recorded(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Cancel (A7 DELETE), takeover and the reaper
+# Cancel (the query cancel route), takeover and the reaper
 # --------------------------------------------------------------------------------------------------------------
 
 def test_cancel_stops_non_terminal_chunks_and_releases(world, monkeypatch):

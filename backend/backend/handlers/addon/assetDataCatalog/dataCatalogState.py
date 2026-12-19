@@ -587,7 +587,7 @@ def send_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, d
 
 
 # --------------------------------------------------------------------------------------------------------------
-# What the API routes read: the A1 status and an asset's bucket registration
+# What the API routes read: the status of an asset and an asset's bucket registration
 # --------------------------------------------------------------------------------------------------------------
 
 STATUS_NOT_ENABLED = "notEnabled"
@@ -601,7 +601,7 @@ STATUS_FAILED = "failed"
 # live for the longest time the launcher can still be working on its message: the queue's visibility timeout
 # (960 s) times its receive count (3) plus 900 s for a conflict defer or a slot wait, which send the message
 # again. `infra/.../catalogLauncherConstruct.ts` holds the two queue numbers and a test pins them here. After that
-# the launch has finished or been dead-lettered, and the marker is stale: A1 ignores it, and A3 replaces it. The
+# the launch has finished or been dead-lettered, and the marker is stale: the status route ignores it, and the reprocess route replaces it. The
 # commit and the reconcile sweep also clear a marker; this bound keeps a dead-lettered launch from
 # blocking reprocess until the next sweep.
 LAUNCHER_VISIBILITY_TIMEOUT_SECONDS = 960
@@ -625,7 +625,7 @@ def stale_marker_cutoff(now_epoch: float) -> str:
 
 def marker_is_live(run_id: Optional[str], since: Optional[str], now_epoch: float) -> bool:
     """Whether a marker still stands: it names a run and its time is not older than the TTL. A marker with no
-    readable time is stale (it was not written by A3, which sets both together)."""
+    readable time is stale (it was not written by the reprocess route, which sets both together)."""
     if not run_id or not isinstance(since, str):
         return False
     return since >= stale_marker_cutoff(now_epoch)
@@ -661,7 +661,7 @@ def tables_are_registered(asset_record: Optional[dict]) -> bool:
     """False when the asset's stored table rows are not registered in AWS Glue: asset sync enabled the asset with no
     run because it had no live file (an unarchive without files), and neither a commit (``lastCatalogCompletedAt``) nor
     a re-registration (``tablesRegisteredAt``) has happened since (``tablesNotRegisteredAt``). The rows are kept for
-    the run a restored file starts; A1 then lists no table and a query naming one answers
+    the run a restored file starts; the status route then lists no table and a query naming one answers
     ``DATA_CATALOG_TABLES_NOT_REGISTERED``."""
     if not asset_record:
         return False
@@ -675,7 +675,7 @@ def tables_are_registered(asset_record: Optional[dict]) -> bool:
 
 def catalog_status(asset_record: Optional[dict], capability_present: bool, now_epoch: Optional[float] = None,
                    database_created_at: Optional[str] = None, database_unreadable: bool = False) -> str:
-    """The A1 ``catalogStatus`` from the ``ASSET`` record, first matching row wins: no record is
+    """The ``catalogStatus`` of the status route from the ``ASSET`` record, first matching row wins: no record is
     ``notEnabled`` whether or not the capability is present (the record is written by asset sync, so an asset that
     just gained the capability has none yet); ``deregistering`` or ``deregistered`` is ``deregistered``; a
     ``failureReason`` is ``failed``; ``enabling``, or ``enabled`` with a run still working (``open_run_is_active``), a pending whole-asset run that has not ended

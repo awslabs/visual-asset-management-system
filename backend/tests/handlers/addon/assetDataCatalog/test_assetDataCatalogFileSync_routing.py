@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The file subscriber's routing (the routing matrix, cases M1 to M20): provenance from the
+"""The file subscriber's routing (the routing matrix): provenance from the
 pinned version, the bind, the gate, removals, the catalog's own folder and the handler's batch behaviour."""
 
 import hashlib
@@ -232,7 +232,7 @@ def test_created_event_on_archived_or_gone_key_is_superseded(data_catalog_env):
     v2 = put_object("a1/y.csv", b"a", UPLOAD_STAMP); delete_object_version("a1/y.csv", v2)
     assert route(s3_event("ObjectCreated:Put", "a1/y.csv", v2)).actions == [Ignore("supersededEvent")]  # GONE
 
-def test_archived_source_marks_rows_and_removes(data_catalog_env):          # M6 source, M7
+def test_archived_source_marks_rows_and_removes(data_catalog_env):          # a moved or renamed source; an archived one
     v1 = put_object(KEY, b"a", UPLOAD_STAMP); marker = archive_object(KEY)
     assert route(s3_event("ObjectRemoved:DeleteMarkerCreated", KEY, marker)).actions == [RemoveFile(REL, True)]
 
@@ -242,9 +242,9 @@ def test_gone_source_deletes_rows_and_removes(data_catalog_env):
 
 def test_asset_archive_closes_the_gate_and_asset_delete_is_unbound(data_catalog_env):
     v1 = put_object(KEY, b"a", UPLOAD_STAMP); marker = archive_object(KEY)
-    archive_asset_row("db1", "a1")                                     # M11: the `#deleted` row binds
+    archive_asset_row("db1", "a1")                                     # the `#deleted` row binds
     assert route(s3_event("ObjectRemoved:DeleteMarkerCreated", KEY, marker)).actions == [Ignore("assetNotIndexable")]
-    delete_asset_rows("db1", "a1")                                     # M13: both rows removed
+    delete_asset_rows("db1", "a1")                                     # both rows removed
     assert route(s3_event("ObjectRemoved:DeleteMarkerCreated", KEY, marker)).actions == [Ignore("unboundKey")]
 
 @pytest.mark.parametrize("capabilities,state", [((), "enabled"), (("dataCatalogued",), "deregistered"),

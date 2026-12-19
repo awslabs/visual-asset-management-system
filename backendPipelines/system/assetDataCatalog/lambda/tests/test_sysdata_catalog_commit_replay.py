@@ -2,8 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 
 """The commit's steps after the guard are replayed, a commit that
-cannot finish is taken back, add-on off and on restores the Glue tables, and the findings of the earlier
-static review. Each test fails on the code before the fix."""
+cannot finish is taken back, add-on off and on restores the Glue tables, and the cases a static review found. Each test fails on the code before the fix."""
 
 import json
 

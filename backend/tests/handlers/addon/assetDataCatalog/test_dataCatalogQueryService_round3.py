@@ -109,7 +109,7 @@ def test_every_class_drives_a_start_to_the_outcome_the_table_gives(world, klass)
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The scenario of the re-review (reproduced on a test deployment)
+# The scenario reproduced on a test deployment
 # --------------------------------------------------------------------------------------------------------------
 
 def test_two_starts_that_never_reached_athena_do_not_lock_the_user_out(world):

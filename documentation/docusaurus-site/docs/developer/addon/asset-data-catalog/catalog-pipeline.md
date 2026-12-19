@@ -180,7 +180,7 @@ The subscriber mappings are enabled by default. They rely on the asset sync hand
 
 ## Catalog status
 
-The asset's catalog status (route A1) is derived from its catalog-state record, the first matching row winning:
+The asset's catalog status (the status route) is derived from its catalog-state record, the first matching row winning:
 
 | Condition                                                                                             | Status         |
 | :---------------------------------------------------------------------------------------------------- | :------------- |

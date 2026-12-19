@@ -8,7 +8,7 @@ recorded in ``state["outcome"]`` (a gate refusal such as a folder conflict) is a
 ended normally and wrote its reason to the catalog state and the report, so the workflow does not retry it.
 
 A caught error also records the generic ``DataCatalogRunFailed`` code on the asset's record when it holds no
-``failureReason``, so A1 shows ``failed`` instead of ``building``. Any failure exit, a recorded one included,
+``failureReason``, so the status route shows ``failed`` instead of ``building``. Any failure exit, a recorded one included,
 also removes the pending whole-asset markers that name this run.
 
 Every end stamps ``endedAt`` on the run's ``openRuns`` entry when one is still there (a committed run's entry is
@@ -79,7 +79,7 @@ def _stamp_ended(state) -> None:
 
 
 def _record_failure(state) -> None:
-    """A caught error no step recorded leaves the asset's record ``enabling`` with no ``failureReason``, so A1 says
+    """A caught error no step recorded leaves the asset's record ``enabling`` with no ``failureReason``, so the status route says
     ``building`` for good. The generic code makes it ``failed``; a code a step already recorded stays, and the
     next successful commit clears it. The record is never created here."""
     database_id, asset_id = state.get("databaseId"), state.get("assetId")
@@ -102,7 +102,7 @@ def _run_id(state):
 
 
 def _clear_pending_run(state) -> None:
-    """A run that ended with a failure removes the pending whole-asset markers that name it, so A1 does not say
+    """A run that ended with a failure removes the pending whole-asset markers that name it, so the status route does not say
     ``building`` for a run that is over and the next enable event launches a run of its own. A marker of a newer run is
     left alone."""
     run_id = _run_id(state)
@@ -115,7 +115,7 @@ def _clear_pending_run(state) -> None:
 
 
 def _clear_reprocess(state) -> None:
-    """A run that ended with a failure clears the reprocess marker A3 set for its run id, so the next
+    """A run that ended with a failure clears the reprocess marker the reprocess route set for its run id, so the next
     reprocess request starts a run instead of answering ``alreadyQueued`` for the marker window."""
     run_id = _run_id(state)
     if state_table is None or not run_id or not state.get("databaseId") or not state.get("assetId"):

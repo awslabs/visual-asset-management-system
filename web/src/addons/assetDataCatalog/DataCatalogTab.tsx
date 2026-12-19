@@ -110,7 +110,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
         };
     }, []);
 
-    /** One read of A1; true when it answered. */
+    /** One read of the status route; true when it answered. */
     const readStatus = useCallback(async (): Promise<boolean> => {
         readController.current?.abort();
         const controller = new AbortController();

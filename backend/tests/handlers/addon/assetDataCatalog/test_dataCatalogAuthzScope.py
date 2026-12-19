@@ -700,7 +700,7 @@ def test_the_page_read_is_sized_by_the_page_not_by_the_quarantined_set(quarantin
 
 
 def test_the_count_keeps_quarantined_assets_reads_no_compliance_state_and_the_builder_has_no_switch(quarantine, monkeypatch):
-    """A5 counts what the caller may read among the catalogued assets. It is its own function, so no parameter of
+    """The database schema route counts what the caller may read among the catalogued assets. It is its own function, so no parameter of
     the scope builder skips the quarantine read: the count keeps the quarantined asset and makes no compliance
     read, and the builder still drops it."""
     import inspect

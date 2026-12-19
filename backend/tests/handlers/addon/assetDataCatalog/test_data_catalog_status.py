@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The A1 ``catalogStatus`` (table, first matching row wins), with the marker window: a reprocess
+"""The ``catalogStatus`` of the status route (table, first matching row wins), with the marker window: a reprocess
 marker counts only while it is live."""
 
 import pytest

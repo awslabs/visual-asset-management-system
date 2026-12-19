@@ -229,7 +229,7 @@ def _closed_object(allowed: Tuple[str, ...]):
 
 
 class DataCatalogColumnModel(BaseModel, extra="ignore"):
-    """A column of a catalog table. The same class is the schema column and the A2 and A5 response column."""
+    """A column of a catalog table. The same class is the schema column and the response column of the asset and database schema routes."""
 
     name: constr(strict=True, regex=_IDENT_PATTERN)
     type: constr(strict=True, min_length=1, max_length=2048, regex=_TYPE_PATTERN)
@@ -934,7 +934,7 @@ class _ShapeView:
 
 
 def request_audit_shape(model: DataCatalogQueryRequestModel) -> Dict[str, Any]:
-    """The audit record of A4 and A6: the table, mode, limit and the two counts the bounds walk takes. It holds
+    """The audit record of the asset and database query start routes: the table, mode, limit and the two counts the bounds walk takes. It holds
     no literal, ``mapKey``, column name or body text."""
     shape = request_shape(model)
     return {"table": model.table, "mode": model.mode, "limit": model.limit, "predicateNodes": shape.nodes,
@@ -1020,7 +1020,7 @@ _WARNING_NAME = re.compile(r"^[A-Za-z]{1,32}$")
 
 def parse_query_body(raw_body: Optional[str], is_base64_encoded: bool = False
                      ) -> Tuple[DataCatalogQueryRequestModel, List[str]]:
-    """Parse and validate the body of A4 and A6. Returns the model and its warnings. Every refusal is a
+    """Parse and validate the body of the asset and database query start routes. Returns the model and its warnings. Every refusal is a
     ``DataCatalogQueryBodyError`` with caller-safe text."""
     body = raw_body if raw_body is not None else ""
     if is_base64_encoded:

@@ -475,7 +475,7 @@ def test_terminal_open_run_deletes_its_folders_and_clears_matching_pending(sweep
 
 def test_the_sweep_heals_a_failed_runs_stuck_pending_marker_and_keeps_the_failure_code(sweep_env, prune_stub):
     # A failed whole-asset run left its marker. Its openRuns entry carries endedAt, so the sweep removes the entry
-    # and the marker together; the generic code stays, so A1 says failed and not building.
+    # and the marker together; the generic code stays, so the status route says failed and not building.
     seed_record(state="enabling", failureReason="DataCatalogRunFailed", openRuns=[entry(run_id="r1", endedAt=NOW - 10)],
                 pendingWholeAssetRunId="r1", pendingWholeAssetReason="capabilityEnabled",
                 pendingSince=iso(NOW - 3000), plannedAt=iso(NOW - 2990))

@@ -266,7 +266,7 @@ export const FILE_INDEX_COLUMNS: DataCatalogColumn[] = [
     fileIndexColumn("cataloged_at", "timestamp", "When the file was cataloged."),
 ];
 
-/** The tables with `file_index` appended (and its columns filled in) when A2 or A5 omit it. */
+/** The tables with `file_index` appended (and its columns filled in) when the asset schema route or the database schema route omit it. */
 export function withFileIndex(tables: DataCatalogSchemaTable[]): DataCatalogSchemaTable[] {
     const existing = tables.find((table) => table.table === "file_index");
     if (!existing) {

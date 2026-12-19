@@ -160,7 +160,7 @@ class ResultsPage:
     athena_token: Optional[str] = None
     skip: int = 0
     cell_types: List[str] = field(default_factory=list)
-    # Rows (indexes into ``rows``) with a cell cut at ``MAX_CELL_CHARS``: A9 never resolves such a row, because a cut
+    # Rows (indexes into ``rows``) with a cell cut at ``MAX_CELL_CHARS``: the resolve route never resolves such a row, because a cut
     # path or key names another file.
     cut_rows: frozenset = frozenset()
 
@@ -295,7 +295,7 @@ def read_results_page(athena: Any, record: Dict[str, Any], token: Optional[Pagin
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The A8 response
+# The results route response
 # --------------------------------------------------------------------------------------------------------------
 
 # A page filter answers, for each row of the page, whether the caller may see it NOW, and whether any row was
@@ -374,7 +374,7 @@ def _final_wire_check(envelope: Dict[str, Any], kept: List[Tuple[int, Any]], key
 
 def results_response(record: Dict[str, Any], page: ResultsPage, *, post_filter: Optional[PostFilter] = None
                      ) -> Dict[str, Any]:
-    """The A8 body for a page: logical column names, hidden columns stripped, rows the caller may see now, ended
+    """The results route body for a page: logical column names, hidden columns stripped, rows the caller may see now, ended
     early when the response would pass the ceiling."""
     visible = visible_count(record)
     columns = [{"name": str(column["name"]), "type": str(column["type"])} for column in (record.get("columns") or [])]
@@ -448,7 +448,7 @@ def resolve_in_place_path(path: Any, asset_row: Dict[str, Any], registration: Di
                           nested: Any = None) -> Optional[str]:
     """The asset-relative path of a ``"$path"`` value of an in-place table, or ``None`` when the asset cannot name it:
     not a string, a cell that may have been cut, outside the asset's bucket or folder, held by a nested asset, or
-    not canonical (an empty, ``.`` or ``..`` segment, a trailing slash). A9 resolves with this and A8 keeps a row of
+    not canonical (an empty, ``.`` or ``..`` segment, a trailing slash). The resolve route resolves with this and the results route keeps a row of
     an in-place files query only when it returns a path, so the two routes answer for the same files."""
     if not isinstance(path, str) or len(path) >= MAX_CELL_CHARS:
         return None
@@ -540,7 +540,7 @@ def resolve_page(record: Dict[str, Any], page: ResultsPage, asset_rows: Dict[Tup
 
 def resolve_response(record: Dict[str, Any], page: ResultsPage, resolved: List[Tuple[int, Dict[str, Any]]]
                      ) -> Dict[str, Any]:
-    """The A9 body: the identities that fit the response ceiling, and the token that continues after them."""
+    """The resolve route body: the identities that fit the response ceiling, and the token that continues after them."""
     envelope: Dict[str, Any] = {"files": [], "NextToken": None}
     kept, cut_at = _fit_rows(envelope, list(resolved))
 
@@ -558,7 +558,7 @@ def resolve_response(record: Dict[str, Any], page: ResultsPage, resolved: List[T
 def in_place_path_mask(record: Dict[str, Any], rows: Sequence[List[Any]], asset_row: Dict[str, Any],
                        registration: Optional[Dict[str, Any]], nested: Any = None) -> List[bool]:
     """For the rows of an in-place FILES query over one asset: whether the asset can name each row's file
-    (``resolve_in_place_path``). The rows of such a query hold no visible cell, so the row count is all A8 returns,
+    (``resolve_in_place_path``). The rows of such a query hold no visible cell, so the row count is all the results route returns,
     and a count that included paths the asset does not own (a table registered over another asset's folder, a
     nested asset's files) would tell how many objects that folder holds. A row the asset cannot name is dropped. With
     no registration (a bucket that is not connected) no row is named. Rows of a query with no path column are all

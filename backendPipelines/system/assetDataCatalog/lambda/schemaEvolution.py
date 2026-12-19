@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Schema evolution of a catalog table (D-04). Pure: standard library only.
+"""Schema evolution of a catalog table. Pure: standard library only.
 
 Additive columns and lossless widening update the Glue table in place (Parquet and JSON columns resolve by name,
 so older files return null for a new column). Any other change is ``incompatible``: a pipeline-owned table is

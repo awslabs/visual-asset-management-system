@@ -126,7 +126,7 @@ ERROR_STATE = {"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a
 
 
 def test_a_caught_error_records_the_generic_failure_code_and_ends_the_run():
-    # The record stayed `enabling` with no failureReason, so A1 showed `building` for good.
+    # The record stayed `enabling` with no failureReason, so the status route showed `building` for good.
     m = _end_with_state_table()
     m.lambda_handler(dict(ERROR_STATE), None)
     args, kwargs = m.catalogState.set_failure_reason.call_args
@@ -161,7 +161,7 @@ RUN_STATE = dict(ERROR_STATE, run={"runId": "run-9", "executionId": "exec-1"})
 
 
 def test_a_caught_error_removes_the_pending_markers_of_its_run():
-    # The marker stayed, so A1 said building and the next enable event believed a run was on its way.
+    # The marker stayed, so the status route said building and the next enable event believed a run was on its way.
     m = _end_with_state_table()
     m.lambda_handler(dict(RUN_STATE), None)
     m.catalogState.clear_pending_whole_asset_run.assert_called_once_with(m.state_table, "db1", "a1", "run-9")

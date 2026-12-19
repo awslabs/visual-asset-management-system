@@ -551,7 +551,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         afterInvokePermission(sweepRule);
         afterInvokePermission(reaperRule);
 
-        // Routes (A1 to A9, ten route-methods).
+        // Routes (the nine catalog routes, ten route-methods).
         const base_ = "/addon/data-catalog";
         const asset = `${base_}/database/{databaseId}/assets/{assetId}`;
         const routes: [lambda.Function, string, apigwv2.HttpMethod][] = [

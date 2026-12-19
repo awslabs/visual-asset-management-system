@@ -165,7 +165,7 @@ REPROCESS_RECORD_PREFIX = "REPROCESS#"
 
 def clear_reprocess_markers(table: Any, database_id: str, asset_id: str, run_id: Optional[str],
                             relative_file_key: Optional[str] = None) -> None:
-    """Clear the reprocess markers A3 wrote for ``run_id`` once that run ended with a recorded failure: ``pendingReprocessRunId``/``pendingReprocessSince`` on the ``ASSET`` record and, for a single-file run, the
+    """Clear the reprocess markers the reprocess route wrote for ``run_id`` once that run ended with a recorded failure: ``pendingReprocessRunId``/``pendingReprocessSince`` on the ``ASSET`` record and, for a single-file run, the
     marker of its ``REPROCESS#`` record. Each update is conditioned on the marker naming this run, so a newer
     request's marker is left alone; a marker that is gone is not an error."""
     if not run_id:
@@ -190,7 +190,7 @@ PENDING_WHOLE_ASSET_ATTRIBUTES = ("pendingWholeAssetRunId", "pendingWholeAssetRe
 
 def clear_pending_whole_asset_run(table: Any, database_id: str, asset_id: str, run_id: Optional[str]) -> bool:
     """Remove the pending whole-asset markers of ``run_id`` once that run ended without committing: a marker
-    left behind makes A1 say ``building`` and makes the next enable event believe a run is on its way. The update is
+    left behind makes the status route say ``building`` and makes the next enable event believe a run is on its way. The update is
     conditioned on the marker still naming this run, so a newer run's marker is left alone. ``True`` when removed,
     ``False`` when the marker names another run, is gone, or the record is missing."""
     if not run_id:

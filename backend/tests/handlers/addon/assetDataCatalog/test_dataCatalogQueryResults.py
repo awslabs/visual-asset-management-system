@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The pure parts of A8 and A9: value conversion, the header row, the paging arithmetic, the response budget and
+"""The pure parts of the results and resolve routes: value conversion, the header row, the paging arithmetic, the response budget and
 the mapping of a result row to a file identity. The Athena client is a fake; no table is read."""
 
 import json
