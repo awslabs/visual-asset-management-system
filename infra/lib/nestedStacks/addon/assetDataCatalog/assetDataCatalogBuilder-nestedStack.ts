@@ -271,7 +271,9 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         };
 
         // Queues are auto-named: a retained orphan from a failed teardown never collides with a redeploy.
-        // Three deliveries, spaced by the 960 s visibility timeout, before a batch moves to its DLQ.
+        // File sync: three deliveries, spaced by the 960 s visibility timeout, before a batch moves to its DLQ.
+        // Asset sync: five, because reserved concurrency alone caps it in GovCloud and EU Sovereign and each
+        // throttled delivery counts as a receive.
         const fileSyncDlq = new sqs.Queue(this, "AssetDataCatalogFileSyncDLQ", {
             retentionPeriod: cdk.Duration.days(14),
             ...encryption,
@@ -288,7 +290,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         const assetSyncQueue = new sqs.Queue(this, "AssetDataCatalogAssetSyncQueue", {
             visibilityTimeout: cdk.Duration.seconds(960),
             ...encryption,
-            deadLetterQueue: { queue: assetSyncDlq, maxReceiveCount: 3 },
+            deadLetterQueue: { queue: assetSyncDlq, maxReceiveCount: 5 },
         });
         NagSuppressions.addResourceSuppressions(
             [fileSyncDlq, assetSyncDlq],

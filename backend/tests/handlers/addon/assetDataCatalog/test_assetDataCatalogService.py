@@ -1191,12 +1191,19 @@ def test_a3_concurrent_calls_queue_exactly_one_run(world, body):
 
 
 def test_the_marker_window_covers_the_launchers_redelivery(world):
-    """960 s visibility x 3 receives plus 900 s: the numbers come from the launcher construct."""
+    """960 s visibility x 5 receives plus 900 s: the numbers come from the launcher construct."""
     text = (Path(__file__).resolve().parents[5]
             / "infra/lib/nestedStacks/addon/assetDataCatalog/constructs/catalogLauncher-construct.ts").read_text()
     assert f"QUEUE_MAX_RECEIVE_COUNT = {st.LAUNCHER_MAX_RECEIVE_COUNT};" in text
     assert f"cdk.Duration.seconds({st.LAUNCHER_VISIBILITY_TIMEOUT_SECONDS})" in text
-    assert st.REPROCESS_MARKER_TTL_SECONDS == 960 * 3 + 900
+    assert st.REPROCESS_MARKER_TTL_SECONDS == 960 * 5 + 900
+
+
+def test_a_stamped_launch_is_presumed_lost_only_after_every_receive():
+    """The lost-launch bound covers the launcher's bounded slot wait plus every receive of its queue."""
+    from backend.backend.handlers.addon.assetDataCatalog import catalogLaunch
+    assert st.LAUNCH_MAX_LIFETIME_SECONDS == (
+        catalogLaunch.MAX_SLOT_WAITS * 120 + st.LAUNCHER_VISIBILITY_TIMEOUT_SECONDS * st.LAUNCHER_MAX_RECEIVE_COUNT)
 
 
 # --------------------------------------------------------------------------------------------------------------

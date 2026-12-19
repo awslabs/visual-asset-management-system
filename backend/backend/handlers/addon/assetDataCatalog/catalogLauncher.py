@@ -33,7 +33,7 @@ The answer decides what happens to the message (``catalogLaunch.classify_execute
   original deleted, so waiting never counts toward the queue's receive limit; past MAX_SLOT_WAITS it goes to the
   dead-letter queue with reason ``slotWaitLimit``.
 - retry (a throttle, a 5xx, a 403 or 404, an unknown answer, an invocation fault): a batch item failure, so
-  SQS redelivers it and, after three receives, dead-letters it. An alarm on the DLQ (`assetDataCatalogLauncherDLQ`) reports it.
+  SQS redelivers it and, after five receives, dead-letters it. An alarm on the DLQ (`assetDataCatalogLauncherDLQ`) reports it.
 
 A launch the launcher gives up on (each DLQ reason above, and the last receive of a retried one) releases the asset's
 waiting marker for that run and sets ``coverageCheckDue`` (``dataCatalogState.release_dead_lettered_launch``), so
@@ -95,7 +95,7 @@ RESULT_RETRIED = "retried"
 _FAILED_RESULTS = frozenset({RESULT_DEAD_LETTERED, RESULT_RETRIED})
 # The queue's maxReceiveCount (catalogLauncher-construct.ts QUEUE_MAX_RECEIVE_COUNT): the receive after which SQS
 # moves a failed message to the DLQ.
-QUEUE_MAX_RECEIVE_COUNT = 3
+QUEUE_MAX_RECEIVE_COUNT = 5
 # BatchGetItem reads at most 100 keys; a larger slot count is sampled.
 _MAX_SLOT_READS = 100
 # A held slot row older than this may belong to a lost holder, which only executeWorkflow can take over (it reads the
