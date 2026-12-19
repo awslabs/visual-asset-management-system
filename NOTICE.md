@@ -582,7 +582,7 @@ Only when `app.pipelines.useConversion3dBasic.enableNativeCadInput` is on, the `
 
 **Container Base Image**
 
-The Isaac Lab Training Pipeline uses NVIDIA Isaac Sim container images which are subject to the [NVIDIA Software License Agreement](https://docs.nvidia.com/ngc/gpu-cloud/ngc-catalog-user-guide/index.html#ngc-software-license). Users must accept the NVIDIA EULA to use this pipeline.
+The Isaac Lab Training Pipeline uses NVIDIA Isaac Sim container images which are subject to the [NVIDIA Software License Agreement](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/). Users must accept the NVIDIA EULA to use this pipeline.
 
 **RSL-RL License Notice**
 
@@ -843,7 +843,7 @@ from NVIDIA's published download URL, which the recipe exposes as a parameter.
 | NVIDIA Isaac Sim     | 6.2.0                        | NVIDIA Proprietary | Simulation application installed into the workstation image (NVIDIA Software License Agreement) |
 | NVIDIA Omniverse Kit | bundled with Isaac Sim 6.2.0 | NVIDIA Proprietary | Application framework Isaac Sim and the VAMS connector extension run on                         |
 
-Operators accept the [NVIDIA Software License Agreement](https://docs.nvidia.com/ngc/gpu-cloud/ngc-catalog-user-guide/index.html#ngc-software-license)
+Operators accept the [NVIDIA Software License Agreement](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
 by building this recipe; the build answers NVIDIA's first-run licence and telemetry prompts
 non-interactively, which is a record of that acceptance, not a substitute for it.
 
