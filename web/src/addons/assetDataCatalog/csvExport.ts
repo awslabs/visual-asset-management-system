@@ -25,9 +25,10 @@ const FORMULA_START = /^[=+\-@\t\r\n]/;
 // A spreadsheet importer may drop white space, control characters and invisible format characters before it reads
 // the first visible one, so the value is tested after them too: any Unicode white space (including no-break and
 // ideographic spaces and the byte-order mark), the C0 and C1 controls, the soft hyphen, zero-width characters,
-// the left-to-right and right-to-left marks, the bidirectional embedding and isolate controls, and the word joiner.
+// the left-to-right and right-to-left marks, the Arabic letter mark, the bidirectional embedding and isolate controls,
+// the word joiner, the combining grapheme joiner, the Hangul fillers and the blank Braille pattern.
 const LEADING_IGNORABLE =
-    /^[\s\u0000-\u001f\u007f-\u009f\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]+/;
+    /^[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u2800\u3164\uffa0\ufeff]+/;
 const startsLikeFormula = (text: string): boolean =>
     FORMULA_START.test(text) || FORMULA_START.test(text.replace(LEADING_IGNORABLE, ""));
 const PLAIN_NUMBER = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
