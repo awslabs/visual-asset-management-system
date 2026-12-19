@@ -3,4 +3,4 @@
 The offline commands (`inspect`, `plan`, `diff`) use the Python standard library only.
 """
 
-__version__ = "2.8.0"
+__version__ = "2.7.0"

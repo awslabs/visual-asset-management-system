@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
-## [2.8.0] (2027-02-26)
+## [2.8.0] (TBD)
 
 ### Major Change Summary:
 
