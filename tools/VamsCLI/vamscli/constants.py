@@ -427,6 +427,9 @@ FEATURE_ZIPDOWNLOADS = "ZIPDOWNLOADS"
 # app.auditLogging.search.enabled is false (off in the EU Sovereign template).
 FEATURE_AUDITLOGSEARCH = "AUDITLOGSEARCH"
 AUDIT_SEARCH_DISABLED_MESSAGE = "Audit Log Search is not enabled on this deployment"
+# Point Cloud Labeling (the pipeline and its web viewer); present only when
+# app.pipelines.usePointCloudLabeling.enabled. No CLI command reads it.
+FEATURE_POINTCLOUDLABELING = "POINTCLOUDLABELING"
 # The deployment answered an /audit path as an unrouted one: the search is not available there, for
 # example because the switch was turned off after this profile read its feature list.
 AUDIT_SEARCH_UNAVAILABLE_MESSAGE = (

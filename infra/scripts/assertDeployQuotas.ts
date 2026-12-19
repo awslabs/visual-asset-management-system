@@ -661,6 +661,7 @@ export function createsPublicAndPrivateSubnets(config: any): boolean {
         on(p.useModelOps) ||
         on(p.useSplatToolbox) ||
         on(p.useIsaacLabTraining) ||
+        on(p.usePointCloudLabeling) ||
         on(p.useNvidiaCosmos) ||
         on(p.useNvidiaCosmos3) ||
         on(p.useNvidiaGr00t) ||

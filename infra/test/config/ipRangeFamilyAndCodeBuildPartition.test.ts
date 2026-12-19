@@ -285,6 +285,7 @@ const CODEBUILD_PIPELINES = [
     "useGenAiCadStepAgent",
     "useSplatToolbox",
     "useIsaacLabTraining",
+    "usePointCloudLabeling",
     "useNvidiaCosmos",
     "useNvidiaCosmos3",
     "useNvidiaGr00t",

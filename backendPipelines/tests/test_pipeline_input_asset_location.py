@@ -45,6 +45,12 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__f
 # its S3 location), ``event`` adds the run settings a handler requires, and ``env`` the variables a module
 # reads beyond ``ENV``.
 MANIFEST_PATH_PIPELINES = {
+    "analysis/pointCloudLabeling": {
+        "vamsExecute": ["vamsExecutePointCloudLabelingPipeline.py"],
+        "openPipeline": "openPipeline.py", "builder": "constructPipeline.py", "extension": ".laz",
+        # The launch is refused before the open-pipeline invoke when no weights are configured.
+        "env": {"PCL_WEIGHTS_JSON": json.dumps({"fcaf3d_scannet": {
+            "bucket": "weights", "key": "models/model.pth", "sha256": "ab" * 32, "versionId": ""}})}},
     "preview/3dThumbnail": {
         "vamsExecute": ["vamsExecutePreview3dThumbnailPipeline.py"],
         "openPipeline": "openPipeline.py", "builder": "constructPipeline.py", "extension": ".glb"},
@@ -97,6 +103,7 @@ MANIFEST_PATH_PIPELINES = {
 
 # The suite of each pipeline that pins what its builder and container do with the location.
 PER_PIPELINE_SUITES = {
+    "analysis/pointCloudLabeling": "analysis/pointCloudLabeling/lambda/tests/test_pcl_input_asset.py",
     "preview/3dThumbnail": "preview/3dThumbnail/lambda/tests/test_thumbnail_input_asset.py",
     "conversion/coordinateTransform": "conversion/coordinateTransform/lambda/tests/test_coord_input_asset.py",
     "conversion/cogConvert": "conversion/cogConvert/lambda/tests/test_cog_input_asset.py",

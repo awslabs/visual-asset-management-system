@@ -1,0 +1,78 @@
+{
+    "templateId": "point-cloud-labeling",
+    "templateName": "Point cloud labeling",
+    "description": "Detect objects in one point cloud with a 3D detection model whose weights the deployment administrator supplied.",
+    "configFormat": "json",
+    "configBody": "{\"definitionVersion\":1,\"architecture\":\"{{ARCHITECTURE}}\",\"confidence\":{{CONFIDENCE}},\"coordFrame\":\"{{COORD_FRAME}}\",\"downsampleVoxelM\":{{DOWNSAMPLE_VOXEL_M}},\"maxPoints\":{{MAX_POINTS}},\"useColor\":{{USE_COLOR}},\"useIntensity\":{{USE_INTENSITY}},\"viewerTiles\":{{VIEWER_TILES}}}",
+    "isDefault": true,
+    "allowCustomEdit": true,
+    "inputInstructions": "Select one point cloud file (.e57, .las, .laz, .ply). The run writes <file>.detections.json beside it and records the detection count and the classes found as file attributes. The detection model and its weights are set by your deployment administrator; this form chooses only how the run uses them. The run fails before it starts if no weights are configured.",
+    "tagSchema": [
+        {
+            "tagKey": "ARCHITECTURE",
+            "type": "enum",
+            "required": false,
+            "default": "fcaf3d_scannet",
+            "enumValues": ["fcaf3d_scannet"],
+            "label": "Detection architecture",
+            "description": "The architecture the configured weights belong to. One architecture ships in this release."
+        },
+        {
+            "tagKey": "CONFIDENCE",
+            "type": "number",
+            "required": false,
+            "default": 0.5,
+            "label": "Confidence threshold",
+            "description": "Detections below this score (0 to 1) are dropped."
+        },
+        {
+            "tagKey": "COORD_FRAME",
+            "type": "enum",
+            "required": false,
+            "default": "z-up",
+            "enumValues": ["z-up", "y-up", "x-up", "ros"],
+            "label": "Source coordinate frame",
+            "description": "The up axis of the file's coordinates. The sidecar records the frame and the transform applied."
+        },
+        {
+            "tagKey": "DOWNSAMPLE_VOXEL_M",
+            "type": "number",
+            "required": false,
+            "default": 0.02,
+            "label": "Downsample voxel size (metres)",
+            "description": "Voxel size used to reduce the cloud before detection, 0.01 to 1.0. 0 turns it off. Boxes stay in the file's own metric coordinates; the sidecar records the voxel size."
+        },
+        {
+            "tagKey": "MAX_POINTS",
+            "type": "integer",
+            "required": false,
+            "default": 20000000,
+            "label": "Maximum points to load",
+            "description": "Cap on the points read from a file that fits in memory. Larger LAS, LAZ and E57 files are processed in tiles and this cap does not apply; the sidecar says which route ran. Values from 1,000,000 to 50,000,000 are accepted."
+        },
+        {
+            "tagKey": "USE_COLOR",
+            "type": "boolean",
+            "required": false,
+            "default": true,
+            "label": "Use colour",
+            "description": "Feed RGB to the model when the file has it."
+        },
+        {
+            "tagKey": "USE_INTENSITY",
+            "type": "boolean",
+            "required": false,
+            "default": false,
+            "label": "Use intensity",
+            "description": "Feed the intensity channel to the model when the file has it."
+        },
+        {
+            "tagKey": "VIEWER_TILES",
+            "type": "boolean",
+            "required": false,
+            "default": true,
+            "label": "Write viewer tiles",
+            "description": "After the run, write a thinned copy of the point cloud (at most 5 million points) beside the file's other viewer data, so the Point Cloud Labels viewer can draw the cloud under the boxes. A failure here never fails the run. Turn it off to skip the extra read of the file and the extra storage."
+        }
+    ]
+}

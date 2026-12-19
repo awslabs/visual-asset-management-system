@@ -720,7 +720,7 @@ Pipeline containers require network access to Amazon ECR endpoints. Verify:
 
 ### GPU Instance Unavailability for AWS Batch Jobs
 
-Some pipelines (Isaac Lab Training, Gaussian Splat Toolbox, Image to 3D) require GPU instances that may not be available in all AWS Regions or Availability Zones.
+Some pipelines (Isaac Lab Training, Gaussian Splat Toolbox, Point Cloud Labeling, Image to 3D) require GPU instances that may not be available in all AWS Regions or Availability Zones.
 
 **Symptoms:**
 
@@ -732,6 +732,28 @@ Some pipelines (Isaac Lab Training, Gaussian Splat Toolbox, Image to 3D) require
 1. Verify GPU instance type availability in your AWS Region (e.g., `g6e.2xlarge`, `g5.xlarge`). For Isaac Lab Training, check the types in `app.pipelines.useIsaacLabTraining.instanceTypes` against your Region and Availability Zones, and see [Instance types](../pipelines/nvidia-isaac-lab.md#instance-types).
 2. Request a service quota increase for the required instance types through the AWS Service Quotas console.
 3. For Isaac Lab Training, consider enabling the `keepWarmInstance` option to reduce cold start times at the cost of continuous compute charges.
+
+### Point Cloud Labeling Run Fails or Writes No Sidecar
+
+**Symptoms:**
+
+-   The execution fails before any GPU instance starts, with a message that no weights are configured for the architecture.
+-   The execution fails with a SHA-256 mismatch, a weights file that cannot be loaded as plain weights, or a missing class list.
+-   The AWS Batch job stays in `RUNNABLE`.
+-   The AWS Batch job fails with `CannotPullContainerError`, or the image does not exist.
+-   The run succeeds, but no `<file name>.detections.json` appears in the asset.
+
+**Resolution:**
+
+1. **No weights.** Set `weights.models.fcaf3d_scannet.key` and `sha256` under `app.pipelines.usePointCloudLabeling` and deploy, or turn on the non-commercial opt-in. See [Supplying Weights](../pipelines/point-cloud-labeling.md#supplying-weights).
+2. **Checksum mismatch.** The container hashes the weights file it downloads and compares it with `sha256` in the configuration. Recompute it with `sha256sum` on the file in Amazon S3. When the bucket is versioned and the file was replaced, set `versionId` or correct `sha256`.
+3. **Weights not loadable or class list missing.** Export `model.pth` as the trainer writes it, not an `epoch_*.pth` checkpoint. See [Weights File Format](../pipelines/point-cloud-labeling.md#weights-file-format).
+4. **GPU capacity.** See [GPU Instance Unavailability for AWS Batch Jobs](#gpu-instance-unavailability-for-aws-batch-jobs). The pipeline's `instanceTypes` list holds one-GPU `g5`, `g6` and `g6e` types by default, and the quota for G and VT instance vCPUs must cover them.
+5. **Image build failure.** With `useCodeBuild: true`, AWS CodeBuild builds the image after the stack deploys. Read the project's build log in Amazon CloudWatch Logs (`/aws/codebuild/<project name>`). The first build compiles CUDA extensions and is the longest.
+6. **Extension-restricted database.** A database with `restrictFileUploadsToExtensions` applies the list to the files a workflow writes into an asset, so a list that does not include `.json` can refuse the sidecar. Add `.json` to the list, or run the pipeline on an asset in a database without the restriction.
+7. **File too large.** An input over `maxInputFileBytes`, an input that does not fit the job's free disk, or a PLY file above the memory budget is refused. Raise `maxInputFileBytes` within its 100 GiB limit, split the file, or convert a PLY file to LAZ so that it is processed in tiles.
+
+The exit codes and their meanings are in [Failed and Refused Runs](../pipelines/point-cloud-labeling.md#failed-and-refused-runs).
 
 ### Deadline Cloud Jobs Never Start and Workers Are Replaced Repeatedly
 

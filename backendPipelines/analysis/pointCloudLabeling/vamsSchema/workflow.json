@@ -1,0 +1,47 @@
+{
+    "workflowName": "Point Cloud Labeling",
+    "category": "Point Cloud Analysis",
+    "description": "Detect and label objects in a point cloud file. Writes <file>.detections.json beside the source file.",
+    "systemConfig": {
+        "inputFileArity": "one",
+        "assetScope": {
+            "crossAssetAllowed": false,
+            "singleAssetOnly": true,
+            "wholeAssetAllowed": false,
+            "folderAllowed": false
+        },
+        "metadataInputs": {
+            "assetMetadata": false,
+            "fileMetadata": false,
+            "fileAttributes": false
+        },
+        "inputFileFilters": {
+            "allow": ["*.e57", "*.las", "*.laz", "*.ply"],
+            "exclude": []
+        },
+        "concurrencyRestriction": "none",
+        "outputTarget": {
+            "locationType": "asset",
+            "allowOverride": false
+        },
+        "allowWorkflowTriggerChaining": false
+    },
+    "triggers": [
+        {
+            "triggerType": "fileUpload",
+            "inputFileFilters": {
+                "allow": ["*.e57", "*.las", "*.laz", "*.ply"],
+                "exclude": [
+                    "*.detections.json",
+                    "*.detections.preview.html",
+                    "*.pointlabels.*",
+                    "*.previewFile.*"
+                ]
+            },
+            "defaultTemplateIds": {
+                "GLOBAL:analysis-point-cloud-labeling": "point-cloud-labeling"
+            },
+            "enabled": false
+        }
+    ]
+}

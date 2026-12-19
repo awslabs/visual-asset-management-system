@@ -2,14 +2,15 @@
 
 VAMS includes a plugin-based viewer system that enables browser-based visualization of 3D models, point clouds, media files, documents, and data -- without requiring desktop software or specialized licenses. This page is the single source of truth for all built-in viewers and their supported file extensions.
 
-VAMS ships **26 built-in viewer plugins** across five categories: 14 in 3D, 4 in Media, 4 in Document, 3 in Data and the Preview viewer. Sixteen are available in every deployment. The remaining ten are conditional:
+VAMS ships **27 built-in viewer plugins** across five categories: 15 in 3D, 4 in Media, 4 in Document, 3 in Data and the Preview viewer. Sixteen are available in every deployment. The remaining eleven are conditional:
 
 -   **Two licensed viewers** — VNTANA and VEERUM, both [add-ons](../developer/addons-overview.md) — ship disabled and require both a vendor license and enabling them in the viewer configuration.
 -   **Five viewers require `app.webUi.allowUnsafeEvalFeatures`** — Needle USD, the SuperSplat Editor, ThatOpen IFC BIM, the Robotics Data Viewer and the Online 3D Viewer for Rhinoceros 3D (`.3dm`). Their loaders use `eval`, so VAMS does not offer them at all when a deployment has not enabled that setting.
 -   **Two add-on viewers** appear only when their add-on is enabled, and one of them also requires `app.webUi.allowUnsafeEvalFeatures`; [Add-on viewers](#add-on-viewers) names them.
 -   **The GeoTIFF Map Viewer** appears only when the deployment enables location services (`LOCATIONSERVICES`).
+-   **The Point Cloud Labels Viewer** appears only when the [Point Cloud Labeling pipeline](../pipelines/point-cloud-labeling.md) is enabled (`POINTCLOUDLABELING`).
 
-The [master viewer table](#master-viewer-table) lists all 26; any other page quoting a viewer count is checked against this one. The count is the number of entries in `viewerConfig.json` (22) and `addonViewerConfig.json` (4); the Online 3D Viewer appears twice, once for the formats that need no `eval` and once for `.3dm`.
+The [master viewer table](#master-viewer-table) lists all 27; any other page quoting a viewer count is checked against this one. The count is the number of entries in `viewerConfig.json` (23) and `addonViewerConfig.json` (4); the Online 3D Viewer appears twice, once for the formats that need no `eval` and once for `.3dm`.
 
 ## Viewer categories
 
@@ -51,6 +52,7 @@ This table is the definitive reference for all built-in viewer plugins. The [SYS
 | -------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Three.js Viewer**                    | 3D       | `.gltf`, `.glb`, `.obj`, `.fbx`, `.stl`, `.ply`, `.dae`, `.3ds`, `.3mf`, `.usd`, `.usda`, `.usdc`, `.usdz`, `.stp`, `.step`, `.iges`, `.igs`, `.brep`                                                        | 1        | No         | Primary mesh, USD and CAD viewer. Scene graph, material editing, transform controls. Loads the files a model references from the same asset (see [Referenced files](#referenced-files-in-the-threejs-viewer)), but renders one selected file at a time. USD needs no `ALLOWUNSAFEEVAL`. CAD formats (`.stp`, `.step`, `.iges`, `.igs`, `.brep`) require WASM and `ALLOWUNSAFEEVAL`.               |
 | **Potree Viewer**                      | 3D       | `.e57`, `.las`, `.laz`, `.ply`                                                                                                                                                                               | 1        | No         | Octree-based point cloud streaming. Requires the Potree preprocessing pipeline. Shows latest version only.                                                                                                                                                                                                                                                                                        |
+| **Point Cloud Labels Viewer**          | 3D       | `.e57`, `.las`, `.laz`, `.ply`                                                                                                                                                                               | 2        | No         | Point cloud with the 3D boxes the [Point Cloud Labeling pipeline](../pipelines/point-cloud-labeling.md) found, with a class filter, confidence slider and box list. Reads the detections file beside the point cloud. Points come from the latest run only.                                                                                                                                       |
 | **Gaussian Splat Viewer (BabylonJS)**  | 3D       | `.ply`, `.spz`, `.splat`, `.sog`                                                                                                                                                                             | 1        | No         | Gaussian splat visualization with WebXR support. Opens SPZ versions 2 and 3 and bundled `.sog`. An SPZ version 4 file shows a message instead; where `ALLOWUNSAFEEVAL` is enabled, the message points to the SuperSplat Editor.                                                                                                                                                                   |
 | **Needle USD Viewer (Experimental)**   | 3D       | `.usd`, `.usda`, `.usdc`, `.usdz`                                                                                                                                                                            | 1        | No         | Universal Scene Description via WebAssembly. Requires `ALLOWUNSAFEEVAL`. Experimental -- may not display all USD files correctly or load all dependencies.                                                                                                                                                                                                                                        |
 | **ThatOpen IFC BIM Viewer**            | 3D       | `.ifc`, `.ifczip`                                                                                                                                                                                            | 1        | No         | Industry Foundation Classes (BIM) via the open-source That Open Engine (web-ifc, WebAssembly). Spatial model tree, element properties, hide/isolate, section planes, and measurements. Uses the multithreaded WASM build when cross-origin isolation is available and falls back to single-thread otherwise. Requires `ALLOWUNSAFEEVAL`.                                                          |
@@ -110,20 +112,20 @@ The tables in this section list every built-in viewer, not only those available 
 
 ### Point cloud and Gaussian splat extensions
 
-| Extension | Default Viewer                                                                                    | Other Available Viewers                              |
-| --------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `.e57`    | Potree Viewer                                                                                     | VEERUM 3D Viewer                                     |
-| `.las`    | Potree Viewer                                                                                     | VEERUM 3D Viewer                                     |
-| `.laz`    | Potree Viewer                                                                                     | VEERUM 3D Viewer                                     |
-| `.ksplat` | SuperSplat Editor (PlayCanvas)                                                                    | --                                                   |
-| `.lcc`    | SuperSplat Editor (PlayCanvas)                                                                    | --                                                   |
-| `.ply`    | Potree Viewer, Gaussian Splat Viewer (BabylonJS), Three.js Viewer, SuperSplat Editor (PlayCanvas) | Gaussian Splat Viewer (PlayCanvas), VEERUM 3D Viewer |
-| `.sog`    | Gaussian Splat Viewer (BabylonJS), SuperSplat Editor (PlayCanvas)                                 | Gaussian Splat Viewer (PlayCanvas)                   |
-| `.splat`  | Gaussian Splat Viewer (BabylonJS), SuperSplat Editor (PlayCanvas)                                 | --                                                   |
-| `.spz`    | Gaussian Splat Viewer (BabylonJS) (SPZ v2, v3), SuperSplat Editor (PlayCanvas) (SPZ v2-v4)        | --                                                   |
+| Extension | Default Viewer                                                                                    | Other Available Viewers                                                         |
+| --------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `.e57`    | Potree Viewer                                                                                     | Point Cloud Labels Viewer, VEERUM 3D Viewer                                     |
+| `.las`    | Potree Viewer                                                                                     | Point Cloud Labels Viewer, VEERUM 3D Viewer                                     |
+| `.laz`    | Potree Viewer                                                                                     | Point Cloud Labels Viewer, VEERUM 3D Viewer                                     |
+| `.ksplat` | SuperSplat Editor (PlayCanvas)                                                                    | --                                                                              |
+| `.lcc`    | SuperSplat Editor (PlayCanvas)                                                                    | --                                                                              |
+| `.ply`    | Potree Viewer, Gaussian Splat Viewer (BabylonJS), Three.js Viewer, SuperSplat Editor (PlayCanvas) | Gaussian Splat Viewer (PlayCanvas), Point Cloud Labels Viewer, VEERUM 3D Viewer |
+| `.sog`    | Gaussian Splat Viewer (BabylonJS), SuperSplat Editor (PlayCanvas)                                 | Gaussian Splat Viewer (PlayCanvas)                                              |
+| `.splat`  | Gaussian Splat Viewer (BabylonJS), SuperSplat Editor (PlayCanvas)                                 | --                                                                              |
+| `.spz`    | Gaussian Splat Viewer (BabylonJS) (SPZ v2, v3), SuperSplat Editor (PlayCanvas) (SPZ v2-v4)        | --                                                                              |
 
 :::info[PLY files and multiple viewers]
-The `.ply` extension is used for both point cloud data and Gaussian splat data. Three viewers match at priority 1 (Potree Viewer, Gaussian Splat Viewer (BabylonJS), Three.js Viewer), and the SuperSplat Editor is a fourth when `ALLOWUNSAFEEVAL` is enabled. `.spz` likewise matches the Gaussian Splat Viewer (BabylonJS), which opens SPZ versions 2 and 3, and, when `ALLOWUNSAFEEVAL` is enabled, the SuperSplat Editor, which also opens SPZ version 4. VAMS presents all compatible viewers and you can select the appropriate one for your data type. The Three.js Viewer draws a `.ply` file with no faces as a point cloud, and uses the file's per-vertex colours for points and meshes when it has them; a `.ply` without colours is drawn in grey. A point cloud selected in its scene graph or 3D view is drawn in the highlight green, and the Controls tab's Wireframe Mode applies to meshes only.
+The `.ply` extension is used for both point cloud data and Gaussian splat data. Three viewers match at priority 1 (Potree Viewer, Gaussian Splat Viewer (BabylonJS), Three.js Viewer), and the SuperSplat Editor is a fourth when `ALLOWUNSAFEEVAL` is enabled. The Point Cloud Labels Viewer also matches `.ply` at priority 2, so it is a further choice for a point cloud that the Point Cloud Labeling pipeline has labeled. `.spz` likewise matches the Gaussian Splat Viewer (BabylonJS), which opens SPZ versions 2 and 3, and, when `ALLOWUNSAFEEVAL` is enabled, the SuperSplat Editor, which also opens SPZ version 4. VAMS presents all compatible viewers and you can select the appropriate one for your data type. The Three.js Viewer draws a `.ply` file with no faces as a point cloud, and uses the file's per-vertex colours for points and meshes when it has them; a `.ply` without colours is drawn in grey. A point cloud selected in its scene graph or 3D view is drawn in the highlight green, and the Controls tab's Wireframe Mode applies to meshes only.
 :::
 
 ### USD extensions
@@ -309,6 +311,32 @@ The Physna Viewer renders the Physna-hosted 3D/CAD viewer inside VAMS. A VAMS-au
 The Miris Spatial Streaming viewer streams USD files from Miris instead of downloading them. It needs `ALLOWUNSAFEEVAL` as well, matches USD files at priority 0 and opens them automatically, with the other USD viewers still in the viewer selector. See the [Miris Spatial Streaming add-on](../developer/addon/miris-spatial-streaming/overview.md).
 
 ---
+
+## Point Cloud Labels Viewer
+
+The Point Cloud Labels Viewer shows a point cloud together with the 3D boxes that the [Point Cloud Labeling pipeline](../pipelines/point-cloud-labeling.md) found in it. Each box has a class name and a confidence score.
+
+**Open it.** Open a `.las`, `.laz`, `.e57` or `.ply` file that the pipeline has labeled, then choose **Point Cloud Labels Viewer** in the viewer selector above the viewer. A `.las`, `.laz` or `.e57` file still opens in the Potree Viewer first, so the selector is where you switch.
+
+**What you see.**
+
+-   The points, coloured by their stored colour, by intensity or by height, whichever the file has. Intensity is offered only when the file stores values other than 0. Use **Size** to change the point size.
+-   Each box as an outlined, slightly filled, oriented box in the colour of its class.
+-   A panel with a **Classes** list (clear a box to hide that class), a **Minimum confidence** slider that starts at the confidence threshold of the run, and the list of boxes with the most confident first.
+-   Click a box, or its row in the list, to zoom to it. **Reset view** returns to the whole scene.
+
+**What it tells you instead of a blank scene.**
+
+| Situation                                      | What the viewer shows                                                                                                                                   |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The file has not been labeled                  | A message that no detections file was found, and that the Point Cloud Labeling workflow finds the objects                                               |
+| The detections file cannot be read             | The reason the API gave, such as a missing permission, or that the file is not a detections file                                                        |
+| The pipeline wrote no points for this file     | The boxes alone, framed on their bounds, with a notice that points are not available for this run                                                       |
+| The run found no boxes                         | The points, with a notice that the run found no boxes                                                                                                   |
+| An earlier version of the file is open         | The boxes from the detections file (at the asset version when one is open), and a notice that the points are not versioned and come from the latest run |
+| The boxes describe another version of the file | A notice that the boxes are from a different version, with the advice to run the workflow again                                                         |
+
+The pipeline writes a seeded, uniform sample of at most 5 million points, and the viewer holds up to 5 million points in the browser (roughly 140 MB of memory in colour mode, up to 200 MB in the other colour modes, plus the graphics memory). A cloud larger than that is thinned by the pipeline, and the viewer says how many points it shows. The viewer draws and lists at most the 2,000 most confident boxes that pass the filters and says how many are hidden; raise the minimum confidence or clear a class to see the rest. If the stored colour of the cloud is 0 throughout, the viewer starts in intensity or height, and Colour stays in the list. It does not edit boxes, select regions or train a model. The tiles of points come from the file's preview data written by the pipeline, so a file that was labeled before the pipeline wrote them shows its boxes without points until it is labeled again.
 
 ## SuperSplat editor
 

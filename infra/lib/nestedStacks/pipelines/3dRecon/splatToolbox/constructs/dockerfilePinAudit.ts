@@ -292,12 +292,17 @@ export function pinRecordKey(source: UnpinnedSource): string {
 /**
  * Fails when the synced Dockerfile's unpinned sources differ from what is recorded, in either
  * direction. Called from the container source sync, so the deployment that would build the image is
- * the one that reports the drift.
+ * the one that reports the drift. `recordedSources` and `label` let another pipeline audit its own
+ * Dockerfile against its own recorded set; the defaults are the Splat Toolbox ones.
  */
-export function assertRecordedPinPosture(content: string): void {
+export function assertRecordedPinPosture(
+    content: string,
+    recordedSources: readonly string[] = RECORDED_UNPINNED_SOURCES,
+    label: string = "Splat Toolbox"
+): void {
     const found = auditDockerfilePins(content);
     const foundKeys = new Set(found.map(pinRecordKey));
-    const recorded = new Set(RECORDED_UNPINNED_SOURCES);
+    const recorded = new Set(recordedSources);
 
     const lineOf = new Map(found.map((source) => [pinRecordKey(source), source.line]));
     const added = [...foundKeys].filter((key) => !recorded.has(key)).sort();
@@ -316,7 +321,7 @@ export function assertRecordedPinPosture(content: string): void {
     }
     if (problems.length > 0) {
         throw new Error(
-            `Splat Toolbox Dockerfile pin posture changed — ${problems.join(" and ")}. ` +
+            `${label} Dockerfile pin posture changed — ${problems.join(" and ")}. ` +
                 "Review the source and update RECORDED_UNPINNED_SOURCES in " +
                 "constructs/dockerfilePinAudit.ts to match, in the same change."
         );

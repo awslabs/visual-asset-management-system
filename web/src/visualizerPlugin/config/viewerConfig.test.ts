@@ -532,3 +532,91 @@ describe("TIFF viewers side by side (#1599 with #1576)", () => {
         expect(image.featuresEnabledRestriction).toBeUndefined();
     });
 });
+
+describe("Point Cloud Labels Viewer registration", () => {
+    const labels = byId("point-cloud-labels-viewer");
+    const potree = byId("potree-viewer");
+    // The pipeline accepts these input types (`app.pipelines.usePointCloudLabeling`, its vamsSchema).
+    const PIPELINE_INPUTS = [".e57", ".las", ".laz", ".ply"];
+    const offered = (extensions: string[]) =>
+        viewers
+            .filter((v) => !v.isPreviewViewer && admitsVisualizeSelection(v, extensions, false))
+            .sort((a, b) => a.priority - b.priority);
+
+    it("opens exactly the file types the pipeline accepts", () => {
+        expect([...labels.supportedExtensions].sort()).toEqual(PIPELINE_INPUTS);
+    });
+
+    it("is registered with a component, and the Three.js bundle's dependency manager", () => {
+        expect(labels.componentPath in VIEWER_COMPONENTS).toBe(true);
+        expect(labels.dependencyManager in ALL_DEPENDENCY_MANAGERS).toBe(true);
+        expect(labels.dependencyManagerClass).toBe(byId("threejs-viewer").dependencyManagerClass);
+        expect(labels.dependencies).toEqual(byId("threejs-viewer").dependencies);
+    });
+
+    it("is gated on the pipeline's feature switch, and explains an unlabeled file", () => {
+        expect(labels.featuresEnabledRestriction).toEqual(["POINTCLOUDLABELING"]);
+        expect(labels.enabled).toBe(true);
+    });
+
+    it("never opens on its own, and ranks below the Potree viewer", () => {
+        expect(labels.autoSelect).toBeUndefined();
+        expect(labels.priority).toBeGreaterThan(potree.priority);
+        expect(labels.supportsMultiFile).toBe(false);
+    });
+
+    it.each([".las", ".laz", ".e57"])(
+        "keeps the Potree viewer as the one a %s file opens in",
+        (extension) => {
+            // DynamicViewer opens the first viewer by itself only when it sets autoSelect and
+            // outranks the second one.
+            const [first, second] = offered([extension]);
+            expect(first.id).toBe("potree-viewer");
+            expect(first.autoSelect).toBe(true);
+            expect(first.priority).toBeLessThan(second.priority);
+            expect(offered([extension]).map((v) => v.id)).toContain("point-cloud-labels-viewer");
+        }
+    );
+
+    it.each([".las", ".laz", ".e57"])(
+        "opens a %s in the Potree viewer when the licensed VEERUM viewer is enabled too",
+        (extension) => {
+            // VEERUM ships disabled; `offered` leaves that flag out, so this is the list a
+            // deployment that enabled it gets. VEERUM is the last choice: it ties with this
+            // viewer on priority, and the core list is merged ahead of the add-on list.
+            expect(byId("veerum-viewer").enabled).toBe(false);
+            const choices = offered([extension]);
+            expect(choices.map((v) => v.id)).toEqual([
+                "potree-viewer",
+                "point-cloud-labels-viewer",
+                "veerum-viewer",
+            ]);
+            expect(choices[0].autoSelect).toBe(true);
+            expect(choices[0].priority).toBeLessThan(choices[1].priority);
+        }
+    );
+
+    it("leaves the .ply viewers as they were: a chooser, with this viewer one more choice", () => {
+        const ids = offered([".ply"]).map((v) => v.id);
+        expect(ids).toEqual(expect.arrayContaining(["potree-viewer", "threejs-viewer"]));
+        expect(ids).toContain("point-cloud-labels-viewer");
+        const top = offered([".ply"]).filter((v) => v.priority === potree.priority);
+        // Several viewers share the top priority, so nothing auto-selects.
+        expect(top.length).toBeGreaterThan(1);
+    });
+
+    it("is not offered for a multi-file selection or for other point cloud formats", () => {
+        expect(admitsVisualizeSelection(labels, [".las", ".las"], true)).toBe(false);
+        expect(admitsVisualizeSelection(labels, [".xyz"], false)).toBe(false);
+        expect(admitsVisualizeSelection(labels, [".splat"], false)).toBe(false);
+    });
+
+    it("has the install script build the Three.js bundle when this viewer alone is enabled", () => {
+        const install = fs.readFileSync(
+            path.join(__dirname, "..", "..", "..", "customInstalls", "threejs", "install.js"),
+            "utf8"
+        );
+        expect(install).toMatch(/viewerIds\s*=\s*\[[^\]]*"point-cloud-labels-viewer"/);
+        expect(install).toMatch(/viewerIds\.some\(/);
+    });
+});

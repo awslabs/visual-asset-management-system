@@ -178,6 +178,8 @@ const sidebars: SidebarsConfig = {
                         "pipelines/cog-conversion",
                         "pipelines/genai-cad-step-agent",
                         "pipelines/gaussian-splatting",
+                        "pipelines/point-cloud-labeling",
+                        "pipelines/point-cloud-labeling-training",
                         "pipelines/video-sop-bom",
                         "pipelines/nvidia-isaac-lab",
                         "pipelines/nvidia-cosmos-predict",

@@ -35,6 +35,8 @@ import { SplatToolboxConstruct } from "../../lib/nestedStacks/pipelines/3dRecon/
 import { SystemGenAiMetadataConstruct } from "../../lib/nestedStacks/pipelines/system/genAiMetadata/constructs/systemGenAiMetadata-construct";
 import commercialTemplate from "../../config/config.template.commercial.json";
 import { newTestApp } from "../support/testApp";
+import { PointCloudLabelingConstruct } from "../../lib/nestedStacks/pipelines/analysis/pointCloudLabeling/constructs/pointCloudLabeling-construct";
+import { makePipelineHarness } from "../support/pipelineConstructHarness";
 
 const ACCOUNT = "123456789012";
 const REGION = "us-east-1";
@@ -230,5 +232,70 @@ describe("[control] Splat Toolbox state machine role", () => {
         expect(actions).toContain("batch:SubmitJob");
         expect(actions).toContain("batch:DescribeJobs");
         expect(actions).toContain("batch:TerminateJob");
+    });
+});
+
+const PCL_BLOCK = {
+    enabled: true,
+    useCodeBuild: false,
+    autoRegisterWithVAMS: false,
+    autoRegisterAutoTriggerOnFileUpload: false,
+    instanceTypes: ["g5.2xlarge", "g6.2xlarge"],
+    maxVCpus: 96,
+    maxInputFileBytes: 17179869184,
+    weights: {
+        existingBucketName: "",
+        models: {
+            fcaf3d_scannet: {
+                key: "models/fcaf3d_scannet/model.pth",
+                sha256: "0123456789abcdef".repeat(4),
+                versionId: "",
+            },
+        },
+    },
+    pretrainedCheckpoints: { allowNonCommercial: false, acceptNonCommercialLicenseTerms: false },
+};
+
+/** The Point Cloud Labeling construct alone, on the shared pipeline harness. */
+const buildPointCloudLabeling = (id: string): Template => {
+    const h = makePipelineHarness(id, (c) => {
+        (c.app.pipelines as any).usePointCloudLabeling = PCL_BLOCK;
+    });
+    new PointCloudLabelingConstruct(h.stack, "PointCloudLabelingPipeline", {
+        config: h.config,
+        storageResources: h.storage,
+        vpc: h.vpc,
+        pipelineSubnets: h.subnets,
+        pipelineSecurityGroups: h.securityGroups,
+        lambdaCommonBaseLayer: h.lambdaCommonBaseLayer,
+        importGlobalPipelineWorkflowV2FunctionName: "importGlobalPipelineWorkflow",
+        codeBuildImage: h.codeBuildImage,
+    });
+    return Template.fromStack(h.stack);
+};
+
+describe("Point Cloud Labeling state machine role", () => {
+    // A GPU pipeline that submits through .sync: a stopped execution can cancel its job. Its
+    // TerminateJob is the narrow job/* ARN of this account and Region, the same as the Fargate
+    // pipelines above (the Splat Toolbox control holds the broader grant).
+    let statements: any[];
+
+    beforeAll(() => {
+        statements = stateMachineRoleStatements(buildPointCloudLabeling("PclTerminateStack"));
+    });
+
+    test("[control] submits its Batch job through the .sync integration", () => {
+        expect(statements.flatMap(actionsOf)).toContain("batch:SubmitJob");
+    });
+
+    test("describes jobs on * and terminates only this account's jobs", () => {
+        const describes = statements.filter((s) => actionsOf(s).includes("batch:DescribeJobs"));
+        expect(describes).toHaveLength(1);
+        expect(resourcesOf(describes[0])).toEqual(["*"]);
+
+        const terminates = statements.filter((s) => actionsOf(s).includes("batch:TerminateJob"));
+        expect(terminates).toHaveLength(1);
+        // The shared pipeline harness uses the same account and Region as this file.
+        expect(resourcesOf(terminates[0])).toEqual([`arn:aws:batch:${REGION}:${ACCOUNT}:job/*`]);
     });
 });

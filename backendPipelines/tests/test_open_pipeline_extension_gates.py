@@ -34,6 +34,9 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__f
 PIPELINES = (
     ("splatToolbox", "backendPipelines/3dRecon/splatToolbox",
      "infra/lib/nestedStacks/pipelines/3dRecon/splatToolbox/constructs/splatToolbox-construct.ts"),
+    ("pointCloudLabeling", "backendPipelines/analysis/pointCloudLabeling",
+     "infra/lib/nestedStacks/pipelines/analysis/pointCloudLabeling/constructs/"
+     "pointCloudLabeling-construct.ts"),
     ("cogConvert", "backendPipelines/conversion/cogConvert",
      "infra/lib/nestedStacks/pipelines/conversion/cogConvert/constructs/cogConvert-construct.ts"),
     # The Batch tier's launcher; its builder file holds the allow list the pipeline's schema also uses.

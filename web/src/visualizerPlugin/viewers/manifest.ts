@@ -18,6 +18,8 @@ export const VIEWER_COMPONENTS = {
     "./viewers/HTMLViewerPlugin/HTMLViewerComponent": "HTMLViewerPlugin/HTMLViewerComponent",
     "./viewers/PotreeViewerPlugin/PotreeViewerComponent":
         "PotreeViewerPlugin/PotreeViewerComponent",
+    "./viewers/PointCloudLabelsViewerPlugin/PointCloudLabelsViewerComponent":
+        "PointCloudLabelsViewerPlugin/PointCloudLabelsViewerComponent",
     "./viewers/ColumnarViewerPlugin/ColumnarViewerComponent":
         "ColumnarViewerPlugin/ColumnarViewerComponent",
     "./viewers/PDFViewerPlugin/PDFViewerComponent": "PDFViewerPlugin/PDFViewerComponent",

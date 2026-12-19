@@ -11,6 +11,7 @@ import * as cdk from "aws-cdk-lib";
 import { Stack, NestedStack } from "aws-cdk-lib";
 import { SecurityGroupGatewayPipelineConstruct } from "./constructs/securitygroup-gateway-pipeline-construct";
 import { PcPotreeViewerBuilderNestedStack } from "./preview/pcPotreeViewer/pcPotreeViewerBuilder-nestedStack";
+import { PointCloudLabelingBuilderNestedStack } from "./analysis/pointCloudLabeling/pointCloudLabelingBuilder-nestedStack";
 import { SplatToolboxBuilderNestedStack } from "./3dRecon/splatToolbox/splatToolboxBuilder-nestedStack";
 import { SystemGenAiMetadataNestedStack } from "./system/genAiMetadata/systemGenAiMetadataBuilder-nestedStack";
 import { RapidPipelineNestedStack } from "./multi/rapidPipeline/rapidPipeline-nestedStack";
@@ -114,6 +115,28 @@ export class PipelineBuilderNestedStack extends NestedStack {
             //Add function name to array for stack output
             this.pipelineVamsLambdaFunctionNames.push(
                 splatToolboxPipelineNestedStack.pipelineVamsLambdaFunctionName
+            );
+        }
+
+        if (props.config.app.pipelines.usePointCloudLabeling.enabled) {
+            const pointCloudLabelingNestedStack = new PointCloudLabelingBuilderNestedStack(
+                this,
+                "PointCloudLabelingBuilderNestedStack",
+                {
+                    ...props,
+                    config: props.config,
+                    storageResources: props.storageResources,
+                    vpc: props.vpc,
+                    pipelineSubnets: pipelineNetwork.privateSubnets.pipeline,
+                    pipelineSecurityGroups: [pipelineNetwork.securityGroups.pipeline],
+                    lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
+                    importGlobalPipelineWorkflowV2FunctionName:
+                        props.importGlobalPipelineWorkflowV2FunctionName,
+                }
+            );
+            //Add function name to array for stack output
+            this.pipelineVamsLambdaFunctionNames.push(
+                pointCloudLabelingNestedStack.pipelineVamsLambdaFunctionName
             );
         }
 

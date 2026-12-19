@@ -306,6 +306,7 @@ describe("deploy-time trigger enable across the pipeline constructs", () => {
             "imageTo3d-construct.ts",
             "mirisUpload-construct.ts",
             "pcPotreeViewer-construct.ts",
+            "pointCloudLabeling-construct.ts",
             "preview3dThumbnail-construct.ts",
             "systemGenAiMetadata-construct.ts",
         ]);

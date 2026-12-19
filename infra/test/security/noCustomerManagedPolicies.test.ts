@@ -43,6 +43,7 @@ function enableEveryPipeline(c: any) {
     // The splat toolbox Dockerfile is not in the repository; its image comes from CodeBuild instead
     // (templateSynth.ts, UNTRACKED_DOCKER_ASSET_PIPELINES).
     c.app.pipelines.useSplatToolbox.useCodeBuild = true;
+    c.app.pipelines.usePointCloudLabeling.useCodeBuild = true;
 }
 
 const CELLS: Cell[] = [

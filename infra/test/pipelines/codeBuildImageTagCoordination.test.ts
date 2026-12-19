@@ -146,6 +146,11 @@ const PLUMBING = [
         // gitignored and absent from a fresh checkout, so the local-asset branch throws in CI.
         mutateKey: "image-tag-coordination-splat-toolbox",
     },
+    {
+        construct: "pointCloudLabelingCodeBuild-construct.ts (GPU job definition)",
+        pipeline: "usePointCloudLabeling",
+        mutateKey: "image-tag-coordination-point-cloud-labeling",
+    },
 ];
 
 describe.each(PLUMBING)("$construct consumes the tag CodeBuild pushes", (plumbing) => {

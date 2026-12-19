@@ -31,6 +31,9 @@ web/e2e/fixtures/*.json
 *.patch
 # Gitignored local scratch that prettier would otherwise report forever (it never ships).
 backendPipelines/3dRecon/splatToolbox/container/LOCAL_DEBUG_README.md
+# Synced from the upstream detector on every CDK synth (gitignored, never ships); without this, one
+# local synth makes prettier-check fail on the upstream README.
+backendPipelines/analysis/pointCloudLabeling/container/README.md
 
 # Captured add-on API fixtures. An add-on's backend tests keep sanitized request/response captures in
 # their fixtures/ directory, and each file must stay byte-for-byte what the add-on's sanitizer emits (its

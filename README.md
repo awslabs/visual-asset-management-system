@@ -43,8 +43,9 @@ _Use cases include:_
 ### Key capabilities
 
 -   **Centralized storage** — Manage 3D models, point clouds, CAD files, and media in Amazon S3 with versioning and access control
--   **Interactive visualization** — View assets in the browser with 26 built-in viewer plugins (Three.js, Potree, Cesium, USD, Gaussian Splat, and more), and compare text files and versions side by side
+-   **Interactive visualization** — View assets in the browser with 27 built-in viewer plugins (Three.js, Potree, Cesium, USD, Gaussian Splat, and more), and compare text files and versions side by side
 -   **Automated processing** — Transform assets using configurable pipelines backed by AWS Lambda, Amazon SQS, Amazon EventBridge, or AWS Deadline Cloud, including preview thumbnails for 3D files, images, TGA/TIFF and video
+-   **Point cloud labeling** — An optional GPU pipeline detects objects in E57, LAS, LAZ and PLY point clouds with a 3D detection model whose weights you supply, and writes labeled 3D boxes beside the file as a detections sidecar
 -   **AI-generated metadata** — A system pipeline records each uploaded file's technical attributes and its map location from GPS or geo data, and writes a description and keywords with Amazon Bedrock
 -   **Intelligent search** — Full-text and metadata search powered by Amazon OpenSearch, natural-language search powered by Amazon Bedrock embeddings, and map-based geographic views
 -   **Fine-grained permissions** — Attribute-based and role-based access control (ABAC/RBAC) at both API and data entity levels
@@ -149,13 +150,13 @@ Then open `http://localhost:3000/visual-asset-management-system/` in your browse
 | -------------------- | ------------------------------ | ------------------------ | ------------------------- | ------------------------------------------- |
 | **Best for**         | Interactive use, visualization | Automation, scripting    | Custom integrations       | AI agents, local or remote                  |
 | **Asset management** | Visual interface               | Programmatic control     | Full programmatic control | Agent tools; write and delete tools opt-in  |
-| **3D viewing**       | 26 interactive viewers         | N/A                      | N/A                       | N/A                                         |
+| **3D viewing**       | 27 interactive viewers         | N/A                      | N/A                       | N/A                                         |
 | **Automation**       | Manual                         | Full automation          | Complete control          | Agent-driven, on the user's own permissions |
 | **CI/CD**            | Not suitable                   | Designed for integration | Full flexibility          | Not suitable                                |
 
 ## Partner integrations
 
-**Open source:** Online 3D Viewer, CesiumJS, Potree, BabylonJS, PlayCanvas, Needle Engine, Three.js, Trimesh, CadQuery, Strands Agents, Blender, 3D Reconstruction Toolkit, Garnet Framework, NVIDIA Isaac Lab / Cosmos / Gr00t, VAMS Isaac Sim connector, EDH (GPU DCV workstations)
+**Open source:** Online 3D Viewer, CesiumJS, Potree, BabylonJS, PlayCanvas, Needle Engine, Three.js, Trimesh, CadQuery, Strands Agents, Blender, 3D Reconstruction Toolkit, Point Cloud Object Detection on AWS, Garnet Framework, NVIDIA Isaac Lab / Cosmos / Gr00t, VAMS Isaac Sim connector, EDH (GPU DCV workstations)
 
 **Licensed:** [RapidPipeline](https://rapidpipeline.com/), [VNTANA](https://www.vntana.com/), [Veerum](https://veerum.com/), [Physna](https://physna.com/), [Miris](https://miris.com/)
 

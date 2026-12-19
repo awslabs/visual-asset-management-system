@@ -211,6 +211,34 @@ describe("estimateSubnetAddresses: single options and switches", () => {
         expect(estimateSubnetAddresses(c).isolated.low).toBe(9 + 3);
     });
 
+    it("puts point cloud labeling in the private subnets, scaled by maxVCpus, with the Amazon ECS endpoint", () => {
+        const at = (maxVCpus?: number) =>
+            estimateSubnetAddresses(
+                config({}, {}, { usePointCloudLabeling: { enabled: true, maxVCpus } })
+            );
+        // One address per 4-vCPU instance at the maximum (48 at 192 vCPUs) plus the Amazon ECS endpoint.
+        expect(at(192).private).toEqual({ low: 48 + 1, high: 98 });
+        expect(at(undefined).private.low).toBe(49);
+        expect(at(96).private.low).toBe(24 + 1);
+        // Three Amazon ECS, Batch and Amazon ECR endpoints sit in the isolated subnets.
+        expect(at(192).isolated.low).toBe(9 + 3);
+    });
+
+    it("counts the Lambda pairings of point cloud labeling when every Lambda is in the VPC", () => {
+        const without = estimateSubnetAddresses(
+            config({}, {}, { usePointCloudLabeling: { enabled: true, maxVCpus: 192 } })
+        ).private.low;
+        const withLambdas = estimateSubnetAddresses(
+            config(
+                { useForAllLambdas: true },
+                {},
+                { usePointCloudLabeling: { enabled: true, maxVCpus: 192 } }
+            )
+        ).private.low;
+        // The shared pairing and the pipeline's two.
+        expect(withLambdas - without).toBe(3);
+    });
+
     it("always gives the high-end as twice the low-end", () => {
         const c = config({ useForAllLambdas: true }, privateServerless, fargatePipelines);
         for (const g of Object.values(estimateSubnetAddresses(c))) expect(g.high).toBe(g.low * 2);

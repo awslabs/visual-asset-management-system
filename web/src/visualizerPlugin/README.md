@@ -370,6 +370,15 @@ All plugin behavior is defined in `viewerConfig.json`:
 -   **Limits**: placed path up to 128 MiB, 100 km across, 100 Mpx / 256 MiB decoded (`rasterEligibility.ts`)
 -   **Note**: Only EPSG:3857 COGs take the tile path; the tile library does not reproject. See `CLAUDE.md` for the eligibility rules.
 
+### 23. PointCloudLabelsViewerPlugin
+
+-   **ID**: `point-cloud-labels-viewer`
+-   **Extensions**: `.e57`, `.las`, `.laz`, `.ply`
+-   **Features**: Point cloud with the 3D boxes of the Point Cloud Labeling pipeline: class filter, confidence slider, box list, zoom to a box, colour by colour, intensity or height
+-   **Multi-file**: No
+-   **Dependencies**: The Three.js viewer's bundle (`THREE`, `OrbitControls`), no new package
+-   **Special**: Priority 2, never opens on its own; reads the `<file>.detections.json` sidecar and the pipeline's `PointCloudLabels/` tiles
+
 ## 🚀 Usage
 
 ### Basic Integration
