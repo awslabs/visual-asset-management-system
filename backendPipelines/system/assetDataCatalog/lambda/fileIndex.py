@@ -130,14 +130,14 @@ def merge_file_index_table(previous: Optional[pa.Table], removed_keys: Iterable[
 
 
 def write_file_index_table(s3: Any, bucket: str, location: str, table: pa.Table,
-                           metadata: Dict[str, str]) -> WriteRecord:
+                           metadata: Dict[str, str], *, root: str) -> WriteRecord:
     handle, path = tempfile.mkstemp(suffix=".parquet")
     os.close(handle)
     try:
         pq.write_table(table, path, compression="snappy")
         with open(path, "rb") as body:
             return put_stamped_object(s3, bucket, location + FILE_INDEX_PART, body, metadata,
-                                      size=os.path.getsize(path))
+                                      size=os.path.getsize(path), root=root)
     finally:
         os.unlink(path)
 
@@ -159,9 +159,9 @@ def to_table(rows: List[Dict[str, Any]]) -> pa.Table:
 
 
 def write_file_index_part(s3: Any, bucket: str, location: str, rows: List[Dict[str, Any]],
-                          metadata: Dict[str, str]) -> WriteRecord:
+                          metadata: Dict[str, str], *, root: str) -> WriteRecord:
     """Write the one part (zero rows still write it) and return its record."""
-    return write_file_index_table(s3, bucket, location, to_table(rows), metadata)
+    return write_file_index_table(s3, bucket, location, to_table(rows), metadata, root=root)
 
 
 # The streaming merge reads the previous part this many rows at a time and writes each slice as its own row group, so
@@ -194,7 +194,7 @@ def _download(s3: Any, bucket: str, key: str, path: str) -> bool:
 
 def merge_file_index_streaming(s3: Any, bucket: str, previous_location: Optional[str], location: str,
                                removed_keys: Iterable[str], replaced_keys: Iterable[str],
-                               new_rows: Iterable[Dict[str, Any]], metadata: Dict[str, str]
+                               new_rows: Iterable[Dict[str, Any]], metadata: Dict[str, str], *, root: str
                                ) -> Tuple[WriteRecord, int]:
     """The commit's ``file_index`` step without holding the table: the previous part is streamed to a temporary
     file, read ``STREAM_BATCH_ROWS`` rows at a time, filtered (removed, replaced and newly written keys dropped) and
@@ -252,7 +252,7 @@ def merge_file_index_streaming(s3: Any, bucket: str, previous_location: Optional
             writer.close()
         with open(out_path, "rb") as body:
             record = put_stamped_object(s3, bucket, location + FILE_INDEX_PART, body, metadata,
-                                        size=os.path.getsize(out_path))
+                                        size=os.path.getsize(out_path), root=root)
         return record, rows
     finally:
         for name in os.listdir(workdir):

@@ -505,7 +505,7 @@ def lambda_handler(state, context=None):
             record = catalogWrites.put_stamped_object(
                 s3, bucket, root + catalogResolve.SCHEMA_RELATIVE_KEY, body, stamp,
                 if_none_match=schema_file is None,
-                if_match=schema_file.etag if schema_file is not None else None)
+                if_match=schema_file.etag if schema_file is not None else None, root=root)
         except catalogWrites.ObjectExists:
             raise SchemaFileChanged("catalog/schema.json changed during the run") from None
         schema_write = {"key": record["key"], "versionId": record["versionId"], "bytes": record["bytes"]}

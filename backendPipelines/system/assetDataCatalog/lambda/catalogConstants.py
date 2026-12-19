@@ -30,6 +30,7 @@ TASK_FAILURE_ERROR = "AssetDataCatalogPipelineError"
 # The fourteen catalog pipeline codes (and the generic run failure code).
 ERROR_ASSET_NOT_SET_FOR_DATA_CATALOG = "AssetNotSetForDataCatalog"
 ERROR_CATALOG_FOLDER_CONFLICT = "DataCatalogFolderConflict"
+CAUSE_NESTED_IN_CATALOG = "Another asset is stored inside this asset's catalog/ folder."
 ERROR_SCHEMA_INCOMPATIBLE = "DataCatalogSchemaIncompatible"
 ERROR_BUCKET_KEY_NOT_CONFIGURED = "DataCatalogBucketKeyNotConfigured"
 ERROR_ASSET_LOCATION_NOT_SUPPORTED = "DataCatalogAssetLocationNotSupported"
@@ -103,7 +104,7 @@ RUN_ITEMS_MAX_DEFAULT = 130
 SKIP_LEFT_FOR_LATER_RUN = "leftForLaterRun"
 COMMIT_LEASE_SECONDS = 960
 
-# The S0a record (2026-12-11): a root with a "_"- or "."-leading segment reads, so the hidden-root-segment refusal is
+# The Athena Location probe (2026-12-11): a root with a "_"- or "."-leading segment reads, so the hidden-root-segment refusal is
 # lifted; only names below a table Location are hidden. Equal to the backend's value in addonAssetCapabilities.py,
 # which the gate test compares.
 HIDDEN_ROOT_SEGMENTS_SUPPORTED = True

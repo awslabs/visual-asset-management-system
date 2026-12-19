@@ -8,7 +8,7 @@ import pytest
 from moto import mock_aws
 
 from sysdata_catalog_aws import aws_environment
-from sysdata_catalog_commit_world import BUCKET, NEW, OLD, CommitWorld, part_bytes
+from sysdata_catalog_commit_world import BUCKET, NEW, OLD, ROOT, CommitWorld, part_bytes
 from sysdata_catalog_harness import load_local
 
 pytestmark = pytest.mark.unit
@@ -126,7 +126,7 @@ def test_the_file_index_keeps_previous_rows_and_adds_skipped_files(world):
     file_index = load_local("fileIndex")
     old = world.folder("file_index", OLD)
     file_index.write_file_index_part(world.s3, BUCKET, old, [{"relative_key": "/keep.csv"},
-                                                             {"relative_key": "/d.csv"}], world.stamp)
+                                                             {"relative_key": "/d.csv"}], world.stamp, root=ROOT)
     skipped = {"status": "skipped", "reason": "emptyFile", "relativeFileKey": "/e.csv", "versionId": "v1",
                "fileIndexRow": {"relative_key": "/e.csv"}, "tables": []}
     parts = [world.put_part(world.folder("t", NEW), "/d.csv", 0)]

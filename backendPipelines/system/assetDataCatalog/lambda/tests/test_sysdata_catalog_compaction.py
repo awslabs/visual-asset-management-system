@@ -25,7 +25,7 @@ def world(monkeypatch):
 
 def compact(world, folder, written, below=10 ** 6, part_max=10 ** 8):
     return load_local("compaction").compact_source_parts(world.s3, BUCKET, folder, written, world.stamp,
-                                                         below=below, part_max=part_max)
+                                                         below=below, part_max=part_max, root="a1/")
 
 
 def test_small_parts_of_one_source_merge_into_the_next_free_index(world):

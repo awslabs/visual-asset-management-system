@@ -271,7 +271,7 @@ def _plain(value: Any) -> Any:
 
 
 def write_committed_rows(state_table: Any, database_id: str, asset_id: str, rows: CommittedRows) -> None:
-    """Write the run's rows in the §7.6 step 3 order: the ``FILE#`` rows (``state "current"``), the deletes of the
+    """Write the run's rows in the commit order: the ``FILE#`` rows (``state "current"``), the deletes of the
     superseded ``FILE#`` rows, the ``hint_refresh`` attributes of their rows, the ``TABLE#`` rows, the deletes of the
     deregistered tables' ``TABLE#`` rows, the deletes of the run's ``CLAIM#`` rows, the ``FAILED#`` markers and their
     deletes, the single-file ``REPROCESS#`` marker of this run, and last the removal of ``run_id`` from
@@ -449,7 +449,7 @@ def open_run_index(record: Dict[str, Any], execution_id: str) -> Optional[int]:
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Compensation (§7.6 steps 4 and 6)
+# Compensation
 # ---------------------------------------------------------------------------------------------------------------
 
 @dataclass
@@ -466,7 +466,7 @@ def restore_after_conflict(glue: Any, s3: Any, state_table: Any, commit_plan: An
                            run: Dict[str, Any], *, database_name: str, table_rows: Dict[str, Dict[str, Any]],
                            new_prune_key: str, now: Optional[int] = None, max_workers: int = 8,
                            file_index_swapped: bool = True, swapped_tables: Optional[Iterable[str]] = None) -> RestoreResult:
-    """The §7.6 step 4 restore. It puts every rebuilt table's Location and the ``file_index`` partition back to the
+    """The restore step of the compensation. It puts every rebuilt table's Location and the ``file_index`` partition back to the
     values in the committed ``TABLE#`` rows (a table with no row was created by this run and is deleted), and
     rebuilds each table the run appended to, without the run's parts, into a fresh folder
     ``run_key(new_prune_key)`` (a table that an append switched to a rebuild counts as appended). That table's
@@ -506,7 +506,7 @@ def restore_after_conflict(glue: Any, s3: Any, state_table: Any, commit_plan: An
                 if v.get("IsLatest") and not v["IsDeleteMarker"] and "/" not in v["Key"][len(current):]
                 and compaction.part_source_key(v["Key"])} - run_sources
         folder = root + catalogLayout.run_folder(name, prune_key)
-        carried = compaction.rebuild_table(s3, bucket, current, folder, keep, stamp, max_workers=max_workers)
+        carried = compaction.rebuild_table(s3, bucket, current, folder, keep, stamp, max_workers=max_workers, root=root)
         new_relative = _relative(root, folder)
         _point_table(glue, database_name, glue_name, committed, root, bucket, new_relative)
         superseded = list(committed.get("supersededLocations") or [])

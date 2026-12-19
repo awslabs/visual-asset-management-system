@@ -7,7 +7,7 @@ The asset root is always the asset's stored folder location (``assetLocation.Key
 a root built from a bucket prefix and an asset id: a bucket's layout may be ``{databaseId}/{assetId}``, and core
 puts the stored key, nothing derived, into a run's manifest as ``assetRootS3Key``.
 
-An Athena Location is passed raw: the S0a sandbox (2026-12-11, engine version 3) read a Location holding a space,
+An Athena Location is passed raw: an Athena probe (2026-12-11, engine version 3) read a Location holding a space,
 a quote, a non-ASCII character, ``+``, ``%`` and ``#`` only when it was not percent-encoded, and an encoded Location
 read as an empty table. Names below a Location that start with ``_`` or ``.`` are hidden by Athena; the root of an
 asset may hold such a segment.
@@ -20,8 +20,14 @@ CATALOG_FOLDER = "catalog/"
 TABLES_FOLDER = "catalog/tables/"
 SCHEMA_KEY = "catalog/schema.json"
 
-# The S0a ``locationEncoding``: the Location is the raw key, never percent-encoded.
+# The probe's ``locationEncoding``: the Location is the raw key, never percent-encoded.
 LOCATION_ENCODING = "raw"
+
+
+def nested_location_in_catalog_folder(root: str, locations: Any) -> bool:
+    """True when one of the nested asset ``locations`` lies inside the asset's own ``catalog/`` folder under ``root``."""
+    folder = root + CATALOG_FOLDER
+    return any(isinstance(location, str) and location.startswith(folder) for location in (locations or []))
 
 
 def asset_root(asset_row: Dict[str, Any]) -> str:
@@ -64,13 +70,13 @@ def has_hidden_segment(path: str) -> bool:
     return any(segment.startswith(("_", ".")) for segment in path.split("/"))
 
 
-# Characters S0a recorded as unreadable in a raw Location. None: the sandbox read a space, a quote, a non-ASCII
+# Characters the probe recorded as unreadable in a raw Location. None: it read a space, a quote, a non-ASCII
 # character, "+", "%" and "#". Equal to the backend's UNSUPPORTED_LOCATION_CHARACTERS (a test compares them).
 UNSUPPORTED_LOCATION_CHARACTERS = ()
 
 
 def has_unsupported_location_character(path: str) -> bool:
-    """True when ``path`` holds a character S0a recorded as unreadable in a Location."""
+    """True when ``path`` holds a character the probe recorded as unreadable in a Location."""
     return any(character in path for character in UNSUPPORTED_LOCATION_CHARACTERS)
 
 

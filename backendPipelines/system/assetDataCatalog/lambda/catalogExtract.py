@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Extraction of one plan item (``ExtractFileTask`` / ``FargateExtractJob``, 7.4, 5.4, 4.4; AD-10).
+"""Extraction of one plan item (``ExtractFileTask`` / ``FargateExtractJob``).
 
 ``extract_item`` reads the pinned version of one source file, decodes it against the run's table declarations and
 writes ``catalog/tables/{table}/{runKey}/part-{sourceKey}-{nnnnn}.parquet`` (Snappy, row groups at most
@@ -73,8 +73,8 @@ from s3MetadataEncoding import decode_metadata
 # ---------------------------------------------------------------------------------------------------------------
 # Bounds. Every one is a named constant with a boundary test.
 # ---------------------------------------------------------------------------------------------------------------
-ROW_GROUP_MAX_BYTES = 33554432          # 32 MiB, AD-10
-PART_MAX_BYTES = 134217728              # 128 MiB, AD-10
+ROW_GROUP_MAX_BYTES = 33554432          # 32 MiB
+PART_MAX_BYTES = 134217728              # 128 MiB
 ROWS_PER_BATCH = 65536                  # rows held in memory before they are converted to Arrow
 DOWNLOAD_CHUNK_BYTES = 8 * 1024 * 1024  # one read of the source body
 LAMBDA_MAX_FILE_BYTES = 8192 * 1024 * 1024   # the most a Lambda item downloads (10,240 MB of storage)
@@ -1322,14 +1322,15 @@ def _upload(s3: Any, bucket: str, run: Dict[str, Any], table_name: str, parts: L
         with open(path, "rb") as handle:
             try:
                 records.append(put_stamped_object(s3, bucket, key, handle, stamp, size=os.path.getsize(path),
-                                                  if_none_match=True))
+                                                  if_none_match=True, root=run["assetRoot"]))
                 continue
             except ObjectExists:
                 pass
         if _stamp_execution(s3, bucket, key) != stamp.get("vams-changeworkflowexecutionid"):
             raise _Skip(REASON_PART_NAME_COLLISION)
         with open(path, "rb") as handle:
-            records.append(put_stamped_object(s3, bucket, key, handle, stamp, size=os.path.getsize(path)))
+            records.append(put_stamped_object(s3, bucket, key, handle, stamp, size=os.path.getsize(path),
+                                                  root=run["assetRoot"]))
     return records
 
 

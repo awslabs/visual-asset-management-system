@@ -115,8 +115,8 @@ def failed_markers(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[s
     return rows, overflow
 
 
-def _purge(s3: Any, bucket: str, folder: str, writes: List[WriteRecord], execution_id: str) -> None:
-    result = compaction.purge_unwritten_versions(s3, bucket, folder, writes, execution_id)
+def _purge(s3: Any, bucket: str, folder: str, writes: List[WriteRecord], execution_id: str, root: str) -> None:
+    result = compaction.purge_unwritten_versions(s3, bucket, folder, writes, execution_id, root=root)
     if result.foreign:
         raise ForeignObjectInRunFolder(result.foreign)
 
@@ -241,13 +241,13 @@ def _prepare_commit(plan: CommitPlan, clients: Dict[str, Any], run: Dict[str, An
                   "existing": existing, "column_change": column_changes.get(name)}
         path = appendTables.decide_table_path(table_row, change, conditional_copy_supported)
         switched = False
-        staged = compaction.compact_source_parts(s3, bucket, run_folder, staged, stamp)
+        staged = compaction.compact_source_parts(s3, bucket, run_folder, staged, stamp, root=root)
         if path == appendTables.APPEND:
             if staged and not plan.first_append_done:
                 appendTables.add_append_pending(state, database_id, asset_id, run["runId"])
                 plan.first_append_done = True
             result = appendTables.append_table(s3, bucket, staged, previous, stamp, execution_id, repeat,
-                                               conditional_copy_supported, max_workers=max_workers)
+                                               conditional_copy_supported, max_workers=max_workers, root=root)
             if not result.switched_to_rebuild:
                 plan.tables.append({"table": name, "path": appendTables.APPEND, "newLocation": previous,
                                     "previousLocation": previous, "writes": result.copied,
@@ -255,7 +255,7 @@ def _prepare_commit(plan: CommitPlan, clients: Dict[str, Any], run: Dict[str, An
                 plan.appended_tables.append(name)
                 plan.write_list.extend(result.copied)
                 # Earlier versions a retried merge left in the staging folder go too (never registered).
-                _purge(s3, bucket, run_folder, [], execution_id)
+                _purge(s3, bucket, run_folder, [], execution_id, root)
                 continue
             path = appendTables.REBUILD
             switched = True
@@ -264,9 +264,10 @@ def _prepare_commit(plan: CommitPlan, clients: Dict[str, Any], run: Dict[str, An
         if current_keys is None:
             current_keys = current_source_keys(state, database_id, asset_id)
         keep = current_keys - sources_by_table.get(name, set()) - removed_sources
-        carried = compaction.rebuild_table(s3, bucket, previous, run_folder, keep, stamp, max_workers=max_workers)
+        carried = compaction.rebuild_table(s3, bucket, previous, run_folder, keep, stamp, max_workers=max_workers,
+                                          root=root)
         writes = staged + carried
-        _purge(s3, bucket, run_folder, writes, execution_id)
+        _purge(s3, bucket, run_folder, writes, execution_id, root)
         plan.tables.append({"table": name, "path": appendTables.REBUILD, "newLocation": run_folder,
                             "previousLocation": previous, "writes": writes, "switchedFromAppend": switched})
         plan.write_list.extend(writes)
@@ -278,8 +279,8 @@ def _prepare_commit(plan: CommitPlan, clients: Dict[str, Any], run: Dict[str, An
     new_rows = [item["fileIndexRow"] for item in items if item.get("fileIndexRow")]
     index_write, index_rows = fileIndex.merge_file_index_streaming(
         s3, bucket, index_previous if index_previous != index_folder else None, index_folder, removed,
-        replaced_files | set(unfit_in_place_keys(items, file_rows)), new_rows, stamp)
-    _purge(s3, bucket, index_folder, [index_write], execution_id)
+        replaced_files | set(unfit_in_place_keys(items, file_rows)), new_rows, stamp, root=root)
+    _purge(s3, bucket, index_folder, [index_write], execution_id, root)
     plan.file_index = {"location": index_folder, "previousLocation": index_previous, "write": index_write,
                        "rows": index_rows, "removed": sorted(removed),
                        "replaced": sorted(replaced_files | set(unfit_in_place_keys(items, file_rows))),
@@ -311,8 +312,9 @@ def rewrite_file_index(clients: Dict[str, Any], run: Dict[str, Any], plan: Commi
     previous = index["previousLocation"] if index["previousLocation"] != index["location"] else None
     old_write = index["write"]
     write, count = fileIndex.merge_file_index_streaming(s3, bucket, previous, index["location"], index["removed"],
-                                                        index["replaced"], rows, stamp)
-    _purge(s3, bucket, index["location"], [write], execution_id)
+                                                        index["replaced"], rows, stamp,
+                                                        root=run["assetRoot"])
+    _purge(s3, bucket, index["location"], [write], execution_id, run["assetRoot"])
     plan.write_list = [w for w in plan.write_list if w is not old_write and w["key"] != old_write["key"]] + [write]
     index.update(write=write, rows=count, newRows=rows)
 

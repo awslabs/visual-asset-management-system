@@ -58,7 +58,7 @@ import guardedCommit
 import itemValidation
 import manifestHelper
 import mapResults
-from catalogConstants import (ERROR_CATALOG_COMMIT_CONFLICT, ERROR_CATALOG_COMMIT_FAILED,
+from catalogConstants import (CAUSE_NESTED_IN_CATALOG, ERROR_CATALOG_COMMIT_CONFLICT, ERROR_CATALOG_FOLDER_CONFLICT, ERROR_CATALOG_COMMIT_FAILED,
                               ERROR_CATALOG_RUN_FAILED, ERROR_GLUE_CATALOG_ACCESS_DENIED, ERROR_SCHEMA_INCOMPATIBLE, ITEM_STATUS_FAILED,
                               ITEM_STATUS_OK, ITEM_STATUS_SKIPPED, REASON_FILE_TOO_LARGE_FOR_EXTRACTOR,
                               REASON_FILE_TOO_LARGE_FOR_LAMBDA, REASON_IN_PLACE_NOT_EXCLUSIVE,
@@ -312,7 +312,7 @@ class _Commit:
 
     def _release_run(self) -> None:
         """Release the run's claims at once (carry-forward hard requirement 3). The ``openRuns`` entry stays: the
-        reconcile sweep reads it to delete this run's unregistered run folders (``deleteRunFolder``, §6.9) and then
+        reconcile sweep reads it to delete this run's unregistered run folders (``deleteRunFolder``) and then
         removes it; removing it here would orphan those folders."""
         try:
             catalogClaims.release_run_claims(state_table, self.database_id, self.asset_id, self.execution_id)
@@ -321,7 +321,7 @@ class _Commit:
         _stamp_ended(self.database_id, self.asset_id, self.execution_id)
 
     def _compensate(self, plan: Optional[catalogCommit.CommitPlan], record: Optional[Dict[str, Any]]) -> bool:
-        """The §7.6 step 4 restore. ``True`` when it completed; a failure leaves the run's id in
+        """The restore step of the compensation. ``True`` when it completed; a failure leaves the run's id in
         ``appendPendingRunIds`` for the sweep (B34)."""
         if plan is None:
             return True
@@ -339,7 +339,7 @@ class _Commit:
             return False
 
     def _restore_in_place(self) -> None:
-        """Put back the inPlace and catalog tables this attempt registered (live smoke F1): a table that had no
+        """Put back the inPlace and catalog tables this attempt registered: a table that had no
         committed row is deleted, one that had a row gets its committed ``glueTableInput`` again."""
         # An invocation killed after it registered a table (a timeout, out of memory) kept nothing in memory, so a
         # retry that ends here cannot know it: a declared inPlace table with no committed row is deleted too
@@ -373,6 +373,10 @@ class _Commit:
             return self._superseded(0, dict(state.get("counts") or {}), [])
         if record.get(guardedCommit.UNDO_ROWS_ATTRIBUTE):
             self._heal_undone_rows(record)
+        # The gate refused a nested asset inside this asset's catalog/ folder; the commit refuses it again, so a write
+        # list built for another folder can never reach a nested asset's catalog.
+        if catalogLayout.nested_location_in_catalog_folder(self.root, state.get("excludeLocations")):
+            return self._failure(ERROR_CATALOG_FOLDER_CONFLICT, CAUSE_NESTED_IN_CATALOG)
 
         document = _read_planning_document(state)
         items = self._read_items()
@@ -691,7 +695,7 @@ class _Commit:
             itemValidation.check_table_input(stored, self.asset_key, name, self.location_prefix)
             glueRegistration.register_table(glue, GLUE_DATABASE_NAME, stored, exists=False)
             self.registered_names.add(name)
-            # The run report names every table registered again (live smoke F, F15), not only the log.
+            # The run report names every table registered again, not only the log.
             entries.append(self._entry(name, {"source": row.get("source")}, guardedCommit.ACTION_UPDATED, 0))
             healed += 1
         index = self.table_rows.get(catalogLayout.FILE_INDEX_TABLE)

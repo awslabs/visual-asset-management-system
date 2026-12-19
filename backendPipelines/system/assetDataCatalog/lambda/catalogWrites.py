@@ -29,16 +29,20 @@ class ObjectExists(Exception):
 
 
 class NotACatalogKey(ValueError):
-    """A write or delete named a key outside an asset's ``catalog/`` folder, or one with an empty, ``.`` or ``..``
-    segment."""
+    """A write or delete named a key outside the run's asset ``catalog/`` folder, or one with an empty, ``.`` or
+    ``..`` segment."""
 
 
-def require_catalog_key(key: str) -> str:
-    """``key`` when one of its folder segments is ``catalog`` and no segment is empty, ``.`` or ``..``. Every write
-    and delete of this module checks its key first; a key built by mistake fails before any call."""
+def require_catalog_key(key: str, root: str) -> str:
+    """``key`` when it lies under ``<root>catalog/`` (``root`` is the run's asset root, ending in ``/``) and no
+    segment is empty, ``.`` or ``..``. A key under a nested asset's own ``catalog/`` folder is refused. Every write and
+    delete of this module checks its key first; a key built by mistake fails before any call."""
+    folder = root + CATALOG_SEGMENT + "/" if isinstance(root, str) and root.endswith("/") else None
     segments = key.split("/") if isinstance(key, str) else []
-    if (not segments or CATALOG_SEGMENT not in segments[:-1] or any(s in ("", ".", "..") for s in segments)):
-        raise NotACatalogKey("not a key under an asset's catalog/ folder")
+    if (folder is None or any(s in ("", ".", "..") for s in root.split("/")[:-1]) or not segments
+            or not key.startswith(folder) or len(key) == len(folder)
+            or any(s in ("", ".", "..") for s in segments)):
+        raise NotACatalogKey("not a key under the asset's catalog/ folder")
     return key
 
 
@@ -66,11 +70,12 @@ def catalog_stamp(database_id: str, asset_id: str, change_user_id: Optional[str]
 
 def put_stamped_object(s3: Any, bucket: str, key: str, body: Any, stamp: Dict[str, str],
                        size: Optional[int] = None, if_none_match: bool = False,
-                       if_match: Optional[str] = None) -> WriteRecord:
+                       if_match: Optional[str] = None, *, root: str) -> WriteRecord:
     """Put ``body`` (bytes, or a binary file object whose length is ``size``) stamped and with the ACL.
     ``if_none_match`` writes only when no object is at the key and ``if_match`` only when the current object's ETag
-    is the one given; either raises ``ObjectExists`` on S3's 412."""
-    require_catalog_key(key)
+    is the one given; either raises ``ObjectExists`` on S3's 412. ``root`` is the run's asset root: the key must lie
+    under ``<root>catalog/``."""
+    require_catalog_key(key, root)
     if isinstance(body, (bytes, bytearray)):
         size = len(body)
     elif size is None:
@@ -92,10 +97,11 @@ def put_stamped_object(s3: Any, bucket: str, key: str, body: Any, stamp: Dict[st
 
 def copy_stamped_object(s3: Any, bucket: str, source_key: str, source_version_id: Optional[str], dest_key: str,
                         stamp: Dict[str, str], if_none_match: bool = False, source_size: Optional[int] = None,
-                        unchanged_copy: bool = False) -> WriteRecord:
+                        unchanged_copy: bool = False, *, root: str) -> WriteRecord:
     """A server-side copy that replaces the metadata with ``stamp``. ``if_none_match`` makes the copy fail with a
-    412 when ``dest_key`` exists (it never overwrites a current object)."""
-    require_catalog_key(dest_key)
+    412 when ``dest_key`` exists (it never overwrites a current object). ``dest_key`` must lie under
+    ``<root>catalog/``, ``root`` being the run's asset root."""
+    require_catalog_key(dest_key, root)
     copy_source: Dict[str, str] = {"Bucket": bucket, "Key": source_key}
     if source_version_id:
         copy_source["VersionId"] = source_version_id
@@ -111,9 +117,10 @@ def copy_stamped_object(s3: Any, bucket: str, source_key: str, source_version_id
             "bytes": int(source_size) if source_size is not None else 0, "unchangedCopy": bool(unchanged_copy)}
 
 
-def delete_version(s3: Any, bucket: str, key: str, version_id: Optional[str]) -> None:
-    """Delete one version. A missing ``version_id`` raises before any call (a plain delete adds a delete marker)."""
+def delete_version(s3: Any, bucket: str, key: str, version_id: Optional[str], *, root: str) -> None:
+    """Delete one version under ``<root>catalog/``. A missing ``version_id`` raises before any call (a plain delete
+    adds a delete marker)."""
     if not version_id:
         raise ValueError("a catalog delete must name a VersionId")
-    require_catalog_key(key)
+    require_catalog_key(key, root)
     s3.delete_object(Bucket=bucket, Key=key, VersionId=version_id)

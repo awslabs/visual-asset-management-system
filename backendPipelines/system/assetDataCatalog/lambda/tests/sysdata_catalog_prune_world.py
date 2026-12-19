@@ -259,7 +259,7 @@ class World:
         folder = self.folder("file_index", run_key)
         rows = [{"database_id": "db1", "asset_id": "a1", "relative_key": key, "version_id": "v1",
                  "table_names": ["t"]} for key in keys]
-        self.file_index.write_file_index_part(self.raw, BUCKET, ROOT + folder, rows, self.stamp)
+        self.file_index.write_file_index_part(self.raw, BUCKET, ROOT + folder, rows, self.stamp, root=ROOT)
         self.state.put_item(Item={"databaseId:assetId": "db1:a1", "recordKey": "TABLE#file_index",
                                   "glueTableName": "file_index", "source": "extract", "location": folder,
                                   "partCount": 1})
