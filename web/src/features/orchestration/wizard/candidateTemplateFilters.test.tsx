@@ -237,7 +237,8 @@ describe("after a template is chosen, the refusal names it and the file", () => 
             [dwg]
         );
         expect(errors).toHaveLength(1);
-        expect(errors[0]).toContain("enableAutoCadRevitInput");
+        expect(errors[0]).toContain("app.pipelines.useConversion3dBasic.enableAutoCadRevitInput");
+        expect(errors[0]).toContain("app.pipelines.useConversion3dBasic.enableNativeCadInput");
         expect(errors[0]).toContain("/plan.dwg");
         expect(
             validateInputSelection(

@@ -415,8 +415,10 @@ export function validateInputSelection(
             const autoCadHint = workflowInputs.some((entry) =>
                 /\.(dwg|dxf|rvt)$/i.test(entry.relativeFileKey || "")
             )
-                ? " DWG, DXF and Revit files are read only by the AutoCAD and Revit to USD template, " +
-                  "and only when an administrator has set enableAutoCadRevitInput to true."
+                ? " In a 3D Basic Conversion pipeline, DWG, DXF and Revit files are read only by the " +
+                  "AutoCAD and Revit to USD template, and only when an administrator has set " +
+                  "app.pipelines.useConversion3dBasic.enableNativeCadInput and " +
+                  "app.pipelines.useConversion3dBasic.enableAutoCadRevitInput to true."
                 : "";
             errors.push(
                 `${label}${withTemplate} requires input files but its input-file filters exclude all selected inputs${example}.${autoCadHint}`
