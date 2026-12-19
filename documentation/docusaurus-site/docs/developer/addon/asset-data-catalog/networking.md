@@ -7,7 +7,7 @@ sidebar_label: Networking
 With the default configuration the add-on needs no VPC: its functions run outside it, and Amazon Athena, the AWS Glue Data Catalog and Amazon S3 are reached over their public AWS endpoints. Two settings put add-on resources in the VPC:
 
 -   `app.useGlobalVpc.useForAllLambdas`: the add-on's functions run in the isolated subnets, and the add-on adds the Amazon Athena and AWS Glue interface endpoints (unless `useGlobalVpc.addVpcEndpoints` is `false`).
--   `app.addons.useAssetDataCatalog.catalog.useFargateExtractor`: not available in this release (configuration validation refuses `true`, because the extractor program is not included). The sizing below applies once it ships: the extractor runs as an AWS Batch job on AWS Fargate in the isolated subnets. It requires `app.useGlobalVpc.enabled`, adds no private or public subnet and no NAT gateway, and reaches AWS through the VPC endpoints and the Amazon S3 gateway endpoint.
+-   `app.addons.useAssetDataCatalog.catalog.useFargateExtractor`: not available in this release (configuration validation refuses `true`, because the extractor is not supported in this release). The sizing below applies once it is supported: the extractor runs as an AWS Batch job on AWS Fargate in the isolated subnets. It requires `app.useGlobalVpc.enabled`, adds no private or public subnet and no NAT gateway, and reaches AWS through the VPC endpoints and the Amazon S3 gateway endpoint.
 
 ## IP addresses
 

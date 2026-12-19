@@ -8,13 +8,6 @@
 set -eu
 if [ "${CATALOG_RUN_MODE:-}" = "batch" ]; then
     cd /var/task
-    # The batch entry module ships with the extraction task. Until then the job ends at once with a
-    # message that names the setting, rather than a Python import error.
-    if [ ! -f /var/task/fargateExtract.py ]; then
-        echo "The Asset Data Catalog Fargate extractor (fargateExtract) is not in this release;" \
-             "turn app.addons.useAssetDataCatalog.catalog.useFargateExtractor off." >&2
-        exit 64
-    fi
     exec python -m fargateExtract
 fi
 exec /lambda-entrypoint.sh "$@"

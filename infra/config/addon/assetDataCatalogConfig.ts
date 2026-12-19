@@ -182,7 +182,7 @@ export function validateAssetDataCatalogConfig(config: Config): void {
     if (catalog.useFargateExtractor) {
         throw new Error(
             "Configuration Error: app.addons.useAssetDataCatalog.catalog.useFargateExtractor cannot be true " +
-                "in this release: the Fargate extractor program is not included. Set it to false. Files above " +
+                "in this release: the Fargate extractor is not supported. Set it to false. Files above " +
                 "catalog.maxLambdaExtractFileSizeMb are skipped with the reason fileTooLargeForLambda."
         );
     }

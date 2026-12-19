@@ -158,15 +158,9 @@ def test_files_that_keep_failing_do_not_starve_the_rest():
         _commit(rows, [k for k in keys if k not in failing], "current")
     assert keys == ["/f00.csv", "/f01.csv"]
 
-def test_the_batch_entry_point_refuses_without_its_module(tmp_path):
+def test_the_batch_entry_point_runs_the_extractor_module_with_no_missing_module_exit():
     script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "catalogEntrypoint.sh")
     text = open(script, encoding="utf-8").read()
-    assert "fargateExtract.py" in text and "useFargateExtractor" in text
-    # Run the batch branch with /var/task replaced by an empty directory.
-    patched = tmp_path / "entry.sh"
-    patched.write_text(text.replace("/var/task", str(tmp_path / "task")))
-    (tmp_path / "task").mkdir()
-    result = subprocess.run(["sh", str(patched)], env={"CATALOG_RUN_MODE": "batch", "PATH": os.environ["PATH"]},
-                            capture_output=True, text=True, check=False)
-    assert result.returncode == 64
-    assert "useFargateExtractor" in result.stderr
+    assert os.path.isfile(os.path.join(os.path.dirname(script), "fargateExtract.py"))
+    assert "exec python -m fargateExtract" in text
+    assert "exit 64" not in text and "not in this release" not in text

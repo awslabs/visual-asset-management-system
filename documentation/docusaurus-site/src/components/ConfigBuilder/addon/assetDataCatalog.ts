@@ -206,7 +206,7 @@ export const ASSET_DATA_CATALOG_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "addons",
         advanced: true,
-        help: "Not available in this release: the Fargate extractor program is not included. Leave this off. Files above the Lambda size limit are skipped.",
+        help: "Not available in this release: the Fargate extractor is not supported. Leave this off. Files above the Lambda size limit are skipped.",
         visibleWhen: enabled,
     },
     {
@@ -251,7 +251,7 @@ export const ASSET_DATA_CATALOG_RULES: Rule[] = [
         fieldPaths: [`${BLOCK}.catalog.useFargateExtractor`],
         appliesWhen: (c) => enabled(c) && g(c, `${BLOCK}.catalog.useFargateExtractor`) === true,
         message:
-            "addons.useAssetDataCatalog.catalog.useFargateExtractor cannot be true in this release: the Fargate extractor program is not included. Set it to false.",
+            "addons.useAssetDataCatalog.catalog.useFargateExtractor cannot be true in this release: the Fargate extractor is not supported. Set it to false.",
     },
     // ----- Ranges (assetDataCatalogConfig.ts: "must be a whole number from ... to ...") -----
     ...RANGES.map((r): Rule => {

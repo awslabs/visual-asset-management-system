@@ -469,7 +469,7 @@ describe("validation", () => {
         expect(warn.mock.calls.some(([m]) => /export-controlled/.test(String(m)))).toBe(false);
     });
 
-    test("the Fargate extractor is refused while its program is not in the release", () => {
+    test("the Fargate extractor is refused while it is not supported in the release", () => {
         const set = (vpc: boolean, enabled = true) =>
             resolve((c) => {
                 A(c).enabled = enabled;
@@ -583,7 +583,7 @@ describe("partitions", () => {
     });
 });
 
-describe("reserved concurrency where app.govCloud.enabled (B-M1, review M-2)", () => {
+describe("reserved concurrency where app.govCloud.enabled", () => {
     // The shipped templates: each restricted one with the add-on switched on, its own block and partition.
     const TEMPLATES: [string, any, string][] = [
         ["commercial", commercialTemplate, "aws"],
