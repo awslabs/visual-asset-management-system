@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset Data Catalog asset and database routes (spec 9.1): A1 status, A2 schema, A3 reprocess and A5 database
+"""Asset Data Catalog asset and database routes: A1 status, A2 schema, A3 reprocess and A5 database
 schema.
 
 Every request runs Tier 1 (the route check of the core enforcer) first and answers the generic 403 to a role
@@ -108,7 +108,7 @@ FILE_NOT_FOUND_MESSAGE = "File not found"
 ASSET_NOT_FOUND_MESSAGE = "Asset not found"
 _RECORD_ATTEMPTS = 3
 
-# The Content column of spec 4.4, keyed in the order of `FILE_INDEX_COLUMNS` (infra/lib/nestedStacks/addon/
+# The Content column, keyed in the order of `FILE_INDEX_COLUMNS` (infra/lib/nestedStacks/addon/
 # assetDataCatalog/fileIndexColumns.ts; a test holds the two lists equal).
 FILE_INDEX_COLUMN_DESCRIPTIONS: Dict[str, str] = {
     "database_id": "Identity: the database id.",

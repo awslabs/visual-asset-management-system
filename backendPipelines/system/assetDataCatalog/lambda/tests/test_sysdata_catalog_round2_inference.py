@@ -1,10 +1,10 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Regression tests for the P8a review (2026-12-11): every reader error is a skip, no data condition makes the
+"""Regression tests: every reader error is a skip, no data condition makes the
 inferred document invalid, the table limit and the schema parse are linear, and exclusivity is conservative.
 
-The corpus cases come from the review scripts (t1, t2, t3, m, m2, m3, p); each fails on the first P8a commit."""
+The corpus cases come from the review scripts (t1, t2, t3, m, m2, m3, p); each fails on the code before the fix."""
 
 import json
 import random

@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Loop guards of the file subscriber (spec 6.4): the catalog's own writes under ``catalog/`` never start a run,
+"""Loop guards of the file subscriber: the catalog's own writes under ``catalog/`` never start a run,
 metadata and attribute changes never launch, and an asset archive's fan-out requests no whole-asset run."""
 
 import ast

@@ -60,13 +60,12 @@ export const CATALOG_CHILD_STEP_TIMEOUT = Duration.seconds(60);
 export const STATE_TIMEOUT_MARGIN_SECONDS = 30;
 
 /**
- * The Glue actions of the commit step: exactly the calls `glueRegistration.py` makes (Task 39 registers tables and
+ * The Glue actions of the commit step: exactly the calls `glueRegistration.py` makes (it registers tables and
  * swaps `file_index` partitions), on the add-on database and its tables only. Each action and its resource types
- * come from the AWS Service Reference for Glue; `planning/feature-2530-dc-p10b-commit-report/evidence/iam-derivation.md`
- * records the derivation.
+ * come from the AWS Service Reference for Glue.
  */
 export const CATALOG_COMMIT_GLUE_TABLE_ACTIONS = [
-    // glueRegistration.py: register_table, swap_table_location, delete_table (spec 7.6 step 1), on the per-asset
+    // glueRegistration.py: register_table, swap_table_location, delete_table, on the per-asset
     // tables only (`table/<db>/a_*`).
     "GetTable",
     "CreateTable",
@@ -74,7 +73,7 @@ export const CATALOG_COMMIT_GLUE_TABLE_ACTIONS = [
     "DeleteTable",
 ];
 export const CATALOG_COMMIT_GLUE_PARTITION_ACTIONS = [
-    // swap_file_index_partition, delete_partition (spec 7.6 step 2; the superseded path), on `file_index` only.
+    // swap_file_index_partition, delete_partition (the superseded path), on `file_index` only.
     "BatchCreatePartition",
     "BatchUpdatePartition",
     "BatchDeletePartition",
@@ -86,7 +85,7 @@ export const CATALOG_COMMIT_GLUE_PARTITION_ACTIONS = [
 
 /**
  * The actions Glue authorises besides the one a call is named for. `BatchUpdatePartition` also needs
- * `glue:UpdatePartition`: proven on a live deployment (P10b smoke D2: clone roles with the commit policy were denied
+ * `glue:UpdatePartition`: proven on a live deployment (a live test: clone roles with the commit policy were denied
  * `glue:UpdatePartition` on the catalog; the same role with it succeeded). `BatchDeletePartition` is granted
  * `glue:DeletePartition` by the same rule (not yet proven live: the smoke only met a missing partition, which answers
  * EntityNotFound before the check). `BatchCreatePartition` needed nothing more live (smoke D W1). The pipeline test
@@ -279,7 +278,7 @@ function grantEligibleBuckets(
 }
 
 /**
- * The stamped `catalog/schema.json` write of ResolveSchemaTask (spec 5.4 step 4, 7.4): `s3:PutObject` and
+ * The stamped `catalog/schema.json` write of ResolveSchemaTask (7.4): `s3:PutObject` and
  * `s3:PutObjectAcl` (the write sets `bucket-owner-full-control`) on `*\/catalog/schema.json` of every eligible
  * bucket, nothing else, and `kms:GenerateDataKey` through S3 on each key the deployment holds for them (a put of a
  * KMS object needs it; `kms:Decrypt` is already granted for the reads).
@@ -425,7 +424,7 @@ export function grantAuxiliaryPipelines(
     aux: s3.IBucket,
     actions: string[]
 ): void {
-    // The catalog runs' own prefix only (P10b review L3), not every pipeline's.
+    // The catalog runs' own prefix only, not every pipeline's.
     grantee.grantPrincipal.addToPrincipalPolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
@@ -551,7 +550,7 @@ export function buildCatalogPipelineEndFunction(
     );
     // catalogClaims.release_run_claims on $.error (a Query of the asset's CLAIM# records and a conditional DeleteItem
     // of each one the run holds, carry-forward hard requirement 3), and catalogState.stamp_open_run_ended on every
-    // end (a GetItem of the ASSET record and one conditional UpdateItem, spec 6.9 as amended 2026-12-14).
+    // end (a GetItem of the ASSET record and one conditional UpdateItem).
     fun.addToRolePolicy(
         dynamoStatement(
             ["dynamodb:Query", "dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:UpdateItem"],
@@ -567,7 +566,7 @@ export function buildCatalogPipelineEndFunction(
 // The steps
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The image functions' sizes (plan Task 35b Step 3). */
+/** The image functions' sizes (the task-token grants Step 3). */
 const IMAGE_SIZES: Record<string, { memorySize: number; timeout: Duration; ephemeral?: Size }> = {
     CatalogGateTask: { memorySize: 2048, timeout: Duration.seconds(300) },
     ResolveSchemaTask: {
@@ -611,7 +610,7 @@ export interface CatalogStepGrantProps {
 /**
  * Builds the eight state functions and grants each its own statements. The handlers that exist (gate,
  * resolveSchema, pipelineEnd here; openPipeline and vamsExecute above) get exactly the calls their code makes.
- * Of the five whose handlers land with Tasks 37 to 45, only the two that write catalog parts reach the asset
+ * Of the five whose handlers land with the extractor to 45, only the two that write catalog parts reach the asset
  * buckets: extractFile stages parts (`catalogStage`: read, list versions, put, no version delete) and the commit
  * prunes superseded parts (`catalogWrite`, the only role with `s3:DeleteObjectVersion`). claimAndRoute,
  * collectFargateResult and writeReport get no asset-bucket grant until their handlers need one.
@@ -776,7 +775,7 @@ export function buildCatalogStepFunctions(
 }
 
 /**
- * The commit's Glue statements (P10b review L2): table get, create, update and delete only on the per-asset tables
+ * The commit's Glue statements: table get, create, update and delete only on the per-asset tables
  * (`table/<db>/a_*`, the prefix `glueRegistration.glue_table_name` gives every name), and the partition calls only on
  * the shared `file_index` table, so no single statement can both replace a per-asset table and every asset's
  * partitions. Both name the add-on's catalog and database (the resource types the Service Reference lists).

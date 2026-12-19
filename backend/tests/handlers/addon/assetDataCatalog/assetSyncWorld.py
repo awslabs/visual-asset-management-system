@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The moto world of the asset reconciler's tests (Task 30a). Not a test module.
+"""The moto world of the asset reconciler's tests. Not a test module.
 
 ``install`` (called by the ``asset_sync`` fixture of ``conftest.py``, under ``moto.mock_aws``) creates the asset,
 catalog-state and workflow-execution-inputs tables and points the handler at them. Glue, SQS and Lambda are

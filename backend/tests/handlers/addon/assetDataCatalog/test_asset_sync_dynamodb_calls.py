@@ -7,8 +7,8 @@
 ``infra/lib/nestedStacks/addon/assetDataCatalog/lambdaBuilder/assetDataCatalogFunctions.ts``, the exact DynamoDB
 statements of the role (pinned there by ``infra/test/addon/assetDataCatalog/assetDataCatalogIam.test.ts``); its keys
 are ``assetDataCatalogState``, ``asset``, ``assetLocationIndex``, ``s3AssetBuckets``, ``s3AssetBucketsByName`` and
-``workflowExecutionInputsByAsset``, in that order. The three bucket and location entries are read by the enable path
-(Task 30b): the registration by its ``bucketId``, the registrations that share the S3 bucket, and the locations nested
+``workflowExecutionInputsByAsset``, in that order. The three bucket and location entries are read by the enable path:
+the registration by its ``bucketId``, the registrations that share the S3 bucket, and the locations nested
 in the asset's. The removal paths read none of them, so those entries are recorded by the enable cases. A new DynamoDB call on a removal path therefore fails here first, naming the grant to add.
 
 Each table of the world is wrapped in a recorder that forwards to the moto table and notes ``(table, action)``;
@@ -112,7 +112,7 @@ def _run_every_enable_case(world, monkeypatch):
     module = world.module
     monkeypatch.setenv("ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL", enable_cases.LAUNCHER_URL)
     monkeypatch.setattr(module, "run_preflight", MagicMock(return_value=enable_cases.PreflightResult(True, None)))
-    # the coverage diff's own calls are held to the grant by test_coverage_diff_calls_only_the_granted_dynamodb_actions
+    # The coverage diff's own calls are held to the grant by test_coverage_diff_calls_only_the_granted_dynamodb_actions
     monkeypatch.setattr(module, "run_coverage_diff", MagicMock(return_value=enable_cases.NOTHING_LAUNCHED))
     monkeypatch.setattr(module.assetLocations, "index_ready", lambda *args, **kwargs: True)
     module.assetLocations._nested_cache.clear()
@@ -202,7 +202,7 @@ def test_enable_reads_registration_and_location_index(recorded, monkeypatch):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The coverage diff (Task 44a) runs inside asset sync and inside the sweep, so its calls are held to this role.
+# The coverage diff runs inside asset sync and inside the sweep, so its calls are held to this role.
 # --------------------------------------------------------------------------------------------------------------
 
 @pytest.fixture

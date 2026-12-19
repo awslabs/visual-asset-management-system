@@ -1,8 +1,8 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Round 2 of the query lifecycle: the bytes a stopped query scanned are charged (M1), timeouts and connection errors
-take the 503 path and never leak a slot or stop the reaper (M2), the time budget is real (M3), and the Lows of the
+"""The bytes a stopped query scanned are charged, timeouts and connection errors
+take the 503 path and never leak a slot or stop the reaper, the time budget is real, and the Lows of the
 review (legacy ids, slot leaks, a lowered slot limit, final statistics)."""
 
 import threading
@@ -59,7 +59,7 @@ def _status(world, query_id):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# M1: the bytes a stopped chunk scanned are charged
+# The bytes a stopped chunk scanned are charged
 # --------------------------------------------------------------------------------------------------------------
 
 def test_the_fake_reports_no_bytes_for_a_running_query_and_the_stop_figure_after_it_ends(world):
@@ -165,7 +165,7 @@ def test_a_statistic_that_stays_missing_for_a_running_chunk_is_estimated_not_zer
 
 
 # --------------------------------------------------------------------------------------------------------------
-# L1 of the smoke: runtime statistics that are not ready at the terminal write
+# Runtime statistics that are not ready at the terminal write
 # --------------------------------------------------------------------------------------------------------------
 
 def test_missing_row_counts_are_read_again_and_stored_when_ready(world):
@@ -190,7 +190,7 @@ def test_row_counts_that_never_come_are_logged_and_the_terminal_state_is_still_w
 
 
 # --------------------------------------------------------------------------------------------------------------
-# M2: timeouts and connection errors
+# Timeouts and connection errors
 # --------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("kind", ERROR_IDS)
@@ -415,7 +415,7 @@ def test_every_botocore_error_class_in_the_family_is_a_503_not_a_500(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# M3: the time budget
+# The time budget
 # --------------------------------------------------------------------------------------------------------------
 
 def test_the_worst_case_is_summed_from_the_client_configurations_and_stays_under_the_limit():

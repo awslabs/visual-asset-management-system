@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Schema inference for the catalog pipeline (spec 5.4).
+"""Schema inference for the catalog pipeline.
 
 ``infer_schema`` turns the listing of an asset into a ``schema.json`` v1 document. It reads files only through
 the two readers its caller passes, never calls AWS, never executes or evaluates file content (no ``eval``, no
@@ -184,7 +184,7 @@ def validated_schema_bytes(document: Dict[str, Any], execution_id: Optional[str]
                            generated_at: Optional[str] = None) -> bytes:
     """The exact bytes to write to ``catalog/schema.json`` for an inferred document, validated by
     ``parse_catalog_schema`` in the form they are written (with the ``writtenBy`` stamp when ``execution_id`` and
-    ``generated_at`` are given). Task 36/37's writer must put these bytes, and no others, in the file: a document
+    ``generated_at`` are given). The schema writer must put these bytes, and no others, in the file: a document
     this module returns is within ``DOCUMENT_BYTES_BUDGET`` unstamped, so the stamped bytes always fit the
     262,144-byte limit. Raises ``InferenceDocumentInvalid`` (a defect, never a data condition)."""
     stamped = document
@@ -1505,7 +1505,7 @@ def _parquet_table(folder: str, kind_files: List[ListedFile], readers: _Readers,
     nodes: Dict[str, Any] = {}
     order: List[str] = []
     # An inPlace Parquet table is read file by file by Athena, and one file that does not read fails every query of
-    # the table (HIVE_BAD_DATA, live smoke D4). So the folder is inPlace only when every file's footer was read and
+    # the table (HIVE_BAD_DATA). So the folder is inPlace only when every file's footer was read and
     # fits: a skipped file, or a folder above the footer bound (some files never read), makes the table extract.
     exact, read_any = len(kind_files) <= PARQUET_FOOTER_LIMIT, False
     for item in sample:
@@ -1750,7 +1750,7 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
                 total_deadline()
         if check_exclusive(dict(table, source="inPlace"), below) is None:
             table["source"] = "inPlace"
-    # An inPlace Location is read recursively by Athena, so it overlaps no other table's Location (spec 5.2): a
+    # An inPlace Location is read recursively by Athena, so it overlaps no other table's Location: a
     # table that would is extracted instead.
     for table in tables:
         if table["source"] == "inPlace" and any(other is not table and _overlaps(table, other) for other in tables):

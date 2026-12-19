@@ -10,8 +10,8 @@
  * value, so the query function carries "true" or "false", and while "true" the one `BatchGetItem` statement; the
  * service function counts assets and reads no quarantine state).
  *
- * Synth cannot prove an action list is sufficient; `planning/.../evidence/iam-derivation.md` derives each
- * statement from the AWS Service Reference and the sandbox smoke exercises each grant.
+ * Synth cannot prove an action list is sufficient; each statement is derived from the AWS Service Reference
+ * and the sandbox smoke exercises each grant.
  */
 
 import { SynthResult, Resource } from "../../support/templateSynth";

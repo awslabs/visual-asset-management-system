@@ -703,7 +703,7 @@ def test_a_zero_byte_query_writes_no_counter_row(world):
 def _serialize_moto_dynamodb(monkeypatch):
     """DynamoDB applies each request atomically; moto does not. Its ``transact_write_items`` deep-copies the table
     and RESTORES that copy when the transaction fails, so a concurrent loser can roll back the winner's committed
-    write, and two condition checks can interleave. That race is moto's, not the handler's (round 4 found it once
+    write, and two condition checks can interleave. That race is moto's, not the handler's (it was seen once
     the calls ran on the call-cap pool), so the concurrency tests hold one lock per moto request, which is the
     atomicity the real service gives."""
     from moto.dynamodb.models import DynamoDBBackend

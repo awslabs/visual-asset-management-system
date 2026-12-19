@@ -1,8 +1,8 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Asset Data Catalog asset reconciler's enable half (Task 30b): first enable, re-registration after a removal,
-an archive or a new Glue database, the pre-flight, the empty-asset probe and the lease (spec 6.6, 6.7).
+"""The Asset Data Catalog asset reconciler's enable half: first enable, re-registration after a removal,
+an archive or a new Glue database, the pre-flight, the empty-asset probe and the lease.
 
 The world is ``assetSyncWorld``: moto tables for the asset, catalog-state, execution-input and bucket tables, and
 ``MagicMock`` Glue, S3, SQS and Lambda clients.
@@ -264,7 +264,7 @@ def test_an_enabling_record_with_a_failure_is_checked_again_even_with_a_pending_
 
 
 def test_a_run_recorded_for_another_glue_database_does_not_absorb_the_new_one(enable):
-    """M1: the pending marker names a run of the deleted database; the new instance id clears it and sends a new run."""
+    """The pending marker names a run of the deleted database; the new instance id clears it and sends a new run."""
     enable.seed_record(state="enabling", generation=1, catalogInstanceId="2025-01-01T00:00:00Z",
                        pendingWholeAssetRunId="r0", pendingWholeAssetReason="capabilityEnabled",
                        pendingSince="2026-11-07T09:00:00Z", plannedAt="2026-11-07T09:00:01Z")
@@ -277,7 +277,7 @@ def test_a_run_recorded_for_another_glue_database_does_not_absorb_the_new_one(en
 
 
 def test_a_lost_launch_message_is_sent_again_while_the_record_is_enabling(enable):
-    """M1: the marker was recorded and the send failed; the redelivery finds an old marker and sends the launch."""
+    """The marker was recorded and the send failed; the redelivery finds an old marker and sends the launch."""
     enable.seed_record(state="enabling", generation=1, catalogInstanceId="2026-01-01T00:00:00Z",
                        pendingWholeAssetRunId="r0", pendingWholeAssetReason="capabilityEnabled",
                        pendingSince=w.iso_at(w.NOW - 600))
@@ -407,7 +407,7 @@ def test_reregistration_with_a_failing_diff_stays_enabling_and_is_redelivered(en
 
 
 def test_reregistration_whose_prune_call_fails_enables_the_asset_and_is_not_redelivered(enable):
-    """P13a M1: the diff left its retry signal, so failing the message would only repeat the same prune call."""
+    """The diff left its retry signal, so failing the message would only repeat the same prune call."""
     from backend.backend.handlers.addon.assetDataCatalog.dataCatalogFileRouting import PruneInvokeError
     seed_catalogued(enable)
     enable.module.run_coverage_diff.side_effect = PruneInvokeError("timed out")
@@ -416,7 +416,7 @@ def test_reregistration_whose_prune_call_fails_enables_the_asset_and_is_not_rede
 
 
 def test_reregistration_of_an_asset_too_large_for_a_diff_falls_back_to_the_whole_asset_run(enable):
-    """P13a M5: more keys than one diff reads must not fail the message for ever."""
+    """More keys than one diff reads must not fail the message for ever."""
     from backend.backend.handlers.addon.assetDataCatalog.dataCatalogCoverageDiff import CoverageListingTooLargeError
     seed_catalogued(enable)
     enable.module.run_coverage_diff.side_effect = CoverageListingTooLargeError("big")
@@ -480,7 +480,7 @@ def test_d12_invoke_prune_turns_every_client_error_into_a_prune_invoke_error_nam
 
 
 def test_the_deregistered_index_attribute_is_set_on_removal_and_removed_on_enable(enable):
-    """P13a M4: the sparse index the sweep queries holds a record only while it is deregistering or deregistered."""
+    """The sparse index the sweep queries holds a record only while it is deregistering or deregistered."""
     seed_catalogued(enable, state="enabled", catalogInstanceId="2026-01-01T00:00:00Z")
     enable.seed_asset(bucketId="b1", assetLocation={"Key": ROOT}, capabilities=[])
     enable.module.reconcile_asset("db1", "a1")
@@ -515,7 +515,7 @@ def test_the_lease_is_taken_before_glue_and_released_after(enable, monkeypatch):
 
 
 def test_lease_held_is_waited_out_with_a_delayed_message(enable):
-    """L4: a long commit keeps the lease past the queue's three receives; the record is acknowledged and the
+    """A long commit keeps the lease past the queue's three receives; the record is acknowledged and the
     asset's reconcile body is sent again with a delay, so it never reaches the dead-letter queue."""
     seed_catalogued(enable, commitLeaseOwner="commit-1", commitLeaseExpiresAt=w.NOW + 600)
     response = deliver(enable, w.reconcile_body())
@@ -583,7 +583,7 @@ def test_archived_catalog_launches_reconcile(enable):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# D11: an asset unarchived without its files (the folder marker and every file stay delete-marked)
+# An asset unarchived without its files (the folder marker and every file stay delete-marked)
 # ---------------------------------------------------------------------------------------------------------------
 
 def test_d11_an_asset_unarchived_without_its_files_is_enabled_empty_and_launches_nothing(enable):
@@ -595,7 +595,7 @@ def test_d11_an_asset_unarchived_without_its_files_is_enabled_empty_and_launches
     assert record["state"] == "enabled" and "deregisterCause" not in record and "failureReason" not in record
     assert launches(enable) == [] and "pendingWholeAssetRunId" not in record
     assert not enable.glue.create_table.called
-    # stored table rows with nothing registered in Glue: A1 reads this marker (C-M1)
+    # stored table rows with nothing registered in Glue: A1 reads this marker
     assert record["tablesNotRegisteredAt"] and not dataCatalogState.tables_are_registered(record)
     # the stored rows stay for the run a restored file starts
     assert {r["recordKey"] for r in enable.partition()} >= {"TABLE#file_index", "TABLE#imu"}
@@ -710,7 +710,7 @@ def _input(enable, location, **extra):
 @pytest.mark.parametrize("location", ["s3://bkt/assets/a1/raw/", "s3://bkt/assets/a1/", "s3://bkt/assets/a1/bag/",
                                       "s3://bkt/assets/a1/catalog/../raw/", "s3://bkt/assets/a1/catalog"])
 def test_a_stored_input_outside_the_catalog_folder_and_the_rows_own_folder_is_not_sent(enable, location):
-    """L1: round 1 sent any Location under the asset folder (a table over the user's raw files)."""
+    """An earlier version sent any Location under the asset folder (a table over the user's raw files)."""
     _seed_with_input(enable, _input(enable, location))
     assert enable.module.reconcile_asset("db1", "a1") == "launched"
     assert not enable.glue.create_table.called
@@ -848,7 +848,7 @@ def test_a_current_file_index_part_calls_no_prune(enable, prune_stub):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# F14: the add-on switched off and on (a new Glue database)
+# The add-on switched off and on (a new Glue database)
 # ---------------------------------------------------------------------------------------------------------------
 
 def test_new_glue_database_reregisters_an_enabled_asset(enable):

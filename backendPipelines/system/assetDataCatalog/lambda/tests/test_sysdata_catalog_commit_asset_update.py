@@ -1,14 +1,14 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""``_Commit._asset_update``: what a commit writes to and removes from the asset record (D21 round 2, D22).
+"""``_Commit._asset_update``: what a commit writes to and removes from the asset record .
 
 * A changing commit writes the failed-file overflow (``failedFilesUncounted``) and removes a stale one, as it did
-  before D21; a no-change commit touches neither.
+  before the generic failure code; a no-change commit touches neither.
 * ``DataCatalogRunFailed`` (the generic code of an unhandled error) is cleared by any commit, a no-change commit
   included; any other failure code stays on a no-change commit.
 * A commit clears the pending whole-asset marker of its own run, and the marker of a run whose ``openRuns`` entry
-  carries ``endedAt`` (D22); a marker of a queued or running run is never cleared.
+  carries ``endedAt``; a marker of a queued or running run is never cleared.
 """
 
 import types

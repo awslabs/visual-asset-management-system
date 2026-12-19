@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Query scope and authorization (spec 8.5, 9.4, 9.5, 9.7): the scope each caller gets, the per-page filter and
+"""Query scope and authorization: the scope each caller gets, the per-page filter and
 the stored-scope re-check, against moto tables for the asset rows, the catalog state and the compliance state, a
 fake enforcer that counts ``enforce`` calls, and the real ``CompileScope`` and compiler."""
 
@@ -681,7 +681,7 @@ def test_quarantined_among_reads_exactly_the_given_ids(quarantine):
 
 
 def test_the_page_read_is_sized_by_the_page_not_by_the_quarantined_set(quarantine, monkeypatch):
-    """M1: 300 quarantined assets in the database; a page of two ids reads two keys, and no index is queried."""
+    """300 quarantined assets in the database; a page of two ids reads two keys, and no index is queried."""
     for i in range(300):
         quarantine.quarantine(f"q{i:03d}")
     seen = []
@@ -763,7 +763,7 @@ def test_quarantined_among_reads_nothing_while_the_block_is_off_or_for_no_ids(qu
 
 @pytest.mark.parametrize("value", [None, "", "yes", "1", "maybe"])
 def test_an_unset_or_invalid_quarantine_setting_fails_closed(world, monkeypatch, value):
-    """M2: the setting is never silently off."""
+    """The setting is never silently off."""
     world.asset("a1")
     if value is None:
         monkeypatch.delenv(scope.QUARANTINE_SETTING_ENV, raising=False)

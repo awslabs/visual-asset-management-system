@@ -543,7 +543,7 @@ function grantAssetSyncGlue(fn: lambda.Function, databaseName: string): void {
 export const dynamoStatement = (actions: string[], resources: string[]) =>
     new iam.PolicyStatement({ effect: iam.Effect.ALLOW, actions, resources });
 
-/** What `dataCatalogQueryService` calls on the query-state table (planning/.../iam-derivation.md). */
+/** What `dataCatalogQueryService` calls on the query-state table. */
 const QUERY_FUNCTION_QUERY_TABLE_CALLS = [
     "dynamodb:GetItem",
     "dynamodb:PutItem",
@@ -973,7 +973,7 @@ export function buildCatalogImageFunction(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The prune function (spec 6.3; plan Task 43)
+// The prune function
 // ---------------------------------------------------------------------------------------------------------------
 
 /**

@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Catalog-state records of the Asset Data Catalog (spec 4.2, 6.5): the table keys, the commit lease and the
+"""Catalog-state records of the Asset Data Catalog: the table keys, the commit lease and the
 pending whole-asset run.
 
 The table is ``AssetDataCatalogStateStorageTable``: partition ``databaseId:assetId``, sort key ``recordKey``,
@@ -39,7 +39,7 @@ STATE_ENABLED = "enabled"
 STATE_DEREGISTERING = "deregistering"
 STATE_DEREGISTERED = "deregistered"
 CATALOG_LIST_PARTITION = "assetCatalog"
-# The sparse ``DeregisteredAssetsGSI`` (spec 6.9): an ``ASSET`` record carries ``deregisteredListPartition`` only while
+# The sparse ``DeregisteredAssetsGSI``: an ``ASSET`` record carries ``deregisteredListPartition`` only while
 # it is ``deregistering`` or ``deregistered``, so the sweep queries those records instead of scanning every row.
 DEREGISTERED_INDEX = "DeregisteredAssetsGSI"
 DEREGISTERED_LIST_PARTITION = "assetDeregistered"
@@ -63,7 +63,7 @@ QUEUED_NEXT = "queuedNext"
 # Every answer that put a launch on the queue.
 SENT_OUTCOMES = (SENT, SENT_UNRECORDED, QUEUED_NEXT)
 
-# Per-asset micro-batching (throughput item 2): at most one whole-asset run in flight (the pending run once it has
+# Per-asset micro-batching: at most one whole-asset run in flight (the pending run once it has
 # ``plannedAt``) and one waiting per asset. The waiting one is the pending run before it lists the asset, or, while
 # the pending run is in flight, the ``next`` run below. Every change that arrives in the meantime joins it.
 NEXT_WHOLE_ASSET_ATTRIBUTES = ("nextWholeAssetRunId", "nextWholeAssetReason", "nextSince", "nextLaunchSentAt")
@@ -414,7 +414,7 @@ def _epoch_of_iso_any(value: Any) -> Optional[float]:
 def request_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, database_id: str, asset_id: str,
                             reason: str, now_iso: str, event_time: Optional[str] = None,
                             delay_seconds: int = 0) -> str:
-    """Request a whole-asset run for a change of the asset (spec 6.5; throughput item 2, per-asset micro-batching).
+    """Request a whole-asset run for a change of the asset (throughput item 2, per-asset micro-batching).
 
     At most one run is in flight per asset (the pending run once it has ``plannedAt``) and one waits (the pending run
     before it lists the asset, or the ``next`` run while the pending one is in flight); every change that arrives
@@ -587,7 +587,7 @@ def send_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, d
 
 
 # --------------------------------------------------------------------------------------------------------------
-# What the API routes read: the A1 status and an asset's bucket registration (spec 9.1)
+# What the API routes read: the A1 status and an asset's bucket registration
 # --------------------------------------------------------------------------------------------------------------
 
 STATUS_NOT_ENABLED = "notEnabled"
@@ -602,7 +602,7 @@ STATUS_FAILED = "failed"
 # (960 s) times its receive count (3) plus 900 s for a conflict defer or a slot wait, which send the message
 # again. `infra/.../catalogLauncherConstruct.ts` holds the two queue numbers and a test pins them here. After that
 # the launch has finished or been dead-lettered, and the marker is stale: A1 ignores it, and A3 replaces it. The
-# commit and the reconcile sweep also clear a marker (spec 6.5); this bound keeps a dead-lettered launch from
+# commit and the reconcile sweep also clear a marker; this bound keeps a dead-lettered launch from
 # blocking reprocess until the next sweep.
 LAUNCHER_VISIBILITY_TIMEOUT_SECONDS = 960
 LAUNCHER_MAX_RECEIVE_COUNT = 3
@@ -633,7 +633,7 @@ def marker_is_live(run_id: Optional[str], since: Optional[str], now_epoch: float
 
 def open_run_is_active(entry: object, now_epoch: float) -> bool:
     """An ``openRuns`` entry is a run still working when it has no ``endedAt`` and started less than
-    ``CLAIM_TTL_SECONDS`` ago (the pipeline's ``catalogState.open_run_is_active``; spec 6.9 as amended 2026-12-14:
+    ``CLAIM_TTL_SECONDS`` ago (the pipeline's ``catalogState.open_run_is_active``:
     every recorded exit stamps ``endedAt`` and the entry stays for the reconcile sweep)."""
     if not isinstance(entry, dict) or entry.get("endedAt") is not None:
         return False
@@ -648,7 +648,7 @@ def open_run_is_active(entry: object, now_epoch: float) -> bool:
 
 def pending_run_is_live(asset_record: dict) -> bool:
     """A pending whole-asset run counts toward ``building`` unless its ``openRuns`` entry carries ``endedAt``: a run that
-    ended without committing (an error exit) is over, and its marker must not hold the asset at ``building`` (D22).
+    ended without committing (an error exit) is over, and its marker must not hold the asset at ``building``.
     A pending run with no entry yet (queued, not started) is live."""
     pending = asset_record.get("pendingWholeAssetRunId")
     if not pending:
@@ -675,7 +675,7 @@ def tables_are_registered(asset_record: Optional[dict]) -> bool:
 
 def catalog_status(asset_record: Optional[dict], capability_present: bool, now_epoch: Optional[float] = None,
                    database_created_at: Optional[str] = None, database_unreadable: bool = False) -> str:
-    """The A1 ``catalogStatus`` from the ``ASSET`` record, first matching row wins (spec 9.1, 7.6): no record is
+    """The A1 ``catalogStatus`` from the ``ASSET`` record, first matching row wins: no record is
     ``notEnabled`` whether or not the capability is present (the record is written by asset sync, so an asset that
     just gained the capability has none yet); ``deregistering`` or ``deregistered`` is ``deregistered``; a
     ``failureReason`` is ``failed``; ``enabling``, or ``enabled`` with a run still working (``open_run_is_active``), a pending whole-asset run that has not ended

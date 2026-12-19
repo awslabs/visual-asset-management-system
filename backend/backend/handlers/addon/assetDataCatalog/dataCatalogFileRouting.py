@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Routing of one S3 event record for the Asset Data Catalog file subscriber (spec 6.1, 6.2).
+"""Routing of one S3 event record for the Asset Data Catalog file subscriber.
 
 ``route_s3`` turns one forwarded S3 record into a ``RouteDecision``: the asset it belongs to and a list of
 actions (launch a single-file run, request a whole-asset run, remove file rows, ...) or one ``Ignore`` naming
@@ -413,7 +413,7 @@ def _version_is_cataloged(ctx: RouteContext, database_id: str, asset_id: str, re
 
 
 def route_s3(s3_record: dict, ctx: RouteContext) -> RouteDecision:
-    """Route one S3 record (spec 6.2 steps 1 to 6). Raises what ``attribute_object`` and its S3 reads raise
+    """Route one S3 record . Raises what ``attribute_object`` and its S3 reads raise
     (``RegistrationUnavailableError``, a ``ClientError``), so the handler fails the record."""
     fields = _s3_fields(s3_record)
     if fields is None:
@@ -577,7 +577,7 @@ def invoke_prune(lambda_client: Any, function_name: str, payload: dict) -> dict:
         raise PruneInvokeError(f"{function_name} {payload['operation']}: {type(error).__name__}") from error
     except ClientError as error:
         # An AccessDenied, a throttle or any other service answer to the invoke: the same retry path, with the code
-        # in the message for the log (D12).
+        # in the message for the log.
         raise PruneInvokeError(f"{function_name} {payload['operation']}: {_error_code(error) or 'ClientError'}") from error
     failure = response.get("FunctionError") or (None if response.get("StatusCode") == 200
                                                 else response.get("StatusCode"))

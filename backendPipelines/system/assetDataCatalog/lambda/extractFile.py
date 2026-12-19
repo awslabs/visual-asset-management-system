@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""ExtractFileTask (spec 7.3): extract one Map item in Lambda and return its ``ItemResult``.
+"""ExtractFileTask: extract one Map item in Lambda and return its ``ItemResult``.
 
 The input is the Map child's object (``{item, run, databaseId, assetId, changeUserId, workflowExecutionId,
 auxRunPrefix, schema}`` plus ``route``). The table declarations are the run's planning document at
@@ -66,7 +66,7 @@ def run_item(client: Any, event: Dict[str, Any], limits: catalogExtract.Limits) 
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
         # A warm container keeps what one item freed in Python's and Arrow's pools; return it, so the next item's
-        # resident-memory ceiling measures that item (P10a review round 2, M1).
+        # resident-memory ceiling measures that item .
         gc.collect()
         pyarrow.default_memory_pool().release_unused()
 

@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Shared moto world and real-payload generators for the extraction tests (Task 37)."""
+"""Shared moto world and real-payload generators for the extraction tests."""
 
 import io
 import json

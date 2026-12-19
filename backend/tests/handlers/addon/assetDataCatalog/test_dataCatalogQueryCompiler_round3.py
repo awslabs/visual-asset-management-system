@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""P6b round 3: the decimal literal is bounded by the column type, a group by a parameterised map key is refused until a
+"""The decimal literal is bounded by the column type, a group by a parameterised map key is refused until a
 form is verified live (S0d), a rejected scalar literal reads clearly, and C13 compares canonical text."""
 
 import json

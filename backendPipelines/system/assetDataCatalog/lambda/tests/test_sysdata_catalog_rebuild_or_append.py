@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The rebuild-or-append rule (spec 7.5, AD-02; R25)."""
+"""The rebuild-or-append rule ."""
 
 import pytest
 

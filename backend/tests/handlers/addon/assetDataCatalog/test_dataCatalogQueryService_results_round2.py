@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Round 2 of P7d: the reviewer's adversarial cases as regression tests, and the fixes for a file held by an asset
+"""The reviewer's adversarial cases as regression tests, and the fixes for a file held by an asset
 nested in the caller's asset (A4 refusal, A8 and A9 per page), the audit fields, cut cells, integer text and the
 repeat of a slow results read."""
 
@@ -45,7 +45,7 @@ def nested_asset(world, asset_id="b1", key="a1/sub/b1/"):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# H1: files held by an asset nested in the caller's asset
+# Files held by an asset nested in the caller's asset
 # --------------------------------------------------------------------------------------------------------------
 
 def test_a9_drops_a_key_a_nested_asset_holds(world):
@@ -170,7 +170,7 @@ def test_a4_does_not_look_up_nested_locations_for_extract_tables(world, monkeypa
 
 
 # --------------------------------------------------------------------------------------------------------------
-# M1: audit fields
+# Audit fields
 # --------------------------------------------------------------------------------------------------------------
 
 def test_the_audit_records_of_a8_and_a9_carry_the_database_and_the_asset(world):
@@ -192,7 +192,7 @@ def test_the_audit_record_of_a_database_query_has_no_asset(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# L1, L2: cut cells, integer text
+# Cut cells, integer text
 # --------------------------------------------------------------------------------------------------------------
 
 def test_a9_does_not_resolve_a_key_a_cell_cut_shortened(world):
@@ -228,7 +228,7 @@ def test_a8_odd_integer_text_is_a_200_not_a_500(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# L4: a slow results read is repeated once, smaller
+# A slow results read is repeated once, smaller
 # --------------------------------------------------------------------------------------------------------------
 
 def test_a_results_read_that_times_out_is_repeated_once_with_half_the_rows(world):
@@ -349,7 +349,7 @@ def test_a_file_index_row_whose_ids_disagree_is_dropped(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Round 3: the cut cell warning (D1) and the A8 row count of an in-place files query (F2)
+# The cut cell warning and the A8 row count of an in-place files query
 # --------------------------------------------------------------------------------------------------------------
 
 def test_a_cell_over_2048_characters_is_cut_and_warned_in_a8(world):
@@ -415,7 +415,7 @@ def test_the_nested_rules_of_round_2_still_hold(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Round 4: a foreign folder answers exactly as an empty one (M-A), wrapped reads (L-1)
+# A foreign folder answers exactly as an empty one (M-A), wrapped reads
 # --------------------------------------------------------------------------------------------------------------
 
 def _in_place_files(world, query_id, paths, page_cap=1000):

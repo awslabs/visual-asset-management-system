@@ -4,7 +4,7 @@
  */
 
 /**
- * Asset Data Catalog add-on: the launch backlog and catalog lag alarms (throughput item 6).
+ * Asset Data Catalog add-on: the launch backlog and catalog lag alarms.
  *
  * The load test showed the launch queue at 0 visible and an oldest-message age near 0 while hundreds of delayed
  * launches waited (a wait is a new send, so its age restarts), and no alarm fired. These alarms read the delayed

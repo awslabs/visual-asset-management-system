@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""CatalogGateTask (spec 7.3): the checks every catalog run passes before it does any work.
+"""CatalogGateTask: the checks every catalog run passes before it does any work.
 
 Pipelines never receive asset record fields, so the gate reads the asset row, the asset's bucket registration and
 the ``ASSET`` catalog-state record itself. The checks run in the order of the spec's table; the first one that
@@ -148,7 +148,7 @@ def _shares_location(asset_row: Dict[str, Any], database_id: str, asset_id: str)
 
 
 # The launch reasons whose single-file run only catalogs the named version: a run for a version already catalogued
-# has nothing to do (the extra launch a permanent delete of an older version sends, live smoke H, D9).
+# has nothing to do (the extra launch a permanent delete of an older version sends).
 SKIPPABLE_FILE_REASONS = ("upload", "coalesced")
 
 

@@ -449,9 +449,9 @@ def make_world(monkeypatch):
         monkeypatch.setattr(scope.quarantineGuard, "dynamodb", w.ddb)
         monkeypatch.setattr(scope, "asset_authorization_object", _real_authorization_object())
         # Every patch goes through monkeypatch, which undoes them in reverse order at teardown. With patch.object
-        # here, a test or fixture that monkeypatched the same attribute on top (the timing harness, the round-4
+        # here, a test or fixture that monkeypatched the same attribute on top (the timing harness, the connect-phase
         # blackhole tests) was undone AFTER this context exited and put the world's fakes back into the module for
-        # every later test in the process (round 5).
+        # every later test in the process.
         audit = MagicMock()
         for target, name, value in (
                 (svc, "asset_table", w.gate(w.assets)), (svc, "buckets_table", w.gate(w.buckets)),

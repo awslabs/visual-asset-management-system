@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""P10b review H3 (supervisor ruling) and M2, end to end on moto: every recorded exit stamps endedAt on the run's
+"""P10b review H3  and M2, end to end on moto: every recorded exit stamps endedAt on the run's
 openRuns entry, which stays for the sweep; failed runs never lock the asset, running ones do; and rows are never
 written, or are removed again, when a deregistration starts after the guard."""
 

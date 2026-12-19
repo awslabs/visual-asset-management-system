@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Direct stamped writes into an asset (spec 7.4).
+"""Direct stamped writes into an asset.
 
 Every object the catalog pipeline writes under ``{assetRoot}catalog/`` is a ``PutObject`` or a ``CopyObject`` that
 carries the six workflow provenance keys and the ``bucket-owner-full-control`` ACL, so bucket sync records one

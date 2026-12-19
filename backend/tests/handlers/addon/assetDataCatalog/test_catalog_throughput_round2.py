@@ -1,9 +1,9 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Throughput fix round 2 (static review 2026-12-18): a launch the launcher drops or rejects releases its waiting
-marker (M1), the back-off is really jittered (M3), and an upload for an asset whose record went away is a recorded
-skip (L9)."""
+"""A launch the launcher drops or rejects releases its waiting
+marker, the back-off is really jittered, and an upload for an asset whose record went away is a recorded
+skip."""
 
 import random
 
@@ -38,7 +38,7 @@ def _conditions(launcher):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# M1: a dropped or rejected launch releases its marker
+# A dropped or rejected launch releases its marker
 # ---------------------------------------------------------------------------------------------------------------
 
 class TestDropReleasesTheMarker:
@@ -87,7 +87,7 @@ def test_after_a_rejected_launch_the_next_upload_starts_a_new_run(data_catalog_e
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# M3: the back-off is jittered
+# The back-off is jittered
 # ---------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("attempt, ceiling", [(0, 30), (1, 60), (2, 120), (10, 120)])
@@ -100,7 +100,7 @@ def test_backoff_delay_varies_between_half_and_all_of_its_ceiling(attempt, ceili
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# L9: an upload for an asset whose record is gone
+# An upload for an asset whose record is gone
 # ---------------------------------------------------------------------------------------------------------------
 
 def test_an_upload_for_a_deleted_record_is_a_recorded_skip(data_catalog_env, mocker):
@@ -115,7 +115,7 @@ def test_launch_single_file_answers_record_missing(data_catalog_env, mocker):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# M2: the self-write skip is in the subscriber, record by record (fail open)
+# The self-write skip is in the subscriber, record by record (fail open)
 # ---------------------------------------------------------------------------------------------------------------
 
 WRITER = "AWS:AROACOMMIT:commit-fn"

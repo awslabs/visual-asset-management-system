@@ -202,7 +202,7 @@ def test_launch_context_is_the_only_source_of_reason_and_run_id(world):
 
 
 def test_a_hand_started_run_ignores_the_template_tags(world):
-    """M1: a user who edits the template (or sets its tags) cannot start a reprocess or take a launcher's run id."""
+    """A user who edits the template (or sets its tags) cannot start a reprocess or take a launcher's run id."""
     world.put_template({"schemaVersion": 1, "reason": "reprocess", "runId": "run-123"})
     world.put_asset_record(pendingWholeAssetRunId="run-123")
     result = world.run(world.state(systemExecutionContext=None))
@@ -495,7 +495,7 @@ def test_gate_order(world):
 
 
 def test_open_runs_full_raises(world):
-    # Amended with spec 6.9 (2026-12-14): the cap counts runs still running; 20 of them refuse the gate.
+    # Amended with (2026-12-14): the cap counts runs still running; 20 of them refuse the gate.
     now = int(time.time())
     runs = [{"runId": f"r{n}", "runKey": f"k{n}", "executionId": f"e{n}", "startedAt": now - 100 + n}
             for n in range(20)]
@@ -523,7 +523,7 @@ def test_no_log_line_holds_the_task_token(world):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# D9 (live smoke H): a single-file launch for a version that is already catalogued runs nothing
+# A single-file launch for a version that is already catalogued runs nothing
 # ---------------------------------------------------------------------------------------------------------------
 
 def file_row(world, key="/a.csv", version="v1", state="current", schema_hash="h1"):

@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Every Glue call in this pipeline has a grant on the commit role (P10b live smoke D2). The calls are read from the
+"""Every Glue call in this pipeline has a grant on the commit role . The calls are read from the
 code (a Glue method called on any receiver: ``glue.``, ``self.glue.``, ``client.``), each mapped to its IAM action plus the actions Glue also authorises for it, and compared
 with the action lists the CDK grants. A new Glue call without its grant fails here, before a deploy does."""
 
@@ -18,7 +18,7 @@ FUNCTIONS = os.path.join(REPO_ROOT, "infra", "lib", "nestedStacks", "addon", "as
                          "catalogPipelineFunctions.ts")
 # Glue authorises these besides the action a call is named for; equal to CATALOG_GLUE_DEPENDENT_ACTIONS in the CDK.
 DEPENDENT = {"BatchUpdatePartition": ["UpdatePartition"], "BatchDeletePartition": ["DeletePartition"]}
-# Any receiver, so a client held as ``self.glue`` or ``client`` is found too (review L5); a helper such as
+# Any receiver, so a client held as ``self.glue`` or ``client`` is found too; a helper such as
 # ``glueRegistration.delete_table(`` names the call it makes and is matched by the same rule.
 CALL = re.compile(r"\.((?:get|create|update|delete|batch_create|batch_update|batch_delete|batch_get)"
                   r"_(?:table|partition)s?)\(")
@@ -90,7 +90,7 @@ def test_the_dependent_map_equals_the_cdk_one():
 
 
 def test_a_call_on_any_receiver_is_found():
-    """Review L5: only ``glue.<method>(`` was found before."""
+    """Only ``glue.<method>(`` was found before."""
     sample = "self.glue.get_table(x)\nclient.batch_update_partition(y)\nglue.create_table(z)\nstate.update_item(q)"
     assert CALL.findall(sample) == ["get_table", "batch_update_partition", "create_table"]
 
@@ -101,7 +101,7 @@ def test_a_call_without_a_grant_would_fail():
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# The Glue rules the unit-test fake enforces (live smoke D1) and the log of a denied call (D2)
+# The Glue rules the unit-test fake enforces and the log of a denied call
 # ---------------------------------------------------------------------------------------------------------------
 
 from unittest import mock  # noqa: E402
@@ -121,7 +121,7 @@ def make(monkeypatch):
 
 def test_a_partition_on_a_table_without_a_location_is_refused(make):
     world = make()
-    world.glue.file_index_location = None  # the add-on stack before the D1 fix
+    world.glue.file_index_location = None  # the add-on stack before the table had a Location
     world.item("/imu/a.csv")
     assert world.commit()["outcome"]["error"] == "DataCatalogCommitFailed"
 

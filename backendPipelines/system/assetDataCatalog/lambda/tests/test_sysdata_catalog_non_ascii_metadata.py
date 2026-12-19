@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Non-ASCII asset ids, file paths and user ids in S3 user metadata (in-dev D20, #2578 scheme).
+"""Non-ASCII asset ids, file paths and user ids in S3 user metadata (the #2578 scheme).
 
 Amazon S3 user metadata is US-ASCII only: botocore refuses the request before it is sent. The catalog writes the
 asset id into every object it stamps, so every write encodes the stamp and every stamp read decodes it. Each test

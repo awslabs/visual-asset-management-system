@@ -44,7 +44,7 @@ ADDON_ASSET_CAPABILITIES = [
     },
 ]
 
-# Location rules of the Asset Data Catalog (spec 7.3 and 17.2). The catalog's key arithmetic works on a
+# Location rules of the Asset Data Catalog. The catalog's key arithmetic works on a
 # folder root only, so a location is refused when it is not stored, is a single file, is being moved or is
 # shared with another asset. The S0a Athena Location sandbox (2026-12-11, us-east-1, engine version 3) settled the
 # two other rules: a root with a leading ``_`` or ``.`` segment reads (only names below a Location are hidden),

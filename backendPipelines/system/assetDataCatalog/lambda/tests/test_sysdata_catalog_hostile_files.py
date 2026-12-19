@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""H1 regression corpus (P10a review round 1): hostile files must end their item as a bounded skip, or decode with
+"""Hostile-file corpus: hostile files must end their item as a bounded skip, or decode with
 the envelope only, within a memory and a time bound. Each case runs in its own process under an address-space
 limit (``RLIMIT_AS``) and a timeout; the child reports its peak resident memory, which the test bounds well below
 the extract Lambda's 4,096 MB."""
@@ -203,7 +203,7 @@ def test_the_item_deadline_is_read_inside_a_message(tmp_path):
 
 
 def test_the_in_place_check_reads_a_bounded_header_line(tmp_path):
-    """Review round 2 M2: the in-place CSV check read the whole first line (800 MiB newline-free: 1,682 MB)."""
+    """The in-place CSV check read the whole first line (800 MiB newline-free: 1,682 MB)."""
     path = tmp_path / "inplace.csv"
     with open(path, "wb") as handle:
         block = b"a" * (1 << 20)
@@ -216,7 +216,7 @@ def test_the_in_place_check_reads_a_bounded_header_line(tmp_path):
 
 
 def test_identical_csv_headers_are_named_in_linear_time(tmp_path):
-    """Review round 2 L2: 16,000 copies of one header name took 19.7 s."""
+    """16,000 copies of one header name took 19.7 s."""
     path = tmp_path / "same.csv"
     width = 16000
     path.write_text(",".join("Same Name" for _ in range(width)) + "\n" + ",".join("1" for _ in range(width)) + "\n")
@@ -234,7 +234,7 @@ def _bag_record(fields, data):
 
 
 def test_bag_definitions_are_bounded_in_all(tmp_path):
-    """Review round 2 L3: 3,000 distinct 160 KB definitions held 1,557 MB. The definitions of one file are bounded
+    """3,000 distinct 160 KB definitions held 1,557 MB. The definitions of one file are bounded
     in all, as MCAP schema records are."""
     count, fields = 200, 11000
     connections = []

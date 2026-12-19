@@ -4,7 +4,7 @@
  */
 
 /**
- * P10a review round 2, H1: external asset bucket registrations with a base prefix. With the Nag pack on, the
+ * External asset bucket registrations with a base prefix. With the Nag pack on, the
  * whole app synthesizes with no unsuppressed finding (a Nag error fails `cdk synth`), the schema-file grant names
  * each registration's prefix, nothing in it widens to the bucket root, and the roles that parse untrusted files
  * still hold no DynamoDB action, in the default, key-on and Fargate cells.

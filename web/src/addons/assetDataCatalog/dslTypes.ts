@@ -191,7 +191,7 @@ type CmpOpName = CmpOp;
 
 const NUMBER_KINDS: PredicateKind[] = ["cmp", "in", "between", "null"];
 
-/** The leaf predicate kinds the backend accepts on a column of this type (spec 8.2). */
+/** The leaf predicate kinds the backend accepts on a column of this type. */
 export function allowedPredicateKinds(type: ColumnType): PredicateKind[] {
     switch (type.kind) {
         case "decimal":

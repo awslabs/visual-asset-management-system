@@ -1,8 +1,8 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pydantic v1 models of the Asset Data Catalog add-on: the catalog schema (``catalog/schema.json`` v1, spec 5.2),
-the query DSL and request models (spec 8.1, 9.2), the paging token (spec 9.5) and the fixed error texts (spec 9.3).
+"""Pydantic v1 models of the Asset Data Catalog add-on: the catalog schema (``catalog/schema.json`` v1),
+the query DSL and request models, the paging token and the fixed error texts.
 
 Pydantic is 1.10.13 and the module follows the add-on model lane (``physnaViewer.py``): ``BaseModel`` comes from
 ``aws_lambda_powertools.utilities.parser``, every class declares ``extra='ignore'``, every list is bounded and
@@ -72,7 +72,7 @@ HiveTypeError = _glue_types.HiveTypeError
 parse_hive_type = _glue_types.parse_hive_type
 
 # --------------------------------------------------------------------------------------------------------------
-# Limits (spec 8.1, 9.5, 9.3)
+# Limits
 # --------------------------------------------------------------------------------------------------------------
 
 MAX_QUERY_BODY_BYTES = 65536
@@ -97,7 +97,7 @@ EXTRACTOR_TIME_COLUMNS = ("log_time_ns", "publish_time_ns")
 FILE_INDEX_TABLE = "file_index"
 
 # --------------------------------------------------------------------------------------------------------------
-# Error codes and fixed texts (spec 9.3)
+# Error codes and fixed texts
 # --------------------------------------------------------------------------------------------------------------
 
 ERROR_CODE_DATA_CATALOG_NOT_ENABLED_FOR_ASSET = "DATA_CATALOG_NOT_ENABLED_FOR_ASSET"
@@ -132,7 +132,7 @@ RELATIVE_FILE_KEY_EMPTY_SEGMENT_MESSAGE = "path has an empty folder name (emptyS
 RELATIVE_FILE_KEY_NOT_IN_ASSET_MESSAGE = "relativeFileKey names no file in this asset"
 
 # --------------------------------------------------------------------------------------------------------------
-# Catalog schema (spec 5.2): rule ids, errors and the code rules
+# Catalog schema: rule ids, errors and the code rules
 # --------------------------------------------------------------------------------------------------------------
 
 RULE_NOT_UTF8 = "notUtf8"
@@ -329,7 +329,7 @@ class DataCatalogTableModel(BaseModel, extra="ignore"):
 
 
 class DataCatalogSchemaModel(BaseModel, extra="ignore"):
-    """``catalog/schema.json`` v1 (spec 5.2)."""
+    """``catalog/schema.json`` v1."""
 
     schemaVersion: Any = Field(...)
     description: Optional[constr(strict=True, max_length=1024)] = None
@@ -369,7 +369,7 @@ def _segments(location: str) -> List[str]:
 
 
 def check_code_rules(document: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
-    """The checks JSON Schema cannot express (spec 5.2), over a document that already passed it. Returns
+    """The checks JSON Schema cannot express, over a document that already passed it. Returns
     ``(rule, message)`` of the first failure, rule by rule in the documented order, or ``None``."""
     tables = document.get("tables", [])
     # catalogLocation
@@ -401,7 +401,7 @@ def check_code_rules(document: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
     for table in tables:
         if any(segment in (".", "..") for segment in _segments(table["location"])):
             return RULE_LOCATION_OUTSIDE_ROOT, "a table location must stay inside the asset root"
-    # locationOverlap (spec 5.2 "no two tables' Locations overlap"): a table whose source is inPlace or catalog
+    # locationOverlap ("no two tables' Locations overlap"): a table whose source is inPlace or catalog
     # registers its location as an Athena Location, which Athena reads recursively, so that folder holds no
     # object of another table: it overlaps no other table's location, whatever that table's source. Two extract
     # tables only name the folder their source files are read from (the Location Athena reads is a run folder
@@ -518,7 +518,7 @@ def _schema_error(exc: ValidationError) -> DataCatalogSchemaError:
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Query DSL (spec 8.1)
+# Query DSL
 # --------------------------------------------------------------------------------------------------------------
 
 _DSL_IDENT = r"^[a-z_][a-z0-9_]{0,127}\Z"
@@ -947,7 +947,7 @@ def request_literal_texts(model: DataCatalogQueryRequestModel) -> List[str]:
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Parsing a request body (spec 8.1, 9.5)
+# Parsing a request body
 # --------------------------------------------------------------------------------------------------------------
 
 class DataCatalogQueryBodyError(ValueError):
@@ -1061,7 +1061,7 @@ def parse_query_body(raw_body: Optional[str], is_base64_encoded: bool = False
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Paging token (spec 9.5)
+# Paging token
 # --------------------------------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -1087,7 +1087,7 @@ def _is_int(value: Any) -> bool:
 
 
 def decode_paging_token(raw: str, query_id: str, chunk_count: int) -> PagingToken:
-    """Decode and check a token (spec 9.5). Any failure raises ``DataCatalogQueryBodyError`` with the same
+    """Decode and check a token. Any failure raises ``DataCatalogQueryBodyError`` with the same
     fixed text, so the response tells a caller nothing about which check failed."""
     invalid = DataCatalogQueryBodyError(INVALID_PAGING_TOKEN_MESSAGE)
     if not isinstance(raw, str) or not raw or len(raw) > MAX_STARTING_TOKEN_CHARS:
@@ -1115,7 +1115,7 @@ def decode_paging_token(raw: str, query_id: str, chunk_count: int) -> PagingToke
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The other spec 9.2 models
+# The other models
 # --------------------------------------------------------------------------------------------------------------
 
 class DataCatalogReprocessRequestModel(BaseModel, extra="ignore"):
@@ -1261,7 +1261,7 @@ class DataCatalogResolveResponseModel(BaseModel, extra="ignore"):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The reconcile sweep's request (Task 44b)
+# The reconcile sweep's request
 # --------------------------------------------------------------------------------------------------------------
 
 SWEEP_PHASES = ("assetScan", "catalogedAssets", "deregisteredRecords", "orphans")

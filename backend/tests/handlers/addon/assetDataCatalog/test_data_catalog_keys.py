@@ -234,11 +234,11 @@ def _assert_vendored_copy_matches(pipeline_dir: Path, canonical: Path) -> None:
 
 
 def test_the_vendored_pipeline_copy_is_byte_identical_once_the_pipeline_exists():
-    """Skips only while the pipeline directory does not exist (Task 38). Once it exists, a missing or differing
+    """Skips only while the pipeline directory does not exist. Once it exists, a missing or differing
     copy fails."""
     pipeline_dir = MODULE.parents[5] / "backendPipelines" / "system" / "assetDataCatalog"
     if not pipeline_dir.is_dir():
-        pytest.skip("the pipeline directory does not exist yet (Task 38)")
+        pytest.skip("the pipeline directory does not exist yet")
     _assert_vendored_copy_matches(pipeline_dir, MODULE)
 
 

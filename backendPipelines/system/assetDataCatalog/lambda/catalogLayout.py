@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Where the catalog pipeline puts things inside an asset (spec 5.1). Pure: standard library only.
+"""Where the catalog pipeline puts things inside an asset. Pure: standard library only.
 
 The asset root is always the asset's stored folder location (``assetLocation.Key`` without leading slashes), never
 a root built from a bucket prefix and an asset id: a bucket's layout may be ``{databaseId}/{assetId}``, and core

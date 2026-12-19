@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Round 2 of the coverage diff and the reconcile sweep (static review findings H1, M1 to M5, L1, L4)."""
+"""Round 2 of the coverage diff and the reconcile sweep ."""
 
 import json
 from types import SimpleNamespace
@@ -60,7 +60,7 @@ def _context(table, pages_per_invocation):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# H1: the position is the last page read, not the last match
+# The position is the last page read, not the last match
 # --------------------------------------------------------------------------------------------------------------
 
 def test_h1_a_filtered_scan_with_empty_pages_keeps_its_position_when_time_runs_out(sweep_env, monkeypatch):
@@ -111,7 +111,7 @@ def test_h1_scans_ask_for_full_pages_unless_the_operator_gives_a_limit(sweep_env
 
 
 # --------------------------------------------------------------------------------------------------------------
-# M4: the deregistered-records phase reads the sparse index
+# The deregistered-records phase reads the sparse index
 # --------------------------------------------------------------------------------------------------------------
 
 def test_m4_the_deregistered_phase_queries_the_index_and_never_scans_the_state_table(sweep_env, mocker):
@@ -138,7 +138,7 @@ def test_m4_a_record_without_the_index_attribute_is_found_only_by_the_backfill(s
 
 
 # --------------------------------------------------------------------------------------------------------------
-# M2: the orphan phase resumes, and matches names exactly
+# The orphan phase resumes, and matches names exactly
 # --------------------------------------------------------------------------------------------------------------
 
 def _orphan_names(count):
@@ -184,7 +184,7 @@ def test_m2_only_names_of_the_form_a_hex_underscore_are_purged(sweep_env):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# M3: a failing step never keeps the others from running
+# A failing step never keeps the others from running
 # --------------------------------------------------------------------------------------------------------------
 
 def test_m3_a_schema_read_that_answers_403_does_not_keep_open_runs_from_being_cleaned(sweep_env, mocker, prune_stub):
@@ -207,7 +207,7 @@ def test_m3_a_failing_step_is_isolated_from_the_next_record(sweep_env, mocker):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# L4: no bodies are queued while the subscriber mappings are off
+# No bodies are queued while the subscriber mappings are off
 # --------------------------------------------------------------------------------------------------------------
 
 def test_l4_no_reconcile_body_is_sent_while_the_subscriber_mappings_are_off(sweep_env, monkeypatch):
@@ -223,7 +223,7 @@ def test_l4_no_reconcile_body_is_sent_while_the_subscriber_mappings_are_off(swee
 
 
 # --------------------------------------------------------------------------------------------------------------
-# M5: a listing too large for a diff
+# A listing too large for a diff
 # --------------------------------------------------------------------------------------------------------------
 
 def test_m5_the_sweep_reports_a_listing_too_large_once_and_leaves_no_flag(sweep_env):
@@ -246,7 +246,7 @@ def test_m5_a_listing_too_large_does_not_set_the_flag_again(diff_env, monkeypatc
 
 
 # --------------------------------------------------------------------------------------------------------------
-# M1: a prune that fails leaves a retry signal
+# A prune that fails leaves a retry signal
 # --------------------------------------------------------------------------------------------------------------
 
 def test_m1_a_failed_removal_prune_keeps_the_signal_and_the_next_diff_repeats_it(diff_env, prune_stub):
@@ -284,7 +284,7 @@ def test_m1_a_read_timeout_of_the_prune_invoke_is_a_prune_invoke_error():
 
 
 # --------------------------------------------------------------------------------------------------------------
-# L1: rows of live but excluded keys do not pin the removal window
+# Rows of live but excluded keys do not pin the removal window
 # --------------------------------------------------------------------------------------------------------------
 
 def test_l1_live_but_excluded_rows_do_not_starve_a_real_removal(diff_env, monkeypatch):

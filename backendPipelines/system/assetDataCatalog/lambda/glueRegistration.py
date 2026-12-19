@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""AWS Glue registration of an asset's tables and its ``file_index`` partition (spec 7.6 steps 1 and 2).
+"""AWS Glue registration of an asset's tables and its ``file_index`` partition (2).
 
 Every function takes the Glue client and the add-on database's name; none builds a client. A Glue name is derived
 here from a validated asset key and a validated table name and from nothing else: no file name, key or schema text
@@ -150,7 +150,7 @@ def _csv_parameters(options: Dict[str, Any]) -> Dict[str, str]:
 
 def check_serde_parameters(table_input: Dict[str, Any]) -> None:
     """Raise ``GlueTableInputInvalid`` unless every SerDe parameter is one printable character (the CSV separator,
-    quote and escape) and the header count is ``"1"`` (review L4)."""
+    quote and escape) and the header count is ``"1"``."""
     descriptor = table_input.get("StorageDescriptor") or {}
     for value in ((descriptor.get("SerdeInfo") or {}).get("Parameters") or {}).values():
         if not isinstance(value, str) or len(value) != 1 or not value.isprintable():
@@ -200,7 +200,7 @@ def _get_table(glue: Any, database_name: str, table_name: str) -> Optional[Dict[
 
 def table_exists(glue: Any, database_name: str, table_name: str) -> bool:
     """Whether Glue holds the table now (``GetTable``). A stored ``TABLE#`` row is not proof: a table deleted out of
-    band, or a database deleted with the add-on (spec 11.4), leaves the row behind (live smoke E, D6)."""
+    band, or a database deleted with the add-on, leaves the row behind."""
     return _get_table(glue, database_name, table_name) is not None
 
 
@@ -302,7 +302,7 @@ def swap_file_index_partition(glue: Any, database_name: str, db_key: str, asset_
 
 
 def delete_table(glue: Any, database_name: str, table_name: str) -> None:
-    """``DeleteTable``; a table that is already gone is not an error (R25)."""
+    """``DeleteTable``; a table that is already gone is not an error."""
     try:
         glue.delete_table(DatabaseName=database_name, Name=table_name)
     except ClientError as error:

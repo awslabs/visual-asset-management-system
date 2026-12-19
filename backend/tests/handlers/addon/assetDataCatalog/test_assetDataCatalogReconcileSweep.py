@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Asset Data Catalog reconcile sweep (Task 44b)."""
+"""The Asset Data Catalog reconcile sweep."""
 
 import base64
 import io
@@ -474,7 +474,7 @@ def test_terminal_open_run_deletes_its_folders_and_clears_matching_pending(sweep
 
 
 def test_the_sweep_heals_a_failed_runs_stuck_pending_marker_and_keeps_the_failure_code(sweep_env, prune_stub):
-    # D22: a failed whole-asset run left its marker. Its openRuns entry carries endedAt, so the sweep removes the entry
+    # A failed whole-asset run left its marker. Its openRuns entry carries endedAt, so the sweep removes the entry
     # and the marker together; the generic code stays, so A1 says failed and not building.
     seed_record(state="enabling", failureReason="DataCatalogRunFailed", openRuns=[entry(run_id="r1", endedAt=NOW - 10)],
                 pendingWholeAssetRunId="r1", pendingWholeAssetReason="capabilityEnabled",
@@ -801,7 +801,7 @@ def test_m23_lifecycle_expiration_is_found_by_the_next_coverage_diff(sweep_env, 
 
 
 # --------------------------------------------------------------------------------------------------------------
-# A dead-lettered launch (throughput item 5)
+# A dead-lettered launch
 # --------------------------------------------------------------------------------------------------------------
 
 def test_a_dead_lettered_launch_is_caught_by_the_next_sweep_pass(sweep_env):

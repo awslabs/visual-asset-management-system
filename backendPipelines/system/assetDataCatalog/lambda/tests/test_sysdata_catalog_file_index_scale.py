@@ -1,12 +1,12 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""P10a review M7 (round 1) and M3 (round 2): the commit merges file_index as a stream whose memory does not grow
+"""The commit merges file_index as a stream whose memory does not grow
 with the row count, and a part above the row bound is refused with a named error before any row is read.
 
-Measured on the developer host (round 3, realistic width: a 60-character key, every string column filled, three
+Measured on the developer host (realistic width: a 60-character key, every string column filled, three
 topics per row), merge alone: 1,000,000 rows 306 MB peak in 1.5 s; 4,000,000 rows 304 MB in 5.4 s; 8,000,000 rows
-304 MB in 10.7 s. The round 2 whole-table merge peaked at 3,983 MB at 2,500,000 rows."""
+304 MB in 10.7 s. The earlier whole-table merge peaked at 3,983 MB at 2,500,000 rows."""
 
 import io
 import json

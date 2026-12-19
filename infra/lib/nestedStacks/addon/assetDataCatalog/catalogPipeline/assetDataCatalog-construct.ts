@@ -73,7 +73,7 @@ import {
 export const CATALOG_EXTRACT_ATTEMPT_SECONDS = 6300;
 export const CATALOG_EXTRACT_STATE_SECONDS = 7200;
 export const CATALOG_STATE_MACHINE_TIMEOUT_SECONDS = 20700;
-/** Attempts of an extraction job whose task failed to start (L-14). */
+/** Attempts of an extraction job whose task failed to start. */
 export const CATALOG_EXTRACT_ATTEMPTS = 3;
 
 /**
@@ -94,7 +94,7 @@ export const CATALOG_LAMBDA_RETRY_INTERVAL_SECONDS = 2;
 export const CATALOG_LAMBDA_RETRY_WAIT_SECONDS = 2 + 4 + 8;
 
 /**
- * The replay retrier of CommitTask (live smoke E, D5). A step after the commit's guard that raises
+ * The replay retrier of CommitTask. A step after the commit's guard that raises
  * (`CommitReplayPending`) is run again from the commit intent, which is idempotent; the handler counts the replays
  * and takes the commit back on the last one, so `CATALOG_COMMIT_REPLAY_ATTEMPTS` equals the handler's
  * `REPLAY_MAX_RETRIES`. A replay does a fixed few DynamoDB, S3, Glue and SQS calls and raises its own name, never a
@@ -210,7 +210,7 @@ export interface AssetDataCatalogConstructProps {
 }
 
 /**
- * The catalog pipeline (spec 7.2):
+ * The catalog pipeline:
  *
  *   CatalogGateTask -> GateOutcomeChoice -> ResolveSchemaTask -> ResolveOutcomeChoice -> ExtractChoice
  *     ExtractChoice ($.itemCount > 0) -> ExtractMap | NoItemsPass -> CommitTask -> CommitOutcomeChoice
@@ -632,7 +632,7 @@ export class AssetDataCatalogConstruct extends Construct {
 
     /**
      * The Fargate extractor: one job definition from the pipeline's own image (`CATALOG_RUN_MODE=batch`), in the
-     * isolated subnets behind the endpoint security group, with its own job role (spec 3.5 "Fargate extractor job
+     * isolated subnets behind the endpoint security group, with its own job role ("Fargate extractor job
      * role") and the infrastructure-fault retry.
      */
     private buildFargateExtractor(
@@ -642,7 +642,7 @@ export class AssetDataCatalogConstruct extends Construct {
     ): BatchFargatePipelineConstruct {
         const config = props.config;
         const storage = props.storageResources;
-        // The batch entry module ships with the extraction task (plan Task 37); until it exists the image's entry
+        // The batch entry module ships with the extraction task; until it exists the image's entry
         // point refuses batch mode with a clear message, and synth warns.
         if (!fs.existsSync(path.join(CATALOG_LAMBDA_DIR, "fargateExtract.py"))) {
             Annotations.of(this).addWarning(

@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Rebuild or append (spec 7.5, AD-02, AF-A11, AF-A12).
+"""Rebuild or append (AD-02, AF-A11, AF-A12).
 
 A touched pipeline-owned table is rebuilt into the run's folder when the run replaces or removes any of its parts,
 changes its columns incompatibly, adds at least as many parts as the table holds, or builds it for the first time;

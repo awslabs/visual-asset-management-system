@@ -28,7 +28,7 @@ from common.validators import id_pattern, validate_asset_id
 from common.workflows import executionLocks as el
 from common.workflows import systemPipelines as sp
 
-# The system trigger value every catalog run is recorded under (L-3). Not passed through the environment.
+# The system trigger value every catalog run is recorded under. Not passed through the environment.
 ASSET_DATA_CATALOG_SYSTEM_TRIGGER = "System-AssetDataCatalog"
 SYSTEM_LAUNCH_SCHEMA_VERSION = 1
 # The launch reasons, in the order of the spec's table. A literal tuple: the pipeline's tests read it with

@@ -1,12 +1,12 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The asset's commit lease (spec 7.5, AD-13): one conditional ``UpdateItem`` on the ``ASSET`` record.
+"""The asset's commit lease (AD-13): one conditional ``UpdateItem`` on the ``ASSET`` record.
 
 The commit, the prune function and the reconciler's re-registration take it; a held lease raises
 ``CommitLeaseHeld`` at once, which the state machine's retrier on CommitTask retries (12 attempts, the machine's time
 budget counts their waits and a single commit attempt). The commit must call ``acquire_commit_lease`` before it does
-any other work (carry-forward assumption (c) of the P9a item cap). The condition string equals the backend's
+any other work (an assumption of the per-run item cap). The condition string equals the backend's
 ``dataCatalogState.acquire_commit_lease`` (a parity test reads it).
 """
 

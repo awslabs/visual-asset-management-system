@@ -1,11 +1,11 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Live smoke H, D10: an ``inPlace`` file overwritten by a version its table no longer reads (a CSV with another
+"""An ``inPlace`` file overwritten by a version its table no longer reads (a CSV with another
 header, a JSON Lines file without the declared keys, a Parquet file with another schema) leaves the older
 version's ``FILE#`` row ``current``, and it stays so after that version is deleted. The run now supersedes that
 row (design 4.2: a ``FILE#`` row is never left ``current`` for a version the table does not hold) and drops the
-file's ``file_index`` row. Each test fails on the round-3 code."""
+file's ``file_index`` row. Each test fails on the code before the fix."""
 
 import pytest
 from moto import mock_aws

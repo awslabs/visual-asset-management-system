@@ -191,8 +191,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
 
         // file_index: one explicit partition per catalogued asset, registered at runtime; each partition
         // carries its own Location. The table itself must have a Location too: Glue refuses to add a
-        // partition to a table without one ("Cannot add partition to a table without location", P10b live
-        // smoke D1). It names an empty prefix of the add-on's own results bucket that nothing writes to
+        // partition to a table without one ("Cannot add partition to a table without location"). It names an empty prefix of the add-on's own results bucket that nothing writes to
         // (Athena writes under `athena/`), so a query that matches no partition reads nothing.
         this.fileIndexTable = new glue.CfnTable(this, "AssetDataCatalogFileIndexTable", {
             catalogId: cdk.Aws.ACCOUNT_ID,
@@ -417,7 +416,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             fargateExtractLogGroup: this.fargateExtractLogGroup,
         });
 
-        // The prune function (spec 6.3): built after the pipeline so it runs the pipeline's image. File sync, asset
+        // The prune function: built after the pipeline so it runs the pipeline's image. File sync, asset
         // sync and the sweep read its name and may invoke it.
         const prune = buildAssetDataCatalogPruneFunction(this, config, {
             storageResources: storage,
@@ -434,7 +433,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         for (const caller of [fileSync, assetSync, sweep]) {
             grantPruneInvoke(caller, prune);
         }
-        // The file subscriber skips the catalog's own object creations before any read (item 7, round 2).
+        // The file subscriber skips the catalog's own object creations before any read.
         fileSync.addEnvironment(
             SELF_WRITER_PRINCIPALS_ENV,
             selfWriterPrincipals([...this.catalogPipeline.writerFunctions, prune], config)

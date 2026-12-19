@@ -87,7 +87,7 @@ def test_partition_and_record_keys():
 
 def test_the_claim_ttl_equals_the_pipelines():
     """The backend holds a literal and the pipeline computes the value (state machine timeout plus 900 s): the two
-    lanes read the same ``openRuns`` entries, so they must agree (C-L2)."""
+    lanes read the same ``openRuns`` entries, so they must agree."""
     import importlib.util
     from pathlib import Path
     path = (Path(__file__).resolve().parents[5]
@@ -388,7 +388,7 @@ def test_delete_partition_retries_unprocessed_items(table):
 
 def test_delete_partition_removes_the_pipeline_records_too(table):
     """Deregistration (asset delete, capability off) removes the pipeline's own records with the rest: failed-file
-    markers, claims and reprocess markers (P10a round 3)."""
+    markers, claims and reprocess markers ."""
     _seed_asset(table)
     for record_key in ("FAILED#" + "a" * 40 + "#v1", "CLAIM#" + "b" * 40 + "#v1#" + "c" * 64,
                        "REPROCESS#" + "d" * 40, "FILE#" + "e" * 40 + "#v1"):

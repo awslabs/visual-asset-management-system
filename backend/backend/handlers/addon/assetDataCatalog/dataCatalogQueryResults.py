@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset Data Catalog query results (spec 9.1 A8) and resolution of result rows to file identities (A9).
+"""Asset Data Catalog query results and resolution of result rows to file identities (A9).
 
 This module holds the pure parts: Athena rows to JSON values, the paging arithmetic, the response budget and the
 mapping of a result row to ``{databaseId, assetId, relativeFileKey, versionId}``. It makes exactly one Athena call
@@ -50,7 +50,7 @@ from .dataCatalogQueryCompiler import MAX_CELL_CHARS
 logger = safeLogger(service_name="DataCatalogQueryResults")
 
 # --------------------------------------------------------------------------------------------------------------
-# Constants (spec 17.15 response budget, 15.1 Athena contract)
+# Constants (response budget, 15.1 Athena contract)
 # --------------------------------------------------------------------------------------------------------------
 
 # A page is built while it stays under this many WIRE bytes (the body counted as the Lambda proxy sends it) and is
@@ -230,7 +230,7 @@ def _get_results(athena: Any, request: Dict[str, Any], least_rows: int) -> Dict[
 
 def read_results_page(athena: Any, record: Dict[str, Any], token: Optional[PagingToken], page_size: int
                       ) -> ResultsPage:
-    """One page of a finished query's results (spec 9.5). Makes one ``GetQueryResults`` call."""
+    """One page of a finished query's results. Makes one ``GetQueryResults`` call."""
     query_id = str(record["queryId"])
     execution_ids = [str(item) for item in (record.get("athenaQueryExecutionIds") or [])]
     if not execution_ids:

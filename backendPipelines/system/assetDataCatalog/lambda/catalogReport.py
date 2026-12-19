@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""``data-catalog-catalog-report.json`` v1 (spec 7.7): the run's human-readable report, kept as a results file.
+"""``data-catalog-catalog-report.json`` v1: the run's human-readable report, kept as a results file.
 
 The counts (``files``, ``carryOverCopies``, ``writesOmitted``, ``outputsManifestOmitted``, ``durationMs``) come
 before the ``skipped``, ``writes`` and ``deletes`` arrays, so they survive when process-output stores only the start

@@ -4,7 +4,7 @@
  */
 
 /**
- * The catalog prune function (plan Task 43): built from the one catalog image, wired to file sync, asset sync and
+ * The catalog prune function: built from the one catalog image, wired to file sync, asset sync and
  * the sweep, and granted exactly the calls `prune_handler.py` makes.
  */
 
@@ -149,7 +149,7 @@ describe("the prune function", () => {
         expect(tableStatement.resources.some((r) => r.endsWith("/a_*"))).toBe(true);
         expect(partitionStatement.resources.some((r) => r.endsWith("/file_index"))).toBe(true);
         expect(tableStatement.actions.some((a) => a.includes("Partition"))).toBe(false);
-        // S3: ListBucketVersions with no condition (R23); PutObject on */catalog/*; no write outside it.
+        // S3: ListBucketVersions with no condition; PutObject on */catalog/*; no write outside it.
         const listVersions = statements.filter((st) =>
             st.actions.includes("s3:ListBucketVersions")
         );

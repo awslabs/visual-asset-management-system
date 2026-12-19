@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Per-asset micro-batching (throughput item 2): at most one catalog run in flight and one waiting per asset, every
+"""Per-asset micro-batching: at most one catalog run in flight and one waiting per asset, every
 upload that arrives meanwhile joins the waiting run, the batching window delays its launch, and no file is lost in
 the races the load test named (a file arriving while the pending run lists the asset, a redelivery, a crash between
 the marker write and the send)."""

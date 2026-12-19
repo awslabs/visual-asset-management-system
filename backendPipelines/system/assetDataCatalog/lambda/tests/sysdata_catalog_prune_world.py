@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""A moto world for the prune function tests (Task 43): a versioned asset bucket, the three tables, a queue, a Glue
+"""A moto world for the prune function tests: a versioned asset bucket, the three tables, a queue, a Glue
 mock that answers ``GetTable`` and ``GetPartition`` from two maps, and a spy over the S3 client.
 
 ``TABLE#`` rows hold asset-relative Locations (``catalog/tables/{t}/{runKey}/``), as the commit writes them; Glue

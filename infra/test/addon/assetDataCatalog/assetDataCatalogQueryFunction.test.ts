@@ -9,8 +9,8 @@
  * starts, observes and stops Athena queries as the caller's scope, so each statement is checked for what it
  * grants and what it does not.
  *
- * Synth cannot prove an action list is sufficient; `planning/.../evidence/iam-derivation.md` derives each
- * statement from the AWS Service Reference and the sandbox smoke exercises each grant.
+ * Synth cannot prove an action list is sufficient; each statement is derived from the AWS Service Reference
+ * and the sandbox smoke exercises each grant.
  */
 
 import { SynthResult, Resource } from "../../support/templateSynth";

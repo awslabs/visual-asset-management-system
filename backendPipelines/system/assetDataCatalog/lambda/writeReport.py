@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""WriteReportTask (spec 7.3, 7.7): write the run's report and its outputs manifest to the run's results path, and
+"""WriteReportTask: write the run's report and its outputs manifest to the run's results path, and
 for a recorded failure the ``execution.status.json`` that marks the execution FAILED with the catalog code.
 
 * A committed (or superseded, or no-change) run writes the report and the manifest, and no status file: the

@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""ResolveSchemaTask (spec 7.3): resolve or infer the schema, list the files, and plan the run.
+"""ResolveSchemaTask: resolve or infer the schema, list the files, and the run.
 
 The run's files are the asset's own: a key that a nested asset's location holds, a key whose path has an empty
 segment, ``catalog/``, previews, reserved folders and folder markers are not files of the run. Keys come from
@@ -9,8 +9,8 @@ segment, ``catalog/``, previews, reserved folders and folder markers are not fil
 
 The step writes four objects under the run's auxiliary prefix, ``catalog-plan/``: the plan items, the hint
 refreshes, the empty-segment skips and the planning schema document. The returned state is small whatever the asset
-holds. When the schema is inferred and its hash changed (spec 5.4 step 4) the step writes the asset's
-``catalog/schema.json`` as a direct stamped write (spec 7.4): ``catalogInference.validated_schema_bytes`` of the
+holds. When the schema is inferred and its hash changed the step writes the asset's
+``catalog/schema.json`` as a direct stamped write: ``catalogInference.validated_schema_bytes`` of the
 planning document with its ``writtenBy`` stamp, and reports the write as ``schema.schemaWrite``. A retry of the step
 finds its own write (the current version names this execution) and reports it without writing again.
 """

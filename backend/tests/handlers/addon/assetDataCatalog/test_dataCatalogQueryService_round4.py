@@ -168,7 +168,7 @@ def test_the_connect_phase_of_every_client_ends_before_the_call_cap():
     for config in (svc._athena_read_config, svc._athena_start_config, svc._dependency_config):
         assert svc.MAX_ENDPOINT_ADDRESSES * config.connect_timeout < svc.CALL_CAP_SECONDS
         assert svc._worst_call_seconds(config) <= svc.CALL_CAP_SECONDS
-    assert svc.MAX_ENDPOINT_ADDRESSES >= 8  # measured for Athena and Glue in round 3
+    assert svc.MAX_ENDPOINT_ADDRESSES >= 8  # measured for Athena and Glue
 
 
 def test_the_model_carries_the_audit_flush_of_the_audit_module():
@@ -254,7 +254,7 @@ def test_more_addresses_than_the_model_are_ended_by_the_cap_as_uncertain(silent,
 
 
 # --------------------------------------------------------------------------------------------------------------
-# R3-M1: an SSL error after delivery
+# An SSL error after delivery
 # --------------------------------------------------------------------------------------------------------------
 
 def test_an_ssl_error_after_the_request_was_delivered_is_uncertain(tmp_path):
@@ -292,7 +292,7 @@ def test_a_start_that_ends_in_an_ssl_error_after_delivery_keeps_the_record_and_t
 
 
 # --------------------------------------------------------------------------------------------------------------
-# R3-M2: a full blackhole on a multi-chunk start, wall clock
+# A full blackhole on a multi-chunk start, wall clock
 # --------------------------------------------------------------------------------------------------------------
 
 def _assets(world, count):

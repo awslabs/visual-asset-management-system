@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Rebuild carry-over, version purge and per-source-file compaction (spec 7.5 steps 2 to 4; AD-02).
+"""Rebuild carry-over, version purge and per-source-file compaction (AD-02).
 
 Part names are ``part-{sourceKey}-{nnnnn}.parquet`` (``catalogLayout.part_name``); the source key is read from the
 name only through ``part_source_key``, which accepts exactly that form. Every deletion names a ``VersionId`` through

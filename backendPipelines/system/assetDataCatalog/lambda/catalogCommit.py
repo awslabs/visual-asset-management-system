@@ -1,9 +1,9 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The commit's S3 half (spec 7.5 steps 2 to 6): ``prepare_commit`` decides rebuild or append per touched table,
+"""The commit's S3 half: ``prepare_commit`` decides rebuild or append per touched table,
 carries kept parts over, purges what the run did not write, compacts per source file, rebuilds ``file_index`` and
-appends. It never calls Glue and writes no catalog-state row except ``appendPendingRunIds``; Task 39 takes the
+appends. It never calls Glue and writes no catalog-state row except ``appendPendingRunIds``; the commit step takes the
 commit lease first, passes the step 1 re-reads (``record``, ``file_rows``, ``table_rows``), registers the tables and
 makes the guarded commit, and writes the run's write list under its auxiliary prefix.
 
@@ -49,15 +49,15 @@ class CommitPlan:
     write_list: List[WriteRecord] = field(default_factory=list)
     appended_tables: List[str] = field(default_factory=list)
     first_append_done: bool = False
-    # The failed-file markers Task 39 writes (one PutItem each) beside the FILE# rows, and the items over the
-    # per-asset marker cap by reason (Task 39 adds them to the ASSET record's failedFilesUncounted).
+    # The failed-file markers the commit step writes (one PutItem each) beside the FILE# rows, and the items over the
+    # per-asset marker cap by reason (the commit step adds them to the ASSET record's failedFilesUncounted).
     failed_rows: List[Dict[str, Any]] = field(default_factory=list)
     failed_overflow: Dict[str, int] = field(default_factory=dict)
 
 
 class ForeignObjectInRunFolder(Exception):
     """An object this execution did not write is in one of its unregistered run folders. Nothing is deleted;
-    Task 39 records the run as ``DataCatalogCommitConflict``. ``keys`` names at most ten of them."""
+    the commit step records the run as ``DataCatalogCommitConflict``. ``keys`` names at most ten of them."""
 
     def __init__(self, keys: List[str]):
         super().__init__("objects this run did not write are in its run folder")
@@ -154,7 +154,7 @@ def _replaced_keys(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[s
 def unfit_in_place_keys(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[str, Any]]]) -> Dict[str, str]:
     """``{relativeFileKey: versionId}`` of ``inPlace`` files this run checked and found unreadable in their live version
     (a header, key set or schema the table no longer reads: ``inPlaceHeaderMismatch``, ``schemaIncompatible``) that
-    still have a ``current`` ``FILE#`` row at another version (live smoke H, D10). An ``inPlace`` table reads the live
+    still have a ``current`` ``FILE#`` row at another version. An ``inPlace`` table reads the live
     object, so the older version's row no longer describes anything the table holds; the failed version gets a
     ``FAILED#`` marker, not a row. An extract table keeps the older version's parts until a run replaces them, so
     only ``inPlaceCheck`` items count."""
@@ -292,7 +292,7 @@ def _prepare_commit(plan: CommitPlan, clients: Dict[str, Any], run: Dict[str, An
 
 def rewrite_file_index(clients: Dict[str, Any], run: Dict[str, Any], plan: CommitPlan,
                        failed_tables: Iterable[str]) -> None:
-    """Write the run's ``file_index`` part again without the tables Glue refused (P10b review H2), so the index never
+    """Write the run's ``file_index`` part again without the tables Glue refused, so the index never
     names a table that is not registered. Called after the table registration and before the partition swap, so the
     run's index folder is still unregistered: the new version replaces the first one, which the purge deletes (this
     execution wrote it), and the write list names the new one."""

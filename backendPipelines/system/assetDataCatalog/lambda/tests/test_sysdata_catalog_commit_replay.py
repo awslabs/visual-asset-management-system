@@ -1,9 +1,9 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""P10b round 3 (live smoke E and the round-2 review): the commit's steps after the guard are replayed, a commit that
+"""The commit's steps after the guard are replayed, a commit that
 cannot finish is taken back, add-on off and on restores the Glue tables, and the Mediums and Lows of the round-2
-static review. Each test fails on the round-2 code."""
+static review. Each test fails on the code before the fix."""
 
 import json
 
@@ -299,7 +299,7 @@ def test_a_tampered_undo_record_cannot_write_another_attribute(make):
                                   {"set": {}, "absent": ["state"], "openRun": dict(entry, executionId="other")})
 
 
-# -- Round 4: D7, the undo's own failures, F15 -------------------------------------------------------------------
+# -- D7, the undo's own failures, F15 -------------------------------------------------------------------
 
 def run_to_undo(world, state):
     for retry in range(world.module.REPLAY_MAX_RETRIES):

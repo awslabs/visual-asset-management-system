@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The run report (spec 7.7): key order, counts before arrays, generations, table entries, caps, skips."""
+"""The run report: key order, counts before arrays, generations, table entries, caps, skips."""
 
 import json
 

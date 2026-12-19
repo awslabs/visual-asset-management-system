@@ -193,7 +193,7 @@ def _wait(message: cl.CatalogLaunchMessageModel, body: str) -> str:
 def _slot_candidates() -> List[int]:
     """The slot indexes read as free (at most 16, in random order), or, when none is free, those whose row is older
     than SLOT_STRANDED_CHECK_SECONDS (executeWorkflow decides whether its holder is lost). Empty: every slot is held,
-    and the launch waits without calling executeWorkflow (throughput item 4). One consistent BatchGetItem; keys it
+    and the launch waits without calling executeWorkflow. One consistent BatchGetItem; keys it
     left unprocessed are read as free, so a throttled read never stops launches."""
     indexes = list(range(slot_count)) if slot_count <= _MAX_SLOT_READS else random.sample(  # nosec B311
         range(slot_count), _MAX_SLOT_READS)

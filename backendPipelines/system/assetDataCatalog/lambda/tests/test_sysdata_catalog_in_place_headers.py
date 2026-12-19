@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 
 """The ``inPlaceCheck`` of a CSV table names the header cells the way inference named the columns and compares
-them by position (live smoke D1, P10a round 3): a header that needs sanitising, such as ``Order ID,Amount ($)``,
+them by position : a header that needs sanitising, such as ``Order ID,Amount ($)``,
 matches the table inference built from it, and a header that no longer matches fails with the non-final
 ``inPlaceHeaderMismatch``."""
 
@@ -126,7 +126,7 @@ def test_an_extract_table_gets_every_column_inference_declared(world, header):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Line ends (review round 3 M2): the CSV line reader ends a line where inference does (\n, \r\n, lone \r).
+# Line ends: the CSV line reader ends a line where inference does (\n, \r\n, lone \r).
 # ---------------------------------------------------------------------------------------------------------------
 
 LINE_ENDS = {

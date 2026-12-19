@@ -69,7 +69,7 @@ def test_the_last_lease_retry_fails_with_the_conflict_code(make):
     assert result["outcome"]["error"] == "DataCatalogCommitConflict"
     assert world.record()["coverageCheckDue"] is True
     assert world.s3.named("put_object") == [] and world.glue.calls == []
-    # The entry stays for the sweep, which deletes the run's unregistered folders (spec 6.9).
+    # The entry stays for the sweep, which deletes the run's unregistered folders.
     assert [r["executionId"] for r in world.record()["openRuns"]] == ["exec-1", EXECUTION]
 
 

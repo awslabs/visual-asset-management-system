@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset Data Catalog query lifecycle (spec 9.1 A4, A6, A7; 9.4, 9.6): start, list-free status, cancel, and the
+"""Asset Data Catalog query lifecycle (A6, A7; 9.4, 9.6): start, list-free status, cancel, and the
 scheduled reaper, and the two reads of a finished query: A8 (results, paged) and A9 (file identities). The pure
 parts of A8 and A9 are in ``dataCatalogQueryResults``.
 
@@ -801,7 +801,7 @@ def _observe(record: Dict[str, Any], cancel_reason: Optional[str] = None,
 
 
 def _takeover(previous_owner_query_id: str, deadline: Optional[_Deadline] = None) -> None:
-    """Stop and record ``CANCELLED`` the query that held an expired slot, before the slot is reused (spec 9.6)."""
+    """Stop and record ``CANCELLED`` the query that held an expired slot, before the slot is reused."""
     record = _get_query_record(previous_owner_query_id)
     if record is None:
         return

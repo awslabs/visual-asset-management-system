@@ -8,12 +8,12 @@ recorded in ``state["outcome"]`` (a gate refusal such as a folder conflict) is a
 ended normally and wrote its reason to the catalog state and the report, so the workflow does not retry it.
 
 A caught error also records the generic ``DataCatalogRunFailed`` code on the asset's record when it holds no
-``failureReason`` (D21), so A1 shows ``failed`` instead of ``building``. Any failure exit, a recorded one included,
-also removes the pending whole-asset markers that name this run (D22).
+``failureReason``, so A1 shows ``failed`` instead of ``building``. Any failure exit, a recorded one included,
+also removes the pending whole-asset markers that name this run.
 
 Every end stamps ``endedAt`` on the run's ``openRuns`` entry when one is still there (a committed run's entry is
 gone, so that is a no-op), so a failed run stops counting against the gate's cap while the entry stays for the
-reconcile sweep (spec 6.9 as amended 2026-12-14). On a caught error the step also releases every extraction claim the run holds (carry-forward hard requirement 3),
+reconcile sweep. On a caught error the step also releases every extraction claim the run holds (carry-forward hard requirement 3),
 so a retry can take the files at once instead of after ``CLAIM_TTL_SECONDS``. A release that fails is logged and
 the token is still reported: the claims then expire, or the reconcile sweep releases them. A run that ends
 ``TIMED_OUT`` or ``ABORTED`` never reaches this step; the sweep releases its claims.
@@ -80,7 +80,7 @@ def _stamp_ended(state) -> None:
 
 def _record_failure(state) -> None:
     """A caught error no step recorded leaves the asset's record ``enabling`` with no ``failureReason``, so A1 says
-    ``building`` for good (D21). The generic code makes it ``failed``; a code a step already recorded stays, and the
+    ``building`` for good. The generic code makes it ``failed``; a code a step already recorded stays, and the
     next successful commit clears it. The record is never created here."""
     database_id, asset_id = state.get("databaseId"), state.get("assetId")
     if state_table is None or not database_id or not asset_id:
@@ -102,7 +102,7 @@ def _run_id(state):
 
 
 def _clear_pending_run(state) -> None:
-    """A run that ended with a failure removes the pending whole-asset markers that name it (D22), so A1 does not say
+    """A run that ended with a failure removes the pending whole-asset markers that name it, so A1 does not say
     ``building`` for a run that is over and the next enable event launches a run of its own. A marker of a newer run is
     left alone."""
     run_id = _run_id(state)

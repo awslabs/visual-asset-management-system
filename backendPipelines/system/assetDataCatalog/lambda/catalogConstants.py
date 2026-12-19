@@ -27,7 +27,7 @@ TERMINAL_EXECUTION_STATUSES = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", "S
 # The `error` vamsExecute sends for a failure no catalog code names.
 TASK_FAILURE_ERROR = "AssetDataCatalogPipelineError"
 
-# The fourteen catalog pipeline codes (spec 9.3 and the D21 generic code).
+# The fourteen catalog pipeline codes (and the generic run failure code).
 ERROR_ASSET_NOT_SET_FOR_DATA_CATALOG = "AssetNotSetForDataCatalog"
 ERROR_CATALOG_FOLDER_CONFLICT = "DataCatalogFolderConflict"
 ERROR_SCHEMA_INCOMPATIBLE = "DataCatalogSchemaIncompatible"
@@ -43,7 +43,7 @@ ERROR_GLUE_CATALOG_ACCESS_DENIED = "DataCatalogGlueCatalogAccessDenied"
 # Another live asset is stored at this asset's location, so no key there can be attributed to one asset.
 ERROR_ASSET_LOCATION_SHARED = "DataCatalogAssetLocationShared"
 # A run that ended on an error no step recorded (the machine's catch-all): the run's end step records this generic code
-# so the asset shows ``failed``, not ``building``, and the next successful run clears it (D21).
+# so the asset shows ``failed``, not ``building``, and the next successful run clears it.
 ERROR_CATALOG_RUN_FAILED = "DataCatalogRunFailed"
 
 CATALOG_ERROR_CODES = (
@@ -87,7 +87,7 @@ STATE_DEREGISTERED = "deregistered"
 CATALOG_LIST_PARTITION = "assetCatalog"
 OPEN_RUNS_MAX = 20
 # The most entries the openRuns list may physically hold. OPEN_RUNS_MAX bounds the ACTIVE runs only (no endedAt and
-# younger than CLAIM_TTL_SECONDS); ended entries stay for the reconcile sweep (spec 6.9, amended 2026-12-14), so the
+# younger than CLAIM_TTL_SECONDS); ended entries stay for the reconcile sweep (amended 2026-12-14), so the
 # list may hold more, up to this bound (an item stays far below DynamoDB's 400 KB at about 200 bytes an entry).
 OPEN_RUNS_PHYSICAL_MAX = 100
 # A file's extraction claim outlives the longest run that can hold it: the state machine's 20,700 s timeout plus 900 s
@@ -114,7 +114,7 @@ REASON_IN_PLACE_NOT_EXCLUSIVE = "inPlaceLocationNotExclusive"
 # The empty-segment paths a run records (the report's skipped cap).
 LISTING_SKIPS_MAX = 1000
 
-# Item results of the Map child (spec 7.3; Tasks 37 and 38). The record passes of the state machine spell the codes
+# Item results of the Map child. The record passes of the state machine spell the codes
 # its Catch and route branches produce (extractTimeout, extractError, fileTooLargeForLambda, skippedClaimed,
 # extractRouteUnknown, fargateJobFailed); the handlers spell the rest.
 ITEM_STATUS_OK = "ok"
@@ -135,7 +135,7 @@ REASON_FARGATE_RESULT_MISSING = "fargateResultMissing"
 REASON_MAP_RESULT_UNREADABLE = "mapResultUnreadable"
 REASON_SCHEMA_INCOMPATIBLE = "schemaIncompatible"
 # The commit refused to merge file_index: the previous part (or the merge) passes FILE_INDEX_READ_BYTES_LIMIT or
-# FILE_INDEX_ROWS_LIMIT. The run fails with this reason (Task 39: DataCatalogCommitFailed); nothing is merged.
+# FILE_INDEX_ROWS_LIMIT. The run fails with this reason (DataCatalogCommitFailed); nothing is merged.
 REASON_FILE_INDEX_TOO_LARGE = "fileIndexTooLarge"
 # An inPlace CSV file whose header, named by the inference rules, no longer gives the table's columns in order:
 # never final (the failed-file marker plans it again), since a schema edit or a corrected file fixes it.

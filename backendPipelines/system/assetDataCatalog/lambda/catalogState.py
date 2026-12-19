@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The catalog-state writes the pipeline makes (spec 4.2, 7.3): the ``ASSET`` record of an asset's partition.
+"""The catalog-state writes the pipeline makes: the ``ASSET`` record of an asset's partition.
 
 Every write is one conditional ``UpdateItem`` or ``PutItem``, so a retried step cannot double-write and a race
 between two writers has one winner. The backend's ``dataCatalogState.py`` owns the same record; the key shape and
@@ -77,7 +77,7 @@ def open_run_is_active(entry: Any, now: int) -> bool:
     ``CLAIM_TTL_SECONDS`` ago. Every recorded exit (the commit, the pipeline end) stamps ``endedAt``; a run that was
     stopped or timed out stamps nothing, and after the claim TTL it cannot still be running (the state machine times
     out at 20,700 s), so it counts as ended. An entry without a readable ``startedAt`` counts as ended. The entry
-    itself stays until the reconcile sweep deletes the run's folders and removes it (spec 6.9)."""
+    itself stays until the reconcile sweep deletes the run's folders and removes it."""
     if not isinstance(entry, dict) or entry.get("endedAt") is not None:
         return False
     started = entry.get("startedAt")
@@ -190,7 +190,7 @@ PENDING_WHOLE_ASSET_ATTRIBUTES = ("pendingWholeAssetRunId", "pendingWholeAssetRe
 
 
 def clear_pending_whole_asset_run(table: Any, database_id: str, asset_id: str, run_id: Optional[str]) -> bool:
-    """Remove the pending whole-asset markers of ``run_id`` once that run ended without committing (D22): a marker
+    """Remove the pending whole-asset markers of ``run_id`` once that run ended without committing: a marker
     left behind makes A1 say ``building`` and makes the next enable event believe a run is on its way. The update is
     conditioned on the marker still naming this run, so a newer run's marker is left alone. ``True`` when removed,
     ``False`` when the marker names another run, is gone, or the record is missing."""
@@ -210,7 +210,7 @@ def clear_pending_whole_asset_run(table: Any, database_id: str, asset_id: str, r
 
 def set_planned_at(table: Any, database_id: str, asset_id: str, run_id: str, now_iso: str) -> bool:
     """Set ``plannedAt`` when the record's pending whole-asset run is ``run_id``: the run has listed the asset, so
-    a later change launches its own run (spec 6.5). ``False`` when the pending run is another run or none."""
+    a later change launches its own run. ``False`` when the pending run is another run or none."""
     try:
         table.update_item(
             Key=asset_record_key(database_id, asset_id),

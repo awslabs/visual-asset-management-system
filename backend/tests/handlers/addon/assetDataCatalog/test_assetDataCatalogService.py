@@ -425,7 +425,7 @@ def test_a1_status_derivation(world, record, expected):
 
 
 def test_a1_enabled_record_committed_before_the_glue_database_is_building(world):
-    """F14: the add-on was switched off and on; the record's last commit is in the deleted database."""
+    """The add-on was switched off and on; the record's last commit is in the deleted database."""
     world.asset()
     world.record(lastCatalogCompletedAt="2026-01-01T00:00:00Z")  # the fake database was created 2026-02-01
     assert _body(_run(_a1()))["catalogStatus"] == "building"
@@ -788,7 +788,7 @@ def test_a3_a_long_tables_listing_does_not_hide_a_foreign_child_or_block_a_clean
 
 
 def test_a3_an_unknown_listing_is_refused_as_a_folder_conflict_and_claims_nothing(world):
-    """Spec 5.5: the check passes only when it can show the folder holds nothing foreign. A tables/ folder whose
+    """The check passes only when it can show the folder holds nothing foreign. A tables/ folder whose
     first 10,000 keys are all folder markers (no schema.json) cannot be shown empty, so A3 answers the
     catalogFolderConflict 400, sends nothing and writes no marker."""
     world.asset()
@@ -1080,7 +1080,7 @@ def test_the_function_environment_names_the_handler_reads_are_seeded():
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Round 2: the schema.json read, stale markers, single-file coalescing
+# The schema.json read, stale markers, single-file coalescing
 # --------------------------------------------------------------------------------------------------------------
 
 SCHEMA_KEY = f"{A}/catalog/schema.json"
@@ -1245,12 +1245,12 @@ def test_the_marker_window_covers_the_launchers_redelivery(world):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Round 3: a refused request never writes a marker, so no concurrent caller is told a run is queued (D1)
+# A refused request never writes a marker, so no concurrent caller is told a run is queued
 # --------------------------------------------------------------------------------------------------------------
 
 def _slow(world, delay=0.25):
     """Hold each S3 read for a moment so that concurrent callers overlap in the pre-flight and the HeadObject,
-    which is where the round-2 code held a claim that a refusal then released."""
+    which is where the earlier code held a claim that a refusal then released."""
     real_list, real_head = world.s3.list_objects_v2, world.s3.head_object
 
     def list_objects_v2(**kwargs):

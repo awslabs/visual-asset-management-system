@@ -1,9 +1,9 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Burst coalescing of the file subscriber's remaining single-file launches (``catalogEdit`` repairs; spec 6.5): the
+"""Burst coalescing of the file subscriber's remaining single-file launches (``catalogEdit`` repairs): the
 60 s window, its restart and the race on it, and absorption by a pending whole-asset run. Uploads are batched per
-asset instead (throughput item 2): every upload joins the asset's one waiting whole-asset run, so a burst, the outputs
+asset instead: every upload joins the asset's one waiting whole-asset run, so a burst, the outputs
 of another workflow and the overwrites of one key all make one run."""
 
 import os
@@ -94,8 +94,8 @@ def test_coalescing_calls_send_whole_asset_run_with_the_context(data_catalog_env
     assert outcomes == ["sent"] * 20 + ["coalesced"] and spy.call_count == 1
     assert spy.call_args.args[2:] == (os.environ["ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"], "db1", "a1", "coalesced",
                                       "2026-11-07T10:00:00Z")
-    assert re.fullmatch(r"[0-9a-f]{32}", asset_record()["pendingWholeAssetRunId"])     # uuid4().hex, R2
-# The whole-asset outcomes after plannedAt (sentUnrecorded for schemaChange, absorbed otherwise) are Task 29's tests.
+    assert re.fullmatch(r"[0-9a-f]{32}", asset_record()["pendingWholeAssetRunId"])     # uuid4().hex
+# The whole-asset outcomes after plannedAt (sentUnrecorded for schemaChange, absorbed otherwise) are the whole-asset launch's tests.
 
 # Review Focus line 4
 def test_twenty_overwrites_of_one_key_make_one_batched_run(data_catalog_env):

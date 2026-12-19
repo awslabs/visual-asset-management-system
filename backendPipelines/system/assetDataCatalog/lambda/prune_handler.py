@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The catalog prune function (spec 6.3, 6.6, 7.4, 7.5, 15.1; RI-19).
+"""The catalog prune function (RI-19).
 
 One Lambda, four operations on one asset, all inside the asset's ``catalog/`` folder:
 
@@ -593,7 +593,7 @@ def _rebuild_index(ctx: _Ctx, rows: Dict[str, Dict[str, Any]], current: Set[str]
 # ---------------------------------------------------------------------------------------------------------------
 
 def _record_pending_reconcile(ctx: _Ctx) -> None:
-    """What ``dataCatalogState.record_pending_whole_asset_run`` writes; the sweep sends the run (spec 6.9)."""
+    """What ``dataCatalogState.record_pending_whole_asset_run`` writes; the sweep sends the run."""
     try:
         ctx.state.update_item(
             Key=catalogState.asset_record_key(ctx.db, ctx.asset),

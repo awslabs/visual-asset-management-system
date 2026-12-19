@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Query scope and authorization for the Asset Data Catalog (spec 8.5, 9.4, 9.5, 9.7).
+"""Query scope and authorization for the Asset Data Catalog.
 
 The API decides every scope with Casbin on every call. Nothing here is derived from the request: a handler
 passes the claims its authorizer produced, the ids from the path and the stored query record, and this module
@@ -25,7 +25,7 @@ builds the one ``CompileScope`` the compiler accepts, or refuses.
   asset they are denied.
 - Logs carry counts and milliseconds, never an id or a key.
 
-CONTRACT FOR THE QUERY HANDLERS (P7b):
+CONTRACT FOR THE QUERY HANDLERS:
 
 1. A whole-database scope names no asset key, so its SQL can read quarantined, just-archived and capability-removed
    assets, and a key-list scope can go stale the same way. Every page of rows and every file resolution (A8, A9)
@@ -67,7 +67,7 @@ from .dataCatalogQueryCompiler import CompileScope, DataCatalogScopeTooLarge
 
 logger = safeLogger(child=True)
 
-# How long the enumeration may run, checked between GSI pages (spec 8.5).
+# How long the enumeration may run, checked between GSI pages.
 ENUMERATION_BUDGET_SECONDS = 5.0
 # One GSI page. It bounds the work between two budget checks, so the budget can be overshot by one page only.
 ENUMERATION_PAGE_LIMIT = 500
@@ -353,7 +353,7 @@ def _authorize_database(claims_and_roles: Dict[str, Any], database_id: str, enfo
 def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mode: str, *, max_assets: int,
                          catalog_table, asset_table_name: str, dynamodb, enforcer=None,
                          clock: Callable[[], float] = time.monotonic) -> ScopeResult:
-    """The scope of a database query for this caller (spec 8.5). Raises ``DataCatalogScopeForbidden`` when the
+    """The scope of a database query for this caller. Raises ``DataCatalogScopeForbidden`` when the
     caller may not read the database or none of its assets, ``DataCatalogScopeTooLarge`` for an aggregate over the
     cap or the budget, and ``DataCatalogScopeUnavailable`` when the scope cannot be decided in full."""
     if mode not in _MODES:

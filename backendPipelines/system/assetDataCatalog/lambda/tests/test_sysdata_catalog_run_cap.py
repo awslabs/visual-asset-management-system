@@ -77,7 +77,7 @@ def test_without_the_extractor_large_files_count_as_lambda_items():
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Carry-forward duties of Tasks 37 and 39 (P9a review round 2, R2-M1), simulated over successive runs: the plan and
+# Carry-forward duties of the extractor and the commit step, simulated over successive runs: the plan and
 # the cap are real, the commit is the row each duty requires. When the commit lands, its own tests replace these.
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -117,7 +117,7 @@ def _files(plan, count):
 
 
 def test_a_follow_up_run_that_is_not_forced_advances_past_the_planned_files():
-    """R2-M1 (b): with a current row per committed file, each non-forced follow-up plans only files not yet run."""
+    """With a current row per committed file, each non-forced follow-up plans only files not yet run."""
     plan = _plan()
     files, rows, seen = _files(plan, 7), {}, []
     for _ in range(4):
@@ -140,7 +140,7 @@ def test_a_reprocess_follow_up_would_plan_the_same_files_again():
 
 
 def test_files_that_keep_failing_do_not_starve_the_rest():
-    """R2-M1 (a): a file whose extraction failed has a ``failed`` row at its version, so the next runs plan the
+    """A file whose extraction failed has a ``failed`` row at its version, so the next runs plan the
     files not yet attempted before it. Without that row the same failing head would fill every run."""
     plan = _plan()
     files, rows, done = _files(plan, 6), {}, []

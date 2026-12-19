@@ -4,7 +4,7 @@
  */
 
 /**
- * The Asset Data Catalog add-on's web ACL rule exclusion (spec 9.8).
+ * The Asset Data Catalog add-on's web ACL rule exclusion.
  *
  * The database routes (A1 to A6) take JSON queries whose literals are caller text, so an operator who adds the
  * SQL injection managed group in block mode would block valid queries on `SQLi_BODY` and

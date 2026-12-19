@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset Data Catalog asset reconciler (SQS consumer, spec 6.1, 6.6, 6.7).
+"""Asset Data Catalog asset reconciler (SQS consumer).
 
 The function reads three kinds of message from its queue ``AssetDataCatalogAssetSyncQueue``:
 
@@ -14,16 +14,16 @@ The function reads three kinds of message from its queue ``AssetDataCatalogAsset
 
 For each asset the reconciler derives the desired state from the live asset row, the archived (``#deleted``) row and
 the capability (``derive_desired_state``), and moves the ``ASSET`` catalog-state record there. This module holds the
-removal half: capability removed, archive and permanent delete (a deregistration, steps 1 to 5 of spec 6.6, taken
+removal half: capability removed, archive and permanent delete (a deregistration, steps 1 to 5, taken
 under the commit lease), the delayed second pass, and the delayed ``deleteSuperseded`` cleanup. The enable half
-(Task 30b: first enable, re-enable after a removal or an archive, re-registration after a new Glue database) is
+(first enable, re-enable after a removal or an archive, re-registration after a new Glue database) is
 ``_enable_asset``; it writes ``enabling``, checks the bucket, the asset location and the ``catalog/`` folder, and then
 either enables an empty asset, re-registers the stored Glue tables under the commit lease, or sends a whole-asset run.
 
 Every state write is conditional on the ``generation`` that was read, so two reconcilers (or a reconciler and a commit)
 never overwrite each other; a lost race is read again, up to ``MAX_RECONCILE_ATTEMPTS`` times, then reported.
 Nothing here deletes an S3 object: a deregistration removes Glue entries and catalog-state rows only, so a user's
-file is never touched, and ``catalog/`` files are kept (D-07) or purged by the asset delete (KF-C6). The enable half
+file is never touched, and ``catalog/`` files are kept or purged by the asset delete (KF-C6). The enable half
 reads S3 (a prefix listing, the ``catalog/`` folder's versions and ``schema.json``) and writes nothing to it.
 
 Logs carry message ids, database and asset ids, execution ids and counts, never a record, a body or an image.
@@ -353,7 +353,7 @@ def _put_state(clients: AssetSyncClients, database_id: str, asset_id: str, recor
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The enable half (Task 30b): none or ``deregistered`` to ``enabled`` (spec 6.6), re-registration, re-enable
+# The enable half: none or ``deregistered`` to ``enabled``, re-registration, re-enable
 # --------------------------------------------------------------------------------------------------------------
 
 # What a stored ``glueTableInput`` must say before it is sent back to Glue: its name, and a Location inside the
@@ -371,14 +371,14 @@ def _enabling_attributes(database_id: str, asset_id: str, instance_id: str) -> D
 
 def _write_enabling(clients: AssetSyncClients, database_id: str, asset_id: str, record: Optional[dict],
                     instance_id: str) -> dict:
-    """Step 1 of spec 6.6: the ``enabling`` record with the catalog keys and the Glue database's instance id.
+    """Step 1: the ``enabling`` record with the catalog keys and the Glue database's instance id.
     No record: a conditional put at generation 1. A record that is not ``enabling`` (or is, for another Glue
     database): one write on its generation, which also clears ``failureReason`` and, after a removal, the
     pending-run markers of the runs that were aborted. Returns the record as written."""
     attributes = _enabling_attributes(database_id, asset_id, instance_id)
     if record is None:
         # ``coverageCheckDue``: a first upload that reached bucket sync before the asset was visible there is dropped
-        # by file sync (``unboundKey``, P11a M4 / R18). The sweep's coverage diff finds it, on its first pass after
+        # by file sync (``unboundKey``). The sweep's coverage diff finds it, on its first pass after
         # this record is written (within ``catalog.reconcileSweepIntervalHours``).
         item = {**_asset_key_of(database_id, asset_id), **attributes, "state": dataCatalogState.STATE_ENABLING,
                 "generation": 1, "dateModified": iso_now(), "coverageCheckDue": True}
@@ -602,7 +602,7 @@ def _reregister(clients: AssetSyncClients, database_id: str, asset_id: str, buck
 def _restore_index_part(clients: AssetSyncClients, database_id: str, asset_id: str) -> bool:
     """The ``file_index`` part is a delete marker (smoke E F3): the prune function copies the newest catalog-stamped
     version into a new run folder. When there is none it records a whole-asset run, which is then sent here (the
-    sweep of Task 44b also sends one). Returns ``True`` when a whole-asset run is on its way."""
+    reconcile sweep also sends one). Returns ``True`` when a whole-asset run is on its way."""
     answer = dataCatalogFileRouting.invoke_prune(
         clients.lambda_client, os.environ["ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME"],
         {"operation": "restoreFileIndex", "databaseId": database_id, "assetId": asset_id,
@@ -624,7 +624,7 @@ def _failed_recently(record: dict) -> bool:
 
 def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, record: Optional[dict],
                   live_row: dict, work: _Work) -> str:
-    """Spec 6.6, none, ``deregistered`` (or ``deregistering``), ``enabling`` or ``enabled`` on another Glue database
+    """None, ``deregistered`` (or ``deregistering``), ``enabling`` or ``enabled`` on another Glue database
     to ``enabled``. Returns one of ``RESULT_UNCHANGED`` (an ``enabled`` record on the current Glue database), or
     ``ENABLE_RESULTS``:
 
@@ -635,13 +635,13 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
     * ``preflightFailed``: the ``catalog/`` folder holds something foreign; ``failureReason``
       ``DataCatalogFolderConflict``.
     * ``leaseHeld``: a commit or prune holds the lease; the record is reported and redelivered.
-    * ``enabledEmpty``: no file to read (no table rows, or an asset unarchived without its files, D11); the record is
+    * ``enabledEmpty``: no file to read (no table rows, or an asset unarchived without its files); the record is
       ``enabled``, no run, and the stored table rows are kept for the run a restored file starts.
     * ``launched`` or ``absorbed``: a whole-asset run was sent (reason ``capabilityEnabled`` for a new asset,
       ``schemaChange`` when ``schema.json`` changed, ``reconcile`` when the stored tables cannot be reused or the
       ``catalog/`` files were archived), or a pending run already covers it. The run's commit sets ``enabled``.
     * ``reregistered``: the stored Glue tables and the ``file_index`` partition were registered again from the
-      kept rows, and the coverage diff (Task 44a) ran to find what changed while the asset was off: it launches
+      kept rows, and the coverage diff ran to find what changed while the asset was off: it launches
       single-file runs (or one coalesced run) for changed files and removes what is gone, so an asset that did not
       change ends ``enabled`` with no run. When the ``file_index`` part had to be restored and the prune function
       recorded a whole-asset run instead, that run is sent and its commit sets ``enabled``."""
@@ -660,7 +660,7 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
     if (state == dataCatalogState.STATE_ENABLING and record.get("catalogInstanceId") == instance_id
             and record.get("failureReason") == FAILURE_RUN_FAILED and record.get("pendingWholeAssetRunId")):
         # The generic code of a failed run whose pending marker is still on the record: no new run could start (the
-        # marker would absorb it), so the code stays instead of being cleared with nothing started (D22). The marker
+        # marker would absorb it), so the code stays instead of being cleared with nothing started. The marker
         # goes with the next commit, or the reconcile sweep removes it; a write after that starts a run.
         return RESULT_ABSORBED
     if (work.cool_down and state == dataCatalogState.STATE_ENABLING and record.get("catalogInstanceId") == instance_id
@@ -697,9 +697,9 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
     nested = fileAttribution.nested_locations_of_asset(clients.asset_table, clients.bucket_table, live_row, bucket)
 
     def launch(reason: str) -> str:
-        """A whole-asset run, or, when the asset has no live file to read, ``enabled`` with no run (spec 6.6 step 5).
+        """A whole-asset run, or, when the asset has no live file to read, ``enabled`` with no run .
         An asset unarchived without its files has its folder marker and files delete-marked: ``executeWorkflow`` would
-        answer 404 for the missing input, which the launcher retries until the dead-letter queue (L-25). The files
+        answer 404 for the missing input, which the launcher retries until the dead-letter queue. The files
         come back through the file subscriber (a restore is an upload to it), which launches the run."""
         if not _asset_has_files(clients.s3, bucket, asset_root, nested):
             # Stored table rows with nothing registered in Glue: say so on the record, so A1 lists no table and a
@@ -760,7 +760,7 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
                      f"call: {exception_log_summary(error)}")
     # The stored tables and the ``file_index`` partition are registered in the current Glue database. A1 compares the
     # time of the last commit with the database's creation; a re-registration that starts no run writes no commit, so
-    # it leaves its own time for A1 to read (D13).
+    # it leaves its own time for A1 to read.
     _put_state(clients, database_id, asset_id, record, dataCatalogState.STATE_ENABLED,
                extra={"tablesRegisteredAt": iso_now()})
     return RESULT_REREGISTERED
@@ -966,7 +966,7 @@ def _audit(operation: str, database_id: str, asset_id: str, failed: bool = False
 
 class _Lease:
     """The commit lease (AD-13) held while Glue and the rows are cleaned, so a commit or prune cannot interleave
-    with the cleanup (P10b M2). A lease another owner holds raises ``CommitLeaseHeld``; the record is redelivered."""
+    with the cleanup. A lease another owner holds raises ``CommitLeaseHeld``; the record is redelivered."""
 
     def __init__(self, clients: AssetSyncClients, database_id: str, asset_id: str):
         self.clients, self.database_id, self.asset_id = clients, database_id, asset_id
@@ -1027,7 +1027,7 @@ def _cleanup_pass(clients: AssetSyncClients, database_id: str, asset_id: str, re
 
 def _deregister(clients: AssetSyncClients, database_id: str, asset_id: str, record: dict, cause: str,
                 gone: bool, work: _Work) -> str:
-    """Spec 6.6 steps 1 to 5. A permanently deleted asset runs the same steps and then deletes the partition; its
+    """A permanently deleted asset runs the same steps and then deletes the partition; its
     record is put in ``deregistering`` first as well, so a commit that is still on its way is refused by its guard."""
     state = record.get("state")
     generation_record = record
@@ -1086,7 +1086,7 @@ def reconcile_asset(database_id: str, asset_id: str, deregister_pass: int = 1, c
     """Move one asset's catalog state to the state its rows ask for. Returns ``"deregistered"`` (steps 1 to 5 ran),
     ``"gone"`` (steps 2 to 4 and ``delete_partition`` ran), ``"cleaned"`` (a second-pass cleanup ran),
     ``"unchanged"`` (nothing to do; nothing is written and Glue is not called), or, for a desired ``enabled`` state,
-    the value of ``_enable_asset`` (Task 30b); ``cool_down`` (set for a reconcile an asset-table write caused) makes an
+    the value of ``_enable_asset``; ``cool_down`` (set for a reconcile an asset-table write caused) makes an
     asset whose last whole-asset run failed minutes ago answer ``coolingDown`` instead of starting another run. A write that loses its generation race is read again, up to
     ``MAX_RECONCILE_ATTEMPTS`` times, then ``ReconcileConflict`` is raised."""
     if not _valid_database_id(database_id) or not _valid_asset_id(asset_id):
@@ -1227,7 +1227,7 @@ def _handle_delete_superseded(raw_body: Any, body: Dict[str, Any]) -> None:
     # Asynchronous: a prune of a large asset can run for 900 s, and a synchronous call would hold this invocation (and
     # the other records of its batch) for that long. The operation is level-triggered and idempotent, a failure to
     # hand it over is reported (the record is redelivered), and a run that fails after it was accepted is repaired
-    # by the next prune or the reconcile sweep, which backs the message up (spec 6.6, 6.9).
+    # by the next prune or the reconcile sweep, which backs the message up.
     response = clients.lambda_client.invoke(
         FunctionName=os.environ["ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME"], InvocationType="Event",
         Payload=json.dumps({"operation": DELETE_SUPERSEDED_KIND, "databaseId": database_id,

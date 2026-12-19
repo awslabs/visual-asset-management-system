@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Review Focus 2 (C10), the whole run: degenerate files beside a good one go through every step on moto; the run
+"""Review Focus 2, the whole run: degenerate files beside a good one go through every step on moto; the run
 commits, writes no status file, and the report lists each degenerate file with its reason."""
 
 import json

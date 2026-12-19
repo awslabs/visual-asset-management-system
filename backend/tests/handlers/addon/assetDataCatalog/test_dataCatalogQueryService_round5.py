@@ -30,7 +30,7 @@ MODULES = ("dataCatalogQueryService.py", "dataCatalogQuerySlots.py")
 
 
 # --------------------------------------------------------------------------------------------------------------
-# R4-H1: the deadline
+# The deadline
 # --------------------------------------------------------------------------------------------------------------
 
 def test_two_threads_in_deadline_scopes_leave_no_deadline_behind():
@@ -88,7 +88,7 @@ def test_an_expired_deadline_refuses_the_call_before_it_reaches_a_worker():
 
 
 # --------------------------------------------------------------------------------------------------------------
-# R4-I1: the shared Table resources
+# The shared Table resources
 # --------------------------------------------------------------------------------------------------------------
 
 USED_TABLE_ACTIONS = ("get_item", "put_item", "update_item", "delete_item")

@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Key derivation for the Asset Data Catalog (spec 4.5). Pure: standard library only, no AWS import, so the
+"""Key derivation for the Asset Data Catalog. Pure: standard library only, no AWS import, so the
 catalog pipeline vendors this file byte for byte (``backendPipelines/system/assetDataCatalog/lambda/
 dataCatalogKeys.py``) and a parity test keeps the two equal.
 
@@ -139,7 +139,7 @@ _CANONICAL_IDENTITY = re.compile(r"^[A-Z0-9]{1,16}:[^\s]{1,256}\Z")
 
 
 def display_content_identity(canonical: str) -> str:
-    """The ``file_index.content_identity`` form (spec 4.4) of a canonical identity: the algorithm lower-cased, the
+    """The ``file_index.content_identity`` form of a canonical identity: the algorithm lower-cased, the
     value unchanged (``CRC64NVME:AbC=`` gives ``crc64nvme:AbC=``). The display form is never compared; raises
     ``ValueError`` for text that is not a canonical identity."""
     if not isinstance(canonical, str) or not _CANONICAL_IDENTITY.fullmatch(canonical):
@@ -169,7 +169,7 @@ def _hash_normalised(node):
 
 
 def schema_hash(parsed_schema: dict) -> str:
-    """The ``schemaHash`` of spec 5.3: sha256 of the canonical form of a parsed ``schema.json`` with
+    """The ``schemaHash``: sha256 of the canonical form of a parsed ``schema.json`` with
     ``writtenBy``, every ``description`` and every column ``role`` removed, defaults filled (``nullable``
     true, ``csv.header`` true for a CSV table), tables sorted by ``name`` and each ``match`` and ``topics``
     sorted. Column order is kept (it is meaningful for CSV). Canonical JSON has sorted keys, no whitespace and

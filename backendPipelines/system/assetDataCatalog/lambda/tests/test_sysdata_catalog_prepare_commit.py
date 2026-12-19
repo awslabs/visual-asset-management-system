@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""prepare_commit: the write list, rebuild versus append Locations, R25 cases and the conditional-copy flag (moto
+"""prepare_commit: the write list, rebuild versus append Locations, rename cases and the conditional-copy flag (moto
 S3 with versioning and moto DynamoDB)."""
 
 import pytest

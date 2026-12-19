@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Hive type parser of the Asset Data Catalog (spec 5.2, 8.3 C2)."""
+"""The Hive type parser of the Asset Data Catalog (C2)."""
 
 import ast
 from pathlib import Path

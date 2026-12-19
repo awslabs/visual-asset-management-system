@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Round-2 regressions of the P6b review: the reviewer's own hostile corpus and renderer mutations, the calendar and
+"""The reviewer's own hostile corpus and renderer mutations, the calendar and
 text edge cases that raised an unhandled exception, the scope that must fail closed, and the keys module."""
 
 import json
@@ -101,7 +101,7 @@ def test_the_renderer_refuses_a_lone_surrogate_even_without_the_body_parser():
             call()
 
 
-# ---- calendar and number edges (M2) ---------------------------------------------------------------------------
+# ---- calendar and number edges ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("value", ["0001-01-01T00:00:00+05:00", "9999-12-31T23:59:59-05:00",
                                    "0001-01-01T00:00:00+23:59", "9999-12-31T23:59:59-23:59"])
@@ -201,7 +201,7 @@ def test_a_renderer_that_raises_something_else_is_still_a_400(monkeypatch):
             cq.render_literal(5, parse_hive_type("bigint"))
 
 
-# ---- C13 derives each parameter's kind and value from the request (M1) -----------------------------------------
+# ---- C13 derives each parameter's kind and value from the request -----------------------------------------
 
 MUTATIONS = [
     ("string: quotes not doubled", {"_render_string": lambda v: "'" + v + "'"}, cmp("s", "it's ok")),
@@ -276,7 +276,7 @@ def test_expected_parameters_come_from_the_request_and_the_column_types():
     assert expected[7].value.isoformat() == "2026-01-02T03:04:05.678000+00:00"
 
 
-# ---- the scope fails closed (M4) ------------------------------------------------------------------------------
+# ---- the scope fails closed ------------------------------------------------------------------------------
 
 def test_a_database_scope_without_asset_keys_is_refused():
     for arguments in ({}, {"asset_keys": None}, {"asset_keys": ()}, {"asset_keys": []}, {"asset_keys": "a" * 32},
@@ -315,7 +315,7 @@ def _fi_request():
     return request
 
 
-# ---- keys module (L1, M3) ---------------------------------------------------------------------------------------
+# ---- keys module ---------------------------------------------------------------------------------------
 
 def test_a_schema_hash_with_a_trailing_newline_is_refused():
     good = "a" * 64
@@ -333,7 +333,7 @@ def test_schema_hash_of_unencodable_text_is_a_value_error_not_a_unicode_error():
     assert not isinstance(caught.value, UnicodeError)
 
 
-# ---- page sizes (L5) --------------------------------------------------------------------------------------------
+# ---- page sizes --------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("model", [DataCatalogQueryResultsRequestModel, DataCatalogResolveRequestModel])
 def test_page_size_is_an_integer_or_a_digit_string(model):

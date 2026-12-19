@@ -2,7 +2,7 @@
 
 Every class derives from ``DataCatalogAPIError``, a ``BusinessLogicError`` that the ``data-catalog``
 commands catch and report. The class names are what ``--json-output`` and the MCP tools report as
-``error_type``; ``error_code`` is the ``code`` of the API's error body (spec 9.3).
+``error_type``; ``error_code`` is the ``code`` of the API's error body.
 """
 
 from typing import Optional

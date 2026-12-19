@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset Data Catalog file subscriber (SQS consumer, spec 6.1, 6.2).
+"""Asset Data Catalog file subscriber (SQS consumer).
 
 Bucket sync forwards each S3 event of a catalog-enabled bucket to this function's queue. Each ``s3`` unit is
 routed by ``dataCatalogFileRouting.route_s3`` and its actions applied here: a single-file launch, a whole-asset
@@ -83,7 +83,7 @@ OPERATION_RESTORE_FILE_INDEX = "restoreFileIndex"
 AUDIT_ACTION = "assetDataCatalogFileSync"
 
 # The catalog's own writer functions as S3 event principals (`AWS:<role id>:<function name>`, from the stack); an
-# object creation by one of them is skipped before any read (throughput item 7). Empty: nothing is skipped early.
+# object creation by one of them is skipped before any read. Empty: nothing is skipped early.
 SELF_WRITER_PRINCIPALS = frozenset(
     p for p in os.environ.get("ASSET_DATA_CATALOG_SELF_WRITER_PRINCIPALS", "").split(",") if p)
 SELF_WRITE_SCHEMA_SUFFIX = "catalog/schema.json"

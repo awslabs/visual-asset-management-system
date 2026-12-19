@@ -1,8 +1,8 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Round-2 regressions: no key can end a run (H1), what inference leaves out is reported (M3), the bundle declares no
-metadata input (M2) and the start failure cause is fixed text (L3). Several cases are the reviewer's probes."""
+"""Round-2 regressions: no key can end a run, what inference leaves out is reported, the bundle declares no
+metadata input and the start failure cause is fixed text. Several cases are the reviewer's probes."""
 
 import json
 import random
@@ -146,7 +146,7 @@ def test_a_data_error_in_the_plan_is_a_recorded_failure(world):
     assert "itemCount" not in result
 
 
-# ---- M3: what inference leaves out is reported
+# ---- What inference leaves out is reported
 
 def test_inference_skips_and_unmatched_files_are_reported(world):
     world.put("a1/data/ok.csv", CSV)
@@ -178,7 +178,7 @@ def test_resolution_keeps_the_inference_skips(world):
     assert user.skipped == [] and user.skipped_total == 0
 
 
-# ---- L3: the start failure cause
+# ---- The start failure cause
 
 def test_a_start_failure_sends_fixed_text(monkeypatch):
     from unittest.mock import MagicMock

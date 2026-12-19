@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The ``file_index`` table's single part (spec 4.4, 7.5 step 5): previous rows minus replaced and removed files,
+"""The ``file_index`` table's single part: previous rows minus replaced and removed files,
 plus this run's rows, written as ``catalog/tables/file_index/{runKey}/part-all-00000.parquet``.
 
 ``FILE_INDEX_COLUMNS`` is the pipeline's copy of the infra list (``fileIndexColumns.ts``, which a parity test reads),
@@ -35,7 +35,7 @@ FILE_INDEX_COLUMNS: Tuple[Tuple[str, str], ...] = (
 FILE_INDEX_PART = "part-all-00000.parquet"
 # The most bytes and rows of a previous file_index part the commit reads. The commit merges it as a stream
 # (``merge_file_index_streaming``: one batch of STREAM_BATCH_ROWS rows at a time), so its memory does not grow with
-# the row count; the row bound is the time bound instead. Measured (round 3, realistic row width, see
+# the row count; the row bound is the time bound instead. Measured (realistic row width, see
 # ``tests/test_sysdata_catalog_file_index_scale.py``) with the peak resident memory well under 70 % of the 4,096
 # MB commit function and the merge well inside its 900 s timeout; above either bound the commit fails with
 # ``FileIndexTooLarge``, named, never by running out of memory or time.
@@ -50,7 +50,7 @@ _CONVERT = [converter(parse_hive_type(kind)) for _, kind in FILE_INDEX_COLUMNS]
 class FileIndexTooLarge(Exception):
     """The previous or merged ``file_index`` passes ``FILE_INDEX_READ_BYTES_LIMIT`` or ``FILE_INDEX_ROWS_LIMIT``.
     ``reason`` is ``fileIndexTooLarge``; ``bound`` names the limit (``rows`` or ``bytes``) and ``limit`` its value,
-    so the run's outcome can name the documented ceiling. Task 39 records it as the run's
+    so the run's outcome can name the documented ceiling. The commit step records it as the run's
     ``DataCatalogCommitFailed`` with this reason; it is never an out-of-memory end."""
 
     reason = REASON_FILE_INDEX_TOO_LARGE

@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Asset Data Catalog query compiler (spec 8.2 to 8.6): a validated DSL request becomes Athena SQL text plus
+"""The Asset Data Catalog query compiler: a validated DSL request becomes Athena SQL text plus
 ``ExecutionParameters``.
 
 Pure apart from ``resolve_table``'s one Glue call. This module is the main injection defence of the add-on, so the
@@ -15,7 +15,7 @@ rules below are the contract and each has a test:
   a parameter as an expression, so the compiler never relies on binding: each rendered literal is quoted and
   escaped here, and ``verify_compiled`` re-reads each one as exactly one literal token whose kind and value the
   request and the column type explain (not the renderer).
-* ``verify_compiled`` (C13) re-reads the compiled text with a hand-written tokenizer and compares it with the
+* ``verify_compiled`` re-reads the compiled text with a hand-written tokenizer and compares it with the
   token sequence ``expected_chunk_tokens`` derives from the request and the scope alone, which calls no renderer.
   Any difference fails closed with ``DataCatalogCompilerSelfCheckError`` (500, logged by ``sqlSha256``).
 """
@@ -59,7 +59,7 @@ FILE_INDEX_TABLE = "file_index"
 ATHENA_CATALOG = "AwsDataCatalog"
 TABLE_CACHE_SECONDS = 60
 
-# Function allow-list (C8) and the fixed keywords a compiled statement may hold.
+# Function allow-list and the fixed keywords a compiled statement may hold.
 ALLOWED_FUNCTIONS = ("count", "sum", "min", "max", "avg", "approx_distinct", "contains", "element_at", "strpos",
                      "substr", "length", "json_format", "CAST", "TRY_CAST", "to_iso8601")
 ALLOWED_KEYWORDS = frozenset((
@@ -185,7 +185,7 @@ class CompiledQuery:
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Glue table resolution (C1, C2)
+# Glue table resolution
 # --------------------------------------------------------------------------------------------------------------
 
 def _is_wide(hive: HiveType) -> bool:
@@ -247,7 +247,7 @@ def resolve_table(glue_client, glue_database: str, logical_name: str, glue_table
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Literal renderers (C4, C5, spec 8.2 and 8.4)
+# Literal renderers
 # --------------------------------------------------------------------------------------------------------------
 
 def _invalid(message: str) -> DataCatalogQueryInvalid:
@@ -409,7 +409,7 @@ def _render_literal(value: Any, hive: HiveType) -> str:
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Reference resolution and the operator matrix (C4)
+# Reference resolution and the operator matrix
 # --------------------------------------------------------------------------------------------------------------
 
 def _q(name: str) -> str:
@@ -487,7 +487,7 @@ class _Emitter:
 
 
 def _wrap_projection(sql: str, hive: HiveType) -> Tuple[str, str]:
-    """C9: the projected expression and the type name the response reports."""
+    """The projected expression and the type name the response reports."""
     if hive.kind in ("string", "binary"):
         return f"substr({sql}, 1, {SQL_CELL_CHARS})", "string" if hive.kind == "string" else "binary"
     if hive.kind in ("array", "map", "struct"):
@@ -822,7 +822,7 @@ def _chunk_keys(scope: CompileScope) -> List[Optional[Tuple[str, ...]]]:
 
 def compile_query(request: DataCatalogQueryRequestModel, table: ResolvedTable, scope: CompileScope, *,
                   reuse_max_age_minutes: int) -> CompiledQuery:
-    """Compile a validated request for one resolved table and one scope. Deterministic (C11)."""
+    """Compile a validated request for one resolved table and one scope. Deterministic."""
     if request.table != table.logical_name:
         raise DataCatalogCompilerError("the request names another table than the resolved one")
     if table.logical_name == FILE_INDEX_TABLE:
@@ -871,7 +871,7 @@ def compile_query(request: DataCatalogQueryRequestModel, table: ResolvedTable, s
         chunks=tuple(chunks), columns=tuple(compiler.columns), hidden=dict(compiler.hidden),
         aliases=tuple(compiler.visible_aliases + compiler.hidden_aliases), warnings=tuple(warnings),
         reuse_eligible=reuse_eligible, sql_sha256=sql_sha256, limit=request.limit, mode=request.mode)
-    # C13: the last step. The independent token walk and the re-read of the text and of each parameter must agree.
+    # The last step. The independent token walk and the re-read of the text and of each parameter must agree.
     expected = [expected_chunk_tokens(request, table, scope, keys, reuse_eligible=reuse_eligible)
                 for keys in chunk_keys]
     verify_compiled(compiled, table, scope, expected, expected_parameters(request, table, scope))
@@ -879,7 +879,7 @@ def compile_query(request: DataCatalogQueryRequestModel, table: ResolvedTable, s
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The Athena call (C14)
+# The Athena call
 # --------------------------------------------------------------------------------------------------------------
 
 def start_query_execution_kwargs(compiled: CompiledQuery, chunk: CompiledChunk, *, query_id: str, workgroup: str,
@@ -904,7 +904,7 @@ def start_query_execution_kwargs(compiled: CompiledQuery, chunk: CompiledChunk, 
 
 
 # --------------------------------------------------------------------------------------------------------------
-# C13: the tokenizer self-check
+# The tokenizer self-check
 # --------------------------------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)

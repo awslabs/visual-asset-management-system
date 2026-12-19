@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Message decoding for the catalog extractor: ROS 2 (CDR), ROS 1, protobuf and JSON messages of MCAP and bag
-files (spec 5.4). Message bytes and definitions are untrusted: definitions are parsed as text (ROS) or with the
+files. Message bytes and definitions are untrusted: definitions are parsed as text (ROS) or with the
 protobuf descriptor parser, payloads with fixed-layout readers that check every length against the bytes left, and
 nothing is evaluated or generated as code. A payload that does not decode raises ``MessageDecodeError``; the caller
 keeps the message's envelope columns and leaves the decoded columns null.
