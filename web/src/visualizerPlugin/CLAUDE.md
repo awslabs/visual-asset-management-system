@@ -521,6 +521,16 @@ When adding a viewer that needs `eval`, add the feature-flag gate and update the
 
 ---
 
+## Gaussian Splat Orientation
+
+A Gaussian splat in `.ply`, `.sog` or `.splat` is stored in PLY space, where +Y points down, and splat
+tools display that space rotated 180 degrees about Z: SuperSplat and the PlayCanvas viewer that
+splat-transform writes both call `entity.setLocalEulerAngles(0, 0, 180)`, and splat-transform labels the
+space `Transform.PLY`. The PlayCanvas Gaussian Splat viewer does the same
+(`PlayCanvasGaussianSplatViewerPlugin/splatOrientation.ts`). A splat that looks upside down in a viewer
+is fixed in that viewer, not in the pipeline that wrote it: the Splat Toolbox exports follow the
+convention, and rotating them would turn them upside down in SuperSplat and in every tool outside VAMS.
+
 ## A Framed Viewer Must Not Receive a Signed URL in the Query String
 
 A presigned Amazon S3 URL is a bearer credential: anyone holding it can read the object until it
