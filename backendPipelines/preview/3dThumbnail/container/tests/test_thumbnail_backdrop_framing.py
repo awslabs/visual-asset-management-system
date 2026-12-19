@@ -186,7 +186,7 @@ def _rivets(points):
     return [_box((x - _RIVET / 2, y - _RIVET / 2, 0.0), (x + _RIVET / 2, y + _RIVET / 2, _RIVET)) for x, y in points]
 
 
-# The scenes of the #1637 plan (Z-up): sheet first, then its content, and whether the sheet is a backdrop.
+# The scenes of #1637 (Z-up): sheet first, then its content, and whether the sheet is a backdrop.
 SPREAD_SCENES = {
     # The issue: two 10 m models 600 m apart on a 2,000 m ground.
     "two_models_600m_apart_on_2000m": ([_z_ground(1000, 1000), _cube(10, -300, 0, 5), _cube(10, 300, 0, 5)], True),
@@ -221,7 +221,7 @@ class TestSpreadObjects:
     leaving most of the sheet empty, it is a backdrop."""
 
     @pytest.mark.parametrize("name", sorted(SPREAD_SCENES))
-    def test_the_plan_scenes(self, name):
+    def test_the_issue_scenes(self, name):
         scene, backdrop = SPREAD_SCENES[name]
         assert scene_parts.backdrop_parts(scene).tolist() == [backdrop] + [False] * (len(scene) - 1)
 
@@ -305,6 +305,31 @@ class TestSpreadObjects:
             elapsed = time.perf_counter() - start
             assert bool(mask[0]) is backdrop and not mask[1:].any()
             assert elapsed < 1.0, f"{elapsed:.2f} s"
+
+    def test_grouping_four_thousand_overlapping_parts_is_fast(self):
+        """The worst case for the pair list: 4,096 1 m cubes 1 mm apart, every box overlapping every
+        other, on a 20 m ground (4x their 5.1 m extent, so the objects are grouped). The pairs already in
+        one group are dropped before they are listed, so only the first block lists every pair: the
+        grouping allocates under 20 MiB (about 9 MiB; 41 MiB with 512-part blocks and no such drop)."""
+        import time
+        import tracemalloc
+
+        content = [_cube(1, 0.001 * i, 0.0, 0.5) for i in range(4096)]
+        bounds = np.asarray(content, dtype=float)
+        scene_parts._largest_object(bounds[:10], 5.0)  # the first call imports scipy's graph module
+        tracemalloc.start()
+        try:
+            largest = scene_parts._largest_object(bounds, 5.095)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        start = time.perf_counter()
+        mask = scene_parts.backdrop_parts([_z_ground(10, 10)] + content)
+        elapsed = time.perf_counter() - start
+        assert largest == pytest.approx(5.095)
+        assert peak < 20 * 2 ** 20, f"{peak / 2 ** 20:.1f} MiB"
+        assert not mask.any()
+        assert elapsed < 1.0, f"{elapsed:.2f} s"
 
 
 def _corners(box):

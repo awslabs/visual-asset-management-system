@@ -66,7 +66,7 @@ CENTRE_SHARE = 0.25
 BACKDROP_SPREAD_SCALE = 2.0
 OBJECT_GAP_SHARE = 0.01
 MAX_OBJECT_PARTS = 4096
-_OBJECT_BLOCK = 512
+_OBJECT_BLOCK = 128
 # A room or environment box is a set of sheets (a floor and walls, often a ceiling) around the content, each
 # only a few times its size, so the BACKDROP_SCALE rule keeps them all and the camera sees the outside of
 # the box (#1427). Sheets are an enclosure when at least ENCLOSURE_MIN_SHEETS of them, in at least
@@ -261,8 +261,10 @@ def _largest_object(bounds, content_largest):
     """The largest extent of an object among the content parts in ``bounds``: a group of parts whose
     boxes touch, within ``OBJECT_GAP_SHARE`` of ``content_largest`` (the connected components of the
     box-overlap graph). None for more than ``MAX_OBJECT_PARTS`` parts. Each block of ``_OBJECT_BLOCK``
-    parts is compared in one vectorised pass with itself and the parts after it, and its links are
-    merged into the groups found so far, so memory is bounded by one block's comparison."""
+    parts is compared in one vectorised pass with itself and the parts after it, and its links between
+    parts not yet in one group are merged into the groups found so far. One block lists at most
+    ``_OBJECT_BLOCK`` x ``MAX_OBJECT_PARTS`` pairs (524,288), which bounds the memory when every box
+    overlaps every other."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
@@ -271,21 +273,21 @@ def _largest_object(bounds, content_largest):
         return None
     half_gap = OBJECT_GAP_SHARE * content_largest / 2.0
     lo, hi = bounds[:, :3] - half_gap, bounds[:, 3:] + half_gap
-    # labels[i] is the group of part i; a group's number is that of one of its parts.
+    # labels[i] is the group of part i; parts of one group share a number, and numbers below n may go unused.
     labels = np.arange(n)
     for start in range(0, n, _OBJECT_BLOCK):
         block = slice(start, start + _OBJECT_BLOCK)
         # The links are symmetric, so a block is compared only with itself and the parts after it.
-        touch = np.ones((len(labels[block]), n - start), dtype=bool)
+        # A pair already in one group adds nothing, so it is dropped before the pairs are listed.
+        touch = labels[block, None] != labels[None, start:]
         for axis in range(3):
             touch &= lo[block, None, axis] <= hi[None, start:, axis]
             touch &= lo[None, start:, axis] <= hi[block, None, axis]
         rows, cols = np.nonzero(touch)
-        a, b = labels[rows + start], labels[cols + start]
-        link = a != b
-        if not link.any():
+        if not len(rows):
             continue
-        graph = coo_matrix((np.ones(int(link.sum()), dtype=np.float32), (a[link], b[link])), shape=(n, n))
+        a, b = labels[rows + start], labels[cols + start]
+        graph = coo_matrix((np.ones(len(rows), dtype=np.float32), (a, b)), shape=(n, n))
         _, merged = connected_components(graph, directed=False)
         labels = merged[labels]
     groups = int(labels.max()) + 1
