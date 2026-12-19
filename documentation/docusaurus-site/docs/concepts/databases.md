@@ -102,7 +102,7 @@ Use extension restrictions alongside metadata schema restrictions for comprehens
 A database decides which [asset capabilities](assets.md#asset-capabilities) its assets may carry. Two lists on the database hold the decision:
 
 -   `allowedAssetCapabilities` -- the capabilities an asset in the database may have. A database without the list, or with an empty one, allows none.
--   `defaultAssetCapabilities` -- the allowed capabilities that a new asset gets when its create request does not name any. It is a subset of the allowed list.
+-   `defaultAssetCapabilities` -- the allowed capabilities that a new asset gets when its create request does not name any. It is a subset of the allowed list. A default applies to every new asset in the database, whatever the creator's rights on the route that governs the capability: the route is checked once, when an editor adds the capability to the defaults, and not again for each creator.
 
 How the lists start:
 

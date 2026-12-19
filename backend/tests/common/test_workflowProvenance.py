@@ -87,10 +87,10 @@ class TestWorkflowProvenance:
         assert chaining_allows_trigger("wf2", source, writer, False) is False
 
     def test_a_unicode_asset_id_is_refused_by_botocore_before_any_request(self):
-        """U-CE-05 expected S3 user metadata to accept a non-ASCII `assetid`. It does not: botocore's
+        """The design expected S3 user metadata to accept a non-ASCII `assetid`. It does not: botocore's
         client-side validation refuses the call (ParamValidationError), so a direct write for such an
-        asset cannot carry the stamp as the helper builds it. The helper stays as planned; the finding
-        is in planning/feature-2530-dc-p2a-helpers/handoffs/findings.md. A fix (a different stamp for
+        asset cannot carry the stamp as the helper builds it. The helper stays as designed.
+        A fix (a different stamp for
         such ids) changes this test."""
         from botocore.exceptions import ParamValidationError
         s3 = boto3.client("s3", region_name="us-east-1", aws_access_key_id="testing",

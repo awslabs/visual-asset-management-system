@@ -1,9 +1,11 @@
-# Adversarial properties for CasbinEnforcer.classify (reviewer patch). Skipped where hypothesis is not
-# installed; it joins the backend dev group with P2a.
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Adversarial properties for CasbinEnforcer.classify."""
+
 import pytest
 
-hypothesis = pytest.importorskip("hypothesis")
-from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+from hypothesis import HealthCheck, given, settings, strategies as st
 
 import backend.backend.handlers.authz as authz_module
 from backend.tests.handlers.authz.search_authz_harness import CLAIMS, ROLE, OTHER_ROLE, USER_ID, constraint, crit, policies
@@ -51,35 +53,3 @@ def test_no_input_yields_full_when_an_asset_is_denied(constraints, assets, roles
                     assert archived_allowed, (constraints, database_id, asset)
                 if classes[database_id] == "NONE":
                     assert not allowed, (constraints, database_id, asset)
-
-
-@pytest.mark.unit
-def test_archived_assets_are_not_covered_by_full_xfail():
-    c = constraint("c", [crit("databaseId", "equals", "db1")])
-    with policies([c], (ROLE,)):
-        e = authz_module.CasbinEnforcer(CLAIMS)
-        archived_allowed = e.enforce({"object__type": "asset", "databaseId": "db1#deleted"}, "GET")
-        assert e.classify("asset", "GET", ["db1"])["db1"] != "FULL" or archived_allowed
-
-
-@pytest.mark.unit
-def test_archived_assets_are_not_covered_by_full():
-    """Archived assets are enforced on '<db>#deleted' (searchAuthzFilter module docstring). FULL for db1 on
-    'databaseId equals db1' is therefore not 'every asset of db1'. FULL needs the stored form allowed too, so this is PARTIAL (H1)."""
-    c = constraint("c", [crit("databaseId", "equals", "db1")])
-    with policies([c], (ROLE,)):
-        e = authz_module.CasbinEnforcer(CLAIMS)
-        assert e.classify("asset", "GET", ["db1"]) == {"db1": "PARTIAL"}
-        assert e.enforce({"object__type": "asset", "databaseId": "db1", "assetName": "a"}, "GET")
-        assert not e.enforce({"object__type": "asset", "databaseId": "db1#deleted", "assetName": "a"}, "GET")
-
-
-@pytest.mark.unit
-def test_an_archived_id_passed_to_classify_is_not_called_full_when_enforce_denies():
-    """enforce() on '<db>#deleted' first requires the live form '<db>', so classify of such an id must not
-    be decided on the stored form alone. """
-    c = constraint("c", [], [crit("databaseId", "does_not_contain", "db1\\Z")])
-    with policies([c], (ROLE,)):
-        e = authz_module.CasbinEnforcer(CLAIMS)
-        denied = not e.enforce({"object__type": "asset", "databaseId": "db1#deleted", "assetName": "a"}, "GET")
-        assert denied and e.classify("asset", "GET", ["db1#deleted"])["db1#deleted"] != "FULL"

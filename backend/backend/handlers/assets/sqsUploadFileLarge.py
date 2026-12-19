@@ -18,7 +18,7 @@ from customLogging.auditLogging import log_file_upload, audited_handler
 from common.dynamodb import to_update_expr
 from common.assetLocations import contains, held_objects, legacy_location_in_key
 from common.fileAttribution import nested_locations_for_asset_type
-from common.s3 import validateS3AssetExtensionsAndContentType, list_all_objects, is_object_version_archived, region_routing_s3_client, region_routing_s3_resource, register_bucket_region
+from common.s3 import validateS3AssetExtensionsAndContentType, uploadHeaderIsExecutable, UPLOAD_EXECUTABLE_REFUSAL, list_all_objects, is_object_version_archived, region_routing_s3_client, region_routing_s3_resource, register_bucket_region
 from common.assetProvenance import asset_change_provenance
 from common.s3MetadataKeys import (
     ASSET_ID_METADATA_KEY,
@@ -921,6 +921,11 @@ def validate_and_move_large_file(file_info: Dict[str, Any], correlation_ids: Dic
         logger.info(f"Validating and moving file {relative_key} from {temp_s3_key} to {final_s3_key}")
 
         # Validate file content type and check for malicious executables (in the source bucket).
+        if uploadHeaderIsExecutable(source_bucket, temp_s3_key):
+            logger.error(f"File {relative_key} refused: file content is an executable")
+            file_info['rejectReason'] = UPLOAD_EXECUTABLE_REFUSAL
+            delete_s3_object(source_bucket, temp_s3_key)
+            return False
         if not validateS3AssetExtensionsAndContentType(source_bucket, temp_s3_key):
             logger.error(f"File {relative_key} contains a potentially malicious executable type object")
             # Delete the uploaded file
@@ -1445,8 +1450,9 @@ def process_large_file(file_info: Dict[str, Any], correlation_ids: Dict[str, str
         if not validate_and_move_large_file(file_info, correlation_ids):
             logger.error(f"Step 2 rejected: file validation - {correlation_str}")
             cleanup_failed_processing(file_info, correlation_ids)
-            audit_rejected_large_file(file_info, correlation_ids, "File type or extension not allowed")
-            record_file_outcome(file_info, False, loc.REASON_BLOCKED)
+            reject_reason = file_info.get('rejectReason')
+            audit_rejected_large_file(file_info, correlation_ids, reject_reason or "File type or extension not allowed")
+            record_file_outcome(file_info, False, reject_reason or loc.REASON_BLOCKED)
             return False
 
         step2_duration = (utc_now() - step2_start).total_seconds()

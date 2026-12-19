@@ -70,7 +70,15 @@ _INDEX_FIELDS = {
         "tags": None,
     },
 }
-_LIST_FIELDS = ("tags",)
+
+
+def _is_list_field(field: Any) -> bool:
+    """True for a constraint field whose value is a list (its sample value in the merged constraint fields is
+    ``[]``), such as ``tags``. Read from the constants, so a list field a lane declares is treated the same way."""
+    from common.constants import PERMISSION_CONSTRAINT_FIELDS
+    return isinstance(field, str) and isinstance(PERMISSION_CONSTRAINT_FIELDS.get(field), list)
+
+
 _DATABASE_FIELD = "databaseId"
 
 _REGEX_PATTERNS = {
@@ -395,7 +403,7 @@ def _value_bound(index_type: str, field: str, operator: str, value: str, archive
 
     keyword = _INDEX_FIELDS[index_type][field]
 
-    if field in _LIST_FIELDS:
+    if _is_list_field(field):
         if operator in _REGEX_PATTERNS:
             # re.match on a list raises; only a null tags value (compared as "") would not.
             return _POISONED
@@ -511,7 +519,7 @@ def _database_criterion_bound(criterion: Dict[str, Any], database_id: str) -> _B
         try:
             positive = _POSITIVE_OPERATOR[criterion["operator"]]
             if positive in _REGEX_PATTERNS:
-                if criterion.get("field") in _LIST_FIELDS:
+                if _is_list_field(criterion.get("field")):
                     return _POISONED
                 for value in values:
                     re.compile(_REGEX_PATTERNS[positive](value))
