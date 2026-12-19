@@ -1708,12 +1708,8 @@ The pipeline reads `apiKeySecretArn` and `mirisApiBaseUrl` from the add-on. Unli
 
 ### Asset Data Catalog (`app.addons.useAssetDataCatalog`)
 
-:::note In development
-The Asset Data Catalog add-on is in development and ships with release 2.8.0. The keys below are read and validated by configuration validation; the add-on's resources, API, web interface and tools are described on its pages as they ship.
-:::
-
 :::note[Implemented by]
-Nested stack: `infra/lib/nestedStacks/addon/assetDataCatalog/assetDataCatalogBuilder-nestedStack.ts` (`AssetDataCatalogBuilderNestedStack`), instantiated by `AddonBuilderNestedStack`; its catalog pipeline is `catalogPipeline/assetDataCatalog-construct.ts` (`AssetDataCatalogConstruct`). The catalog steps are Lambda functions (four from one container image); with `catalog.useFargateExtractor`, large files are extracted by AWS Batch on Fargate in the isolated subnets.
+Nested stack: `infra/lib/nestedStacks/addon/assetDataCatalog/assetDataCatalogBuilder-nestedStack.ts` (`AssetDataCatalogBuilderNestedStack`), instantiated by `AddonBuilderNestedStack`; its catalog pipeline is `catalogPipeline/assetDataCatalog-construct.ts` (`AssetDataCatalogConstruct`). The catalog steps are Lambda functions (four from one container image); the Fargate extractor (`catalog.useFargateExtractor`) is not available in this release.
 :::
 
 Queries the tabular and structured files of opted-in assets with Amazon Athena through the AWS Glue Data Catalog. `enabled` is `false` when the block or the key is absent. The shipped commercial templates (`config.template.commercial.json` and `config.json`) set it to `true` for a new installation, and the GovCloud and EU Sovereign templates set it to `false`. Turning it on in `aws-us-gov` or `aws-eusc` is allowed (synth-verified only), and configuration validation warns about export-controlled data in `aws-us-gov` and about the partition in `aws-eusc` (below); an explicit `true` in any other partition is refused. **Upgrading from 2.7.0:** a configuration that has no `useAssetDataCatalog` block deploys none of the add-on. Set `app.addons.useAssetDataCatalog.enabled` to `true` to add a nested stack and new API routes (and, with `app.useGlobalVpc.useForAllLambdas`, Amazon Athena and AWS Glue interface endpoints). The add-on needs no VPC. `catalog.useFargateExtractor` cannot be `true` in this release. See [Enable the Asset Data Catalog Add-on](../developer/addon/asset-data-catalog/enable.md) and the [add-on overview](../developer/addon/asset-data-catalog/overview.md).
