@@ -16,6 +16,7 @@
  * - the CAD job definition is not referenced by any state machine yet (the feature is inert).
  */
 
+import { spawnSync } from "child_process";
 import { Template, Match } from "aws-cdk-lib/assertions";
 import { Conversion3dBasicConstruct } from "../../lib/nestedStacks/pipelines/conversion/3dBasic/constructs/conversion3dBasic-construct";
 import { makePipelineHarness } from "../support/pipelineConstructHarness";
@@ -158,6 +159,40 @@ describe("native CAD on, image built in AWS CodeBuild", () => {
                 ImageTag: Match.anyValue(),
             })
         );
+    });
+
+    test("every buildspec command parses as shell (D1: an apostrophe in an unquoted echo broke the build)", () => {
+        const [project] = Object.values<any>(template.findResources("AWS::CodeBuild::Project"));
+        const spec = JSON.parse(String(project.Properties.Source.BuildSpec));
+        const commands: string[] = Object.values<any>(spec.phases).flatMap((p: any) => p.commands);
+        expect(commands.length).toBeGreaterThan(5);
+        for (const phase of Object.keys(spec.phases)) {
+            const script = spec.phases[phase].commands.join("\n");
+            const result = spawnSync("sh", ["-n"], { input: script, encoding: "utf8" });
+            expect({ phase, status: result.status, stderr: result.stderr }).toEqual({
+                phase,
+                status: 0,
+                stderr: "",
+            });
+        }
+    });
+
+    test("a failed build fails the deployment and a build-script change starts a build (D2)", () => {
+        template.hasResourceProperties(
+            "AWS::CloudFormation::CustomResource",
+            Match.objectLike({ BuildSpecHash: Match.stringLikeRegexp("^[0-9a-f]{64}$") })
+        );
+        // The provider framework's waiter state machine polls the build to a terminal status.
+        template.hasResourceProperties("AWS::Lambda::Function", {
+            Handler: "imageBuildCustomResource.is_complete",
+        });
+        template.hasResourceProperties("AWS::IAM::Policy", {
+            PolicyDocument: {
+                Statement: Match.arrayWith([
+                    Match.objectLike({ Action: "codebuild:BatchGetBuilds" }),
+                ]),
+            },
+        });
     });
 
     test("the CAD job definition names the tag the build pushes", () => {
