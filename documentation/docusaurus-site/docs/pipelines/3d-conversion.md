@@ -6,21 +6,22 @@ The 3D Basic Conversion pipeline converts 3D models between common interchange f
 
 The pipeline reads the formats below. All but XYZ, the generic `.usd` extension, FBX, and STEP are also available as a conversion target.
 
-| Format | Extension               | Direction        | Description                                                                                     |
-| ------ | ----------------------- | ---------------- | ----------------------------------------------------------------------------------------------- |
-| STL    | `.stl`                  | Input and output | Stereolithography -- widely used in 3D printing and CAD                                         |
-| OBJ    | `.obj`                  | Input and output | Wavefront OBJ -- common mesh interchange format                                                 |
-| PLY    | `.ply`                  | Input and output | Polygon File Format -- supports vertex colors, normals, and point clouds                        |
-| GLTF   | `.gltf`                 | Input and output | GL Transmission Format -- open standard for 3D scenes                                           |
-| GLB    | `.glb`                  | Input and output | Binary GLTF -- single-file variant of GLTF                                                      |
-| USD    | `.usda` `.usdc` `.usdz` | Input and output | OpenUSD: text layer, binary (crate) layer, and a single-file package that carries its textures  |
-| USD    | `.usd`                  | Input only       | OpenUSD layer in either encoding; a USD output names its encoding (`.usdc`, `.usda` or `.usdz`) |
-| DAE    | `.dae`                  | Input and output | COLLADA -- 3D interchange between content tools                                                 |
-| 3MF    | `.3mf`                  | Input and output | 3D Manufacturing Format -- a zip package used in 3D printing                                    |
-| OFF    | `.off`                  | Input and output | Object File Format -- plain text polygon meshes                                                 |
-| FBX    | `.fbx`                  | Input only       | Autodesk FBX, binary or ASCII, read with the Assimp tool                                        |
-| STEP   | `.step` `.stp`          | Input only       | ISO 10303 CAD exchange, read with cascadio (Open CASCADE) when `enableStepInput` is `true`      |
-| XYZ    | `.xyz`                  | Input only       | Point cloud text format -- simple ASCII coordinate data                                         |
+| Format | Extension                                                                              | Direction        | Description                                                                                                                        |
+| ------ | -------------------------------------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| STL    | `.stl`                                                                                 | Input and output | Stereolithography -- widely used in 3D printing and CAD                                                                            |
+| OBJ    | `.obj`                                                                                 | Input and output | Wavefront OBJ -- common mesh interchange format                                                                                    |
+| PLY    | `.ply`                                                                                 | Input and output | Polygon File Format -- supports vertex colors, normals, and point clouds                                                           |
+| GLTF   | `.gltf`                                                                                | Input and output | GL Transmission Format -- open standard for 3D scenes                                                                              |
+| GLB    | `.glb`                                                                                 | Input and output | Binary GLTF -- single-file variant of GLTF                                                                                         |
+| USD    | `.usda` `.usdc` `.usdz`                                                                | Input and output | OpenUSD: text layer, binary (crate) layer, and a single-file package that carries its textures                                     |
+| USD    | `.usd`                                                                                 | Input only       | OpenUSD layer in either encoding; a USD output names its encoding (`.usdc`, `.usda` or `.usdz`)                                    |
+| DAE    | `.dae`                                                                                 | Input and output | COLLADA -- 3D interchange between content tools                                                                                    |
+| 3MF    | `.3mf`                                                                                 | Input and output | 3D Manufacturing Format -- a zip package used in 3D printing                                                                       |
+| OFF    | `.off`                                                                                 | Input and output | Object File Format -- plain text polygon meshes                                                                                    |
+| FBX    | `.fbx`                                                                                 | Input only       | Autodesk FBX, binary or ASCII, read with the Assimp tool                                                                           |
+| STEP   | `.step` `.stp`                                                                         | Input only       | ISO 10303 CAD exchange, read with cascadio (Open CASCADE) when `enableStepInput` is `true`                                         |
+| XYZ    | `.xyz`                                                                                 | Input only       | Point cloud text format -- simple ASCII coordinate data                                                                            |
+| CAD    | Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC, IGES | Input only       | Native CAD to USD, only with the Native CAD to USD template and `enableNativeCadInput` (see [Native CAD input](#native-cad-input)) |
 
 :::note[Conversion Directions]
 A model in any format marked **Input and output** can be converted to any other format marked **Input and output**, for example STL to GLB, a USDZ to OBJ, or a 3MF to USDC. The pipeline uses Trimesh's import and export capabilities and OpenUSD's `usd-core` library to handle the translation.
@@ -255,10 +256,6 @@ Unlike most built-in pipelines, the 3D Basic Conversion pipeline is enabled by d
 
 ## Native CAD input
 
-:::info[Templates arrive in a later change]
-The routing and the worker below are in place. The pipeline's input filter and the templates that offer CAD formats are added in a later change, so a workflow cannot yet select a CAD file; until then these switches provision and route only.
-:::
-
 `app.pipelines.useConversion3dBasic.enableNativeCadInput` adds a third image target, `batch-cad`, to the pipeline. It holds NVIDIA's `usd-convert-cad` converter, which reads kernel and interchange CAD formats (Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC, IGES) and writes USD. The converter's wheel needs glibc 2.35 or newer, and the Lambda and standard Batch images (Amazon Linux 2023, glibc 2.34) cannot hold it, so the target is a separate stage on Debian 12. The content of the Lambda and standard `batch` images does not change. Because the Dockerfile is part of the build context, both images are published under a new tag on the upgrade that adds the target: the converter function's code is updated and the standard Batch job definition gets a new revision, with identical image content.
 
 -   **Requirements.** The switches apply only while `useConversion3dBasic.enabled` is `true`; with the pipeline off they are validated and ignored. `batchTier.enabled` must be `true` (which needs `app.useGlobalVpc.enabled`); `getConfig()` fails with an error that names the keys otherwise. `enableAutoCadRevitInput` needs `enableNativeCadInput`.
@@ -283,7 +280,7 @@ The format is chosen by the output type: `.usdc` (default), `.usda` or `.usdz`.
 
 ### Options
 
-All options are optional; an option left empty keeps the converter's own default. They are validated before anything is downloaded, and the templates that expose them arrive in a later change.
+All options are optional; an option left empty keeps the converter's own default. They are validated before anything is downloaded. The [Native CAD to USD template](#the-native-cad-to-usd-template) exposes the ones that apply to native CAD as drop-downs.
 
 | Key (template tag)          | Values                                        | Converter option                                         |
 | --------------------------- | --------------------------------------------- | -------------------------------------------------------- |
@@ -303,7 +300,48 @@ All options are optional; an option left empty keeps the converter's own default
 
 The size check uses the job's memory and one factor per format family. Only files up to 1.3 MB were available to measure, and for those the converter's memory is a flat 0.9 GB, so the factors are conservative assumptions to be re-measured on a large assembly and a large Revit project: the limit of a size is `(0.9 x memory - 1.5 GiB) / factor`, with 50 for native CAD, 50 for AutoCAD and 75 for Revit. On the 30, 60 and 120 GiB jobs that admits native CAD and AutoCAD files of about 522 MB, 1,075 MB and 2,181 MB, and Revit files of about 348 MB, 717 MB and 1,454 MB. A Revit file of 2 GiB or more is refused on every job size (a limit of the Revit reader). A refusal names the file, its size, the limit, the format and the largest job size.
 
-STEP and STP files stay on the pipeline's existing STEP path (`enableStepInput`).
+STEP and STP files stay on the pipeline's existing STEP path (`enableStepInput`), whichever template is chosen.
+
+### The Native CAD to USD template
+
+`convert-native-cad-to-usd` is registered only while `enableNativeCadInput` is `true`. It is the only template that accepts a native CAD file. Its drop-downs are all optional, and each one left empty keeps the converter's own default:
+
+| Drop-down (tag)                          | Values                                        | Default | Written as        |
+| ---------------------------------------- | --------------------------------------------- | ------- | ----------------- |
+| Output format (`OUTPUT_FORMAT`)          | `.usdc`, `.usda`, `.usdz`                     | `.usdc` | `outputType`      |
+| Up axis (`CAD_UP_AXIS`)                  | `file`, `y`, `z`                              | `file`  | `cadUpAxis`       |
+| Tessellation level (`CAD_TESSELLATION`)  | `0` to `4`                                    | empty   | `cadTessellation` |
+| Materials (`CAD_MATERIALS`)              | `on`, `off`                                   | empty   | `cadMaterials`    |
+| Convert metadata (`CAD_METADATA`)        | `on`, `off`                                   | empty   | `cadMetadata`     |
+| Instancing style (`CAD_INSTANCING`)      | `none`, `reference`, `instanceable-reference` | empty   | `cadInstancing`   |
+| Composition style (`CAD_COMPOSITION`)    | `none`, `reference`, `payload`                | empty   | `cadComposition`  |
+| Assembly constraints (`CAD_CONSTRAINTS`) | `on`, `off`                                   | empty   | `cadConstraints`  |
+| View layer name (`CAD_VIEW_LAYER`)       | a name of up to 128 characters                | empty   | `cadViewLayer`    |
+
+The 2D curve and Revit detail options belong to the AutoCAD and Revit template. A `.usdz` output with a composition style other than `none` is an illegal combination: the worker refuses it before it downloads the file, and the template says so.
+
+The Up axis option states the axis the result declares and does not rotate the geometry. The template carries no unit or axis options of the mesh templates: the converter writes the units of the file.
+
+**Formats it accepts.** Creo (`.prt`, `.asm` and versioned names such as `part.prt.16`), JT, CATIA V5 (`.CATPart`, `.CATProduct`, `.cgr`), SolidWorks (`.sldprt`, `.sldasm`), Inventor (`.ipt`, `.iam`), Solid Edge (`.par`, `.psm`), Parasolid (`.x_t`, `.x_b`, `.xmt_txt`, `.xmt_bin`), ACIS (`.sat`, `.sab`), MicroStation (`.dgn`), IFC (`.ifc`) and IGES (`.igs`, `.iges`), and STEP (`.step`, `.stp`) on the existing STEP path. `.prt` and `.asm` are shared by Creo, NX and Solid Edge: the converter tells them apart by content, so no filter can, and the extension alone does not say which system wrote the file.
+
+**How the filters combine, and what is refused.** The pipeline's own input filter (`pipeline.json`) lists the mesh formats and STEP and no CAD extension. A template's input filter replaces the pipeline's list for a run that uses the template; the two are not merged. The CAD template therefore carries its own list (the native CAD set plus STEP), and the seven mesh templates use the pipeline's. The result:
+
+-   A CAD file selected with a mesh template is refused when the execution is started, before any job exists, because the template's effective filter excludes it.
+-   A mesh file selected with the CAD template is refused for the same reason. AutoCAD and Revit extensions are refused by it as well: they belong to a separate template.
+-   A run that reaches the launcher by another route (a custom template body, a direct invocation) is refused by `openPipeline` unless its configuration comes from the CAD template (the configuration carries `cadTemplate`), and the message names the template that converts the format.
+-   With `enableNativeCadInput` off, the template is not registered at all and the launcher refuses a CAD file naming the setting.
+
+**STEP input.** A `.step` or `.stp` file chosen with this template takes the pipeline's existing STEP path (`enableStepInput`), whichever template is chosen: the CAD options above are ignored for it, and only the output format applies.
+
+**Versioned Creo names.** The template's filter admits `part.prt.<n>` and `assembly.asm.<n>` with a version of one to six digits (Creo writes a new version on every save and documents no upper bound; the sample file used for the measurements was version 16), and no other name that merely contains `.prt.` or `.asm.` (so `part.prt.stl` is a mesh file, not a CAD file).
+
+**In the execute wizard.** The Inputs step comes before the template step. The same holds when the dialog is opened from files already selected in the file manager: the workflow list judges them against every template of its pipelines, so Continue stays available for a CAD file. Until a template is chosen the file picker offers the files any of the pipeline's templates would accept (a CAD file appears), and once a template is chosen only that template's files remain, so choosing a mesh template with a CAD file selected is reported at once. The server's check at launch is unchanged.
+
+**Switching it off again.** A deployment that turns `enableNativeCadInput` off stops registering the template, but the importer only creates and updates templates and never deletes one, so a copy registered by an earlier deployment stays in the pipeline's template list. Running it is refused naming `enableNativeCadInput`. An administrator can delete the leftover template from the pipeline's template list. Making the importer delete a template that a deployment no longer registers was considered and not done: it is core code shared by every bundled pipeline, the leftover is inert, and a deletion needs its own permission and audit review.
+
+**What was verified.** The measurements behind this page ran the converter directly in a container on public sample files of some formats, not through the worker. Nothing has been verified end to end through the worker on a real file. Three results are worth knowing: an Inventor assembly whose part files were not beside it exited successfully and wrote an empty USD (the worker reports that as "holds no geometry"), a lone Inventor part (`.ipt`) was never run, and a Creo file from the 1990s (`part.prt.16`) fails with the reader's `A3D_LOAD_FILE_TOO_OLD` code, which the worker reports as a file written by a CAD version too old for the reader. No real JT, modern Creo, NX, Solid Edge or Revit file has been run at all, and `.cgr`, `.sldasm`, `.psm`, `.par`, `.xmt_txt`, `.xmt_bin`, `.sab` and `.igs` were not tried. Those formats rest on the converter's documentation and on tests with substitutes. Treat a first conversion of each as a trial and report what fails.
+
+The run's result document, `native-cad-result.json` (mesh, triangle and curve counts, the files written and the files that could not be staged), and `conversion-run.json` are written to the run's results folder and are listed with the run's other files under the execution's details. The converted `.usdc`, `.usda` or `.usdz` file opens in the asset's USD viewers like any other USD file.
 
 ## Input Parameters
 
@@ -316,7 +354,7 @@ When executing the pipeline through a workflow, the request body carries the fol
 
 For a direct invocation without a manifest, the function falls back to the `inputS3AssetFilePath`, `outputS3AssetFilesPath`, and `outputType` body fields.
 
-`outputType` comes from the configuration body of the pipeline template the run uses. Selecting a template is mandatory for this pipeline (`systemConfig.requireTemplate` is `true`); deployment registers seven templates: `convert-to-glb`, `convert-to-gltf`, `convert-to-obj`, `convert-to-ply`, and `convert-to-stl` (one target format each), `convert-to-usd` (an Output format drop-down with `.usdc`, `.usda` and `.usdz`), and `convert-to-interchange` (an Output format drop-down with `.dae`, `.3mf` and `.off`). Each template has the optional [unit and up-axis drop-downs](#units-and-up-axis), and the five template ids that existed before keep their ids and their output. A run can also override the selected template's body (`systemConfig.allowCustomTemplateOverride` is `true`). An `outputType` the pipeline cannot write fails the execution with `Output format <extension> not supported by Trimesh pipeline`.
+`outputType` comes from the configuration body of the pipeline template the run uses. Selecting a template is mandatory for this pipeline (`systemConfig.requireTemplate` is `true`); deployment registers seven templates (and, with `enableNativeCadInput`, an eighth, `convert-native-cad-to-usd`, described under [Native CAD input](#the-native-cad-to-usd-template)): `convert-to-glb`, `convert-to-gltf`, `convert-to-obj`, `convert-to-ply`, and `convert-to-stl` (one target format each), `convert-to-usd` (an Output format drop-down with `.usdc`, `.usda` and `.usdz`), and `convert-to-interchange` (an Output format drop-down with `.dae`, `.3mf` and `.off`). Each template has the optional [unit and up-axis drop-downs](#units-and-up-axis), and the five template ids that existed before keep their ids and their output. A run can also override the selected template's body (`systemConfig.allowCustomTemplateOverride` is `true`). An `outputType` the pipeline cannot write fails the execution with `Output format <extension> not supported by Trimesh pipeline`.
 
 ### Output Naming
 

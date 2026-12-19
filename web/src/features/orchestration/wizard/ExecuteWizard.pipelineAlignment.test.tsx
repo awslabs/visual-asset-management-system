@@ -28,6 +28,7 @@ jest.mock("../api/queries", () => ({
     useAllPipelines: jest.fn(),
     useExecuteWorkflow: jest.fn(() => ({ mutateAsync: jest.fn(), isPending: false })),
     usePrefetchPipelineTemplates: jest.fn(),
+    usePipelineTemplateOverrides: jest.fn().mockReturnValue({}),
     useDatabases: jest.fn(() => ({ data: [], isLoading: false })),
     useAssetSearch: jest.fn(() => ({ data: { items: [], total: 0 }, isFetching: false })),
     useAssetFileSearch: jest.fn(() => ({ data: { items: [], total: 0 }, isFetching: false })),

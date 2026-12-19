@@ -23,6 +23,7 @@ jest.mock("../api/queries", () => ({
     useTemplates: jest.fn(),
     useTemplate: jest.fn(),
     usePrefetchPipelineTemplates: jest.fn(),
+    usePipelineTemplateOverrides: jest.fn().mockReturnValue({}),
     useExecuteWorkflow: jest.fn(),
     useDatabases: jest.fn(() => ({ data: [], isLoading: false, error: null })),
     useAssetSearch: jest.fn(() => ({

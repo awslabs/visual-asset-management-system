@@ -221,8 +221,10 @@ class TestEveryOfferedTargetCanBeWritten:
         assert offenders == [], offenders
 
     def test_every_template_target_has_an_exporter(self, registries):
+        # The native CAD template writes USD with the CAD converter, not trimesh; its drop-downs are held to the
+        # worker by test_3dbasic_cad_templates.py.
         templates = sorted(name for name in os.listdir(os.path.join(_SCHEMA_ROOT, "templates"))
-                           if name.endswith(".json"))
+                           if name.endswith(".json") and name != "convert-native-cad-to-usd.json")
         # Asserted in-band: a listing that matched nothing would leave this test checking no template.
         assert len(templates) == 7, templates
         for name in templates:
