@@ -116,6 +116,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Metadata type selector stays in its column** — The metadata tables' Value Type column fits the type selector's longest label, and a label that does not fit is cut off in its own cell, so the Multiline String and Controlled List selectors no longer cover the start of the value. (issue #2826)
 -   **Uninstall guide deletes only its own deployment's buckets** — The uninstall guide reads the S3 buckets to back up, empty and delete from the stack's AWS CloudFormation record and prints the list before the delete loop, rather than selecting every bucket whose name contains the stack name, which also emptied and deleted other deployments' buckets. (issue #2805)
 -   **Guardrail screening paced to the quota** — The SYSTEM GenAI metadata pipeline's embedding step paces its `ApplyGuardrail` calls to 25 text units per second, so the content chunks of one file no longer exceed the default quota on their own; the pipeline page documents the Region quotas and the reindexer for files a bulk upload left without metadata.
+-   **Upright Gaussian splats in the PlayCanvas viewer** — The PlayCanvas Gaussian Splat Viewer rotates `.ply` and `.sog` splats 180 degrees about the Z axis, as the SuperSplat Editor does for PLY-space data (+Y down), so Gaussian Splatting pipeline outputs no longer open upside down. ([#2897](https://github.com/awslabs/visual-asset-management-system/issues/2897))
 
 **Other changes:**
 
