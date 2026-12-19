@@ -525,12 +525,12 @@ When adding a viewer that needs `eval`, add the feature-flag gate and update the
 
 A Gaussian splat in `.ply`, `.sog` or `.splat` is stored in PLY space, where +Y points down, and splat
 tools display that space rotated 180 degrees about Z: SuperSplat and the PlayCanvas viewer that
-splat-transform writes both call `entity.setLocalEulerAngles(0, 0, 180)`, and splat-transform labels the
+splat-transform writes both rotate the splat entity 180 degrees about Z, and splat-transform labels the
 space `Transform.PLY`. The PlayCanvas Gaussian Splat viewer does the same
 (`PlayCanvasGaussianSplatViewerPlugin/splatOrientation.ts`), and its Reset Splat Transform restores that
-rotation rather than zero. A splat that looks upside down in a viewer
-is fixed in that viewer, not in the pipeline that wrote it: the Splat Toolbox exports follow the
-convention, and rotating them would turn them upside down in SuperSplat and in every tool outside VAMS.
+rotation rather than zero. For PLY-space data the display rotation belongs in the viewer, not in the
+pipeline that wrote the file: the Splat Toolbox's default exports are in PLY space, and rotating them
+would turn them upside down in SuperSplat and in the VAMS 3D thumbnails (`splat_handler.py`).
 
 The Splat Toolbox pipeline writes `<stem>.cameras.json` beside its outputs (`vams_utils/camera_sidecar.py`
 in its container): the training cameras in the trained model's frame, a `files[extension].matrix` per
