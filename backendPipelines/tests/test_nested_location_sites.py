@@ -32,7 +32,7 @@ REVIEWED = {
         "lists the execution's run-job records in the auxiliary bucket, not an asset's location",
     "system/assetDataCatalog/lambda/dataCatalogPreflight.py":
         "lists only the asset's own catalog/ folder for the pre-flight, never the asset's data files; the "
-        "data-file listing of the catalog pipeline (Task 36) is the site that must handle nested locations",
+        "data-file listing of the catalog pipeline is the site that must handle nested locations",
     "system/assetDataCatalog/lambda/catalogExtract.py":
         "lists only a catalogued source file's own parts under a catalog/tables/ folder (a reuse item); it reads "
         "the planned file by its key and lists no asset data files, which the plan step already filtered",

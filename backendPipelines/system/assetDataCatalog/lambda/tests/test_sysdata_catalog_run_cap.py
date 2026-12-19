@@ -77,7 +77,7 @@ def test_without_the_extractor_large_files_count_as_lambda_items():
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Carry-forward duties of Tasks 37 and 39 (P9a review round 2, R2-M1), simulated over successive runs: the plan and
+# Carry-forward duties of the extractor and the commit step, simulated over successive runs: the plan and
 # the cap are real, the commit is the row each duty requires. When the commit lands, its own tests replace these.
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -117,7 +117,7 @@ def _files(plan, count):
 
 
 def test_a_follow_up_run_that_is_not_forced_advances_past_the_planned_files():
-    """R2-M1 (b): with a current row per committed file, each non-forced follow-up plans only files not yet run."""
+    """With a current row per committed file, each non-forced follow-up plans only files not yet run."""
     plan = _plan()
     files, rows, seen = _files(plan, 7), {}, []
     for _ in range(4):
@@ -130,7 +130,7 @@ def test_a_follow_up_run_that_is_not_forced_advances_past_the_planned_files():
 
 
 def test_a_reprocess_follow_up_would_plan_the_same_files_again():
-    """R2-M1 (b), the reason the follow-up must not use ``reprocess``: a forced plan ignores the rows, so the capped
+    """The reason the follow-up must not use ``reprocess``: a forced plan ignores the rows, so the capped
     run takes the same head of the list every time and the tail is never reached."""
     plan = _plan()
     files, rows = _files(plan, 7), {}
@@ -140,7 +140,7 @@ def test_a_reprocess_follow_up_would_plan_the_same_files_again():
 
 
 def test_files_that_keep_failing_do_not_starve_the_rest():
-    """R2-M1 (a): a file whose extraction failed has a ``failed`` row at its version, so the next runs plan the
+    """A file whose extraction failed has a ``failed`` row at its version, so the next runs plan the
     files not yet attempted before it. Without that row the same failing head would fill every run."""
     plan = _plan()
     files, rows, done = _files(plan, 6), {}, []
@@ -158,15 +158,9 @@ def test_files_that_keep_failing_do_not_starve_the_rest():
         _commit(rows, [k for k in keys if k not in failing], "current")
     assert keys == ["/f00.csv", "/f01.csv"]
 
-def test_the_batch_entry_point_refuses_without_its_module(tmp_path):
+def test_the_batch_entry_point_runs_the_extractor_module_with_no_missing_module_exit():
     script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "catalogEntrypoint.sh")
     text = open(script, encoding="utf-8").read()
-    assert "fargateExtract.py" in text and "useFargateExtractor" in text
-    # Run the batch branch with /var/task replaced by an empty directory.
-    patched = tmp_path / "entry.sh"
-    patched.write_text(text.replace("/var/task", str(tmp_path / "task")))
-    (tmp_path / "task").mkdir()
-    result = subprocess.run(["sh", str(patched)], env={"CATALOG_RUN_MODE": "batch", "PATH": os.environ["PATH"]},
-                            capture_output=True, text=True, check=False)
-    assert result.returncode == 64
-    assert "useFargateExtractor" in result.stderr
+    assert os.path.isfile(os.path.join(os.path.dirname(script), "fargateExtract.py"))
+    assert "exec python -m fargateExtract" in text
+    assert "exit 64" not in text and "not in this release" not in text

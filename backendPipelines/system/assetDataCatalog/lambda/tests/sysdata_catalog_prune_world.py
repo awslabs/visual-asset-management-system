@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""A moto world for the prune function tests (Task 43): a versioned asset bucket, the three tables, a queue, a Glue
+"""A moto world for the prune function tests: a versioned asset bucket, the three tables, a queue, a Glue
 mock that answers ``GetTable`` and ``GetPartition`` from two maps, and a spy over the S3 client.
 
 ``TABLE#`` rows hold asset-relative Locations (``catalog/tables/{t}/{runKey}/``), as the commit writes them; Glue
@@ -259,7 +259,7 @@ class World:
         folder = self.folder("file_index", run_key)
         rows = [{"database_id": "db1", "asset_id": "a1", "relative_key": key, "version_id": "v1",
                  "table_names": ["t"]} for key in keys]
-        self.file_index.write_file_index_part(self.raw, BUCKET, ROOT + folder, rows, self.stamp)
+        self.file_index.write_file_index_part(self.raw, BUCKET, ROOT + folder, rows, self.stamp, root=ROOT)
         self.state.put_item(Item={"databaseId:assetId": "db1:a1", "recordKey": "TABLE#file_index",
                                   "glueTableName": "file_index", "source": "extract", "location": folder,
                                   "partCount": 1})

@@ -22,6 +22,11 @@ export interface AssetTabProps {
     assetName: string;
     assetVersionId?: string;
     isActive: boolean;
+    /**
+     * The `isDistributable` flag of the asset record the API returned, or `undefined` while the
+     * record is not loaded. A tab may grey a control with it; the API still enforces the rule.
+     */
+    isDistributable?: boolean;
 }
 
 export interface AssetTabEntry {

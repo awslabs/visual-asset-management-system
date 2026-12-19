@@ -1,9 +1,9 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Failed-file markers (carry-forward trap 1; P10a review rounds 2 and 3): a file that keeps failing is not planned
+"""Failed-file markers : a file that keeps failing is not planned
 by every run, a failure the environment caused is never final on its own, markers go stale and expire, and an asset
-holds a bounded number of them. Also review round 1 M8: two files with one source key never share part names."""
+holds a bounded number of them. Also: two files with one source key never share part names."""
 
 import pytest
 
@@ -178,7 +178,7 @@ def test_a_fresh_prior_marker_carries_its_counters(keys, failures):
     assert failures.is_final(value) is True
 
 
-# Review round 3 M1: a stale previous marker never carries its counters into the new one.
+# A stale previous marker never carries its counters into the new one.
 STALE = {
     "other extractor code": {"extractorVersion": "other-code"},
     "other limits": {"limitsFingerprint": "other-limits"},

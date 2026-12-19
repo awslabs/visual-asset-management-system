@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Shared moto world for the commit tests (Task 38): a versioned asset bucket, the state table and real parts."""
+"""Shared moto world for the commit tests: a versioned asset bucket, the state table and real parts."""
 
 import io
 from typing import Any, Dict, List

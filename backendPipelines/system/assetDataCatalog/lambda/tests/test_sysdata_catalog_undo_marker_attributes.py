@@ -1,8 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The undo lists name every waiting-run marker attribute the backend writes on the ASSET record (throughput round 2,
-L8): the send stamps and the next-run attributes of per-asset micro-batching."""
+"""The undo lists name every waiting-run marker attribute the backend writes on the ASSET record (per-asset micro-batching): the send stamps and the next-run attributes of per-asset micro-batching."""
 
 import ast
 import pathlib

@@ -151,12 +151,9 @@ const sidebars: SidebarsConfig = {
                                 "developer/addon/asset-data-catalog/resources",
                                 "developer/addon/asset-data-catalog/networking",
                                 "developer/addon/asset-data-catalog/uninstall",
-                                "developer/addon/asset-data-catalog/cli-commands",
-                                "developer/addon/asset-data-catalog/cli-troubleshooting",
                                 "developer/addon/asset-data-catalog/external-producers",
                                 "developer/addon/asset-data-catalog/throughput",
                                 "developer/addon/asset-data-catalog/catalog-pipeline",
-                                "developer/addon/asset-data-catalog/mcp-tools",
                             ],
                         },
                         {

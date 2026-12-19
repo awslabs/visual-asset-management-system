@@ -261,6 +261,30 @@ describe("QueryBuilder", () => {
         expect(screen.getAllByRole("button", { name: "Remove condition" })).toHaveLength(2);
     });
 
+    describe("Run on a non-distributable asset", () => {
+        test("is disabled with the reason when the asset record is not distributable", () => {
+            const { wrapper } = setup({ scope: { ...assetScope, isDistributable: false } });
+            pickColumns(wrapper, "ts");
+            expect(isDisabled(run())).toBe(true);
+            fireEvent.focus(run());
+            expect(document.body.textContent).toContain("Asset not distributable");
+        });
+        test("stays enabled for a distributable asset, and when the flag is not known", () => {
+            const known = setup({ scope: { ...assetScope, isDistributable: true } });
+            pickColumns(known.wrapper, "ts");
+            expect(isDisabled(run())).toBe(false);
+            known.unmount();
+            const unknown = setup();
+            pickColumns(unknown.wrapper, "ts");
+            expect(isDisabled(run())).toBe(false);
+        });
+        test("does not apply to a database scope", () => {
+            const { wrapper } = setup({ scope: databaseScope });
+            pickColumns(wrapper, "ts");
+            expect(isDisabled(run())).toBe(false);
+        });
+    });
+
     describe("Run permission", () => {
         test("is greyed on the asset scope's query route", () => {
             allow({ method: "POST", path: DATA_CATALOG_API_ROUTES.assetQueries });

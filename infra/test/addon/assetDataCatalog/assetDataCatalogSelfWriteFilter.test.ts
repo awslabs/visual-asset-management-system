@@ -4,7 +4,7 @@
  */
 
 /**
- * Throughput item 7, round 2: no SNS filter policy on the add-on's subscriptions (SNS cannot require every record
+ * No SNS filter policy on the add-on's subscriptions (SNS cannot require every record
  * of a message to be a self-write, so a policy cannot fail open), and the file subscriber gets the catalog's three
  * writer principals (`AWS:<role id>:<function name>`) for its early, record-by-record self-write skip. The
  * subscriber side is pinned by test_catalog_throughput_round2.py.

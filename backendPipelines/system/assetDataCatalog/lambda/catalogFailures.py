@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Failed-file markers (carry-forward trap 1; P10a review rounds 2 and 3): when a planned file is not catalogued,
+"""Failed-file markers : when a planned file is not catalogued,
 the commit records a ``FAILED#{sha1(path)}#{version}`` marker so the plan stops planning an unchanged file that
 keeps failing, without making a failure permanent when the environment, not the file, caused it.
 

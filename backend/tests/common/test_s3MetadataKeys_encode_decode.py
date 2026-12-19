@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The S3 user-metadata encoding the Asset Data Catalog needs (in-dev D20), the scheme core adopted in #2578.
+"""The S3 user-metadata encoding the Asset Data Catalog needs, the scheme core adopted in #2578.
 
 The vectors are core's: a non-ASCII value is sent as one RFC 2047 ``B`` word, an ASCII value as it is, and any run of
 well-formed encoded words (the ``Q`` or several ``B`` words Amazon S3 returns) decodes.

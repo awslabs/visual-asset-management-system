@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""C13: the tokenizer, the independent expected tokens and the mutation corpus."""
+"""The tokenizer, the independent expected tokens and the mutation corpus."""
 
 import dataclasses
 import json

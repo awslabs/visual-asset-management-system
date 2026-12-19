@@ -88,7 +88,7 @@ def test_append_open_run_creates_the_list(state):
 
 
 def test_a_full_list_of_running_runs_is_never_dropped_from(state):
-    # Amended with spec 6.9 (2026-12-14): 20 runs that are genuinely running (no endedAt, younger than the claim TTL)
+    # Amended with (2026-12-14): 20 runs that are genuinely running (no endedAt, younger than the claim TTL)
     # still fill the list, and nothing is dropped from it.
     module, table = state
     put_asset(table, openRuns=[entry(n) for n in range(20)])

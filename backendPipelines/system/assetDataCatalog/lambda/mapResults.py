@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""The Distributed Map's results (spec 7.3): the ResultWriter ``manifest.json`` and its ``SUCCEEDED_*`` and
+"""The Distributed Map's results: the ResultWriter ``manifest.json`` and its ``SUCCEEDED_*`` and
 ``FAILED_*`` files under the run's map-result prefix, read into one ``ItemResult`` per item.
 
 A succeeded child's ``Output`` is its ``ItemResult`` (from ExtractFileTask, CollectFargateResultTask or one of the

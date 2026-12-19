@@ -219,7 +219,7 @@ sys.modules['common.assetLocationConversion'] = _alcv_module
 sys.modules['common'].assetLocationConversion = _alcv_module
 # catalogPaths composes the key of an asset's catalog folder and the asset-relative path of an object key from
 # the asset's row and its registration (pure; it imports common.assetLocations and common.fileAttribution,
-# registered above), so load the REAL module by path. Task 33's test_catalog_layout_root_agreement.py imports
+# registered above), so load the REAL module by path. test_catalog_layout_root_agreement.py imports
 # it at module level, before the autouse fixture of backend/conftest.py runs.
 _cpt_spec = _s3mk_importlib_util.spec_from_file_location(
     'common.catalogPaths',

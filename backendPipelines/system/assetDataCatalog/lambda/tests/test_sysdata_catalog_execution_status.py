@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""execution.status.json carries only the fourteen catalog codes (R27)."""
+"""execution.status.json carries only the fourteen catalog codes."""
 
 import os
 import re

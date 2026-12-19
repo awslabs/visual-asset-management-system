@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""``schemaHash`` (spec 5.3): golden values and the fields that must not change it."""
+"""``schemaHash``: golden values and the fields that must not change it."""
 
 import copy
 import hashlib

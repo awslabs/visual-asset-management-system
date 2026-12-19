@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Schema inference per format (spec 5.4), on real files built in the test."""
+"""Schema inference per format, on real files built in the test."""
 
 import json
 import re
@@ -199,7 +199,7 @@ def test_jsonl_nested_types_and_mixed_scalars():
     assert types["o"] == "struct<a:bigint,b:string>"
     assert types["l"] == "array<bigint>"
     assert types["m"] == "string"
-    assert types["f"] == "string"        # spec 5.4: mixed scalar types (1.5 and 2) become string
+    assert types["f"] == "string"        # mixed scalar types (1.5 and 2) become string
     assert types["n"] == "string"
     assert table["source"] == "extract"      # a type conflict inside one file keeps the table out of place
 

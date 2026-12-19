@@ -47,7 +47,7 @@ def test_the_merge_drops_replaced_and_removed_keys_and_adds_new_rows():
 def test_one_part_with_the_declared_columns(world):
     module = load_local("fileIndex")
     location = world.folder("file_index", NEW)
-    record = module.write_file_index_part(world.s3, BUCKET, location, [row("/a.csv")], world.stamp)
+    record = module.write_file_index_part(world.s3, BUCKET, location, [row("/a.csv")], world.stamp, root="a1/")
     assert record["key"] == f"a1/catalog/tables/file_index/{NEW}/part-all-00000.parquet"
     body = world.raw.get_object(Bucket=BUCKET, Key=record["key"])["Body"].read()
     table = pq.read_table(io.BytesIO(body))
@@ -60,14 +60,14 @@ def test_one_part_with_the_declared_columns(world):
 
 def test_zero_rows_still_write_the_part(world):
     module = load_local("fileIndex")
-    record = module.write_file_index_part(world.s3, BUCKET, world.folder("file_index", NEW), [], world.stamp)
+    record = module.write_file_index_part(world.s3, BUCKET, world.folder("file_index", NEW), [], world.stamp, root="a1/")
     assert world.latest(world.folder("file_index", NEW)) == [record["key"]]
 
 
 def test_read_back_and_missing_part(world):
     module = load_local("fileIndex")
     old = world.folder("file_index", OLD)
-    module.write_file_index_part(world.s3, BUCKET, old, [row("/a.csv"), row("/b.csv")], world.stamp)
+    module.write_file_index_part(world.s3, BUCKET, old, [row("/a.csv"), row("/b.csv")], world.stamp, root="a1/")
     assert [r["relative_key"] for r in module.read_file_index_rows(world.s3, BUCKET, old)] == ["/a.csv", "/b.csv"]
     assert module.read_file_index_rows(world.s3, BUCKET, world.folder("file_index", NEW)) == []
     assert module.read_file_index_rows(world.s3, BUCKET, None) == []
@@ -76,7 +76,7 @@ def test_read_back_and_missing_part(world):
 def test_an_oversized_previous_part_raises(world, monkeypatch):
     module = load_local("fileIndex")
     old = world.folder("file_index", OLD)
-    module.write_file_index_part(world.s3, BUCKET, old, [row("/a.csv")], world.stamp)
+    module.write_file_index_part(world.s3, BUCKET, old, [row("/a.csv")], world.stamp, root="a1/")
     monkeypatch.setattr(module, "FILE_INDEX_READ_BYTES_LIMIT", 10)
     with pytest.raises(module.FileIndexTooLarge):
         module.read_file_index_rows(world.s3, BUCKET, old)

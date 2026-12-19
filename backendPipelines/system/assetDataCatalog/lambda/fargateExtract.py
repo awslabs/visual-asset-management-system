@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The AWS Batch (Fargate) entry of the catalog extractor (spec 7.3 ``FargateExtractJob``).
+"""The AWS Batch (Fargate) entry of the catalog extractor (``FargateExtractJob``).
 
 The job reads its item object from ``CATALOG_ITEM_S3_URI`` (written by ClaimAndRouteTask), extracts it with the
 Fargate limits, writes the ``ItemResult`` to ``CATALOG_RESULT_S3_URI`` and exits 0, for a skipped or failed item

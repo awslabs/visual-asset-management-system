@@ -1,14 +1,13 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset Data Catalog asset and database routes (spec 9.1): A1 status, A2 schema, A3 reprocess and A5 database
-schema.
+"""Asset Data Catalog asset and database routes: status, schema, reprocess and database schema.
 
 Every request runs Tier 1 (the route check of the core enforcer) first and answers the generic 403 to a role
-without the route, then Tier 2 on the asset (A1 to A3) or the database (A5), decided by the real Casbin enforcer
+without the route, then Tier 2 on the asset (status, schema, reprocess) or the database (database schema), decided by the real Casbin enforcer
 on the stored row. Nothing is derived from the request: a missing asset and a denied one answer alike until Tier 2
 has passed, and a bucket that is not connected answers the core 409 after Tier 2 and before any S3 call or write.
-A1 and A5 read no bucket row. Raw Glue, S3 and DynamoDB error text is never returned.
+The status route and the database schema route read no bucket row. Raw Glue, S3 and DynamoDB error text is never returned.
 """
 
 import hashlib
@@ -108,7 +107,7 @@ FILE_NOT_FOUND_MESSAGE = "File not found"
 ASSET_NOT_FOUND_MESSAGE = "Asset not found"
 _RECORD_ATTEMPTS = 3
 
-# The Content column of spec 4.4, keyed in the order of `FILE_INDEX_COLUMNS` (infra/lib/nestedStacks/addon/
+# The Content column, keyed in the order of `FILE_INDEX_COLUMNS` (infra/lib/nestedStacks/addon/
 # assetDataCatalog/fileIndexColumns.ts; a test holds the two lists equal).
 FILE_INDEX_COLUMN_DESCRIPTIONS: Dict[str, str] = {
     "database_id": "Identity: the database id.",
@@ -247,7 +246,7 @@ def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id
 
 
 def _without_role(body: Dict[str, Any]) -> Dict[str, Any]:
-    """The A2 and A5 column shape is ``{name, type, nullable, description}``; ``role`` belongs to the schema file."""
+    """The column shape of the asset and database schema routes is ``{name, type, nullable, description}``; ``role`` belongs to the schema file."""
     for table in body.get("tables", []):
         for column in table.get("columns", []):
             column.pop("role", None)

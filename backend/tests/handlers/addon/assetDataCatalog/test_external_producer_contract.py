@@ -131,7 +131,7 @@ DATA_CATALOGUED = "dataCatalogued"
 
 def test_pc02_bucket_sync_create_names_no_capability_list():
     """`create_new_asset` builds its request without `assetCapabilities` and calls `create_asset`, so the create
-    path resolves the database's default list (the F1 ruling). The source is read, not imported, because the
+    path resolves the database's default list (the maintainer ruling). The source is read, not imported, because the
     handler's imports need the Lambda layout."""
     import ast
     import pathlib

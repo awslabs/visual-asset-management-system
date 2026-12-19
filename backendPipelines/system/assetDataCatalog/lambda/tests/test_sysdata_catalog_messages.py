@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Decode bounds of catalogMessages and the extractor's guard (P10a review H1, M5, M6)."""
+"""Decode bounds of catalogMessages and the extractor's guard ."""
 
 import random
 import string

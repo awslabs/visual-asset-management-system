@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""P10b review H2: a table Glue refuses (its table quota, or its input) leaves no current FILE# row for the files of
+"""A table Glue refuses (its table quota, or its input) leaves no current FILE# row for the files of
 that table and no file_index row naming it, so a later run catalogs those files once Glue accepts the table."""
 
 import io

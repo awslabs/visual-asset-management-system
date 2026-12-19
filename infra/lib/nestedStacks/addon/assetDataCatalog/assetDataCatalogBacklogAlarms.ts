@@ -4,9 +4,9 @@
  */
 
 /**
- * Asset Data Catalog add-on: the launch backlog and catalog lag alarms (throughput item 6).
+ * Asset Data Catalog add-on: the launch backlog and catalog lag alarms.
  *
- * The load test showed the launch queue at 0 visible and an oldest-message age near 0 while hundreds of delayed
+ * A load test showed the launch queue at 0 visible and an oldest-message age near 0 while hundreds of delayed
  * launches waited (a wait is a new send, so its age restarts), and no alarm fired. These alarms read the delayed
  * and the visible launches together, the age of the oldest visible launch, and the catalog lag the commit step
  * writes (catalogLag.py). Like the other operational alarms they carry no action: VAMS has no notification topic,

@@ -65,7 +65,7 @@ os.environ.setdefault("DATA_CATALOG_LAUNCHER_BATCHING_WINDOW_SECONDS", "0")
 # Two different values, so a handler that reads the wrong name invokes the wrong function in its test.
 os.environ.setdefault("EXECUTION_ABORT_FUNCTION_NAME", "test-execution-abort")
 os.environ.setdefault("EXECUTION_DETAILS_FUNCTION_NAME", "test-execution-details")
-# The prune function asset sync invokes for a due deleteSuperseded message (Task 43 sets the real value).
+# The prune function asset sync invokes for a due deleteSuperseded message (the prune tests set the real value).
 os.environ.setdefault("ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME", "assetDataCatalogPrune")
 # The configuration values (infra: dataCatalogConfigEnvironment).
 os.environ.setdefault("DATA_CATALOG_LAUNCHER_MAX_CONCURRENCY", "5")
@@ -84,7 +84,7 @@ os.environ.setdefault("DATA_CATALOG_QUERY_MAX_BYTES_SCANNED_PER_USER_PER_HOUR", 
 
 
 # The query service holds the current request's deadline in a context variable. A test that leaves one set would
-# make every later gated call in the same process fail with "deadline" (round 4, R4-H1), so this fixture fails the
+# make every later gated call in the same process fail with "deadline", so this fixture fails the
 # test that leaks it and resets it, whatever the order the tests run in.
 _QUERY_SERVICE_MODULES = (
     "backend.backend.handlers.addon.assetDataCatalog.dataCatalogQueryService",
@@ -111,7 +111,7 @@ def _no_leaked_query_deadline():
 
 # The query modules' clients, tables and helpers are patched by many tests. A patch that is undone in the wrong
 # order (patch.object inside a fixture with monkeypatch on top) puts a fake back for every later test in the process,
-# which only shows when the files run in another order (round 5). This fixture is set up before, and torn down
+# which only shows when the files run in another order. This fixture is set up before, and torn down
 # after, every other fixture of the test, so it sees the module as the test left it: it restores any attribute that
 # was rebound and fails the test.
 _GUARDED_MODULES = _QUERY_SERVICE_MODULES + (
@@ -142,7 +142,7 @@ def _no_leaked_query_module_patch():
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The file subscriber's fixtures (Tasks 41 to 45): a fake clock, a stand-in for the prune invoke, and one moto
+# The file subscriber's fixtures: a fake clock, a stand-in for the prune invoke, and one moto
 # world with the asset, bucket and catalog-state tables, two versioned buckets and the launcher queue.
 # --------------------------------------------------------------------------------------------------------------
 
@@ -219,7 +219,7 @@ def data_catalog_env(monkeypatch, clock, prune_stub):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# The asset reconciler's fixture (Task 30a): the moto world of assetSyncWorld.py.
+# The asset reconciler's fixture: the moto world of assetSyncWorld.py.
 # --------------------------------------------------------------------------------------------------------------
 
 @pytest.fixture

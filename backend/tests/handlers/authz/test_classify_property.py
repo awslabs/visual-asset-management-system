@@ -6,10 +6,7 @@ database and NONE allows none (PARTIAL claims nothing)."""
 
 import pytest
 
-# hypothesis joins the backend dev group with the response-budget helpers (Task 8a); until that lands the
-# property test is skipped where it is not installed.
-hypothesis = pytest.importorskip("hypothesis")
-from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+from hypothesis import HealthCheck, given, settings, strategies as st
 
 import backend.backend.handlers.authz as authz_module
 from backend.tests.handlers.authz.search_authz_harness import CLAIMS, ROLE, constraint, crit, policies

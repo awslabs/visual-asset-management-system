@@ -23,6 +23,7 @@ import {
     ASSET_QUERY_DENIED_MESSAGE,
     DATABASE_QUERY_DENIED_MESSAGE,
     DATA_CATALOG_API_ROUTES,
+    NOT_DISTRIBUTABLE_MESSAGE,
 } from "./constants";
 import type { DataCatalogScope } from "./DataCatalogPanel";
 import { renderDslPreview } from "./dslPreview";
@@ -242,8 +243,13 @@ export default function QueryBuilder({
         ),
         isAsset ? ASSET_QUERY_DENIED_MESSAGE : DATABASE_QUERY_DENIED_MESSAGE
     );
+    const notDistributableReason =
+        scope.kind === "asset" && scope.isDistributable === false
+            ? NOT_DISTRIBUTABLE_MESSAGE
+            : undefined;
     const runReason =
         permissionReason ??
+        notDistributableReason ??
         (running ? "A query is already running." : undefined) ??
         (allIssues.length > 0 ? issueText(allIssues[0]) : undefined);
 

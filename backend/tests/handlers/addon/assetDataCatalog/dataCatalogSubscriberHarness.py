@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Helpers the Asset Data Catalog subscriber tests share (Tasks 41 to 45). Not a test module.
+"""Helpers the Asset Data Catalog subscriber tests share. Not a test module.
 
 ``install_world`` (called by the ``data_catalog_env`` fixture of ``conftest.py``, under ``moto.mock_aws``) builds
 two versioned buckets, the bucket-registration, asset and catalog-state tables and the launcher queue, and points

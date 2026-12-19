@@ -365,7 +365,7 @@ function buildBackendFunction(
     return fn;
 }
 
-/** Backs A1, A2, A3 and A5. API default timeout. */
+/** Backs the asset status, schema, reprocess and database schema routes. API default timeout. */
 export function buildAssetDataCatalogServiceFunction(
     scope: Construct,
     props: AssetDataCatalogFunctionProps
@@ -373,7 +373,7 @@ export function buildAssetDataCatalogServiceFunction(
     return buildBackendFunction(scope, { name: "assetDataCatalogService", kind: "api" }, props);
 }
 
-/** Backs A4, A6 to A9 and the five-minute query reaper. API default timeout. */
+/** Backs the query start, status, results and resolve routes and the five-minute query reaper. API default timeout. */
 export function buildDataCatalogQueryServiceFunction(
     scope: Construct,
     props: AssetDataCatalogFunctionProps
@@ -434,8 +434,8 @@ export const DATA_CATALOG_QUERY_S3_NAG_REASON =
     "Athena reads catalog and in-place dataset objects with the query Lambda's identity through forward access sessions; there is no execution role.";
 
 /**
- * Reason for the object wildcards of the catalog pipeline's write grant (passed by the pipeline and prune
- * roles of later slices).
+ * Reason for the object wildcards of the catalog pipeline's write grant (passed for the pipeline and prune
+ * roles).
  *
  * IAM `*` spans `/`, so one pattern per registration covers the `catalog/` folder of every asset without
  * enumerating them; the code confines each write to the executing asset's own folder.
@@ -543,7 +543,7 @@ function grantAssetSyncGlue(fn: lambda.Function, databaseName: string): void {
 export const dynamoStatement = (actions: string[], resources: string[]) =>
     new iam.PolicyStatement({ effect: iam.Effect.ALLOW, actions, resources });
 
-/** What `dataCatalogQueryService` calls on the query-state table (planning/.../iam-derivation.md). */
+/** What `dataCatalogQueryService` calls on the query-state table. */
 const QUERY_FUNCTION_QUERY_TABLE_CALLS = [
     "dynamodb:GetItem",
     "dynamodb:PutItem",
@@ -683,7 +683,7 @@ const RESULTS_BUCKET_ACTIONS = [
     "s3:ListBucketMultipartUploads",
 ];
 
-/** The §3.5 grants of the five stack functions. The stack calls it once, after the queues and functions exist. */
+/** The grants of the five stack functions. The stack calls it once, after the queues and functions exist. */
 export function grantAssetDataCatalogFunctions(
     scope: Construct,
     props: AssetDataCatalogGrantProps
@@ -715,8 +715,8 @@ export function grantAssetDataCatalogFunctions(
             fns.dataCatalogQueryService,
             ["GetDatabase", "GetTable", "GetPartitions", "GetPartition", "BatchGetPartition"],
         ],
-        // A1 reads the database's creation time (`GetDatabase`) to tell a record of a replaced database (add-on
-        // switched off and on) from a current one; A2 and A5 read `GetTable`.
+        // The status route reads the database's creation time (`GetDatabase`) to tell a record of a replaced database (add-on
+        // switched off and on) from a current one; the asset and database schema routes read `GetTable`.
         [fns.assetDataCatalogService, ["GetTable", "GetDatabase"]],
         [
             fns.assetDataCatalogReconcileSweep,
@@ -780,8 +780,8 @@ export function grantAssetDataCatalogFunctions(
     grantCatalogTable(fns.dataCatalogQueryService, dynamo.assetStorageTable.tableArn, {
         indexes: true,
     });
-    // A4 reads the asset's bucket registration (`asset_bucket_details`, before a slot is taken) and A6 and the
-    // stored-scope re-check of A7 read the database record (`DatabaseAccessManager.get_accessible_database`).
+    // The asset query start route reads the asset's bucket registration (`asset_bucket_details`, before a slot is taken) and the database query start route and the
+    // stored-scope re-check of the query status route read the database record (`DatabaseAccessManager.get_accessible_database`).
     // Exact calls on the table ARNs, no index: `asset_bucket_details` queries the buckets table by its key, and
     // `get_accessible_database` gets one database row.
     fns.dataCatalogQueryService.addToRolePolicy(
@@ -807,12 +807,12 @@ export function grantAssetDataCatalogFunctions(
     grantCatalogTable(fns.assetDataCatalogService, dynamo.assetStorageTable.tableArn, {
         indexes: true,
     });
-    // A2 and A3 read the asset's bucket registration (`asset_bucket_details`, and the registrations the nested
+    // The asset schema route and the reprocess route read the asset's bucket registration (`asset_bucket_details`, and the registrations the nested
     // location lookup of a single-file reprocess reads); the grant covers the table's indexes.
     grantCatalogTable(fns.assetDataCatalogService, dynamo.s3AssetBucketsStorageTable.tableArn, {
         indexes: true,
     });
-    // A5 reads the database record for its Tier 2 check (`DatabaseAccessManager.get_accessible_database`).
+    // The database schema route reads the database record for its Tier 2 check (`DatabaseAccessManager.get_accessible_database`).
     grantCatalogTable(fns.assetDataCatalogService, dynamo.databaseStorageTable.tableArn, {
         indexes: false,
     });
@@ -973,7 +973,7 @@ export function buildCatalogImageFunction(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The prune function (spec 6.3; plan Task 43)
+// The prune function
 // ---------------------------------------------------------------------------------------------------------------
 
 /**

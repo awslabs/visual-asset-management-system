@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset create against the database's allowed and default capability lists (spec 17.19 item 5), driven
+"""Asset create against the database's allowed and default capability lists (item 5), driven
 only by synthetic probe capabilities.
 
 Omitted or null `assetCapabilities`: the database's defaults that are still available, allowed and eligible,

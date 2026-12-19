@@ -1,10 +1,10 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""Regression tests for the P8a review (2026-12-11): every reader error is a skip, no data condition makes the
+"""Regression tests: every reader error is a skip, no data condition makes the
 inferred document invalid, the table limit and the schema parse are linear, and exclusivity is conservative.
 
-The corpus cases come from the review scripts (t1, t2, t3, m, m2, m3, p); each fails on the first P8a commit."""
+The corpus cases come from review scripts; each fails on the code before the fix."""
 
 import json
 import random
@@ -90,7 +90,7 @@ def assert_good_survives(result):
     assert_valid(result)
 
 
-# ----------------------------------------------------------------------------------------------------- H1
+# ----- a CSV field of 5000 digits
 
 def test_a_csv_field_of_5000_digits_is_not_an_integer_and_does_not_abort():
     result = Source({"/d/a.csv": b"a,b\n" + b"9" * 5000 + b",1\n"}).infer()
@@ -183,7 +183,7 @@ EXTENSIONS = {"csv": "csv", "jsonl": "jsonl", "parquet": "parquet", "mcap": "mca
 @pytest.mark.parametrize("name", sorted(EXTENSIONS))
 def test_fuzzing_every_reader_never_raises_and_the_document_stays_valid(name):
     corpus = build_corpus()
-    rng = random.Random(f"p8a-round2-{name}")
+    rng = random.Random(f"inference-reader-{name}")
     for iteration in range(150):
         data = corpus[name]
         for _ in range(rng.randint(1, 3)):
@@ -197,7 +197,7 @@ def test_fuzzing_every_reader_never_raises_and_the_document_stays_valid(name):
 
 
 def test_fuzzed_text_with_random_bytes_never_raises():
-    rng = random.Random("p8a-round2-text")
+    rng = random.Random("inference-reader-text")
     for iteration in range(150):
         data = bytes(rng.randrange(256) for _ in range(rng.randint(0, 300)))
         for extension in ("csv", "jsonl", "parquet", "mcap", "bag"):
@@ -205,7 +205,7 @@ def test_fuzzed_text_with_random_bytes_never_raises():
             assert_valid(result)
 
 
-# ----------------------------------------------------------------------------------------------------- H2
+# ----- reserved extractor column names
 
 @pytest.mark.parametrize("reserved", list(inference.EXTRACTOR_COLUMNS))
 def test_a_reserved_extractor_name_is_renamed_in_every_format(reserved):
@@ -279,7 +279,7 @@ NAME_POOL = ["a", "A", "[", "]", "*", "?", "'", '"', "`", "%", "+", "#", " ", "\
 
 
 def test_random_file_names_never_make_the_document_invalid():
-    rng = random.Random("p8a-round2-names")
+    rng = random.Random("inference-reader-names")
     csv = b"a\n1\n"
     for iteration in range(120):
         objects = {}
@@ -297,7 +297,7 @@ def test_random_file_names_never_make_the_document_invalid():
 
 
 def test_random_column_names_never_make_the_document_invalid():
-    rng = random.Random("p8a-round2-columns")
+    rng = random.Random("inference-reader-columns")
     for iteration in range(60):
         names = [rng.choice(NAME_POOL + list(inference.EXTRACTOR_COLUMNS) + ["payload_bytes"])
                  for _ in range(rng.randint(1, 8))]
@@ -313,7 +313,7 @@ def test_random_column_names_never_make_the_document_invalid():
         assert_valid(result)
 
 
-# ----------------------------------------------------------------------------------------------------- H3
+# ----- distinct topics
 
 def distinct_topics(file_index, count=inference.MCAP_CHANNEL_LIMIT):
     return [(f"/f{file_index}/t{i}", "pkg/A", "ros1msg", b"int32 a\n") for i in range(count)]
@@ -358,7 +358,7 @@ def test_the_unmatched_list_is_capped_and_counted():
 
 
 def test_inferred_matching_equals_match_table_for_inferred_documents():
-    rng = random.Random("p8a-round2-owner")
+    rng = random.Random("inference-reader-owner")
     objects = {}
     for index in range(40):
         folder = "/".join(rng.choice(["a", "b", "c", "[x]"]) for _ in range(rng.randint(1, 3)))
@@ -386,7 +386,7 @@ def test_post_processing_runs_under_the_total_deadline(monkeypatch):
         Source(objects, good=False).infer()
 
 
-# ----------------------------------------------------------------------------------------------------- M1
+# ----- MCAP summary
 
 def raw_mcap(summary):
     def string(value):
@@ -483,7 +483,7 @@ def test_two_thousand_chunk_bombs_stop_at_the_file_deadline(monkeypatch):
     assert_good_survives(result)
 
 
-# ----------------------------------------------------------------------------------------- M4 and the rest
+# ----- empty segments and the rest
 
 def test_an_empty_segment_key_under_an_in_place_folder_keeps_it_out_of_in_place():
     result = Source({"/d/c.csv": b"a\n1\n", "/d//a.csv": b"a\n1\n"}).infer()
