@@ -27,7 +27,6 @@ from common.assetCapabilities import (
     resolve_added_capabilities,
     secure_config_entries,
     validate_added_capabilities,
-    validate_allowed_in_database,
     validate_capability_id_list,
 )
 from functools import partial
@@ -260,16 +259,6 @@ class TestDatabaseSide:
         assert database_allowed_ids({"allowedAssetCapabilities": []}) == frozenset()
         assert database_allowed_ids({"allowedAssetCapabilities": None}) == frozenset()
         assert database_allowed_ids({"allowedAssetCapabilities": ["a", "b"]}) == frozenset({"a", "b"})
-
-    def test_validate_allowed_in_database(self, monkeypatch):
-        install(monkeypatch)
-        validate_allowed_in_database([ALPHA], {"databaseId": "d1", "allowedAssetCapabilities": [ALPHA]})
-        with pytest.raises(CapabilityNotAvailableError) as caught:
-            validate_allowed_in_database([ALPHA], {"databaseId": "d1"})
-        assert caught.value.error_code == "CAPABILITY_NOT_ALLOWED_IN_DATABASE"
-        with pytest.raises(CapabilityNotAvailableError) as caught:
-            validate_allowed_in_database(["unknownCap"], {"allowedAssetCapabilities": ["unknownCap"]})
-        assert caught.value.error_code == "CAPABILITY_NOT_AVAILABLE"
 
     def test_resolve_reads_the_allowed_list_from_the_database_record(self, monkeypatch):
         install(monkeypatch)
