@@ -38,6 +38,33 @@ const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boo
         false,
     ],
     [
+        "minimal: 3D Basic on without the Batch tier, native CAD off",
+        "commercial",
+        "t2852-minimal",
+        (c: any) => {
+            const block = c.app.pipelines.useConversion3dBasic;
+            block.enabled = true;
+            block.autoRegisterWithVAMS = true;
+        },
+        false,
+        false,
+    ],
+    [
+        "native CAD switched off again: Batch tier on, no CAD resources",
+        "commercial",
+        "t2852-switched-off",
+        (c: any) => {
+            c.app.useGlobalVpc.enabled = true;
+            const block = c.app.pipelines.useConversion3dBasic;
+            block.enabled = true;
+            block.autoRegisterWithVAMS = true;
+            block.batchTier = { enabled: true, maxMemoryGiB: 120 };
+            block.enableNativeCadInput = false;
+        },
+        false,
+        false,
+    ],
+    [
         "commercial, native CAD on, host build",
         "commercial",
         "t2852-host",
