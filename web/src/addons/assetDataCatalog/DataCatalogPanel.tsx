@@ -33,7 +33,18 @@ import {
 } from "./useDataCatalogQuery";
 
 export type DataCatalogScope =
-    | { kind: "asset"; databaseId: string; assetId: string; catalogStatus: DataCatalogStatus }
+    | {
+          kind: "asset";
+          databaseId: string;
+          assetId: string;
+          catalogStatus: DataCatalogStatus;
+          /**
+           * The flag of the asset record the API returned. `false` greys Run with the reason; the
+           * API still refuses the query, so this only saves the round trip. Unknown (`undefined`)
+           * leaves Run to the API.
+           */
+          isDistributable?: boolean;
+      }
     | { kind: "database"; databaseId: string };
 
 /**

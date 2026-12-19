@@ -72,7 +72,12 @@ function reprocessFailureText(failure: DataCatalogApiFailure): string {
     return failure.message;
 }
 
-const DataCatalogTab: React.FC<AssetTabProps> = ({ databaseId, assetId, isActive }) => {
+const DataCatalogTab: React.FC<AssetTabProps> = ({
+    databaseId,
+    assetId,
+    isActive,
+    isDistributable,
+}) => {
     const bucketDisconnected = useBucketDisconnected();
     const { notify } = useToast();
     const { loading, failed, can } = useAllowedRoutes({ databaseId, assetId });
@@ -378,6 +383,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({ databaseId, assetId, isActive
                         databaseId,
                         assetId,
                         catalogStatus: status.catalogStatus,
+                        isDistributable,
                     }}
                     tables={panelTables}
                 />
