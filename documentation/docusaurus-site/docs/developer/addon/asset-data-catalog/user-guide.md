@@ -55,18 +55,18 @@ An asset describes its tables in `catalog/schema.json`, relative to the asset's 
 }
 ```
 
-| Key             | Rule                                                                                                                                                                                                      |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schemaVersion` | `1`.                                                                                                                                                                                                      |
-| `tables`        | 0 to 64 tables. An empty list catalogs the asset in `file_index` only.                                                                                                                                    |
-| `name`          | `^[a-z][a-z0-9_]{0,62}$`, unique, and not `file_index`.                                                                                                                                                   |
-| `source`        | `extract` (the pipeline reads the matched files into Parquet), `inPlace` (Athena reads your Parquet, CSV or JSON Lines folder as it is) or `catalog` (your Parquet files under `catalog/tables/<name>/`). |
-| `format`        | `parquet`, `csv`, `jsonl`, `mcap` or `bag`. `mcap` and `bag` need `extract`; `inPlace` takes `parquet`, `csv` or `jsonl`; `catalog` takes `parquet`.                                                      |
-| `location`      | A folder ending in `/`, inside the asset: no `..` or `.` segment and no empty segment. A `catalog` table uses `catalog/tables/<name>/`.                                                                   |
-| `match`         | 1 to 32 asset-relative globs. Required for `extract` and `inPlace`.                                                                                                                                       |
-| `columns`       | 1 to 512 columns with a lower-case `name`, a Hive `type` and an optional `nullable` (default `true`), `description` and `role`.                                                                           |
-| `timeColumn`    | A declared integer column (with `timeUnit` `ns`, `us`, `ms` or `s`) or a `timestamp` column (with `timeUnit` `timestamp`). An `extract` table may name `log_time_ns` or `publish_time_ns`.                |
-| `csv`           | `separatorChar`, `quoteChar`, `escapeChar` (one character each) and `header` (default `true`).                                                                                                            |
+| Key             | Rule                                                                                                                                                                                                                                   |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaVersion` | `1`.                                                                                                                                                                                                                                   |
+| `tables`        | 0 to 64 tables. An empty list catalogs the asset in `file_index` only.                                                                                                                                                                 |
+| `name`          | `^[a-z][a-z0-9_]{0,62}$`, unique, and not `file_index`.                                                                                                                                                                                |
+| `source`        | `extract` (the pipeline reads the matched files into Parquet), `inPlace` (Athena reads your Parquet, CSV or JSON Lines folder as it is) or `catalog` (your Parquet files under `catalog/tables/<name>/`).                              |
+| `format`        | `parquet`, `csv`, `jsonl`, `mcap` or `bag` (ROS 1 only; a ROS 2 `.db3` file is not catalogued, so record ROS 2 data as MCAP). `mcap` and `bag` need `extract`; `inPlace` takes `parquet`, `csv` or `jsonl`; `catalog` takes `parquet`. |
+| `location`      | A folder ending in `/`, inside the asset: no `..` or `.` segment and no empty segment. A `catalog` table uses `catalog/tables/<name>/`.                                                                                                |
+| `match`         | 1 to 32 asset-relative globs. Required for `extract` and `inPlace`.                                                                                                                                                                    |
+| `columns`       | 1 to 512 columns with a lower-case `name`, a Hive `type` and an optional `nullable` (default `true`), `description` and `role`.                                                                                                        |
+| `timeColumn`    | A declared integer column (with `timeUnit` `ns`, `us`, `ms` or `s`) or a `timestamp` column (with `timeUnit` `timestamp`). An `extract` table may name `log_time_ns` or `publish_time_ns`.                                             |
+| `csv`           | `separatorChar`, `quoteChar`, `escapeChar` (one character each) and `header` (default `true`).                                                                                                                                         |
 
 A type is `boolean`, `tinyint`, `smallint`, `int`, `bigint`, `float`, `double`, `string`, `binary`, `date`, `timestamp`, `decimal(p,s)` (`p` up to 38), `array<T>`, `map<K,V>` (a scalar key) or `struct<name:T,...>`, nested at most 4 deep, with no spaces.
 
