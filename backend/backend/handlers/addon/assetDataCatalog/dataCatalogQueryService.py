@@ -64,6 +64,7 @@ from common.auditSearchText import search_text_parameters
 from common.auth.apiEvent import normalize_event
 from common.catalogPaths import CatalogPathError, catalog_key
 from common.compliance.quarantineGuard import QuarantineBlockedResponse, quarantine_refusal
+from common.downloadEligibility import MSG_ASSET_NOT_DISTRIBUTABLE
 from common.dynamodb import batch_get_items, get_asset_record
 from common.eventLogSummary import event_log_summary
 from common.fileAttribution import nested_locations_of_asset
@@ -134,6 +135,7 @@ from .dataCatalogAuthzScope import (
     build_asset_scope,
     build_database_scope,
     has_data_catalog_capability,
+    is_distributable,
     quarantined_among,
     recheck_stored_scope,
 )
@@ -1200,6 +1202,9 @@ def _start_asset_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], 
         return refusal
     if not has_data_catalog_capability(row):
         return _not_enabled(event)
+    # The download rule: a query returns file content, so it is refused for an asset the download routes refuse.
+    if not is_distributable(row):
+        raise VAMSGeneralErrorResponse(MSG_ASSET_NOT_DISTRIBUTABLE)
     if "#" in database_id or "#" in asset_id:
         # A legacy id that holds "#" cannot be keyed (the catalog's keys never carry one) and is never catalogued:
         # the pipeline gate refuses it the same way.

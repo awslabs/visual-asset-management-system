@@ -358,7 +358,7 @@ class World:
                                     "bucketName": BUCKET, "baseAssetsPrefix": "/", **extra})
 
     def asset(self, asset_id=A, database_id=D, caps=(CAP,), status=None, catalogued=True, table_row=True, **fields):
-        row = {"databaseId": database_id, "assetId": asset_id, "assetCapabilities": list(caps), "bucketId": "b1",
+        row = {"databaseId": database_id, "assetId": asset_id, "assetCapabilities": list(caps), "isDistributable": True, "bucketId": "b1",
                "assetLocation": {"Key": f"{asset_id}/"}, **fields}
         if status:
             row["status"] = status

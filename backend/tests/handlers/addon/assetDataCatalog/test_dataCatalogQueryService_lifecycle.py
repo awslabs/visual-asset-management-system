@@ -288,6 +288,13 @@ def test_a4_capability_absent_400(world):
     assert world.athena.started == [] and world.rows("SLOT#") == []
 
 
+def test_a4_not_distributable_400(world):
+    world.asset("closed", isDistributable=False)
+    response = world.run(a4(asset="closed"))
+    assert response["statusCode"] == 400 and body_of(response) == {"message": "Asset not distributable"}
+    assert world.athena.started == [] and world.rows("SLOT#") == []
+
+
 def test_a4_deregistered_400(world):
     world.record(state="deregistered")
     response = world.run(a4())

@@ -243,7 +243,7 @@ class World:
                                     "bucketName": BUCKET, "baseAssetsPrefix": "/", **extra})
 
     def asset(self, asset_id=A, database_id=D, caps=(CAP,), location=None, **fields):
-        row = {"databaseId": database_id, "assetId": asset_id, "assetCapabilities": list(caps), "bucketId": "b1",
+        row = {"databaseId": database_id, "assetId": asset_id, "assetCapabilities": list(caps), "isDistributable": True, "bucketId": "b1",
                "assetLocation": {"Key": location or f"{asset_id}/"}, **fields}
         self.assets.put_item(Item=row)
         return row

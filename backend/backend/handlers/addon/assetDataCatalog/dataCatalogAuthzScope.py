@@ -139,8 +139,14 @@ def has_data_catalog_capability(asset_row: Optional[Dict[str, Any]]) -> bool:
     return isinstance(capabilities, (list, tuple, set, frozenset)) and DATA_CATALOG_INDEXABLE_CAPABILITY_ID in capabilities
 
 
+def is_distributable(asset_row: Optional[Dict[str, Any]]) -> bool:
+    """Whether the asset may serve file content, read as the download routes read it: a missing flag is false."""
+    return isinstance(asset_row, dict) and bool(asset_row.get("isDistributable", False))
+
+
 def _is_live_row(asset_row: Optional[Dict[str, Any]], database_id: str, asset_id: str) -> bool:
-    """A row read under the live key that still names this asset, is not archived and carries the capability."""
+    """A row read under the live key that still names this asset, is not archived, is distributable and carries the
+    capability."""
     if not isinstance(asset_row, dict):
         return False
     if asset_row.get("databaseId") != database_id or asset_row.get("assetId") != asset_id:
@@ -148,6 +154,10 @@ def _is_live_row(asset_row: Optional[Dict[str, Any]], database_id: str, asset_id
     if str(asset_row.get("databaseId", "")).endswith(_ARCHIVED_DATABASE_SUFFIX):
         return False
     if asset_row.get("status") == _ARCHIVED_STATUS:
+        return False
+    # The core download rule: an asset that is not distributable serves no file content, so a query over it
+    # returns none either (``common.downloadEligibility.require_distributable_asset``).
+    if not is_distributable(asset_row):
         return False
     return has_data_catalog_capability(asset_row)
 

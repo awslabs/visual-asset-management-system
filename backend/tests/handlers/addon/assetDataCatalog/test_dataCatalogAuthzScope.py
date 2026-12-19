@@ -105,7 +105,8 @@ class World:
         self.ddb, self.assets, self.catalog, self.compliance = ddb, assets, catalog, compliance
 
     def asset(self, asset_id, database_id=D, caps=(CAP,), status=None, catalogued=True, **fields):
-        row = {"databaseId": database_id, "assetId": asset_id, "assetCapabilities": list(caps), **fields}
+        row = {"databaseId": database_id, "assetId": asset_id, "assetCapabilities": list(caps), "isDistributable": True,
+               **fields}
         if status:
             row["status"] = status
         self.assets.put_item(Item=row)
@@ -611,8 +612,9 @@ def test_an_asset_that_moved_databases_between_pages_is_dropped(world):
 def test_a_row_that_names_another_asset_is_never_kept(world, monkeypatch):
     world.asset("a1")
     monkeypatch.setattr(scope, "batch_get_items",
-                        lambda *a, **k: ([{"databaseId": D, "assetId": "a1", "assetCapabilities": [CAP]},
-                                          {"databaseId": "other", "assetId": "a2", "assetCapabilities": [CAP]}], []))
+                        lambda *a, **k: ([{"databaseId": D, "assetId": "a1", "assetCapabilities": [CAP], "isDistributable": True},
+                                          {"databaseId": "other", "assetId": "a2", "assetCapabilities": [CAP],
+                                           "isDistributable": True}], []))
     assert world.page(["a1", "a2"], "FULL", FakeEnforcer())[0] == {"a1"}
 
 
@@ -900,7 +902,7 @@ def test_composed_and_decomposed_ids_are_two_assets(world):
 
 def test_an_id_with_a_hash_is_never_kept(world):
     world.catalog_row("a#1")
-    world.assets.put_item(Item={"databaseId": D, "assetId": "a#1", "assetCapabilities": [CAP]})
+    world.assets.put_item(Item={"databaseId": D, "assetId": "a#1", "assetCapabilities": [CAP], "isDistributable": True})
     world.asset("a2")
     assert world.build(FakeEnforcer()).scope.asset_keys == _keys(D, "a2")
     with pytest.raises(ValueError):
@@ -914,7 +916,7 @@ def _synthetic(monkeypatch, count, database_id=D):
     monkeypatch.setattr(scope, "_catalog_candidate_pages",
                         lambda table, d: iter([ids[i:i + 500] for i in range(0, len(ids), 500)]))
     monkeypatch.setattr(scope, "_read_rows",
-                        lambda t, ddb, d, asset_ids: {a: {"databaseId": d, "assetId": a, "assetCapabilities": [CAP]}
+                        lambda t, ddb, d, asset_ids: {a: {"databaseId": d, "assetId": a, "assetCapabilities": [CAP], "isDistributable": True}
                                                       for a in asset_ids})
     return ids
 
@@ -989,3 +991,38 @@ def test_partial_over_budget_with_nothing_kept_is_no_scope_with_a_warning(world,
     world.asset("a2")
     result = world.build(FakeEnforcer(denied=["a1", "a2"]), mode="rows", clock=SteppingClock())
     assert result.scope is None and result.warnings == ("truncated:assets",)
+
+
+# ---- the download rule: an asset that is not distributable is never queried ---------------------------------------
+
+def test_a_database_scope_leaves_out_an_asset_that_is_not_distributable(world):
+    world.asset("a1")
+    world.asset("a2", isDistributable=False)
+    world.asset("a3")
+    world.assets.update_item(Key={"databaseId": D, "assetId": "a3"}, UpdateExpression="REMOVE isDistributable")
+    assert world.build(FakeEnforcer()).scope.asset_keys == _keys(D, "a1")
+
+
+def test_the_page_filter_drops_an_asset_that_is_not_distributable(world):
+    world.asset("a1")
+    world.asset("a2", isDistributable=False)
+    allowed, dropped, quarantined = world.page(["a1", "a2"], "FULL", FakeEnforcer())
+    assert allowed == {"a1"} and dropped is True and quarantined is False
+    allowed, dropped, _ = world.page(["a1", "a2"], "PARTIAL", FakeEnforcer())
+    assert allowed == {"a1"} and dropped is True
+
+
+def test_a_stored_asset_scope_is_refused_once_the_asset_is_not_distributable(world):
+    world.asset("a1")
+    record = {"databaseId": D, "assetId": "a1"}
+    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is not None
+    world.assets.update_item(Key={"databaseId": D, "assetId": "a1"}, UpdateExpression="SET isDistributable = :f",
+                             ExpressionAttributeValues={":f": False})
+    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is None
+
+
+def test_is_distributable_reads_a_missing_flag_as_false():
+    assert scope.is_distributable({"isDistributable": True}) is True
+    assert scope.is_distributable({"isDistributable": False}) is False
+    assert scope.is_distributable({}) is False
+    assert scope.is_distributable(None) is False

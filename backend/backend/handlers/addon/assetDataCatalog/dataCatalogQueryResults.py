@@ -33,6 +33,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from common import assetLocations
 from common.catalogPaths import asset_root_key, canonical_relative_key
 from common.responseBudget import fits, wire_bytes
+from common.unallowedFileExtensions import has_unallowed_file_extension
 from customLogging.logger import safeLogger
 from models.addon.assetDataCatalog import (
     INVALID_PAGING_TOKEN_MESSAGE,
@@ -514,6 +515,8 @@ def resolve_rows(record: Dict[str, Any], page: ResultsPage, keep: Sequence[bool]
             continue
         if not isinstance(key, str) or not is_canonical_relative_key(key):
             continue
+        if has_unallowed_file_extension(key):
+            continue  # a file the download routes refuse by extension is not named to a caller either
         if nested is not None and record.get("assetId") is not None and _held_by_nested(
                 nested, asset_rows.get((row_db, row_asset_id)), registration_by_asset.get((row_db, row_asset_id)),
                 key):
