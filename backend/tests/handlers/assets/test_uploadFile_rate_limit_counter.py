@@ -66,7 +66,15 @@ class TestAtomicCounter:
             with lock:
                 results.append(r)
 
-        with _at(2):
+        # moto applies a conditional update as read-then-write without the per-item atomicity DynamoDB
+        # guarantees, so the table call is serialized to model that guarantee; the callers still race.
+        real_update, item_lock = table.update_item, threading.Lock()
+
+        def atomic_update(**kwargs):
+            with item_lock:
+                return real_update(**kwargs)
+
+        with _at(2), patch.object(uf, "asset_upload_table", MagicMock(update_item=atomic_update)):
             threads = [threading.Thread(target=worker) for _ in range(LIMIT * 3)]
             [t.start() for t in threads]
             [t.join() for t in threads]
