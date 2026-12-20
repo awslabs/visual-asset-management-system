@@ -26,7 +26,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from vamscli.main import cli
-from vamscli.utils.exceptions import InvalidAssetDataError, PartUploadError
+from vamscli.utils.exceptions import InvalidAssetDataError, PartUploadError, PermissionDeniedError
 from vamscli.utils.file_processor import FileInfo, UploadSequence
 from vamscli.utils.logging import REDACTED
 from vamscli.utils.upload_manager import (
@@ -119,15 +119,14 @@ class TestEachFailedFileCarriesItsReason:
             assert reason == f"Failed to initialize upload for sequence 0: {KEY_TOO_LONG}"
         assert summary["sequence_results"][0]["failed_file_errors"]
 
-    def test_a_permission_denial_at_initialization_is_named(self):
+    def test_a_permission_denial_at_initialization_reaches_the_global_handler(self):
+        # A permission denial is a global error, not a per-file one (#2924): it keeps its class, with
+        # the client's own wording, instead of becoming a failed sequence.
         api_client = MagicMock()
         api_client.initialize_upload.side_effect = _refusing_initialize_upload(403, {"message": "Not Authorized"})
 
-        summary = _upload_all(UploadManager(api_client), [_sequence(["/a.bin"])])
-
-        assert failed_file_reasons(summary) == [{
-            "relative_key": "/a.bin",
-            "error": f"Failed to initialize upload for sequence 0: {NOT_AUTHORIZED}"}]
+        with pytest.raises(PermissionDeniedError, match=NOT_AUTHORIZED):
+            _upload_all(UploadManager(api_client), [_sequence(["/a.bin"])])
 
     def test_a_file_refused_at_completion_carries_the_servers_reason(self):
         manager, api_client = _manager()
