@@ -7,7 +7,8 @@ A report-only step: it lists records that need an administrator's decision after
 nothing. It has no ``--execute`` behaviour, writes no table row and no Amazon S3 object, and a repeat run gives
 the same report. It reads the S3 asset buckets, database, asset and pipeline tables (one paged ``Scan`` each,
 sharing the asset scan), and, for the checks that need it, Amazon S3 (``HeadObject``, ``ListObjectsV2`` with
-``MaxKeys=1``) and AWS Lambda (``GetFunction``).
+``MaxKeys=1``), AWS Lambda (``GetFunction``) and AWS CloudFormation (``DescribeStackResources``,
+``ListStackResources``).
 
 Findings, one JSON line each in ``bucketsAndAssetLifecycleReport-report-<UTC time>.jsonl``:
 
@@ -25,12 +26,20 @@ Findings, one JSON line each in ``bucketsAndAssetLifecycleReport-report-<UTC tim
 5. ``orphanFolder`` (only with ``report_orphan_folders``): a first-level folder under an active registration that
    holds only a folder marker and that no asset row (live or archived) names, left by a failed asset create. One
    listing per registration, bounded by ``max_keys``.
+6. ``stagingPrefixAsset``: an asset row, live or archived, on the bucket the deployment created whose location is
+   ``temp-uploads`` or starts with ``temp-uploads/`` (stored, or derived for a row with no stored location).
+   Releases before 2.6.8 accepted such an asset. From 2.8.0 a lifecycle rule on that bucket expires every object
+   and version under ``temp-uploads/``, so move the asset's files out before deploying 2.8.0. Rows on an external
+   bucket are not listed: it is imported and gets no lifecycle rule. Only when such a location exists on some
+   registration does the step read AWS CloudFormation, to find the bucket the deployment's storage stack created;
+   when that read fails, the step reports an error and lists every such row with ``createdBucket`` null.
 
 Standard library and botocore only; it imports no backend code.
 """
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 from typing import Callable, Dict, Iterator, List, Optional, Set
 
@@ -40,13 +49,21 @@ STEP = 'bucketsAndAssetLifecycleReport'
 ARCHIVED_SUFFIX = '#deleted'
 DEFAULT_MAX_KEYS = 100000
 DEFAULT_MAX_HEADS = 100000
+# The upload staging folder at the root of the bucket the deployment creates, and the prefix of its lifecycle
+# rule (UPLOAD_STAGING_PREFIX in infra/config/config.ts).
+UPLOAD_STAGING_PREFIX = 'temp-uploads/'
+# The logical id CDK gives the bucket the storage stack creates (construct id AssetBucket). The auxiliary,
+# artefacts and access log buckets of the same stack carry no staging rule.
+CREATED_ASSET_BUCKET_LOGICAL_ID = re.compile(r'AssetBucket[0-9A-F]{8}')
 
 KIND_DISCONNECTED = 'disconnectedRegistration'
 KIND_PIPELINE_FUNCTION = 'pipelineFunction'
 KIND_EMPTY_ROOT_FILE = 'emptyRootFileAsset'
 KIND_NON_PRINTABLE = 'nonPrintableAssetId'
 KIND_ORPHAN_FOLDER = 'orphanFolder'
-KINDS = (KIND_DISCONNECTED, KIND_PIPELINE_FUNCTION, KIND_EMPTY_ROOT_FILE, KIND_NON_PRINTABLE, KIND_ORPHAN_FOLDER)
+KIND_STAGING_PREFIX_ASSET = 'stagingPrefixAsset'
+KINDS = (KIND_DISCONNECTED, KIND_PIPELINE_FUNCTION, KIND_EMPTY_ROOT_FILE, KIND_NON_PRINTABLE, KIND_ORPHAN_FOLDER,
+         KIND_STAGING_PREFIX_ASSET)
 
 
 def _s(item: Dict, name: str) -> str:
@@ -96,6 +113,47 @@ def printable(value: str) -> bool:
     return value.isprintable()
 
 
+def normalize_location(key: Optional[str]) -> str:
+    """A stored location as VAMS reads it: no leading '/' (common.assetLocations.normalize_location)."""
+    return (key or '').lstrip('/')
+
+
+def under_staging_prefix(location: str) -> bool:
+    """Whether a location's files sit under the staging prefix at the bucket root: it is ``temp-uploads`` (a
+    folder named without its '/') or starts with ``temp-uploads/``. Case-sensitive, as Amazon S3 keys are."""
+    location = normalize_location(location)
+    return location == UPLOAD_STAGING_PREFIX.rstrip('/') or location.startswith(UPLOAD_STAGING_PREFIX)
+
+
+def derived_location(registration: Dict, database_id: str, asset_id: str) -> str:
+    """The folder VAMS holds for an asset row with no stored location (common.assetLocations.derive_location):
+    ``{prefix}{assetId}/``, or ``{prefix}{databaseId}/{assetId}/`` on a ``{databaseId}/{assetId}`` registration."""
+    if registration['assetFolders']:
+        return f"{registration['prefix']}{asset_id}/"
+    return f"{registration['prefix']}{database_id}/{asset_id}/"
+
+
+def created_asset_bucket_names(cloudformation_client, buckets_table: str) -> Set[str]:
+    """The names of the asset buckets the deployment's storage stack created: the ``AWS::S3::Bucket`` resources
+    with the ``AssetBucket`` logical id in the stack that holds the S3 asset buckets table. Raises when the table
+    is in no stack."""
+    resources = cloudformation_client.describe_stack_resources(
+        PhysicalResourceId=buckets_table).get('StackResources') or []
+    if not resources:
+        raise LookupError(f"no AWS CloudFormation stack holds the table {buckets_table}")
+    kwargs = {'StackName': resources[0]['StackId']}
+    names: Set[str] = set()
+    while True:
+        response = cloudformation_client.list_stack_resources(**kwargs)
+        for resource in response.get('StackResourceSummaries', []):
+            if (resource.get('ResourceType') == 'AWS::S3::Bucket' and resource.get('PhysicalResourceId')
+                    and CREATED_ASSET_BUCKET_LOGICAL_ID.fullmatch(resource.get('LogicalResourceId', ''))):
+                names.add(resource['PhysicalResourceId'])
+        if not response.get('NextToken'):
+            return names
+        kwargs['NextToken'] = response['NextToken']
+
+
 def _marker_only(s3_client, bucket: str, folder_key: str) -> bool:
     """Whether the folder holds nothing but its own marker object (or nothing): at most the marker is listed."""
     response = s3_client.list_objects_v2(Bucket=bucket, Prefix=folder_key, MaxKeys=2)
@@ -138,9 +196,10 @@ class Report:
 def run_report(dynamodb_client, s3_client_for: Callable[[str], object], lambda_client, tables: Dict[str, str],
                output_dir: str, report_orphan_folders: bool = False, max_keys: int = DEFAULT_MAX_KEYS,
                max_heads: int = DEFAULT_MAX_HEADS, log: Callable[[str], None] = print,
-               now: Optional[datetime] = None) -> Dict:
+               now: Optional[datetime] = None, cloudformation_client=None) -> Dict:
     """Build the report. `tables` names ``buckets``, ``databases``, ``assets`` and ``pipelines``;
-    `s3_client_for(region)` returns an S3 client for a bucket Region ('' for the deployment's)."""
+    `s3_client_for(region)` returns an S3 client for a bucket Region ('' for the deployment's);
+    `cloudformation_client` finds the bucket the deployment created (``created_asset_bucket_names``)."""
     started = now or datetime.now(timezone.utc)
     os.makedirs(output_dir, exist_ok=True)
     report = Report(report_path(output_dir, started), log)
@@ -168,6 +227,7 @@ def run_report(dynamodb_client, s3_client_for: Callable[[str], object], lambda_c
         asset_ids_by_bucket: Dict[str, Set[str]] = {}
         heads_left = max_heads
         truncated_heads = False
+        staged_candidates: List[Dict] = []
         for row in _scan(dynamodb_client, tables['assets'],
                          'databaseId, assetId, bucketId, assetLocation'):
             database_id, asset_id, bucket_id = _s(row, 'databaseId'), _s(row, 'assetId'), _s(row, 'bucketId')
@@ -178,6 +238,14 @@ def run_report(dynamodb_client, s3_client_for: Callable[[str], object], lambda_c
                 report.add(KIND_NON_PRINTABLE, databaseId=database_id, assetId=ascii(asset_id), bucketId=bucket_id)
             registration = registrations.get(bucket_id)
             location = ((row.get('assetLocation') or {}).get('M') or {}).get('Key', {}).get('S', '')
+            if registration:
+                effective = location or derived_location(
+                    registration, database_id[:-len(ARCHIVED_SUFFIX)] if is_archived else database_id, asset_id)
+                if under_staging_prefix(effective):
+                    staged_candidates.append({
+                        'databaseId': database_id, 'assetId': ascii(asset_id), 'bucketId': bucket_id,
+                        'bucketName': registration['bucketName'], 'location': normalize_location(effective),
+                        'storedLocation': bool(location), 'archived': is_archived})
             if is_archived or not registration or registration['disconnected'] or not location.endswith('/'):
                 continue
             if heads_left <= 0:
@@ -197,6 +265,9 @@ def run_report(dynamodb_client, s3_client_for: Callable[[str], object], lambda_c
         if truncated_heads:
             report.error(f"The empty root-file check stopped after {max_heads} assets; raise max_heads to check "
                          "the rest.")
+
+        if staged_candidates:
+            _staging_prefix_assets(report, cloudformation_client, tables['buckets'], staged_candidates)
 
         for bucket_id, registration in sorted(registrations.items()):
             if registration['disconnected']:
@@ -237,6 +308,28 @@ def run_report(dynamodb_client, s3_client_for: Callable[[str], object], lambda_c
     finally:
         report.close()
     return {'counts': dict(report.counts), 'errors': report.errors, 'report': report.path}
+
+
+def _staging_prefix_assets(report: Report, cloudformation_client, buckets_table: str,
+                           candidates: List[Dict]) -> None:
+    """Report the candidates on the bucket the deployment created. When that bucket cannot be found, every
+    candidate is reported with ``createdBucket`` null, beside an error, rather than none."""
+    try:
+        if cloudformation_client is None:
+            raise LookupError("no AWS CloudFormation client")
+        created: Optional[Set[str]] = created_asset_bucket_names(cloudformation_client, buckets_table)
+    except Exception as error:  # any failed read: list every candidate rather than lose the report
+        created = None
+        detail = (error.response.get('Error', {}).get('Code', 'error') if isinstance(error, ClientError)
+                  else str(error) if isinstance(error, LookupError) else type(error).__name__)
+        report.error(f"Could not find the asset bucket the deployment created ({detail}); every asset whose "
+                     f"location is under {UPLOAD_STAGING_PREFIX} is listed with createdBucket null, on whichever "
+                     "bucket it is.")
+    for candidate in candidates:
+        if created is None:
+            report.add(KIND_STAGING_PREFIX_ASSET, createdBucket=None, **candidate)
+        elif candidate['bucketName'] in created:
+            report.add(KIND_STAGING_PREFIX_ASSET, createdBucket=True, **candidate)
 
 
 def _orphan_folders(report: Report, s3_client, registration: Dict, asset_ids_by_bucket: Dict[str, Set[str]],
@@ -283,6 +376,11 @@ def summary_lines(result: Dict) -> List[str]:
     lines = [f"{kind}: {counts[kind]}" for kind in KINDS]
     lines.append(f"errors: {result['errors']}")
     lines.append(f"report: {result['report']}")
+    if counts[KIND_STAGING_PREFIX_ASSET]:
+        lines.append(f"WARNING: {counts[KIND_STAGING_PREFIX_ASSET]} asset(s) have a location under "
+                     f"{UPLOAD_STAGING_PREFIX} ({KIND_STAGING_PREFIX_ASSET}). From 2.8.0 a lifecycle rule expires "
+                     f"every object and version under {UPLOAD_STAGING_PREFIX} in the asset bucket the deployment "
+                     "created: move their files out before deploying 2.8.0.")
     return lines
 
 

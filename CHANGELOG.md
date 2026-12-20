@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Major Change Summary:
 
+-   Behavior changes to review before upgrading:
+    -   The VAMS-created asset bucket expires every object and version under `temp-uploads/` (the upload staging folder) 30 days after creation, and S3 applies the rule to the objects already there within about two days of the update. Releases before 2.6.8 accepted the asset ID `temp-uploads` and a `bucketExistingKey` under `temp-uploads/`; the files of such an asset are deleted, with no VAMS record. Before deploying, run the read-only `bucketsAndAssetLifecycleReport` step of the v2.6 to v2.7 migration script, which lists those assets as `stagingPrefixAsset`, and move each listed asset's files out first; see [v2.8.0 and later: assets located under `temp-uploads/`](documentation/docusaurus-site/docs/deployment/update-the-solution.md#v280-and-later-assets-located-under-temp-uploads). External asset buckets are unchanged. ([#2684](https://github.com/awslabs/visual-asset-management-system/pull/2684))
+
 ### ⚠ BREAKING CHANGES
 
 ### Features

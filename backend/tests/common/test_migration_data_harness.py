@@ -355,3 +355,33 @@ class TestAuxBaseCollisionsReportStep:
         assert deployment.run("auxBaseCollisionsReport", execute=True) == 0
         [report] = deployment.tmp_path.glob("auxBaseCollisionsReport-report-*.jsonl")
         assert report.read_text() == ""
+
+
+@pytest.mark.unit
+class TestStagingPrefixAssetReport:
+    """#2684: the bucketsAndAssetLifecycleReport step lists an asset located under temp-uploads/, and the script
+    hands it an AWS CloudFormation client to tell the bucket the deployment created from an external one. Here
+    the tables are in no stack, so the step cannot tell: it lists the asset with createdBucket null and fails."""
+
+    def test_an_asset_under_temp_uploads_is_listed_and_the_lookup_reaches_cloudformation(self, deployment):
+        deployment.register_bucket("/")
+        deployment.asset("db1", "temp-uploads", "temp-uploads/")
+        deployment.asset("db1", "plain", "plain/")
+        before = sorted(map(str, deployment.rows(K.ASSET_STORAGE_TABLE)))
+        assert deployment.run("bucketsAndAssetLifecycleReport", execute=False) == 1
+        assert sorted(map(str, deployment.rows(K.ASSET_STORAGE_TABLE))) == before
+        [report] = deployment.tmp_path.glob("bucketsAndAssetLifecycleReport-report-*.jsonl")
+        lines = [json.loads(line) for line in report.read_text().splitlines()]
+        [error] = [line for line in lines if line["kind"] == "error"]
+        assert "Could not find the asset bucket the deployment created" in error["message"]
+        assert "no AWS CloudFormation client" not in error["message"]
+        staged = [line for line in lines if line["kind"] == "stagingPrefixAsset"]
+        assert [(line["assetId"], line["location"], line["createdBucket"]) for line in staged] == [
+            ("'temp-uploads'", "temp-uploads/", None)]
+
+    def test_no_location_under_temp_uploads_reads_no_cloudformation(self, deployment):
+        deployment.register_bucket("/")
+        deployment.asset("db1", "plain", "plain/")
+        assert deployment.run("bucketsAndAssetLifecycleReport", execute=False) == 0
+        [report] = deployment.tmp_path.glob("bucketsAndAssetLifecycleReport-report-*.jsonl")
+        assert report.read_text() == ""
