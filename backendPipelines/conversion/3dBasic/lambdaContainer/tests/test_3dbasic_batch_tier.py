@@ -535,8 +535,16 @@ class TestTheWorkerEnvironmentOnABatchTask:
         bystander = subprocess.Popen(["sleep", "30"])
         try:
             mod = _load()
-            with patch.dict(os.environ, {"VAMS_TASK_MEMORY_MIB": "30720"}, clear=False):
-                assert mod.reap_stray_processes() == []
+            reap = mod.reap_other_processes
+
+            def bounded(only=None, **kwargs):
+                # The real reaper, held to the bystander: if the module filter is lost, this test fails
+                # by stopping its own `sleep`, not by killing the other processes of the user.
+                return reap(only=lambda pid: pid == bystander.pid and (only is None or only(pid)), **kwargs)
+
+            with patch.object(mod, "reap_other_processes", bounded):
+                with patch.dict(os.environ, {"VAMS_TASK_MEMORY_MIB": "30720"}, clear=False):
+                    assert mod.reap_stray_processes() == []
             assert bystander.poll() is None
         finally:
             bystander.kill()
