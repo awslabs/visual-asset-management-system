@@ -9,7 +9,7 @@ import pytest
 
 from vamscli.constants import MAX_DOWNLOAD_KEYS_PER_REQUEST
 from vamscli.utils.download_manager import (
-    DownloadFileInfo, DownloadManager, DownloadProgress, parse_remote_timestamp,
+    DownloadFileInfo, DownloadManager, DownloadProgress, StreamingDownloadProgress, parse_remote_timestamp,
     generate_presigned_urls, temp_download_path, file_name_length
 )
 from vamscli.utils.exceptions import APIError, DownloadError
@@ -249,6 +249,31 @@ class TestRefusedDownloadReason:
         result = asyncio.run(manager.download_files([self._file_info(tmp_path)]))
 
         assert result["failed_downloads"][0]["error"] == "TimeoutError"
+
+    @pytest.mark.parametrize("raised, reason", [
+        (aiohttp.ConnectionTimeoutError(f"Connection timeout to host {MADE_UP_URL}"),
+         "Connection timeout to host https://bucket.example.invalid/db/asset/file.txt"),
+        (asyncio.TimeoutError(), "TimeoutError"),
+    ], ids=["url-in-text", "no-text"])
+    def test_the_streamed_download_reports_the_same_reason(self, tmp_path, raised, reason):
+        """`assets download` and `sync file pull` take the streamed path; its final failure gives the
+        same reason as `download_files`."""
+        manager = DownloadManager(api_client=None, max_retries=0)
+        manager.session = MagicMock()
+        manager.session.get = MagicMock(side_effect=raised)
+        file_info = self._file_info(tmp_path)
+
+        async def _run():
+            queue: asyncio.Queue = asyncio.Queue()
+            await queue.put(file_info)
+            await queue.put(None)
+            return await manager.download_files_streamed(queue, StreamingDownloadProgress())
+
+        result = asyncio.run(_run())
+
+        _assert_reason_is_clean(result["failed_downloads"][0]["error"])
+        assert result["failed_downloads"] == [{
+            "relative_key": "/file.txt", "local_path": str(file_info.local_path), "error": reason}]
 
 
 class TestGeneratePresignedUrls:
