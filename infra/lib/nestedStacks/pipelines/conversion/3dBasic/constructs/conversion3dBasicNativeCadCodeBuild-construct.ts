@@ -47,7 +47,7 @@ export interface Conversion3dBasicNativeCadCodeBuildProps {
 
 /**
  * The AWS CodeBuild build of the 3D Basic Conversion `batch-cad` image
- * (app.pipelines.useConversion3dBasic.nativeCad.useCodeBuild). It builds only that Dockerfile target:
+ * (app.pipelines.useConversion3dBasic.nvidiaCadConverter.useCodeBuild). It builds only that Dockerfile target:
  * the Lambda image and the standard `batch` image keep their own build path. The image is about 2.4 GB,
  * which is why the build runs here and not on the deploying host.
  *

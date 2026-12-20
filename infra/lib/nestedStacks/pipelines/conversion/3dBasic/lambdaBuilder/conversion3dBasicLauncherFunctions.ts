@@ -40,8 +40,8 @@ export const CONVERSION_3D_BASIC_INPUT_FILE_EXTENSIONS =
     ".stl,.obj,.ply,.gltf,.glb,.xyz,.usd,.usda,.usdc,.usdz,.dae,.3mf,.off,.fbx,.step,.stp";
 
 /**
- * The native CAD extensions (enableNativeCadInput) and the AutoCAD and Revit extensions
- * (enableAutoCadRevitInput) a launcher accepts in addition to the list above. They are the container's
+ * The native CAD extensions (nvidiaCadConverter.enabled) and the AutoCAD and Revit extensions
+ * (nvidiaCadConverter.enableAutoCadRevitInput) a launcher accepts in addition to the list above. They are the container's
  * `cad_formats.NATIVE_CAD_EXTENSIONS` and `AUTOCAD_REVIT_EXTENSIONS` and the launcher's `cadFormats.py`;
  * `lambdaContainer/tests/test_3dbasic_cad_drift.py` holds the three equal. A versioned Creo name
  * (`part.prt.16`) is accepted by its `.prt` extension.
@@ -144,8 +144,10 @@ export interface BatchContainerLogSource {
 
 /** The native CAD switches of the deployment, which openPipeline routes and refuses by. */
 export interface OpenPipelineNativeCad {
-    enableNativeCadInput: boolean;
-    enableAutoCadRevitInput: boolean;
+    /** nvidiaCadConverter.enabled */
+    converterEnabled: boolean;
+    /** nvidiaCadConverter.enableAutoCadRevitInput */
+    autoCadRevitEnabled: boolean;
 }
 
 export function buildOpenConversion3dBasicPipelineFunction(
@@ -164,8 +166,8 @@ export function buildOpenConversion3dBasicPipelineFunction(
     const name = "openPipeline";
     const allowedExtensions = [
         CONVERSION_3D_BASIC_INPUT_FILE_EXTENSIONS,
-        ...(nativeCad.enableNativeCadInput ? [CONVERSION_3D_BASIC_NATIVE_CAD_EXTENSIONS] : []),
-        ...(nativeCad.enableNativeCadInput && nativeCad.enableAutoCadRevitInput
+        ...(nativeCad.converterEnabled ? [CONVERSION_3D_BASIC_NATIVE_CAD_EXTENSIONS] : []),
+        ...(nativeCad.converterEnabled && nativeCad.autoCadRevitEnabled
             ? [CONVERSION_3D_BASIC_AUTOCAD_REVIT_EXTENSIONS]
             : []),
     ].join(",");
@@ -174,8 +176,8 @@ export function buildOpenConversion3dBasicPipelineFunction(
             STATE_MACHINE_ARN: pipelineStateMachine.stateMachineArn,
             ALLOWED_INPUT_FILEEXTENSIONS: allowedExtensions,
             MAX_MEMORY_GIB: String(maxMemoryGiB),
-            ENABLE_NATIVE_CAD_INPUT: nativeCad.enableNativeCadInput ? "true" : "false",
-            ENABLE_AUTOCAD_REVIT_INPUT: nativeCad.enableAutoCadRevitInput ? "true" : "false",
+            ENABLE_NATIVE_CAD_INPUT: nativeCad.converterEnabled ? "true" : "false",
+            ENABLE_AUTOCAD_REVIT_INPUT: nativeCad.autoCadRevitEnabled ? "true" : "false",
             ORCHESTRATION_BUS_NAME: orchestrationBus.eventBusName,
             STATE_MACHINE_LOG_GROUP_NAME: stateMachineLogGroup.logGroupName,
             STATE_MACHINE_LOG_GROUP_ARN: stateMachineLogGroup.logGroupArn,

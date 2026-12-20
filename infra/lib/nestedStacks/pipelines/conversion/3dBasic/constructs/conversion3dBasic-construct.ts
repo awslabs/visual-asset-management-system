@@ -32,7 +32,7 @@ export interface Conversion3dBasicConstructProps extends cdk.StackProps {
  * The templates of the bundle that need a deployment switch (backendPipelines/conversion/3dBasic/vamsSchema/templates),
  * by file name. A template whose switch is off is not uploaded and not registered, and a CAD input is refused
  * with or without it (the bundle's pipeline-level input filter holds no CAD extension, so only a CAD template
- * accepts one). A later change adds the AutoCAD and Revit template here, gated on `enableAutoCadRevitInput`.
+ * accepts one). A later change adds the AutoCAD and Revit template here, gated on `nvidiaCadConverter.enableAutoCadRevitInput`.
  */
 export const CONVERSION_3D_BASIC_GATED_TEMPLATES: ReadonlyArray<{
     file: string;
@@ -40,7 +40,7 @@ export const CONVERSION_3D_BASIC_GATED_TEMPLATES: ReadonlyArray<{
 }> = [
     {
         file: "convert-native-cad-to-usd.json",
-        enabled: (block) => block.enableNativeCadInput === true,
+        enabled: (block) => block.nvidiaCadConverter?.enabled === true,
     },
 ];
 

@@ -9,7 +9,7 @@
  * - `VamsSchemaRegistration.excludeTemplateFiles` leaves a template out of the upload, the import request
  *   and the schema hash, and leaves every other template as it was;
  * - the 3D Basic construct registers `convert-native-cad-to-usd.json` only with
- *   `app.pipelines.useConversion3dBasic.enableNativeCadInput` on, and the seven mesh templates always;
+ *   `app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled` on, and the seven mesh templates always;
  * - the registration with the switch off is the one a deployment without the feature always had (the
  *   same keys), so an upgrade with the switch off re-runs nothing for this reason.
  */
@@ -142,9 +142,13 @@ function synthBundle(id: string, native: boolean): Registered {
         block.autoRegisterWithVAMS = true;
         block.enableStepInput = false;
         block.batchTier = { enabled: true, maxMemoryGiB: 120 };
-        block.enableNativeCadInput = native;
-        block.enableAutoCadRevitInput = false;
-        block.nativeCad = { useCodeBuild: false };
+        block.nvidiaCadConverter = {
+            enabled: native,
+            enableAutoCadRevitInput: false,
+            cpuOnlyWithLicense: false,
+            useCodeBuild: false,
+            instanceTypes: ["g5.4xlarge"],
+        };
     });
     const construct = new Conversion3dBasicConstruct(h.stack, "Conversion3dBasicPipeline", {
         config: h.config,
@@ -169,7 +173,7 @@ function synthBundle(id: string, native: boolean): Registered {
     };
 }
 
-describe("the 3D Basic bundle registers the CAD template only with enableNativeCadInput", () => {
+describe("the 3D Basic bundle registers the CAD template only with nvidiaCadConverter.enabled", () => {
     const off = synthBundle("t2852tplOff", false);
     const on = synthBundle("t2852tplOn", true);
 
@@ -210,11 +214,13 @@ describe("the 3D Basic bundle registers the CAD template only with enableNativeC
 describe("unregisteredConversion3dBasicTemplates", () => {
     test("names the CAD template when the switch is off or absent, and nothing when it is on", () => {
         expect(
-            unregisteredConversion3dBasicTemplates({ enableNativeCadInput: false } as any)
+            unregisteredConversion3dBasicTemplates({
+                nvidiaCadConverter: { enabled: false },
+            } as any)
         ).toEqual([CAD_TEMPLATE]);
         expect(unregisteredConversion3dBasicTemplates({} as any)).toEqual([CAD_TEMPLATE]);
         expect(
-            unregisteredConversion3dBasicTemplates({ enableNativeCadInput: true } as any)
+            unregisteredConversion3dBasicTemplates({ nvidiaCadConverter: { enabled: true } } as any)
         ).toEqual([]);
     });
 });
