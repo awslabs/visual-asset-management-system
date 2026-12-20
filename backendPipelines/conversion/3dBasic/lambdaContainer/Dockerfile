@@ -142,10 +142,22 @@ COPY . .
 # dependencies, and --require-hashes makes pip refuse any file whose SHA-256 is not the pinned one. The
 # files are made readable by the task user in this same layer: a chmod in a later layer would copy the
 # whole 1.9 GB environment up a second time.
+#
+# The wheel also bundles its own copy of the Python runtime (libpython3.12.so, libpython3.12.so.1.0 and
+# libpython3.so in omni/converter/hoops/). They are unused: the converter runs under the image's own
+# Python 3.12 interpreter, which already provides libpython3.12.so.1.0, and the wheel's libraries resolve
+# to that one. The bundled copy is an older patch level that image scans flag and VAMS cannot patch, so
+# the three files are deleted in this same layer and never land in an image layer. The `test -f` checks
+# fail the build if a wheel upgrade moves them; the last two steps fail it if the converter needs them.
 RUN python -m venv /opt/cad-venv \
     && printf 'usd-convert-cad==%s --hash=sha256:%s\n' "${NATIVE_CAD_WHEEL_VERSION}" "${NATIVE_CAD_WHEEL_SHA256}" > /tmp/native-cad-requirements.txt \
     && /opt/cad-venv/bin/pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /tmp/native-cad-requirements.txt \
     && rm -f /tmp/native-cad-requirements.txt \
+    && HOOPS="$(/opt/cad-venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/omni/converter/hoops" \
+    && test -f "${HOOPS}/libpython3.12.so" && test -f "${HOOPS}/libpython3.12.so.1.0" && test -f "${HOOPS}/libpython3.so" \
+    && rm -f "${HOOPS}/libpython3.12.so" "${HOOPS}/libpython3.12.so.1.0" "${HOOPS}/libpython3.so" \
+    && /opt/cad-venv/bin/usd-convert-cad --help > /dev/null \
+    && /opt/cad-venv/bin/python -c 'import omni.converter.hoops' \
     && chmod -R a+rX /opt/cad-venv
 
 # The license, the third-party notices and the per-package licenses travel with the software. The build
