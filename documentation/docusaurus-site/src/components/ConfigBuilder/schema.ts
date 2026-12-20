@@ -1242,35 +1242,59 @@ const CORE_FIELDS: FieldMeta[] = [
             !!getByPath(c, "app.pipelines.useConversion3dBasic.batchTier.enabled"),
     },
     {
-        path: "app.pipelines.useConversion3dBasic.enableNativeCadInput",
-        label: "3D basic conversion — native CAD input",
+        path: "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
+        label: "3D basic conversion — NVIDIA converter (native CAD input)",
         input: "boolean",
         section: "pipelines-standard",
         advanced: true,
-        help: "Read native CAD formats (Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC, IGES) through a separate AWS Batch image that holds NVIDIA's usd-convert-cad converter, fetched by hash from PyPI at build time. Requires the AWS Batch tier. Building the image means you accept the converter's license terms. Not yet routed in this release: the switch builds the image and job definitions only.",
+        help: "Read native CAD formats (Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC, IGES) through a separate AWS Batch image that holds NVIDIA's usd-convert-cad converter, fetched by hash from PyPI at build time. Requires the AWS Batch tier. Building the image means you accept the converter's license terms. By default the jobs run on NVIDIA GPU instances in AWS Batch, because NVIDIA's terms license Omniverse components to run on NVIDIA Platforms.",
         visibleWhen: (c) =>
             !!getByPath(c, "app.pipelines.useConversion3dBasic.enabled") &&
             !!getByPath(c, "app.pipelines.useConversion3dBasic.batchTier.enabled"),
     },
     {
-        path: "app.pipelines.useConversion3dBasic.enableAutoCadRevitInput",
+        path: "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput",
         label: "3D basic conversion — AutoCAD and Revit input",
         input: "boolean",
         section: "pipelines-standard",
         advanced: true,
-        help: "Also read DWG, DXF, RVT and RFA through the native CAD converter. Requires native CAD input. No effect in this release.",
+        help: "Also read DWG, DXF, RVT and RFA through the NVIDIA converter. Requires the NVIDIA converter.",
         visibleWhen: (c) =>
-            !!getByPath(c, "app.pipelines.useConversion3dBasic.enableNativeCadInput"),
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"),
     },
     {
-        path: "app.pipelines.useConversion3dBasic.nativeCad.useCodeBuild",
-        label: "3D basic conversion — build the native CAD image via CodeBuild",
+        path: "app.pipelines.useConversion3dBasic.nvidiaCadConverter.cpuOnlyWithLicense",
+        label: "3D basic conversion — run the NVIDIA converter on CPU only (needs an NVIDIA licence)",
         input: "boolean",
         section: "pipelines-standard",
         advanced: true,
-        help: "Build the native CAD image (about 2.4 GB) in AWS CodeBuild instead of on the deploying host.",
+        help: "Off (default): the converter runs on NVIDIA GPU instances in AWS Batch, because NVIDIA's terms license Omniverse components to run on NVIDIA Platforms. On: it runs on CPU-only AWS Fargate, which requires you to procure an NVIDIA enterprise licence that permits that use before you turn this on. VAMS does not check or supply the licence.",
         visibleWhen: (c) =>
-            !!getByPath(c, "app.pipelines.useConversion3dBasic.enableNativeCadInput"),
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"),
+    },
+    {
+        path: "app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes",
+        label: "3D basic conversion — NVIDIA converter GPU instance types",
+        input: "string-array",
+        section: "pipelines-standard",
+        advanced: true,
+        help: "EC2 instance types of the GPU compute environment the NVIDIA converter runs on. Each must be a single-GPU NVIDIA instance type with at least 32 GiB of memory (the smallest job asks for 30 GiB). AWS Batch picks the cheapest listed type that fits a job. Ignored while the converter runs on CPU only.",
+        visibleWhen: (c) =>
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled") &&
+            !getByPath(
+                c,
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.cpuOnlyWithLicense"
+            ),
+    },
+    {
+        path: "app.pipelines.useConversion3dBasic.nvidiaCadConverter.useCodeBuild",
+        label: "3D basic conversion — build the NVIDIA converter image via CodeBuild",
+        input: "boolean",
+        section: "pipelines-standard",
+        advanced: true,
+        help: "Build the NVIDIA converter image (about 2.4 GB) in AWS CodeBuild instead of on the deploying host.",
+        visibleWhen: (c) =>
+            !!getByPath(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"),
     },
     {
         path: "app.pipelines.useConversionCoordinateTransform.enabled",

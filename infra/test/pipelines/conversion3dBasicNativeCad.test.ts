@@ -5,26 +5,32 @@
 
 /**
  * Native CAD resources of the 3D Basic Conversion pipeline (issue 2852,
- * app.pipelines.useConversion3dBasic.enableNativeCadInput), asserted on the synthesized construct:
+ * app.pipelines.useConversion3dBasic.nvidiaCadConverter), asserted on the synthesized construct:
  *
  * - switch off: the Batch tier holds the one job definition it always had and no CodeBuild resource;
- * - switch on: a second job definition for the `batch-cad` image, pinned to X86_64 Fargate, with the same
+ * - cpuOnlyWithLicense on: a second job definition for the `batch-cad` image, pinned to X86_64 Fargate, with the same
  *   size, storage, attempt limit and job role as the first, and no CodeBuild resource while
- *   `nativeCad.useCodeBuild` is off;
+ *   `nvidiaCadConverter.useCodeBuild` is off;
  * - useCodeBuild on: a CodeBuild project that builds only the `batch-cad` target, a repository, a
  *   build trigger, and a job definition that names the tag the build pushes;
  * - the CAD job definition is not referenced by any state machine yet (the feature is inert).
  */
 
 import { spawnSync } from "child_process";
-import { Template, Match } from "aws-cdk-lib/assertions";
+import { Stack } from "aws-cdk-lib";
+import { Annotations, Template, Match } from "aws-cdk-lib/assertions";
 import { Conversion3dBasicConstruct } from "../../lib/nestedStacks/pipelines/conversion/3dBasic/constructs/conversion3dBasic-construct";
 import { makePipelineHarness } from "../support/pipelineConstructHarness";
 
 interface Options {
     native: boolean;
     codeBuild?: boolean;
+    /** nvidiaCadConverter.cpuOnlyWithLicense: Fargate CPU instead of NVIDIA GPU instances. */
+    cpuOnly?: boolean;
+    instanceTypes?: string[];
 }
+
+const stacks: Record<string, Stack> = {};
 
 function synth(id: string, options: Options): Template {
     const h = makePipelineHarness(id, (c) => {
@@ -33,8 +39,18 @@ function synth(id: string, options: Options): Template {
         block.autoRegisterWithVAMS = true;
         block.enableStepInput = false;
         block.batchTier = { enabled: true, maxMemoryGiB: 120 };
-        block.enableNativeCadInput = options.native;
-        block.nativeCad = { useCodeBuild: options.codeBuild === true };
+        block.nvidiaCadConverter = {
+            enabled: options.native,
+            enableAutoCadRevitInput: false,
+            cpuOnlyWithLicense: options.cpuOnly === true,
+            useCodeBuild: options.codeBuild === true,
+            instanceTypes: options.instanceTypes ?? [
+                "g5.2xlarge",
+                "g5.4xlarge",
+                "g5.8xlarge",
+                "g6.4xlarge",
+            ],
+        };
     });
     const construct = new Conversion3dBasicConstruct(h.stack, "Conversion3dBasicPipeline", {
         config: h.config,
@@ -45,6 +61,7 @@ function synth(id: string, options: Options): Template {
         lambdaCommonBaseLayer: h.lambdaCommonBaseLayer,
         importGlobalPipelineWorkflowV2FunctionName: "importGlobalPipelineWorkflow",
     });
+    stacks[id] = h.stack;
     return Template.fromStack(construct);
 }
 
@@ -75,8 +92,8 @@ describe("native CAD off", () => {
     });
 });
 
-describe("native CAD on, image built on the deploying host", () => {
-    const template = synth("t2852on", { native: true });
+describe("native CAD on, CPU-only with a licence (Fargate), image built on the deploying host", () => {
+    const template = synth("t2852on", { native: true, cpuOnly: true });
 
     test("a second job definition exists beside the first", () => {
         template.resourceCountIs("AWS::Batch::JobDefinition", 2);
@@ -136,8 +153,8 @@ describe("native CAD on, image built on the deploying host", () => {
     });
 });
 
-describe("native CAD on, image built in AWS CodeBuild", () => {
-    const template = synth("t2852cb", { native: true, codeBuild: true });
+describe("native CAD on, CPU-only with a licence (Fargate), image built in AWS CodeBuild", () => {
+    const template = synth("t2852cb", { native: true, codeBuild: true, cpuOnly: true });
 
     test("one CodeBuild project builds the batch-cad target only", () => {
         template.resourceCountIs("AWS::CodeBuild::Project", 1);
@@ -235,5 +252,121 @@ describe("native CAD on, image built in AWS CodeBuild", () => {
             RepositoryName: Match.stringLikeRegexp("conv3dbasiccad"),
             ImageScanningConfiguration: { ScanOnPush: true },
         });
+    });
+});
+
+describe("native CAD on, the default: NVIDIA GPU instances in AWS Batch EC2", () => {
+    const template = synth("t2852gpu", { native: true });
+    const gpuJobs = (t: Template): any[] =>
+        Object.values<any>(t.findResources("AWS::Batch::JobDefinition")).filter(
+            (r) => r.Properties.PlatformCapabilities === undefined
+        );
+
+    test("the CAD job definition is an EC2 job that asks for one GPU and states its size", () => {
+        const jobs = gpuJobs(template);
+        expect(jobs).toHaveLength(1);
+        const container = jobs[0].Properties.ContainerProperties;
+        expect(container.ResourceRequirements).toEqual(
+            expect.arrayContaining([
+                { Type: "GPU", Value: "1" },
+                { Type: "VCPU", Value: "4" },
+                { Type: "MEMORY", Value: String(30 * 1024) },
+            ])
+        );
+        expect(container.Vcpus).toBeUndefined();
+        expect(container.Memory).toBeUndefined();
+        // The job runs as the standard job's role, so its IAM is no wider.
+        const fargate = Object.values<any>(
+            template.findResources("AWS::Batch::JobDefinition")
+        ).find((r) => r.Properties.PlatformCapabilities !== undefined);
+        expect(container.JobRoleArn).toEqual(fargate.Properties.ContainerProperties.JobRoleArn);
+        expect(container.ExecutionRoleArn).toEqual(
+            fargate.Properties.ContainerProperties.ExecutionRoleArn
+        );
+        expect(jobs[0].Properties.Timeout).toEqual({
+            AttemptDurationSeconds: 4 * 60 * 60 + 15 * 60,
+        });
+    });
+
+    test("there is no Fargate CAD job definition: only the standard Fargate one remains", () => {
+        template.resourceCountIs("AWS::Batch::JobDefinition", 2);
+        const fargate = Object.entries<any>(
+            template.findResources("AWS::Batch::JobDefinition")
+        ).filter(([, r]) => r.Properties.PlatformCapabilities !== undefined);
+        expect(fargate).toHaveLength(1);
+        expect(fargate[0][0]).not.toMatch(/NativeCad/);
+    });
+
+    test("the EC2 compute environment holds only the listed GPU instance types, scales to zero and is X86_64", () => {
+        const envs = Object.values<any>(template.findResources("AWS::Batch::ComputeEnvironment"));
+        const ec2 = envs.filter((e) => e.Properties.ComputeResources.Type === "EC2");
+        expect(ec2).toHaveLength(1);
+        const resources = ec2[0].Properties.ComputeResources;
+        expect(resources.MinvCpus).toBe(0);
+        expect(resources.DesiredvCpus).toBe(0);
+        expect(resources.MaxvCpus).toBe(128);
+        expect(resources.InstanceTypes).toEqual([
+            "g5.2xlarge",
+            "g5.4xlarge",
+            "g5.8xlarge",
+            "g6.4xlarge",
+        ]);
+        for (const type of resources.InstanceTypes) {
+            expect(type).toMatch(/^g[56]\./);
+        }
+        expect(resources.Ec2Configuration).toEqual([{ ImageType: "ECS_AL2023_NVIDIA" }]);
+        // The Fargate environment of the standard tier stays, one of each.
+        expect(envs).toHaveLength(2);
+    });
+
+    test("the CAD job queue feeds the EC2 compute environment", () => {
+        const queues = Object.values<any>(template.findResources("AWS::Batch::JobQueue"));
+        expect(queues).toHaveLength(2);
+        const gpuQueue = queues.find((q) => /VAMS-GPU-Queue-/.test(JSON.stringify(q)));
+        expect(gpuQueue).toBeDefined();
+    });
+
+    test("the container log goes to the pipeline's log group with the job definition's name as the prefix", () => {
+        const [job] = gpuJobs(template);
+        const log = job.Properties.ContainerProperties.LogConfiguration;
+        expect(log.LogDriver).toBe("awslogs");
+        expect(log.Options["awslogs-stream-prefix"]).toMatch(/^Conversion3dBasicCadJob/);
+        expect(JSON.stringify(log.Options["awslogs-group"])).toContain(
+            "Conversion3dBasicBatchJobLogGroup"
+        );
+    });
+
+    test("the job retries a lost instance or an image pull, and ends on anything else", () => {
+        const [job] = gpuJobs(template);
+        expect(job.Properties.RetryStrategy.Attempts).toBe(3);
+        expect(job.Properties.RetryStrategy.EvaluateOnExit).toEqual([
+            { Action: "RETRY", OnStatusReason: "Host EC2*" },
+            { Action: "RETRY", OnReason: "CannotPullContainerError*" },
+            { Action: "EXIT", OnExitCode: "*" },
+            { Action: "EXIT", OnStatusReason: "*" },
+        ]);
+    });
+
+    test("no licence warning in the default mode", () => {
+        const stack = stacks["t2852gpu"];
+        Annotations.fromStack(stack).hasNoWarning("*", Match.stringLikeRegexp("NVIDIA Platforms"));
+    });
+});
+
+describe("cpuOnlyWithLicense: the licence warning and the Fargate route", () => {
+    synth("t2852cpuwarn", { native: true, cpuOnly: true });
+
+    test("synth carries the warning that CPU-only use needs an NVIDIA enterprise licence", () => {
+        Annotations.fromStack(stacks["t2852cpuwarn"]).hasWarning(
+            "*",
+            "NVIDIA Omniverse components are licensed to run on NVIDIA Platforms; CPU-only use requires an NVIDIA enterprise licence that covers it. Procure it before enabling."
+        );
+    });
+
+    test("it adds no EC2 compute environment and no GPU queue", () => {
+        const template = Template.fromStack(stacks["t2852cpuwarn"]);
+        const envs = Object.values<any>(template.findResources("AWS::Batch::ComputeEnvironment"));
+        expect(envs.filter((e) => e.Properties.ComputeResources.Type === "EC2")).toHaveLength(0);
+        expect(JSON.stringify(template.toJSON())).not.toContain("VAMS-GPU-Queue");
     });
 });

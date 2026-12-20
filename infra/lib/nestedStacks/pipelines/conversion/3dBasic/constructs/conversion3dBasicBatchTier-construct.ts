@@ -31,6 +31,7 @@ import {
     BatchFargatePipelineConstruct,
     infrastructureFaultRetry,
 } from "../../../constructs/batch-fargate-pipeline";
+import { BatchGpuPipelineConstruct } from "../../../constructs/batch-gpu-pipeline";
 import {
     pipelineJobTags,
     suppressBatchJobTaggingNag,
@@ -68,6 +69,33 @@ export const CONVERSION_3D_BASIC_BATCH_MAX_VCPUS = 128;
 /** Ephemeral storage of a job in GiB (the Fargate maximum), so memory and not disk binds the limit. */
 export const CONVERSION_3D_BASIC_BATCH_EPHEMERAL_STORAGE_GIB = 200;
 
+/**
+ * Where a native CAD job runs: the job definition (by ARN, and by the name its log stream prefix carries) and
+ * its queue. `gpu` is the default, an AWS Batch EC2 compute environment of NVIDIA GPU instances; `cpuOnly` is
+ * Fargate, for a deployment whose NVIDIA licence permits it (`nvidiaCadConverter.cpuOnlyWithLicense`).
+ */
+export interface NativeCadBatchTarget {
+    mode: "gpu" | "cpuOnly";
+    jobDefinitionArn: string;
+    jobDefinitionName: string;
+    jobQueueArn: string;
+}
+
+/** The synth warning on `nvidiaCadConverter.cpuOnlyWithLicense`. */
+export const NVIDIA_CPU_ONLY_LICENCE_WARNING =
+    "NVIDIA Omniverse components are licensed to run on NVIDIA Platforms; CPU-only use requires an NVIDIA enterprise licence that covers it. Procure it before enabling.";
+
+/**
+ * The retry rules of the GPU job definition: an attempt that failed to start (its instance was terminated or the
+ * image could not be pulled) is retried, anything else ends the job, as `infrastructureFaultRetry` does on Fargate.
+ */
+export const GPU_INFRASTRUCTURE_FAULT_RETRY = [
+    { action: "RETRY", onStatusReason: "Host EC2*" },
+    { action: "RETRY", onReason: "CannotPullContainerError*" },
+    { action: "EXIT", onExitCode: "*" },
+    { action: "EXIT", onStatusReason: "*" },
+];
+
 export interface Conversion3dBasicBatchTierProps {
     config: Config.Config;
     storageResources: storageResources;
@@ -92,10 +120,11 @@ export class Conversion3dBasicBatchTier extends Construct {
     public readonly stateMachine: sfn.StateMachine;
     public readonly batchPipeline: BatchFargatePipelineConstruct;
     /**
-     * The native CAD job definition and its queue (app.pipelines.useConversion3dBasic.enableNativeCadInput),
-     * undefined while the switch is off. Nothing starts a job on it yet: the routing arrives in a later change.
+     * The NVIDIA converter's job definition and queue (app.pipelines.useConversion3dBasic.nvidiaCadConverter),
+     * undefined while `nvidiaCadConverter.enabled` is off. Nothing starts a job on it yet: the routing arrives
+     * in a later change.
      */
-    public readonly nativeCadBatchPipeline?: BatchFargatePipelineConstruct;
+    public readonly nativeCadBatch?: NativeCadBatchTarget;
     public readonly jobRole: iam.Role;
 
     constructor(scope: Construct, id: string, props: Conversion3dBasicBatchTierProps) {
@@ -270,17 +299,24 @@ export class Conversion3dBasicBatchTier extends Construct {
         );
 
         /**
-         * Native CAD (enableNativeCadInput): a second job definition beside the one above, for the
-         * Dockerfile's `batch-cad` target. It is pinned to X86_64 Fargate because the converter's DWG, DXF
-         * and Revit readers do not run on aarch64. It takes the same job role, execution role, log group,
-         * size, ephemeral storage, attempt limit and retry as the job definition above, so its IAM is
-         * exactly that role's and no wider. With nativeCad.useCodeBuild the image comes from the CodeBuild
-         * build below; otherwise it is built from the Dockerfile on the deploying host. Inert for now:
-         * no launcher or state machine names this job definition.
+         * The NVIDIA converter (nvidiaCadConverter.enabled): job definitions for the Dockerfile's `batch-cad`
+         * target, pinned to X86_64 because the converter's DWG, DXF and Revit readers do not run on aarch64.
+         * They take the same job role, execution role, log group, size ladder, attempt limit and retry as the
+         * job definition above, so their IAM is exactly that role's and no wider. With
+         * nvidiaCadConverter.useCodeBuild the image comes from the CodeBuild build; otherwise it is built from
+         * the Dockerfile on the deploying host.
+         *
+         * Where it runs depends on nvidiaCadConverter.cpuOnlyWithLicense. NVIDIA's terms license Omniverse
+         * components to run on systems with NVIDIA Platforms, so by default the jobs run on an AWS Batch EC2
+         * compute environment of NVIDIA GPU instances that scales to zero when idle (the converter does not
+         * use the GPU; the instance is what the terms ask for). With cpuOnlyWithLicense the jobs run on the
+         * Fargate queue instead, which needs an NVIDIA enterprise licence the customer procures first.
          */
-        if (tierConfig.enableNativeCadInput === true) {
+        if (tierConfig.nvidiaCadConverter.enabled === true) {
+            const cadConfig = tierConfig.nvidiaCadConverter;
+            const cpuOnly = cadConfig.cpuOnlyWithLicense === true;
             const nativeCadCodeBuild =
-                tierConfig.nativeCad.useCodeBuild === true
+                cadConfig.useCodeBuild === true
                     ? new Conversion3dBasicNativeCadCodeBuild(this, "NativeCadCodeBuild", {
                           config: props.config,
                           kmsKey,
@@ -293,56 +329,111 @@ export class Conversion3dBasicBatchTier extends Construct {
                         "CodeBuild project name for the 3D Basic native CAD container image. Check build status before a native CAD run: aws codebuild batch-get-builds --ids \"$(aws codebuild list-builds-for-project --project-name <value> --no-paginate --query 'ids[0]' --output text)\" --query 'builds[0].buildStatus' --output text",
                 });
             }
-            this.nativeCadBatchPipeline = new BatchFargatePipelineConstruct(
-                this,
-                "BatchFargatePipeline_Conversion3dBasicNativeCad",
-                {
-                    attemptDuration: CONVERSION_3D_BASIC_BATCH_ATTEMPT_TIMEOUT,
-                    cpu: Config.CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES[0].vcpu,
-                    memoryMiB: Config.fargateMemoryMiB(
-                        Config.CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES[0].memoryGiB
-                    ),
-                    config: props.config,
-                    vpc: props.vpc,
-                    subnets: props.pipelineSubnets,
-                    securityGroups: props.pipelineSecurityGroups,
-                    jobRole: this.jobRole,
-                    executionRole: executionRole,
-                    logGroup: containerLogGroup,
-                    imageAssetPath: path.join(
-                        "..",
-                        "..",
-                        "..",
-                        "..",
-                        "..",
-                        "backendPipelines",
-                        "conversion",
-                        "3dBasic",
-                        "lambdaContainer"
-                    ),
-                    dockerfileName: "Dockerfile",
-                    imageTarget: "batch-cad",
-                    ecrImage: nativeCadCodeBuild
-                        ? {
-                              repository: nativeCadCodeBuild.repository,
-                              tag: nativeCadCodeBuild.imageTag,
-                          }
-                        : undefined,
-                    ephemeralStorageGiB: CONVERSION_3D_BASIC_BATCH_EPHEMERAL_STORAGE_GIB,
-                    maxvCpus: CONVERSION_3D_BASIC_BATCH_MAX_VCPUS,
-                    fargateCpuArchitecture: ecs.CpuArchitecture.X86_64,
-                    environment: {
-                        AWS_REGION: region,
-                        AWS_DEFAULT_REGION: region,
-                    },
-                    retry: infrastructureFaultRetry(3),
-                    batchJobDefinitionName:
-                        "Conversion3dBasicCadJob" +
-                        props.config.name +
-                        "_" +
-                        props.config.app.baseStackName,
-                }
+            const cadImageAssetPath = path.join(
+                "..",
+                "..",
+                "..",
+                "..",
+                "..",
+                "backendPipelines",
+                "conversion",
+                "3dBasic",
+                "lambdaContainer"
             );
+            const cadJobDefinitionName =
+                "Conversion3dBasicCadJob" +
+                props.config.name +
+                "_" +
+                props.config.app.baseStackName;
+            const smallestSize = Config.CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES[0];
+            if (cpuOnly) {
+                cdk.Annotations.of(this).addWarning(NVIDIA_CPU_ONLY_LICENCE_WARNING);
+                const cadFargate = new BatchFargatePipelineConstruct(
+                    this,
+                    "BatchFargatePipeline_Conversion3dBasicNativeCad",
+                    {
+                        attemptDuration: CONVERSION_3D_BASIC_BATCH_ATTEMPT_TIMEOUT,
+                        cpu: smallestSize.vcpu,
+                        memoryMiB: Config.fargateMemoryMiB(smallestSize.memoryGiB),
+                        config: props.config,
+                        vpc: props.vpc,
+                        subnets: props.pipelineSubnets,
+                        securityGroups: props.pipelineSecurityGroups,
+                        jobRole: this.jobRole,
+                        executionRole: executionRole,
+                        logGroup: containerLogGroup,
+                        imageAssetPath: cadImageAssetPath,
+                        dockerfileName: "Dockerfile",
+                        imageTarget: "batch-cad",
+                        ecrImage: nativeCadCodeBuild
+                            ? {
+                                  repository: nativeCadCodeBuild.repository,
+                                  tag: nativeCadCodeBuild.imageTag,
+                              }
+                            : undefined,
+                        ephemeralStorageGiB: CONVERSION_3D_BASIC_BATCH_EPHEMERAL_STORAGE_GIB,
+                        maxvCpus: CONVERSION_3D_BASIC_BATCH_MAX_VCPUS,
+                        fargateCpuArchitecture: ecs.CpuArchitecture.X86_64,
+                        environment: {
+                            AWS_REGION: region,
+                            AWS_DEFAULT_REGION: region,
+                        },
+                        retry: infrastructureFaultRetry(3),
+                        batchJobDefinitionName: cadJobDefinitionName,
+                    }
+                );
+                this.nativeCadBatch = {
+                    mode: "cpuOnly",
+                    jobDefinitionArn: cadFargate.batchJobDefinition.jobDefinitionArn,
+                    jobDefinitionName: cadFargate.batchJobDefinitionPhysicalName,
+                    jobQueueArn: cadFargate.batchJobQueue.jobQueueArn,
+                };
+            } else {
+                const cadGpu = new BatchGpuPipelineConstruct(
+                    this,
+                    "BatchGpuPipeline_Conversion3dBasicNativeCad",
+                    {
+                        vpc: props.vpc,
+                        subnets: props.pipelineSubnets,
+                        securityGroups: props.pipelineSecurityGroups,
+                        jobRole: this.jobRole,
+                        executionRole: executionRole,
+                        imageAssetPath: cadImageAssetPath,
+                        dockerfileName: "Dockerfile",
+                        imageTarget: "batch-cad",
+                        codeBuildImage: nativeCadCodeBuild
+                            ? {
+                                  repository: nativeCadCodeBuild.repository,
+                                  tag: nativeCadCodeBuild.imageTag,
+                              }
+                            : undefined,
+                        // The image's own ENTRYPOINT starts the worker; the job passes no command.
+                        containerExecutionCommand: [],
+                        batchJobDefinitionName: cadJobDefinitionName,
+                        logGroup: containerLogGroup,
+                        useResourceRequirements: true,
+                        vcpus: smallestSize.vcpu,
+                        memory: Config.fargateMemoryMiB(smallestSize.memoryGiB),
+                        instanceTypes: cadConfig.instanceTypes,
+                        maxVCpus: CONVERSION_3D_BASIC_BATCH_MAX_VCPUS,
+                        retryAttempts: 3,
+                        retryEvaluateOnExit: GPU_INFRASTRUCTURE_FAULT_RETRY,
+                        timeoutSeconds: Math.round(
+                            CONVERSION_3D_BASIC_BATCH_ATTEMPT_TIMEOUT.toSeconds()
+                        ),
+                        additionalEnvironmentVariables: [
+                            { name: "AWS_DEFAULT_REGION", value: region },
+                        ],
+                    }
+                );
+                this.nativeCadBatch = {
+                    mode: "gpu",
+                    jobDefinitionArn: cadGpu.batchJobDefinition.ref,
+                    jobDefinitionName: cadJobDefinitionName,
+                    jobQueueArn: cadGpu.batchJobQueue.ref,
+                };
+                this.addGpuSuppressions(cadGpu);
+            }
         }
 
         /**
@@ -598,6 +689,24 @@ export class Conversion3dBasicBatchTier extends Construct {
 
         suppressBatchJobTaggingNag(this.stateMachine);
         this.addSuppressions();
+    }
+
+    /** The GPU compute environment's instance role holds the managed ECS container instance policy. */
+    private addGpuSuppressions(gpu: BatchGpuPipelineConstruct): void {
+        NagSuppressions.addResourceSuppressionsByPath(
+            Stack.of(this),
+            `/${gpu.node.path}/BatchInstanceRole/Resource`.replace(/^\/\//, "/"),
+            [
+                {
+                    id: "AwsSolutions-IAM4",
+                    reason: "The ECS Instance Role for EC2 Batch Compute Environment requires AmazonEC2ContainerServiceforEC2Role managed policy",
+                    appliesTo: [
+                        "Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role",
+                    ],
+                },
+            ],
+            true
+        );
     }
 
     private addSuppressions(): void {

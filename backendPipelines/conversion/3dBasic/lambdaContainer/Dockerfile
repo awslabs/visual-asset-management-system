@@ -92,7 +92,7 @@ USER 10001:10001
 ENTRYPOINT ["python", "-u", "batch_entry.py"]
 CMD []
 
-# The native CAD target (app.pipelines.useConversion3dBasic.enableNativeCadInput, issue 2852): an AWS
+# The native CAD target (app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled, issue 2852): an AWS
 # Batch (Fargate, X86_64) image that holds NVIDIA's `usd-convert-cad` converter. It is a separate stage on
 # a separate base because the converter's wheel is tagged manylinux_2_35 and needs glibc 2.35 or newer,
 # while the Amazon Linux 2023 base of the stages above carries glibc 2.34, so the wheel cannot be
