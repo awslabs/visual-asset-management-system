@@ -118,6 +118,55 @@ describe("resolveConversion3dBasicNvidiaCadConverter", () => {
         }
     });
 
+    describe("instance type fitness (GPU mode, converter enabled)", () => {
+        const enabledApp = (instanceTypes: string[], maxMemoryGiB = 120, cpuOnly = false) => {
+            const config = appWith({
+                nvidiaCadConverter: { enabled: true, cpuOnlyWithLicense: cpuOnly, instanceTypes },
+            });
+            config.app.pipelines.useConversion3dBasic.batchTier.maxMemoryGiB = maxMemoryGiB;
+            return config;
+        };
+
+        test("refuses a list with no type that has the memory for the largest rung", () => {
+            expect(() => resolve(enabledApp(["g5.2xlarge"]))).toThrow(
+                /instanceTypes has no instance type with the memory for the largest job \(120 GiB/
+            );
+            expect(() => resolve(enabledApp(["g5.4xlarge", "g6.4xlarge"]))).toThrow(
+                /at least 128 GiB/
+            );
+            expect(() => resolve(enabledApp(["g5.xlarge"], 30))).toThrow(/at least 32 GiB/);
+        });
+
+        test("refuses a type outside the g and p families", () => {
+            expect(() => resolve(enabledApp(["m5.large", "g5.8xlarge"]))).toThrow(
+                /includes m5\.large, which is outside the g and p GPU instance families/
+            );
+        });
+
+        test("accepts a list that holds one type with the memory, and the 30 GiB rung on a 2xlarge", () => {
+            resolve(enabledApp(["g5.2xlarge", "g5.8xlarge"]));
+            resolve(enabledApp(["g5.2xlarge"], 30));
+            resolve(enabledApp(["g6e.4xlarge"]));
+        });
+
+        test("accepts an unlisted g or p type with a warning", () => {
+            const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+            try {
+                resolve(enabledApp(["g7e.2xlarge"]));
+                expect(warn).toHaveBeenCalledWith(expect.stringContaining("g7e.2xlarge"));
+            } finally {
+                warn.mockRestore();
+            }
+        });
+
+        test("is not checked when CPU-only is chosen or the converter is off", () => {
+            resolve(enabledApp(["m5.large"], 120, true));
+            resolve(
+                appWith({ nvidiaCadConverter: { enabled: false, instanceTypes: ["m5.large"] } })
+            );
+        });
+    });
+
     test("refuses instanceTypes that are not a non-empty array of instance type names", () => {
         for (const value of [[], "g5.4xlarge", [1], ["g5"], ["g5.4xlarge", ""], [null]]) {
             expect(() =>
@@ -245,7 +294,24 @@ describe("the shipped config files and the ConfigBuilder", () => {
         expect(fired((b) => (b.nvidiaCadConverter.instanceTypes = ["g5 4xlarge"]))).toContain(
             "conversion-3dbasic-native-cad-instance-types"
         );
-        expect(fired((b) => (b.nvidiaCadConverter.instanceTypes = ["g5.4xlarge"]))).toEqual([]);
+        expect(fired((b) => (b.nvidiaCadConverter.instanceTypes = ["g5.8xlarge"]))).toEqual([]);
+        const enabledWith = (types: string[], maxMemoryGiB = 120, cpuOnly = false) =>
+            fired((b) => {
+                b.nvidiaCadConverter.enabled = true;
+                b.nvidiaCadConverter.cpuOnlyWithLicense = cpuOnly;
+                b.batchTier.enabled = true;
+                b.batchTier.maxMemoryGiB = maxMemoryGiB;
+                b.nvidiaCadConverter.instanceTypes = types;
+            });
+        expect(enabledWith(["g5.2xlarge"])).toContain(
+            "conversion-3dbasic-native-cad-instance-fitness"
+        );
+        expect(enabledWith(["m5.large"], 30)).toContain(
+            "conversion-3dbasic-native-cad-instance-fitness"
+        );
+        expect(enabledWith(["g5.2xlarge"], 30)).toEqual([]);
+        expect(enabledWith(["g5.2xlarge", "g5.8xlarge"])).toEqual([]);
+        expect(enabledWith(["g5.2xlarge"], 120, true)).toEqual([]);
         expect(fired((b) => (b.nvidiaCadConverter.enableAutoCadRevitInput = true))).toContain(
             "conversion-3dbasic-autocad-revit-needs-native-cad"
         );
