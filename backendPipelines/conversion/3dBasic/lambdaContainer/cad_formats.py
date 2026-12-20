@@ -13,7 +13,7 @@ trimesh.
 
 Two switches decide what the target accepts (set by CDK, never by the run): the native CAD set is always
 available in this image, and the AutoCAD and Revit set only when the job definition carries
-``ENABLE_AUTOCAD_REVIT_INPUT=true`` (``app.pipelines.useConversion3dBasic.enableAutoCadRevitInput``).
+``ENABLE_AUTOCAD_REVIT_INPUT=true`` (``app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput``).
 """
 
 import os
@@ -66,8 +66,8 @@ FAMILY_REVIT = "revit"
 FAMILY_LABELS = {FAMILY_NATIVE: "native CAD", FAMILY_AUTOCAD: "AutoCAD", FAMILY_REVIT: "Revit"}
 
 AUTOCAD_REVIT_VARIABLE = "ENABLE_AUTOCAD_REVIT_INPUT"
-AUTOCAD_REVIT_CONFIG_KEY = "app.pipelines.useConversion3dBasic.enableAutoCadRevitInput"
-NATIVE_CAD_CONFIG_KEY = "app.pipelines.useConversion3dBasic.enableNativeCadInput"
+AUTOCAD_REVIT_CONFIG_KEY = "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput"
+NATIVE_CAD_CONFIG_KEY = "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"
 
 
 def cad_extension(name):

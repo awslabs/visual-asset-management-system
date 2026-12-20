@@ -34,7 +34,7 @@ s3_client = boto3.client('s3', config=retry_config)
 
 STATE_MACHINE_ARN = os.environ["STATE_MACHINE_ARN"]
 ALLOWED_INPUT_FILEEXTENSIONS = os.environ["ALLOWED_INPUT_FILEEXTENSIONS"]
-# Native CAD input (app.pipelines.useConversion3dBasic.enableNativeCadInput and enableAutoCadRevitInput), set
+# Native CAD input (app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled and enableAutoCadRevitInput), set
 # by CDK: a CAD input goes straight to the native CAD job definition, with no Lambda attempt.
 NATIVE_CAD_ENABLED = os.environ.get("ENABLE_NATIVE_CAD_INPUT", "false")
 AUTOCAD_REVIT_ENABLED = os.environ.get("ENABLE_AUTOCAD_REVIT_INPUT", "false")

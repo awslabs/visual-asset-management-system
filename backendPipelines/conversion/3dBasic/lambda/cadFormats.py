@@ -39,8 +39,8 @@ FAMILY_AUTOCAD = "autocad"
 FAMILY_REVIT = "revit"
 FAMILY_LABELS = {FAMILY_NATIVE: "native CAD", FAMILY_AUTOCAD: "AutoCAD", FAMILY_REVIT: "Revit"}
 
-NATIVE_CAD_CONFIG_KEY = "app.pipelines.useConversion3dBasic.enableNativeCadInput"
-AUTOCAD_REVIT_CONFIG_KEY = "app.pipelines.useConversion3dBasic.enableAutoCadRevitInput"
+NATIVE_CAD_CONFIG_KEY = "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"
+AUTOCAD_REVIT_CONFIG_KEY = "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput"
 
 GIB = 1024 ** 3
 MB = 1024 ** 2

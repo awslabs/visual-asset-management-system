@@ -1268,52 +1268,57 @@ const CORE_RULES: Rule[] = [
         message:
             "app.pipelines.useConversion3dBasic.batchTier.maxMemoryGiB must be one of 30, 60, 120 (the memory in GiB of the largest job the tier may start).",
     },
-    // ----- 3D basic conversion native CAD input (config.ts resolveConversion3dBasicNativeCad) -----
+    // ----- 3D basic conversion NVIDIA converter (config.ts resolveConversion3dBasicNvidiaCadConverter) -----
     {
         id: "conversion-3dbasic-native-cad-boolean",
         severity: "error",
         fieldPaths: [
-            "app.pipelines.useConversion3dBasic.enableNativeCadInput",
-            "app.pipelines.useConversion3dBasic.enableAutoCadRevitInput",
-            "app.pipelines.useConversion3dBasic.nativeCad.useCodeBuild",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.cpuOnlyWithLicense",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.useCodeBuild",
         ],
         appliesWhen: (c) =>
             [
-                "app.pipelines.useConversion3dBasic.enableNativeCadInput",
-                "app.pipelines.useConversion3dBasic.enableAutoCadRevitInput",
-                "app.pipelines.useConversion3dBasic.nativeCad.useCodeBuild",
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput",
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.cpuOnlyWithLicense",
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.useCodeBuild",
             ].some((path) => {
                 const value = g(c, path);
                 return value !== undefined && value !== null && typeof value !== "boolean";
             }),
         message:
-            "app.pipelines.useConversion3dBasic.enableNativeCadInput, enableAutoCadRevitInput and nativeCad.useCodeBuild must each be true or false (a JSON boolean). Leave a key out to keep it off.",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled, enableAutoCadRevitInput, cpuOnlyWithLicense and useCodeBuild must each be true or false (a JSON boolean). Leave a key out to keep it off.",
     },
     {
         id: "conversion-3dbasic-native-cad-needs-batch-tier",
         severity: "error",
         fieldPaths: [
-            "app.pipelines.useConversion3dBasic.enableNativeCadInput",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
             "app.pipelines.useConversion3dBasic.batchTier.enabled",
         ],
         appliesWhen: (c) =>
-            g(c, "app.pipelines.useConversion3dBasic.enableNativeCadInput") === true &&
+            g(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled") === true &&
             g(c, "app.pipelines.useConversion3dBasic.batchTier.enabled") !== true,
         message:
-            "app.pipelines.useConversion3dBasic.enableNativeCadInput requires app.pipelines.useConversion3dBasic.batchTier.enabled to be true, because native CAD files are converted only on AWS Batch.",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled requires app.pipelines.useConversion3dBasic.batchTier.enabled to be true, because native CAD files are converted only on AWS Batch.",
     },
     {
         id: "conversion-3dbasic-autocad-revit-needs-native-cad",
         severity: "error",
         fieldPaths: [
-            "app.pipelines.useConversion3dBasic.enableAutoCadRevitInput",
-            "app.pipelines.useConversion3dBasic.enableNativeCadInput",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
         ],
         appliesWhen: (c) =>
-            g(c, "app.pipelines.useConversion3dBasic.enableAutoCadRevitInput") === true &&
-            g(c, "app.pipelines.useConversion3dBasic.enableNativeCadInput") !== true,
+            g(
+                c,
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput"
+            ) === true &&
+            g(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled") !== true,
         message:
-            "app.pipelines.useConversion3dBasic.enableAutoCadRevitInput requires app.pipelines.useConversion3dBasic.enableNativeCadInput to be true.",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput requires app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled to be true.",
     },
     // ----- Audit logging (config.ts resolveAuditLoggingConfig: absent = true, else a boolean) -----
     {
