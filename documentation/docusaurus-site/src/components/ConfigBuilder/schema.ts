@@ -1268,7 +1268,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-standard",
         advanced: true,
-        help: "Off (default): the converter runs on NVIDIA GPU instances in AWS Batch, because NVIDIA's terms license Omniverse components to run on NVIDIA Platforms. On: it runs on CPU-only AWS Fargate, which requires you to procure an NVIDIA enterprise licence that permits that use before you turn this on. VAMS does not check or supply the licence.",
+        help: "Off (default): the converter runs on NVIDIA GPU instances in AWS Batch, because NVIDIA's terms license Omniverse components to run on NVIDIA Platforms. On: it runs on CPU-only AWS Fargate, which may need a licence from NVIDIA. In VAMS's reading that is an NVIDIA enterprise licence: procure it before you turn this on. VAMS does not check or supply it.",
         visibleWhen: (c) =>
             !!getByPath(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"),
     },
