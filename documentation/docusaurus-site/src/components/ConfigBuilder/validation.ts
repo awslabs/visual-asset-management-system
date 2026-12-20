@@ -1305,6 +1305,29 @@ const CORE_RULES: Rule[] = [
             "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled requires app.pipelines.useConversion3dBasic.batchTier.enabled to be true, because native CAD files are converted only on AWS Batch.",
     },
     {
+        id: "conversion-3dbasic-native-cad-instance-types",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes"],
+        appliesWhen: (c) => {
+            const types = g(
+                c,
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes"
+            );
+            if (types === undefined || types === null) return false;
+            return (
+                !Array.isArray(types) ||
+                types.length === 0 ||
+                types.some(
+                    (type: unknown) =>
+                        typeof type !== "string" ||
+                        !/^[a-z][a-z0-9-]*\d[a-z0-9-]*\.[a-z0-9]+$/.test(type)
+                )
+            );
+        },
+        message:
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes must be a non-empty list of EC2 instance type names such as g5.4xlarge. Leave the key out for the default list.",
+    },
+    {
         id: "conversion-3dbasic-autocad-revit-needs-native-cad",
         severity: "error",
         fieldPaths: [
