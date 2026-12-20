@@ -9,7 +9,7 @@
  * - `VamsSchemaRegistration.excludeTemplateFiles` leaves a template out of the upload, the import request
  *   and the schema hash, and leaves every other template as it was;
  * - the 3D Basic construct registers `convert-native-cad-to-usd.json` only with
- *   `app.pipelines.useConversion3dBasic.enableNativeCadInput` on, and the seven mesh templates always;
+ *   `app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled` on, and the seven mesh templates always;
  * - the registration with the switch off is the one a deployment without the feature always had (the
  *   same keys), so an upgrade with the switch off re-runs nothing for this reason.
  */
@@ -37,7 +37,11 @@ interface CfnResource {
 }
 
 /** A partial switch block, as an older or hand-written configuration holds it. */
-type SwitchBlock = Partial<Config.Config["app"]["pipelines"]["useConversion3dBasic"]>;
+type SwitchBlock = {
+    nvidiaCadConverter?: Partial<
+        Config.Config["app"]["pipelines"]["useConversion3dBasic"]["nvidiaCadConverter"]
+    >;
+};
 const gated = (block: SwitchBlock) =>
     unregisteredConversion3dBasicTemplates(
         block as Config.Config["app"]["pipelines"]["useConversion3dBasic"]
@@ -157,9 +161,13 @@ function synthBundle(id: string, native: boolean, autoCadRevit = false): Registe
         block.autoRegisterWithVAMS = true;
         block.enableStepInput = false;
         block.batchTier = { enabled: true, maxMemoryGiB: 120 };
-        block.enableNativeCadInput = native;
-        block.enableAutoCadRevitInput = autoCadRevit;
-        block.nativeCad = { useCodeBuild: false };
+        block.nvidiaCadConverter = {
+            enabled: native,
+            enableAutoCadRevitInput: autoCadRevit,
+            cpuOnlyWithLicense: false,
+            useCodeBuild: false,
+            instanceTypes: ["g5.4xlarge"],
+        };
     });
     const construct = new Conversion3dBasicConstruct(h.stack, "Conversion3dBasicPipeline", {
         config: h.config,
@@ -184,7 +192,7 @@ function synthBundle(id: string, native: boolean, autoCadRevit = false): Registe
     };
 }
 
-describe("the 3D Basic bundle registers the CAD template only with enableNativeCadInput", () => {
+describe("the 3D Basic bundle registers the CAD template only with nvidiaCadConverter.enabled", () => {
     const off = synthBundle("t2852tplOff", false);
     const on = synthBundle("t2852tplOn", true);
     const both = synthBundle("t2852tplBoth", true, true);
@@ -201,7 +209,7 @@ describe("the 3D Basic bundle registers the CAD template only with enableNativeC
         expect(on.schemaHash).not.toBe(off.schemaHash);
     });
 
-    test("with enableAutoCadRevitInput on as well the AutoCAD and Revit template is registered too", () => {
+    test("with nvidiaCadConverter.enableAutoCadRevitInput on as well the AutoCAD and Revit template is registered too", () => {
         expect(both.templates).toEqual(
             [...MESH_TEMPLATES, CAD_TEMPLATE, AUTOCAD_REVIT_TEMPLATE].sort()
         );
@@ -211,8 +219,7 @@ describe("the 3D Basic bundle registers the CAD template only with enableNativeC
     test("the AutoCAD and Revit switch alone registers nothing: the config refuses it, the gate repeats it", () => {
         expect(
             gated({
-                enableNativeCadInput: false,
-                enableAutoCadRevitInput: true,
+                nvidiaCadConverter: { enabled: false, enableAutoCadRevitInput: true },
             })
         ).toEqual([CAD_TEMPLATE, AUTOCAD_REVIT_TEMPLATE]);
     });
@@ -242,13 +249,12 @@ describe("the 3D Basic bundle registers the CAD template only with enableNativeC
 describe("unregisteredConversion3dBasicTemplates", () => {
     test("names each CAD template whose switches are not both on, and nothing when they are", () => {
         const names = [CAD_TEMPLATE, AUTOCAD_REVIT_TEMPLATE];
-        expect(gated({ enableNativeCadInput: false })).toEqual(names);
+        expect(gated({ nvidiaCadConverter: { enabled: false } })).toEqual(names);
         expect(gated({})).toEqual(names);
-        expect(gated({ enableNativeCadInput: true })).toEqual([AUTOCAD_REVIT_TEMPLATE]);
+        expect(gated({ nvidiaCadConverter: { enabled: true } })).toEqual([AUTOCAD_REVIT_TEMPLATE]);
         expect(
             gated({
-                enableNativeCadInput: true,
-                enableAutoCadRevitInput: true,
+                nvidiaCadConverter: { enabled: true, enableAutoCadRevitInput: true },
             })
         ).toEqual([]);
     });

@@ -42,8 +42,8 @@ FAMILY_AUTOCAD = "autocad"
 FAMILY_REVIT = "revit"
 FAMILY_LABELS = {FAMILY_NATIVE: "native CAD", FAMILY_AUTOCAD: "AutoCAD", FAMILY_REVIT: "Revit"}
 
-NATIVE_CAD_CONFIG_KEY = "app.pipelines.useConversion3dBasic.enableNativeCadInput"
-AUTOCAD_REVIT_CONFIG_KEY = "app.pipelines.useConversion3dBasic.enableAutoCadRevitInput"
+NATIVE_CAD_CONFIG_KEY = "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"
+AUTOCAD_REVIT_CONFIG_KEY = "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput"
 
 # The template a CAD input must be converted with. A CAD template writes ``cadTemplate`` (the kind below) into
 # the run's configuration, a literal in its ``configBody``; the template files and these names are held equal

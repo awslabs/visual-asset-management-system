@@ -226,4 +226,4 @@ class TestTheTemplateIsRegisteredOnlyWithBothSwitches:
         with open(_CONSTRUCT, encoding="utf-8") as handle:
             text = handle.read()
         assert f'file: "{TEMPLATE_ID}.json"' in text
-        assert "block.enableAutoCadRevitInput === true" in text
+        assert "block.nvidiaCadConverter.enableAutoCadRevitInput === true" in text

@@ -159,7 +159,7 @@ class TestOpenPipelineRefusesWhatTheDeploymentDoesNotAccept:
             assert response["statusCode"] == 200 and _started(module)["nativeCad"] is False
             return
         assert response["statusCode"] == 400
-        assert "app.pipelines.useConversion3dBasic.enableNativeCadInput" in response["body"]["message"]
+        assert "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled" in response["body"]["message"]
         module.sfn.start_execution.assert_not_called()
         module.sfn.send_task_failure.assert_called_once()
 
@@ -168,7 +168,7 @@ class TestOpenPipelineRefusesWhatTheDeploymentDoesNotAccept:
         module = _open("true", "false")
         response = module.lambda_handler(_event(name), MagicMock())
         assert response["statusCode"] == 400
-        assert "app.pipelines.useConversion3dBasic.enableAutoCadRevitInput" in response["body"]["message"]
+        assert "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput" in response["body"]["message"]
         module.sfn.start_execution.assert_not_called()
 
     @pytest.mark.parametrize("name", ["a.dwg", "a.dxf", "a.rvt", "a.rfa"])
@@ -211,8 +211,8 @@ class TestTheRouteDecision:
         assert cadFormats.route(name, native, autocad) is routed
 
     @pytest.mark.parametrize("native,autocad,name,key", [
-        ("false", "true", "a.sldprt", "enableNativeCadInput"), ("false", "false", "a.dwg", "enableNativeCadInput"),
-        ("true", "false", "a.rvt", "enableAutoCadRevitInput")])
+        ("false", "true", "a.sldprt", "nvidiaCadConverter.enabled"), ("false", "false", "a.dwg", "nvidiaCadConverter.enabled"),
+        ("true", "false", "a.rvt", "nvidiaCadConverter.enableAutoCadRevitInput")])
     def test_each_refusal_names_the_key(self, native, autocad, name, key):
         with pytest.raises(cadFormats.CadRefused, match=key):
             cadFormats.route(name, native, autocad)
@@ -312,7 +312,7 @@ class TestOpenPipelineRefusesACadFileUnderAnotherTemplate:
         module = _open("false", "false")
         module.native_cad_configuration = lambda event: None
         message = module.lambda_handler(_event("a.sldprt"), MagicMock())["body"]["message"]
-        assert "enableNativeCadInput" in message
+        assert "nvidiaCadConverter.enabled" in message
 
     def test_a_mesh_or_step_input_is_not_checked(self):
         for name in ("m.stl", "p.step"):

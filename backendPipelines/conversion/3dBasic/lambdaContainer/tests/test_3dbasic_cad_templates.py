@@ -10,7 +10,7 @@
 - the template's input filter is the native CAD set of the worker plus STEP, and the pipeline-level list
   holds no CAD extension, so only a CAD template reaches a CAD format;
 - the marker the template writes (``cadTemplate``) is the launcher's, and the CDK registers the template only
-  with ``enableNativeCadInput`` on.
+  with ``nvidiaCadConverter.enabled`` on.
 
 The checks the backend validators make over the same files (tag schema, rendering, the execute-time filter of
 every mesh template) are in ``backend/tests/common/workflows/test_3dBasic_native_cad_template.py``.
@@ -208,7 +208,7 @@ class TestTheTemplateIsRegisteredOnlyWithItsSwitch:
         # construct gates equal to the template's.
         text = self._source()
         assert f'file: "{TEMPLATE_ID}.json"' in text
-        assert "block.enableNativeCadInput === true" in text
+        assert "block.nvidiaCadConverter?.enabled === true" in text
 
 
 class TestTheInstructionsPromiseOnlyWhatTheWorkerDoes:

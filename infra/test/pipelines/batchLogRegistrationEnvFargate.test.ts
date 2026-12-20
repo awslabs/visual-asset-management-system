@@ -194,7 +194,13 @@ describe("conversion/3dBasic launcher registration environment (Batch tier)", ()
             c.app.pipelines.useConversion3dBasic.autoRegisterWithVAMS = false;
             c.app.pipelines.useConversion3dBasic.batchTier = { enabled: true, maxMemoryGiB: 120 };
             // Native CAD input adds the CAD job definition and the Batch states constructPipeline names.
-            c.app.pipelines.useConversion3dBasic.enableNativeCadInput = true;
+            c.app.pipelines.useConversion3dBasic.nvidiaCadConverter = {
+                enabled: true,
+                enableAutoCadRevitInput: false,
+                cpuOnlyWithLicense: true,
+                useCodeBuild: false,
+                instanceTypes: ["g5.4xlarge"],
+            };
         });
         const nested = new Conversion3dBasicConstruct(h.stack, "Conversion3dBasicPipeline", {
             config: h.config,

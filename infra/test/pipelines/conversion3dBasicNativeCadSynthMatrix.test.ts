@@ -6,34 +6,41 @@
 /**
  * Whole-app synth matrix of the 3D Basic Conversion native CAD resources (issue 2852), with the
  * AwsSolutions rule pack applied: the commercial default (nothing emitted), native CAD on with the image
- * built on the host and in AWS CodeBuild, with and without AutoCAD and Revit input, the hardened cell
+ * built on the host and in AWS CodeBuild, on GPU instances (the default) and CPU-only, with and without AutoCAD and Revit input, the hardened cell
  * (customer managed key, global VPC for all Lambdas), and the GovCloud and EU Sovereign templates. The
- * CAD job definition is X86_64 in every cell that has it, and no cell carries a cdk-nag error from the
+ * CAD job definition is X86_64 on Fargate and an NVIDIA GPU job on EC2, and no cell carries a cdk-nag error from the
  * conversion pipeline.
  */
 
 import { synthTemplate, TemplateName } from "../support/templateSynth";
 
 const nativeOn =
-    (options: { codeBuild: boolean; autoCadRevit: boolean }, extra?: (c: any) => void) =>
+    (
+        options: { codeBuild: boolean; autoCadRevit: boolean; cpuOnly?: boolean },
+        extra?: (c: any) => void
+    ) =>
     (c: any) => {
         c.app.useGlobalVpc.enabled = true;
         const block = c.app.pipelines.useConversion3dBasic;
         block.enabled = true;
         block.autoRegisterWithVAMS = true;
         block.batchTier = { enabled: true, maxMemoryGiB: 120 };
-        block.enableNativeCadInput = true;
-        block.enableAutoCadRevitInput = options.autoCadRevit;
-        block.nativeCad = { useCodeBuild: options.codeBuild };
+        block.nvidiaCadConverter = {
+            enabled: true,
+            enableAutoCadRevitInput: options.autoCadRevit,
+            cpuOnlyWithLicense: options.cpuOnly === true,
+            useCodeBuild: options.codeBuild,
+        };
         extra?.(c);
     };
 
-const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boolean]> = [
+const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boolean, boolean]> = [
     [
         "commercial default (native CAD off)",
         "commercial",
         "t2852-default",
         (c: any) => c,
+        false,
         false,
         false,
     ],
@@ -48,6 +55,7 @@ const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boo
         },
         false,
         false,
+        false,
     ],
     [
         "native CAD switched off again: Batch tier on, no CAD resources",
@@ -59,8 +67,14 @@ const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boo
             block.enabled = true;
             block.autoRegisterWithVAMS = true;
             block.batchTier = { enabled: true, maxMemoryGiB: 120 };
-            block.enableNativeCadInput = false;
+            block.nvidiaCadConverter = {
+                enabled: false,
+                enableAutoCadRevitInput: false,
+                cpuOnlyWithLicense: false,
+                useCodeBuild: false,
+            };
         },
+        false,
         false,
         false,
     ],
@@ -71,12 +85,32 @@ const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boo
         nativeOn({ codeBuild: false, autoCadRevit: false }),
         true,
         false,
+        false,
+    ],
+    [
+        "commercial, native CAD on, host build, CPU-only with a licence",
+        "commercial",
+        "t2852-host-cpu",
+        nativeOn({ codeBuild: false, autoCadRevit: false, cpuOnly: true }),
+        true,
+        false,
+        true,
     ],
     [
         "commercial, native CAD on, CodeBuild",
         "commercial",
         "t2852-cb",
         nativeOn({ codeBuild: true, autoCadRevit: false }),
+        true,
+        true,
+        false,
+    ],
+    [
+        "commercial, native CAD on, CodeBuild, CPU-only with a licence",
+        "commercial",
+        "t2852-cb-cpu",
+        nativeOn({ codeBuild: true, autoCadRevit: false, cpuOnly: true }),
+        true,
         true,
         true,
     ],
@@ -87,6 +121,7 @@ const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boo
         nativeOn({ codeBuild: true, autoCadRevit: true }),
         true,
         true,
+        false,
     ],
     [
         "hardened: KMS key, global VPC for all Lambdas, CodeBuild",
@@ -98,12 +133,35 @@ const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boo
         }),
         true,
         true,
+        false,
+    ],
+    [
+        "hardened: KMS key, global VPC for all Lambdas, CodeBuild, CPU-only with a licence",
+        "commercial",
+        "t2852-hardened-cpu",
+        nativeOn({ codeBuild: true, autoCadRevit: true, cpuOnly: true }, (c) => {
+            c.app.useKmsCmkEncryption.enabled = true;
+            c.app.useGlobalVpc.useForAllLambdas = true;
+        }),
+        true,
+        true,
+        true,
     ],
     [
         "GovCloud, native CAD on, CodeBuild",
         "govcloud",
         "t2852-gov",
         nativeOn({ codeBuild: true, autoCadRevit: false }),
+        true,
+        true,
+        false,
+    ],
+    [
+        "GovCloud, native CAD on, CodeBuild, CPU-only with a licence",
+        "govcloud",
+        "t2852-gov-cpu",
+        nativeOn({ codeBuild: true, autoCadRevit: false, cpuOnly: true }),
+        true,
         true,
         true,
     ],
@@ -114,6 +172,16 @@ const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boo
         nativeOn({ codeBuild: false, autoCadRevit: false }),
         true,
         false,
+        false,
+    ],
+    [
+        "EU Sovereign, native CAD on, host build, CPU-only with a licence",
+        "eusovereign",
+        "t2852-eusc-cpu",
+        nativeOn({ codeBuild: false, autoCadRevit: false, cpuOnly: true }),
+        true,
+        false,
+        true,
     ],
     [
         "GovCloud, native CAD plus AutoCAD and Revit, host build",
@@ -122,6 +190,16 @@ const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boo
         nativeOn({ codeBuild: false, autoCadRevit: true }),
         true,
         false,
+        false,
+    ],
+    [
+        "commercial, native CAD plus AutoCAD and Revit, CPU-only with a licence",
+        "commercial",
+        "t2852-ar-cpu",
+        nativeOn({ codeBuild: false, autoCadRevit: true, cpuOnly: true }),
+        true,
+        false,
+        true,
     ],
     [
         "EU Sovereign, native CAD plus AutoCAD and Revit, CodeBuild",
@@ -130,11 +208,12 @@ const cells: Array<[string, TemplateName, string, (c: any) => void, boolean, boo
         nativeOn({ codeBuild: true, autoCadRevit: true }),
         true,
         true,
+        false,
     ],
 ];
 
 describe("3D Basic Conversion native CAD synth matrix", () => {
-    test.each(cells)("%s", (_label, template, key, mutate, expectCad, expectCodeBuild) => {
+    test.each(cells)("%s", (_label, template, key, mutate, expectCad, expectCodeBuild, cpuOnly) => {
         const synth = synthTemplate(template, { mutate, mutateKey: key, nag: true });
         // The GovCloud and EU Sovereign templates carry a finding of their own in the Cognito user pool
         // (AwsSolutions-COG8), unrelated to this pipeline; every cell must have none from the conversion
@@ -153,9 +232,31 @@ describe("3D Basic Conversion native CAD synth matrix", () => {
             .filter((r) => /Conversion3dBasic.*NativeCad/.test(r.logicalId));
         expect(cadJobs.length).toBe(expectCad ? 1 : 0);
         for (const job of cadJobs) {
-            expect(job.properties.ContainerProperties.RuntimePlatform.CpuArchitecture).toBe(
-                "X86_64"
-            );
+            if (cpuOnly) {
+                expect(job.properties.PlatformCapabilities).toEqual(["FARGATE"]);
+                expect(job.properties.ContainerProperties.RuntimePlatform.CpuArchitecture).toBe(
+                    "X86_64"
+                );
+            } else {
+                // The default: an EC2 job that asks for a GPU, on a compute environment of GPU instances.
+                expect(job.properties.PlatformCapabilities).toBeUndefined();
+                expect(job.properties.ContainerProperties.ResourceRequirements).toEqual(
+                    expect.arrayContaining([{ Type: "GPU", Value: "1" }])
+                );
+            }
+        }
+        const gpuEnvironments = synth
+            .ofType("AWS::Batch::ComputeEnvironment")
+            .filter((r) => r.properties.ComputeResources.Type === "EC2");
+        expect(gpuEnvironments.length).toBe(expectCad && !cpuOnly ? 1 : 0);
+        for (const environment of gpuEnvironments) {
+            expect(environment.properties.ComputeResources.MinvCpus).toBe(0);
+            for (const type of environment.properties.ComputeResources.InstanceTypes) {
+                expect(type).toMatch(/^g[56]\./);
+                if (template === "govcloud") {
+                    expect(type).toMatch(/\.(4|8|16)xlarge$/);
+                }
+            }
         }
         const builds = synth
             .ofType("AWS::CodeBuild::Project")
