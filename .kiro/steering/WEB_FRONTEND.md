@@ -1512,6 +1512,17 @@ The Search view's answers follow these rules (`ModernSearchContainer.tsx`):
 -   **Breadcrumb.** `pages/search/SearchPage.tsx` ends the trail with `searchPageTitle(databaseId)` and adds only **Databases** before it on a database route; no step links to the page itself.
 -   **"About this count".** The table header opens it from a Cloudscape `Button variant="inline-icon" iconName="status-info"` named "About this count", so the keyboard reaches and opens it.
 
+### 8.12 Gaussian Splat Orientation
+
+A Gaussian splat in `.ply`, `.sog` or `.splat` is stored in PLY space, where +Y points down, and splat
+tools display that space rotated 180 degrees about Z: SuperSplat and the PlayCanvas viewer that
+splat-transform writes both rotate the splat entity 180 degrees about Z, and splat-transform labels the
+space `Transform.PLY`. The PlayCanvas Gaussian Splat viewer does the same
+(`PlayCanvasGaussianSplatViewerPlugin/splatOrientation.ts`), and its Reset Splat Transform restores that
+rotation rather than zero. For PLY-space data the display rotation belongs in the viewer, not in the
+pipeline that wrote the file: the Splat Toolbox's default exports are in PLY space, and rotating them
+would turn them upside down in SuperSplat and in the VAMS 3D thumbnails (`splat_handler.py`).
+
 ---
 
 ## 9. Configuration System
