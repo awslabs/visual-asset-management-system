@@ -33,6 +33,7 @@ import * as eventsTargets from "aws-cdk-lib/aws-events-targets";
 import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
+import { RuleScopedSqsTarget } from "../helper/eventRuleSqsTarget";
 import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     globalLambdaEnvironmentsAndPermissions,
@@ -1514,7 +1515,6 @@ export function buildWorkflowTriggerDispatchFunction(
         enforceSSL: true,
         deadLetterQueue: { queue: dispatchDlq, maxReceiveCount: 3 },
     });
-    dispatchQueue.grantSendMessages(Service("EVENTS").Principal);
 
     const name = "workflowTriggerDispatch";
     const fun = new lambda.Function(scope, name, {
@@ -1535,6 +1535,7 @@ export function buildWorkflowTriggerDispatchFunction(
                 : undefined,
         environment: {
             EXECUTE_WORKFLOW_V2_LAMBDA_FUNCTION_NAME: executeWorkflowV2Function.functionName,
+            ORCHESTRATION_EVENT_SOURCE_PREFIX: storageResources.eventBridge.eventSourcePrefix,
         },
     });
     storageResources.dynamo.workflowTriggersStorageTable.grantReadData(fun);
@@ -1557,7 +1558,7 @@ export function buildWorkflowTriggerDispatchFunction(
             detailType: ["asset.file.uploaded"],
         },
     });
-    uploadRule.addTarget(new eventsTargets.SqsQueue(dispatchQueue));
+    uploadRule.addTarget(new RuleScopedSqsTarget(dispatchQueue));
 
     // Setup event source mapping for the dispatch buffer with GovCloud support
     dispatchQueue.grantConsumeMessages(fun);
