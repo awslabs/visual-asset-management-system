@@ -13,11 +13,15 @@ itself, instruction by instruction with continuation lines joined, and split int
   hash binding;
 - the license, the third-party notices and the per-package licenses are copied into ``/licenses/native-cad/``
   by a layer that fails when any is missing;
+- the wheel's bundled, unused copies of the Python runtime are deleted in the install layer, which fails
+  the build if they are not where expected or if the converter needs them;
 - the stage runs as an unprivileged user, and neither the Lambda nor the standard Batch target depends on it.
 """
 
+import os
 import pathlib
 import re
+import subprocess
 
 import pytest
 
@@ -225,3 +229,76 @@ class TestTheSdkRequirements:
         for line in install:
             assert "--require-hashes" in line and "--no-deps" in line and "--only-binary=:all:" in line
         assert "COPY native_cad_deps/requirements.txt ./requirements-native-cad.txt" in _cad_stage()
+
+
+BUNDLED_LIBPYTHON = ("libpython3.12.so", "libpython3.12.so.1.0", "libpython3.so")
+
+
+@pytest.mark.unit
+class TestTheBundledPythonRuntimeIsRemoved:
+    """The wheel bundles an older libpython that image scans flag; the converter uses the image's own."""
+
+    def _install_steps(self):
+        layers = [i for i in _cad_stage() if i.startswith("RUN ") and "/opt/cad-venv/bin/pip install" in i]
+        assert len(layers) == 1, layers
+        return [s.strip() for s in layers[0][len("RUN "):].split("&&")]
+
+    def _deletions(self):
+        return [s for s in self._install_steps() if s.startswith("rm -f ") and "libpython" in s]
+
+    def test_exactly_the_three_bundled_files_are_deleted_in_the_install_layer(self):
+        deletions = self._deletions()
+        assert len(deletions) == 1, deletions
+        names = re.findall(r'"\$\{HOOPS\}/([^"]+)"', deletions[0])
+        assert sorted(names) == sorted(BUNDLED_LIBPYTHON), deletions[0]
+        assert 'HOOPS="$(' in " ".join(self._install_steps()) and "/omni/converter/hoops" in " ".join(self._install_steps())
+
+    def test_the_build_fails_when_a_file_is_not_where_expected(self):
+        steps = self._install_steps()
+        delete = next(n for n, s in enumerate(steps) if s.startswith("rm -f ") and "libpython" in s)
+        checked = [s for s in steps[:delete] if s.startswith("test -f ")]
+        joined = " ".join(checked)
+        for name in BUNDLED_LIBPYTHON:
+            assert f'"${{HOOPS}}/{name}"' in joined, name
+        assert not any(s.endswith("|| true") for s in steps), steps
+
+    def test_the_converter_is_run_after_the_deletion_so_a_needed_file_fails_the_build(self):
+        steps = self._install_steps()
+        delete = next(n for n, s in enumerate(steps) if s.startswith("rm -f ") and "libpython" in s)
+        after = steps[delete + 1:]
+        assert any("usd-convert-cad --help" in s for s in after), after
+        assert any("import omni.converter.hoops" in s for s in after), after
+
+
+BUILT_IMAGE = os.environ.get("VAMS_BATCH_CAD_IMAGE")
+STEP_FIXTURE = (
+    pathlib.Path(__file__).resolve().parents[4]
+    / "genAi" / "cadStepAgent" / "evaluation" / "fixtures" / "plate-40x40x10.step"
+)
+
+
+@pytest.mark.skipif(not BUILT_IMAGE, reason="set VAMS_BATCH_CAD_IMAGE to a built batch-cad image to run")
+class TestTheBuiltImageUsesItsOwnLibpython:
+    """Needs Docker and an image built with `docker build --target batch-cad`; runs the real converter."""
+
+    def _run(self, script):
+        out = subprocess.run(
+            ["docker", "run", "--rm", "--user", "10001:10001", "-v", f"{STEP_FIXTURE}:/in/plate.step:ro",
+             "--entrypoint", "sh", BUILT_IMAGE, "-c", script],
+            capture_output=True, text=True, timeout=600,
+        )
+        return out.returncode, out.stdout + out.stderr
+
+    def test_no_bundled_libpython_is_left_in_the_converter_environment(self):
+        rc, out = self._run("find /opt/cad-venv -name 'libpython*'")
+        assert rc == 0 and out.strip() == "", out
+
+    def test_a_real_step_conversion_loads_only_the_interpreters_libpython(self):
+        rc, out = self._run(
+            "cp /in/plate.step /tmp/plate.step && LD_DEBUG=libs /opt/cad-venv/bin/usd-convert-cad "
+            "-i /tmp/plate.step -o /tmp/p.usdc 2>&1; echo rc=$?"
+        )
+        assert "rc=0" in out, out[-2000:]
+        assert "Total Meshes in USD = 1" in out, out[-2000:]
+        loaded = set(re.findall(r"calling init: (\S*libpython\S*)", out))
+        assert loaded == {"/usr/local/bin/../lib/libpython3.12.so.1.0"}, loaded
