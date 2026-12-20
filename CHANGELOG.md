@@ -94,6 +94,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Pipelines** The SYSTEM GenAI metadata pipeline's embedding step paces its Amazon Bedrock `ApplyGuardrail` calls to 25 text units per second, the default quota its batches are sized for, so the content chunks of one file no longer exceed that quota on their own and end the run `BedrockThrottled`; a wait that would leave the function less than a minute of its time is skipped. The pipeline page documents the Region quotas, that a bulk upload starts one run per file, and the vector reindexer as the way to fill in files a throttled run left without metadata. ([#2794](https://github.com/awslabs/visual-asset-management-system/issues/2794))
 
 -   **CDK** Every `kms:ViaService` condition names the service as `<service>.<region>.amazonaws.com` in every partition (`Service(...).ViaServiceName`), as AWS KMS requires. With a customer managed KMS key in the China Regions, the AWS European Sovereign Cloud and the ISO partitions, Image to 3D jobs can read the Hugging Face token and start; the `aws` and `aws-us-gov` templates are unchanged. ([#2724](https://github.com/awslabs/visual-asset-management-system/issues/2724))
+-   **Web** The Three.js viewer draws USD `BasisCurves` prims as lines and `Points` prims as points. three.js composed them as empty nodes, so a scene of only curves or points, such as a 2D drawing converted to USD with curve output, opened to "found nothing to display" (issue #2904).
 
 ### Chores
 

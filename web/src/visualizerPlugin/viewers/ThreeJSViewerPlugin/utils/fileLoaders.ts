@@ -11,6 +11,7 @@
 import { createLoadingManager, isolatedUrlModifier } from "./assetDependencyResolver";
 import { checkZipSize, isUsdzBytes } from "./usdDependencies";
 import { isOcctNoGeometryError, loadOCCTFile } from "./occtLoader";
+import { installUsdCurvesAndPoints } from "./usdCurvesAndPoints";
 
 export interface LoaderResult {
     object: any; // THREE.Object3D or THREE.Group
@@ -601,6 +602,7 @@ export async function loadFile(
         case "usda":
         case "usdc":
         case "usdz":
+            installUsdCurvesAndPoints(bundle.USDComposer, THREE);
             return loadUSD(arrayBuffer, fileName, USDLoader, loadingManager, fflate?.unzipSync);
         default:
             throw new Error(`Unsupported file format: ${extension}`);
