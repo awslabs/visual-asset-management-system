@@ -38,6 +38,18 @@ ignore:
     # reviewBy: 2027-02-28. Tracking: #1726, #1893.
     - { vulnerability: GHSA-7hp6-4w63-5g45, package: { name: litellm, version: "1.100.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist CVE-2026-114612; reviewBy 2027-02-28; #1726 #1893" }
 
+    # orjson 3.13.0 (1 Critical, 2 High)
+    # reason: orjson 3.13.0 is the version the Blender agent image's lock holds; litellm[proxy] requires it
+    #   (the Dockerfile asks for litellm[proxy]==1.100.0 exactly). The advisories name no fixed release:
+    #   3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson; LiteLLM runs as a
+    #   proxy on 127.0.0.1 on the job's Batch instance and carries that job's agent requests to Amazon
+    #   Bedrock. #1893 tracks the version bumps for the Blender agent image; these entries are removed when
+    #   the image moves to a fixed release.
+    # reviewBy: 2027-01-15. Tracking: #1893.
+    - { vulnerability: CVE-2026-111182, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1893" }
+    - { vulnerability: CVE-2026-111186, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4404; reviewBy 2027-01-15; #1893" }
+    - { vulnerability: CVE-2026-120506, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4406; reviewBy 2027-01-15; #1893" }
+
     # torch 2.7.1+cu128 (1 High)
     # reason: torch 2.7.1 is the version the Blender agent image installs today. #1726 locks the
     #   installed set exactly as built, so a rebuild ships the same code and the fix (newest listed: 2.10.0)
@@ -236,14 +248,24 @@ ignore:
     # reviewBy: 2027-02-28. Tracking: #1726, #1909.
     - { vulnerability: GHSA-6966-vjj6-99xv, package: { name: notebook, version: "7.5.8", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4112; reviewBy 2027-02-28; #1726 #1909" }
 
-    # orjson 3.10.0 (1 High)
+    # orjson 3.10.0 (2 High)
     # reason: orjson 3.10.0 is the version the SAM 3D image's lock holds: the resolution of the image's
     #   inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there so a
     #   rebuild ships the same code, and the fix (newest listed: 3.11.6) is not taken here. SAM 3D's
     #   requirements.txt pins orjson==3.10.0 exactly. #1909 tracks the version bumps for the SAM 3D image;
     #   this entry is removed with it.
     # reviewBy: 2027-02-28. Tracking: #1726, #1909.
+    - { vulnerability: CVE-2025-67221, package: { name: orjson, version: "3.10.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-107; reviewBy 2027-02-28; #1726 #1909" }
     - { vulnerability: GHSA-hx9q-6w63-j58v, package: { name: orjson, version: "3.10.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-107; reviewBy 2027-02-28; #1726 #1909" }
+
+    # orjson 3.10.0 (1 High)
+    # reason: orjson 3.10.0 is the version the SAM 3D image's lock holds; SAM 3D's requirements.txt pins
+    #   orjson==3.10.0 exactly. The advisory names no fixed release, and the newest orjson on PyPI (3.13.0)
+    #   is affected as well, so moving the pin would not clear it. No VAMS code imports orjson or gradio,
+    #   and the image starts no gradio server. #1909 tracks the version bumps for the SAM 3D image; this
+    #   entry is removed when the image moves to a fixed release.
+    # reviewBy: 2027-01-15. Tracking: #1909.
+    - { vulnerability: CVE-2026-111182, package: { name: orjson, version: "3.10.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1909" }
 
     # pymongo 4.6.3 (2 High)
     # reason: pymongo 4.6.3 is the version the SAM 3D image's lock holds: the resolution of the image's
