@@ -21,6 +21,7 @@ import { spawnSync } from "child_process";
 import { Stack } from "aws-cdk-lib";
 import { Annotations, Template, Match } from "aws-cdk-lib/assertions";
 import { Conversion3dBasicConstruct } from "../../lib/nestedStacks/pipelines/conversion/3dBasic/constructs/conversion3dBasic-construct";
+import * as Config from "../../config/config";
 import { makePipelineHarness } from "../support/pipelineConstructHarness";
 import {
     jobDefinitionRefOf,
@@ -36,6 +37,8 @@ interface Options {
     autoCadRevit?: boolean;
     cpuOnly?: boolean;
     instanceTypes?: string[];
+    /** Leave instanceTypes out and let config.ts resolve the block, as getConfig() does. */
+    resolveDefaults?: boolean;
 }
 
 const stacks: Record<string, Stack> = {};
@@ -52,13 +55,18 @@ function synth(id: string, options: Options): Template {
             enableAutoCadRevitInput: options.autoCadRevit === true,
             cpuOnlyWithLicense: options.cpuOnly === true,
             useCodeBuild: options.codeBuild === true,
-            instanceTypes: options.instanceTypes ?? [
-                "g5.2xlarge",
-                "g5.4xlarge",
-                "g5.8xlarge",
-                "g6.4xlarge",
-            ],
+            ...(options.resolveDefaults
+                ? {}
+                : {
+                      instanceTypes: options.instanceTypes ?? [
+                          "g5.2xlarge",
+                          "g5.4xlarge",
+                          "g5.8xlarge",
+                          "g6.4xlarge",
+                      ],
+                  }),
         };
+        if (options.resolveDefaults) Config.resolveConversion3dBasicNvidiaCadConverter(c);
     });
     const construct = new Conversion3dBasicConstruct(h.stack, "Conversion3dBasicPipeline", {
         config: h.config,
@@ -440,6 +448,16 @@ describe("native CAD on, the default: NVIDIA GPU instances in AWS Batch EC2", ()
         expect(envs).toHaveLength(2);
     });
 
+    test("with no instanceTypes in the config, the defaults config.ts resolves reach the compute environment", () => {
+        const resolved = synth("t2852gpudefaults", { native: true, resolveDefaults: true });
+        const ec2 = Object.values<any>(
+            resolved.findResources("AWS::Batch::ComputeEnvironment")
+        ).find((e) => e.Properties.ComputeResources.Type === "EC2");
+        expect(ec2.Properties.ComputeResources.InstanceTypes).toEqual([
+            ...Config.DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES,
+        ]);
+    });
+
     test("the CAD job queue feeds the EC2 compute environment", () => {
         const queues = Object.values<any>(template.findResources("AWS::Batch::JobQueue"));
         expect(queues).toHaveLength(2);
@@ -477,10 +495,10 @@ describe("native CAD on, the default: NVIDIA GPU instances in AWS Batch EC2", ()
 describe("cpuOnlyWithLicense: the licence warning and the Fargate route", () => {
     synth("t2852cpuwarn", { native: true, cpuOnly: true });
 
-    test("synth carries the warning that CPU-only use needs an NVIDIA enterprise licence", () => {
+    test("synth carries the warning that CPU-only use may need a licence from NVIDIA", () => {
         Annotations.fromStack(stacks["t2852cpuwarn"]).hasWarning(
             "*",
-            "NVIDIA Omniverse components are licensed to run on NVIDIA Platforms; CPU-only use requires an NVIDIA enterprise licence that covers it. Procure it before enabling."
+            "NVIDIA's Product Specific Terms license Omniverse components to run on systems with NVIDIA Platforms; CPU-only use may need a licence from NVIDIA that you obtain first. VAMS does not check it."
         );
     });
 

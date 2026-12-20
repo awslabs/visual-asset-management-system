@@ -84,7 +84,7 @@ export interface NativeCadBatchTarget {
 
 /** The synth warning on `nvidiaCadConverter.cpuOnlyWithLicense`. */
 export const NVIDIA_CPU_ONLY_LICENCE_WARNING =
-    "NVIDIA Omniverse components are licensed to run on NVIDIA Platforms; CPU-only use requires an NVIDIA enterprise licence that covers it. Procure it before enabling.";
+    "NVIDIA's Product Specific Terms license Omniverse components to run on systems with NVIDIA Platforms; CPU-only use may need a licence from NVIDIA that you obtain first. VAMS does not check it.";
 
 /**
  * The retry rules of the GPU job definition: an attempt that failed to start (its instance was terminated or the
@@ -309,9 +309,10 @@ export class Conversion3dBasicBatchTier extends Construct {
          *
          * Where it runs depends on nvidiaCadConverter.cpuOnlyWithLicense. NVIDIA's terms license Omniverse
          * components to run on systems with NVIDIA Platforms, so by default the jobs run on an AWS Batch EC2
-         * compute environment of NVIDIA GPU instances that scales to zero when idle (the converter does not
-         * use the GPU; the instance is what the terms ask for). With cpuOnlyWithLicense the jobs run on the
-         * Fargate queue instead, which needs an NVIDIA enterprise licence the customer procures first. A
+         * compute environment of NVIDIA GPU instances that scales to zero when idle (we have asked NVIDIA to
+         * confirm that this satisfies the terms; the converter does not use the GPU). With cpuOnlyWithLicense
+         * the jobs run on the Fargate queue instead, which may need a licence from NVIDIA that the customer
+         * procures first. A
          * native CAD run (`nativeCad` in the state machine input) starts the chosen job definition.
          */
         if (tierConfig.nvidiaCadConverter.enabled === true) {
