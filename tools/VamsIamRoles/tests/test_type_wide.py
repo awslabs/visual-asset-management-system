@@ -276,6 +276,34 @@ class GateTests(TempDirCase):
         for action in ("kms:Decrypt", "kms:CreateGrant", "cognito-idp:AdminCreateUser", "es:ESHttpPut", "aoss:*", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "cloudfront:UpdateDistribution", "wafv2:UpdateWebACL", "bedrock:ApplyGuardrail"):
             self.assertTrue(is_sensitive_action(action), action)
 
+    def test_a_pattern_that_names_no_resource_of_its_own_is_gated_whatever_its_shape(self):
+        from vams_iam_roles.typewide import type_wide_statements
+
+        wide = [
+            ("kms:Decrypt", f"arn:aws:kms:*:{ACCOUNT}:key/*"),
+            ("kms:Decrypt", "arn:aws:kms:us-east-1:*:key/*"),
+            ("kms:Decrypt", f"arn:aws:kms:us-east-1:{ACCOUNT}:key/???"),
+            ("*", f"arn:aws:kms:us-east-1:{ACCOUNT}:key/*"),
+            ("es:ESHttpPut", f"arn:aws:es:us-east-1:{ACCOUNT}:domain/*/*"),
+            ("secretsmanager:GetSecretValue", f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:*"),
+            ("s3:GetObject", "arn:aws:s3:::*"),
+        ]
+        for action, resource in wide:
+            role = {"name": "r", "statements": [{"Effect": "Allow", "Action": action, "Resource": resource}]}
+            self.assertEqual(len(type_wide_statements(role)), 1, (action, resource))
+
+    def test_a_pattern_with_a_literal_name_is_not_gated(self):
+        from vams_iam_roles.typewide import type_wide_statements
+
+        for action, resource in (
+            ("kms:Decrypt", f"arn:aws:kms:us-east-1:{ACCOUNT}:key/1234abcd"),
+            ("es:ESHttpPut", f"arn:aws:es:us-east-1:{ACCOUNT}:domain/vams-domain/*"),
+            ("s3:GetObject", "arn:aws:s3:::vams-bucket/*"),
+            ("secretsmanager:GetSecretValue", f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:vams-*"),
+        ):
+            role = {"name": "r", "statements": [{"Effect": "Allow", "Action": action, "Resource": resource}]}
+            self.assertEqual(type_wide_statements(role), [], (action, resource))
+
     def test_accept_type_wide_function_covers_every_sensitive_statement_and_only_those(self):
         plan = load(self.plan())
         accepted = accept_type_wide(plan)
