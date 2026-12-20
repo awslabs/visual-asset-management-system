@@ -14,6 +14,7 @@ A path is selected by making the paths before it fail through ``sts_host_for_reg
 """
 
 import base64
+import logging
 import os
 import sys
 import types
@@ -61,10 +62,12 @@ class _Eks:
 
 class _StubSession:
     region_name = "us-east-1"
+    access_key = "AKIAEXAMPLE000000000"
+    session_token = "session-token"
 
     def __init__(self, *args, **kwargs):
         self.events = botocore.session.Session().get_component("event_emitter")
-        self._creds = Credentials("AKIAEXAMPLE000000000", "s" * 40, "session-token")
+        self._creds = Credentials(self.access_key, "s" * 40, self.session_token)
 
     def get_credentials(self):
         return self._creds
@@ -74,7 +77,7 @@ class _StubSession:
 
 
 def _mint_token(monkeypatch, failing_host_lookups=0, break_request_signer=False, break_manual=False,
-                host_name="sts.{region}.amazonaws.com"):
+                host_name="sts.{region}.amazonaws.com", session_cls=_StubSession):
     """Run the real get_eks_token; the first ``failing_host_lookups`` STS host lookups raise, the others
     answer ``host_name``."""
     monkeypatch.setenv("EKS_CLUSTER_NAME", _CLUSTER)
@@ -101,8 +104,8 @@ def _mint_token(monkeypatch, failing_host_lookups=0, break_request_signer=False,
         patch.object(ku, "with_retries", with_retries),
         patch.object(ku, "sts_host_for_region", host),
         patch.object(ku.boto3, "client", boto_client),
-        patch.object(ku.boto3, "Session", _StubSession),
-        patch.object(ku.boto3.session, "Session", _StubSession),
+        patch.object(ku.boto3, "Session", session_cls),
+        patch.object(ku.boto3.session, "Session", session_cls),
         patch("ssl.create_default_context", MagicMock()),
         patch("socket.gethostbyname", lambda h: "10.0.0.1"),
         patch("subprocess.run", MagicMock(returncode=1, stdout="", stderr="")),
@@ -167,3 +170,70 @@ class TestEksTokenPaths:
         )
         assert lookups >= failing + 1
         assert _decode(token)[0].hostname == "sts.us-east-1.amazonaws.eu"
+
+
+_EXAMPLE_KEY_ID = "AKIAIOSFODNN7EXAMPLE"
+
+
+class _ExampleKeySession(_StubSession):
+    access_key = _EXAMPLE_KEY_ID
+    session_token = "example-session-token-value"
+
+
+def _windows(text, width):
+    return {text[i : i + width] for i in range(len(text) - width + 1)}
+
+
+def _token_chars_for(token, value):
+    """The token body characters whose base64url bits come from ``value`` in the presigned URL."""
+    body = token[len("k8s-aws-v1.") :]
+    url = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+    start = url.index(value.encode())
+    end = start + len(value.encode())
+    return body[(8 * start) // 6 : -(-(8 * end) // 6)]
+
+
+@pytest.mark.unit
+class TestEksSignInDebugLines:
+    """The sign-in debug lines name the presigned request's host and path, and no part of its query."""
+
+    @pytest.mark.parametrize(
+        "label, failing, break_signer, break_manual",
+        [
+            ("A manual presign", 0, False, False),
+            ("B official RequestSigner presign", 1, False, True),
+            ("C fallback RequestSigner presign", 2, False, True),
+            ("D fallback manual presign", 1, True, False),
+        ],
+    )
+    def test_debug_lines_carry_no_part_of_the_presigned_query(
+        self, monkeypatch, caplog, label, failing, break_signer, break_manual
+    ):
+        # The module logger may be a stub here, so a real logger takes its place for caplog to read.
+        module_logger = logging.getLogger("rapidpipeline_eks_sign_in_debug_lines")
+        monkeypatch.setattr(ku, "logger", module_logger)
+        caplog.set_level(logging.DEBUG, logger=module_logger.name)
+
+        token, _ = _mint_token(
+            monkeypatch, failing, break_signer, break_manual, session_cls=_ExampleKeySession
+        )
+        logged = "\n".join(r.getMessage() for r in caplog.records if r.name == module_logger.name)
+
+        # The debug lines ran and name the request host and path.
+        assert "https://sts.us-east-1.amazonaws.com/" in logged
+
+        _, query = _decode(token)
+        assert query["X-Amz-Credential"][0].startswith(_EXAMPLE_KEY_ID + "/")
+        key = _EXAMPLE_KEY_ID
+        assert key not in logged
+        assert urllib.parse.quote(key, safe="") not in logged
+        assert sorted(w for w in _windows(key, 4) if w in logged) == []
+        # The token is the base64url of the presigned URL, so a logged token prefix carries the same text.
+        assert sorted(w for w in _windows(_token_chars_for(token, key), 4) if w in logged) == []
+        body = token[len("k8s-aws-v1.") :]
+        assert sorted(w for w in _windows(body, 8) if w in logged) == []
+        assert "Action=GetCallerIdentity" not in logged
+        for name in ("X-Amz-Credential", "X-Amz-Date", "X-Amz-Security-Token", "X-Amz-Signature"):
+            value = query[name][0]
+            assert value not in logged
+            assert urllib.parse.quote_plus(value) not in logged
