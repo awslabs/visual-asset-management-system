@@ -33,7 +33,7 @@ export interface Conversion3dBasicConstructProps extends cdk.StackProps {
  * by file name. A template whose switch is off is not uploaded and not registered, and a CAD input is refused
  * with or without it (the bundle's pipeline-level input filter holds no CAD extension, so only a CAD template
  * accepts one). The AutoCAD and Revit template needs both switches; `getConfig()` already refuses
- * `enableAutoCadRevitInput` without `enableNativeCadInput`, and the check here repeats it so a template is
+ * `nvidiaCadConverter.enableAutoCadRevitInput` without `nvidiaCadConverter.enabled`, and the check here repeats it so a template is
  * never registered for a deployment that has no CAD job definition.
  */
 export const CONVERSION_3D_BASIC_GATED_TEMPLATES: ReadonlyArray<{
@@ -42,12 +42,13 @@ export const CONVERSION_3D_BASIC_GATED_TEMPLATES: ReadonlyArray<{
 }> = [
     {
         file: "convert-native-cad-to-usd.json",
-        enabled: (block) => block.enableNativeCadInput === true,
+        enabled: (block) => block.nvidiaCadConverter?.enabled === true,
     },
     {
         file: "convert-autocad-revit-to-usd.json",
         enabled: (block) =>
-            block.enableNativeCadInput === true && block.enableAutoCadRevitInput === true,
+            block.nvidiaCadConverter?.enabled === true &&
+            block.nvidiaCadConverter.enableAutoCadRevitInput === true,
     },
 ];
 

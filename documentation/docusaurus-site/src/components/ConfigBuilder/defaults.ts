@@ -294,10 +294,21 @@ const COMMERCIAL: ConfigShape = {
                     enabled: false,
                     maxMemoryGiB: 120,
                 },
-                enableNativeCadInput: false,
-                enableAutoCadRevitInput: false,
-                nativeCad: {
+                nvidiaCadConverter: {
+                    enabled: false,
+                    enableAutoCadRevitInput: false,
+                    cpuOnlyWithLicense: false,
                     useCodeBuild: false,
+                    instanceTypes: [
+                        "g5.2xlarge",
+                        "g5.4xlarge",
+                        "g5.8xlarge",
+                        "g5.16xlarge",
+                        "g6.2xlarge",
+                        "g6.4xlarge",
+                        "g6.8xlarge",
+                        "g6.16xlarge",
+                    ],
                 },
             },
             usePreview3dThumbnail: {
@@ -616,6 +627,16 @@ function buildGovCloud(): ConfigShape {
     // The Stability AI image-editing models run only through their us. inference profiles, which exist
     // only in the commercial partition.
     cfg.app.pipelines.useImageTo3d.models.blenderagent.useStabilityImageEditing = false;
+    // The NVIDIA converter's GPU instance types start at 4xlarge here: the 2xlarge types are not verified
+    // in the restricted partitions.
+    cfg.app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes = [
+        "g5.4xlarge",
+        "g5.8xlarge",
+        "g5.16xlarge",
+        "g6.4xlarge",
+        "g6.8xlarge",
+        "g6.16xlarge",
+    ];
     return cfg;
 }
 
