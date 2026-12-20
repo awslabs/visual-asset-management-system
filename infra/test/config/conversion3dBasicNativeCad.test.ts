@@ -239,6 +239,13 @@ describe("the shipped config files and the ConfigBuilder", () => {
                 b.batchTier.enabled = true;
             })
         ).toEqual([]);
+        expect(fired((b) => (b.nvidiaCadConverter.instanceTypes = []))).toContain(
+            "conversion-3dbasic-native-cad-instance-types"
+        );
+        expect(fired((b) => (b.nvidiaCadConverter.instanceTypes = ["g5 4xlarge"]))).toContain(
+            "conversion-3dbasic-native-cad-instance-types"
+        );
+        expect(fired((b) => (b.nvidiaCadConverter.instanceTypes = ["g5.4xlarge"]))).toEqual([]);
         expect(fired((b) => (b.nvidiaCadConverter.enableAutoCadRevitInput = true))).toContain(
             "conversion-3dbasic-autocad-revit-needs-native-cad"
         );
