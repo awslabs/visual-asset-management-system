@@ -56,6 +56,14 @@ REQUIRED_UPGRADES = {
     "backendPipelines/system/genAiMetadata/containers/media/Dockerfile": _COMMON_UPGRADES,
 }
 
+# The oldest Amazon Linux 2023 release each image may upgrade from: the first release that carries the fixed
+# package the image's list names for its latest advisory (expat 2.11.0-1.amzn2023.0.1, ALAS2023-2026-3614). A
+# release moved back below it installs the old package again with the package still named.
+MINIMUM_RELEASES = {
+    "backendPipelines/preview/3dThumbnail/container/Dockerfile.lambda": "2023.12.20261210",
+    "backendPipelines/system/genAiMetadata/containers/blender/Dockerfile": "2023.12.20261210",
+}
+
 PACKAGE_MANAGERS = ("dnf", "microdnf", "yum")
 UPGRADE_COMMANDS = ("upgrade", "update", "upgrade-minimal", "update-minimal", "distro-sync", "dsync")
 # `update` is dnf's alias of `upgrade`; the other forms can downgrade or leave packages behind.
@@ -219,6 +227,11 @@ def problems(words):
     return found
 
 
+def _release_order(release):
+    """A dated release 2023.<n>.<yyyymmdd> as numbers, so 2023.12.20261210 sorts after 2023.12.20261209."""
+    return tuple(int(part) for part in release.split("."))
+
+
 def _lambda_dockerfiles():
     files = []
     for base in SEARCH_DIRS:
@@ -257,6 +270,15 @@ class TestLambdaImagesUpgradeByNameFromANamedRelease:
         named = {name for words in _upgrades(REPO_ROOT / relative) for name in parse(words)[2]}
         missing = sorted(REQUIRED_UPGRADES[relative] - named)
         assert not missing, f"{relative} does not upgrade {missing} by name"
+
+    @pytest.mark.parametrize("relative", sorted(MINIMUM_RELEASES))
+    def test_each_image_upgrades_from_its_minimum_release_or_later(self, relative):
+        releases = [release for words in _upgrades(REPO_ROOT / relative) for release in parse(words)[1]]
+        assert releases, f"{relative} names no release"
+        floor = MINIMUM_RELEASES[relative]
+        below = [release for release in releases
+                 if not DATED_RELEASE.match(release) or _release_order(release) < _release_order(floor)]
+        assert not below, f"{relative} upgrades from {below}, older than {floor}"
 
     def test_every_upgrade_names_a_dated_release_and_its_packages(self):
         bad = {}
