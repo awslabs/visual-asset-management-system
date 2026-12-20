@@ -55,17 +55,15 @@ function synth(id: string, options: Options): Template {
             enableAutoCadRevitInput: options.autoCadRevit === true,
             cpuOnlyWithLicense: options.cpuOnly === true,
             useCodeBuild: options.codeBuild === true,
-            ...(options.resolveDefaults
-                ? {}
-                : {
-                      instanceTypes: options.instanceTypes ?? [
-                          "g5.2xlarge",
-                          "g5.4xlarge",
-                          "g5.8xlarge",
-                          "g6.4xlarge",
-                      ],
-                  }),
-        };
+        } as any;
+        if (!options.resolveDefaults) {
+            block.nvidiaCadConverter.instanceTypes = options.instanceTypes ?? [
+                "g5.2xlarge",
+                "g5.4xlarge",
+                "g5.8xlarge",
+                "g6.4xlarge",
+            ];
+        }
         if (options.resolveDefaults) Config.resolveConversion3dBasicNvidiaCadConverter(c);
     });
     const construct = new Conversion3dBasicConstruct(h.stack, "Conversion3dBasicPipeline", {
