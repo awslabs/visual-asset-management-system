@@ -4,6 +4,7 @@ import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
 from vamscli.constants import MAX_DOWNLOAD_KEYS_PER_REQUEST
@@ -17,8 +18,9 @@ from vamscli.utils.exceptions import APIError, DownloadError
 class FakeStreamResponse:
     """Minimal aiohttp response stand-in for _download_single_file."""
 
-    def __init__(self, status=200, chunks=None, content_length=None):
+    def __init__(self, status=200, chunks=None, content_length=None, body='error body'):
         self.status = status
+        self._body = body
         self.headers = {}
         if content_length is not None:
             self.headers['Content-Length'] = str(content_length)
@@ -33,7 +35,7 @@ class FakeStreamResponse:
         return _gen()
 
     async def text(self):
-        return 'error body'
+        return self._body
 
     async def __aenter__(self):
         return self
@@ -143,6 +145,110 @@ class TestDownloadSingleFile:
         manager = make_manager(FakeStreamResponse(chunks=[b'whatever']))
         result = run_download(manager, file_info)
         assert result['size'] == 8
+
+
+# Made-up values only: none of these is a real key, signature or session value.
+MADE_UP_SESSION_VALUE = "MADEUPSESSIONVALUE0123456789"
+MADE_UP_SIGNATURE = "madeupsignature0123456789abcdef"
+MADE_UP_KEY_ID = "FAKEKEYIDNOTREAL"
+MADE_UP_URL = (
+    "https://bucket.example.invalid/db/asset/file.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+    f"&X-Amz-Credential={MADE_UP_KEY_ID}%2F20261220%2Fus-east-1%2Fs3%2Faws4_request"
+    f"&X-Amz-Security-Token={MADE_UP_SESSION_VALUE}&X-Amz-Signature={MADE_UP_SIGNATURE}"
+)
+EXPIRED_BODY = (
+    '<?xml version="1.0" encoding="UTF-8"?><Error><Code>ExpiredToken</Code>'
+    '<Message>The provided token has expired.</Message>'
+    f'<Token-0>{MADE_UP_SESSION_VALUE}</Token-0><RequestId>EXAMPLE0REQUEST1</RequestId></Error>'
+)
+SIGNATURE_BODY = (
+    '<?xml version="1.0" encoding="UTF-8"?><Error><Code>SignatureDoesNotMatch</Code>'
+    f'<AWSAccessKeyId>{MADE_UP_KEY_ID}</AWSAccessKeyId><StringToSign>AWS4-HMAC-SHA256</StringToSign>'
+    f'<SignatureProvided>{MADE_UP_SIGNATURE}</SignatureProvided><CanonicalRequest>GET /db/asset/file.txt '
+    f'X-Amz-Security-Token={MADE_UP_SESSION_VALUE}&amp;X-Amz-Signature={MADE_UP_SIGNATURE}</CanonicalRequest>'
+    '<RequestId>EXAMPLE0REQUEST2</RequestId></Error>'
+)
+NOT_IN_ANY_REASON = (MADE_UP_SESSION_VALUE, MADE_UP_SIGNATURE, MADE_UP_KEY_ID, "X-Amz-", "Token-0",
+                     "CanonicalRequest", "<Error>", "?")
+
+
+def _assert_reason_is_clean(text):
+    for part in NOT_IN_ANY_REASON:
+        assert part not in text, text
+
+
+class TestRefusedDownloadReason:
+    """A refused or failed download is reported by its status, its Amazon S3 error code and its file,
+    never by the S3 error response or the presigned URL."""
+
+    def _file_info(self, tmp_path, name='file.txt'):
+        return DownloadFileInfo(relative_key=f'/{name}', local_path=tmp_path / name,
+                                download_url=MADE_UP_URL)
+
+    @pytest.mark.parametrize("status, body, code", [
+        (400, EXPIRED_BODY, "ExpiredToken"),
+        (403, SIGNATURE_BODY, "SignatureDoesNotMatch"),
+    ])
+    def test_the_s3_error_response_is_reduced_to_status_and_code(self, tmp_path, status, body, code):
+        manager = make_manager(FakeStreamResponse(status=status, body=body))
+
+        with pytest.raises(DownloadError) as raised:
+            run_download(manager, self._file_info(tmp_path))
+
+        assert str(raised.value) == f"Download of /file.txt failed: Amazon S3 answered HTTP {status} ({code})"
+        _assert_reason_is_clean(str(raised.value))
+
+    def test_a_body_with_no_code_gives_the_status_alone(self, tmp_path):
+        manager = make_manager(FakeStreamResponse(status=500, body='<html>internal error</html>'))
+
+        with pytest.raises(DownloadError) as raised:
+            run_download(manager, self._file_info(tmp_path))
+
+        assert str(raised.value) == "Download of /file.txt failed: Amazon S3 answered HTTP 500"
+
+    def test_the_debug_log_keeps_code_and_request_id_only(self, tmp_path):
+        manager = make_manager(FakeStreamResponse(status=403, body=SIGNATURE_BODY))
+
+        with patch("vamscli.utils.download_manager.log_debug") as log_debug:
+            with pytest.raises(DownloadError):
+                run_download(manager, self._file_info(tmp_path))
+
+        logged = " ".join(str(c.args[0]) for c in log_debug.call_args_list)
+        assert "HTTP 403 (SignatureDoesNotMatch)" in logged and "EXAMPLE0REQUEST2" in logged
+        _assert_reason_is_clean(logged)
+
+    def test_failed_downloads_carry_the_short_reason(self, tmp_path):
+        manager = make_manager(FakeStreamResponse(status=400, body=EXPIRED_BODY))
+        manager.max_retries = 0
+        file_info = self._file_info(tmp_path)
+
+        result = asyncio.run(manager.download_files([file_info]))
+
+        assert result["failed_downloads"] == [{
+            "relative_key": "/file.txt", "local_path": str(file_info.local_path),
+            "error": "Download of /file.txt failed: Amazon S3 answered HTTP 400 (ExpiredToken)"}]
+
+    def test_a_connection_error_naming_the_url_keeps_no_query_string(self, tmp_path):
+        manager = DownloadManager(api_client=None, max_retries=0)
+        manager.session = MagicMock()
+        manager.session.get = MagicMock(side_effect=aiohttp.ConnectionTimeoutError(
+            f"Connection timeout to host {MADE_UP_URL}"))
+        file_info = self._file_info(tmp_path)
+
+        result = asyncio.run(manager.download_files([file_info]))
+
+        reason = result["failed_downloads"][0]["error"]
+        assert reason == "Connection timeout to host https://bucket.example.invalid/db/asset/file.txt"
+        _assert_reason_is_clean(reason)
+
+    def test_a_timeout_with_no_text_is_named_by_its_class(self, tmp_path):
+        manager = DownloadManager(api_client=None, max_retries=0)
+        manager.session = MagicMock()
+        manager.session.get = MagicMock(side_effect=asyncio.TimeoutError())
+
+        result = asyncio.run(manager.download_files([self._file_info(tmp_path)]))
+
+        assert result["failed_downloads"][0]["error"] == "TimeoutError"
 
 
 class TestGeneratePresignedUrls:
