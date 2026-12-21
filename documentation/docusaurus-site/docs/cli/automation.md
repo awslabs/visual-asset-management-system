@@ -424,11 +424,11 @@ failed under `failed_file_errors` (`relative_key` and `error`), as `failed_downl
 download, and the plain output prints each failed file with its reason.
 
 An upload that meets a global error at the initialize or complete step, such as an AWS WAF block, a
-permission denial, an expired sign-in or an unreachable API, stops with that error: the command exits
+permission denial or an expired or invalid sign-in, stops with that error: the command exits
 non-zero with the error's heading, `error_type` and fields (`blockedBy` and `requestId` for a block),
-cancels the upload sequences still running, and with `--json-output` prints that error document in
+cancels the upload sequences that have not reached their complete call (complete calls already sent finish), and with `--json-output` prints that error document in
 place of the transfer report. The document adds `files_stored_before_error`, the number of files
-stored before the run stopped. `file upload` and `sync file push` behave this way. An ordinary
+stored before the run stopped, counting those complete calls. A connection failure during an upload is not a global error and is still reported per sequence. `file upload` and `sync file push` behave this way. An ordinary
 per-file error, and any error while a file's parts go to Amazon S3, is recorded against the file or
 upload sequence it struck as before, with its message and no heading. A download records a block or a
 denial against the file it struck. `sync file push` also stops with the global error when archiving or

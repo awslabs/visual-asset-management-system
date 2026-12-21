@@ -306,3 +306,130 @@ class TestCommands:
         assert body["error_type"] == "PermissionDeniedError"
         assert body["error"].startswith("Permission Denied")
         assert "execution" not in body
+
+
+class _InFlightApi:
+    """A fake API for a run of several sequences, where the complete call of one is refused.
+
+    The complete calls of the sequences in `succeed` are sent first and held until the refusal has been
+    raised, then answered successfully: the server finishes what it was sent, so those files are stored.
+    """
+
+    def __init__(self, api_client, refused_upload, wait_for=3):
+        import threading
+        self._threading = threading
+        self.refused_upload = refused_upload
+        self.wait_for = wait_for  # other complete calls that must be in flight before the refusal
+        self.entered = []
+        self.entered_enough = threading.Event()
+        self.release = threading.Event()
+        self.initialized = []
+        self.completed = []
+        api_client.initialize_upload.side_effect = self._initialize
+        api_client.complete_upload.side_effect = self._complete
+
+    def _initialize(self, database_id, asset_id, upload_type, files):
+        self.initialized.append([f["relativeKey"] for f in files])
+        return {"uploadId": f"upload-{len(self.initialized)}", "files": [
+            {"relativeKey": f["relativeKey"], "uploadIdS3": "s3", "partUploadUrls": []} for f in files]}
+
+    def _complete(self, upload_id, database_id, asset_id, upload_type, files):
+        if upload_id == self.refused_upload:
+            assert self.entered_enough.wait(10)
+            self._threading.Timer(0.3, self.release.set).start()
+            raise PermissionDeniedError("denied")
+        self.entered.append(upload_id)
+        if len(self.entered) >= self.wait_for:
+            self.entered_enough.set()
+        assert self.release.wait(10)
+        self.completed.append(upload_id)
+        self.stored = getattr(self, "stored", 0) + len(files)
+        return {"overallSuccess": True,
+                "fileResults": [{"relativeKey": f["relativeKey"], "success": True} for f in files]}
+
+
+def _ordered_initialize(manager, late_id=None):
+    """Initialize sequences in id order, so upload-N maps to sequence N-1; `late_id` starts late."""
+    real_initialize = manager._initialize_sequence
+    started_late = []
+
+    async def _initialize(sequence, *args):
+        if sequence.sequence_id == late_id:
+            await asyncio.sleep(1.5)
+            started_late.append(sequence.sequence_id)
+        else:
+            await asyncio.sleep(0.05 * sequence.sequence_id)
+        return await real_initialize(sequence, *args)
+
+    manager._initialize_sequence = _initialize
+    return started_late
+
+
+class TestInFlightCompletes:
+    """D1: a complete call already sent when another one fails with a global error still lands (#2924)."""
+
+    def test_the_stored_count_includes_every_complete_call_already_sent(self):
+        manager, api_client = _manager()
+        manager._api_semaphore = asyncio.Semaphore(8)
+        api = _InFlightApi(api_client, refused_upload="upload-2", wait_for=3)
+        sequences = [_sequence(i, count=2, size=0) for i in range(5)]
+        started_late = _ordered_initialize(manager, late_id=4)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(PermissionDeniedError) as raised:
+                asyncio.run(manager.upload_all_sequences(sequences, "db", "asset", "assetFile"))
+
+        assert sorted(api.completed) == ["upload-1", "upload-3", "upload-4"]
+        assert raised.value.json_fields["files_stored_before_error"] == 6
+        assert started_late == [], "no new initialize may start after the error"
+        assert len(api.initialized) == 4
+
+    def test_a_later_global_error_does_not_replace_the_first(self):
+        manager, api_client = _manager()
+        manager._api_semaphore = asyncio.Semaphore(8)
+        api = _InFlightApi(api_client, refused_upload="upload-1", wait_for=1)
+        real_complete = api._complete
+
+        def _complete(upload_id, *args):
+            result = real_complete(upload_id, *args)
+            if upload_id == "upload-2":
+                raise TokenExpiredError("token expired")
+            return result
+
+        api_client.complete_upload.side_effect = _complete
+        _ordered_initialize(manager)
+        with pytest.raises(PermissionDeniedError) as raised:
+            asyncio.run(manager.upload_all_sequences(
+                [_sequence(0, size=0), _sequence(1, size=0)], "db", "asset", "assetFile"))
+        assert raised.value.json_fields["files_stored_before_error"] == 0
+
+    def test_file_upload_command_counts_the_completes_already_sent(self, monkeypatch,
+                                                                   generic_command_mocks, tmp_path):
+        for i in range(200):
+            (tmp_path / f"f{i:03d}.txt").write_text("")
+        with generic_command_mocks("file") as mocks:
+            api_client = mocks["api_client"]
+            api_client.get_database.return_value = {"databaseId": "db1", "restrictFileUploadsToExtensions": ""}
+            api = _InFlightApi(api_client, refused_upload="upload-2", wait_for=1)
+            error = _run_main(monkeypatch, ["file", "upload", "-d", "db1", "-a", "asset1",
+                                            "--json-output", "--hide-progress", str(tmp_path)])
+        body = json.loads(error.message)
+        assert body["error_type"] == "PermissionDeniedError"
+        assert api.stored >= 1  # the API semaphore lets one other complete call be in flight
+        assert body["files_stored_before_error"] == api.stored
+
+    def test_sync_push_command_counts_the_completes_already_sent(self, monkeypatch,
+                                                                 generic_command_mocks, tmp_path):
+        for i in range(200):
+            (tmp_path / f"f{i:03d}.txt").write_text("")
+        with generic_command_mocks("sync") as mocks:
+            api_client = mocks["api_client"]
+            api_client.get_database.return_value = {"databaseId": "db1", "restrictFileUploadsToExtensions": ""}
+            api_client.list_asset_files.return_value = {"items": [], "NextToken": None}
+            api = _InFlightApi(api_client, refused_upload="upload-2", wait_for=1)
+            error = _run_main(monkeypatch, ["sync", "file", "push", str(tmp_path), "-d", "db1",
+                                            "-a", "asset1", "--hide-progress", "--json-output"])
+        body = json.loads(error.message)
+        assert body["error_type"] == "PermissionDeniedError"
+        assert api.stored >= 1  # the API semaphore lets one other complete call be in flight
+        assert body["files_stored_before_error"] == api.stored
