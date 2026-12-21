@@ -1080,11 +1080,9 @@ class TestAssetVersionCommandsIntegration:
         assert result.exit_code == 2  # Click parameter error
         assert 'Missing option' in result.output or 'required' in result.output.lower()
         
-        # Test create without comment
-        result = runner.invoke(asset_version, ['create', '-d', 'test-db', '-a', 'test-asset'])
-        assert result.exit_code == 2  # Click parameter error
-        assert 'Missing option' in result.output or 'required' in result.output.lower()
-        
+        # A missing --comment is refused after setup is checked, because --json-input can carry
+        # the comment instead (TestCreateCommentRequiredUnlessJsonInput)
+
         # Test revert without version
         result = runner.invoke(asset_version, ['revert', '-d', 'test-db', '-a', 'test-asset'])
         assert result.exit_code == 2  # Click parameter error
@@ -1280,6 +1278,37 @@ class TestAssetVersionHelpCommands:
         assert 'revert' in result.output
         assert 'list' in result.output
         assert 'get' in result.output
+
+
+class TestCreateCommentRequiredUnlessJsonInput:
+    """`create` needs a comment from --comment or from --json-input.
+
+    `create` declared --comment as a required Click option, so a call that carried the comment in
+    --json-input, as the command's own help shows, was refused as a missing option.
+    """
+
+    def test_create_takes_the_comment_from_json_input(self, cli_runner, asset_version_command_mocks):
+        with asset_version_command_mocks as mocks:
+            mocks['api_client'].create_asset_version.return_value = {
+                'success': True, 'message': 'ok', 'assetId': 'test-asset',
+                'assetVersionId': '2', 'operation': 'create',
+                'timestamp': '2024-01-01T00:00:00Z', 'skippedFiles': []
+            }
+            body = {'useLatestFiles': True, 'comment': 'From JSON'}
+            result = cli_runner.invoke(asset_version, [
+                'create', '-d', 'test-db', '-a', 'test-asset', '--json-input', json.dumps(body)
+            ])
+            assert result.exit_code == 0, result.output
+            mocks['api_client'].create_asset_version.assert_called_once_with(
+                'test-db', 'test-asset', body
+            )
+
+    def test_create_without_comment_or_json_input_is_refused(self, cli_runner, asset_version_command_mocks):
+        with asset_version_command_mocks as mocks:
+            result = cli_runner.invoke(asset_version, ['create', '-d', 'test-db', '-a', 'test-asset'])
+            assert result.exit_code == 2
+            assert '--comment is required when not using --json-input' in result.output
+            mocks['api_client'].create_asset_version.assert_not_called()
 
 
 if __name__ == '__main__':

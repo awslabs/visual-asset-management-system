@@ -296,7 +296,7 @@ def asset_version():
 @asset_version.command()
 @click.option('-d', '--database', required=True, help='Database ID containing the asset')
 @click.option('-a', '--asset', required=True, help='Asset ID to create version for')
-@click.option('--comment', required=True, help='Comment for the new version')
+@click.option('--comment', help='[REQUIRED unless using --json-input] Comment for the new version')
 @click.option('--alias', default=None, help='Optional alias for the version (e.g., RC1, GA, Beta). Max 64 characters.')
 @click.option('--use-latest-files/--no-use-latest-files', default=True, help='Use latest files in S3 (default: true)')
 @click.option('--files', help='JSON string or file path with specific files to version')
@@ -304,7 +304,7 @@ def asset_version():
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-def create(ctx: click.Context, database: str, asset: str, comment: str, alias: Optional[str],
+def create(ctx: click.Context, database: str, asset: str, comment: Optional[str], alias: Optional[str],
           use_latest_files: bool, files: Optional[str], json_input: Optional[str], json_output: bool):
     """
     Create a new asset version.
@@ -331,6 +331,8 @@ def create(ctx: click.Context, database: str, asset: str, comment: str, alias: O
             # Use JSON input
             request_data = parse_json_input(json_input)
         else:
+            if not comment:
+                raise click.BadParameter("--comment is required when not using --json-input")
             # Build from individual options
             request_data = {
                 'useLatestFiles': use_latest_files,
