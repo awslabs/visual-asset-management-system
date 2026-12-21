@@ -17,6 +17,10 @@ import { PageFooter } from "./authenticator/Footer";
 import config from "./config";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createAppQueryClient } from "./utils/queryRetry";
+import { useFeaturesEnabled } from "./context/RuntimeConfigContext";
+import { featuresEnabled } from "./common/constants/featuresEnabled";
+import { initTransfers, useTransferSnapshot } from "./transfers";
+import { TransferPanel, transferUtility } from "./transfers/TransferPanel";
 import { ToastProvider } from "./features/orchestration/components/ToastProvider";
 import {
     PAGE_ITEM_ID_PREFIX,
@@ -28,6 +32,7 @@ import {
     clearStoredSession,
     navigation,
     revokeSession,
+    runSignOutHooks,
 } from "./utils/sessionManager";
 
 const queryClient = createAppQueryClient();
@@ -40,6 +45,16 @@ const HeaderPortal = ({ children }: { children: any }) => {
 function App() {
     const { theme, setTheme } = useThemeSettings();
     const [navigationOpen, setNavigationOpen] = useState(true);
+    const [transfersOpen, setTransfersOpen] = useState(false);
+    const transfersEnabled = useFeaturesEnabled().includes(featuresEnabled.UPLOADSESSIONS);
+    const transferSnapshot = useTransferSnapshot();
+    const transferButton = transfersEnabled
+        ? transferUtility(transferSnapshot, transfersOpen, () => setTransfersOpen((open) => !open))
+        : null;
+
+    useEffect(() => {
+        if (transfersEnabled) void initTransfers();
+    }, [transfersEnabled]);
 
     const user = localStorage.getItem("user")
         ? JSON.parse(localStorage.getItem("user") as string)
@@ -72,6 +87,7 @@ function App() {
     const signOut = async () => {
         // Amplify revokes the refresh token from the stored tokens, so it runs before any clear.
         await revokeSession();
+        await runSignOutHooks();
         clearStoredSession();
         await clearLocalStore();
         navigation.redirectToLogin();
@@ -93,6 +109,7 @@ function App() {
                             },
                         }}
                         utilities={[
+                            ...(transferButton ? [transferButton] : []),
                             {
                                 type: "menu-dropdown",
                                 text: "Settings",
@@ -142,6 +159,12 @@ function App() {
                             overflowMenuTriggerText: "More",
                         }}
                     />
+                    {transfersEnabled && (
+                        <TransferPanel
+                            open={transfersOpen}
+                            onClose={() => setTransfersOpen(false)}
+                        />
+                    )}
                 </HeaderPortal>
                 <HashRouter>
                     <HashLocationSync />

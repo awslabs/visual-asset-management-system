@@ -1,0 +1,1021 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import type { CrossTabCoordinator } from "./crossTab";
+import { matchesStored, TransferPersistence } from "./persistence";
+import type { PersistedItem } from "./persistence";
+import {
+    MAX_PART_RETRIES,
+    PartUploadError,
+    fullJitterDelay,
+    isRetryable,
+    stripQuery,
+} from "./retry";
+import type { StreamScheduler } from "./scheduler";
+import { limitsFrom } from "./sessionApi";
+import type { PartUrl, RegisterResult, SessionApi } from "./sessionApi";
+import type { TransferStore } from "./store";
+import {
+    DEFAULT_LIMITS,
+    EnqueueRequest,
+    EnqueueResult,
+    FileSource,
+    SessionLimits,
+    TERMINAL_STATES,
+    TransferFile,
+    TransferItem,
+    TransferState,
+} from "./types";
+
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const REGISTER_PASSES = 5;
+const UPLOAD_PASSES = 3;
+const FINALIZE_RETRIES = 24;
+const GENERIC_UNAVAILABLE =
+    "This upload is no longer available. Start it again if you still need it.";
+
+export interface EngineDeps {
+    api: SessionApi;
+    store: TransferStore;
+    persistence: TransferPersistence;
+    scheduler: StreamScheduler;
+    crossTab: CrossTabCoordinator;
+    putPart: (
+        url: string,
+        body: Blob,
+        options: { onProgress?: (loaded: number) => void; signal?: AbortSignal }
+    ) => Promise<void>;
+    userId: () => string;
+    sessionsEnabled: () => boolean;
+    /** True when the user's session is alive (refreshing it if needed). */
+    checkSession: () => Promise<boolean>;
+    now?: () => number;
+    sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+    random?: () => number;
+    isOnline?: () => boolean;
+    newId?: () => string;
+}
+
+interface Part {
+    file: TransferFile;
+    partNumber: number;
+    start: number;
+    length: number;
+    url: string;
+}
+
+class ChangedFileError extends Error {}
+
+function statusOf(error: unknown): number {
+    return typeof (error as any)?.status === "number" ? (error as any).status : 0;
+}
+
+function isSignIn(error: unknown): boolean {
+    return (error as any)?.name === "SignInRequiredError";
+}
+
+function isAbort(error: unknown): boolean {
+    return (
+        (error as any)?.name === "AbortError" ||
+        (error instanceof PartUploadError && error.kind === "aborted")
+    );
+}
+
+function safeMessage(error: unknown): string {
+    const text = error instanceof Error ? error.message : "";
+    return stripQuery(text || "The request failed.").slice(0, 300);
+}
+
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+            return;
+        }
+        const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+        }, ms);
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+    });
+}
+
+/**
+ * The transfer queue's logic: registers a session, sends parts through the global scheduler, retries,
+ * pauses for offline and sign-in, resumes, and finalizes. It has no React in it. A surface hands files
+ * over with `enqueue`; the panel reads the store.
+ */
+export class TransferEngine {
+    private sources = new Map<string, Map<string, FileSource>>();
+    private controllers = new Map<string, AbortController>();
+    private limits = new Map<string, SessionLimits>();
+    private drives = new Map<string, number>();
+    private expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    private sessionsUnavailable = false;
+    private online = true;
+    private onlineWaiters: (() => void)[] = [];
+    private now: () => number;
+    private sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+    private random: () => number;
+    private newId: () => string;
+
+    constructor(private deps: EngineDeps) {
+        this.now = deps.now ?? (() => Date.now());
+        this.sleep = deps.sleep ?? defaultSleep;
+        this.random = deps.random ?? Math.random;
+        this.newId = deps.newId ?? (() => globalThis.crypto.randomUUID());
+        this.online = deps.isOnline ? deps.isOnline() : true;
+        deps.scheduler.setCeiling(() => deps.crossTab.share());
+    }
+
+    // ---- hand-over -------------------------------------------------------------------------
+
+    /**
+     * Take the files of one transfer. Answers `legacy` when the deployment or the API's answer says the
+     * session routes are not available to this user, so the surface keeps its own upload path. The
+     * decision comes from the API response (a 403 or 404 on create), never from role logic here.
+     */
+    async enqueue(request: EnqueueRequest): Promise<EnqueueResult> {
+        if (!this.deps.sessionsEnabled()) return { kind: "legacy", reason: "disabled" };
+        if (this.sessionsUnavailable) return { kind: "legacy", reason: "denied" };
+        const id = this.newId();
+        const files: TransferFile[] = request.files.map((source) => ({
+            relativeKey: source.relativeKey,
+            sizeBytes: source.sizeBytes,
+            lastModified: source.lastModified,
+            contentType: source.contentType,
+            state: "pending",
+            partsDone: 0,
+            bytesDone: 0,
+        }));
+        const item: TransferItem = {
+            id,
+            userId: this.deps.userId(),
+            databaseId: request.databaseId,
+            assetId: request.assetId,
+            assetLabel: request.assetLabel,
+            completionMode: request.completionMode ?? "autoMove",
+            state: "preparing",
+            createdAt: this.now(),
+            files,
+            canResume: false,
+            canAbort: false,
+        };
+        this.sources.set(id, new Map(request.files.map((source) => [source.relativeKey, source])));
+        let created;
+        try {
+            created = await this.deps.api.create({
+                databaseId: item.databaseId,
+                assetId: item.assetId,
+                completionMode: item.completionMode,
+                clientRequestId: id,
+            });
+        } catch (error) {
+            this.sources.delete(id);
+            const status = statusOf(error);
+            if (status === 403 || status === 404) {
+                this.sessionsUnavailable = true;
+                return { kind: "legacy", reason: "denied" };
+            }
+            throw error;
+        }
+        item.sessionId = created.sessionId;
+        item.expiresAt = Date.parse(created.expiresAt) || undefined;
+        item.canResume = created.canResume === true;
+        item.canAbort = created.canAbort === true;
+        this.limits.set(id, limitsFrom(created.limits));
+        this.deps.store.put(item);
+        this.persist(item);
+        this.armExpiry(item);
+        void this.run(id);
+        return { kind: "queued", id };
+    }
+
+    /** Load this user's stored transfers. They wait for their files; the API says what each can do. */
+    async init(): Promise<void> {
+        const records = await this.deps.persistence.loadForUser(this.deps.userId(), this.now());
+        for (const record of records) {
+            if (this.deps.store.get(record.id)) continue;
+            const item = this.fromPersisted(record);
+            this.deps.store.put(item);
+            this.armExpiry(item);
+            if (item.sessionId) void this.refreshFromApi(item.id);
+        }
+    }
+
+    private fromPersisted(record: PersistedItem): TransferItem {
+        return {
+            id: record.id,
+            userId: record.userId,
+            sessionId: record.sessionId,
+            databaseId: record.databaseId,
+            assetId: record.assetId,
+            assetLabel: record.assetLabel,
+            completionMode: record.completionMode,
+            state: "needsFiles",
+            createdAt: record.createdAt,
+            expiresAt: record.expiresAt,
+            files: record.files.map((file) => ({
+                ...file,
+                state: file.state === "uploading" ? "pending" : file.state,
+                partsDone: 0,
+                bytesDone: 0,
+            })),
+            canResume: false,
+            canAbort: false,
+        };
+    }
+
+    /** Ask the API what a stored entry can still do. A 403 or 404 shows the generic state and grants nothing. */
+    private async refreshFromApi(id: string): Promise<void> {
+        const item = this.deps.store.get(id);
+        if (!item?.sessionId) return;
+        try {
+            const view = await this.deps.api.get(item.sessionId);
+            item.canResume = view.canResume === true;
+            item.canAbort = view.canAbort === true;
+            const mapped = this.mapSessionStatus(view.status);
+            if (mapped && mapped !== "finalizing") {
+                this.finish(item, mapped);
+                return;
+            }
+            if (mapped === "finalizing") this.setState(item, "finalizing");
+            this.deps.store.changed();
+        } catch (error) {
+            if (isSignIn(error)) {
+                this.setState(item, "signInRequired");
+                return;
+            }
+            this.denyAll(item, statusOf(error));
+        }
+    }
+
+    // ---- controls --------------------------------------------------------------------------
+
+    pause(id: string): void {
+        const item = this.deps.store.get(id);
+        if (!item || TERMINAL_STATES.includes(item.state)) return;
+        this.controllers.get(id)?.abort();
+        this.setState(item, "paused");
+    }
+
+    async resume(id: string): Promise<void> {
+        const item = this.deps.store.get(id);
+        if (!item || !item.canResume) return;
+        if (!["paused", "failed", "signInRequired", "offline"].includes(item.state)) return;
+        if (item.state === "signInRequired" && !(await this.deps.checkSession())) {
+            item.message = "You are still signed out. Sign in again, then choose Resume.";
+            this.deps.store.changed();
+            return;
+        }
+        item.message = undefined;
+        await this.run(id);
+    }
+
+    /** Cancel the session. Enabled only when the API said `canAbort`. */
+    async cancel(id: string): Promise<void> {
+        const item = this.deps.store.get(id);
+        if (!item) return;
+        if (!item.sessionId) {
+            this.controllers.get(id)?.abort();
+            this.drop(id);
+            return;
+        }
+        if (!item.canAbort) return;
+        this.controllers.get(id)?.abort();
+        try {
+            await this.deps.api.cancel(item.sessionId);
+            this.finish(item, "cancelled");
+        } catch (error) {
+            if (isSignIn(error)) this.setState(item, "signInRequired");
+            else if ([403, 404].includes(statusOf(error))) this.denyAll(item, statusOf(error));
+            else {
+                item.message = "The cancel did not go through. Try again.";
+                this.deps.store.changed();
+            }
+        }
+    }
+
+    /** Finish without the files that failed. */
+    async finishWithoutFailed(id: string): Promise<void> {
+        const item = this.deps.store.get(id);
+        if (!item || !item.canResume || item.state !== "failed") return;
+        item.skipFailed = true;
+        item.message = undefined;
+        await this.run(id);
+    }
+
+    /** Remove a finished item from the panel and the store. */
+    dismiss(id: string): void {
+        const item = this.deps.store.get(id);
+        if (item && TERMINAL_STATES.includes(item.state)) this.drop(id);
+    }
+
+    /**
+     * Attach re-selected files to an item that lost them. Files match by path, size and modification
+     * time; a file whose size or time changed is uploaded again from its first part. The item resumes
+     * when every file it still needs has been given back.
+     */
+    reselect(id: string, files: FileSource[]): void {
+        const item = this.deps.store.get(id);
+        if (!item || item.state !== "needsFiles") return;
+        const map = this.sources.get(id) ?? new Map<string, FileSource>();
+        for (const candidate of files) {
+            const stored = item.files.find((file) => file.relativeKey === candidate.relativeKey);
+            if (!stored) continue;
+            const match = matchesStored(stored, candidate);
+            if (match === "other") continue;
+            map.set(candidate.relativeKey, candidate);
+            if (match === "changed") {
+                stored.state = "changed";
+                stored.sizeBytes = candidate.sizeBytes;
+                stored.lastModified = candidate.lastModified;
+            }
+        }
+        this.sources.set(id, map);
+        const missing = this.filesMissingSource(item);
+        if (missing.length === 0) {
+            item.message = undefined;
+            if (item.canResume) void this.run(id);
+            else this.setState(item, "paused");
+        } else {
+            item.message = `${missing.length} of ${item.files.length} files still need to be chosen again.`;
+            this.deps.store.changed();
+        }
+    }
+
+    private filesMissingSource(item: TransferItem): TransferFile[] {
+        const map = this.sources.get(item.id);
+        return item.files.filter(
+            (file) =>
+                !["done", "uploaded", "skipped"].includes(file.state) && !map?.has(file.relativeKey)
+        );
+    }
+
+    // ---- connectivity and sign-in ----------------------------------------------------------
+
+    setOnline(online: boolean): void {
+        if (this.online === online) return;
+        this.online = online;
+        this.deps.scheduler.setPaused(!online);
+        for (const item of this.deps.store.all()) {
+            if (!online && ["active", "retrying"].includes(item.state))
+                this.setState(item, "offline");
+            if (online && item.state === "offline") this.setState(item, "active");
+        }
+        if (online) {
+            const waiters = this.onlineWaiters;
+            this.onlineWaiters = [];
+            waiters.forEach((wake) => wake());
+        }
+    }
+
+    /** After the window regains focus: retry the items that waited for sign-in. */
+    async recheckSignIn(): Promise<void> {
+        const waiting = this.deps.store.all().filter((item) => item.state === "signInRequired");
+        if (!waiting.length) return;
+        if (!(await this.deps.checkSession())) return;
+        for (const item of waiting) void this.resume(item.id);
+    }
+
+    private waitOnline(signal: AbortSignal): Promise<void> {
+        if (this.online) return Promise.resolve();
+        return new Promise((resolve, reject) => {
+            const wake = () => {
+                signal.removeEventListener("abort", onAbort);
+                resolve();
+            };
+            const onAbort = () => {
+                this.onlineWaiters = this.onlineWaiters.filter((waiter) => waiter !== wake);
+                reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+            };
+            signal.addEventListener("abort", onAbort, { once: true });
+            this.onlineWaiters.push(wake);
+        });
+    }
+
+    // ---- the run ---------------------------------------------------------------------------
+
+    private async run(id: string): Promise<void> {
+        const item = this.deps.store.get(id);
+        if (!item || !item.sessionId) return;
+        if (this.controllers.has(id) && !this.controllers.get(id)!.signal.aborted) return;
+        const missing = this.filesMissingSource(item);
+        if (missing.length) {
+            item.message = `${missing.length} of ${item.files.length} files need to be chosen again.`;
+            this.setState(item, "needsFiles");
+            return;
+        }
+        if (!(await this.deps.crossTab.claimItem(id))) {
+            item.message = "This upload is running in another tab.";
+            this.setState(item, "paused");
+            return;
+        }
+        const controller = new AbortController();
+        this.controllers.set(id, controller);
+        item.message = undefined;
+        this.setState(item, "preparing");
+        this.wantStreams();
+        try {
+            await this.drive(item, controller);
+        } catch (error) {
+            this.handleRunFailure(item, error);
+        } finally {
+            if (this.controllers.get(id) === controller) this.controllers.delete(id);
+            this.deps.crossTab.releaseItem(id);
+            this.wantStreams();
+            this.deps.store.changed();
+        }
+    }
+
+    private wantStreams(): void {
+        const running = [...this.controllers.values()].some((c) => !c.signal.aborted);
+        this.deps.crossTab.setWanted(running ? this.deps.scheduler.limit : 0);
+    }
+
+    private handleRunFailure(item: TransferItem, error: unknown): void {
+        if (isAbort(error)) return;
+        if (isSignIn(error)) {
+            this.setState(item, "signInRequired");
+            return;
+        }
+        const status = statusOf(error);
+        if (status === 403 || status === 404) {
+            this.denyAll(item, status);
+            return;
+        }
+        if (status === 410) {
+            this.finish(item, "expired");
+            return;
+        }
+        item.message = safeMessage(error);
+        this.setState(item, "failed");
+    }
+
+    private async drive(item: TransferItem, controller: AbortController): Promise<void> {
+        const signal = controller.signal;
+        const sessionId = item.sessionId!;
+        const limits = this.limits.get(item.id) ?? DEFAULT_LIMITS;
+        const driveCount = this.drives.get(item.id) ?? 0;
+        this.drives.set(item.id, driveCount + 1);
+        const resumed = driveCount > 0 || item.files.some((file) => file.fileId);
+        if (!item.skipFailed) {
+            item.files.forEach((file) => {
+                if (file.state === "failed") file.state = "pending";
+            });
+        }
+
+        await this.registerAll(item, limits, signal);
+        if (signal.aborted) return;
+
+        this.setState(item, this.online ? "active" : "offline");
+        const revisit = new Set<TransferFile>();
+        for (let pass = 0; pass < UPLOAD_PASSES; pass++) {
+            const todo = item.files.filter((file) =>
+                ["pending", "uploading", "changed"].includes(file.state)
+            );
+            if (!todo.length) break;
+            revisit.clear();
+            await this.uploadFiles(item, todo, limits, resumed || pass > 0, revisit, controller);
+            if (signal.aborted) return;
+            if (!revisit.size) break;
+            revisit.forEach((file) => (file.state = "pending"));
+        }
+        if (signal.aborted) return;
+
+        const failed = item.files.filter(
+            (file) => file.state === "failed" || file.state === "pending"
+        );
+        if (failed.length && !item.skipFailed) {
+            item.message = `${failed.length} ${
+                failed.length === 1 ? "file" : "files"
+            } did not upload.`;
+            this.setState(item, "failed");
+            return;
+        }
+        await this.finalize(item, sessionId, signal);
+    }
+
+    private async registerAll(
+        item: TransferItem,
+        limits: SessionLimits,
+        signal: AbortSignal
+    ): Promise<void> {
+        const sessionId = item.sessionId!;
+        for (let pass = 0; pass < REGISTER_PASSES; pass++) {
+            const todo = item.files.filter((file) => !file.fileId && file.state !== "failed");
+            if (!todo.length) return;
+            for (let at = 0; at < todo.length; at += limits.maxFilesPerRegisterCall) {
+                const batch = todo.slice(at, at + limits.maxFilesPerRegisterCall);
+                const response = await this.deps.api.registerFiles(
+                    sessionId,
+                    batch.map((file) => ({
+                        relativeKey: file.relativeKey,
+                        sizeBytes: file.sizeBytes,
+                        contentType: file.contentType,
+                    }))
+                );
+                if (signal.aborted) return;
+                response.files.forEach((result, index) =>
+                    this.applyRegistration(batch[index], result)
+                );
+                this.persist(item);
+            }
+            if (!item.files.some((file) => !file.fileId && file.state !== "failed")) return;
+            await this.sleep(fullJitterDelay(pass + 1, this.random), signal);
+        }
+        for (const file of item.files) {
+            if (!file.fileId && file.state !== "failed") {
+                file.state = "failed";
+                file.error = "The server could not register this file. Resume to try again.";
+            }
+        }
+    }
+
+    private applyRegistration(file: TransferFile | undefined, result: RegisterResult): void {
+        if (!file || !result) return;
+        if (result.status === "registered" || result.status === "exists") {
+            file.fileId = result.fileId;
+            file.partCount = result.partCount;
+            file.partSizeBytes = result.partSizeBytes;
+            const state = (result.state ?? "PENDING").toUpperCase();
+            if (state === "DONE") file.state = "done";
+            else if (["UPLOADED", "MOVING"].includes(state)) file.state = "uploaded";
+            else if (["SKIPPED", "CANCELLED", "EXPIRED"].includes(state)) file.state = "skipped";
+            else if (state === "FAILED") file.state = "pending";
+        } else if (result.status === "rejected" || result.status === "limit") {
+            file.state = "failed";
+            file.error = `The server refused this file (${result.reason ?? "not allowed"}).`;
+        } else if (result.status === "conflict") {
+            file.state = "failed";
+            file.error =
+                "A different file with this path is already in the upload. Add it again as a new upload.";
+        }
+        // notAttempted and error leave the file unregistered: the next pass sends it again.
+    }
+
+    /** Send every part of the files through the global scheduler. */
+    private async uploadFiles(
+        item: TransferItem,
+        files: TransferFile[],
+        limits: SessionLimits,
+        useMissing: boolean,
+        revisit: Set<TransferFile>,
+        controller: AbortController
+    ): Promise<void> {
+        const signal = controller.signal;
+        const sessionId = item.sessionId!;
+        const sources = this.sources.get(item.id)!;
+        const outstanding = new Map<TransferFile, number>();
+        const exhausted = new Set<TransferFile>();
+        const finishing: TransferFile[] = [];
+        let flushing: Promise<void> = Promise.resolve();
+
+        const flushCompletions = (force: boolean) => {
+            const batchSize = limits.maxFilesPerBatchComplete;
+            if (!finishing.length) return;
+            if (
+                !force &&
+                finishing.length < batchSize &&
+                !finishing.some((f) => (f.partCount ?? 0) > 1)
+            )
+                return;
+            const batch = finishing.splice(0, batchSize);
+            flushing = flushing.then(() =>
+                this.completeFiles(item, sessionId, batch, revisit, signal)
+            );
+        };
+        const maybeDone = (file: TransferFile) => {
+            if (file.state === "failed" || !exhausted.has(file) || (outstanding.get(file) ?? 0) > 0)
+                return;
+            if (finishing.includes(file) || file.state === "uploaded") return;
+            finishing.push(file);
+            flushCompletions(false);
+        };
+
+        const queue: TransferFile[] = [];
+        for (const file of files) {
+            if (file.sizeBytes === 0 || (file.partCount ?? 0) === 0) {
+                exhausted.add(file);
+                outstanding.set(file, 0);
+                maybeDone(file);
+            } else {
+                queue.push(file);
+            }
+        }
+        const feed = new PartFeed(
+            this.deps.api,
+            sessionId,
+            queue,
+            limits.maxUrlsPerCall,
+            useMissing,
+            signal,
+            (file) => {
+                exhausted.add(file);
+                maybeDone(file);
+            }
+        );
+        let fatal: unknown;
+        const worker = async () => {
+            for (;;) {
+                if (signal.aborted) return;
+                const part = await feed.next();
+                if (!part) return;
+                const file = part.file;
+                if (file.state === "failed") continue;
+                outstanding.set(file, (outstanding.get(file) ?? 0) + 1);
+                file.state = "uploading";
+                try {
+                    await this.sendPart(
+                        item,
+                        part,
+                        sources.get(file.relativeKey)!,
+                        sessionId,
+                        signal
+                    );
+                    file.partsDone += 1;
+                } catch (error) {
+                    if (isAbort(error) || isSignIn(error)) {
+                        fatal ??= error;
+                        controller.abort();
+                        return;
+                    }
+                    file.state = "failed";
+                    file.error =
+                        error instanceof ChangedFileError
+                            ? "The file changed on disk while it was uploading. Add it again."
+                            : "A part could not be sent after several tries. Resume to try again.";
+                    this.persist(item);
+                } finally {
+                    outstanding.set(file, (outstanding.get(file) ?? 1) - 1);
+                    maybeDone(file);
+                }
+            }
+        };
+        const workers = Array.from(
+            { length: Math.min(8, Math.max(2, this.deps.scheduler.limit)) },
+            worker
+        );
+        const results = await Promise.allSettled(workers);
+        const rejected = results.find((r) => r.status === "rejected") as
+            | PromiseRejectedResult
+            | undefined;
+        if (fatal ?? rejected) {
+            // A sign-in lapse outranks the aborts it caused in the other workers.
+            throw fatal ?? rejected!.reason;
+        }
+        queue.forEach((file) => {
+            exhausted.add(file);
+            maybeDone(file);
+        });
+        flushCompletions(true);
+        await flushing;
+        // A file with parts the server still lacks is revisited in the next pass in missing mode.
+    }
+
+    private async completeFiles(
+        item: TransferItem,
+        sessionId: string,
+        batch: TransferFile[],
+        revisit: Set<TransferFile>,
+        signal: AbortSignal
+    ): Promise<void> {
+        if (signal.aborted) return;
+        const ids = batch.map((file) => file.fileId!).filter(Boolean);
+        if (!ids.length) return;
+        const response = await this.deps.api.completeFiles(sessionId, ids);
+        for (const result of response.files) {
+            const file = batch.find((candidate) => candidate.fileId === result.fileId);
+            if (!file) continue;
+            const status = result.httpStatus ?? 200;
+            if (
+                status === 200 ||
+                status === 202 ||
+                result.status === "completed" ||
+                result.status === "queued"
+            ) {
+                file.state = "uploaded";
+                file.bytesDone = file.sizeBytes;
+            } else if (result.status === "incomplete" || status === 409) {
+                revisit.add(file);
+            } else if (
+                result.status === "retry" ||
+                result.status === "pending" ||
+                result.status === "error"
+            ) {
+                revisit.add(file);
+            } else {
+                file.state = "failed";
+                file.error =
+                    "The server could not assemble this file from its parts. Resume to try again.";
+            }
+        }
+        this.persist(item);
+        this.deps.store.changed();
+    }
+
+    private async sendPart(
+        item: TransferItem,
+        part: Part,
+        source: FileSource,
+        sessionId: string,
+        signal: AbortSignal
+    ): Promise<void> {
+        let url = part.url;
+        let last = 0;
+        for (let attempt = 0; ; attempt++) {
+            await this.waitOnline(signal);
+            const release = await this.deps.scheduler.acquire(signal);
+            try {
+                const blob = await source.getFile();
+                if (blob.size !== part.file.sizeBytes) throw new ChangedFileError();
+                await this.deps.putPart(url, blob.slice(part.start, part.start + part.length), {
+                    signal,
+                    onProgress: (loaded) => {
+                        part.file.bytesDone += loaded - last;
+                        last = loaded;
+                        this.deps.store.touch();
+                    },
+                });
+                this.deps.scheduler.reportSuccess();
+                if (item.state === "retrying") this.setState(item, "active");
+                return;
+            } catch (error) {
+                part.file.bytesDone = Math.max(0, part.file.bytesDone - last);
+                last = 0;
+                if (error instanceof ChangedFileError || isAbort(error)) throw error;
+                const kind = error instanceof PartUploadError ? error.kind : "network";
+                if (kind === "throttle" || kind === "network") this.deps.scheduler.reportFailure();
+                if (!isRetryable(kind) || attempt >= MAX_PART_RETRIES) throw error;
+                if (kind === "urlRefused") {
+                    const fresh = await this.deps.api.partUrls(
+                        sessionId,
+                        part.file.fileId!,
+                        { partNumbers: [part.partNumber] },
+                        signal
+                    );
+                    url = fresh.urls[0]?.url ?? url;
+                }
+            } finally {
+                release();
+            }
+            if (item.state === "active") this.setState(item, "retrying");
+            await this.sleep(fullJitterDelay(attempt + 1, this.random), signal);
+        }
+    }
+
+    private async finalize(
+        item: TransferItem,
+        sessionId: string,
+        signal: AbortSignal
+    ): Promise<void> {
+        this.setState(item, "finalizing");
+        let accepted = false;
+        for (let attempt = 0; attempt < FINALIZE_RETRIES && !accepted; attempt++) {
+            try {
+                await this.deps.api.completeSession(sessionId, item.skipFailed === true);
+                accepted = true;
+            } catch (error) {
+                const status = statusOf(error);
+                const code = (error as any)?.body?.code;
+                // Files the server is still assembling answer 409: wait and ask again.
+                if (status === 409 && (code === "FILES_NOT_READY" || code === "RETRY")) {
+                    await this.sleep(Math.min(5000, 1000 + attempt * 500), signal);
+                    continue;
+                }
+                throw error;
+            }
+        }
+        if (!accepted) {
+            item.message = "The server is still assembling files. Choose Resume to check again.";
+            this.setState(item, "failed");
+            return;
+        }
+        let wait = 2000;
+        for (;;) {
+            const view = await this.deps.api.get(sessionId);
+            item.canResume = view.canResume === true;
+            item.canAbort = view.canAbort === true;
+            const mapped = this.mapSessionStatus(view.status);
+            if (mapped && mapped !== "finalizing") {
+                this.finish(item, mapped);
+                return;
+            }
+            await this.sleep(wait, signal);
+            wait = Math.min(15000, Math.round(wait * 1.5));
+        }
+    }
+
+    private mapSessionStatus(status: string): TransferState | null {
+        switch (status) {
+            case "COMPLETED":
+                return "succeeded";
+            case "COMPLETED_WITH_ERRORS":
+            case "FAILED":
+                return "failed";
+            case "CANCELLED":
+                return "cancelled";
+            case "EXPIRED":
+            case "EXPIRING":
+                return "expired";
+            case "COMPLETING":
+                return "finalizing";
+            default:
+                return null;
+        }
+    }
+
+    // ---- state helpers ---------------------------------------------------------------------
+
+    private setState(item: TransferItem, state: TransferState): void {
+        item.state = state;
+        this.persist(item);
+        this.deps.store.changed();
+    }
+
+    private finish(item: TransferItem, state: TransferState): void {
+        if (state === "failed" && !item.message) {
+            item.message =
+                "The server finished the upload, but some files were not added to the asset.";
+        }
+        item.canResume = false;
+        item.canAbort = false;
+        this.setState(item, state);
+        if (state === "succeeded" || state === "cancelled" || state === "expired") {
+            this.deps.persistence.markRemoved(item.id);
+        }
+        this.clearTimer(item.id);
+    }
+
+    /** A 403 or 404 on a stored entry: the generic state, and nothing is granted. */
+    private denyAll(item: TransferItem, status: number): void {
+        item.canResume = false;
+        item.canAbort = false;
+        item.message = GENERIC_UNAVAILABLE;
+        this.setState(item, status === 410 ? "expired" : "failed");
+    }
+
+    private persist(item: TransferItem): void {
+        if (item.sessionId) this.deps.persistence.markDirty(item);
+    }
+
+    private drop(id: string): void {
+        this.controllers.get(id)?.abort();
+        this.sources.delete(id);
+        this.clearTimer(id);
+        this.deps.persistence.markRemoved(id);
+        this.deps.store.remove(id);
+    }
+
+    private armExpiry(item: TransferItem): void {
+        if (!item.expiresAt) return;
+        const wait = Math.min(MAX_TIMER_MS, Math.max(0, item.expiresAt - this.now()));
+        this.clearTimer(item.id);
+        this.expiryTimers.set(
+            item.id,
+            setTimeout(() => {
+                const current = this.deps.store.get(item.id);
+                if (!current || TERMINAL_STATES.includes(current.state)) return;
+                if (current.expiresAt && current.expiresAt > this.now()) {
+                    this.armExpiry(current);
+                    return;
+                }
+                this.controllers.get(item.id)?.abort();
+                this.finish(current, "expired");
+            }, wait)
+        );
+    }
+
+    private clearTimer(id: string): void {
+        const timer = this.expiryTimers.get(id);
+        if (timer) clearTimeout(timer);
+        this.expiryTimers.delete(id);
+    }
+
+    /** Empty everything after a sign-out, once revokeSession() has resolved. */
+    async purgeAfterSignOut(): Promise<void> {
+        for (const controller of this.controllers.values()) controller.abort();
+        this.controllers.clear();
+        this.sources.clear();
+        this.expiryTimers.forEach((timer) => clearTimeout(timer));
+        this.expiryTimers.clear();
+        this.deps.store.clear();
+        await this.deps.persistence.purgeAll();
+    }
+}
+
+/**
+ * Hands out the parts of a list of files one at a time. URLs come in windows (one API call each) so a
+ * file of 10,000 parts never holds more than one window. A fresh file asks for part ranges; a file
+ * that may already hold parts asks for the parts the server lacks.
+ */
+class PartFeed {
+    private index = 0;
+    private window: PartUrl[] = [];
+    private nextPart = 1;
+    private token: string | undefined;
+    private windowDone = false;
+    private chain: Promise<unknown> = Promise.resolve();
+
+    constructor(
+        private api: SessionApi,
+        private sessionId: string,
+        private files: TransferFile[],
+        private perCall: number,
+        private missingMode: boolean,
+        private signal: AbortSignal,
+        private onFileExhausted: (file: TransferFile) => void
+    ) {}
+
+    /** Serialised, so two workers never fetch the same window. */
+    next(): Promise<Part | null> {
+        const result = this.chain.then(() => this.take());
+        this.chain = result.catch(() => undefined);
+        return result;
+    }
+
+    private async take(): Promise<Part | null> {
+        for (;;) {
+            if (this.signal.aborted) return null;
+            const file = this.files[this.index];
+            if (!file) return null;
+            if (file.state === "failed") {
+                this.advance();
+                continue;
+            }
+            if (this.window.length === 0) {
+                if (this.windowDone) {
+                    this.onFileExhausted(file);
+                    this.advance();
+                    continue;
+                }
+                await this.fetchWindow(file);
+                continue;
+            }
+            const row = this.window.shift()!;
+            const partSize = file.partSizeBytes ?? row.contentLength;
+            return {
+                file,
+                partNumber: row.partNumber,
+                start: (row.partNumber - 1) * partSize,
+                length: row.contentLength,
+                url: row.url,
+            };
+        }
+    }
+
+    private advance(): void {
+        this.index += 1;
+        this.window = [];
+        this.nextPart = 1;
+        this.token = undefined;
+        this.windowDone = false;
+    }
+
+    private async fetchWindow(file: TransferFile): Promise<void> {
+        const count = file.partCount ?? 0;
+        // A changed file is sent again from its first part; the parts the server holds are stale.
+        const missing = this.missingMode && file.state !== "changed";
+        const request = missing
+            ? {
+                  missing: true,
+                  count: this.perCall,
+                  ...(this.token ? { nextToken: this.token } : {}),
+              }
+            : { fromPart: this.nextPart, count: Math.min(this.perCall, count - this.nextPart + 1) };
+        const response = await this.api.partUrls(
+            this.sessionId,
+            file.fileId!,
+            request,
+            this.signal
+        );
+        this.window = response.urls;
+        if (missing) {
+            if (response.partsPresent !== undefined && file.partSizeBytes) {
+                file.partsDone = Math.max(file.partsDone, response.partsPresent);
+                file.bytesDone = Math.max(
+                    file.bytesDone,
+                    Math.min(file.sizeBytes, response.partsPresent * file.partSizeBytes)
+                );
+            }
+            this.token = response.nextToken;
+            this.windowDone = !response.nextToken;
+        } else {
+            const last = response.urls.length
+                ? response.urls[response.urls.length - 1].partNumber
+                : this.nextPart - 1;
+            this.nextPart =
+                response.truncated && response.remainingPartNumbers?.length
+                    ? response.remainingPartNumbers[0]
+                    : last + 1;
+            this.windowDone = this.nextPart > count || response.urls.length === 0;
+        }
+        if (this.window.length === 0 && !this.windowDone) this.windowDone = true;
+    }
+}

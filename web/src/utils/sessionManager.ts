@@ -168,6 +168,27 @@ export async function clearLocalStore(): Promise<void> {
  * localStorage; a sign-out that clears storage first leaves Amplify nothing to revoke. Waits at
  * most SIGN_OUT_TIMEOUT_MS, and a failure is ignored, so a sign-out always proceeds.
  */
+const signOutHooks: Array<() => Promise<void>> = [];
+
+/**
+ * Register work that must run after a sign-out has revoked the session, such as emptying the
+ * transfer queue's own IndexedDB store. Called by the owner of that store, once.
+ */
+export function registerSignOutHook(hook: () => Promise<void>): void {
+    if (!signOutHooks.includes(hook)) signOutHooks.push(hook);
+}
+
+/** Run the registered hooks. Each failure is ignored: a sign-out always proceeds. */
+export async function runSignOutHooks(): Promise<void> {
+    for (const hook of signOutHooks) {
+        try {
+            await hook();
+        } catch (error) {
+            console.log("Sign out hook error", error);
+        }
+    }
+}
+
 export async function revokeSession(): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -222,6 +243,7 @@ export async function logoutExpired(returnTo: string = window.location.hash): Pr
     // Read before anything is cleared: the clear below removes it with the rest of the session.
     const missingUserIdClaim = localStorage.getItem(MISSING_USER_ID_CLAIM_KEY);
     await revokeSession();
+    await runSignOutHooks();
     clearStoredSession();
     if (missingUserIdClaim) {
         localStorage.setItem(MISSING_USER_ID_CLAIM_KEY, missingUserIdClaim);

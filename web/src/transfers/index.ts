@@ -1,0 +1,119 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useSyncExternalStore } from "react";
+import { appCache } from "../services/appCache";
+import { featuresEnabled, normalizeFeaturesEnabled } from "../common/constants/featuresEnabled";
+import { ensureValidSession, registerSignOutHook } from "../utils/sessionManager";
+import { CrossTabCoordinator } from "./crossTab";
+import { TransferEngine } from "./engine";
+import { putPart } from "./partUpload";
+import { IndexedDbBackend, TransferPersistence } from "./persistence";
+import { StreamScheduler } from "./scheduler";
+import { sessionApi } from "./sessionApi";
+import { TransferStore } from "./store";
+import { TERMINAL_STATES } from "./types";
+
+let store: TransferStore | null = null;
+let engine: TransferEngine | null = null;
+let persistence: TransferPersistence | null = null;
+
+/** The signed-in user's id, as the stored login profile or the session's user name gives it. */
+export function currentUserKey(): string {
+    try {
+        const profile = appCache.getItem("loginProfile");
+        if (profile?.userId) return String(profile.userId);
+        const user = JSON.parse(localStorage.getItem("user") || "null");
+        return user?.username ? String(user.username) : "";
+    } catch {
+        return "";
+    }
+}
+
+export function uploadSessionsEnabled(): boolean {
+    return normalizeFeaturesEnabled(appCache.getItem("config")?.featuresEnabled).includes(
+        featuresEnabled.UPLOADSESSIONS
+    );
+}
+
+export function getTransferStore(): TransferStore {
+    if (!store) store = new TransferStore();
+    return store;
+}
+
+/** The tab's one engine, created on first use. */
+export function getTransferEngine(): TransferEngine {
+    if (engine) return engine;
+    const theStore = getTransferStore();
+    const scheduler = new StreamScheduler();
+    const crossTab = new CrossTabCoordinator({ onChange: () => scheduler.kick() });
+    persistence = new TransferPersistence(new IndexedDbBackend());
+    engine = new TransferEngine({
+        api: sessionApi,
+        store: theStore,
+        persistence,
+        scheduler,
+        crossTab,
+        putPart,
+        userId: currentUserKey,
+        sessionsEnabled: uploadSessionsEnabled,
+        checkSession: () => ensureValidSession(true),
+    });
+    crossTab.start();
+    wireBrowserEvents(engine, theStore, persistence);
+    registerSignOutHook(() => engine!.purgeAfterSignOut());
+    return engine;
+}
+
+let wired = false;
+
+function wireBrowserEvents(
+    theEngine: TransferEngine,
+    theStore: TransferStore,
+    thePersistence: TransferPersistence
+): void {
+    if (wired || typeof window === "undefined") return;
+    wired = true;
+    window.addEventListener("online", () => theEngine.setOnline(true));
+    window.addEventListener("offline", () => theEngine.setOnline(false));
+    window.addEventListener("focus", () => void theEngine.recheckSignIn());
+    window.addEventListener("pagehide", () => void thePersistence.flushNow());
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") void thePersistence.flushNow();
+    });
+    // addEventListener, so this coexists with the window.onbeforeunload the upload page sets.
+    window.addEventListener("beforeunload", (event) => {
+        const busy = theStore
+            .all()
+            .some((item) => !TERMINAL_STATES.includes(item.state) && item.state !== "needsFiles");
+        if (busy) {
+            event.preventDefault();
+            event.returnValue = "";
+        }
+    });
+    if (typeof navigator !== "undefined" && navigator.onLine === false) theEngine.setOnline(false);
+}
+
+/** Load the stored transfers of the signed-in user. Safe to call more than once. */
+let initialised = false;
+export async function initTransfers(): Promise<void> {
+    if (initialised || !uploadSessionsEnabled() || !currentUserKey()) return;
+    initialised = true;
+    await getTransferEngine().init();
+}
+
+/** The queue's items and totals, re-rendered when they change. */
+export function useTransferSnapshot() {
+    const theStore = getTransferStore();
+    return useSyncExternalStore(theStore.subscribe, theStore.getSnapshot, theStore.getSnapshot);
+}
+
+/** @internal Test-only: forget the singletons. */
+export function __resetTransfersForTests(): void {
+    store = null;
+    engine = null;
+    persistence = null;
+    initialised = false;
+}

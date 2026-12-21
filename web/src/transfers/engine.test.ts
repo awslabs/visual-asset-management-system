@@ -1,0 +1,326 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { PartUploadError } from "./retry";
+import { PART, buildEngine, fakeServer, fileSource, until } from "./testHarness";
+
+const target = { databaseId: "db1", assetId: "a1" };
+const itemOf = (store: any) => store.all()[0];
+
+describe("TransferEngine hand-over", () => {
+    it("uploads every part, completes the files and finalizes the session", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server);
+        const result = await engine.enqueue({
+            ...target,
+            files: [fileSource("a.bin", PART * 2 + 10), fileSource("b.txt", 100)],
+        });
+        expect(result).toEqual({ kind: "queued", id: "item-1" });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(server.sent).toHaveLength(4); // 3 parts + 1 part
+        expect(server.calls).toContain("completeSession");
+        expect(itemOf(store).canAbort).toBe(false); // terminal: nothing left to cancel
+    });
+
+    it("answers legacy when the deployment has no upload sessions", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server, { sessionsEnabled: () => false });
+        const result = await engine.enqueue({ ...target, files: [fileSource("a", 1)] });
+        expect(result).toEqual({ kind: "legacy", reason: "disabled" });
+        expect(server.calls).toHaveLength(0);
+        expect(store.all()).toHaveLength(0);
+    });
+
+    it.each([403, 404])(
+        "answers legacy when create is refused with %s, and remembers it",
+        async (status) => {
+            const server = fakeServer();
+            server.failNext.create = [Object.assign(new Error("no"), { status })];
+            const { engine, store } = buildEngine(server);
+            expect(await engine.enqueue({ ...target, files: [fileSource("a", 1)] })).toEqual({
+                kind: "legacy",
+                reason: "denied",
+            });
+            expect(store.all()).toHaveLength(0);
+            // The second hand-over does not ask the API again.
+            expect(await engine.enqueue({ ...target, files: [fileSource("a", 1)] })).toEqual({
+                kind: "legacy",
+                reason: "denied",
+            });
+            expect(server.calls.filter((c) => c === "create")).toHaveLength(1);
+        }
+    );
+
+    it("surfaces other create failures to the caller", async () => {
+        const server = fakeServer();
+        server.failNext.create = [Object.assign(new Error("limit"), { status: 409 })];
+        const { engine } = buildEngine(server);
+        await expect(engine.enqueue({ ...target, files: [fileSource("a", 1)] })).rejects.toThrow(
+            "limit"
+        );
+    });
+});
+
+describe("TransferEngine retries", () => {
+    it("retries a failed part and goes on", async () => {
+        const server = fakeServer();
+        let failures = 2;
+        const { engine, store } = buildEngine(server, {
+            putPart: async (url, body) => {
+                if (failures-- > 0) throw new PartUploadError("throttle", 503);
+                server.sent.push({ url, size: body.size });
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(server.sent).toHaveLength(1);
+    });
+
+    it("asks for a fresh URL when S3 refuses the old one", async () => {
+        const server = fakeServer();
+        let first = true;
+        const { engine, store } = buildEngine(server, {
+            putPart: async (url, body) => {
+                if (first) {
+                    first = false;
+                    throw new PartUploadError("urlRefused", 403);
+                }
+                server.sent.push({ url, size: body.size });
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(server.calls.filter((c) => c === "partUrls").length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("fails the file after five retries and offers Resume from the API flag", async () => {
+        const server = fakeServer();
+        let attempts = 0;
+        const { engine, store } = buildEngine(server, {
+            putPart: async () => {
+                attempts += 1;
+                throw new PartUploadError("network", 0);
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(attempts).toBe(6); // the first try and five retries
+        expect(itemOf(store).files[0].state).toBe("failed");
+        expect(itemOf(store).canResume).toBe(true);
+    });
+
+    it("does not retry a request the server will always refuse", async () => {
+        const server = fakeServer();
+        let attempts = 0;
+        const { engine, store } = buildEngine(server, {
+            putPart: async () => {
+                attempts += 1;
+                throw new PartUploadError("fatal", 400);
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(attempts).toBe(1);
+    });
+
+    it("never puts a presigned URL in an item message or file error", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server, {
+            putPart: async () => {
+                throw new PartUploadError("fatal", 400);
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(JSON.stringify(store.all())).not.toMatch(/X-Amz|https?:\/\//);
+    });
+});
+
+describe("TransferEngine pause, offline and sign-in", () => {
+    it("pauses while offline and continues when the connection returns", async () => {
+        const server = fakeServer();
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const { engine, store } = buildEngine(server, {
+            putPart: async (url, body) => {
+                await gate;
+                server.sent.push({ url, size: body.size });
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "active", "active");
+        engine.setOnline(false);
+        expect(itemOf(store).state).toBe("offline");
+        engine.setOnline(true);
+        expect(itemOf(store).state).toBe("active");
+        release();
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+    });
+
+    it("shows Sign in required instead of redirecting, then resumes", async () => {
+        const server = fakeServer();
+        const lapse = Object.assign(new Error("Sign in required"), { name: "SignInRequiredError" });
+        server.failNext.registerFiles = [lapse];
+        let alive = false;
+        const { engine, store } = buildEngine(server, { checkSession: async () => alive });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "signInRequired", "signInRequired");
+        await engine.resume("item-1");
+        expect(itemOf(store).state).toBe("signInRequired"); // still signed out
+        alive = true;
+        await engine.resume("item-1");
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+    });
+
+    it("pauses on request and resumes with the parts the server lacks", async () => {
+        const server = fakeServer();
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        let blocked = true;
+        const { engine, store } = buildEngine(server, {
+            putPart: async (url, body, options) => {
+                if (blocked) {
+                    await new Promise<void>((_resolve, reject) =>
+                        options.signal?.addEventListener("abort", () =>
+                            reject(new PartUploadError("aborted", 0))
+                        )
+                    );
+                }
+                await gate;
+                server.sent.push({ url, size: body.size });
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "active", "active");
+        engine.pause("item-1");
+        expect(itemOf(store).state).toBe("paused");
+        blocked = false;
+        release();
+        await engine.resume("item-1");
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+    });
+});
+
+describe("TransferEngine permissions", () => {
+    it("enables Cancel only from canAbort and Resume only from canResume", async () => {
+        const server = fakeServer({ canResume: false, canAbort: false });
+        const { engine, store } = buildEngine(server, {
+            putPart: async () => {
+                throw new PartUploadError("fatal", 400);
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "failed", "failed");
+        await engine.resume("item-1");
+        await engine.cancel("item-1");
+        expect(server.calls).not.toContain("cancel");
+        expect(itemOf(store).state).toBe("failed");
+    });
+
+    it("cancels through the API when canAbort is true", async () => {
+        const server = fakeServer();
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const { engine, store } = buildEngine(server, { putPart: async () => gate });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "active", "active");
+        await engine.cancel("item-1");
+        expect(server.calls).toContain("cancel");
+        expect(itemOf(store).state).toBe("cancelled");
+        release();
+    });
+});
+
+describe("TransferEngine stored entries", () => {
+    async function storedEngine(server = fakeServer()) {
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({
+            ...target,
+            files: [fileSource("a.bin", 100, 5), fileSource("b.bin", 50, 7)],
+        });
+        await until(() => itemOf(first.store).state === "active", "active");
+        await first.persistence.flushNow();
+        const second = buildEngine(server);
+        // Share the stored records with the new tab's engine.
+        const records = await first.backend.all();
+        await second.backend.putMany(records);
+        return { server, second };
+    }
+
+    it("loads this user's entries as Needs files and asks the API what each can do", async () => {
+        const { second, server } = await storedEngine();
+        await second.engine.init();
+        await until(() => server.calls.includes("get"), "get");
+        const item = itemOf(second.store);
+        expect(item.state).toBe("needsFiles");
+        expect(item.canResume).toBe(true);
+    });
+
+    it("drops entries of another user", async () => {
+        const { second } = await storedEngine();
+        const other = buildEngine(fakeServer(), { userId: () => "someone-else" });
+        await other.backend.putMany(await second.backend.all());
+        await other.engine.init();
+        expect(other.store.all()).toHaveLength(0);
+        expect(await other.backend.all()).toHaveLength(0);
+    });
+
+    it("shows the generic state and grants nothing on a 404", async () => {
+        const server = fakeServer();
+        const { second } = await storedEngine(server);
+        server.failNext.get = [Object.assign(new Error("not found"), { status: 404 })];
+        await second.engine.init();
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        const item = itemOf(second.store);
+        expect(item.canResume).toBe(false);
+        expect(item.canAbort).toBe(false);
+        expect(item.message).toMatch(/no longer available/);
+        await second.engine.resume(item.id);
+        expect(itemOf(second.store).state).toBe("failed");
+    });
+
+    it("matches re-selected files by path, size and time, and resumes when all are back", async () => {
+        const { second, server } = await storedEngine();
+        await second.engine.init();
+        await until(() => itemOf(second.store).canResume, "canResume");
+        const id = itemOf(second.store).id;
+        second.engine.reselect(id, [fileSource("a.bin", 100, 5)]);
+        expect(itemOf(second.store).state).toBe("needsFiles");
+        expect(itemOf(second.store).message).toMatch(/1 of 2/);
+        second.engine.reselect(id, [fileSource("b.bin", 50, 7)]);
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+        expect(server.calls).toContain("completeSession");
+    });
+
+    it("sends a changed file again from its first part", async () => {
+        const { second, server } = await storedEngine();
+        await second.engine.init();
+        await until(() => itemOf(second.store).canResume, "canResume");
+        const id = itemOf(second.store).id;
+        second.engine.reselect(id, [fileSource("a.bin", 100, 99), fileSource("b.bin", 50, 7)]);
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+        const lastPartUrls = server.calls.filter((c) => c === "partUrls").length;
+        expect(lastPartUrls).toBeGreaterThan(0);
+    });
+
+    it("expires an item at its stored expiry and purges it", async () => {
+        const server = fakeServer();
+        const { second } = await storedEngine(server);
+        const records = await second.backend.all();
+        records[0].expiresAt = Date.now() - 1000;
+        await second.backend.putMany(records);
+        await second.engine.init();
+        expect(second.store.all()).toHaveLength(0);
+        expect(await second.backend.all()).toHaveLength(0);
+    });
+
+    it("empties store and queue after sign-out", async () => {
+        const { second } = await storedEngine();
+        await second.engine.init();
+        await second.engine.purgeAfterSignOut();
+        expect(second.store.all()).toHaveLength(0);
+        expect(await second.backend.all()).toHaveLength(0);
+    });
+});

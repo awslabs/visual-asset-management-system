@@ -1,0 +1,276 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useEffect, useRef } from "react";
+import Box from "@cloudscape-design/components/box";
+import Button from "@cloudscape-design/components/button";
+import LiveRegion from "@cloudscape-design/components/live-region";
+import ProgressBar from "@cloudscape-design/components/progress-bar";
+import SpaceBetween from "@cloudscape-design/components/space-between";
+import StatusIndicator from "@cloudscape-design/components/status-indicator";
+import { STATE_COPY, detailFor } from "./copy";
+import { sourcesForItem } from "./handover";
+import { getTransferEngine, useTransferSnapshot } from "./index";
+import { itemBytes } from "./store";
+import { TERMINAL_STATES, TransferItem, TransferSnapshot } from "./types";
+
+/** The Cloudscape TopNavigation utility that opens the panel. Absent when there is nothing to show. */
+export function transferUtility(snapshot: TransferSnapshot, open: boolean, onToggle: () => void) {
+    if (snapshot.items.length === 0) return null;
+    const busy = snapshot.activeCount > 0;
+    const text = busy ? `Transfers ${snapshot.aggregatePercent}%` : "Transfers";
+    return {
+        type: "button" as const,
+        iconName: "upload" as const,
+        text,
+        title: "Transfers",
+        ariaLabel: busy
+            ? `Transfers, ${snapshot.activeCount} in progress, ${
+                  snapshot.aggregatePercent
+              } percent sent. ${open ? "Close" : "Open"} the transfer list`
+            : `Transfers. ${open ? "Close" : "Open"} the transfer list`,
+        badge: snapshot.needsAttention,
+        onClick: onToggle,
+    };
+}
+
+function actionRow(item: TransferItem, pickFiles: () => void) {
+    const engine = getTransferEngine();
+    const terminal = TERMINAL_STATES.includes(item.state);
+    const runningLike = [
+        "preparing",
+        "active",
+        "retrying",
+        "offline",
+        "queued",
+        "finalizing",
+    ].includes(item.state);
+    return (
+        <SpaceBetween direction="horizontal" size="xs">
+            {runningLike && item.state !== "finalizing" && (
+                <Button variant="link" onClick={() => engine.pause(item.id)}>
+                    Pause
+                </Button>
+            )}
+            {["paused", "failed", "signInRequired"].includes(item.state) && (
+                <Button
+                    variant="link"
+                    disabled={!item.canResume}
+                    disabledReason={
+                        item.canResume
+                            ? undefined
+                            : "The server does not allow resuming this upload."
+                    }
+                    onClick={() => void engine.resume(item.id)}
+                >
+                    Resume
+                </Button>
+            )}
+            {item.state === "needsFiles" && (
+                <Button variant="link" onClick={pickFiles}>
+                    Choose files
+                </Button>
+            )}
+            {item.state === "failed" && item.canResume && (
+                <Button variant="link" onClick={() => void engine.finishWithoutFailed(item.id)}>
+                    Finish without failed files
+                </Button>
+            )}
+            {(!terminal || (item.state === "failed" && !!item.sessionId)) && (
+                <Button
+                    variant="link"
+                    disabled={!!item.sessionId && !item.canAbort}
+                    disabledReason={
+                        item.sessionId && !item.canAbort
+                            ? "The server does not allow cancelling this upload."
+                            : undefined
+                    }
+                    onClick={() => void engine.cancel(item.id)}
+                >
+                    Cancel
+                </Button>
+            )}
+            {terminal && (
+                <Button variant="link" onClick={() => engine.dismiss(item.id)}>
+                    Dismiss
+                </Button>
+            )}
+        </SpaceBetween>
+    );
+}
+
+function TransferRow({ item }: { item: TransferItem }) {
+    const input = useRef<HTMLInputElement>(null);
+    const folderInput = useRef<HTMLInputElement>(null);
+    const copy = STATE_COPY[item.state];
+    const { total, done } = itemBytes(item);
+    const percent =
+        total === 0 ? (item.state === "succeeded" ? 100 : 0) : Math.floor((done / total) * 100);
+    const failedFiles = item.files.filter((file) => file.state === "failed");
+
+    const choose = (event: React.ChangeEvent<HTMLInputElement>) => {
+        const chosen = Array.from(event.target.files ?? []);
+        event.target.value = "";
+        getTransferEngine().reselect(item.id, sourcesForItem(item, chosen));
+    };
+
+    return (
+        <li
+            data-testid="transfer-row"
+            data-transfer-state={item.state}
+            style={{
+                listStyle: "none",
+                padding: "12px 0",
+                borderBottom: "1px solid var(--color-border-divider-default, #d5dbdb)",
+            }}
+        >
+            <SpaceBetween size="xxs">
+                <Box variant="strong">
+                    {item.assetLabel || item.assetId}{" "}
+                    <Box variant="span" color="text-body-secondary">
+                        ({item.files.length} {item.files.length === 1 ? "file" : "files"})
+                    </Box>
+                </Box>
+                <StatusIndicator type={copy.indicator}>{copy.label}</StatusIndicator>
+                <Box variant="small" color="text-body-secondary">
+                    {detailFor(item)}
+                </Box>
+                {!TERMINAL_STATES.includes(item.state) && (
+                    <ProgressBar
+                        value={percent}
+                        label="Sent"
+                        description={`${formatBytes(done)} of ${formatBytes(total)}`}
+                        variant="standalone"
+                    />
+                )}
+                {failedFiles.length > 0 && (
+                    <Box variant="small" color="text-status-error">
+                        {failedFiles.slice(0, 3).map((file) => (
+                            <div key={file.relativeKey}>
+                                {file.relativeKey}: {file.error || "Failed"}
+                            </div>
+                        ))}
+                        {failedFiles.length > 3 && <div>and {failedFiles.length - 3} more</div>}
+                    </Box>
+                )}
+                {actionRow(item, () => input.current?.click())}
+                <input
+                    ref={input}
+                    type="file"
+                    multiple
+                    hidden
+                    onChange={choose}
+                    aria-hidden="true"
+                    tabIndex={-1}
+                />
+                <input
+                    ref={folderInput}
+                    type="file"
+                    hidden
+                    onChange={choose}
+                    aria-hidden="true"
+                    tabIndex={-1}
+                    {...({ webkitdirectory: "" } as any)}
+                />
+                {item.state === "needsFiles" && (
+                    <Button variant="link" onClick={() => folderInput.current?.click()}>
+                        Choose a folder
+                    </Button>
+                )}
+            </SpaceBetween>
+        </li>
+    );
+}
+
+function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    const units = ["KB", "MB", "GB", "TB"];
+    let value = bytes / 1024;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+        value /= 1024;
+        unit += 1;
+    }
+    return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+}
+
+/**
+ * The floating transfer list under the top bar. It overlays the page instead of pushing it, so it
+ * cannot collide with the Flashbar, and it fits a 390 px screen. Escape closes it.
+ */
+export function TransferPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+    const snapshot = useTransferSnapshot();
+    const lastAnnounced = useRef("");
+    const ref = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!open) return;
+        const onKey = (event: KeyboardEvent) => {
+            if (event.key === "Escape") onClose();
+        };
+        document.addEventListener("keydown", onKey);
+        ref.current?.focus();
+        return () => document.removeEventListener("keydown", onKey);
+    }, [open, onClose]);
+
+    // A short sentence for assistive technology when the set of states changes, not on every byte.
+    const summary = snapshot.items
+        .map((item) => `${item.assetLabel || item.assetId}: ${STATE_COPY[item.state].label}`)
+        .join(". ");
+    const announce = summary !== lastAnnounced.current ? summary : lastAnnounced.current;
+    lastAnnounced.current = summary;
+
+    return (
+        <>
+            <LiveRegion>{announce}</LiveRegion>
+            {open && (
+                <div
+                    ref={ref}
+                    role="region"
+                    aria-label="Transfers"
+                    tabIndex={-1}
+                    data-testid="transfer-panel"
+                    style={{
+                        position: "fixed",
+                        top: 56,
+                        right: 8,
+                        zIndex: 2000,
+                        width: "min(420px, calc(100vw - 16px))",
+                        maxHeight: "calc(100vh - 72px)",
+                        overflowY: "auto",
+                        boxSizing: "border-box",
+                        padding: 16,
+                        background: "var(--color-background-container-content, #fff)",
+                        color: "var(--color-text-body-default, #000716)",
+                        border: "1px solid var(--color-border-divider-default, #d5dbdb)",
+                        borderRadius: 8,
+                        boxShadow: "0 4px 16px rgba(0,0,0,0.25)",
+                    }}
+                >
+                    <SpaceBetween size="s">
+                        <SpaceBetween direction="horizontal" size="s">
+                            <Box variant="h3">Transfers</Box>
+                            <Button
+                                variant="icon"
+                                iconName="close"
+                                ariaLabel="Close transfers"
+                                onClick={onClose}
+                            />
+                        </SpaceBetween>
+                        {snapshot.items.length === 0 ? (
+                            <Box color="text-body-secondary">No transfers.</Box>
+                        ) : (
+                            <ul style={{ margin: 0, padding: 0 }}>
+                                {snapshot.items.map((item) => (
+                                    <TransferRow key={item.id} item={item} />
+                                ))}
+                            </ul>
+                        )}
+                    </SpaceBetween>
+                </div>
+            )}
+        </>
+    );
+}

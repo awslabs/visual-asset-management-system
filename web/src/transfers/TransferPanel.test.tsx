@@ -1,0 +1,142 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { STATE_COPY } from "./copy";
+import { buildSnapshot } from "./store";
+import { TransferPanel, transferUtility } from "./TransferPanel";
+import type { TransferItem, TransferState } from "./types";
+
+const mockEngine = {
+    pause: jest.fn(),
+    resume: jest.fn(),
+    cancel: jest.fn(),
+    dismiss: jest.fn(),
+    reselect: jest.fn(),
+    finishWithoutFailed: jest.fn(),
+};
+let mockSnapshot = buildSnapshot([]);
+
+jest.mock("./index", () => ({
+    getTransferEngine: () => mockEngine,
+    useTransferSnapshot: () => mockSnapshot,
+}));
+
+function item(state: TransferState, overrides: Partial<TransferItem> = {}): TransferItem {
+    return {
+        id: `i-${state}`,
+        userId: "u",
+        sessionId: "s",
+        databaseId: "db",
+        assetId: "asset-1",
+        assetLabel: "Asset One",
+        completionMode: "autoMove",
+        state,
+        createdAt: 1,
+        files: [
+            {
+                relativeKey: "a.bin",
+                sizeBytes: 100,
+                lastModified: 1,
+                state: "uploading",
+                partsDone: 0,
+                bytesDone: 40,
+            },
+        ],
+        canResume: true,
+        canAbort: true,
+        ...overrides,
+    };
+}
+
+const isDisabled = (button: HTMLElement) =>
+    button.hasAttribute("disabled") || button.getAttribute("aria-disabled") === "true";
+
+const ALL_STATES = Object.keys(STATE_COPY) as TransferState[];
+
+describe("state copy", () => {
+    it.each(ALL_STATES)("%s names what happened and what to do", (state) => {
+        const copy = STATE_COPY[state];
+        expect(copy.label.length).toBeGreaterThan(2);
+        expect(copy.detail.length).toBeGreaterThan(20);
+    });
+
+    it("covers exactly the thirteen states", () => {
+        expect(ALL_STATES).toHaveLength(13);
+    });
+});
+
+describe("TransferPanel", () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    it("renders every state's label and detail", () => {
+        mockSnapshot = buildSnapshot(ALL_STATES.map((state) => item(state)));
+        render(<TransferPanel open onClose={() => undefined} />);
+        for (const state of ALL_STATES) {
+            const row = document.querySelector(`[data-transfer-state="${state}"]`)!;
+            expect(row.textContent).toContain(STATE_COPY[state].label);
+            expect(row.textContent).toContain(STATE_COPY[state].detail);
+        }
+    });
+
+    it("enables Resume and Cancel only from the API flags", () => {
+        mockSnapshot = buildSnapshot([item("failed", { canResume: false, canAbort: false })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        const resume = screen.getByRole("button", { name: "Resume" });
+        const cancel = screen.getByRole("button", { name: "Cancel" });
+        expect(isDisabled(resume)).toBe(true);
+        expect(isDisabled(cancel)).toBe(true);
+        fireEvent.click(resume);
+        fireEvent.click(cancel);
+        expect(mockEngine.resume).not.toHaveBeenCalled();
+        expect(mockEngine.cancel).not.toHaveBeenCalled();
+    });
+
+    it("calls the mockEngine when the flags allow it", () => {
+        mockSnapshot = buildSnapshot([item("paused")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(mockEngine.resume).toHaveBeenCalledWith("i-paused");
+        expect(mockEngine.cancel).toHaveBeenCalledWith("i-paused");
+    });
+
+    it("closes on Escape and has a polite live region", () => {
+        mockSnapshot = buildSnapshot([item("active")]);
+        const onClose = jest.fn();
+        const { container } = render(<TransferPanel open onClose={onClose} />);
+        fireEvent.keyDown(document, { key: "Escape" });
+        expect(onClose).toHaveBeenCalled();
+        expect(container.ownerDocument.querySelector('[aria-live="polite"]')).toBeTruthy();
+    });
+
+    it("renders nothing visible when closed", () => {
+        mockSnapshot = buildSnapshot([item("active")]);
+        render(<TransferPanel open={false} onClose={() => undefined} />);
+        expect(screen.queryByTestId("transfer-panel")).toBeNull();
+    });
+});
+
+describe("transferUtility", () => {
+    it("is absent with no transfers", () => {
+        expect(transferUtility(buildSnapshot([]), false, jest.fn())).toBeNull();
+    });
+
+    it("shows the count in the label and flags items that need the user", () => {
+        const utility = transferUtility(buildSnapshot([item("signInRequired")]), false, jest.fn())!;
+        expect(utility.text).toMatch(/^Transfers \d+%$/);
+        expect(utility.badge).toBe(true);
+        expect(utility.ariaLabel).toContain("1 in progress");
+    });
+});
+
+describe("mockSnapshot totals", () => {
+    it("counts unfinished items and their aggregate progress", () => {
+        const s = buildSnapshot([item("active"), item("succeeded")]);
+        expect(s.activeCount).toBe(1);
+        expect(s.aggregatePercent).toBe(40);
+    });
+});

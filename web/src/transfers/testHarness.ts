@@ -1,0 +1,184 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+// Test support for the transfer queue: a fake session API, a fake part sender and an engine wired to
+// them. Not imported by app code.
+
+import { CrossTabCoordinator } from "./crossTab";
+import { TransferEngine } from "./engine";
+import { MemoryBackend, TransferPersistence } from "./persistence";
+import { StreamScheduler } from "./scheduler";
+import type { SessionApi } from "./sessionApi";
+import { TransferStore } from "./store";
+import type { FileSource } from "./types";
+
+export const PART = 5 * 1024 * 1024;
+
+export function fileSource(name: string, size: number, modified = 1000): FileSource {
+    return {
+        relativeKey: name,
+        sizeBytes: size,
+        lastModified: modified,
+        getFile: async () => new Blob([new Uint8Array(size)]),
+    };
+}
+
+export interface FakeServer {
+    api: SessionApi;
+    calls: string[];
+    sent: { url: string; size: number }[];
+    status: string;
+    failNext: Record<string, any[]>;
+}
+
+/** An in-memory server that follows the routes' response shapes. */
+export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } = {}): FakeServer {
+    const files = new Map<string, { relativeKey: string; size: number; parts: number }>();
+    const server: FakeServer = {
+        calls: [],
+        sent: [],
+        status: "OPEN",
+        failNext: {},
+        api: undefined as unknown as SessionApi,
+    };
+    const hit = async (name: string) => {
+        server.calls.push(name);
+        const queue = server.failNext[name];
+        if (queue && queue.length) throw queue.shift();
+    };
+    server.api = {
+        create: async () => {
+            await hit("create");
+            return {
+                sessionId: "s1",
+                expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+                partSizeBytes: PART,
+                completionMode: "autoMove",
+                canResume: options.canResume ?? true,
+                canAbort: options.canAbort ?? true,
+                limits: { maxFilesPerRegisterCall: 100, maxUrlsPerCall: 500 },
+            };
+        },
+        get: async () => {
+            await hit("get");
+            return {
+                uploadId: "s1",
+                status: server.status,
+                expiresAt: "",
+                fileCount: files.size,
+                canResume: options.canResume ?? true,
+                canAbort: options.canAbort ?? true,
+            };
+        },
+        registerFiles: async (_id: string, list: any[]) => {
+            await hit("registerFiles");
+            return {
+                registered: list.length,
+                files: list.map((file) => {
+                    const fileId = `f${files.size}`.padEnd(26, "0");
+                    const parts = file.sizeBytes === 0 ? 0 : Math.ceil(file.sizeBytes / PART);
+                    files.set(fileId, {
+                        relativeKey: file.relativeKey,
+                        size: file.sizeBytes,
+                        parts,
+                    });
+                    return {
+                        relativeKey: file.relativeKey,
+                        fileId,
+                        status: "registered" as const,
+                        partCount: parts,
+                        partSizeBytes: PART,
+                    };
+                }),
+            };
+        },
+        listFiles: async () => ({ files: [], status: server.status }),
+        partUrls: async (_id: string, fileId: string, request: any) => {
+            await hit("partUrls");
+            const file = files.get(fileId)!;
+            const numbers: number[] = request.partNumbers
+                ? request.partNumbers
+                : Array.from({ length: file.parts }, (_v, i) => i + 1).filter(
+                      (n) => n >= (request.fromPart ?? 1)
+                  );
+            const slice = numbers.slice(0, request.count ?? 500);
+            return {
+                fileId,
+                partCount: file.parts,
+                partSizeBytes: PART,
+                partsPresent: request.missing ? 0 : undefined,
+                urls: slice.map((n) => ({
+                    partNumber: n,
+                    url: `https://bucket.example/obj?X-Amz-Signature=secret${n}`,
+                    contentLength: Math.min(PART, file.size - (n - 1) * PART),
+                })),
+            };
+        },
+        completeFile: async (_id: string, fileId: string) => ({ fileId, status: "completed" }),
+        completeFiles: async (_id: string, ids: string[]) => {
+            await hit("completeFiles");
+            return {
+                files: ids.map((fileId) => ({
+                    fileId,
+                    status: "completed",
+                    state: "UPLOADED",
+                    httpStatus: 200,
+                })),
+            };
+        },
+        completeSession: async () => {
+            await hit("completeSession");
+            server.status = "COMPLETED";
+            return { status: "COMPLETING" };
+        },
+        skipFile: async () => ({ state: "SKIPPED" }),
+        cancel: async () => {
+            await hit("cancel");
+            server.status = "CANCELLED";
+            return { status: "CANCELLED" };
+        },
+    } as SessionApi;
+    return server;
+}
+
+export function buildEngine(
+    server: FakeServer,
+    overrides: Partial<ConstructorParameters<typeof TransferEngine>[0]> = {}
+) {
+    const store = new TransferStore();
+    const backend = new MemoryBackend();
+    const persistence = new TransferPersistence(backend, ((fn: () => void) =>
+        setTimeout(fn, 0)) as any);
+    const scheduler = new StreamScheduler();
+    const crossTab = new CrossTabCoordinator({ channelFactory: () => null, locks: null });
+    let counter = 0;
+    const engine = new TransferEngine({
+        api: server.api,
+        store,
+        persistence,
+        scheduler,
+        crossTab,
+        putPart: async (url, body) => {
+            server.sent.push({ url, size: body.size });
+        },
+        userId: () => "user-1",
+        sessionsEnabled: () => true,
+        checkSession: async () => true,
+        sleep: async () => undefined,
+        random: () => 0,
+        newId: () => `item-${++counter}`,
+        ...overrides,
+    });
+    return { engine, store, backend, persistence, scheduler, crossTab };
+}
+
+/** Wait until a condition holds, yielding to the event loop between checks. */
+export async function until(check: () => boolean, label = "condition"): Promise<void> {
+    for (let i = 0; i < 400; i++) {
+        if (check()) return;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw new Error(`Timed out waiting for ${label}`);
+}

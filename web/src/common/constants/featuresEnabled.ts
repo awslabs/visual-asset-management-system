@@ -13,6 +13,9 @@ export const featuresEnabled = {
     // Audit Log Search (the /audit API, page, CLI commands and MCP tools); present unless
     // app.auditLogging.search.enabled is false (off in the EU Sovereign template)
     AUDITLOGSEARCH: "AUDITLOGSEARCH",
+    // Resumable upload sessions (the /uploads/sessions API); present when app.uploadSessions.enabled
+    // is true. The web transfer queue uses sessions only when it is present.
+    UPLOADSESSIONS: "UPLOADSESSIONS",
 };
 
 /**

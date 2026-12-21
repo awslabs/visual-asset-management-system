@@ -1,0 +1,96 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import type { TransferItem, TransferState } from "./types";
+
+export interface StateCopy {
+    /** Short label for the status indicator. */
+    label: string;
+    /** One sentence naming the cause and what the user can do. */
+    detail: string;
+    indicator:
+        | "pending"
+        | "in-progress"
+        | "loading"
+        | "stopped"
+        | "warning"
+        | "error"
+        | "success"
+        | "info";
+}
+
+/** Copy for every state. Each names the cause and the action. */
+export const STATE_COPY: Record<TransferState, StateCopy> = {
+    queued: {
+        label: "Queued",
+        detail: "Waiting for a free upload slot. It starts on its own.",
+        indicator: "pending",
+    },
+    preparing: {
+        label: "Preparing",
+        detail: "Registering the files with the server. Keep this tab open.",
+        indicator: "loading",
+    },
+    active: {
+        label: "Uploading",
+        detail: "Sending files. You can leave this page; keep the tab open.",
+        indicator: "in-progress",
+    },
+    retrying: {
+        label: "Retrying",
+        detail: "A part did not go through. It is being sent again after a short wait.",
+        indicator: "warning",
+    },
+    paused: {
+        label: "Paused",
+        detail: "You paused this upload. Choose Resume to continue where it stopped.",
+        indicator: "stopped",
+    },
+    offline: {
+        label: "Offline",
+        detail: "This device is offline. The upload continues when the connection returns.",
+        indicator: "warning",
+    },
+    needsFiles: {
+        label: "Needs files",
+        detail: "This tab was reloaded, so the browser no longer has the files. Choose the same files again to continue.",
+        indicator: "warning",
+    },
+    signInRequired: {
+        label: "Sign in required",
+        detail: "Your sign-in expired. Sign in again, then choose Resume. The upload keeps its place.",
+        indicator: "warning",
+    },
+    finalizing: {
+        label: "Finalizing",
+        detail: "All files are sent. The server is adding them to the asset.",
+        indicator: "loading",
+    },
+    succeeded: {
+        label: "Complete",
+        detail: "All files were added to the asset.",
+        indicator: "success",
+    },
+    failed: {
+        label: "Failed",
+        detail: "Some files did not upload. Choose Resume to try them again, or cancel the upload.",
+        indicator: "error",
+    },
+    cancelled: {
+        label: "Cancelled",
+        detail: "This upload was cancelled. Files already added stay in the asset. Upload again to retry.",
+        indicator: "stopped",
+    },
+    expired: {
+        label: "Expired",
+        detail: "This upload session expired before it finished. Start the upload again.",
+        indicator: "error",
+    },
+};
+
+/** The detail line for an item: its own cause when it has one, else the state's copy. */
+export function detailFor(item: TransferItem): string {
+    return item.message || STATE_COPY[item.state].detail;
+}
