@@ -605,6 +605,10 @@ source returned: how many lines were read, or that it was denied, not found, fai
 (`error` — a throttle or a location that could not be read; the tab names the cause), empty, skipped, or
 read without the run-specific filter because the exact container log stream could not be resolved yet.
 
+In **All sources**, each registered log contributes up to 100 events. Select a single log source to
+page through that log. When the live search returns a continuation token, choose **Load more** to
+append the next page. **Find in log** searches all loaded lines. **Refresh** starts over at the first page.
+
 A step's **Sub-processes** section on the Pipelines tab shows the same work from the status side: each
 stage of the step's nested state machine or container job with its status and timing, a failure the step
 caught and reported marked as such, and a note when the list was cut short. Stage status is worked out
