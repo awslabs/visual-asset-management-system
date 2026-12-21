@@ -1119,7 +1119,7 @@ def get_asset_details(databaseId, assetId, showArchived=False):
         logger.exception(f"Error getting asset details: {e}")
         raise VAMSGeneralErrorResponse(f"Error retrieving asset.")
 
-def authorize_single_asset(asset, databaseId, assetId, action, claims_and_roles):
+def authorize_single_asset(asset, databaseId, assetId, action, claims_and_roles, include_archived=False):
     """Tier-2 authorization for a single-asset operation, decided before existence and state.
 
     The verdict is reached before the caller learns anything about the asset, so a refusal
@@ -1136,6 +1136,8 @@ def authorize_single_asset(asset, databaseId, assetId, action, claims_and_roles)
         assetId: The asset ID from the request
         action: The Casbin action for the operation (GET / PUT / DELETE)
         claims_and_roles: User claims and roles for authorization
+        include_archived: The read also resolves archived assets, so a missing asset's stand-in
+            carries the archived database id ("<databaseId>#deleted")
 
     Returns:
         True if the caller is authorized for the operation
@@ -1146,8 +1148,11 @@ def authorize_single_asset(asset, databaseId, assetId, action, claims_and_roles)
     if asset:
         authorization_object = {**asset, 'object__type': 'asset'}
     else:
+        stand_in_database_id = databaseId
+        if include_archived and not str(stand_in_database_id).endswith('#deleted'):
+            stand_in_database_id = f"{stand_in_database_id}#deleted"
         authorization_object = {
-            'databaseId': databaseId,
+            'databaseId': stand_in_database_id,
             'assetId': assetId,
             'object__type': 'asset'
         }
@@ -1617,8 +1622,10 @@ def unarchive_asset(databaseId, assetId, request_model, claims_and_roles):
         asset = get_asset_details(original_db_id, assetId, showArchived=True)
 
     # Check authorization before existence and archive state, so a refused caller cannot use
-    # the not-found or not-archived response to learn either
-    if not authorize_single_asset(asset, original_db_id, assetId, "PUT", claims_and_roles):
+    # the not-found or not-archived response to learn either. The read includes archived assets,
+    # so a missing asset is decided as an archived one would be.
+    if not authorize_single_asset(asset, original_db_id, assetId, "PUT", claims_and_roles,
+                                  include_archived=True):
         raise AuthorizationDenied()
 
     if not asset:
@@ -1775,8 +1782,10 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
     asset = get_asset_details(databaseId, assetId, showArchived=True)
 
     # Check authorization before existence, so a refused caller cannot use the not-found
-    # response to learn which assets exist
-    if not authorize_single_asset(asset, databaseId, assetId, "DELETE", claims_and_roles):
+    # response to learn which assets exist. The read includes archived assets, so a missing
+    # asset is decided as an archived one would be.
+    if not authorize_single_asset(asset, databaseId, assetId, "DELETE", claims_and_roles,
+                                  include_archived=True):
         raise AuthorizationDenied()
 
     if not asset:
