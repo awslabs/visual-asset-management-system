@@ -333,11 +333,14 @@ vamscli asset-version create [OPTIONS]
 | -------------------- | ---- | -------- | ------------------------------------------------------- |
 | `-d`, `--database`   | TEXT | Yes      | Database ID                                             |
 | `-a`, `--asset`      | TEXT | Yes      | Asset ID                                                |
-| `--comment`          | TEXT | Yes      | Comment for the new version                             |
+| `--comment`          | TEXT | Yes\*    | Comment for the new version                             |
 | `--alias`            | TEXT | No       | Version alias (e.g., RC1, GA, Beta; max 64 characters)  |
 | `--use-latest-files` | Flag | No       | Use latest files in Amazon S3 (default: true)           |
 | `--files`            | TEXT | No       | JSON string or file path with specific files to version |
+| `--json-input`       | TEXT | No       | JSON string or file path with the complete request body |
 | `--json-output`      | Flag | No       | Output raw JSON response                                |
+
+\*Not needed with `--json-input`, whose body carries `comment` instead.
 
 ```bash
 vamscli asset-version create -d my-db -a my-asset --comment "Release candidate" --alias "RC1"
