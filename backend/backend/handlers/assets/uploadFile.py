@@ -74,6 +74,9 @@ from customLogging.auditLogging import audited_handler, log_action, log_file_upl
 from botocore.exceptions import ClientError
 from common.s3 import (
     validateS3AssetExtensionsAndContentType,
+    uploadHeaderIsExecutable,
+    UPLOAD_EXECUTABLE_REFUSAL,
+    UPLOAD_HEADER_UNREADABLE_REFUSAL,
     validateUnallowedFileExtensionAndContentType,
     list_all_objects,
     is_object_version_archived,
@@ -188,40 +191,54 @@ def calculate_num_parts(file_size=None, num_parts=None, max_part_size=MAX_PART_S
         raise ValueError("Either file_size or num_parts must be provided")
 
 
+RATE_LIMIT_ITEM_SORT_KEY = "VAMS#RATELIMIT"  # not an asset id; keeps counter items apart from upload records
+RATE_LIMIT_RETRY_AFTER_SECONDS = 60
+RATE_LIMIT_ITEM_TTL_SECONDS = 180  # a minute bucket plus slack for clock skew; removed by the table's TTL
+RATE_LIMIT_UNAVAILABLE_MESSAGE = "Upload initialization is temporarily unavailable. Retry shortly."
+
+
+class UploadRateLimitUnavailable(VAMSGeneralErrorResponse):
+    """The per-user limit could not be evaluated; the request is refused (503), never allowed."""
+
+
 def check_user_rate_limit(user_id: str) -> bool:
     """
-    Check if user has exceeded rate limit of MAX_ALLOWED_UPLOAD_PERUSER_PERMINUTE upload
-    initializations per minute.
-    Uses UserIdGSI with STRING type for both UserId and createdAt fields.
-    
-    Args:
-        user_id: The user ID to check
-        
+    Count one upload initialization against the user's per-minute budget of
+    MAX_ALLOWED_UPLOAD_PERUSER_PERMINUTE initializations.
+
+    The count is one atomic conditional UpdateItem on a per-user, per-UTC-minute counter item in the
+    upload table, so concurrent initializations cannot all read a stale count. Initializations are
+    counted, not completed uploads, and a refused call is not counted.
+
     Returns:
-        True if user is within rate limit, False if exceeded
+        True if the initialization is within the limit, False if the limit is reached.
+
+    Raises:
+        UploadRateLimitUnavailable: the counter could not be updated. The limit fails closed.
     """
+    now = utc_now()
+    bucket = now.strftime("%Y%m%d%H%M")
     try:
-        # Calculate timestamp for 1 minute ago as ISO string
-        one_minute_ago = utc_now() - timedelta(minutes=1)
-        one_minute_ago_iso = one_minute_ago.isoformat()  # STRING format for DynamoDB
-        
-        logger.info(f"Checking rate limit for user {user_id} since {one_minute_ago_iso}")
-        
-        # Query UserIdGSI: partition by UserId, filter by createdAt > one_minute_ago
-        response = asset_upload_table.query(
-            IndexName='UserIdGSI',
-            KeyConditionExpression=Key('UserId').eq(user_id) & Key('createdAt').gt(one_minute_ago_iso),
-            Select='COUNT'  # Only count, don't return items for efficiency
+        asset_upload_table.update_item(
+            Key={'uploadId': f"RATE#{user_id}#{bucket}", 'assetId': RATE_LIMIT_ITEM_SORT_KEY},
+            UpdateExpression="ADD requestCount :one SET expiresAt = :expires",
+            ConditionExpression="attribute_not_exists(requestCount) OR requestCount < :limit",
+            ExpressionAttributeValues={
+                ':one': 1,
+                ':limit': MAX_ALLOWED_UPLOAD_PERUSER_PERMINUTE,
+                ':expires': int(now.timestamp()) + RATE_LIMIT_ITEM_TTL_SECONDS,
+            },
         )
-        
-        upload_count = response.get('Count', 0)
-        logger.info(f"User {user_id} has {upload_count} uploads in the last minute")
-        
-        return upload_count < MAX_ALLOWED_UPLOAD_PERUSER_PERMINUTE  # Allow up to X uploads per minute
-        
+        return True
+    except ClientError as e:
+        code = e.response.get('Error', {}).get('Code')
+        if code == 'ConditionalCheckFailedException':
+            return False
+        logger.error(f"UPLOAD_RATE_LIMIT_UNAVAILABLE: counter update failed ({code})")
+        raise UploadRateLimitUnavailable(RATE_LIMIT_UNAVAILABLE_MESSAGE)
     except Exception as e:
-        logger.warning(f"Error checking rate limit for user {user_id}: {e}")
-        return True  # Fail open for availability
+        logger.error(f"UPLOAD_RATE_LIMIT_UNAVAILABLE: counter update failed ({type(e).__name__})")
+        raise UploadRateLimitUnavailable(RATE_LIMIT_UNAVAILABLE_MESSAGE)
 
 def generate_presigned_url(key, upload_id, part_number, bucket, expiration=token_timeout):
     """Generate a presigned URL for a multipart upload part"""
@@ -2026,6 +2043,42 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
                     has_failures = True
                     continue
                 
+                # Executable header check, before the size routing so an output handed to the large
+                # object copy engine is read too.
+                try:
+                    executable_header = uploadHeaderIsExecutable(source_bucket, file.tempKey)
+                except Exception as e:
+                    logger.exception(f"Could not read the header of {file.tempKey}: {e}")
+                    file_results.append(FileCompletionResult(
+                        relativeKey=file.relativeKey,
+                        uploadIdS3="external",
+                        success=False,
+                        error=UPLOAD_HEADER_UNREADABLE_REFUSAL
+                    ))
+                    has_failures = True
+                    continue
+                if executable_header:
+                    log_file_upload(
+                        event,
+                        databaseId,
+                        assetId,
+                        file.relativeKey,
+                        True,  # Upload denied
+                        UPLOAD_EXECUTABLE_REFUSAL,
+                        {
+                            "uploadId": uploadId,
+                            "uploadType": uploadType
+                        }
+                    )
+                    file_results.append(FileCompletionResult(
+                        relativeKey=file.relativeKey,
+                        uploadIdS3="external",
+                        success=False,
+                        error=UPLOAD_EXECUTABLE_REFUSAL
+                    ))
+                    has_failures = True
+                    continue
+
                 # Check if file should be processed asynchronously based on size
                 process_async = False
                 try:
@@ -2928,7 +2981,48 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
             }
             
             # Validate file content type
-            if not validateS3AssetExtensionsAndContentType(bucket_name, temp_s3_key):
+            executable_header = False
+            extension_allowed = validateS3AssetExtensionsAndContentType(bucket_name, temp_s3_key)
+            if extension_allowed:
+                try:
+                    executable_header = uploadHeaderIsExecutable(
+                        bucket_name, temp_s3_key, head_response.get('ContentLength'))
+                except Exception as e:
+                    # A read error is not a verdict on the content: the file fails and the staged
+                    # object stays, but this upload cannot be completed again (a completed
+                    # multipart upload answers NoSuchUpload), so the file is uploaded again.
+                    logger.exception(f"Could not read the header of {temp_s3_key}: {e}")
+                    file_results.append(FileCompletionResult(
+                        relativeKey=file.relativeKey,
+                        uploadIdS3=file.uploadIdS3,
+                        success=False,
+                        error=UPLOAD_HEADER_UNREADABLE_REFUSAL
+                    ))
+                    has_failures = True
+                    continue
+            if executable_header:
+                delete_s3_object(bucket_name, temp_s3_key)
+                log_file_upload(
+                    event,
+                    databaseId,
+                    assetId,
+                    file.relativeKey,
+                    True,  # Upload denied
+                    UPLOAD_EXECUTABLE_REFUSAL,
+                    {
+                        "uploadId": uploadId,
+                        "uploadType": uploadType
+                    }
+                )
+                file_results.append(FileCompletionResult(
+                    relativeKey=file.relativeKey,
+                    uploadIdS3=file.uploadIdS3,
+                    success=False,
+                    error=UPLOAD_EXECUTABLE_REFUSAL
+                ))
+                has_failures = True
+                continue
+            if not extension_allowed:
                 # Delete the uploaded file
                 delete_s3_object(bucket_name, temp_s3_key)
                 
@@ -3466,6 +3560,12 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         return bucket_not_connected_error(v, event)
     except StorageAccessDeniedError:
         return general_error(status_code=403, body={'message': STORAGE_ACCESS_DENIED_MESSAGE}, event=event)
+    except UploadRateLimitUnavailable as v:
+        return {
+            'statusCode': 503,
+            'headers': {**commonHeaders(), 'Retry-After': str(RATE_LIMIT_RETRY_AFTER_SECONDS)},
+            'body': json.dumps({'message': str(v)})
+        }
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         

@@ -4696,8 +4696,9 @@ paths:
                 array reports the non-fatal observations - a pipeline declaring a metadata type the run
                 named no source for, an entity bounded by the per-entity metadata limits, an entity
                 emptied by the total per-execution metadata bound, a metadata-source database whose
-                metadata could not be read, and a metadataSourceDatabaseId the run did not use because
-                it also supplied input files.
+                metadata could not be read, a pipelineExecutionParameters key that names no pipeline
+                of the workflow (its parameters are not used), and a metadataSourceDatabaseId the run
+                did not use because it also supplied input files.
             requestBody:
                 required: true
                 content:
@@ -4796,7 +4797,9 @@ paths:
                                     description: >
                                         Per-pipeline execution parameters, keyed by pipelineId. At most 100
                                         entries, matching the workflow's own cap on specifiedPipelines. Each key
-                                        must be a valid pipeline identifier and each value an object.
+                                        must be a valid pipeline identifier and each value an object. A key that
+                                        names no pipeline of the workflow is not used, and the response warnings
+                                        name it.
                                     additionalProperties:
                                         type: object
                                         properties:
@@ -8214,6 +8217,18 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: '#/components/schemas/error'
                 "429":
                     description: Rate limit exceeded. Maximum 20 upload initializations per user per minute.
+                    headers:
+                        Retry-After:
+                            description: "Number of seconds to wait before retrying"
+                            schema:
+                                type: integer
+                                example: 60
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: The per-user upload initialization limit could not be evaluated, so the request is refused.
                     headers:
                         Retry-After:
                             description: "Number of seconds to wait before retrying"

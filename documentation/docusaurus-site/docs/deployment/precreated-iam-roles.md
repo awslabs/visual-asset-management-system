@@ -129,6 +129,8 @@ Their trust names the cluster's IAM OIDC identity provider, and their `aud` and 
 
 The cluster's other roles trust a service principal (`eks.amazonaws.com`, `ec2.amazonaws.com`, `lambda.amazonaws.com` or `states.amazonaws.com`), except its creation role (`EksCluster/Resource/CreationRole`), which trusts the cluster's handler roles by their exact ARNs. The report gives that trust incomplete. The mapped report lists two of the roles (the discovery report shows them without names), the `OnEventHandler` and `IsCompleteHandler` service roles of the cluster resource provider, but the AWS CDK adds the third, the kubectl handler role (`EksCluster/KubectlHandlerRole`), after the report has recorded the trust. Add the kubectl handler role to the creation role's trust by its exact ARN: it assumes the creation role to apply every Kubernetes manifest of the cluster. Create the three handler roles before the creation role. The kubectl handler role's managed policies in the report also hold an unresolved token, which stands for `AmazonElasticContainerRegistryPublicReadOnly` in the commercial partition and for no policy in the other partitions.
 
+The report grants the creation role `iam:CreateServiceLinkedRole` on every resource with no condition, because a pre-created role is not rewritten by the deployment. Scope it in your own role policy: allow `iam:CreateServiceLinkedRole` only with `iam:AWSServiceName` equal to `eks.amazonaws.com` or `eks-nodegroup.amazonaws.com` (the same names in every partition), as a generated deployment does.
+
 ### Scope each role
 
 Whether the IAM team can scope a statement before the first deploy depends on how the resource gets its name:
