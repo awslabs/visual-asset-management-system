@@ -17,6 +17,7 @@ The patch file name must match the pinned commit. When the commit moves, rebase 
 
 ## What the VAMS patch changes
 
+-   Keeps annotation titles clickable when the annotation tool has not saved a camera position or target.
 -   `loadPointCloud(path, name, requestHeaders, callback)` takes request headers, passes them to the Potree 2.0 `OctreeLoader` (`metadata.json`, `hierarchy.bin`, `octree.bin` requests), and rejects its promise when the load fails, so the viewer can report why.
 -   Removes Potree's global CSS rules (`a`, `canvas`, `body`) that would restyle the VAMS page.
 -   Removes the sidebar header and About section, and silences Potree's console logging.
