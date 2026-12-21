@@ -43,6 +43,34 @@ logger = safeLogger(service_name="ApiKeyService")
 
 claims_and_roles = {}
 
+# The 403s a caller that authenticated with an API key gets on a key create and on an expiration change
+# (issue #433). A key that could mint keys or move an expiration could keep a leaked credential alive
+# indefinitely. Reads, description changes, deactivation and deletes stay open to it, so a key can
+# still list and revoke itself.
+API_KEY_CALLER_CREATE_REFUSAL = ("API keys cannot be created with an API key. "
+                                 "Sign in through your identity provider to create one.")
+API_KEY_CALLER_EXPIRATION_REFUSAL = ("An API key's expiration cannot be changed with an API key. "
+                                     "Sign in through your identity provider to change it.")
+
+
+# The authorizer marks a request it verified with an API key (authorizerCore.verify_api_key).
+AUTH_METHOD_API_KEY = "apiKey"  # pragma: allowlist secret - constant, an auth method name, not a key
+
+
+def _caller_used_an_api_key(event):
+    """Whether the request was authenticated with an API key: the authorizer context carries
+    vams:authMethod 'apiKey'. A JWT sets nothing, and a Lambda cross-call has no authorizer."""
+    authorizer = (event.get('requestContext') or {}).get('authorizer')
+    if not isinstance(authorizer, dict):
+        return False
+    if isinstance(authorizer.get('jwt'), dict):
+        context = authorizer['jwt'].get('claims') or {}
+    elif isinstance(authorizer.get('lambda'), dict):
+        context = authorizer['lambda']
+    else:
+        context = authorizer
+    return context.get('vams:authMethod') == AUTH_METHOD_API_KEY
+
 try:
     api_key_table_name = get_table_name(ResourceKeys.API_KEY_STORAGE_TABLE)
 except Exception as e:
@@ -585,6 +613,12 @@ def update_api_key(event, api_key_id, user_scope=False):
 
     request = parse(body, model=UpdateUserApiKeyRequestModel if user_scope else UpdateApiKeyRequestModel)
 
+    # Any expiresAt in the request, a clear ("") on the admin route included, is an expiration change.
+    # Refused before the key is read, so the answer says nothing about whether the key exists.
+    if request.expiresAt is not None and _caller_used_an_api_key(event):
+        logger.info("Refused an API key expiration change to a caller that authenticated with an API key")
+        return authorization_error(body={'message': API_KEY_CALLER_EXPIRATION_REFUSAL}, event=event)
+
     # Fetch existing item
     response = api_key_table.get_item(Key={'apiKeyId': api_key_id})
     item = response.get('Item')
@@ -688,6 +722,10 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
 
         if not method_allowed_on_api:
             return authorization_error()
+
+        if method == 'POST' and _caller_used_an_api_key(event):
+            logger.info("Refused an API key create to a caller that authenticated with an API key")
+            return authorization_error(body={'message': API_KEY_CALLER_CREATE_REFUSAL}, event=event)
 
         if method == 'GET':
             return handle_get(event, path)
