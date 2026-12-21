@@ -1,0 +1,656 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The finaliser of resumable upload sessions against moto (#1528, #2927; R9 to R11, R15, decisions 19, 20, 22).
+
+Moves in both completion modes, the move-time rechecks, partial-batch failure, redelivery and redrive, the exactly
+once settle and event, the delayed cleanup pass, and the file outcome of the large object copy engine."""
+
+import os
+import time
+from unittest.mock import MagicMock
+
+import pytest
+from botocore.exceptions import ClientError
+from moto import mock_aws
+
+os.environ.setdefault("S3_ASSET_BUCKETS_STORAGE_TABLE_NAME", "test-s3-buckets-table")
+os.environ.setdefault("ASSET_UPLOAD_TABLE_NAME", "test-asset-upload-table")
+os.environ.setdefault("LARGE_OBJECT_COPY_JOBS_STORAGE_TABLE_NAME", "test-copy-jobs-table")
+
+from backend.backend.handlers.assets import uploadSessionFinaliser as fin  # noqa: E402
+from backend.backend.handlers.assets import uploadSessionService as svc  # noqa: E402
+from backend.tests.uploadSessionFinaliserHarness import FinaliserEnv  # noqa: E402
+from backend.tests.uploadSessionHarness import ASSET_ID, BOB, BUCKET, DATABASE_ID, FakeEnforcer  # noqa: E402
+
+us = fin.us
+moves = fin.moves
+FINAL = f"assets/{ASSET_ID}/"
+
+
+@pytest.fixture
+def env(monkeypatch):
+    with mock_aws():
+        yield FinaliserEnv(svc, fin, monkeypatch)
+
+
+@pytest.fixture
+def unversioned(monkeypatch):
+    with mock_aws():
+        yield FinaliserEnv(svc, fin, monkeypatch, versioned=False)
+
+
+def _final_keys(env):
+    pages = env.s3.list_objects_v2(Bucket=BUCKET, Prefix=FINAL).get("Contents", [])
+    return sorted(o["Key"] for o in pages)
+
+
+def _staged_versions(env):
+    response = env.s3.list_object_versions(Bucket=BUCKET, Prefix="assets/temp-uploads/")
+    return list(response.get("Versions", [])) + list(response.get("DeleteMarkers", []))
+
+
+@pytest.mark.unit
+class TestAutoMove:
+    def test_a_completed_file_moves_into_the_asset_and_its_staged_object_is_removed(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt", b"hello world")
+        assert env.state(sid, fid) == "UPLOADED"
+        result = env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert result == {"batchItemFailures": []}
+        item = env.file_item(sid, fid)
+        assert item["state"] == "DONE" and item["finalVersionId"] and "moveClaimedAt" not in item
+        body = env.final_object(f"{FINAL}a.txt")
+        assert body["Body"].read() == b"hello world"
+        assert not _staged_versions(env), "the staged object and every version of it are gone"
+        moved = env.audited("uploadSessionMove")
+        assert len(moved) == 1 and moved[0].kwargs["on_behalf_of"] == "alice"
+        assert moved[0].kwargs["file_path"] == "/a.txt"
+
+    def test_the_final_object_carries_the_upload_provenance_of_the_requester(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        metadata = env.final_object(f"{FINAL}a.txt")["Metadata"]
+        assert any(value == "alice" for value in metadata.values())
+        assert any(value == "upload" for value in metadata.values())
+
+    def test_a_moveFiles_message_for_a_hold_session_that_is_still_open_moves_nothing(self, env):
+        sid = env.create(completionMode="holdUntilComplete")
+        fid = env.upload_file(sid, "a.txt")
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert env.state(sid, fid) == "UPLOADED" and _final_keys(env) == []
+
+    def test_files_that_landed_stay_when_the_session_is_cancelled_later(self, env):
+        sid = env.create()
+        first = env.upload_file(sid, "a.txt")
+        second = env.upload_file(sid, "b.txt")
+        env.run(env.message("moveFiles", sid, fileIds=[first]))
+        status, _, _ = env.call("POST", f"/uploads/sessions/{sid}/cancel")
+        assert status == 202
+        env.run(env.message("moveFiles", sid, fileIds=[second]))
+        assert env.state(sid, first) == "DONE"
+        assert env.state(sid, second) == "CANCELLED"
+        assert _final_keys(env) == [f"{FINAL}a.txt"]
+
+    def test_a_zero_byte_file_is_created_at_its_final_key(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "empty.txt", b"")
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert env.state(sid, fid) == "DONE"
+        assert env.final_object(f"{FINAL}empty.txt")["ContentLength"] == 0
+
+    def test_a_file_the_session_does_not_hold_is_ignored(self, env):
+        sid = env.create()
+        env.upload_file(sid, "a.txt")
+        other = "z" * 26
+        assert env.run(env.message("moveFiles", sid, fileIds=[other]))["batchItemFailures"] == []
+        assert _final_keys(env) == []
+
+
+@pytest.mark.unit
+class TestHoldUntilComplete:
+    def test_nothing_moves_until_the_session_is_completed_and_then_the_session_settles(self, env):
+        sid, ids = env.session_with(["a.txt", "b.txt", "c.txt"], completionMode="holdUntilComplete")
+        assert _final_keys(env) == []
+        env.complete_session(sid)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert _final_keys(env) == [f"{FINAL}a.txt", f"{FINAL}b.txt", f"{FINAL}c.txt"]
+        head = env.head(sid)
+        assert head["status"] == "COMPLETED" and head["completedAt"] and head["filesDone"] == 3
+        env.events.put_events.assert_called_once()
+        entry = env.events.put_events.call_args.kwargs["Entries"][0]
+        assert entry["DetailType"] == "uploadSession.completed"
+        assert entry["Source"] == f"vams-test.uploadSession.{sid}" and entry["EventBusName"] == "orchestration-bus"
+
+    def test_a_range_chains_to_the_next_until_the_last_range_settles(self, env):
+        sid, ids = env.session_with([f"f{i}.txt" for i in range(5)], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=2))
+        assert env.sent() and env.sent()[0]["type"] == "moveRange" and env.sent()[0]["limit"] == 2
+        assert env.head(sid)["status"] == "COMPLETING"
+        guard = 0
+        while env.sent() and guard < 10:
+            guard += 1
+            nxt = env.sent()[-1]
+            env.fin_queue.reset_mock()
+            env.run(nxt)
+        assert len(_final_keys(env)) == 5
+        assert env.head(sid)["status"] == "COMPLETED"
+        assert env.events.put_events.call_count == 1
+
+    def test_a_refused_file_ends_the_session_with_errors_and_the_others_still_land(self, env):
+        sid, ids = env.session_with(["a.txt", "b.txt"], completionMode="holdUntilComplete")
+        # The database now accepts only .glb files: both files were staged under the earlier rule.
+        env.databases.put_item(Item={"databaseId": DATABASE_ID, "restrictFileUploadsToExtensions": ".txt"})
+        env.complete_session(sid)
+        item = env.file_item(sid, ids["b.txt"])
+        env.files.update_item(Key={"uploadId": sid, "fileId": item["fileId"]},
+                              UpdateExpression="SET relativeKey = :k", ExpressionAttributeValues={":k": "/b.glb"})
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert env.state(sid, ids["a.txt"]) == "DONE"
+        failed = env.file_item(sid, ids["b.txt"])
+        assert failed["state"] == "FAILED" and failed["error"]["code"] == "extensionNotAllowed"
+        assert env.head(sid)["status"] == "COMPLETED_WITH_ERRORS"
+        assert env.audited("uploadSessionMoveFailed")[0].kwargs["reason"] == "extensionNotAllowed"
+
+    def test_a_session_whose_every_file_fails_is_FAILED(self, env):
+        sid, ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.executable_keys.add(env.file_item(sid, ids["a.txt"])["stagedKey"])
+        env.complete_session(sid)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert env.state(sid, ids["a.txt"]) == "FAILED"
+        assert env.head(sid)["status"] == "FAILED"
+
+    def test_a_permission_revoked_after_complete_does_not_stop_the_move(self, env):
+        sid, ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        FakeEnforcer.api_allowed = False
+        FakeEnforcer.deny_asset_actions = {"GET", "POST", "PUT", "DELETE"}
+        env.claims = BOB
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert env.state(sid, ids["a.txt"]) == "DONE"
+        assert env.head(sid)["status"] == "COMPLETED"
+
+
+@pytest.mark.unit
+class TestMoveTimeRechecks:
+    def test_a_blocked_type_is_refused_at_move_time(self, env, monkeypatch):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        checks = fin.check_file.__globals__
+        monkeypatch.setitem(checks, "validateUnallowedFileExtensionAndContentType", lambda key, ctype: False)
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        item = env.file_item(sid, fid)
+        assert item["state"] == "FAILED" and item["error"]["code"] == "blockedFileType"
+        assert _final_keys(env) == [] and _staged_versions(env), "the staged object stays for the session's cleanup"
+
+    def test_an_executable_header_is_refused(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        env.executable_keys.add(env.file_item(sid, fid)["stagedKey"])
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert env.file_item(sid, fid)["error"]["code"] == "executableContent" and _final_keys(env) == []
+
+    def test_a_header_that_cannot_be_read_is_retried_not_failed(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        env.header_error = RuntimeError("SlowDown")
+        result = env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert len(result["batchItemFailures"]) == 1
+        item = env.file_item(sid, fid)
+        assert item["state"] == "UPLOADED" and "moveClaimedAt" not in item and item["lastMoveError"] == "moveFailed"
+
+    def test_a_reserved_path_is_refused(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        env.files.update_item(Key={"uploadId": sid, "fileId": fid}, UpdateExpression="SET relativeKey = :k",
+                              ExpressionAttributeValues={":k": "/preview/a.txt"})
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert env.file_item(sid, fid)["error"]["code"] == "reservedPath"
+
+    def test_a_staged_object_of_another_size_is_refused_on_an_unversioned_bucket(self, unversioned):
+        env = unversioned
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt", b"12345")
+        item = env.file_item(sid, fid)
+        env.s3.put_object(Bucket=item["stagedBucket"], Key=item["stagedKey"], Body=b"a much longer replacement")
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert env.file_item(sid, fid)["error"]["code"] == "sizeChanged" and _final_keys(env) == []
+
+    def test_the_move_is_pinned_to_the_staged_version_when_the_key_is_written_again(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt", b"original")
+        item = env.file_item(sid, fid)
+        assert item["stagedVersionId"]
+        env.s3.put_object(Bucket=item["stagedBucket"], Key=item["stagedKey"], Body=b"a later write at the same key")
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert env.state(sid, fid) == "DONE"
+        assert env.final_object(f"{FINAL}a.txt")["Body"].read() == b"original"
+
+    def test_a_missing_staged_object_fails_the_file_with_a_generic_error(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        item = env.file_item(sid, fid)
+        env.s3.delete_object(Bucket=item["stagedBucket"], Key=item["stagedKey"], VersionId=item["stagedVersionId"])
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        failed = env.file_item(sid, fid)
+        assert failed["error"]["code"] == "stagedMissing"
+        assert BUCKET not in str(failed["error"]) and "temp-uploads" not in str(failed["error"])
+
+    def test_a_deleted_asset_fails_the_file(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        env.assets.delete_item(Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID})
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert env.file_item(sid, fid)["error"]["code"] == "assetUnavailable"
+
+    def test_the_staging_prefix_is_reserved_so_no_trigger_fires_for_a_staged_object(self, env):
+        from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        item = env.file_item(sid, fid)
+        assert "temp-uploads" in RESERVED_S3_PREFIX_FOLDERS and "/temp-uploads/" in "/" + item["stagedKey"]
+        assert not item["finalKey"].startswith("assets/temp-uploads/")
+
+
+@pytest.mark.unit
+class TestPartialFailureRetryAndRedrive:
+    def test_one_failed_message_in_a_batch_is_reported_and_the_others_complete(self, env, monkeypatch):
+        sid = env.create()
+        good = env.upload_file(sid, "good.txt")
+        bad = env.upload_file(sid, "bad.txt")
+        original = fin._copy_into_asset
+
+        def flaky(item, environment, source_head):
+            if item["relativeKey"] == "/bad.txt":
+                raise ClientError({"Error": {"Code": "SlowDown", "Message": "slow"}}, "CopyObject")
+            return original(item, environment, source_head)
+
+        monkeypatch.setattr(fin, "_copy_into_asset", flaky)
+        result = env.run(env.message("moveFiles", sid, fileIds=[good]), env.message("moveFiles", sid, fileIds=[bad]))
+        failed_ids = [entry["itemIdentifier"] for entry in result["batchItemFailures"]]
+        assert failed_ids == [env.last_records[1]["messageId"]]
+        assert env.state(sid, good) == "DONE" and env.state(sid, bad) == "UPLOADED"
+        # The redelivery succeeds once S3 recovers, and the good file is a no-op the second time.
+        monkeypatch.setattr(fin, "_copy_into_asset", original)
+        again = env.run(env.message("moveFiles", sid, fileIds=[good]), env.message("moveFiles", sid, fileIds=[bad]))
+        assert again == {"batchItemFailures": []}
+        assert env.state(sid, bad) == "DONE"
+        assert len(_final_keys(env)) == 2
+
+    def test_a_file_that_keeps_failing_is_failed_after_its_attempts(self, env, monkeypatch):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        monkeypatch.setattr(fin, "_copy_into_asset", MagicMock(side_effect=RuntimeError("boom")))
+        for _ in range(us.MAX_FILE_ATTEMPTS + 1):
+            env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        item = env.file_item(sid, fid)
+        assert item["state"] == "FAILED" and item["error"]["code"] == "moveFailed"
+
+    def test_a_redelivered_message_after_a_copy_that_landed_does_not_copy_again(self, env, monkeypatch):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt", b"payload")
+        # The first attempt copies, then dies before it records anything.
+        real_record = fin.moves.record_landed
+        monkeypatch.setattr(fin.moves, "record_landed", MagicMock(side_effect=RuntimeError("died")))
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert len(env.copies) == 1 and env.state(sid, fid) == "UPLOADED"
+        monkeypatch.setattr(fin.moves, "record_landed", real_record)
+        result = env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert result == {"batchItemFailures": []}
+        assert len(env.copies) == 1, "the object that landed carries the move token, so it is not written twice"
+        assert env.state(sid, fid) == "DONE"
+        versions = env.s3.list_object_versions(Bucket=BUCKET, Prefix=f"{FINAL}a.txt")["Versions"]
+        assert len(versions) == 1
+
+    def test_a_recorded_landing_deletes_the_staged_object_and_finishes_without_a_copy(self, env, monkeypatch):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        env.files.update_item(Key={"uploadId": sid, "fileId": fid}, UpdateExpression="SET #s = :s, landedAt = :t",
+                              ExpressionAttributeNames={"#s": "state"},
+                              ExpressionAttributeValues={":s": "UPLOADED", ":t": "now"})
+        before = len(env.copies)
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert len(env.copies) == before and env.state(sid, fid) == "DONE"
+
+    def test_an_invalid_message_is_dropped_not_retried(self, env):
+        result = env.run({"v": 2, "type": "moveFiles", "uploadId": "x"}, {"v": 1, "type": "nope", "uploadId": "y"})
+        assert result == {"batchItemFailures": []}
+
+    def test_a_message_that_cannot_send_its_next_range_is_retried(self, env):
+        sid, _ids = env.session_with(["a.txt", "b.txt", "c.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        env.fin_queue.send_message.side_effect = RuntimeError("queue down")
+        result = env.run(env.message("moveRange", sid, afterFileId="", limit=1))
+        assert len(result["batchItemFailures"]) == 1
+
+
+@pytest.mark.unit
+class TestDuplicateDelivery:
+    def test_a_live_claim_makes_a_duplicate_back_off_without_copying(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        claimed = moves.claim_move(env.files, env.file_item(sid, fid))
+        assert claimed and claimed["state"] == "MOVING"
+        assert env.run(env.message("moveFiles", sid, fileIds=[fid])) == {"batchItemFailures": []}
+        assert env.copies == [] and env.state(sid, fid) == "MOVING"
+
+    def test_an_expired_claim_is_taken_over(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        env.files.update_item(Key={"uploadId": sid, "fileId": fid}, UpdateExpression="SET #s = :m, moveClaimedAt = :t",
+                              ExpressionAttributeNames={"#s": "state"},
+                              ExpressionAttributeValues={":m": "MOVING", ":t": int(time.time()) - 10 * 60})
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert env.state(sid, fid) == "DONE"
+
+    def test_a_file_handed_to_the_copy_engine_is_never_taken_over(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        env.files.update_item(Key={"uploadId": sid, "fileId": fid},
+                              UpdateExpression="SET #s = :m, moveClaimedAt = :t, copyJobId = :j",
+                              ExpressionAttributeNames={"#s": "state"},
+                              ExpressionAttributeValues={":m": "MOVING", ":t": 1, ":j": "job"})
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert env.state(sid, fid) == "MOVING" and env.copies == []
+
+    def test_two_deliveries_that_read_the_file_before_either_claimed_it_claim_it_once(self, env):
+        # Both workers hold the same UPLOADED read; DynamoDB's conditional write lets exactly one claim win.
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        stale_read = env.file_item(sid, fid)
+        first = moves.claim_move(env.files, stale_read)
+        second = moves.claim_move(env.files, stale_read)
+        assert first is not None and first["moveAttempts"] == 1
+        assert second is None
+        assert env.run(env.message("moveFiles", sid, fileIds=[fid])) == {"batchItemFailures": []}
+        assert env.copies == [] and env.state(sid, fid) == "MOVING"
+
+    def test_two_deliveries_that_both_read_the_session_as_completing_settle_it_and_emit_once(self, env):
+        sid, ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        stale_head = env.head(sid)
+        assert stale_head["status"] == "COMPLETING"
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert env.head(sid)["status"] == "COMPLETED"
+        # The slower worker still holds the head it read before the first settled.
+        counts = {"DONE": 1}
+        assert moves.settle_head(env.uploads, stale_head, "COMPLETED", counts) is None
+        env.events.put_events.reset_mock()
+        assert fin.events.emit_once(env.events, env.uploads, "bus", "vams-test", fin.events.DETAIL_TYPE_COMPLETED,
+                                    stale_head, counts, "COMPLETED") is False
+        env.events.put_events.assert_not_called()
+
+    def test_a_settle_message_for_a_settled_session_emits_nothing_more(self, env):
+        sid, ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        env.run(env.message("settle", sid), env.message("settle", sid))
+        assert env.events.put_events.call_count == 1
+
+    def test_a_publish_failure_releases_the_claim_and_the_redelivery_emits_the_event(self, env):
+        sid, ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        env.events.put_events.side_effect = RuntimeError("bus down")
+        result = env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert len(result["batchItemFailures"]) == 1
+        head = env.head(sid)
+        assert head["status"] == "COMPLETED" and "eventEmittedAt" not in head
+        env.events.put_events.side_effect = None
+        assert env.run(env.message("settle", sid)) == {"batchItemFailures": []}
+        assert "eventEmittedAt" in env.head(sid) and env.events.put_events.call_count == 2
+
+    def test_a_refused_entry_counts_as_a_failed_publish(self, env):
+        sid, ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        env.events.put_events.return_value = {"FailedEntryCount": 1, "Entries": [{"ErrorCode": "ThrottlingException"}]}
+        assert len(env.run(env.message("moveRange", sid, afterFileId="", limit=50))["batchItemFailures"]) == 1
+        assert "eventEmittedAt" not in env.head(sid)
+
+    def test_no_bus_configured_emits_and_claims_nothing(self, env, monkeypatch):
+        monkeypatch.setattr(fin, "EVENT_BUS_NAME", "")
+        sid, ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert env.head(sid)["status"] == "COMPLETED" and "eventEmittedAt" not in env.head(sid)
+        env.events.put_events.assert_not_called()
+
+
+@pytest.mark.unit
+class TestSettleOutcome:
+    @pytest.mark.parametrize("counts,expected", [
+        ({"DONE": 3}, "COMPLETED"),
+        ({"DONE": 2, "SKIPPED": 1}, "COMPLETED"),
+        ({"SKIPPED": 2}, "COMPLETED"),
+        ({"DONE": 2, "FAILED": 1}, "COMPLETED_WITH_ERRORS"),
+        ({"FAILED": 2}, "FAILED"),
+        ({"FAILED": 1, "SKIPPED": 1}, "FAILED"),
+        ({"DONE": 2, "UPLOADED": 1}, None),
+        ({"DONE": 2, "MOVING": 1}, None),
+        ({"DONE": 2, "PENDING": 1}, None),
+        ({}, "COMPLETED"),
+    ])
+    def test_outcome_from_file_counts(self, counts, expected):
+        assert moves.settle_outcome(counts) == expected
+
+    def test_a_session_with_a_file_still_moving_does_not_settle(self, env):
+        sid, ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        moves.claim_move(env.files, env.file_item(sid, ids["a.txt"]))
+        assert fin.settle_session(sid, time.monotonic() + 30) == "waiting"
+        assert env.head(sid)["status"] == "COMPLETING"
+
+
+class _LazyFiles:
+    """A files table of N UPLOADED items that exist only while a page of them is being read: the memory the
+    consumer holds is what it asks for, never the session."""
+
+    def __init__(self, total):
+        self.total = total
+        self.largest_page = 0
+        self.calls = 0
+
+    def query(self, **kwargs):
+        self.calls += 1
+        start = 0
+        if kwargs.get("ExclusiveStartKey"):
+            start = int(kwargs["ExclusiveStartKey"]["fileId"][:8]) + 1
+        limit = min(kwargs.get("Limit", 1000), 1000)
+        stop = min(start + limit, self.total)
+        items = [{"uploadId": "s", "fileId": ("%08d" % index).ljust(26, "a"), "state": "DONE"}
+                 for index in range(start, stop)]
+        self.largest_page = max(self.largest_page, len(items))
+        response = {"Items": items}
+        if stop < self.total:
+            response["LastEvaluatedKey"] = {"uploadId": "s", "fileId": items[-1]["fileId"]}
+        return response
+
+
+@pytest.mark.unit
+class TestLargeSession:
+    def test_a_hundred_thousand_files_are_counted_in_bounded_pages(self):
+        table = _LazyFiles(100_000)
+        counts, complete = us.count_file_states(table, "s")
+        assert complete and counts == {"DONE": 100_000}
+        assert table.largest_page <= 1000 and table.calls == 100
+
+    def test_a_range_reads_only_its_own_files(self):
+        table = _LazyFiles(100_000)
+        rows, next_key = us.query_files_page(table, "s", {"uploadId": "s", "fileId": "00050000".ljust(26, "a")}, 50,
+                                             projection="fileId, #state", consistent=True)
+        assert len(rows) == 50 and table.largest_page <= 50
+        assert next_key["fileId"] == rows[-1]["fileId"] and table.calls == 1
+
+
+@pytest.mark.unit
+class TestLargeFileCompletion:
+    def test_a_file_over_the_synchronous_limit_is_completed_by_the_finaliser_and_then_moved(self, env, monkeypatch):
+        monkeypatch.setattr(svc.us, "SYNC_COMPLETE_MAX_BYTES", 1)
+        sid = env.create()
+        fid = env.upload_file(sid, "big.bin", b"0123456789", complete=False)
+        status, body, _ = env.call("POST", f"/uploads/sessions/{sid}/files/{fid}/complete")
+        assert status == 202 and body["status"] == "queued"
+        queued = [call.kwargs["MessageBody"] for call in env.queue.send_message.call_args_list]
+        assert any('"completeFile"' in message for message in queued)
+        assert env.state(sid, fid) == "PENDING"
+        env.run(env.message("completeFile", sid, fileId=fid))
+        assert env.state(sid, fid) == "UPLOADED"
+        assert [m for m in env.sent() if m["type"] == "moveFiles" and m["fileIds"] == [fid]]
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert env.state(sid, fid) == "DONE"
+
+    def test_a_file_with_parts_missing_stays_pending_for_the_client(self, env, monkeypatch):
+        monkeypatch.setattr(svc.us, "SYNC_COMPLETE_MAX_BYTES", 1)
+        sid = env.create(partSizeBytes=5 * 1024 * 1024)
+        big = {"relativeKey": "/big.bin", "sizeBytes": 6 * 1024 * 1024, "contentType": "text/plain"}
+        row = env.register(sid, [big])[0]
+        env.call("POST", f"/uploads/sessions/{sid}/files/{row['fileId']}/parts/urls", {"fromPart": 1})
+        assert env.run(env.message("completeFile", sid, fileId=row["fileId"])) == {"batchItemFailures": []}
+        assert env.state(sid, row["fileId"]) == "PENDING"
+
+
+@pytest.mark.unit
+class TestCleanupCheck:
+    def test_the_delayed_pass_aborts_an_upload_stored_on_a_cancelled_file_and_verifies_cleanup(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt", complete=False)
+        env.call("POST", f"/uploads/sessions/{sid}/cancel")
+        item = env.file_item(sid, fid)
+        assert item["state"] == "CANCELLED"
+        # A part-URL call that claimed creation before the cancel stores an upload id afterwards.
+        late = env.s3.create_multipart_upload(Bucket=item["stagedBucket"], Key=item["stagedKey"])
+        env.files.update_item(Key={"uploadId": sid, "fileId": fid}, UpdateExpression="SET s3UploadId = :u",
+                              ExpressionAttributeValues={":u": late["UploadId"]})
+        env.uploads.update_item(Key={"uploadId": sid, "assetId": ASSET_ID}, UpdateExpression="REMOVE cleanupVerifiedAt")
+        assert len(env.multipart_uploads()) == 1
+        assert env.run(env.message("cleanupCheck", sid)) == {"batchItemFailures": []}
+        assert env.multipart_uploads() == []
+        assert "cleanupVerifiedAt" in env.head(sid)
+        assert len(env.audited("uploadSessionCleanup")) == 1
+
+    def test_a_failed_cleanup_is_retried(self, env, monkeypatch):
+        sid = env.create()
+        env.upload_file(sid, "a.txt")
+        env.call("POST", f"/uploads/sessions/{sid}/cancel")
+        monkeypatch.setattr(fin.us, "cleanup_files", lambda *a, **k: (0, 1, False))
+        assert len(env.run(env.message("cleanupCheck", sid))["batchItemFailures"]) == 1
+
+    def test_a_session_that_is_not_cancelled_is_left_alone(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        env.run(env.message("cleanupCheck", sid))
+        assert env.state(sid, fid) == "UPLOADED"
+
+
+@pytest.mark.unit
+class TestSessionService:
+    def test_a_completing_session_that_nothing_moves_is_asked_to_move_again_once_per_window(self, env):
+        sid, _ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        env.queue.reset_mock()
+        env.call("GET", f"/uploads/sessions/{sid}")
+        assert env.queue.send_message.call_count == 0, "a fresh COMPLETING session is not stuck"
+        old = int(time.time()) - 20 * 60
+        env.uploads.update_item(Key={"uploadId": sid, "assetId": ASSET_ID},
+                                UpdateExpression="SET movesRequestedEpoch = :t", ExpressionAttributeValues={":t": old})
+        env.call("GET", f"/uploads/sessions/{sid}")
+        env.call("GET", f"/uploads/sessions/{sid}")
+        assert env.queue.send_message.call_count == 1
+        assert '"moveRange"' in env.queue.send_message.call_args.kwargs["MessageBody"]
+
+    def test_an_expired_session_emits_one_expired_event_when_it_is_cleaned(self, env, monkeypatch):
+        monkeypatch.setattr(svc, "events_client", env.events)
+        monkeypatch.setattr(svc, "EVENT_BUS_NAME", "orchestration-bus")
+        monkeypatch.setattr(svc, "EVENT_SOURCE_PREFIX", "vams-test")
+        sid = env.create()
+        env.upload_file(sid, "a.txt")
+        env.uploads.update_item(Key={"uploadId": sid, "assetId": ASSET_ID},
+                                UpdateExpression="SET sessionExpiresAt = :t",
+                                ExpressionAttributeValues={":t": int(time.time()) - 60})
+        status, _, _ = env.call("GET", f"/uploads/sessions/{sid}")
+        assert status == 410
+        env.call("GET", f"/uploads/sessions/{sid}")
+        env.events.put_events.assert_called_once()
+        entry = env.events.put_events.call_args.kwargs["Entries"][0]
+        assert entry["DetailType"] == "uploadSession.expired" and '"EXPIRED"' in entry["Detail"]
+        assert env.head(sid)["status"] == "EXPIRED"
+
+
+@pytest.mark.unit
+class TestEngineOutcome:
+    def _moving(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        moves.claim_move(env.files, env.file_item(sid, fid))
+        return sid, fid
+
+    def test_a_copied_file_is_recorded_done_with_its_version(self, env):
+        sid, fid = self._moving(env)
+        assert moves.record_engine_outcome(env.files, sid, fid, True, version_id="v1")
+        item = env.file_item(sid, fid)
+        assert item["state"] == "DONE" and item["finalVersionId"] == "v1"
+        assert moves.record_engine_outcome(env.files, sid, fid, True, version_id="v1"), "a repeat is a no-op"
+
+    def test_a_failed_copy_is_recorded_failed_and_a_later_success_never_overwrites_a_landed_file(self, env):
+        sid, fid = self._moving(env)
+        assert moves.record_engine_outcome(env.files, sid, fid, False, "boom")
+        item = env.file_item(sid, fid)
+        assert item["state"] == "FAILED" and item["error"]["code"] == "copyFailed" and "boom" not in str(item["error"])
+        assert not moves.record_engine_outcome(env.files, sid, fid, True)
+        assert moves.record_engine_outcome(env.files, sid, fid, True, over_failed=True, version_id="v2")
+        assert env.state(sid, fid) == "DONE"
+
+    def test_a_done_file_is_not_turned_into_a_failure(self, env):
+        sid, fid = self._moving(env)
+        moves.record_engine_outcome(env.files, sid, fid, True)
+        assert not moves.record_engine_outcome(env.files, sid, fid, False, "late failure")
+        assert env.state(sid, fid) == "DONE"
+
+    def test_the_legacy_outcome_writer_leaves_a_session_head_alone(self, env):
+        from common import uploadStatus
+        sid, fid = self._moving(env)
+        before = env.head(sid)
+        assert uploadStatus.record_async_file_outcome(env.uploads, sid, ASSET_ID, "/a.txt", True) is False
+        assert env.head(sid)["status"] == before["status"] and "asyncFiles" not in env.head(sid)
+
+    def test_the_copy_job_of_a_session_file_names_its_file_item(self):
+        from common import largeObjectCopy as loc
+        job = loc.build_job(kind=loc.KIND_UPLOAD, source={"bucket": "b", "key": "k"}, dest={"bucket": "b", "key": "d"},
+                            metadata={}, content_headers={}, database_id="d", asset_id="a", upload_id="u",
+                            upload_type="assetFile", relative_key="/a", change_user_id="alice", scope_id="u",
+                            session_file_id="f" * 26)
+        assert job["sessionFileId"] == "f" * 26
+        plain = loc.build_job(kind=loc.KIND_UPLOAD, source={"bucket": "b", "key": "k"},
+                              dest={"bucket": "b", "key": "d"},
+                              metadata={}, content_headers={}, database_id="d", asset_id="a", upload_id="u",
+                              upload_type="assetFile", relative_key="/a", change_user_id="alice", scope_id="u")
+        assert "sessionFileId" not in plain
+
+
+@pytest.mark.unit
+class TestEngineHandOff:
+    def test_a_file_over_the_engine_threshold_is_handed_to_the_engine_and_owned_by_it(self, env, monkeypatch):
+        from common import largeObjectCopy as loc
+        machine = "arn:aws:states:us-east-1:123456789012:stateMachine:x"
+        monkeypatch.setattr(loc, "state_machine_arn", lambda environ=None: machine)
+        monkeypatch.setattr(loc, "API_UPLOAD_ENGINE_THRESHOLD_BYTES", 3)
+        started = []
+        monkeypatch.setattr(loc, "start_copy_job", lambda table, sfn, arn, job, **kw: started.append(job) or "exec")
+        monkeypatch.setattr(fin, "_copy_jobs", lambda: MagicMock())
+        sid = env.create()
+        fid = env.upload_file(sid, "big.bin", b"0123456789")
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        item = env.file_item(sid, fid)
+        assert item["state"] == "MOVING" and item["copyJobId"] and "moveClaimedAt" not in item
+        assert started and started[0]["sessionFileId"] == fid and started[0]["uploadId"] == sid
+        assert started[0]["changeUserId"] == "alice" and env.copies == []
+        # A redelivery leaves the file to the engine.
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert len(started) == 1 and env.state(sid, fid) == "MOVING"
+        # The engine records the outcome; a settle message then ends the session.
+        moves.record_engine_outcome(env.files, sid, fid, True, version_id="v1")
+        env.complete_session(sid)
+        env.run(env.message("settle", sid))
+        assert env.head(sid)["status"] == "COMPLETED"

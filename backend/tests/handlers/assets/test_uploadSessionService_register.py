@@ -4,6 +4,7 @@
 """Register files: idempotency, per-file rejections, caps and the time budget (#1528, R3 R4)."""
 
 import os
+import sys
 
 import pytest
 from moto import mock_aws
@@ -77,7 +78,8 @@ class TestRegister:
         assert env.files.scan()["Items"] == []
 
     def test_a_blocked_file_type_is_rejected(self, env, monkeypatch):
-        monkeypatch.setattr(svc, "validateUnallowedFileExtensionAndContentType", lambda key, ctype: False)
+        checks = sys.modules[svc.check_session_file.__module__]
+        monkeypatch.setattr(checks, "validateUnallowedFileExtensionAndContentType", lambda key, ctype: False)
         session = _session(env)
         result = env.register(session, [small_file("a.txt")])
         assert result[0]["status"] == "rejected" and result[0]["reason"] == "blockedFileType"

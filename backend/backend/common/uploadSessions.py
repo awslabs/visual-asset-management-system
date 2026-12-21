@@ -103,14 +103,17 @@ RATE_LIMIT_SHARDS = 16
 RATE_LIMIT_SHARD_PREFIX = RATE_LIMIT_SORT_KEY + "#"
 RATE_LIMIT_ITEM_TTL_SECONDS = 4000  # an hour bucket plus slack; removed by the table's TTL
 
-# Messages on the finaliser queue (schema version 1). The consumer is the completion slice (#2927).
+# Messages on the finaliser queue (schema version 1). The consumer is handlers/assets/uploadSessionFinaliser.py.
 MESSAGE_VERSION = 1
 MESSAGE_MOVE_RANGE = "moveRange"          # {v, type, uploadId, afterFileId, limit}
 MESSAGE_MOVE_FILES = "moveFiles"          # {v, type, uploadId, fileIds[<=50]}
 MESSAGE_COMPLETE_FILE = "completeFile"    # {v, type, uploadId, fileId}: the multipart completion of a large file
 MESSAGE_CLEANUP_CHECK = "cleanupCheck"    # {v, type, uploadId}: delayed second abort pass of a cancelled session
+MESSAGE_SETTLE = "settle"                 # {v, type, uploadId}: settle the session (the copy engine finished a file)
 MOVE_RANGE_LIMIT = 50
 CLEANUP_CHECK_DELAY_SECONDS = 900
+# A COMPLETING session read after this long without a new request for its moves is asked to move again.
+STUCK_SESSION_SECONDS = 15 * 60
 
 # ---------------------------------------------------------------------------
 # Limits (spec sections 10 and 12)
@@ -767,7 +770,12 @@ def transition_file(files_table, session_id: str, file_id: str, from_states: Ite
     expression = "SET " + ", ".join(sets)
     removed = list(remove)
     if removed:
-        expression += " REMOVE " + ", ".join(removed)
+        # Aliased: attribute names such as ``error`` are reserved words in an update expression.
+        aliases = []
+        for index, field in enumerate(removed):
+            names[f"#r{index}"] = field
+            aliases.append(f"#r{index}")
+        expression += " REMOVE " + ", ".join(aliases)
     condition = f"#state IN ({', '.join(placeholders)})"
     if extra_condition:
         condition += f" AND {extra_condition}"

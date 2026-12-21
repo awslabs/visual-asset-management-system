@@ -227,3 +227,19 @@ def test_a_pointer_equal_to_the_length_is_not_read():
 def test_a_pointer_one_before_the_end_is_read():
     client = _client(_stub(0x20000), length=0x20001, at={0x20000: b"PE\x00\x00"})
     assert _load(client)("b", "temp/a.dat") is True
+
+
+def test_a_pinned_version_is_read_by_that_version_only():
+    """A file staged for days is read as it was staged: every ranged read and the head carry the version."""
+    client = MagicMock()
+    client.head_object.return_value = {"ContentLength": 70}
+    client.get_object.return_value = {"Body": MagicMock(read=lambda: b"\x7fELF" + b"\x00" * 60)}
+    assert _load(client)("b", "temp/a.dat", None, "v1") is True
+    assert client.head_object.call_args.kwargs["VersionId"] == "v1"
+    assert all(call.kwargs["VersionId"] == "v1" for call in client.get_object.call_args_list)
+
+
+def test_no_version_pin_sends_no_version_id():
+    client = _client(b"plain text\n")
+    _load(client)("b", "temp/a.dat")
+    assert all("VersionId" not in call.kwargs for call in client.get_object.call_args_list)

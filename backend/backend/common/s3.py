@@ -1422,20 +1422,22 @@ def dosHeaderOffset(header: bytes, size: float):
 UPLOAD_HEADER_UNREADABLE_REFUSAL = "The uploaded file could not be read to check its content."
 
 
-def uploadHeaderIsExecutable(bucket: str, key: str, size=None) -> bool:
+def uploadHeaderIsExecutable(bucket: str, key: str, size=None, version_id: str = None) -> bool:
     """True when the object at exactly this key is a DOS/PE (or NE, LE, LX), ELF, Mach-O or Java class file.
 
     One ranged read of the first 64 bytes of a non-empty object, and a second of 4 bytes where a DOS
     stub points at or past byte 64 (a pointer under 64 is checked in the bytes already read); size is the object length when the caller already holds its head, otherwise the
     object is headed here. A read error propagates: the caller fails the file without calling it an
-    executable, and a queue consumer lets the message be redelivered.
+    executable, and a queue consumer lets the message be redelivered. ``version_id`` pins every read to
+    one object version (a file staged for days is read as it was staged, never as a later write at the key).
     """
+    pinned = {'VersionId': version_id} if version_id else {}
     if size is None:
-        size = s3_asset_client.head_object(Bucket=bucket, Key=key).get('ContentLength', float("inf"))
+        size = s3_asset_client.head_object(Bucket=bucket, Key=key, **pinned).get('ContentLength', float("inf"))
     if size <= 0:
         return False
     header = s3_asset_client.get_object(
-        Bucket=bucket, Key=key, Range=f"bytes=0-{EXECUTABLE_SIGNATURE_READ_BYTES - 1}"
+        Bucket=bucket, Key=key, Range=f"bytes=0-{EXECUTABLE_SIGNATURE_READ_BYTES - 1}", **pinned
     )['Body'].read()
     executable = hasExecutableSignature(header)
     if not executable:
@@ -1445,7 +1447,7 @@ def uploadHeaderIsExecutable(bucket: str, key: str, size=None) -> bool:
                 new_header = header[offset:offset + 4]
             else:
                 new_header = s3_asset_client.get_object(
-                    Bucket=bucket, Key=key, Range=f"bytes={offset}-{offset + 3}"
+                    Bucket=bucket, Key=key, Range=f"bytes={offset}-{offset + 3}", **pinned
                 )['Body'].read()
             executable = new_header.startswith(EXECUTABLE_NEW_HEADER_SIGNATURES)
     if executable:

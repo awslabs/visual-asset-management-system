@@ -791,6 +791,18 @@ sys.modules['common.uploadSessions'] = _ups_module
 _ups_spec.loader.exec_module(_ups_module)
 sys.modules['common'].uploadSessions = _ups_module
 
+# The checks and the part completion of upload sessions are real modules too (no client at import; the
+# service, the finaliser and the tests share them).
+for _ups_name in ('uploadSessionChecks', 'uploadSessionParts', 'uploadSessionMoves', 'uploadSessionEvents'):
+    _ups_dep_spec = _importlib_util.spec_from_file_location(
+        f'common.{_ups_name}',
+        os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', f'{_ups_name}.py')
+    )
+    _ups_dep_module = _importlib_util.module_from_spec(_ups_dep_spec)
+    sys.modules[f'common.{_ups_name}'] = _ups_dep_module
+    _ups_dep_spec.loader.exec_module(_ups_dep_module)
+    setattr(sys.modules['common'], _ups_name, _ups_dep_module)
+
 sys.modules['customConfigCommon'] = MagicMock()
 sys.modules['customConfigCommon.customAuthClaimsCheck'] = MagicMock()
 sys.modules['customConfigCommon.customAuthClaimsCheck'].customAuthClaimsCheckOverride = lambda claims_and_roles, request: claims_and_roles
