@@ -8227,6 +8227,18 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "503":
+                    description: The per-user upload initialization limit could not be evaluated, so the request is refused.
+                    headers:
+                        Retry-After:
+                            description: "Number of seconds to wait before retrying"
+                            schema:
+                                type: integer
+                                example: 60
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
                 "409":
                     $ref: '#/components/responses/BucketNotConnected'
                 "500":
