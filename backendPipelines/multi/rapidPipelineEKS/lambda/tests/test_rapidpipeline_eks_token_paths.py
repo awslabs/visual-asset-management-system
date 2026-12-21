@@ -217,10 +217,10 @@ class TestEksSignInDebugLines:
         token, _ = _mint_token(
             monkeypatch, failing, break_signer, break_manual, session_cls=_ExampleKeySession
         )
-        logged = "\n".join(r.getMessage() for r in caplog.records if r.name == module_logger.name)
-
-        # The debug lines ran and name the request host and path.
-        assert "https://sts.us-east-1.amazonaws.com/" in logged
+        messages = [r.getMessage() for r in caplog.records if r.name == module_logger.name]
+        logged = "\n".join(messages)
+        # The sign-in debug lines ran.
+        assert "AUTH DEBUG" in logged
 
         _, query = _decode(token)
         assert query["X-Amz-Credential"][0].startswith(_EXAMPLE_KEY_ID + "/")
@@ -237,3 +237,8 @@ class TestEksSignInDebugLines:
             value = query[name][0]
             assert value not in logged
             assert urllib.parse.quote_plus(value) not in logged
+
+        # Each URL line names exactly the request's scheme, host and path.
+        url_lines = [m.split("host and path: ", 1)[1] for m in messages if "host and path: " in m]
+        assert url_lines
+        assert set(url_lines) == {"https://sts.us-east-1.amazonaws.com/"}
