@@ -136,9 +136,13 @@ export const AUDIT_LOG_OPEN_QUERIES_INDEX = "OpenQueriesIndex";
  * conditional), so a few attempts ride out a throttled call; 5 matches the other work queues.
  */
 export const UPLOAD_SESSION_FINALISER_MAX_RECEIVE_COUNT = 5;
-/** Visibility timeout of the finaliser queue: six times the 5-minute consumer timeout (spec section 12). */
+/**
+ * Retention of the finaliser queue. SQS counts a dead-lettered message's age from its first enqueue, so the
+ * source queue keeps 4 days and a message dead-lettered at the end still has 10 days in its 14-day
+ * dead-letter queue (the SQS maximum).
+ */
 export const UPLOAD_SESSION_FINALISER_QUEUE_RETENTION = Duration.days(4);
-/** Retention of both upload session dead-letter queues: the SQS maximum, longer than the source queue's. */
+/** Visibility timeout of the finaliser queue: six times the 5-minute consumer timeout (spec section 12). */
 export const UPLOAD_SESSION_FINALISER_VISIBILITY_TIMEOUT = Duration.minutes(30);
 /** Oldest-message age on the finaliser queue above which the age alarm fires (spec section 12). */
 export const UPLOAD_SESSION_FINALISER_MAX_AGE_ALARM_MINUTES = 30;
