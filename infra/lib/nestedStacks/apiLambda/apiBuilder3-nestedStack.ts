@@ -12,6 +12,7 @@ import { storageResources } from "../storage/storageBuilder-nestedStack";
 import { buildAuditLogService, AUDIT_LOG_ROUTES } from "../../lambdaBuilder/auditFunctions";
 import {
     buildUploadSessionCleanup,
+    buildUploadSessionFinaliser,
     buildUploadSessionService,
     UPLOAD_SESSION_ROUTES,
 } from "../../lambdaBuilder/uploadSessionFunctions";
@@ -99,6 +100,14 @@ export class ApiBuilder3NestedStack extends NestedStack {
                 });
             }
             buildUploadSessionCleanup(
+                this,
+                lambdaCommonBaseLayer,
+                storageResources,
+                config,
+                vpc,
+                subnets
+            );
+            buildUploadSessionFinaliser(
                 this,
                 lambdaCommonBaseLayer,
                 storageResources,
