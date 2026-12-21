@@ -237,6 +237,11 @@ def _format_status(body: Dict[str, Any]) -> str:
         lines.extend(f"  {table.get('table')} ({table.get('source')})" for table in tables)
     else:
         lines.append("Tables: none")
+    if body.get("noTableReason") == "dataFilesAtAssetRoot":
+        count = body.get("rootDataFileCount")
+        files = f"{count} data file(s)" if isinstance(count, int) and count > 0 else "Data files"
+        lines.append(f"No data table: {files} sit directly at the asset root, and a file at the root never "
+                     "forms a table. Put the data files in a sub-folder of the asset.")
     return "\n".join(lines)
 
 

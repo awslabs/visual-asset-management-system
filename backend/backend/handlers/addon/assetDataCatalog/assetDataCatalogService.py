@@ -85,6 +85,7 @@ from .dataCatalogState import (
     ASSET_RECORD_KEY,
     REPROCESS_FILE_RECORD_PREFIX,
     STATE_ENABLED,
+    STATUS_READY,
     asset_bucket_details,
     catalog_state_key,
     catalog_state_table_name,
@@ -223,6 +224,38 @@ def _database_check(record: Optional[dict]) -> Tuple[Optional[str], bool]:
         return None, True
 
 
+# The file extensions the catalog pipeline reads as table data (``_EXTENSION_KINDS`` of ``catalogInference.py``; a
+# test ties the two). A file with one of them directly at the asset root forms no table.
+ROOT_DATA_FILE_EXTENSIONS = (".parquet", ".csv", ".jsonl", ".ndjson", ".mcap", ".bag")
+NO_TABLE_REASON_ROOT_FILES = "dataFilesAtAssetRoot"
+ROOT_DATA_FILE_COUNT_CAP = 1000
+
+
+def _root_data_file_count(row: Dict[str, Any]) -> int:
+    """How many data files (by extension) sit directly at the asset root, from one ``ListObjectsV2`` page with the
+    ``/`` delimiter (so a folder is never walked), at most ``ROOT_DATA_FILE_COUNT_CAP``. ``0`` when the asset's
+    location is not a folder, nothing is there, or the listing fails: the hint is advisory, so a failure never fails
+    the status read."""
+    try:
+        details = asset_bucket_details(row, buckets_table=buckets_table)
+        if location_state(row) != LOCATION_FOLDER:
+            return 0
+        root = asset_root_key(row, details).strip("/")
+        prefix = f"{root}/" if root else ""
+        page = s3_client_for_bucket(details).list_objects_v2(
+            Bucket=details["bucketName"], Prefix=prefix, Delimiter="/", MaxKeys=ROOT_DATA_FILE_COUNT_CAP)
+    except Exception as error:  # noqa: BLE001 - advisory only
+        logger.warning(f"The asset root could not be listed for the status: {exception_log_summary(error)}")
+        return 0
+    count = 0
+    for item in page.get("Contents") or []:
+        name = str(item.get("Key", ""))[len(prefix):]
+        dot = name.rfind(".")
+        if name and dot > 0 and name[dot:].lower() in ROOT_DATA_FILE_EXTENSIONS:
+            count += 1
+    return count
+
+
 def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str, asset_id: str):
     row, refusal = _read_asset(event, claims_and_roles, database_id, asset_id, "GET")
     if refusal:
@@ -234,13 +267,18 @@ def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id
     tables = (_table_summaries(query_table_records(catalog_state_table, database_id, asset_id))
               if record and tables_are_registered(record) else [])
     generation = (record or {}).get("generation")
+    root_files = (_root_data_file_count(row)
+                  if status == STATUS_READY and capability and tables and all(t["table"] == FILE_INDEX_TABLE for t in tables)
+                  else 0)
     body = DataCatalogAssetStatusResponseModel(
         databaseId=database_id, assetId=asset_id, capabilityEnabled=capability, catalogStatus=status,
         generation=int(generation) if generation is not None else None,
         schemaHash=(record or {}).get("schemaHash"), schemaSource=(record or {}).get("schemaSource"),
         lastCatalogExecutionId=(record or {}).get("lastCatalogExecutionId"),
         lastCatalogCompletedAt=(record or {}).get("lastCatalogCompletedAt"),
-        tables=tables, failureReason=failure_reason)
+        tables=tables, failureReason=failure_reason,
+        noTableReason=NO_TABLE_REASON_ROOT_FILES if root_files else None,
+        rootDataFileCount=root_files if root_files else None)
     log_action(event, "assetDataCatalogStatusGet", entity_id=asset_id, database_id=database_id, asset_id=asset_id)
     return success(body=body.dict())
 

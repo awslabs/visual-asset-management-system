@@ -9,7 +9,7 @@ Auto-loaded when working within `web/src/addons/assetDataCatalog/`. The web half
 This section records the add-on's files in this directory, one line each.
 
 -   `api/assetDataCatalogAPIService.ts`: the calls of all nine routes; the only file that imports `apiClient`. Each call resolves to `[true, body]` or `[false, DataCatalogApiFailure]`.
--   `constants.ts`: the switch reading, `FAILURE_REASON_TEXT`, poll timing, `DATA_CATALOG_API_ROUTES`, the web route and the messages.
+-   `constants.ts`: the switch reading, `FAILURE_REASON_TEXT`, `noTableRootFilesText` (the empty-state line shown only when the status route returns `noTableReason`), poll timing, `DATA_CATALOG_API_ROUTES`, the web route and the messages.
 -   `dataCatalogStatusCache.ts`: the status route body cache, the once-per-session route listing and the tab predicate.
 -   `DataCatalogTab.tsx`: the asset page's Data tab (status header, Reprocess, polling, empty state).
 -   `DataCatalogPanel.tsx`: the schema explorer beside the query builder, which the tab and the page both host. An asset scope reads its columns from the asset schema route, a database scope takes the tables of the database schema route. It adds no outer padding.

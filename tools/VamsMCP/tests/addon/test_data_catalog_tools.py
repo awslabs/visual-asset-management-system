@@ -177,6 +177,14 @@ def test_each_tool_calls_its_client_method(client, tools, name):
     method.assert_called_once_with(*expected_args, **expected_kwargs)
 
 
+def test_the_status_tool_passes_the_no_table_reason_through(client, tools):
+    body = {"catalogStatus": "ready", "tables": [{"table": "file_index", "source": "extract"}],
+            "noTableReason": "dataFilesAtAssetRoot", "rootDataFileCount": 2}
+    client.api.get_asset_data_catalog_status.return_value = body
+    assert tools["get_asset_data_catalog_status"]("db", "a1") == body
+    assert "noTableReason" in tools["get_asset_data_catalog_status"].__doc__
+
+
 def test_the_results_tool_keeps_page_metadata(client, tools):
     client.api.get_data_catalog_query_results.side_effect = [
         {

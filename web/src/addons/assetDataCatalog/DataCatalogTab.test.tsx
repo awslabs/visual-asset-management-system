@@ -165,6 +165,32 @@ describe("empty state", () => {
         ).toBeTruthy();
         expect((await screen.findAllByText("file_index")).length).toBeGreaterThan(0);
         expect(document.querySelector('[class*="awsui_type-error"]')).toBeNull();
+        expect(screen.queryByText(/directly at the root/)).toBeNull();
+    });
+
+    test("names root data files and the fix when the status reports noTableReason", async () => {
+        seed({
+            tables: [{ table: "file_index", source: "extract" }],
+            noTableReason: "dataFilesAtAssetRoot",
+            rootDataFileCount: 2,
+        });
+        renderTab();
+        expect(
+            screen.getByText(
+                "2 data files sit directly at the root of this asset, and a file at the root never forms a table. Put the data files in a sub-folder of the asset, then reprocess."
+            )
+        ).toBeTruthy();
+        expect((await screen.findAllByText("file_index")).length).toBeGreaterThan(0);
+    });
+
+    test("a single root file reads in the singular", () => {
+        seed({
+            tables: [{ table: "file_index", source: "extract" }],
+            noTableReason: "dataFilesAtAssetRoot",
+            rootDataFileCount: 1,
+        });
+        renderTab();
+        expect(screen.getByText(/^1 data file sits directly at the root/)).toBeTruthy();
     });
 });
 

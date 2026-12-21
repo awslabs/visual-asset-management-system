@@ -120,6 +120,21 @@ class TestDataCatalogCommands:
             assert result.exit_code == 0, result.output
             api.query_database_data_catalog.assert_called_once_with("db1", {"table": "imu", "mode": "files"})
 
+    def test_status_names_root_data_files_that_formed_no_table(self, cli_runner, generic_command_mocks):
+        body = {"catalogStatus": "ready", "tables": [{"table": "file_index", "source": "extract"}],
+                "noTableReason": "dataFilesAtAssetRoot", "rootDataFileCount": 2}
+        with generic_command_mocks(MOCK_TARGET) as mocks:
+            mocks["api_client"].get_asset_data_catalog_status.return_value = body
+            result = cli_runner.invoke(cli, [GROUP, "status", "-d", "db1", "-a", "a1"])
+            assert result.exit_code == 0, result.output
+            assert "2 data file(s) sit directly at the asset root" in result.output
+            assert "sub-folder" in result.output
+            body = {**body, "noTableReason": None, "rootDataFileCount": None}
+            mocks["api_client"].get_asset_data_catalog_status.return_value = body
+            assert "sub-folder" not in cli_runner.invoke(cli, [GROUP, "status", "-d", "db1", "-a", "a1"]).output
+            json_result = cli_runner.invoke(cli, [GROUP, "status", "-d", "db1", "-a", "a1", "--json-output"])
+            assert '"noTableReason": null' in json_result.output
+
     def test_schema_dispatches_on_asset_id(self, cli_runner, generic_command_mocks):
         with generic_command_mocks(MOCK_TARGET) as mocks:
             api = mocks["api_client"]

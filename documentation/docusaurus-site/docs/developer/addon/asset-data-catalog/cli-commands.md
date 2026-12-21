@@ -27,7 +27,7 @@ Every command takes `--json-output`, which prints the API's response body unchan
 
 ### data-catalog status
 
-Show an asset's catalog status: `catalogStatus`, `generation`, the registered tables and any `failureReason`. See [CLI troubleshooting](cli-troubleshooting.md) for the failure reasons.
+Show an asset's catalog status: `catalogStatus`, `generation`, the registered tables and any `failureReason`. When the catalog is ready, only `file_index` exists and data files sit directly at the asset root, the output adds a line naming them: a file at the asset root never forms a table, so move the data files into a sub-folder. `--json-output` carries `noTableReason` and `rootDataFileCount`. See [CLI troubleshooting](cli-troubleshooting.md) for the failure reasons.
 
 | Option                | Description            |
 | --------------------- | ---------------------- |

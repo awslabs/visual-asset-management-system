@@ -39,6 +39,18 @@ export const FAILURE_REASON_TEXT: Record<string, string> = {
     DataCatalogRunFailed: `The last catalog build stopped on an unexpected error and did not finish. Reprocess the ${Synonyms.asset}. If it repeats, ask an administrator to check the catalog pipeline's logs.`,
 };
 
+/**
+ * Shown under "No data tables" when the status route reports `noTableReason: "dataFilesAtAssetRoot"`: a data file
+ * directly at the asset root never forms a table. The text is the server's reason, not a client-side decision.
+ */
+export function noTableRootFilesText(count: number | null | undefined, assetWord: string): string {
+    const files =
+        typeof count === "number" && count > 0
+            ? `${count} data file${count === 1 ? "" : "s"} sit${count === 1 ? "s" : ""}`
+            : "Data files sit";
+    return `${files} directly at the root of this ${assetWord}, and a file at the root never forms a table. Put the data files in a sub-folder of the ${assetWord}, then reprocess.`;
+}
+
 /** Shown for a `failureReason` this web app has no text for. */
 export const UNKNOWN_FAILURE_REASON_TEXT = "The last catalog build failed.";
 
