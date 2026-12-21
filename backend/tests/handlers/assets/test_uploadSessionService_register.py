@@ -115,7 +115,7 @@ class TestRegister:
 
     def test_a_session_that_is_not_open_takes_no_files(self, env):
         session = _session(env)
-        env.call("DELETE", f"/uploads/sessions/{session}")
+        env.call("POST", f"/uploads/sessions/{session}/cancel")
         status, body, _ = env.call("POST", f"/uploads/sessions/{session}/files", {"files": [small_file()]})
         assert status == 409 and body["code"] == "SESSION_NOT_OPEN"
 

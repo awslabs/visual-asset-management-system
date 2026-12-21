@@ -263,7 +263,13 @@ API_UPLOAD_SESSIONS = ApiRoute(
     "/uploads/sessions", (GET, POST), "uploadSessions", addon_feature=CORE_FEATURE_UPLOAD_SESSIONS
 )
 API_UPLOAD_SESSION = ApiRoute(
-    "/uploads/sessions/{uploadId}", (GET, DELETE), "uploadSessions", addon_feature=CORE_FEATURE_UPLOAD_SESSIONS
+    "/uploads/sessions/{uploadId}", (GET,), "uploadSessions", addon_feature=CORE_FEATURE_UPLOAD_SESSIONS
+)
+# Cancel and skip-file are POST actions on the session, not DELETE routes, so every role that may create a
+# session (POST under /uploads) may also end its own and skip its files; the requester binding and the
+# asset check of the routes are unchanged.
+API_UPLOAD_SESSION_CANCEL = ApiRoute(
+    "/uploads/sessions/{uploadId}/cancel", (POST,), "uploadSessions", addon_feature=CORE_FEATURE_UPLOAD_SESSIONS
 )
 API_UPLOAD_SESSION_COMPLETE = ApiRoute(
     "/uploads/sessions/{uploadId}/complete", (POST,), "uploadSessions", addon_feature=CORE_FEATURE_UPLOAD_SESSIONS
@@ -275,8 +281,8 @@ API_UPLOAD_SESSION_FILES_COMPLETE = ApiRoute(
     "/uploads/sessions/{uploadId}/files/complete", (POST,), "uploadSessions",
     addon_feature=CORE_FEATURE_UPLOAD_SESSIONS,
 )
-API_UPLOAD_SESSION_FILE = ApiRoute(
-    "/uploads/sessions/{uploadId}/files/{fileId}", (DELETE,), "uploadSessions",
+API_UPLOAD_SESSION_FILE_SKIP = ApiRoute(
+    "/uploads/sessions/{uploadId}/files/{fileId}/skip", (POST,), "uploadSessions",
     addon_feature=CORE_FEATURE_UPLOAD_SESSIONS,
 )
 API_UPLOAD_SESSION_FILE_COMPLETE = ApiRoute(
@@ -295,10 +301,11 @@ API_UPLOAD_SESSION_PART_URLS = ApiRoute(
 UPLOAD_SESSION_ROUTES: Tuple[ApiRoute, ...] = (
     API_UPLOAD_SESSIONS,
     API_UPLOAD_SESSION,
+    API_UPLOAD_SESSION_CANCEL,
     API_UPLOAD_SESSION_COMPLETE,
     API_UPLOAD_SESSION_FILES,
     API_UPLOAD_SESSION_FILES_COMPLETE,
-    API_UPLOAD_SESSION_FILE,
+    API_UPLOAD_SESSION_FILE_SKIP,
     API_UPLOAD_SESSION_FILE_COMPLETE,
     API_UPLOAD_SESSION_FILE_PART_URLS,
     API_UPLOAD_SESSION_PART_URLS,

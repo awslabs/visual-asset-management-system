@@ -186,7 +186,7 @@ class TestPartUrls:
 
     def test_a_session_that_is_not_open_issues_no_urls(self, env):
         sid, fid = _setup(env)
-        env.call("DELETE", f"/uploads/sessions/{sid}")
+        env.call("POST", f"/uploads/sessions/{sid}/cancel")
         assert _urls(env, sid, fid, {"partNumbers": [1]})[0] == 409
 
 
@@ -339,7 +339,7 @@ class TestCancelAndSkip:
     def test_cancel_aborts_uploads_deletes_staged_objects_and_marks_files(self, env):
         sid, fid = _setup(env)
         _urls(env, sid, fid, {"partNumbers": [1]})
-        status, body, _ = env.call("DELETE", f"/uploads/sessions/{sid}")
+        status, body, _ = env.call("POST", f"/uploads/sessions/{sid}/cancel")
         assert status == 202 and body["status"] == "CANCELLED" and body["cleanup"] == "complete"
         assert env.multipart_uploads() == []
         item = env.file_item(sid, fid)
@@ -350,8 +350,8 @@ class TestCancelAndSkip:
 
     def test_cancel_is_a_no_op_when_repeated(self, env):
         sid, _fid = _setup(env)
-        assert env.call("DELETE", f"/uploads/sessions/{sid}")[0] == 202
-        assert env.call("DELETE", f"/uploads/sessions/{sid}")[0] == 202
+        assert env.call("POST", f"/uploads/sessions/{sid}/cancel")[0] == 202
+        assert env.call("POST", f"/uploads/sessions/{sid}/cancel")[0] == 202
 
     def test_a_user_whose_asset_access_was_revoked_can_still_cancel(self, env):
         from backend.tests.uploadSessionHarness import FakeEnforcer
@@ -359,13 +359,13 @@ class TestCancelAndSkip:
         _urls(env, sid, fid, {"partNumbers": [1]})
         FakeEnforcer.deny_asset_actions = {"GET", "POST"}
         assert env.call("GET", f"/uploads/sessions/{sid}")[0] == 404
-        assert env.call("DELETE", f"/uploads/sessions/{sid}")[0] == 202
+        assert env.call("POST", f"/uploads/sessions/{sid}/cancel")[0] == 202
         assert env.multipart_uploads() == []
 
     def test_a_cancelled_session_releases_its_cap_slot_after_cleanup_is_verified(self, env, monkeypatch):
         sid, _fid = _setup(env)
         monkeypatch.setattr(us, "cleanup_files", lambda *a, **k: (0, 1, False))  # a cancel that did not finish
-        env.call("DELETE", f"/uploads/sessions/{sid}")
+        env.call("POST", f"/uploads/sessions/{sid}/cancel")
         head = env.head(sid)
         assert us.holds_cap_slot(head) is True
         head["cleanupVerifiedAt"] = "now"
@@ -377,16 +377,16 @@ class TestCancelAndSkip:
     def test_skip_file_aborts_its_upload_and_is_idempotent(self, env):
         sid, fid = _setup(env)
         _urls(env, sid, fid, {"partNumbers": [1]})
-        status, body, _ = env.call("DELETE", f"/uploads/sessions/{sid}/files/{fid}")
+        status, body, _ = env.call("POST", f"/uploads/sessions/{sid}/files/{fid}/skip")
         assert status == 202 and body["state"] == "SKIPPED" and env.multipart_uploads() == []
-        assert env.call("DELETE", f"/uploads/sessions/{sid}/files/{fid}")[0] == 202
+        assert env.call("POST", f"/uploads/sessions/{sid}/files/{fid}/skip")[0] == 202
         assert env.head(sid)["filesSkipped"] == 1
 
     def test_a_file_that_is_moving_cannot_be_skipped(self, env):
         sid, fid = _setup(env)
         env.files.update_item(Key={"uploadId": sid, "fileId": fid}, UpdateExpression="SET #s = :m",
                               ExpressionAttributeNames={"#s": "state"}, ExpressionAttributeValues={":m": "MOVING"})
-        assert env.call("DELETE", f"/uploads/sessions/{sid}/files/{fid}")[0] == 409
+        assert env.call("POST", f"/uploads/sessions/{sid}/files/{fid}/skip")[0] == 409
 
 
 @pytest.mark.unit

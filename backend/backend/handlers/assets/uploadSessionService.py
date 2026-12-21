@@ -7,12 +7,12 @@ Routes (common/apiRoutes.py UPLOAD_SESSION_ROUTES, all under /uploads/sessions):
   POST   /uploads/sessions                                         create a session
   GET    /uploads/sessions                                         the caller's sessions
   GET    /uploads/sessions/{uploadId}                              one session
-  DELETE /uploads/sessions/{uploadId}                              cancel (requester only)
+  POST   /uploads/sessions/{uploadId}/cancel                       cancel (requester only)
   POST   /uploads/sessions/{uploadId}/complete                     complete the session (202, finaliser)
   GET    /uploads/sessions/{uploadId}/files                        the session's files, paged
   POST   /uploads/sessions/{uploadId}/files                        register files (batched, idempotent)
   POST   /uploads/sessions/{uploadId}/files/complete               complete several files
-  DELETE /uploads/sessions/{uploadId}/files/{fileId}               skip one file
+  POST   /uploads/sessions/{uploadId}/files/{fileId}/skip          skip one file
   POST   /uploads/sessions/{uploadId}/files/{fileId}/complete      complete one file
   POST   /uploads/sessions/{uploadId}/files/{fileId}/parts/urls    part URLs of one file
   POST   /uploads/sessions/{uploadId}/parts/urls                   part URLs of several small files
@@ -51,8 +51,9 @@ from common import pagingToken
 from common import uploadSessions as us
 from common.apiRoutes import (
     API_UPLOAD_SESSION,
+    API_UPLOAD_SESSION_CANCEL,
     API_UPLOAD_SESSION_COMPLETE,
-    API_UPLOAD_SESSION_FILE,
+    API_UPLOAD_SESSION_FILE_SKIP,
     API_UPLOAD_SESSION_FILE_COMPLETE,
     API_UPLOAD_SESSION_FILE_PART_URLS,
     API_UPLOAD_SESSION_FILES,
@@ -416,7 +417,7 @@ def _advisory(req: Request, head: dict) -> Dict[str, bool]:
     can_resume = False
     try:
         can_abort = bool(mine and _can_abort(head) and req.casbin.enforce(
-            {"object__type": "api", "route__path": f"/uploads/sessions/{session_id}"}, "DELETE"))
+            {"object__type": "api", "route__path": f"/uploads/sessions/{session_id}/cancel"}, "POST"))
         if mine and status == us.SESSION_OPEN:
             can_resume = bool(_tier2(req, head["databaseId"], head["assetId"], "POST") is not None
                               and req.casbin.enforce({"object__type": "api",
@@ -1439,14 +1440,15 @@ def _dispatch(req: Request, method: str, path: str):
     elif API_UPLOAD_SESSION_FILE_COMPLETE.matches(path):
         if method == "POST":
             return complete_file(req, _checked_session_id(req), _checked_file_id(req))
-    elif API_UPLOAD_SESSION_FILE.matches(path):
-        if method == "DELETE":
+    elif API_UPLOAD_SESSION_FILE_SKIP.matches(path):
+        if method == "POST":
             return skip_file(req, _checked_session_id(req), _checked_file_id(req))
+    elif API_UPLOAD_SESSION_CANCEL.matches(path):
+        if method == "POST":
+            return cancel_session(req, _checked_session_id(req))
     elif API_UPLOAD_SESSION.matches(path):
         if method == "GET":
             return get_session(req, _checked_session_id(req))
-        if method == "DELETE":
-            return cancel_session(req, _checked_session_id(req))
     return validation_error(body={"message": "Method not allowed"}, event=event)
 
 

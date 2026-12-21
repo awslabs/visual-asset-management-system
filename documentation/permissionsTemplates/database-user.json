@@ -364,11 +364,6 @@
                     "field": "route__path",
                     "operator": "starts_with",
                     "value": "/workflows/executions"
-                },
-                {
-                    "field": "route__path",
-                    "operator": "starts_with",
-                    "value": "/uploads/sessions"
                 }
             ],
             "groupPermissions": [

@@ -32,12 +32,12 @@ def env(monkeypatch):
 def _routes(sid, fid):
     return [
         ("GET", f"/uploads/sessions/{sid}", None),
-        ("DELETE", f"/uploads/sessions/{sid}", None),
+        ("POST", f"/uploads/sessions/{sid}/cancel", None),
         ("POST", f"/uploads/sessions/{sid}/complete", {}),
         ("GET", f"/uploads/sessions/{sid}/files", None),
         ("POST", f"/uploads/sessions/{sid}/files", {"files": [small_file()]}),
         ("POST", f"/uploads/sessions/{sid}/files/complete", {"fileIds": [fid]}),
-        ("DELETE", f"/uploads/sessions/{sid}/files/{fid}", None),
+        ("POST", f"/uploads/sessions/{sid}/files/{fid}/skip", None),
         ("POST", f"/uploads/sessions/{sid}/files/{fid}/complete", None),
         ("POST", f"/uploads/sessions/{sid}/files/{fid}/parts/urls", {"partNumbers": [1]}),
         ("POST", f"/uploads/sessions/{sid}/parts/urls", {"files": [{"fileId": fid, "partNumbers": [1]}]}),
@@ -66,9 +66,9 @@ class TestRequesterBinding:
         fid = env.register(sid, [small_file("a.txt", 5)])[0]["fileId"]
         before = env.head(sid)
         env.claims = BOB
-        env.call("DELETE", f"/uploads/sessions/{sid}")
+        env.call("POST", f"/uploads/sessions/{sid}/cancel")
         env.call("POST", f"/uploads/sessions/{sid}/files", {"files": [small_file("x.txt")]})
-        env.call("DELETE", f"/uploads/sessions/{sid}/files/{fid}")
+        env.call("POST", f"/uploads/sessions/{sid}/files/{fid}/skip")
         assert env.head(sid) == before and env.file_item(sid, fid)["state"] == "PENDING"
 
     def test_a_legacy_upload_record_is_not_a_session(self, env):
@@ -113,7 +113,7 @@ class TestAuthorizationTiers:
         fid = env.register(sid, [small_file("a.txt", 5)])[0]["fileId"]
         FakeEnforcer.deny_asset_actions = {"POST"}
         for method, path, body in _routes(sid, fid):
-            if method == "GET" or method == "DELETE" and path == f"/uploads/sessions/{sid}":
+            if method == "GET" or path.endswith("/cancel"):
                 continue
             status, data, _ = env.call(method, path, body)
             assert status == 404 and data["message"] == us.MSG_NOT_FOUND, path
@@ -148,7 +148,7 @@ class TestListAndGet:
 
     def test_list_filters_and_leaves_out_rows_whose_asset_the_caller_may_not_read(self, env):
         env.create()
-        env.call("DELETE", f"/uploads/sessions/{env.create()}")
+        env.call("POST", f"/uploads/sessions/{env.create()}/cancel")
         cancelled = env.call("GET", "/uploads/sessions", query={"status": "CANCELLED"})[1]["sessions"]
         assert [s["status"] for s in cancelled] == ["CANCELLED"] and cancelled[0]["canResume"] is False
         FakeEnforcer.deny_asset_actions = {"GET"}
@@ -180,11 +180,36 @@ class TestListAndGet:
         body = env.call("GET", f"/uploads/sessions/{sid}")[1]
         assert body["canResume"] is False and body["canAbort"] is True
 
-    def test_abort_is_not_advised_without_the_delete_route(self, env):
+    def test_resume_is_not_advised_without_the_url_route(self, env):
         sid = env.create()
         FakeEnforcer.deny_api_paths = {f"/uploads/sessions/{sid}/parts/urls"}
         body = env.call("GET", f"/uploads/sessions/{sid}")[1]
-        assert body["canResume"] is False
+        assert body["canResume"] is False and body["canAbort"] is True
+
+    def test_abort_is_not_advised_without_the_cancel_route(self, env):
+        sid = env.create()
+        FakeEnforcer.deny_api_paths = {f"/uploads/sessions/{sid}/cancel"}
+        body = env.call("GET", f"/uploads/sessions/{sid}")[1]
+        assert body["canAbort"] is False and body["canResume"] is True
+        assert env.call("POST", f"/uploads/sessions/{sid}/cancel")[0] == 403
+
+    def test_cancel_and_skip_need_no_permission_on_the_asset_and_keep_the_one_404_for_others(self, env):
+        sid = env.create(partSizeBytes=5 * 1024 * 1024)
+        fid = env.register(sid, [small_file("a.txt", 5)])[0]["fileId"]
+        env.claims = BOB
+        assert env.call("POST", f"/uploads/sessions/{sid}/cancel")[1] == env.call(
+            "POST", f"/uploads/sessions/{sid}x/cancel")[1]
+        assert env.call("POST", f"/uploads/sessions/{sid}/files/{fid}/skip")[0] == 404
+        assert env.head(sid)["status"] == "OPEN"
+        env.claims = ALICE
+        FakeEnforcer.deny_asset_actions = {"GET", "POST"}
+        assert env.call("POST", f"/uploads/sessions/{sid}/cancel")[0] == 202
+
+    def test_the_old_delete_routes_are_gone(self, env):
+        sid = env.create()
+        assert env.call("DELETE", f"/uploads/sessions/{sid}")[0] == 400
+        assert env.call("DELETE", f"/uploads/sessions/{sid}/files/{'a' * 26}")[0] == 400
+        assert env.head(sid)["status"] == "OPEN"
 
     def test_the_file_list_pages_filters_and_stays_in_budget(self, env):
         sid = env.create()
@@ -222,7 +247,7 @@ class TestLimitsAndRates:
         monkeypatch.setattr(svc, "LIMITS", us.SessionLimits(max_open_sessions_per_user=1))
         sid = env.create()
         monkeypatch.setattr(us, "cleanup_files", lambda *a, **k: (0, 1, False))  # a cancel that did not finish
-        env.call("DELETE", f"/uploads/sessions/{sid}")
+        env.call("POST", f"/uploads/sessions/{sid}/cancel")
         assert env.call("POST", "/uploads/sessions", {"databaseId": DATABASE_ID, "assetId": ASSET_ID})[0] == 409
         env.uploads.update_item(Key={"uploadId": sid, "assetId": ASSET_ID},
                                 UpdateExpression="SET cleanupVerifiedAt = :t", ExpressionAttributeValues={":t": "x"})

@@ -53,7 +53,7 @@ class TestD1CancelFreesTheSlot:
         monkeypatch.setattr(svc, "LIMITS", us.SessionLimits(max_open_sessions_per_user=1))
         sid, fid = _setup(env)
         _urls(env, sid, fid, {"partNumbers": [1]})
-        status, body, _ = env.call("DELETE", f"/uploads/sessions/{sid}")
+        status, body, _ = env.call("POST", f"/uploads/sessions/{sid}/cancel")
         assert status == 202 and body["cleanup"] == "complete"
         assert env.head(sid).get("cleanupVerifiedAt")
         assert env.multipart_uploads() == []
@@ -63,16 +63,16 @@ class TestD1CancelFreesTheSlot:
         monkeypatch.setattr(svc, "LIMITS", us.SessionLimits(max_open_sessions_per_user=1))
         sid, _fid = _setup(env)
         monkeypatch.setattr(us, "cleanup_files", lambda *a, **k: (0, 1, False))
-        status, body, _ = env.call("DELETE", f"/uploads/sessions/{sid}")
+        status, body, _ = env.call("POST", f"/uploads/sessions/{sid}/cancel")
         assert status == 202 and body["cleanup"] == "continuing"
         assert not env.head(sid).get("cleanupVerifiedAt")
         assert env.call("POST", "/uploads/sessions", _create_body())[0] == 409
 
     def test_a_repeated_cancel_does_not_rewrite_the_verification_time(self, env):
         sid, _fid = _setup(env)
-        env.call("DELETE", f"/uploads/sessions/{sid}")
+        env.call("POST", f"/uploads/sessions/{sid}/cancel")
         first = env.head(sid)["cleanupVerifiedAt"]
-        env.call("DELETE", f"/uploads/sessions/{sid}")
+        env.call("POST", f"/uploads/sessions/{sid}/cancel")
         assert env.head(sid)["cleanupVerifiedAt"] == first
 
     def test_only_a_cancelled_head_is_marked(self, env):
@@ -82,7 +82,7 @@ class TestD1CancelFreesTheSlot:
 
     def test_the_delayed_second_pass_is_still_queued(self, env):
         sid, _fid = _setup(env)
-        env.call("DELETE", f"/uploads/sessions/{sid}")
+        env.call("POST", f"/uploads/sessions/{sid}/cancel")
         assert env.queue.send_message.call_args.kwargs["DelaySeconds"] == 900
 
 
@@ -271,7 +271,7 @@ class TestNextTokenPaging:
     def test_the_session_list_pages_a_filtered_view(self, env):
         keep = [env.create() for _ in range(3)]
         for sid in [env.create(), env.create()]:
-            env.call("DELETE", f"/uploads/sessions/{sid}")
+            env.call("POST", f"/uploads/sessions/{sid}/cancel")
         pages = _walk(env, "GET", "/uploads/sessions", "sessions", query={"pageSize": "1", "status": "OPEN"})
         assert sorted(s["uploadId"] for page in pages for s in page) == sorted(keep)
 

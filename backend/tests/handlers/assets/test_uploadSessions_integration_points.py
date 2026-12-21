@@ -111,7 +111,8 @@ class TestRouteCollisions:
         ("/uploads/sessions", "/uploads/sessions"),
         (f"/uploads/sessions/{SESSION}", "/uploads/sessions/{uploadId}"),
         (f"/uploads/sessions/{SESSION}/files/complete", "/uploads/sessions/{uploadId}/files/complete"),
-        (f"/uploads/sessions/{SESSION}/files/{'a' * 26}", "/uploads/sessions/{uploadId}/files/{fileId}"),
+        (f"/uploads/sessions/{SESSION}/cancel", "/uploads/sessions/{uploadId}/cancel"),
+        (f"/uploads/sessions/{SESSION}/files/{'a' * 26}/skip", "/uploads/sessions/{uploadId}/files/{fileId}/skip"),
         (f"/uploads/sessions/{SESSION}/files/{'a' * 26}/complete", "/uploads/sessions/{uploadId}/files/{fileId}/complete"),
         (f"/uploads/sessions/{SESSION}/files/{'a' * 26}/parts/urls",
          "/uploads/sessions/{uploadId}/files/{fileId}/parts/urls"),
@@ -128,12 +129,12 @@ class TestRouteCollisions:
         sid = env.create()
         status, body, _ = env.call("POST", f"/uploads/sessions/{sid}/files/complete", {"fileIds": ["a" * 26]})
         assert status == 200 and "files" in body
-        status, body, _ = env.call("DELETE", f"/uploads/sessions/{sid}/files/complete")
-        assert status == 400  # the literal route takes POST only; "complete" is never a file id
+        status, body, _ = env.call("POST", f"/uploads/sessions/{sid}/files/complete/skip")
+        assert status == 404  # "complete" is never a file id
 
     def test_every_session_route_is_reachable_and_tagged_with_the_switch(self):
         from common.addonFeatures import CORE_FEATURE_UPLOAD_SESSIONS
-        assert len(apiRoutes.UPLOAD_SESSION_ROUTES) == 9
+        assert len(apiRoutes.UPLOAD_SESSION_ROUTES) == 10
         assert all(r.addon_feature == CORE_FEATURE_UPLOAD_SESSIONS == "UPLOADSESSIONS"
                    for r in apiRoutes.UPLOAD_SESSION_ROUTES)
         assert set(apiRoutes.UPLOAD_SESSION_ROUTES) <= set(apiRoutes.ALL_API_ROUTES)
@@ -157,7 +158,7 @@ class TestRouteCollisions:
         env.call("GET", f"/uploads/sessions/{sid}")
         env.call("GET", "/uploads/sessions")
         env.call("GET", f"/uploads/sessions/{sid}/files")
-        env.call("DELETE", f"/uploads/sessions/{sid}")
+        env.call("POST", f"/uploads/sessions/{sid}/cancel")
         actions = {c.args[1] for c in env.audit.call_args_list if len(c.args) > 1}
         assert {"uploadSessionGet", "uploadSessionList", "uploadSessionFilesList", "uploadSessionCancel"} <= actions
 

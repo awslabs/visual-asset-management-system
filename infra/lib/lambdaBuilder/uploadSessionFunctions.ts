@@ -41,7 +41,7 @@ export const UPLOAD_SESSION_ROUTES: ReadonlyArray<{
     { routePath: "/uploads/sessions", method: apigateway.HttpMethod.GET },
     { routePath: "/uploads/sessions", method: apigateway.HttpMethod.POST },
     { routePath: "/uploads/sessions/{uploadId}", method: apigateway.HttpMethod.GET },
-    { routePath: "/uploads/sessions/{uploadId}", method: apigateway.HttpMethod.DELETE },
+    { routePath: "/uploads/sessions/{uploadId}/cancel", method: apigateway.HttpMethod.POST },
     { routePath: "/uploads/sessions/{uploadId}/complete", method: apigateway.HttpMethod.POST },
     { routePath: "/uploads/sessions/{uploadId}/files", method: apigateway.HttpMethod.GET },
     { routePath: "/uploads/sessions/{uploadId}/files", method: apigateway.HttpMethod.POST },
@@ -50,8 +50,8 @@ export const UPLOAD_SESSION_ROUTES: ReadonlyArray<{
         method: apigateway.HttpMethod.POST,
     },
     {
-        routePath: "/uploads/sessions/{uploadId}/files/{fileId}",
-        method: apigateway.HttpMethod.DELETE,
+        routePath: "/uploads/sessions/{uploadId}/files/{fileId}/skip",
+        method: apigateway.HttpMethod.POST,
     },
     {
         routePath: "/uploads/sessions/{uploadId}/files/{fileId}/complete",

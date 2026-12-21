@@ -8469,9 +8469,10 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: '#/components/schemas/error'
             security:
                 - DefaultCognitoAuthorizer: []
-        delete:
+    /uploads/sessions/{uploadId}/cancel:
+        post:
             summary: "Cancel an upload session."
-            description: "Marks the session CANCELLED, aborts every multipart upload, deletes the staged objects and shortens the file items' retention to about an hour; a delayed second pass re-verifies. Requires Tier 1 and being the requester only, so a user whose asset access was revoked can still free their storage. Files an autoMove session already moved stay in the asset. Repeating it is a no-op."
+            description: "Marks the session CANCELLED, aborts every multipart upload, deletes the staged objects and shortens the file items' retention to about an hour; a delayed second pass re-verifies. Needs only API access to this route and being the requester (no permission on the asset), so a user whose asset access was revoked can still free their storage, and any role that can create a session can end its own. Files an autoMove session already moved stay in the asset. Repeating it is a no-op."
             parameters:
                 - name: "uploadId"
                   in: path
@@ -8879,8 +8880,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
             security:
                 - DefaultCognitoAuthorizer: []
 
-    /uploads/sessions/{uploadId}/files/{fileId}:
-        delete:
+    /uploads/sessions/{uploadId}/files/{fileId}/skip:
+        post:
             summary: "Skip a file."
             description: "Marks a PENDING, UPLOADED or FAILED file SKIPPED and aborts its multipart upload. A file that is moving or moved answers 409."
             parameters:
