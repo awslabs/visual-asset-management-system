@@ -1385,6 +1385,74 @@ def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str)
             return False
     return True
 
+# Leading bytes of native executables. A stored object is always typed application/octet-stream by
+# VAMS, so the blocked MIME list cannot refuse an upload; upload completion reads the first bytes
+# instead. shortcut: binary signatures only, no scripts, archives or documents; extend the tuple when
+# the extension list gains a binary format.
+EXECUTABLE_SIGNATURE_READ_BYTES = 64
+UPLOAD_EXECUTABLE_REFUSAL = "File content is an executable"
+EXECUTABLE_SIGNATURES = (
+    b"\x7fELF",
+    b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf",
+)
+
+
+# Signatures at the offset a DOS stub points to: PE, and the NE, LE and LX headers of 16-bit and
+# OS/2 executables.
+EXECUTABLE_NEW_HEADER_SIGNATURES = (b"PE\x00\x00", b"NE", b"LE", b"LX")
+
+
+def hasExecutableSignature(header: bytes) -> bool:
+    """True when the leading bytes of an object are an ELF, Mach-O or Java class header."""
+    return header.startswith(EXECUTABLE_SIGNATURES)
+
+
+def dosHeaderOffset(header: bytes, size: float):
+    """The e_lfanew offset of a DOS stub ("MZ" plus an offset in bytes 60-63) that lies inside the
+    object, else None. The bytes at that offset decide whether it is an executable, so a text file
+    that merely begins with MZ is not refused by its length. An offset under 64 points into the
+    header already read."""
+    if header[:2] != b"MZ" or len(header) < EXECUTABLE_SIGNATURE_READ_BYTES:
+        return None
+    offset = int.from_bytes(header[60:64], "little")
+    return offset if offset < size else None
+
+
+UPLOAD_HEADER_UNREADABLE_REFUSAL = "The uploaded file could not be read to check its content."
+
+
+def uploadHeaderIsExecutable(bucket: str, key: str, size=None) -> bool:
+    """True when the object at exactly this key is a DOS/PE (or NE, LE, LX), ELF, Mach-O or Java class file.
+
+    One ranged read of the first 64 bytes of a non-empty object, and a second of 4 bytes where a DOS
+    stub points at or past byte 64 (a pointer under 64 is checked in the bytes already read); size is the object length when the caller already holds its head, otherwise the
+    object is headed here. A read error propagates: the caller fails the file without calling it an
+    executable, and a queue consumer lets the message be redelivered.
+    """
+    if size is None:
+        size = s3_asset_client.head_object(Bucket=bucket, Key=key).get('ContentLength', float("inf"))
+    if size <= 0:
+        return False
+    header = s3_asset_client.get_object(
+        Bucket=bucket, Key=key, Range=f"bytes=0-{EXECUTABLE_SIGNATURE_READ_BYTES - 1}"
+    )['Body'].read()
+    executable = hasExecutableSignature(header)
+    if not executable:
+        offset = dosHeaderOffset(header, size)
+        if offset is not None:
+            if offset < EXECUTABLE_SIGNATURE_READ_BYTES:
+                new_header = header[offset:offset + 4]
+            else:
+                new_header = s3_asset_client.get_object(
+                    Bucket=bucket, Key=key, Range=f"bytes={offset}-{offset + 3}"
+                )['Body'].read()
+            executable = new_header.startswith(EXECUTABLE_NEW_HEADER_SIGNATURES)
+    if executable:
+        logger.error(f"Executable file signature detected in upload: {key}")
+    return executable
+
+
 def validateS3AssetExtensionsAndContentType(bucket: str, prefixKey: str):
     #Get list of all objects in a particular S3 key/prefix, paging to exhaustion so every object
     #under the prefix is inspected (a single page would leave objects past the first 1,000
