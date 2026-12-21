@@ -331,7 +331,7 @@
         },
         {
             "name": "{{ROLE_NAME}}-api-routes-delete",
-            "description": "Allow DELETE API access for database metadata removal, subscriptions, asset links, comments and workflow-execution abort for {{ROLE_NAME}}. Archiving an asset or a file is granted by {{ROLE_NAME}}-api-routes-delete-archive.",
+            "description": "Allow DELETE API access for database metadata removal, subscriptions, asset links, comments, workflow-execution abort and cancelling an upload session or skipping one of its files (/uploads/sessions) for {{ROLE_NAME}}. Archiving an asset or a file is granted by {{ROLE_NAME}}-api-routes-delete-archive.",
             "objectType": "api",
             "criteriaAnd": [],
             "criteriaOr": [
@@ -364,6 +364,11 @@
                     "field": "route__path",
                     "operator": "starts_with",
                     "value": "/workflows/executions"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
+                    "value": "/uploads/sessions"
                 }
             ],
             "groupPermissions": [

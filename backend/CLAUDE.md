@@ -1148,6 +1148,19 @@ The check identifies the user from the token, loads the object itself from the i
 
 ---
 
+### Resumable Upload Sessions (#1528, `/uploads/sessions`)
+
+Routes `UPLOAD_SESSION_ROUTES` (`common/apiRoutes.py`, tagged `ApiRoute.addon_feature=CORE_FEATURE_UPLOAD_SESSIONS` = `"UPLOADSESSIONS"`, so the listings leave them out when `app.uploadSessions.enabled` is false) are served by `handlers/assets/uploadSessionService.py` (its own Lambda and role). Shared logic is in `common/uploadSessions.py` (states, `SessionLimits.from_env`, `derive_file_id`, part arithmetic, record builders, conditional writes, rate counters, S3 cleanup; it builds no client, every table handle and S3 client is passed in). Models are in `models/uploadSessions.py`. The stream cleanup function is `handlers/assets/uploadSessionCleanup.py`.
+
+-   **Head and items.** The head is the asset uploads table record with `resumable: true`, `files: []` (rollback guard), `UserId`, `sessionExpiresAt` (logical, enforced in code) and `expiresAt` (TTL = logical + 7 days). Files are items of `UploadSessionFilesStorageTable` (`ResourceKeys.UPLOAD_SESSION_FILES_STORAGE_TABLE`), id = base32 SHA-256 of the final key. Never put a file item in the uploads table.
+-   **Every route** (`_dispatch`): Tier 1, the per-user rate limit (`check_rate`, fails closed to 503), `_load_session` (head `UserId` must equal the verified identity, then Tier 2 on the asset STORED in the head, never a request field; one 404 body for every reason; 410 for an expired session after a bounded reconcile). Cancel is Tier 1 plus requester only. No route loops over all files: each stops at 20 s, pages with `pagingToken` (`nextToken`, bound to caller and request) and holds the response under 5 MiB.
+-   **Never log or audit a presigned URL or an S3 upload id.** The audit action of a URL request records the count. `file_view`/`head_view` omit S3 fields. A test asserts no `X-Amz` text reaches a log or an audit record.
+-   **Register** reserves the caps on the head first (`reserve_files_fitting`), writes one conditional put per file on a 16-thread pool (`run_parallel`), then releases unused room. **Part URLs** create the multipart upload claim-first (`claim_multipart_creation`, `store_multipart_id`) and sign `ContentLength`. **File complete** checks `ListParts` against the planned part table (missing parts: 409, nothing aborted; wrong size or total: abort and FAILED). **Session complete** counts the file states, moves the head to COMPLETING and enqueues a `moveRange` message; the consumer is #2927.
+-   **Legacy guards.** `assetUploads.completion_refusal` refuses a session head with the generic not-found message; `GET /uploads/{uploadId}` is requester-only for a session record and shows session states under the legacy status strings (`uploadStatus.SESSION_STATUS_AS_LEGACY`).
+-   **Asset removal.** `assetService.cancel_upload_sessions_for_asset` (archive and permanent delete, when `UPLOAD_SESSIONS_ENABLED`) calls `uploadSessions.cancel_sessions_for_asset`.
+-   **`/secure-config`** returns `uploadSessionLimits` only while `UPLOADSESSIONS` is in `featuresEnabled`.
+-   **Tests.** `tests/uploadSessionHarness.py` builds the moto environment (tables with their indexes, an S3 bucket, a fake enforcer) and patches the service module; `common.uploadSessions` is loaded by `tests/conftest.py`. Suites: `tests/common/test_uploadSessions.py`, `tests/handlers/assets/test_uploadSessionService_*.py`, `test_uploadSessions_integration_points.py`, `tests/handlers/auth/test_permission_templates_upload_sessions.py`.
+
 ## Validators (`common/validators.py`)
 
 ### `validate()` Dispatcher

@@ -1570,6 +1570,26 @@ def update_asset(databaseId, assetId, update_data, claims_and_roles, event=None)
         logger.exception(f"Error updating asset: {e}")
         raise VAMSGeneralErrorResponse(f"Error updating asset.")
 
+def cancel_upload_sessions_for_asset(database_id, asset_id):
+    """Cancel the resumable upload sessions of an asset that is archived or permanently deleted: abort
+    their multipart uploads, delete their staged objects and file items (#1528, R9). Only on a
+    deployment with upload sessions (UPLOAD_SESSIONS_ENABLED). Best effort within a time budget: the
+    asset operation has committed, and what is left is cleaned by time to live and the stream cleanup
+    function."""
+    if os.environ.get('UPLOAD_SESSIONS_ENABLED', '').strip().lower() != 'true' or asset_upload_table is None:
+        return
+    try:
+        import time as _time
+        from common import uploadSessions
+        files_table = dynamodb.Table(get_table_name(ResourceKeys.UPLOAD_SESSION_FILES_STORAGE_TABLE))
+        result = uploadSessions.cancel_sessions_for_asset(asset_upload_table, files_table, s3, database_id,
+                                                          asset_id, _time.monotonic() + 15)
+        if result.get('sessions'):
+            logger.info(f"Upload sessions of asset {asset_id} cancelled: {result}")
+    except Exception as e:
+        logger.warning(f"Upload sessions of asset {asset_id} were not fully cancelled: {type(e).__name__}")
+
+
 def archive_asset(databaseId, assetId, request_model, claims_and_roles):
     """Archive an asset (soft delete)
     
@@ -1646,6 +1666,9 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
 
         # Delete from original location
         asset_table.delete_item(Key={'databaseId': databaseId, 'assetId': assetId})
+
+        # The asset takes no more uploads: cancel its open upload sessions (best-effort)
+        cancel_upload_sessions_for_asset(databaseId, assetId)
 
         # Record archive in asset history (best-effort)
         write_asset_history_record(
@@ -2113,7 +2136,9 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
         if asset_links_table:
             _delete_asset_links_for_permanent_deletion(databaseId, assetId, deleted_items)
 
-        # 5. Delete from asset uploads table if available
+        # 5. Delete from asset uploads table if available. Open upload sessions are cancelled first,
+        # so their multipart uploads, staged objects and file items go before their heads do.
+        cancel_upload_sessions_for_asset(original_db_id, assetId)
         if asset_upload_table:
             try:
                 # Query using the GSI to find uploads for this asset, every page: each row found is

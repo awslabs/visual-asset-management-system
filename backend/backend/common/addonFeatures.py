@@ -46,6 +46,9 @@ ADDON_FEATURE_MIRIS_UPLOAD = "MIRIS_UPLOAD"
 # ``VAMS_APP_FEATURES.VECTORSEARCH`` (both in infra/common/vamsAppFeatures.ts).
 CORE_FEATURE_AUDIT_LOG_SEARCH = "AUDITLOGSEARCH"
 CORE_FEATURE_VECTOR_SEARCH = "VECTORSEARCH"
+# Resumable upload sessions (``app.uploadSessions.enabled``, default on, #1528); mirrors
+# ``VAMS_APP_FEATURES.UPLOADSESSIONS``. The routes of ``/uploads/sessions`` carry it.
+CORE_FEATURE_UPLOAD_SESSIONS = "UPLOADSESSIONS"
 
 ADDON_FEATURES = (
     ADDON_FEATURE_PHYSNA,

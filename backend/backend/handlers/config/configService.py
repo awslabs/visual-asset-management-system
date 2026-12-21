@@ -107,6 +107,18 @@ def get_enabled_features():
         logger.exception(f"Error retrieving enabled features: {e}")
         raise e
 
+UPLOAD_SESSIONS_FEATURE = "UPLOADSESSIONS"
+
+
+def get_upload_session_limits(features_enabled):
+    """The limits of resumable upload sessions, for the clients, or None when the feature is not
+    deployed. Read from the same environment the session routes read, so both agree."""
+    if UPLOAD_SESSIONS_FEATURE not in (features_enabled or "").split(","):
+        return None
+    from common import uploadSessions
+    return uploadSessions.SessionLimits.from_env().advertised()
+
+
 def get_location_service_api_url():
     """Get the Location Service API URL with the resolved API key
 
@@ -215,13 +227,15 @@ def handle_get_request(event):
         APIGatewayProxyResponseV2 response
     """
     try:
+        features_enabled = get_enabled_features()
         response_model = SecureConfigResponseModel(
-            featuresEnabled=get_enabled_features(),
+            featuresEnabled=features_enabled,
             locationServiceApiUrl=get_location_service_api_url(),
-            webDeployedUrl=get_web_deployed_url()
+            webDeployedUrl=get_web_deployed_url(),
+            uploadSessionLimits=get_upload_session_limits(features_enabled)
         )
         logger.info("Success")
-        return success(body=response_model.dict())
+        return success(body=response_model.dict(exclude_none=True))
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": str(e)}, event=event)
     except Exception as e:

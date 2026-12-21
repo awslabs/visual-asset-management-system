@@ -39,6 +39,9 @@ def completion_refusal(upload_record: dict, database_id: str, asset_id: str, upl
 
     Checked in this order, first refusal wins:
 
+    0.  The record is not the head of a resumable upload session (``resumable``): a session completes
+        through its own routes (``/uploads/sessions``), never through this one, so the refusal is the
+        generic not-found answer and reveals nothing about the session.
     1.  The record belongs to the requested database and asset.
     2.  The record was initialized for the requested upload type.
     3.  The record is not past its `expiresAt` (epoch seconds, set by every writer: initialize
@@ -52,6 +55,9 @@ def completion_refusal(upload_record: dict, database_id: str, asset_id: str, upl
     record, so it is then not found; a record left as `completed_with_errors` stays completable
     so the failed files can be completed again.
     """
+    if upload_record.get('resumable') is True:
+        return UploadCompletionRefusal(UPLOAD_RECORD_NOT_FOUND, audited=False)
+
     if upload_record.get('assetId') != asset_id or upload_record.get('databaseId') != database_id:
         return UploadCompletionRefusal(UPLOAD_RECORD_MISMATCH, audited=False)
 
