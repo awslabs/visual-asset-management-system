@@ -1365,7 +1365,7 @@ def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str)
     #type through.
     mediaType = (contentType or "").split(";", 1)[0].strip().lower()
     if mediaType in UNALLOWED_MIME_LIST:
-        logger.error(f"Unallowed file content type detected in asset: {keyPath}")
+        logger.warning(f"Unallowed file content type detected in asset: {keyPath}")
         return False
     
     #Check if the file extension of the keyPath is in the list of unallowed file extensions. The
@@ -1381,7 +1381,7 @@ def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str)
             name = name[:-1]
         extension = name[name.rfind('.'):].lower() if '.' in name else ''
         if extension and extension in UNALLOWED_FILE_EXTENSION_LIST:
-            logger.error(f"Unallowed file extension detected in asset: {keyPath}")
+            logger.warning(f"Unallowed file extension detected in asset: {keyPath}")
             return False
     return True
 

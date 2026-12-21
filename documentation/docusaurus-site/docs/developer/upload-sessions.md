@@ -12,6 +12,10 @@ How resumable upload sessions are built and operated. The client-facing contract
 
 Every route is bounded: 20 seconds of work in the 29 second API limit, 5 MiB of response, at most 16 parallel S3 or DynamoDB calls, `ListParts` pages of 1,000 parts. Registering uses one conditional `PutItem` per file; the file and byte caps are reserved on the head with one conditional update before the puts and the unused room is given back after, so a cap is never exceeded (the counters are advisory and the finaliser recounts). The multipart upload of a file is created at its first URL request: one caller wins a conditional write of `s3Creation = creating`, creates the upload and stores its id; a loser waits briefly (and a claim older than 60 seconds is taken over). Single-part files use the same path, so a resume costs one `ListParts` call.
 
+## Rate counters
+
+Per-user call counters are items of the uploads table (`RATE#UPLOADSESSION#<scope>#<caller>#<period>`), one atomic conditional update each, failing closed. Their sort key is one of 16 values (`VAMS#RATELIMIT#00` to `#15`, a stable hash of the item name), because the table's asset index uses that attribute as its hash key and one shared value would put every counter write on one index partition. The older upload limiter keeps `VAMS#RATELIMIT`. Counters written under the unspread key by an earlier build are not read again and expire with their period, so the first period after an upgrade counts from zero.
+
 ## Expiry and cleanup
 
 1.  Every session call compares `sessionExpiresAt` with the clock; the call that notices expiry reconciles the session within its time budget (the next call continues).
@@ -20,7 +24,7 @@ Every route is bounded: 20 seconds of work in the 29 second API limit, 5 MiB of 
 4.  DynamoDB time to live removes head and file records 7 days after the logical expiry.
 5.  The stream cleanup function (`uploadSessionCleanup`) receives the old image of every file item DynamoDB removes by time to live, aborts its multipart upload, deletes its staged object versions and finishes. It is idempotent, retries failed batches and dead-letters a record after three attempts into the cleanup dead-letter queue, which has an alarm.
 
-Cancelling also shortens the items' TTL to about an hour and queues a delayed `cleanupCheck`, because an abort can race parts still in flight. A cancelled session holds its slot in the per-user cap of open sessions until its cleanup is verified, and for at most 30 minutes after the cancel.
+Cancelling also shortens the items' TTL to about an hour and queues a delayed `cleanupCheck`, because an abort can race parts still in flight. A cancel whose own cleanup finished clean (every multipart upload aborted, every staged object removed) frees its slot in the per-user cap of open sessions at once by setting `cleanupVerifiedAt`; the delayed pass still re-checks. A cancel that could not finish keeps the slot until a later pass verifies it, and for at most 30 minutes after the cancel.
 
 An archived or permanently deleted asset cancels its open sessions (`common/uploadSessions.cancel_sessions_for_asset`, called by the asset service): the multipart uploads are aborted, staged objects deleted and file items removed. A database that still holds assets cannot be deleted, so no database hook is needed.
 

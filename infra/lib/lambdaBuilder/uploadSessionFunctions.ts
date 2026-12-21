@@ -120,22 +120,25 @@ export const STAGED_OBJECT_ACTIONS = {
     ],
 };
 /**
- * The bucket-level S3 actions: listing a bucket (without it S3 answers 403, not 404, for a missing key),
- * its multipart uploads and versions, and its Region.
+ * Bucket-level S3 actions that take the `s3:prefix` condition key (AWS Service Reference, Amazon S3: ListBucket
+ * and ListBucketVersions): they are granted only for the staging prefix. Without a prefix S3 answers a missing
+ * key with 403 instead of 404, which is what `s3:ListBucket` is here for.
  */
-export const STAGED_BUCKET_ACTIONS = [
-    "s3:ListBucket",
-    "s3:ListBucketMultipartUploads",
-    "s3:ListBucketVersions",
-    "s3:GetBucketLocation",
-];
+export const STAGED_PREFIX_BUCKET_ACTIONS = ["s3:ListBucket", "s3:ListBucketVersions"];
+/**
+ * Bucket-level actions with no `s3:prefix` condition key: listing a bucket's multipart uploads (the code
+ * passes the staged key as the prefix, and no object key or version is returned beyond in-progress uploads)
+ * and the bucket's Region.
+ */
+export const STAGED_BUCKET_ACTIONS = ["s3:ListBucketMultipartUploads", "s3:GetBucketLocation"];
 
 /**
  * Grants a function access to the staged upload objects of every asset bucket, and to nothing else in
  * the bucket's objects: object actions are limited to `<baseAssetsPrefix>temp-uploads/*`, in one statement
- * for all buckets (so a deployment with many external buckets does not multiply the policy). Bucket-level
- * actions are on the bucket ARNs, as S3 requires. KMS access to an external bucket's key follows the other
- * asset bucket grants.
+ * for all buckets (so a deployment with many external buckets does not multiply the policy). ListBucket and
+ * ListBucketVersions are limited by an `s3:prefix` condition to the same prefix (`StringLikeIfExists`: a
+ * HeadObject request carries no prefix and still needs the list permission for its 404). KMS access to an
+ * external bucket's key follows the other asset bucket grants.
  */
 export function grantStagedUploadAccess(fun: lambda.Function, mode: "routes" | "cleanup"): void {
     const records = s3AssetBuckets.getS3AssetBucketRecords();
@@ -149,6 +152,22 @@ export function grantStagedUploadAccess(fun: lambda.Function, mode: "routes" | "
                 ),
             })
         );
+        // One statement per distinct staging prefix, each limited to that prefix.
+        const patterns = Array.from(
+            new Set(records.map((record) => stagedObjectKeyPattern(record.prefix)))
+        );
+        for (const pattern of patterns) {
+            fun.addToRolePolicy(
+                new iam.PolicyStatement({
+                    effect: iam.Effect.ALLOW,
+                    actions: STAGED_PREFIX_BUCKET_ACTIONS,
+                    resources: records
+                        .filter((record) => stagedObjectKeyPattern(record.prefix) === pattern)
+                        .map((record) => record.bucket.bucketArn),
+                    conditions: { StringLikeIfExists: { "s3:prefix": [pattern] } },
+                })
+            );
+        }
         fun.addToRolePolicy(
             new iam.PolicyStatement({
                 effect: iam.Effect.ALLOW,

@@ -181,6 +181,33 @@ describe.each(TEMPLATES)("upload session functions (%s)", (name) => {
         for (const s of objectStatements) expect(resourcesText(s)).toContain("temp-uploads/");
     });
 
+    test("listing a bucket is limited to the staging prefix by an s3:prefix condition", () => {
+        for (const fn of [service, cleanup]) {
+            const statements = statementsOf(synth, fn);
+            const listing = statements.filter((st) =>
+                actionsOf(st).some((a) => ["s3:ListBucket", "s3:ListBucketVersions"].includes(a))
+            );
+            expect(listing.length).toBeGreaterThan(0);
+            for (const st of listing) {
+                // Only these two actions take the condition key; nothing else rides in the statement.
+                expect(actionsOf(st).sort()).toEqual(["s3:ListBucket", "s3:ListBucketVersions"]);
+                const patterns = st.Condition?.StringLikeIfExists?.["s3:prefix"];
+                expect(patterns).toBeDefined();
+                for (const pattern of asList(patterns))
+                    expect(pattern).toMatch(/temp-uploads\/\*$/);
+            }
+            // No other statement lists a bucket's keys or versions without the condition.
+            const unconditioned = statements.filter(
+                (st) =>
+                    !st.Condition &&
+                    actionsOf(st).some((a) =>
+                        ["s3:ListBucket", "s3:ListBucketVersions", "s3:List*"].includes(a)
+                    )
+            );
+            expect(unconditioned).toEqual([]);
+        }
+    });
+
     test("the stream mapping reads removals by the DynamoDB service and dead-letters failures", () => {
         const mappings = synth
             .ofType("AWS::Lambda::EventSourceMapping")

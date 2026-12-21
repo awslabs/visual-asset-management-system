@@ -28,6 +28,7 @@ import os
 import re
 import time
 import uuid
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -95,6 +96,11 @@ CHECKSUM_ALGORITHMS = {"CRC32C": "CRC32C", "SHA-256": "SHA256"}
 HEAD_MARKER = "resumable"
 SESSION_VERSION = 1
 RATE_LIMIT_SORT_KEY = "VAMS#RATELIMIT"
+# The session counters spread over this many sort keys (``VAMS#RATELIMIT#00`` to ``#15``). The uploads table's
+# AssetIdGSI has the sort key attribute ``assetId`` as its hash key, so one shared value would put every
+# counter write of every user on one index partition. The legacy limiter keeps RATE_LIMIT_SORT_KEY unchanged.
+RATE_LIMIT_SHARDS = 16
+RATE_LIMIT_SHARD_PREFIX = RATE_LIMIT_SORT_KEY + "#"
 RATE_LIMIT_ITEM_TTL_SECONDS = 4000  # an hour bucket plus slack; removed by the table's TTL
 
 # Messages on the finaliser queue (schema version 1). The consumer is the completion slice (#2927).
@@ -480,7 +486,7 @@ def get_head(uploads_table, session_id: str) -> Optional[dict]:
     response = uploads_table.query(KeyConditionExpression=Key("uploadId").eq(session_id),
                                    ConsistentRead=True, Limit=2)
     for item in response.get("Items", []):
-        if item.get(HEAD_MARKER) is True and item.get("assetId") != RATE_LIMIT_SORT_KEY:
+        if item.get(HEAD_MARKER) is True and not str(item.get("assetId", "")).startswith(RATE_LIMIT_SORT_KEY):
             return item
     return None
 
@@ -524,6 +530,22 @@ def set_head_status(uploads_table, head: dict, new_status: str, expected: Iterab
     except ClientError as error:
         if _code(error) == "ConditionalCheckFailedException":
             return None
+        raise
+
+
+def mark_cleanup_verified(uploads_table, head: dict) -> bool:
+    """Record that a cancelled session's S3 state is clean (``cleanupVerifiedAt``), which frees its slot in
+    the per-user cap of open sessions. Only a CANCELLED head, once. True when written."""
+    try:
+        uploads_table.update_item(
+            Key=head_key(head), UpdateExpression="SET cleanupVerifiedAt = :now, updatedAt = :now",
+            ConditionExpression="#s = :cancelled AND attribute_not_exists(cleanupVerifiedAt)",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":now": iso(), ":cancelled": SESSION_CANCELLED})
+        return True
+    except ClientError as error:
+        if _code(error) == "ConditionalCheckFailedException":
+            return False
         raise
 
 
@@ -785,15 +807,17 @@ def claim_multipart_creation(files_table, item: dict, now: Optional[int] = None)
 
 
 def store_multipart_id(files_table, item: dict, s3_upload_id: str, claim: int) -> bool:
-    """Store the created upload id, only while this caller's claim still stands. False when it was
-    taken over (the caller aborts its own upload)."""
+    """Store the created upload id, only while this caller's claim still stands and the file is still
+    PENDING (a cancel, skip or expiry that moved the file on must not get an upload id stored on it).
+    False when either no longer holds: the caller aborts the upload it just created."""
     try:
         files_table.update_item(
             Key={"uploadId": item["uploadId"], "fileId": item["fileId"]},
             UpdateExpression="SET s3Creation = :created, s3UploadId = :id, updatedAt = :u REMOVE creatingAt",
-            ConditionExpression="s3Creation = :creating AND creatingAt = :claim",
+            ConditionExpression="s3Creation = :creating AND creatingAt = :claim AND #state = :pending",
+            ExpressionAttributeNames={"#state": "state"},
             ExpressionAttributeValues={":created": CREATION_CREATED, ":id": s3_upload_id, ":u": iso(),
-                                       ":creating": CREATION_CREATING, ":claim": claim})
+                                       ":creating": CREATION_CREATING, ":claim": claim, ":pending": FILE_PENDING})
         return True
     except ClientError as error:
         if _code(error) == "ConditionalCheckFailedException":
@@ -827,6 +851,17 @@ class RateLimitUnavailable(Exception):
     """The counter could not be updated; the request is refused (503), never allowed."""
 
 
+def rate_limit_item_key(scope: str, key: str, bucket: int) -> dict:
+    """The key of one counter item. The partition value names the scope, the caller and the period; the
+    sort key is one of RATE_LIMIT_SHARDS values chosen by a stable hash of that name, so counters spread
+    over the table's asset index while one counter always lands on the same item. Counters written before
+    the spread (sort key ``VAMS#RATELIMIT``) are never read again: each expires with its period (the
+    table's time to live, within about two periods), and the first period after an upgrade counts from zero."""
+    name = f"RATE#UPLOADSESSION#{scope}#{key}#{bucket}"
+    shard = zlib.crc32(name.encode("utf-8")) % RATE_LIMIT_SHARDS
+    return {"uploadId": name, "assetId": f"{RATE_LIMIT_SHARD_PREFIX}{shard:02d}"}
+
+
 def check_rate(uploads_table, scope: str, key: str, limit: int, period_seconds: int,
                now: Optional[int] = None) -> bool:
     """Count one call against ``limit`` calls per ``period_seconds`` for (scope, key) with one atomic
@@ -837,7 +872,7 @@ def check_rate(uploads_table, scope: str, key: str, limit: int, period_seconds: 
     bucket = current // period_seconds
     try:
         uploads_table.update_item(
-            Key={"uploadId": f"RATE#UPLOADSESSION#{scope}#{key}#{bucket}", "assetId": RATE_LIMIT_SORT_KEY},
+            Key=rate_limit_item_key(scope, key, bucket),
             UpdateExpression="ADD requestCount :one SET expiresAt = :expires",
             ConditionExpression="attribute_not_exists(requestCount) OR requestCount < :limit",
             ExpressionAttributeValues={":one": 1, ":limit": limit,

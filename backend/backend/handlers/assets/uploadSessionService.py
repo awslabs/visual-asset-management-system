@@ -806,8 +806,16 @@ def _ensure_multipart(req: Request, head: dict, item: dict) -> dict:
                 raise
             upload_id = response["UploadId"]
             if us.store_multipart_id(files_table, item, upload_id, claim):
+                # A cancel or expiry that ran between the first read and this write may already have passed
+                # this file: the upload just stored would then be known to nobody. Look at the session again.
+                current = us.get_head(uploads_table, item["uploadId"]) or {}
+                if current.get("status") != us.SESSION_OPEN:
+                    us.abort_multipart(s3, item["stagedBucket"], item["stagedKey"], upload_id)
+                    raise _Respond(_error(409, us.MSG_NOT_OPEN, req.event,
+                                          {"code": "SESSION_NOT_OPEN", "status": current.get("status")}))
                 return {**item, "s3UploadId": upload_id, "s3Creation": us.CREATION_CREATED}
-            # The claim was taken over: abort the upload this caller made, then look again.
+            # The claim was taken over, or the file left PENDING (cancelled, skipped, expired): abort the
+            # upload this caller made, then look again.
             us.abort_multipart(s3, item["stagedBucket"], item["stagedKey"], upload_id)
         time.sleep(0.4)
         fresh = us.get_file(files_table, item["uploadId"], item["fileId"])
@@ -1344,6 +1352,11 @@ def cancel_session(req: Request, session_id: str):
     if status == us.SESSION_EXPIRING:
         _reconcile_expired(req, head)
     else:
+        if finished and not failed:
+            # Every multipart upload is aborted and every staged object removed: the cap slot is free now. The
+            # delayed second pass below still re-checks (an abort can race parts in flight) but no longer
+            # holds the user's slot. A cancel that did not finish keeps the slot until a later pass verifies.
+            us.mark_cleanup_verified(uploads_table, head)
         # The second pass: an abort can race parts still in flight, so it is repeated after a delay.
         _enqueue({"type": us.MESSAGE_CLEANUP_CHECK, "uploadId": session_id}, us.CLEANUP_CHECK_DELAY_SECONDS)
     log_action(req.event, "uploadSessionCancel", database_id=head.get("databaseId"), asset_id=head.get("assetId"),
