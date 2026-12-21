@@ -61,7 +61,7 @@ except Exception as e:
 
 # uploadFile statuses returned to the ingest-asset caller as they are (status, headers such as
 # Retry-After, and body); every other non-200 from uploadFile is reported as a 400
-PASS_THROUGH_UPLOAD_STATUSES = (403, 404, 429)
+PASS_THROUGH_UPLOAD_STATUSES = (403, 404, 429, 503)
 
 # The upload type every ingest-asset upload is initialized and completed with
 INGEST_UPLOAD_TYPE = "assetFile"
