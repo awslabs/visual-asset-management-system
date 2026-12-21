@@ -2766,6 +2766,13 @@
             "reviewBy": "2027-02-28"
         },
         {
+            "id": "CVE-2026-89032",
+            "package": "litellm",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
+            "reason": "litellm 1.100.0 is the version the Blender agent image installs today. #1726 locks the installed set exactly as built, so a rebuild ships the same code and the fix (1.101.0) is not taken here. The advisory (GHSA-237m-2qxv-ww7c) is about the proxy's semantic cache returning one tenant's response to another. The proxy configuration the Blender agent writes sets no cache, and the proxy listens on 127.0.0.1 on the job's Batch instance for that one job's agent requests. #1893 tracks the version bumps for the Blender agent image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
             "id": "PYSEC-2026-4403",
             "package": "orjson",
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
