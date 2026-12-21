@@ -389,6 +389,7 @@ enum VAMS_APP_FEATURES {
     VECTORSEARCH,
     ZIPDOWNLOADS,
     AUDITLOGSEARCH,
+    UPLOADSESSIONS,
 }
 
 // common/addonAppFeatures.ts

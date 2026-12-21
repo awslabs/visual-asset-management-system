@@ -160,6 +160,45 @@ export const AUDIT_SEARCH_CEILINGS = {
 export const AUDIT_SEARCH_MIN_HANDLE_RETENTION_MINUTES = 5;
 export const AUDIT_SEARCH_POLL_HEADROOM_SECONDS = 4;
 
+// Upload sessions (`app.uploadSessions.*`, #1528): defaults and bounds of each key. getConfig() validates
+// the block; an absent block or key takes its default, and the defaults reproduce today's behaviour
+// (the lifecycle values at expiryDays 7 equal the values the asset buckets carry without the feature).
+// The backend reads the limits from the upload session routes' environment and falls back to the same values.
+export const UPLOAD_SESSIONS_DEFAULTS = {
+    enabled: true,
+    expiryDays: 7,
+    maxOpenSessionsPerUser: 25,
+    defaultPartSizeMiB: 32,
+    maxFilesPerSession: 10000,
+    // 10 TiB declared bytes per session and 50 TiB across one user's open sessions.
+    maxSessionBytesGiB: 10240,
+    maxOpenBytesPerUserGiB: 51200,
+    urlExpirySeconds: 3600,
+    clientRequestsPerSecond: 5,
+    moveMaxConcurrency: 10,
+};
+/** Inclusive integer bounds of each numeric app.uploadSessions key. */
+export const UPLOAD_SESSIONS_BOUNDS: Record<
+    Exclude<keyof typeof UPLOAD_SESSIONS_DEFAULTS, "enabled">,
+    { min: number; max: number; unit: string }
+> = {
+    expiryDays: { min: 1, max: 30, unit: "days" },
+    maxOpenSessionsPerUser: { min: 1, max: 200, unit: "sessions" },
+    defaultPartSizeMiB: { min: 5, max: 512, unit: "MiB" },
+    maxFilesPerSession: { min: 1, max: 100000, unit: "files" },
+    maxSessionBytesGiB: { min: 1, max: 1048576, unit: "GiB" },
+    maxOpenBytesPerUserGiB: { min: 1, max: 5242880, unit: "GiB" },
+    urlExpirySeconds: { min: 300, max: 86400, unit: "seconds" },
+    clientRequestsPerSecond: { min: 1, max: 10, unit: "requests per second" },
+    moveMaxConcurrency: { min: 2, max: 20, unit: "concurrent moves" },
+};
+// Retention rules driven by app.uploadSessions.expiryDays. One pair of functions feeds both the record
+// expiry (session heads and file items, via the Lambda environment) and the asset bucket lifecycle
+// rules, so the two cannot drift; infra/test pins them equal. At the default 7 days they return today's
+// values (abort incomplete multipart uploads after 7 days, expire temp-uploads/ after 30 days).
+/** Days a session record outlives its logical expiry before DynamoDB time to live may delete it. */
+export const UPLOAD_SESSIONS_TTL_GRACE_DAYS = 7;
+
 // GPUs each NVIDIA Cosmos 3 job reserves, and therefore the minimum its tier's instance types must
 // carry. The container shards the checkpoint's parameters across the devices the job holds, so the
 // reservation is what makes a multi-GPU instance's memory usable; a tier pointed at a smaller
@@ -1683,6 +1722,96 @@ function resolveAuditSearchConfig(block: { search?: unknown }, config: ConfigPub
     block.search = resolved;
 }
 
+/** Days after which an incomplete multipart upload is aborted on a VAMS-created asset bucket. */
+export function uploadSessionsMultipartAbortDays(expiryDays: number): number {
+    return Math.max(7, expiryDays);
+}
+/** Days after which a staged object under temp-uploads/ expires on a VAMS-created asset bucket. */
+export function uploadSessionsStagedExpiryDays(expiryDays: number): number {
+    return Math.max(30, expiryDays + 7);
+}
+/**
+ * Defaults and validates `app.uploadSessions`: an absent block or key takes its default, so a config.json
+ * from before the feature keeps today's behaviour. An unknown key, a value that is not a whole number in
+ * range, or an `enabled` that is not a JSON boolean is a configuration error. The per-session byte limit
+ * cannot exceed the per-user open byte limit. Exported for the config tests.
+ */
+export function resolveUploadSessionsConfig(config: ConfigPublic): void {
+    const app = config.app as unknown as { uploadSessions?: unknown };
+    if (app.uploadSessions === undefined || app.uploadSessions === null) {
+        app.uploadSessions = {};
+    } else if (typeof app.uploadSessions !== "object" || Array.isArray(app.uploadSessions)) {
+        throw new Error(
+            "Configuration Error: app.uploadSessions must be an object, for example " +
+                '{"enabled": true, "expiryDays": 7}.'
+        );
+    }
+    const block = app.uploadSessions as Record<string, unknown>;
+    const known = Object.keys(UPLOAD_SESSIONS_DEFAULTS);
+    for (const key of Object.keys(block)) {
+        if (!known.includes(key)) {
+            throw new Error(
+                `Configuration Error: app.uploadSessions.${key} is not a known setting. ` +
+                    `Known settings: ${known.join(", ")}.`
+            );
+        }
+    }
+    const resolved: Record<string, unknown> = { ...UPLOAD_SESSIONS_DEFAULTS };
+    if (block.enabled !== undefined && block.enabled !== null) {
+        if (typeof block.enabled !== "boolean") {
+            throw new Error(
+                "Configuration Error: app.uploadSessions.enabled must be true or false (a JSON " +
+                    `boolean), not ${JSON.stringify(block.enabled)}.`
+            );
+        }
+        resolved.enabled = block.enabled;
+    }
+    for (const [key, bound] of Object.entries(UPLOAD_SESSIONS_BOUNDS)) {
+        const value = block[key];
+        if (value === undefined || value === null) {
+            continue;
+        }
+        if (
+            typeof value !== "number" ||
+            !Number.isInteger(value) ||
+            value < bound.min ||
+            value > bound.max
+        ) {
+            throw new Error(
+                `Configuration Error: app.uploadSessions.${key} must be a whole number of ` +
+                    `${bound.unit} between ${bound.min} and ${bound.max}, not ${JSON.stringify(
+                        value
+                    )}.`
+            );
+        }
+        resolved[key] = value;
+    }
+    if ((resolved.maxSessionBytesGiB as number) > (resolved.maxOpenBytesPerUserGiB as number)) {
+        // A default per-session limit above a lowered per-user limit follows the per-user limit; an
+        // explicit one above it is an error.
+        if (block.maxSessionBytesGiB === undefined || block.maxSessionBytesGiB === null) {
+            resolved.maxSessionBytesGiB = resolved.maxOpenBytesPerUserGiB;
+        }
+    }
+    if ((resolved.maxSessionBytesGiB as number) > (resolved.maxOpenBytesPerUserGiB as number)) {
+        throw new Error(
+            `Configuration Error: app.uploadSessions.maxSessionBytesGiB (${resolved.maxSessionBytesGiB}) ` +
+                `cannot exceed app.uploadSessions.maxOpenBytesPerUserGiB (${resolved.maxOpenBytesPerUserGiB}).`
+        );
+    }
+    app.uploadSessions = resolved;
+}
+
+/**
+ * Whether upload sessions are deployed: `app.uploadSessions.enabled`, which getConfig() always resolves.
+ * A config that skipped getConfig() (a unit-test harness) and has no value gets the default, on.
+ */
+export function isUploadSessionsEnabled(config: ConfigPublic): boolean {
+    const value = (config.app as unknown as { uploadSessions?: { enabled?: unknown } })
+        .uploadSessions?.enabled;
+    return typeof value === "boolean" ? value : UPLOAD_SESSIONS_DEFAULTS.enabled;
+}
+
 /**
  * Whether audit log search is deployed: `app.auditLogging.search.enabled`, which getConfig() always
  * resolves. A config that skipped getConfig() (a unit-test harness) and has no value gets the same
@@ -3049,6 +3178,9 @@ export function getConfig(app: cdk.App): Config {
     // off. An absent block or key records reads, so a config.json from before the switch keeps the
     // behaviour. Downloads and exports keep their file-download records either way.
     resolveAuditLoggingConfig(config);
+
+    // Resumable upload sessions (#1528): an absent block deploys with the defaults.
+    resolveUploadSessionsConfig(config);
 
     // Whether http://localhost:3001 is registered as a Cognito callback and logout URL. It exists so a
     // developer running the web front locally can complete a federated sign-in against a deployed
@@ -7408,6 +7540,20 @@ export interface ConfigPublic {
                 maxContainsTerms: number; // contains terms per search (default 3, ceiling 5)
                 handleRetentionMinutes: number; // minutes a search handle (and its contains terms) lives after its last activity (default 60, 5 to 1440)
             };
+        };
+        uploadSessions: {
+            // Resumable, session-tracked uploads (#1528). false = no files table, finaliser queue, alarms,
+            // or UPLOADSESSIONS switch; the asset bucket lifecycle rules keep today's values. Absent = true.
+            enabled: boolean;
+            expiryDays: number; // days until an open session expires, not extendable (default 7, 1 to 30)
+            maxOpenSessionsPerUser: number; // open sessions per user (default 25, 1 to 200)
+            defaultPartSizeMiB: number; // part size of a session file (default 32, 5 to 512)
+            maxFilesPerSession: number; // files per session (default 10000, up to 100000)
+            maxSessionBytesGiB: number; // declared bytes per session (default 10240 = 10 TiB, at most the per-user value)
+            maxOpenBytesPerUserGiB: number; // declared bytes across one user's open sessions (default 51200 = 50 TiB)
+            urlExpirySeconds: number; // lifetime of a presigned part URL (default 3600, 300 to 86400)
+            clientRequestsPerSecond: number; // API rate advertised to clients (default 5, 1 to 10)
+            moveMaxConcurrency: number; // concurrent finaliser moves (default 10, 2 to 20)
         };
         api: {
             apiType: string;

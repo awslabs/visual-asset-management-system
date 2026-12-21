@@ -80,7 +80,7 @@ CoreVAMSStack (root)
   +-- LambdaLayers
   +-- StorageResourcesBuilder (foundation: DynamoDB, S3, SNS, SQS, EventBridge, KMS, CloudWatch)
   |     |
-  |     +-- ResourceNamesBuilder (publishes 78 SSM resource-name parameters)
+  |     +-- ResourceNamesBuilder (publishes 79 SSM resource-name parameters)
   |     +-- AuthBuilder                                     -> storage, resourceNames
   |     +-- ApiBuilder (primary API route Lambda wiring)     -> storage, resourceNames
   |     +-- ApiBuilder2 (secondary API stack: Tags, Tag Types, Auth Constraints, asset history,
@@ -514,6 +514,11 @@ export interface ConfigPublic {
         // auditLogging.recordReads: boolean; absent block or key -> true (resolveAuditLoggingConfig),
         // a non-boolean throws a Configuration Error; globalLambdaEnvironmentsAndPermissions passes it
         // to every Lambda as AUDIT_RECORD_READS, and the backend records reads unless it is "false"
+        // uploadSessions: resumable upload sessions (#1528); enabled (default true) gates the files table
+        // (TTL expiresAt, old-image stream, no GSIs), the finaliser queue and DLQs, three alarms, its SSM
+        // name and the UPLOADSESSIONS switch; expiryDays (7, 1-30) drives the asset bucket abort and
+        // temp-uploads/ expiry rules (max(7, d) and max(30, d + 7)), which equal today's values at 7
+        // (resolveUploadSessionsConfig, isUploadSessionsEnabled)
     };
 }
 

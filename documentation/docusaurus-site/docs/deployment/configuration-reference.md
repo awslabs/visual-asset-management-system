@@ -617,6 +617,31 @@ VAMS creates one Amazon Location Service API key, limited to the map tile and st
 -   **Referer required.** A browser extension, privacy setting, or proxy that strips the `Referer` header from map requests makes the maps fail to load.
 -   **Revoking a leaked key.** Deactivate the key in the Amazon Location Service console, and deploy no change to the key resource until a replacement key ships: the next update writes `NoExpiry` back with `ForceUpdate`, which reactivates a deactivated key. A key's value cannot be changed; a new value needs a new `keyName` in `location-service-nestedStack.ts`, which replaces the key.
 
+## Upload sessions (`app.uploadSessions`)
+
+:::info[Implemented by]
+Nested stack: `infra/lib/nestedStacks/storage/storageBuilder-nestedStack.ts` (the file-item table and the asset bucket lifecycle rules) and `infra/lib/core-stack.ts` (the finaliser queue, the cleanup function, the alarms and the `UPLOADSESSIONS` feature switch). `getConfig()` (`infra/config/config.ts`, `resolveUploadSessionsConfig`) defaults and validates the block.
+:::
+
+Resumable, session-tracked uploads (#1528). An absent block or key takes its default, so a configuration written before this block existed deploys unchanged. A value that is not a whole number in range, an `enabled` that is not a JSON boolean, an unknown key, or a `maxSessionBytesGiB` above `maxOpenBytesPerUserGiB` fails `cdk synth`.
+
+| Key                                          | Type    | Default | Limit        | Meaning                                                                                                                                                                                                          |
+| -------------------------------------------- | ------- | ------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.uploadSessions.enabled`                 | boolean | `true`  | --           | Deploys the session file-item table, the finaliser queue and its dead-letter queue, the cleanup function, the alarms and the `UPLOADSESSIONS` feature switch. `false` creates none of them and omits the switch. |
+| `app.uploadSessions.expiryDays`              | number  | `7`     | 1 to 30      | Days an open session lives from its creation. It cannot be extended.                                                                                                                                             |
+| `app.uploadSessions.maxOpenSessionsPerUser`  | number  | `25`    | 1 to 200     | Open sessions one user may have at once.                                                                                                                                                                         |
+| `app.uploadSessions.defaultPartSizeMiB`      | number  | `32`    | 5 to 512     | Default part size of a session file. Larger files get a larger part so they stay under the 10,000-part limit.                                                                                                    |
+| `app.uploadSessions.maxFilesPerSession`      | number  | `10000` | 1 to 100000  | Files one session may hold.                                                                                                                                                                                      |
+| `app.uploadSessions.maxSessionBytesGiB`      | number  | `10240` | 1 to 1048576 | Declared size of one session (10 TiB by default). At most `maxOpenBytesPerUserGiB`.                                                                                                                              |
+| `app.uploadSessions.maxOpenBytesPerUserGiB`  | number  | `51200` | 1 to 5242880 | Declared size across one user's open sessions (50 TiB by default).                                                                                                                                               |
+| `app.uploadSessions.urlExpirySeconds`        | number  | `3600`  | 300 to 86400 | Lifetime of a presigned part URL.                                                                                                                                                                                |
+| `app.uploadSessions.clientRequestsPerSecond` | number  | `5`     | 1 to 10      | API rate the web and CLI clients are told to stay under.                                                                                                                                                         |
+| `app.uploadSessions.moveMaxConcurrency`      | number  | `10`    | 2 to 20      | Concurrent finaliser moves of staged files into their assets.                                                                                                                                                    |
+
+`expiryDays` also sets two lifecycle rules on the asset buckets VAMS creates: incomplete multipart uploads are aborted after the larger of 7 and `expiryDays` days, and staged files under `temp-uploads/` expire after the larger of 30 and `expiryDays + 7` days. At the default of 7 these are the values the buckets carry without the feature, so the lifecycle configuration does not change; they also apply when `enabled` is `false`. Session records are removed by DynamoDB time to live 7 days after the session expires. External asset buckets get no VAMS lifecycle rule: add an abort-incomplete-multipart-upload rule to them (see the external asset bucket guide).
+
+Turn `enabled` off only after open sessions have ended. Parts of an open session on an external bucket stay until an abort rule applies.
+
 ## Web distribution
 
 :::note[Implemented by]

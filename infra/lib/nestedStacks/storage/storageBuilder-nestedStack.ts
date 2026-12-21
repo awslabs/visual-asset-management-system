@@ -132,6 +132,16 @@ export const ZIP_DOWNLOAD_ASSET_INDEX = "AssetIndex";
 export const AUDIT_LOG_OPEN_QUERIES_INDEX = "OpenQueriesIndex";
 
 /**
+ * Receives of a finaliser queue message before it is dead-lettered. A move is repeat-safe (every step is
+ * conditional), so a few attempts ride out a throttled call; 5 matches the other work queues.
+ */
+export const UPLOAD_SESSION_FINALISER_MAX_RECEIVE_COUNT = 5;
+/** Visibility timeout of the finaliser queue: six times the 5-minute consumer timeout (spec section 12). */
+export const UPLOAD_SESSION_FINALISER_VISIBILITY_TIMEOUT = Duration.minutes(30);
+/** Oldest-message age on the finaliser queue above which the age alarm fires (spec section 12). */
+export const UPLOAD_SESSION_FINALISER_MAX_AGE_ALARM_MINUTES = 30;
+
+/**
  * Top-level auxiliary-bucket prefix of Download as Zip archives. Mirrored as
  * AUXILIARY_PREPARED_DOWNLOADS_PREFIX in backend/backend/common/s3PathPatterns.py.
  */
@@ -183,6 +193,18 @@ export interface storageResources {
         // in the background) run from it in the compliance job Lambda.
         complianceJobQueue: sqs.Queue;
         complianceJobDLQ: sqs.Queue;
+    };
+    // Resumable upload sessions (#1528). Present only when app.uploadSessions.enabled is true; nothing
+    // here exists otherwise. The routes, the finaliser consumer and the stream cleanup function come
+    // in later slices and attach to these resources.
+    uploadSessions?: {
+        // PK uploadId, SK fileId; TTL expiresAt; stream (old image); no GSIs. One item per session file.
+        filesStorageTable: dynamodb.Table;
+        // Work ranges for the move of staged files into their assets, and its dead-letter queue.
+        finaliserQueue: sqs.Queue;
+        finaliserDlq: sqs.Queue;
+        // Dead-letter target of the files table stream's cleanup function (an on-failure destination).
+        streamCleanupDlq: sqs.Queue;
     };
     cloudWatchAuditLogGroups: {
         authentication: logs.LogGroup;
@@ -491,18 +513,34 @@ export function storageResourcesBuilder(
             lifecycleRules: [
                 {
                     enabled: true,
-                    abortIncompleteMultipartUploadAfter: Duration.days(7),
+                    // max(7, app.uploadSessions.expiryDays): 7 at the default, so an existing
+                    // deployment's rule is unchanged. A resumable session lives expiryDays, so an
+                    // incomplete multipart upload must outlive it. Applies whatever
+                    // app.uploadSessions.enabled says, so turning the feature off never shortens it.
+                    abortIncompleteMultipartUploadAfter: Duration.days(
+                        Config.uploadSessionsMultipartAbortDays(
+                            config.app.uploadSessions?.expiryDays ??
+                                Config.UPLOAD_SESSIONS_DEFAULTS.expiryDays
+                        )
+                    ),
                 },
                 // Staged uploads (temp-uploads/<upload tag>/<final key>) that were never finalized: an
                 // upload's record is completable for 7 days and an accepted large file is copied
-                // from its staged object within that window, so the expiry leaves a wide margin. The
+                // from its staged object within that window, so the expiry leaves a wide margin
+                // (max(30, expiryDays + 7) days: 30 at the default). A resumable session's staged
+                // file is held at most expiryDays and its record outlives that by the TTL grace. The
                 // bucket is versioned, so the expiry only writes a delete marker: the noncurrent
                 // expiry reclaims the storage and the expired delete markers go with it. The prefix
                 // is a reserved folder no asset can use.
                 {
                     enabled: true,
                     prefix: Config.UPLOAD_STAGING_PREFIX,
-                    expiration: Duration.days(30),
+                    expiration: Duration.days(
+                        Config.uploadSessionsStagedExpiryDays(
+                            config.app.uploadSessions?.expiryDays ??
+                                Config.UPLOAD_SESSIONS_DEFAULTS.expiryDays
+                        )
+                    ),
                     noncurrentVersionExpiration: Duration.days(1),
                 },
                 {
@@ -1960,6 +1998,131 @@ export function storageResourcesBuilder(
         projectionType: dynamodb.ProjectionType.ALL,
     });
 
+    // Resumable upload sessions (#1528). Built only when app.uploadSessions.enabled is true: with it off
+    // none of these exist and the asset bucket lifecycle rules keep their values (they depend only on
+    // expiryDays, whose default reproduces today's rules).
+    //
+    // UploadSessionFilesStorageTable: one item per file of a session (PK uploadId = the session id,
+    // SK fileId = derived from the normalised relative key). No GSIs: every read is by session. The
+    // session head stays in AssetUploadsStorageTable, which gets no index or other change. expiresAt
+    // (epoch seconds) is the TTL, the session's logical expiry plus UPLOAD_SESSIONS_TTL_GRACE_DAYS, so a
+    // record outlives the cleanup of its S3 state. The stream carries the old image so the cleanup
+    // function can abort the multipart upload and delete the staged object of an item DynamoDB removed.
+    // Encrypted with the shared CMK when app.useKmsCmkEncryption is on (dynamodbDefaultProps); RETAIN
+    // like every VAMS table, auto-named.
+    let uploadSessionResources: storageResources["uploadSessions"] = undefined;
+    if (Config.isUploadSessionsEnabled(config)) {
+        const uploadSessionFilesStorageTable = new dynamodb.Table(
+            scope,
+            "UploadSessionFilesStorageTable",
+            {
+                ...dynamodbDefaultProps,
+                partitionKey: { name: "uploadId", type: dynamodb.AttributeType.STRING },
+                sortKey: { name: "fileId", type: dynamodb.AttributeType.STRING },
+                timeToLiveAttribute: "expiresAt",
+                stream: dynamodb.StreamViewType.OLD_IMAGE,
+            }
+        );
+
+        // Dead-letter queues. A message left in one needs an operator: the alarms below signal it and
+        // the runbook (docs, troubleshooting) says how to redrive it. Moves are repeat-safe.
+        const uploadSessionQueueEncryption = {
+            encryption: kmsEncryptionKey
+                ? sqs.QueueEncryption.KMS
+                : sqs.QueueEncryption.SQS_MANAGED,
+            encryptionMasterKey: kmsEncryptionKey,
+            enforceSSL: true,
+        };
+        const uploadSessionFinaliserDlq = new sqs.Queue(scope, "UploadSessionFinaliserDLQ", {
+            ...uploadSessionQueueEncryption,
+            retentionPeriod: Duration.days(14),
+        });
+        const uploadSessionStreamCleanupDlq = new sqs.Queue(
+            scope,
+            "UploadSessionStreamCleanupDLQ",
+            {
+                ...uploadSessionQueueEncryption,
+                retentionPeriod: Duration.days(14),
+            }
+        );
+        NagSuppressions.addResourceSuppressions(
+            [uploadSessionFinaliserDlq, uploadSessionStreamCleanupDlq],
+            [
+                {
+                    id: "AwsSolutions-SQS3",
+                    reason: "A dead-letter queue is the end of the path: a message here has failed its retries and needs an operator, signalled by the alarm on this queue. A queue behind it would only move the same message.",
+                },
+            ]
+        );
+        // Finaliser queue: one message is a work range {uploadId, afterFileId, limit} of staged files to
+        // move into their assets (not one message per file, so a 100,000-file session is not 100,000
+        // messages). The visibility timeout is six times the 5-minute consumer timeout. Senders are the
+        // session routes' Lambda (a later slice) through an identity policy; no EventBridge rule feeds it,
+        // so its queue policy holds only the TLS-only deny.
+        const uploadSessionFinaliserQueue = new sqs.Queue(scope, "UploadSessionFinaliserQueue", {
+            ...uploadSessionQueueEncryption,
+            visibilityTimeout: UPLOAD_SESSION_FINALISER_VISIBILITY_TIMEOUT,
+            retentionPeriod: Duration.days(14),
+            deadLetterQueue: {
+                queue: uploadSessionFinaliserDlq,
+                maxReceiveCount: UPLOAD_SESSION_FINALISER_MAX_RECEIVE_COUNT,
+            },
+        });
+
+        const uploadSessionAlarmBase = `${config.name}-${config.app.baseStackName}-uploadSession`;
+        new cloudwatch.Alarm(scope, "UploadSessionFinaliserDlqAlarm", {
+            alarmName: `${uploadSessionAlarmBase}FinaliserDLQ`,
+            alarmDescription:
+                "An upload session move range failed its retries and is in the finaliser dead-letter queue. " +
+                "Fix the cause, then redrive the messages to the finaliser queue (a move is safe to repeat).",
+            metric: uploadSessionFinaliserDlq.metricApproximateNumberOfMessagesVisible({
+                period: Duration.minutes(5),
+                statistic: cloudwatch.Stats.MAXIMUM,
+            }),
+            threshold: 0,
+            comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+            evaluationPeriods: 1,
+            treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        });
+        new cloudwatch.Alarm(scope, "UploadSessionFinaliserQueueAgeAlarm", {
+            alarmName: `${uploadSessionAlarmBase}FinaliserQueueAge`,
+            alarmDescription:
+                `The oldest upload session move range has waited more than ${UPLOAD_SESSION_FINALISER_MAX_AGE_ALARM_MINUTES} ` +
+                "minutes in the finaliser queue: the consumer is slow, throttled or stopped. Check its errors and " +
+                "concurrency (app.uploadSessions.moveMaxConcurrency).",
+            metric: uploadSessionFinaliserQueue.metricApproximateAgeOfOldestMessage({
+                period: Duration.minutes(5),
+                statistic: cloudwatch.Stats.MAXIMUM,
+            }),
+            threshold: UPLOAD_SESSION_FINALISER_MAX_AGE_ALARM_MINUTES * 60,
+            comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+            evaluationPeriods: 1,
+            treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        });
+        new cloudwatch.Alarm(scope, "UploadSessionStreamCleanupDlqAlarm", {
+            alarmName: `${uploadSessionAlarmBase}StreamCleanupDLQ`,
+            alarmDescription:
+                "An upload session record was removed by DynamoDB time to live but its multipart upload or " +
+                "staged object could not be cleaned up. The message holds the stream record; abort the " +
+                "upload and delete the staged object by hand (runbook: orphan multipart uploads), then delete it.",
+            metric: uploadSessionStreamCleanupDlq.metricApproximateNumberOfMessagesVisible({
+                period: Duration.minutes(5),
+                statistic: cloudwatch.Stats.MAXIMUM,
+            }),
+            threshold: 0,
+            comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+            evaluationPeriods: 1,
+            treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        });
+
+        uploadSessionResources = {
+            filesStorageTable: uploadSessionFilesStorageTable,
+            finaliserQueue: uploadSessionFinaliserQueue,
+            finaliserDlq: uploadSessionFinaliserDlq,
+            streamCleanupDlq: uploadSessionStreamCleanupDlq,
+        };
+    }
+
     // Executions by OUTPUT asset. An asset's execution history is the union of runs that read it and
     // runs that wrote to it, and the latter cannot be found any other way: a results-only or
     // generate-from-nothing pipeline (inputFileArity 'none') has no input rows at all, so its output
@@ -3145,6 +3308,7 @@ export function storageResourcesBuilder(
             complianceJobQueue: ComplianceJobQueues.queue,
             complianceJobDLQ: ComplianceJobQueues.deadLetterQueue,
         },
+        uploadSessions: uploadSessionResources,
         cloudWatchAuditLogGroups: auditLogGroups,
         eventBridge: {
             orchestrationBus: orchestrationBus,
@@ -3954,6 +4118,13 @@ export function storageResourcesBuilder(
             ? {
                   [RESOURCE_PARAM_KEYS.dynamoTables.auditLogQueriesStorage]:
                       storageResources.dynamo.auditLogQueriesStorageTable.tableName,
+              }
+            : {}),
+        // Only when upload sessions are enabled: the files table does not exist otherwise.
+        ...(storageResources.uploadSessions
+            ? {
+                  [RESOURCE_PARAM_KEYS.dynamoTables.uploadSessionFilesStorage]:
+                      storageResources.uploadSessions.filesStorageTable.tableName,
               }
             : {}),
         // Compliance tables

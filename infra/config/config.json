@@ -575,6 +575,18 @@
                 "handleRetentionMinutes": 60
             }
         },
+        "uploadSessions": {
+            "enabled": true,
+            "expiryDays": 7,
+            "maxOpenSessionsPerUser": 25,
+            "defaultPartSizeMiB": 32,
+            "maxFilesPerSession": 10000,
+            "maxSessionBytesGiB": 10240,
+            "maxOpenBytesPerUserGiB": 51200,
+            "urlExpirySeconds": 3600,
+            "clientRequestsPerSecond": 5,
+            "moveMaxConcurrency": 10
+        },
         "webUi": {
             "optionalBannerHtmlMessage": "",
             "allowUnsafeEvalFeatures": false,

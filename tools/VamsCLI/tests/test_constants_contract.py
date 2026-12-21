@@ -137,6 +137,13 @@ class TestFeatureSwitchMirror:
         assert constants.FEATURE_AUDITLOGSEARCH == "AUDITLOGSEARCH"
         assert "AUDITLOGSEARCH" in declared, "VAMS_APP_FEATURES does not publish AUDITLOGSEARCH"
 
+    def test_upload_sessions_switch_is_published_and_mirrored(self):
+        """FEATURE_UPLOADSESSIONS is the capability marker for resumable upload sessions; the
+        deployment publishes it only while app.uploadSessions.enabled is true."""
+        declared = _enum_members(VAMS_APP_FEATURES_TS.read_text(encoding="utf-8"))
+        assert constants.FEATURE_UPLOADSESSIONS == "UPLOADSESSIONS"
+        assert "UPLOADSESSIONS" in declared, "VAMS_APP_FEATURES does not publish UPLOADSESSIONS"
+
     def test_constants_py_re_exports_the_addon_names(self):
         """Existing `from vamscli.constants import FEATURE_PHYSNA_ADDON` imports keep working."""
         for name, value in vars(addon_constants).items():

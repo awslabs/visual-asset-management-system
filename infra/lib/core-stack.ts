@@ -455,6 +455,13 @@ export class CoreVAMSStack extends cdk.Stack {
                 this.enabledFeatures.push(VAMS_APP_FEATURES.ZIPDOWNLOADS);
             }
 
+            // Resumable upload sessions: the capability marker clients read from /secure-config. Pushed only
+            // when app.uploadSessions.enabled is true; the files table, finaliser queue and alarms follow
+            // the same switch (storageBuilder-nestedStack.ts).
+            if (Config.isUploadSessionsEnabled(props.config)) {
+                this.enabledFeatures.push(VAMS_APP_FEATURES.UPLOADSESSIONS);
+            }
+
             // Build the API stack last (after all registrars have contributed routes).
             //
             // A CloudFront deployment forwards API requests with the origin verification header, which
