@@ -178,6 +178,25 @@ class TestTheBrokerServesRequestsInsideTheWorkspace:
         assert result["status"] == "error" and "leaves the workspace" in result["message"]
         assert not (workspace.parent / "escaped.png").exists()
 
+    @pytest.mark.parametrize("operation, big", [("inpaint", "image"), ("inpaint", "mask"),
+                                                ("style_transfer", "style")])
+    def test_an_image_over_the_pixel_cap_is_refused_before_it_is_decoded(self, workspace, monkeypatch, operation, big):
+        import preprocess
+
+        monkeypatch.setattr(preprocess, "MAX_TOTAL_PIXELS", 10_000)
+        Image.new("RGB", (50, 50), (1, 2, 3)).save(workspace / "textures" / "small.png")
+        Image.new("L", (50, 50), 255).save(workspace / "textures" / "small_mask.png")
+        files = {"image": "textures/small.png", "mask": "textures/small_mask.png", "style": "textures/small.png"}
+        files[big] = {"image": "textures/atlas.png", "mask": "textures/mask.png", "style": "refs/photo_cutout.png"}[big]
+        fake = FakeBedrock()
+        broker = agent_broker.ImageEditBroker(workspace, "us-west-2", client=fake)
+        (workspace / "requests" / "big.json").write_text(json.dumps({
+            "operation": operation, "output": "textures/x.png", **files}), encoding="utf-8")
+        broker.serve_pending()
+        result = json.loads((workspace / "requests" / "big.result.json").read_text(encoding="utf-8"))
+        assert result["status"] == "error" and "may hold at most" in result["message"]
+        assert fake.calls == [] and not (workspace / "textures" / "x.png").exists()
+
     def test_an_operation_not_on_the_list_is_refused(self, workspace):
         broker = agent_broker.ImageEditBroker(workspace, "us-west-2", client=FakeBedrock())
         (workspace / "requests" / "op.json").write_text(json.dumps({
