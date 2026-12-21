@@ -111,7 +111,8 @@ $PYTHON_CMD v2.6_to_v2.7_migration.py --config "$CONFIG_FILE" "${EXTRA_ARGS[@]}"
 MIGRATION_STATUS=${PIPESTATUS[0]}
 
 # Exit 2 with the lifecycle report's summary line: no step failed, and the report lists assets located under
-# temp-uploads/, whose files 2.8.0 deletes. Any other exit 2 (an invalid limit) is a failure.
+# temp-uploads/, whose files 2.8.0 deletes. Any other exit 2 (an invalid limit or any other command-line error) is a
+# failure.
 STAGING_LISTED=0
 if [ "$MIGRATION_STATUS" -eq 2 ] && grep -qF "bucketsAndAssetLifecycleReport: completed; it lists assets located under temp-uploads/" "$LOG_FILE"; then
     STAGING_LISTED=1
@@ -173,9 +174,9 @@ else
     echo "Log file: $LOG_FILE"
     exit "$MIGRATION_STATUS"
 fi
-if [ "$STAGING_LISTED" -eq 1 ]; then
-    exit "$MIGRATION_STATUS"
-fi
 
 echo ""
 echo "Log file: $LOG_FILE"
+if [ "$STAGING_LISTED" -eq 1 ]; then
+    exit "$MIGRATION_STATUS"
+fi

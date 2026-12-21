@@ -208,7 +208,10 @@ describe(`${CURRENT.dir} run_migration.sh footer follows the run mode`, () => {
         expect(listed.stdout).toContain("Watch the vector backfill");
         expect(listed.stdout).not.toContain("Migration failed");
         expect(listed.stdout).not.toContain("completed successfully");
-        // Any other exit 2 (an invalid limit stops the run before it reads anything) is a failure
+        // The run whose report the operator must open prints where its log is
+        expect(listed.stdout).toMatch(/\nLog file: \S+migration_\d{8}_\d{6}\.log\n/);
+        // Any other exit 2 (an invalid limit or any other command-line error stops the run before it reads
+        // anything) is a failure
         const other = runWrapper(CURRENT, 2, ["--execute"]);
         expect(other.status).toBe(2);
         expect(other.stdout).toContain("Migration failed");
@@ -216,7 +219,9 @@ describe(`${CURRENT.dir} run_migration.sh footer follows the run mode`, () => {
         expect(ps1).toContain(
             `($MigrationStatus -eq 2) -and (Select-String -Path $LogFile -SimpleMatch -Quiet -Pattern "${marker}")`
         );
-        expect(ps1).toContain("if ($StagingListed) { exit $MigrationStatus }");
+        // The PowerShell wrapper also prints the log path before it passes the 2 on
+        const stagingExit = ps1.indexOf("if ($StagingListed) { exit $MigrationStatus }");
+        expect(stagingExit).toBeGreaterThan(ps1.lastIndexOf('Write-Host "Log file: $LogFile"'));
     });
 
     it("passes --generate-metadata-for-existing-files through in both wrappers", () => {

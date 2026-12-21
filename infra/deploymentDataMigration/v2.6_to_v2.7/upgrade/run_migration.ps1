@@ -106,7 +106,8 @@ try {
     # The migration's own exit code, passed through on failure.
     $MigrationStatus = $LASTEXITCODE
     # Exit 2 with the lifecycle report's summary line: no step failed, and the report lists assets located under
-    # temp-uploads/, whose files 2.8.0 deletes. Any other exit 2 (an invalid limit) is a failure.
+    # temp-uploads/, whose files 2.8.0 deletes. Any other exit 2 (an invalid limit or any other command-line error)
+    # is a failure.
     $StagingListed = ($MigrationStatus -eq 2) -and (Select-String -Path $LogFile -SimpleMatch -Quiet -Pattern "bucketsAndAssetLifecycleReport: completed; it lists assets located under temp-uploads/")
 
     if (($MigrationStatus -eq 0) -or $StagingListed) {
@@ -165,7 +166,6 @@ try {
         Write-Host "Log file: $LogFile"
         exit $MigrationStatus
     }
-    if ($StagingListed) { exit $MigrationStatus }
 } catch {
     Write-Error "Error running migration: $_"
     exit 1
@@ -173,3 +173,4 @@ try {
 
 Write-Host ""
 Write-Host "Log file: $LogFile"
+if ($StagingListed) { exit $MigrationStatus }
