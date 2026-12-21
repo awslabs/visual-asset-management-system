@@ -12,13 +12,20 @@ SAM2 checkpoint reachable under the MODEL_PATH a run actually uses, which the la
 repoints at the volume it unpacks inputs on.
 """
 
+import hashlib
 import os
 import shutil
+import socket
 import sys
+from urllib.error import URLError
+from urllib.parse import urlparse
 
 import pytest
 
 import vams_bake_models
+
+PRIMARY_HOST = "dl.fbaipublicfiles.com"
+FALLBACK_HOST = "huggingface.co"
 
 
 @pytest.fixture
@@ -26,17 +33,83 @@ def recorded_download(monkeypatch):
     """``download`` replaced by a writer that really creates each file and records each URL.
 
     A stub that recorded without writing would leave every "the model is in the image" assertion below
-    passing against a directory that is empty.
+    passing against a directory that is empty. The pinned SAM2 hash is pointed at the bytes this writer
+    produces, so the checkpoint it writes passes the bake's hash check.
     """
     requested = []
 
-    def fake_download(url, dest):
+    def fake_download(url, dest, **_kwargs):
         requested.append((url, str(dest)))
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(f"bytes-of:{os.path.basename(str(dest))}".encode("utf-8"))
+        return True
 
     monkeypatch.setattr(vams_bake_models, "download", fake_download)
+    fake_checkpoint = f"bytes-of:{vams_bake_models.SAM2_CHECKPOINT_NAME}".encode("utf-8")
+    monkeypatch.setattr(
+        vams_bake_models, "SAM2_CHECKPOINT_SHA256", hashlib.sha256(fake_checkpoint).hexdigest())
     return requested
+
+
+class _FakeResponse:
+    """What ``urlopen`` returns: a context manager with headers and a chunked ``read``.
+
+    ``fail_after`` serves that many bytes and then raises the timeout a stalled host produces
+    mid-transfer, which ``urlopen`` does not wrap in ``URLError``.
+    """
+
+    def __init__(self, body, fail_after=None):
+        self._body = body
+        self._pos = 0
+        self._fail_after = fail_after
+        self.headers = {"Content-Length": str(len(body))}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def read(self, size):
+        end = len(self._body) if self._fail_after is None else self._fail_after
+        if self._pos >= end and self._fail_after is not None:
+            raise socket.timeout("timed out")
+        chunk = self._body[self._pos:min(self._pos + size, end)]
+        self._pos += len(chunk)
+        return chunk
+
+
+@pytest.fixture
+def served(monkeypatch):
+    """``urlopen`` replaced by a table of what each host serves: bytes, a response, or an exception.
+
+    The real ``download`` runs against it, so its error handling is what the tests exercise.
+    """
+    table = {}
+    requested = []
+
+    def fake_urlopen(req, timeout=None):
+        host = urlparse(req.full_url).netloc
+        requested.append(host)
+        outcome = table[host]
+        if isinstance(outcome, BaseException):
+            raise outcome
+        if isinstance(outcome, bytes):
+            return _FakeResponse(outcome)
+        return outcome
+
+    monkeypatch.setattr(vams_bake_models, "urlopen", fake_urlopen)
+    return table, requested
+
+
+GOOD_CHECKPOINT = b"the-published-checkpoint"
+
+
+@pytest.fixture
+def pinned_good_checkpoint(monkeypatch):
+    """Point the pinned hash at ``GOOD_CHECKPOINT``; the real file is 898 MB."""
+    monkeypatch.setattr(
+        vams_bake_models, "SAM2_CHECKPOINT_SHA256", hashlib.sha256(GOOD_CHECKPOINT).hexdigest())
 
 
 @pytest.fixture
@@ -93,13 +166,124 @@ class TestBakeIntoImage:
 
         assert vams_bake_models.SAM2_CHECKPOINT_URL in [url for url, _dest in recorded_download]
 
-    def test_the_archive_build_and_the_bake_share_one_sam2_source(self):
-        """One home for the checkpoint URL, so an archive built for a local debug run and the image
-        cannot end up on different checkpoints."""
+    def test_each_sam2_source_is_declared_once(self):
+        """One home for each checkpoint URL, so the primary and the fallback cannot drift apart
+        inside this module."""
         with open(vams_bake_models.__file__, "r", encoding="utf-8") as handle:
             source = handle.read()
 
-        assert source.count("dl.fbaipublicfiles.com") == 1
+        assert source.count(PRIMARY_HOST) == 1
+        assert source.count(FALLBACK_HOST) == 1
+
+
+@pytest.mark.unit
+class TestSam2CheckpointSources:
+    """The SAM2 checkpoint URL carries no content hash, so the bake pins one and has a second host.
+
+    A single host made every image build fail while that host was down (#1399), and nothing checked
+    that the file it served was the published checkpoint.
+    """
+
+    def test_the_pinned_hash_is_the_published_checkpoints(self):
+        """The value both hosts served when it was pinned: 898083611 bytes, the Hugging Face LFS oid
+        at revision 665f8e2a, and the SHA-256 of the file downloaded from the primary host."""
+        assert vams_bake_models.SAM2_CHECKPOINT_SHA256 == (
+            "2647878d5dfa5098f2f8649825738a9345572bae2d4350a2468587ece47dd318")
+
+    def test_the_primary_is_tried_first_and_hugging_face_second(self):
+        hosts = [urlparse(url).netloc for url in vams_bake_models.SAM2_CHECKPOINT_SOURCES]
+
+        assert hosts == [PRIMARY_HOST, FALLBACK_HOST]
+        for url in vams_bake_models.SAM2_CHECKPOINT_SOURCES:
+            assert url.startswith("https://")
+            assert url.endswith("/" + vams_bake_models.SAM2_CHECKPOINT_NAME)
+
+    def test_a_good_primary_is_used_and_the_fallback_is_not_contacted(
+            self, tmp_path, served, pinned_good_checkpoint):
+        table, requested = served
+        table[PRIMARY_HOST] = GOOD_CHECKPOINT
+
+        dest = vams_bake_models.download_sam2_checkpoint(tmp_path / "model")
+
+        assert dest.read_bytes() == GOOD_CHECKPOINT
+        assert requested == [PRIMARY_HOST]
+
+    def test_a_down_primary_uses_the_fallback(self, tmp_path, served, pinned_good_checkpoint):
+        table, requested = served
+        table[PRIMARY_HOST] = URLError("Name or service not known")
+        table[FALLBACK_HOST] = GOOD_CHECKPOINT
+
+        dest = vams_bake_models.download_sam2_checkpoint(tmp_path / "model")
+
+        assert dest.read_bytes() == GOOD_CHECKPOINT
+        assert requested == [PRIMARY_HOST, FALLBACK_HOST]
+
+    def test_a_primary_that_stalls_mid_transfer_uses_the_fallback(
+            self, tmp_path, served, pinned_good_checkpoint):
+        """The partial file is replaced, not appended to or kept."""
+        table, _requested = served
+        table[PRIMARY_HOST] = _FakeResponse(b"x" * 64, fail_after=10)
+        table[FALLBACK_HOST] = GOOD_CHECKPOINT
+
+        dest = vams_bake_models.download_sam2_checkpoint(tmp_path / "model")
+
+        assert dest.read_bytes() == GOOD_CHECKPOINT
+
+    def test_a_primary_serving_other_bytes_uses_the_fallback(
+            self, tmp_path, served, pinned_good_checkpoint, capsys):
+        table, requested = served
+        table[PRIMARY_HOST] = b"a-different-file"
+        table[FALLBACK_HOST] = GOOD_CHECKPOINT
+
+        dest = vams_bake_models.download_sam2_checkpoint(tmp_path / "model")
+
+        assert dest.read_bytes() == GOOD_CHECKPOINT
+        assert requested == [PRIMARY_HOST, FALLBACK_HOST]
+        assert "SHA-256 mismatch" in capsys.readouterr().out
+
+    def test_a_hash_mismatch_fails_the_build_even_though_the_download_succeeded(
+            self, tmp_path, served, pinned_good_checkpoint, capsys):
+        """Both transfers complete; neither file is the published checkpoint."""
+        table, _requested = served
+        table[PRIMARY_HOST] = b"a-different-file"
+        table[FALLBACK_HOST] = b"another-different-file"
+        model_dir = tmp_path / "model"
+
+        with pytest.raises(SystemExit) as exit_info:
+            vams_bake_models.download_sam2_checkpoint(model_dir)
+
+        assert exit_info.value.code == 1
+        assert not (model_dir / vams_bake_models.SAM2_CHECKPOINT_NAME).exists()
+        out = capsys.readouterr().out
+        assert vams_bake_models.SAM2_CHECKPOINT_SHA256 in out
+
+    def test_both_hosts_down_fails_the_build_naming_both(self, tmp_path, served, capsys):
+        table, _requested = served
+        table[PRIMARY_HOST] = URLError("Connection refused")
+        table[FALLBACK_HOST] = _FakeResponse(b"x" * 64, fail_after=10)
+        model_dir = tmp_path / "model"
+
+        with pytest.raises(SystemExit) as exit_info:
+            vams_bake_models.download_sam2_checkpoint(model_dir)
+
+        assert exit_info.value.code == 1
+        assert not (model_dir / vams_bake_models.SAM2_CHECKPOINT_NAME).exists()
+        error_lines = [line for line in capsys.readouterr().out.splitlines() if "ERROR" in line]
+        assert len(error_lines) == 1
+        assert PRIMARY_HOST in error_lines[0]
+        assert FALLBACK_HOST in error_lines[0]
+
+    def test_the_other_downloads_still_stop_the_build_on_the_first_failure(
+            self, tmp_path, served):
+        """Only the SAM2 checkpoint has a second source; a failed u2net part still exits."""
+        table, _requested = served
+        table["github.com"] = URLError("Connection refused")
+
+        with pytest.raises(SystemExit) as exit_info:
+            vams_bake_models.download(
+                f"{vams_bake_models.U2NET_PART_BASE}/u2aa", tmp_path / "u2net.pth.u2aa")
+
+        assert exit_info.value.code == 1
 
 
 @pytest.mark.unit

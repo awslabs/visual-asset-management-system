@@ -32,17 +32,24 @@ no egress, and a hard failure after the GPU node is already up.
     SAM2 checkpoint        the SAM2 wrapper composes its path from MODEL_PATH
     torch-hub checkpoints  torch.hub reads $TORCH_HOME/hub/checkpoints
 
+The SAM2 checkpoint is the one model here whose URL carries no content hash, so it is pinned by
+SHA-256 and has a second source: a file from either source is kept only when its hash matches.
+
 Stable Diffusion XL is deliberately NOT baked: it is ~7 GB and is still fetched at run time by the
 default object-removal action, so that path is not egress-free regardless. The documented egress-free
 object-removal route is the other action.
 """
 
 import argparse
+import hashlib
 import os
+import socket
 import sys
 import time
+from http.client import HTTPException
 from pathlib import Path
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 # --- what the image reads -------------------------------------------------------------------------
@@ -58,6 +65,14 @@ DEFAULT_IMAGE_TORCH_HUB_DIR = "/root/.cache/torch/hub/checkpoints"
 
 SAM2_CHECKPOINT_NAME = "sam2.1_hiera_large.pt"
 SAM2_CHECKPOINT_URL = "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt"
+# The same file on Hugging Face, pinned to a repository revision. Both sources serve 898083611 bytes
+# with the SHA-256 below.
+SAM2_CHECKPOINT_FALLBACK_URL = (
+    "https://huggingface.co/facebook/sam2.1-hiera-large/resolve/"
+    "665f8e2ad61cf5f53d65644ff27c8ee525124610/sam2.1_hiera_large.pt"
+)
+SAM2_CHECKPOINT_SHA256 = "2647878d5dfa5098f2f8649825738a9345572bae2d4350a2468587ece47dd318"
+SAM2_CHECKPOINT_SOURCES = (SAM2_CHECKPOINT_URL, SAM2_CHECKPOINT_FALLBACK_URL)
 
 # The .pth weights backgroundremover assembles from split parts.
 U2NET_WEIGHT_FILES = ("u2net.pth", "u2netp.pth", "u2net_human_seg.pth")
@@ -85,8 +100,17 @@ TORCH_HUB_CHECKPOINTS = (
 )
 
 
-def download(url: str, dest: Path) -> None:
-    """Download url to dest, reporting progress every 10 percent and exiting non-zero on failure."""
+# Failures of the transfer itself. socket.timeout is TimeoutError from Python 3.10 and a separate
+# OSError subclass before it; a read that times out mid-transfer raises it unwrapped.
+NETWORK_ERRORS = (URLError, HTTPException, ConnectionError, socket.timeout)
+
+
+def download(url: str, dest: Path, exit_on_error: bool = True) -> bool:
+    """Download url to dest, reporting progress every 10 percent.
+
+    A failed transfer exits non-zero, or returns False when exit_on_error is False so the caller can
+    try another source. True means the transfer completed, not that the bytes are the expected ones.
+    """
     print(f"  Downloading {dest.name} ...", flush=True)
     req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
@@ -113,10 +137,23 @@ def download(url: str, dest: Path) -> None:
                                 flush=True,
                             )
                             last_pct = pct
-    except (HTTPError, URLError) as e:
-        print(f"  ERROR downloading {url}: {e}")
-        sys.exit(1)
+    except NETWORK_ERRORS as e:
+        if exit_on_error:
+            print(f"  ERROR downloading {url}: {e}")
+            sys.exit(1)
+        print(f"  Could not download {url}: {e}")
+        return False
     print(f"  Done: {dest.name} ({dest.stat().st_size / 1024 / 1024:.1f} MB)")
+    return True
+
+
+def sha256_of(path: Path) -> str:
+    """The hex SHA-256 of a file, read in 1 MB chunks."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def download_u2net_weights(u2net_dir: Path) -> Path:
@@ -183,11 +220,29 @@ def warm_rembg_sessions(u2net_dir: Path, session_factory=None) -> list:
 
 
 def download_sam2_checkpoint(model_dir: Path) -> Path:
-    """Place the SAM2 checkpoint where the SAM2 wrapper composes its path from MODEL_PATH."""
+    """Place the SAM2 checkpoint where the SAM2 wrapper composes its path from MODEL_PATH.
+
+    Tries each source in turn. A file whose SHA-256 differs from the pinned value is deleted and the
+    next source is tried, so the image never carries an unverified checkpoint. Exits non-zero,
+    naming every host, when no source serves the expected file.
+    """
     model_dir.mkdir(parents=True, exist_ok=True)
     dest = model_dir / SAM2_CHECKPOINT_NAME
-    download(SAM2_CHECKPOINT_URL, dest)
-    return dest
+    for url in SAM2_CHECKPOINT_SOURCES:
+        if download(url, dest, exit_on_error=False):
+            actual = sha256_of(dest)
+            if actual == SAM2_CHECKPOINT_SHA256:
+                print(f"  Verified {dest.name} SHA-256 {actual}")
+                return dest
+            print(f"  SHA-256 mismatch from {url}: expected {SAM2_CHECKPOINT_SHA256}, got {actual}")
+        if dest.exists():
+            dest.unlink()
+    hosts = ", ".join(urlparse(url).netloc for url in SAM2_CHECKPOINT_SOURCES)
+    print(
+        f"  ERROR: no source served {SAM2_CHECKPOINT_NAME} with SHA-256 {SAM2_CHECKPOINT_SHA256}"
+        f" (tried {hosts})"
+    )
+    sys.exit(1)
 
 
 def download_torch_hub_checkpoints(torch_dir: Path) -> list:
