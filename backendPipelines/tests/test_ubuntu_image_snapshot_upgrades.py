@@ -34,6 +34,8 @@ PINNED_GLIBC = {
 SOURCES_FILE = "/tmp/vams-glibc-snapshot.list"
 ONLY_THE_SNAPSHOT = f"-o Dir::Etc::SourceList={SOURCES_FILE} -o Dir::Etc::SourceParts=-"
 SNAPSHOT_URL = re.compile(r"https://snapshot\.ubuntu\.com/ubuntu/(\d{8}T\d{6}Z)")
+# Any URL on the snapshot host, dated or not: selects the step, so an undated one fails the dated-URL check.
+SNAPSHOT_HOST = re.compile(r"https?://snapshot\.ubuntu\.com/")
 
 
 def _instructions(text):
@@ -61,7 +63,7 @@ def _runs(relative):
 
 
 def _snapshot_step(relative):
-    steps = [r for r in _runs(relative) if "snapshot.ubuntu.com" in r]
+    steps = [r for r in _runs(relative) if SNAPSHOT_HOST.search(r)]
     assert len(steps) == 1, f"{relative}: expected one RUN that reads snapshot.ubuntu.com, found {len(steps)}"
     return steps[0]
 
@@ -95,6 +97,6 @@ def test_installed_glibc_packages_are_upgraded_to_the_exact_version_and_checked(
 
 @pytest.mark.parametrize("relative", sorted(PINNED_GLIBC))
 def test_no_other_step_adds_an_apt_source(relative):
-    others = [r for r in _runs(relative) if "snapshot.ubuntu.com" not in r]
+    others = [r for r in _runs(relative) if not SNAPSHOT_HOST.search(r)]
     for run in others:
         assert "sources.list" not in run and "Dir::Etc::Source" not in run, f"{relative}: {run[:120]}"
