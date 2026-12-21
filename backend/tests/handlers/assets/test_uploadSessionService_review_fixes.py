@@ -120,7 +120,8 @@ class TestD3RateCounterSpread:
         item_key = us.rate_limit_item_key("api", "alice", 10)
         stored = env.uploads.get_item(Key=item_key).get("Item")
         assert stored and int(stored["requestCount"]) == 5
-        assert env.uploads.get_item(Key={"uploadId": item_key["uploadId"], "assetId": "VAMS#RATELIMIT"}).get("Item") is None
+        counter_key = {"uploadId": item_key["uploadId"], "assetId": "VAMS#RATELIMIT"}
+        assert env.uploads.get_item(Key=counter_key).get("Item") is None
 
     def test_a_counter_stored_before_the_spread_is_ignored_and_the_period_counts_from_zero(self, env):
         env.uploads.put_item(Item={"uploadId": "RATE#UPLOADSESSION#api#alice#10", "assetId": "VAMS#RATELIMIT",

@@ -95,8 +95,8 @@ class TestAuthorizationTiers:
         sid = env.create()
         env.assets.put_item(Item={"databaseId": DATABASE_ID, "assetId": "other-asset", "bucketId": "bucket-1"})
         FakeEnforcer.checks = []
-        env.call("POST", f"/uploads/sessions/{sid}/files", {"files": [small_file()], "assetId": "other-asset",
-                                                             "databaseId": "other-db"})
+        env.call("POST", f"/uploads/sessions/{sid}/files",
+                 {"files": [small_file()], "assetId": "other-asset", "databaseId": "other-db"})
         asset_checks = [c for c in FakeEnforcer.checks if c[0] == "asset"]
         assert asset_checks and {c[1] for c in asset_checks} == {ASSET_ID}
 
@@ -205,7 +205,8 @@ class TestListAndGet:
         FakeEnforcer.deny_asset_actions = {"GET", "POST"}
         assert env.call("POST", f"/uploads/sessions/{sid}/cancel")[0] == 202
 
-    def test_the_old_delete_routes_are_gone(self, env):
+    def test_the_handler_answers_an_old_delete_route_with_its_unknown_method_400(self, env):
+        # Handler level only: API Gateway has no DELETE route here and answers 403 before the handler runs.
         sid = env.create()
         assert env.call("DELETE", f"/uploads/sessions/{sid}")[0] == 400
         assert env.call("DELETE", f"/uploads/sessions/{sid}/files/{'a' * 26}")[0] == 400
@@ -300,7 +301,8 @@ class TestRequestValidation:
         assert env.call("POST", path, {"files": [small_file(f"f{i}.txt") for i in range(201)]})[0] == 400
         assert env.call("POST", path, {"files": [{"relativeKey": "/../x", "sizeBytes": 1}]})[0] == 400
         assert env.call("POST", path, {"files": [{"relativeKey": "/a.txt", "sizeBytes": -1}]})[0] == 400
-        assert env.call("POST", path, {"files": [{"relativeKey": "/a.txt", "sizeBytes": 1, "clientFileId": "a b"}]})[0] == 400
+        body = {"files": [{"relativeKey": "/a.txt", "sizeBytes": 1, "clientFileId": "a b"}]}
+        assert env.call("POST", path, body)[0] == 400
 
     def test_a_client_file_id_is_kept_for_correlation_only(self, env):
         sid = env.create()
@@ -310,7 +312,8 @@ class TestRequestValidation:
 
     def test_the_file_id_is_derived_from_the_final_key_so_two_spellings_collide(self, env):
         sid = env.create()
-        result = env.register(sid, [{"relativeKey": "/a.txt", "sizeBytes": 1}, {"relativeKey": "a.txt", "sizeBytes": 1}])
+        result = env.register(sid, [{"relativeKey": "/a.txt", "sizeBytes": 1},
+                                    {"relativeKey": "a.txt", "sizeBytes": 1}])
         assert result[0]["fileId"] == result[1]["fileId"] and result[1]["status"] in ("exists", "registered")
 
     def test_unknown_methods_and_bodies_are_refused(self, env):

@@ -129,6 +129,8 @@ sqs = boto3.client('sqs', config=s3_config)
 sfn_client = boto3.client('stepfunctions', config=Config(retries={'max_attempts': 5, 'mode': 'adaptive'}))
 logger = safeLogger(service_name="UploadFile")
 
+UNSUPPORTED_EXTENSION_MESSAGE = "Files contain an unsupported file extension"
+
 # Constants
 UPLOAD_EXPIRATION_DAYS = 7  # TTL for upload records and S3 multipart uploads
 MAX_PART_SIZE = 150 * 1024 * 1024  # 150MB per part
@@ -1650,7 +1652,7 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
     estimated_response_bytes = UPLOAD_RESPONSE_BASE_OVERHEAD_BYTES
     for file in request_model.files:
         if not validateUnallowedFileExtensionAndContentType(file.relativeKey, ""):
-            raise VAMSGeneralErrorResponse(f"Files contain an unsupported file extension")
+            raise VAMSGeneralErrorResponse(UNSUPPORTED_EXTENSION_MESSAGE)
 
         # Validate the extension of an asset preview and of a .previewFile. file
         if uploadType == "assetPreview" or is_preview_file(file.relativeKey):
@@ -3571,7 +3573,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             'body': json.dumps({'message': str(v)})
         }
     except VAMSGeneralErrorResponse as v:
-        logger.exception(f"VAMS error: {v}")
+        if UNSUPPORTED_EXTENSION_MESSAGE in str(v):
+            # A refused file type is the caller's input, not a fault: WARNING like the session path
+            logger.warning(f"Upload refused: {v}")
+        else:
+            logger.exception(f"VAMS error: {v}")
         
         # Check if this is a rate limit error
         if "Rate limit exceeded" in str(v):

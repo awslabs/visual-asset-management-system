@@ -260,7 +260,8 @@ class TestFileComplete:
     def test_no_such_upload_after_the_object_landed_counts_as_success(self, env, monkeypatch):
         sid, fid = _setup(env)
         item = self._upload(env, sid, fid)
-        parts = env.s3.list_parts(Bucket=item["stagedBucket"], Key=item["stagedKey"], UploadId=item["s3UploadId"])["Parts"]
+        parts = env.s3.list_parts(Bucket=item["stagedBucket"], Key=item["stagedKey"],
+                                  UploadId=item["s3UploadId"])["Parts"]
         env.s3.complete_multipart_upload(Bucket=item["stagedBucket"], Key=item["stagedKey"],
                                          UploadId=item["s3UploadId"],
                                          MultipartUpload={"Parts": [{"PartNumber": p["PartNumber"], "ETag": p["ETag"]}

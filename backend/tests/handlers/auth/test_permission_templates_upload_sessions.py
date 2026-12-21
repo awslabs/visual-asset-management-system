@@ -88,7 +88,7 @@ class TestTemplates:
 
     def test_the_database_user_template_is_unchanged_by_upload_sessions(self):
         before = subprocess.run(["git", "-C", str(REPO_ROOT), "show",
-                                 f"{PRE_SESSIONS_COMMIT}:documentation/permissionsTemplates/database-user.json"],
+                                 PRE_SESSIONS_COMMIT + ":documentation/permissionsTemplates/database-user.json"],
                                 capture_output=True, text=True)
         if before.returncode != 0:  # a shallow checkout without that commit
             pytest.skip("the pre-sessions commit is not available")
@@ -102,7 +102,7 @@ class TestRoleBuiltFromTheOlderDatabaseUserTemplate:
     @pytest.fixture(scope="class")
     def older(self):
         shown = subprocess.run(["git", "-C", str(REPO_ROOT), "show",
-                                f"{PRE_SESSIONS_COMMIT}:documentation/permissionsTemplates/database-user.json"],
+                                PRE_SESSIONS_COMMIT + ":documentation/permissionsTemplates/database-user.json"],
                                capture_output=True, text=True)
         if shown.returncode != 0:
             pytest.skip("the pre-sessions commit is not available")

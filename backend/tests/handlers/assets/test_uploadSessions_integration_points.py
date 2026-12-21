@@ -9,7 +9,6 @@ import os
 import time
 from unittest.mock import MagicMock
 
-import boto3
 import pytest
 from boto3.dynamodb.types import TypeSerializer
 from moto import mock_aws
@@ -92,7 +91,8 @@ class TestLegacyGuards:
         monkeypatch.setattr(uf, "CasbinEnforcer", Allow)
         monkeypatch.setattr(uf, "asset_upload_table", table)
         monkeypatch.setattr(uf, "get_asset_details", lambda d, a: {"databaseId": d, "assetId": a, "bucketId": "b"})
-        event = {"pathParameters": {"uploadId": SESSION}, "queryStringParameters": {"assetId": "a1", "databaseId": "db-a"},
+        event = {"pathParameters": {"uploadId": SESSION},
+                 "queryStringParameters": {"assetId": "a1", "databaseId": "db-a"},
                  "requestContext": {"http": {"method": "GET", "path": f"/uploads/{SESSION}"}}}
         monkeypatch.setattr(uf, "claims_and_roles", {"tokens": ["alice"]}, raising=False)
         assert uf.get_upload_status(event)["statusCode"] == 200
@@ -113,7 +113,8 @@ class TestRouteCollisions:
         (f"/uploads/sessions/{SESSION}/files/complete", "/uploads/sessions/{uploadId}/files/complete"),
         (f"/uploads/sessions/{SESSION}/cancel", "/uploads/sessions/{uploadId}/cancel"),
         (f"/uploads/sessions/{SESSION}/files/{'a' * 26}/skip", "/uploads/sessions/{uploadId}/files/{fileId}/skip"),
-        (f"/uploads/sessions/{SESSION}/files/{'a' * 26}/complete", "/uploads/sessions/{uploadId}/files/{fileId}/complete"),
+        (f"/uploads/sessions/{SESSION}/files/{'a' * 26}/complete",
+         "/uploads/sessions/{uploadId}/files/{fileId}/complete"),
         (f"/uploads/sessions/{SESSION}/files/{'a' * 26}/parts/urls",
          "/uploads/sessions/{uploadId}/files/{fileId}/parts/urls"),
         (f"/uploads/sessions/{SESSION}/parts/urls", "/uploads/sessions/{uploadId}/parts/urls"),
@@ -213,8 +214,8 @@ class TestStreamCleanup:
 
         monkeypatch.setattr(cleanup.us, "cleanup_file_item", lambda s3, i: i["fileId"] != "b" * 26 and True)
         monkeypatch.setattr(cleanup, "log_action", MagicMock())
-        result = cleanup.lambda_handler({"Records": [_stream_record(bad, sequence="9"), _stream_record(item, sequence="10")]},
-                                        MagicMock())
+        records = [_stream_record(bad, sequence="9"), _stream_record(item, sequence="10")]
+        result = cleanup.lambda_handler({"Records": records}, MagicMock())
         assert result == {"batchItemFailures": [{"itemIdentifier": "9"}]}
 
     def test_a_record_without_a_usable_image_is_skipped_not_retried_forever(self, env, monkeypatch):

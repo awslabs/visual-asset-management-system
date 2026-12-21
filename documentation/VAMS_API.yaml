@@ -8472,7 +8472,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /uploads/sessions/{uploadId}/cancel:
         post:
             summary: "Cancel an upload session."
-            description: "Marks the session CANCELLED, aborts every multipart upload, deletes the staged objects and shortens the file items' retention to about an hour; a delayed second pass re-verifies. Needs only API access to this route and being the requester (no permission on the asset), so a user whose asset access was revoked can still free their storage, and any role that can create a session can end its own. Files an autoMove session already moved stay in the asset. Repeating it is a no-op."
+            description: "Marks the session CANCELLED, aborts every multipart upload, deletes the staged objects and shortens the file items' retention to about an hour; a delayed second pass re-verifies. Needs only API access to this route and being the requester (no permission on the asset), so a user whose asset access was revoked can still free their storage, and any role that can create a session can end its own. Files an autoMove session already moved stay in the asset. Repeating it is a no-op. On a session that is already finished, failed or expired it answers 202 with the session's current status (EXPIRED for an expired one) and changes nothing; it is the one session route that does not answer 410 for an expired session."
             parameters:
                 - name: "uploadId"
                   in: path
@@ -8483,7 +8483,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                     pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             responses:
                 "202":
-                    description: "Cancelled. cleanup is complete or continuing."
+                    description: "Cancelled, or the session was already COMPLETED, COMPLETED_WITH_ERRORS, FAILED or EXPIRED (the body carries that status). Cleanup is complete or continuing."
                     content:
                         application/json:
                             schema:

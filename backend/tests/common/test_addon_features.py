@@ -106,7 +106,8 @@ def test_the_natural_language_search_route_is_listed_only_when_the_deployment_en
     assert not listed()
     monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, CORE_FEATURE_AUDIT_LOG_SEARCH)
     assert not listed()  # another core switch does not stand in for it
-    monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, f"{CORE_FEATURE_AUDIT_LOG_SEARCH},{CORE_FEATURE_VECTOR_SEARCH}")
+    both = ",".join([CORE_FEATURE_AUDIT_LOG_SEARCH, CORE_FEATURE_VECTOR_SEARCH])
+    monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, both)
     assert listed()
 
 
@@ -122,7 +123,7 @@ def test_the_audit_routes_are_listed_only_when_the_deployment_enabled_search(mon
     assert audit_paths() == set()
     monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, "PHYSNA_ADDON")
     assert audit_paths() == set()
-    monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, f"PHYSNA_ADDON,{CORE_FEATURE_AUDIT_LOG_SEARCH}")
+    monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, ",".join(["PHYSNA_ADDON", CORE_FEATURE_AUDIT_LOG_SEARCH]))
     assert len(audit_paths()) == 4
 
 

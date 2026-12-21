@@ -16,9 +16,13 @@ Every route is bounded: 20 seconds of work in the 29 second API limit, 5 MiB of 
 
 Per-user call counters are items of the uploads table (`RATE#UPLOADSESSION#<scope>#<caller>#<period>`), one atomic conditional update each, failing closed. Their sort key is one of 16 values (`VAMS#RATELIMIT#00` to `#15`, a stable hash of the item name), because the table's asset index uses that attribute as its hash key and one shared value would put every counter write on one index partition. The older upload limiter keeps `VAMS#RATELIMIT`. Counters written under the unspread key by an earlier build are not read again and expire with their period, so the first period after an upgrade counts from zero.
 
+## Turning the feature off and on
+
+Setting `app.uploadSessions.enabled` to `false` removes the finaliser queue, both dead-letter queues, the alarms, both Lambda functions and the stream mapping, and orphans the retained file-item table. Setting it back to `true` creates a new table with a new generated name and does not adopt the old one, so in-flight sessions are lost: a session created before the switch-off still lists on `GET /uploads/sessions` with its file count, its file list is empty, and its staged objects stay until the bucket lifecycle rules remove them. While the feature is off, `POST /uploads/sessions` answers `403` from API Gateway and `GET /uploads/sessions` falls to `GET /uploads/{uploadId}` and answers `400`. See the configuration reference for the operator steps.
+
 ## Expiry and cleanup
 
-1.  Every session call compares `sessionExpiresAt` with the clock; the call that notices expiry reconciles the session within its time budget (the next call continues).
+1.  Every session call compares `sessionExpiresAt` with the clock; the call that notices expiry reconciles the session within its time budget (the next call continues). Every session route answers `410` with `code: SESSION_EXPIRED` for an expired session except cancel (`_load_session(..., allow_expired=True)`), which answers `202` with `status: EXPIRED` and changes nothing.
 2.  Create and list reconcile the caller's own expired sessions, at most five.
 3.  S3 lifecycle rules on VAMS-created asset buckets abort incomplete multipart uploads after `max(7, expiryDays)` days and expire `temp-uploads/` after `max(30, expiryDays + 7)` days. An external bucket needs its own abort rule.
 4.  DynamoDB time to live removes head and file records 7 days after the logical expiry.

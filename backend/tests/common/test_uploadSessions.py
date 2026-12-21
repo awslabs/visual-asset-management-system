@@ -262,7 +262,8 @@ class TestS3Cleanup:
         s3.create_bucket(Bucket="stage-bucket")
         s3.create_multipart_upload(Bucket="stage-bucket", Key="staged/k")
         item = {"stagedBucket": "stage-bucket", "stagedKey": "staged/k", "state": "PENDING", "s3Creation": "creating"}
-        assert us.cleanup_file_item(s3, item) and s3.list_multipart_uploads(Bucket="stage-bucket").get("Uploads", []) == []
+        assert us.cleanup_file_item(s3, item)
+        assert s3.list_multipart_uploads(Bucket="stage-bucket").get("Uploads", []) == []
 
     def test_nothing_is_called_for_a_file_that_never_reached_s3_or_already_landed(self):
         class Boom:

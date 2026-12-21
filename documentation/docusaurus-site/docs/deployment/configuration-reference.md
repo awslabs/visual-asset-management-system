@@ -647,9 +647,10 @@ Turn `enabled` off only after open sessions have ended. Parts of an open session
 Setting `enabled` to `false` on a deployed stack removes the feature's resources from the stack in different ways:
 
 -   The file-item table is **orphaned, not deleted**: like every VAMS table it has a retain policy, so it stays in the account with its data but is no longer part of the stack.
--   The finaliser queue, both dead-letter queues, the three alarms, the resource-name parameter and the `UPLOADSESSIONS` switch are **deleted**. Messages still in the queues are lost.
+-   The finaliser queue, both dead-letter queues, the three alarms, both Lambda functions with their roles and the table stream mapping, the resource-name parameter and the `UPLOADSESSIONS` switch are **deleted**. Messages still in the queues are lost.
+-   While the feature is off, `POST /uploads/sessions` answers `403` from API Gateway, and `GET /uploads/sessions` is served by the older `GET /uploads/{uploadId}` route and answers `400`.
 
-Setting `enabled` back to `true` creates a **new, empty** file-item table with a new automatically generated name. The retained table is not adopted: its items are not visible to the new deployment, and it keeps costing storage until you delete it. Sessions that were open when the feature was turned off cannot be resumed after it is turned on again. Let open sessions end first, and delete the orphaned table once you no longer need its data.
+Setting `enabled` back to `true` creates a **new, empty** file-item table with a new automatically generated name. The retained table is not adopted: its items are not visible to the new deployment, and it keeps costing storage until you delete it. Sessions that were open when the feature was turned off are lost: they cannot be resumed after it is turned on again, `GET /uploads/sessions` still lists them with their file count but their file list is empty (the new table holds none of their files), and their staged objects stay in the bucket until the lifecycle rules above remove them. Let open sessions end first, and delete the orphaned table once you no longer need its data.
 :::
 
 ## Web distribution

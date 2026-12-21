@@ -43,7 +43,10 @@ _MODULE_PATH = os.path.join(
 
 
 class _RecordingLogger:
-    """Stand-in for the module's safeLogger; the helper reports a refusal through ``warning`` (an error would page the alarm owners for a user's file name)."""
+    """Stand-in for the module's safeLogger; the helper reports a refusal through ``warning``.
+
+    An error would page the alarm owners for a user's file name.
+    """
 
     def __init__(self):
         self.errors = []

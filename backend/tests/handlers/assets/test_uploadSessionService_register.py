@@ -138,6 +138,7 @@ class TestRegister:
 
     def test_one_audit_record_per_file(self, env):
         session = _session(env)
-        env.register(session, [small_file("a.txt"), small_file("b.txt"), {"relativeKey": "/preview/c.txt", "sizeBytes": 1}])
+        env.register(session, [small_file("a.txt"), small_file("b.txt"),
+                               {"relativeKey": "/preview/c.txt", "sizeBytes": 1}])
         actions = [c.args[1] for c in env.audit.call_args_list if len(c.args) > 1]
         assert actions.count("uploadSessionFilesRegister") == 3
