@@ -49,6 +49,10 @@ export class FileIndexPartitionIndexConstruct extends Construct {
                 },
             },
             physicalResourceId: cr.PhysicalResourceId.of(indexName),
+            // Deliberate: the create is idempotent, so a redeploy over an existing index is not an error. It also
+            // means a table created before the index name carried the key hash keeps its earlier `db_asset_idx`
+            // (Glue answers AlreadyExists for the same keys under the new name, and no second index is added).
+            // Nothing reads the index name; Glue chooses the index by the partition keys of a query.
             ignoreErrorCodesMatching: "AlreadyExistsException",
         };
 
