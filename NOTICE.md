@@ -942,22 +942,23 @@ This software includes third party software subject to the following copyrights:
 | mcp               | 2.3.0   | MIT          |
 | mcp-types         | 2.3.0   | MIT          |
 | annotated-types   | 0.8.0   | MIT          |
-| anyio             | 4.15.1  | MIT          |
-| click             | 8.5.0   | BSD-3-Clause |
+| anyio             | 4.16.0  | MIT          |
+| click             | 8.5.1   | BSD-3-Clause |
 | h11               | 0.16.0  | MIT          |
-| httpcore2         | 2.16.0  | BSD-3-Clause |
-| httpx2            | 2.16.0  | BSD-3-Clause |
-| idna              | 3.20    | BSD-3-Clause |
-| opentelemetry-api | 1.45.1  | Apache-2.0   |
-| pydantic          | 2.14.1  | MIT          |
-| pydantic_core     | 2.50.1  | MIT          |
+| httpcore2         | 2.18.1  | BSD-3-Clause |
+| httpx2            | 2.18.1  | BSD-3-Clause |
+| idna              | 3.22    | BSD-3-Clause |
+| opentelemetry-api | 1.46.1  | Apache-2.0   |
+| pydantic          | 2.14.4  | MIT          |
+| pydantic_core     | 2.50.5  | MIT          |
 | PyJWT             | 2.15.1  | MIT          |
-| python-multipart  | 0.0.32  | Apache-2.0   |
-| sse-starlette     | 3.6.0   | BSD-3-Clause |
+| python-multipart  | 0.0.34  | Apache-2.0   |
+| sse-starlette     | 3.8.0   | BSD-3-Clause |
 | starlette         | 1.10.0  | BSD-3-Clause |
 | truststore        | 0.10.5  | MIT          |
-| typing-inspection | 0.4.4   | MIT          |
-| uvicorn           | 0.54.0  | BSD-3-Clause |
+| typing-inspection | 0.4.5   | MIT          |
+| typing_extensions | 4.16.0  | PSF-2.0      |
+| uvicorn           | 0.56.0  | BSD-3-Clause |
 
 **Release Automation Python Development Dependencies (with their dependencies)**
 
@@ -965,15 +966,15 @@ This software includes third party software subject to the following copyrights:
 | :----------------- | :--------- | :------------------------- |
 | pytest             | 9.2.0      | MIT                        |
 | moto               | 5.2.5      | Apache-2.0                 |
-| certifi            | 2026.10.23 | MPL-2.0                    |
+| certifi            | 2026.11.20 | MPL-2.0                    |
 | cffi               | 2.1.1      | MIT-0                      |
-| charset-normalizer | 3.5.2      | MIT                        |
-| cryptography       | 50.0.2     | Apache-2.0 OR BSD-3-Clause |
+| charset-normalizer | 3.5.3      | MIT                        |
+| cryptography       | 51.0.1     | Apache-2.0 OR BSD-3-Clause |
 | docker             | 7.2.0      | Apache-2.0                 |
-| idna               | 3.20       | BSD-3-Clause               |
+| idna               | 3.22       | BSD-3-Clause               |
 | iniconfig          | 2.3.1      | MIT                        |
 | MarkupSafe         | 3.0.4      | BSD-3-Clause               |
-| packaging          | 26.3       | Apache-2.0 OR BSD-2-Clause |
+| packaging          | 26.4       | Apache-2.0 OR BSD-2-Clause |
 | pluggy             | 1.7.0      | MIT                        |
 | py-partiql-parser  | 0.6.3      | MIT                        |
 | pycparser          | 3.12       | BSD-3-Clause               |
@@ -981,13 +982,13 @@ This software includes third party software subject to the following copyrights:
 | requests           | 2.34.2     | Apache-2.0                 |
 | responses          | 0.26.3     | Apache-2.0                 |
 | Werkzeug           | 3.1.9      | BSD-3-Clause               |
-| xmltodict          | 1.0.4      | MIT                        |
+| xmltodict          | 1.1.1      | MIT                        |
 
 **Release Automation CDK Pipeline (NPM, `tools/VamsReleaseAutomation/cicd/pipeline`)**
 
 | Package     | Version  | License       |
 | :---------- | :------- | :------------ |
-| aws-cdk-lib | 2.275.0  | Apache-2.0    |
+| aws-cdk-lib | 2.279.0  | Apache-2.0    |
 | cdk-nag     | 2.38.2   | Apache-2.0    |
 | constructs  | 10.8.1   | Apache-2.0    |
 | yaml        | 2.9.1    | ISC           |
@@ -995,7 +996,7 @@ This software includes third party software subject to the following copyrights:
 | @types/node | 22.20.5  | MIT           |
 | aws-cdk     | 2.1146.1 | Apache-2.0    |
 | jest        | 30.5.2   | MIT           |
-| minimatch   | 11.0.1   | BlueOak-1.0.0 |
+| minimatch   | 11.0.10  | BlueOak-1.0.0 |
 | ts-jest     | 29.4.15  | MIT           |
 | ts-node     | 10.9.2   | MIT           |
 | typescript  | 5.9.3    | Apache-2.0    |
