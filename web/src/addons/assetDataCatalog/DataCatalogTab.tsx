@@ -45,6 +45,7 @@ import {
     UNKNOWN_FAILURE_REASON_TEXT,
     databasePageHref,
     nextPollDelayMs,
+    noTableRootFilesText,
 } from "./constants";
 
 const FILE_INDEX = "file_index";
@@ -373,6 +374,11 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                         <Box color="text-body-secondary">
                             {`This ${Synonyms.asset} has no file that Asset Data Catalog reads as a table. The file_index table below lists its files and can be queried.`}
                         </Box>
+                        {status.noTableReason === "dataFilesAtAssetRoot" && (
+                            <Box color="text-body-secondary">
+                                {noTableRootFilesText(status.rootDataFileCount, Synonyms.asset)}
+                            </Box>
+                        )}
                     </SpaceBetween>
                 </Container>
             )}
