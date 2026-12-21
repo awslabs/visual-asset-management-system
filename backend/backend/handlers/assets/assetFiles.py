@@ -3743,6 +3743,7 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
         raise
     except ClientError as e:
         # Handle any ClientError from list_object_versions
+        raise_if_storage_access_denied(e, "a file move destination check")
         logger.exception(f"Error checking destination file versions: {e}")
         raise VAMSGeneralErrorResponse("Error checking destination file.")
     except Exception as e:
