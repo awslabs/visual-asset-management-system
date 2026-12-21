@@ -13,7 +13,7 @@ os.environ.setdefault("S3_ASSET_BUCKETS_STORAGE_TABLE_NAME", "test-s3-buckets-ta
 os.environ.setdefault("ASSET_UPLOAD_TABLE_NAME", "test-asset-upload-table")
 
 from backend.backend.handlers.assets import uploadSessionService as svc  # noqa: E402
-from backend.tests.uploadSessionHarness import ALICE, ASSET_ID, DATABASE_ID, SessionEnv, small_file  # noqa: E402
+from backend.tests.uploadSessionHarness import ASSET_ID, DATABASE_ID, SessionEnv  # noqa: E402
 
 MIB = 1024 * 1024
 
