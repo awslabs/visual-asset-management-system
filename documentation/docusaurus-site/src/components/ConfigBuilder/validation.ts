@@ -620,12 +620,18 @@ function pclWeightsKeyIsValid(key: string): boolean {
     );
 }
 
-/** True when the name is a valid general purpose S3 bucket name (3 to 63 characters, lowercase letters, digits, hyphens and periods). */
+/**
+ * True when the name is a valid general purpose S3 bucket name (3 to 63 characters, lowercase letters, digits,
+ * hyphens and periods, no IP address form, none of the prefixes and suffixes Amazon S3 reserves). Mirrors
+ * isValidS3BucketName in config.ts.
+ */
 function isValidS3BucketName(name: string): boolean {
     return (
         /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(name) &&
         !name.includes("..") &&
-        !/^\d{1,3}(\.\d{1,3}){3}$/.test(name)
+        !/^\d{1,3}(\.\d{1,3}){3}$/.test(name) &&
+        !/^(xn--|sthree-|amzn-s3-demo-)/.test(name) &&
+        !/(-s3alias|--ol-s3|\.mrap|--x-s3|--table-s3)$/.test(name)
     );
 }
 
