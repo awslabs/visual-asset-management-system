@@ -194,36 +194,6 @@ def _table_summaries(table_records: List[Dict[str, Any]]) -> List[Dict[str, str]
     return sorted(summaries, key=lambda item: (item["table"] != FILE_INDEX_TABLE, item["table"]))
 
 
-_DATABASE_CACHE_SECONDS = 60
-_database_cache: Dict[str, Tuple[float, str]] = {}
-
-
-def _database_created_at() -> str:
-    """The Glue database's creation time, cached for ``_DATABASE_CACHE_SECONDS`` in this container (one ``GetDatabase``
-    a minute at most, however many status reads). A failure is not cached and raises."""
-    name = _env("ASSET_DATA_CATALOG_GLUE_DATABASE")
-    now = _now_epoch()
-    cached = _database_cache.get(name)
-    if cached and now - cached[0] < _DATABASE_CACHE_SECONDS:
-        return cached[1]
-    created = current_catalog_instance_id(glue_client, name)
-    _database_cache[name] = (now, created)
-    return created
-
-
-def _database_check(record: Optional[dict]) -> Tuple[Optional[str], bool]:
-    """``(created_at, unreadable)`` for an ``enabled`` record that has a commit; ``(None, False)`` otherwise, so a
-    status that cannot depend on the database makes no Glue call. A read that fails reports ``unreadable``: the status
-    is then ``building``, not a ``ready`` nobody checked."""
-    if not record or record.get("state") != STATE_ENABLED or not record.get("lastCatalogCompletedAt"):
-        return None, False
-    try:
-        return _database_created_at(), False
-    except Exception as error:  # noqa: BLE001 - reported as an unconfirmed status
-        logger.warning(f"The Glue database could not be read for the status: {exception_log_summary(error)}")
-        return None, True
-
-
 # The file extensions the catalog pipeline reads as table data (``_EXTENSION_KINDS`` of ``catalogInference.py``; a
 # test ties the two). A file with one of them directly at the asset root forms no table.
 ROOT_DATA_FILE_EXTENSIONS = (".parquet", ".csv", ".jsonl", ".ndjson", ".mcap", ".bag")
@@ -254,6 +224,36 @@ def _root_data_file_count(row: Dict[str, Any]) -> int:
         if name and dot > 0 and name[dot:].lower() in ROOT_DATA_FILE_EXTENSIONS:
             count += 1
     return count
+
+
+_DATABASE_CACHE_SECONDS = 60
+_database_cache: Dict[str, Tuple[float, str]] = {}
+
+
+def _database_created_at() -> str:
+    """The Glue database's creation time, cached for ``_DATABASE_CACHE_SECONDS`` in this container (one ``GetDatabase``
+    a minute at most, however many status reads). A failure is not cached and raises."""
+    name = _env("ASSET_DATA_CATALOG_GLUE_DATABASE")
+    now = _now_epoch()
+    cached = _database_cache.get(name)
+    if cached and now - cached[0] < _DATABASE_CACHE_SECONDS:
+        return cached[1]
+    created = current_catalog_instance_id(glue_client, name)
+    _database_cache[name] = (now, created)
+    return created
+
+
+def _database_check(record: Optional[dict]) -> Tuple[Optional[str], bool]:
+    """``(created_at, unreadable)`` for an ``enabled`` record that has a commit; ``(None, False)`` otherwise, so a
+    status that cannot depend on the database makes no Glue call. A read that fails reports ``unreadable``: the status
+    is then ``building``, not a ``ready`` nobody checked."""
+    if not record or record.get("state") != STATE_ENABLED or not record.get("lastCatalogCompletedAt"):
+        return None, False
+    try:
+        return _database_created_at(), False
+    except Exception as error:  # noqa: BLE001 - reported as an unconfirmed status
+        logger.warning(f"The Glue database could not be read for the status: {exception_log_summary(error)}")
+        return None, True
 
 
 def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str, asset_id: str):
