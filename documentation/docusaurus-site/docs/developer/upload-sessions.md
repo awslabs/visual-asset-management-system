@@ -1,6 +1,6 @@
 # Upload Sessions (developer guide)
 
-How resumable upload sessions are built and operated. The client-facing contract is in [Upload Sessions API](../api/upload-sessions.md). Issue #1528; this page covers the backend API core (issue #2926).
+How resumable upload sessions are built and operated. The client-facing contract is in [Upload Sessions API](../api/upload-sessions.md). Issue #1528; this page covers the backend API core (issue #2926) and the finaliser (issue #2927).
 
 ## Records
 
@@ -34,18 +34,31 @@ An archived or permanently deleted asset cancels its open sessions (`common/uplo
 
 ## Finaliser queue messages
 
-The session routes only enqueue; the consumer is a later slice (issue #2927). Messages are JSON with `"v": 1`:
+The session routes enqueue; the finaliser (`uploadSessionFinaliser`) consumes. Messages are JSON with `"v": 1`:
 
-| `type`         | Fields                                  | Sent by                                 |
-| -------------- | --------------------------------------- | --------------------------------------- |
-| `moveRange`    | `uploadId`, `afterFileId`, `limit` (50) | complete session (first range)          |
-| `moveFiles`    | `uploadId`, `fileIds` (at most 50)      | complete file, `autoMove` mode          |
-| `completeFile` | `uploadId`, `fileId`                    | complete file over 1 GiB or 1,000 parts |
-| `cleanupCheck` | `uploadId` (delay 15 minutes)           | cancel                                  |
+| `type`         | Fields                                  | Sent by                                                                                   |
+| -------------- | --------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `moveRange`    | `uploadId`, `afterFileId`, `limit` (50) | complete session (first range), the finaliser (the next range), a read of a stuck session |
+| `moveFiles`    | `uploadId`, `fileIds` (at most 50)      | complete file in `autoMove` mode, the finaliser after `completeFile`                      |
+| `completeFile` | `uploadId`, `fileId`                    | complete file over 1 GiB or 1,000 parts                                                   |
+| `cleanupCheck` | `uploadId` (delay 15 minutes)           | cancel                                                                                    |
+| `settle`       | `uploadId`                              | the large object copy engine, after it recorded a session file's outcome                  |
+
+## The finaliser
+
+The consumer takes five messages per invocation, reports a failed message as a failed batch item (so only it returns to the queue and, after five receives, lands in the finaliser dead-letter queue), runs at most `moveMaxConcurrency` at once with the same reserved concurrency, and has a 5 minute timeout against the queue's 30 minute visibility timeout. A message that is not schema 1 or names no session is dropped.
+
+-   **Completion modes** -- `autoMove` moves a file as soon as its file complete enqueues it; files that landed stay in the asset whatever happens to the session later. `holdUntilComplete` moves nothing until the session is completed, then walks the files in ranges of 50: each range enqueues the next, so memory and work per invocation stay bounded however many files the session holds, and the last range settles the session. There is no rollback: a move that is refused fails that file and the session ends `COMPLETED_WITH_ERRORS` (or `FAILED` when no file landed), with the failed files still staged until the session's cleanup.
+-   **One file** -- claim (`UPLOADED` to `MOVING`, with a six minute lease that another worker takes over after a crash), repeat every check against the asset and database as they are now (`common/uploadSessionChecks.py`, the same function registration uses) and against the staged **version** (size, executable header), copy to the final key, delete the staged object, mark `DONE`. A move token on the file item is stamped on the copy, so a retry after a copy that landed finds the object and does not write it twice. A zero-byte file is created at move time. A file over the large object copy threshold (5 GiB) is handed to the copy engine, which records its outcome on the file item and sends `settle`.
+-   **Failures** -- a refusal no retry fixes (a blocked type, a changed size, a missing staged object) fails the file with a generic reason code and an `uploadSessionMoveFailed` audit record. A transient failure gives the file back (`UPLOADED`, `lastMoveError` set) and the message is retried; after five attempts the file fails.
+-   **Settle** -- when no file is `PENDING`, `UPLOADED` or `MOVING`, one conditional write moves the head out of `COMPLETING`, so the session ends exactly once however many workers run it. The `uploadSession.completed` event is claimed on the head (`eventEmittedAt`) before it is published and the claim is released when the publish fails, so the redelivered message emits it. The expiry event is emitted the same way by the call that moves an expired session to `EXPIRED` (best effort). The event carries identifiers, the requester, the options and the count of files per state, never a file list, a bucket or a key (contract owner: issue #1564).
+-   **Authorization** -- the finaliser makes no Casbin check. The permission was decided when the session was completed; a role that loses access afterwards does not stop the move. The files carry the requester as their change user, and the audit records are system actions with `onBehalfOf` naming the requester.
+-   **Stuck sessions** -- there is no scheduler. A `COMPLETING` session that is read more than 15 minutes after its moves were last requested asks the finaliser to move again (one request per window); a `MOVING` file whose lease ran out is taken over by that run.
+-   **Delayed cleanup** -- `cleanupCheck` repeats the cancel cleanup (it also aborts an upload id stored on a `CANCELLED` file by a part-URL call that raced the cancel) and sets `cleanupVerifiedAt`.
 
 ## Operations
 
--   **Dead-letter queues** -- a message in the finaliser or cleanup dead-letter queue is signalled by an alarm. A move is safe to repeat, so redrive the finaliser messages once the cause is fixed. For a cleanup message, abort the file's multipart upload and delete the staged object named by the stream record, then delete the message.
+-   **Dead-letter queues** -- a message in the finaliser or cleanup dead-letter queue is signalled by an alarm. A move is safe to repeat, so redrive the finaliser messages once the cause is fixed (start a redrive from the queue's console page, or send the message body again). For a cleanup message, abort the file's multipart upload and delete the staged object named by the stream record, then delete the message.
 -   **Orphan multipart uploads** -- list incomplete uploads of a bucket under the staging prefix (`aws s3api list-multipart-uploads --prefix <baseAssetsPrefix>temp-uploads/`) and abort the ones whose session is gone.
 -   **Turning the feature off** -- with open sessions on an external bucket their parts stay until the bucket's abort rule applies; let sessions end first.
 -   **Logs** -- no handler logs a presigned URL or an S3 upload id; the audit record of a URL request holds the number of URLs.
