@@ -19,7 +19,7 @@
 #   TOK=$(curl -s "https://public.ecr.aws/token/?scope=repository:docker/library/python:pull&service=public.ecr.aws" | jq -r .token)
 #   curl -sI -H "Authorization: Bearer $TOK" -H "Accept: application/vnd.oci.image.index.v1+json" \
 #        https://public.ecr.aws/v2/docker/library/python/manifests/3.12-slim | grep -i docker-content-digest
-FROM --platform=linux/amd64 public.ecr.aws/docker/library/python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+FROM --platform=linux/amd64 public.ecr.aws/docker/library/python:3.12-slim@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2
 
 # python environment variables
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -34,7 +34,11 @@ ENV VTK_DEFAULT_RENDER_WINDOW_OFFSCREEN=1
 
 # Install system dependencies for headless 3D rendering (OSMesa + Xvfb)
 # and build tools needed by some Python packages
-RUN apt-get update && apt-get install -y --no-install-recommends \
+#
+# Debian security updates: the digest pins the packages to the day it was built, so the layer first runs
+# `apt-get upgrade -y`. Two builds of one commit can therefore differ in Debian patch level.
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
     libgl1-mesa-dev \
     libosmesa6-dev \
     libglu1-mesa-dev \
@@ -52,6 +56,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     libxkbcommon0 \
     # Cleanup
+    && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
