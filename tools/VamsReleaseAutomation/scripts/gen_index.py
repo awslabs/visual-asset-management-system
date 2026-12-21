@@ -35,6 +35,7 @@ DESCRIPTIONS = {
     ".gitignore": "Keeps installed adapter copies, build output and caches out of the repository",
     "Makefile": "`make check`, `make test`, `make install-dev`, `make index`",
     "pyproject.toml": "Python packaging; install with `pip install .` from this directory",
+    "uv.lock": "Locked Python dependency set (uv 0.13.8); the CI job installs it with `uv sync --frozen`",
     "scripts/check.sh": "Offline self-check run by `make check`",
     "scripts/check_files.py": "Parse, link, ledger, identical-copy and neutrality checks",
     "scripts/check_doc_commands.py": "Checks every `vra ...` command in the Markdown against the CLI",

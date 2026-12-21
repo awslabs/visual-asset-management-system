@@ -43,6 +43,10 @@ Homepage = "https://github.com/awslabs/visual-asset-management-system"
 Repository = "https://github.com/awslabs/visual-asset-management-system"
 "Bug Reports" = "https://github.com/awslabs/visual-asset-management-system/issues"
 
+[tool.uv]
+required-version = "==0.13.8"
+exclude-newer = "7 days"
+
 [tool.setuptools]
 package-dir = { "" = "engine" }
 

@@ -16,6 +16,7 @@ Package metadata, development guide, self-check.
 | [`Makefile`](Makefile)             | `make check`, `make test`, `make install-dev`, `make index`                                  |
 | [`README.md`](README.md)           | Package overview and links to the documentation                                              |
 | [`pyproject.toml`](pyproject.toml) | Python packaging; install with `pip install .` from this directory                           |
+| [`uv.lock`](uv.lock)               | Locked Python dependency set (uv 0.13.8); the CI job installs it with `uv sync --frozen`     |
 
 ## Engine
 

@@ -967,9 +967,25 @@ jobs:
               with:
                   python-version: 3.12.16
 
+            # The uv version every pyproject.toml requires (`[tool.uv] required-version`), checked
+            # against the SHA-256 of its release archive. No cache: the suite installs from the lock.
+            - name: Setup uv
+              uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+              with:
+                  version: "0.13.8"
+                  checksum: 5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91 # pragma: allowlist secret
+                  enable-cache: false
+
+            # The locked set (tools/VamsReleaseAutomation/uv.lock) with the dev extra, in
+            # tools/VamsReleaseAutomation/.venv; the venv's bin directory goes on PATH, so scripts/check.sh
+            # runs its `python3` in it.
             - name: Install release automation dependencies
               working-directory: tools/VamsReleaseAutomation
-              run: pip install -e ".[dev]"
+              env:
+                  UV_PYTHON_DOWNLOADS: never
+              run: |
+                  uv sync --frozen --extra dev --python 3.12
+                  echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
             - name: Run the release automation check
               working-directory: tools/VamsReleaseAutomation
