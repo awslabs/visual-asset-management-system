@@ -106,6 +106,17 @@ web/
     FedAuth/allowedApiRoutesCache.ts  # Caches the API allowed-routes listing and tells the navigation
     authenticator/          # Cognito Authenticator UI components (Header, Footer, SignIn*)
 
+    transfers/              # Upload transfer queue (#2930, #1528): framework-free store + engine. The queue is the
+                            #   tab's one scheduler for part PUTs, so surfaces hand files over and never PUT parts.
+                            #   engine.ts (register, send, retry, pause, resume, finalize, re-select)  store.ts (snapshot
+                            #   for useSyncExternalStore)  scheduler.ts (6 streams, AIMD 2-8)  retry.ts (full jitter 1-30 s,
+                            #   5 retries)  partUpload.ts (XHR PUT, byte progress)  crossTab.ts (Web Lock per item,
+                            #   BroadcastChannel stream ceiling)  persistence.ts (IndexedDB `vams-transfers`, per user,
+                            #   state transitions only, no URLs or tokens, purged at expiry / user change / sign-out)
+                            #   sessionApi.ts (/uploads/sessions calls with apiClient `pauseOnSignIn`)  handover.ts
+                            #   (handOverToQueue for surfaces, sourcesForItem for re-select)  copy.ts (state copy)
+                            #   TransferPanel.tsx (top-bar Transfers button + overlay panel)  index.ts (singleton, hooks)
+
     services/               # API and data services (may import apiClient — Rule 3 lists the other directories that may)
       APIService.ts         # Main API service (~3,500 lines, 110+ exports)
       AssetUploadService.ts # S3 multipart upload logic
@@ -330,6 +341,16 @@ Every request the web makes for a file of an asset names the file by its path in
 `common/constants/fileFormats.ts` is the one definition of the formats and size the web shows as a file's own preview: `previewFileFormats` (mirrors the backend's `ALLOWED_PREVIEW_FILE_EXTENSIONS`; `.tga`, `.tif` and `.tiff` are never in it because browsers cannot display them), `PREVIEW_FILE_SIZE_LIMIT_BYTES` (5 MiB) and `isSelfPreviewable(fileName, size)` (extension in the list and size known and STRICTLY under the limit). The search thumbnail (`FilePreviewThumbnailCell.tsx`) and the file details panel call the helper instead of repeating the check, and the 3D thumbnail pipeline writes no preview for such a file. Drift tests pin the lists and the limit to the backend and the container.
 
 The file page (`components/single/ViewFile.tsx`) builds the viewer's single-file entry with `buildSingleViewerEntry` (`components/single/singleViewerEntry.ts`). On the Preview tab the entry carries the preview file's key and NO version ID: a preview file is its own S3 object, the source file's S3 version ID does not exist for it, and an empty version ID asks for its current version. Every viewer takes the entry from that one place; never pass the source version ID with a preview key. The Preview / File choices (`viewerOptions`) are derived with `useMemo` from the file the page holds (`singleFileInfo.previewFile`, multi-file mode) once the asset details have loaded; never build them inside the asset-details effect, because the file read can answer after it. A choice the options no longer offer falls back to the default, and `FileVersionsTable` carries the page's `previewFile` in the navigation state of a version it opens. Because a preview is requested without a version, it is the preview of the file's latest version, so for an older file version the tab shows the `OLDER_VERSION_PREVIEW_NOTICE` alert (`previewIsOfLatestVersionOnly`, decided from the file's version list, reusing the versions the direct-path load already read and asking once otherwise; no notice for the latest version, an asset-version view, or a link that names no version; when the latest version cannot be read and the link names a file version, the notice shows, so a possibly older version's preview is never presented as that version's).
+
+### Transfer queue (#2930)
+
+-   Gated by the `UPLOADSESSIONS` switch (`featuresEnabled.UPLOADSESSIONS`). Without it, or when `POST /uploads/sessions` answers 403 or 404, `handOverToQueue` answers `legacy` and the surface keeps its direct upload. The decision comes from the API's answer, never from role logic in the client.
+-   `UploadManager` (the one caller of `useMultiSequenceUpload`, used by the Create Asset wizard and `ModifyAssetsUploads`) hands every file except the asset preview image to the queue at the transfer step. `AssetIngestion` is not handed over: `/ingest-asset` creates the asset and its files in one call.
+-   Resume and Cancel are enabled only from the API's `canResume` and `canAbort`. A stale entry that gets a 403 or 404 shows the generic "no longer available" state and grants nothing.
+-   Never store or log a presigned URL or token: persistence copies items through `toPersisted` (a fixed field list), and part errors carry no URL.
+-   `apiClient` requests with `pauseOnSignIn: true` throw `SignInRequiredError` on a dead session instead of redirecting. The queue shows "Sign in required" and keeps its place.
+-   The queue's IndexedDB store is emptied by a sign-out hook (`registerSignOutHook`) that runs after `revokeSession()` resolves.
+-   Add the engine's `beforeunload` guard with `addEventListener`; `window.onbeforeunload` stays with the upload page.
 
 ## 3. Critical Rules
 
