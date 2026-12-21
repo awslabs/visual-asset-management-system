@@ -99,23 +99,28 @@ npx cdk diff
 
 :::
 
-:::warning[Default roles and constraints are overwritten on every deployment]
+:::warning[Default roles and constraints are rewritten when the seed content changes]
 The seeded authorization defaults are an exception to the "unchanged resources are left untouched" rule
-above. Every deployment — in-place or A/B — writes them back to Amazon DynamoDB, replacing each record in
-full and re-creating any that were deleted. This is intentional: read-only role constraints are added and
-adjusted between releases, and re-seeding is how an existing deployment receives those changes without a
-migration step.
+above. When a release or a configuration change changes the seed content, such as enabling an add-on that
+adds constraints or changing `app.adminUserId`, the deployment — in-place or A/B — writes the affected
+defaults back to Amazon DynamoDB, replacing each record in full and re-creating any
+that were deleted. This is intentional: read-only role constraints are added and adjusted between
+releases, and rewriting is how an existing deployment receives those changes without a migration step. A
+redeploy that leaves the seed content unchanged does not rewrite them again.
 
-The records rewritten on every deployment are:
+After upgrading or changing such configuration, re-check any edits made to the seeded `admin` and `basicReadOnly` roles and to the
+default constraints.
+
+The records rewritten are:
 
 -   The `admin` and `basicReadOnly` role definitions, including their `mfaRequired` setting.
 -   The `admin` role assignments for `app.adminUserId` and the reserved `SYSTEM_USER` identity.
 -   Every default constraint — those with an id beginning `initial_admin_` or `initial_basicro_`.
 -   The user records for `app.adminUserId` (with `app.adminEmailAddress`) and `SYSTEM_USER`.
 
-Because each record is replaced in full, **any hand-edit to a default role, one of its constraints, or a
-seeded user record is lost on the next deployment**, including attributes added to it and an
-`mfaRequired` value changed through the web interface. Customize permissions in a separate role carrying
+Because each record is replaced in full, **a hand-edit to a default role, one of its constraints, or a
+seeded user record can be replaced when a release or a configuration change changes the seed**, including removed grants,
+attributes added to it, and an `mfaRequired` value changed through the web interface. Customize permissions in a separate role carrying
 its own constraints rather than by editing a default one; roles, user-role assignments, and constraints
 created through the web interface, the API, or the CLI are not touched by a deployment. See
 [Permissions model](../concepts/permissions-model.md) for the constraint structure.
@@ -676,7 +681,7 @@ only control available, and in v2.6 it is an administrator grant: the `database-
 seeded default administrator role carry it, while the `database-user`, `database-readonly`, and
 `global-readonly` templates and the seeded `basicReadOnly` role do not.
 
-The seeded default constraints are rewritten on every deployment, so the `basicReadOnly` role loses the
+The seeded default constraints are rewritten when a release or a configuration change changes them, so the `basicReadOnly` role loses the
 grant when the update runs. **Constraints already stored in the deployment are not reconciled**: a role
 authored by hand or from an earlier copy of a template keeps its `/buckets` grant until that constraint
 is re-authored or the updated template is re-imported. Nothing reports the difference, so review the
@@ -857,6 +862,10 @@ Earlier releases, from v2.6.0, added an account-level Amazon CloudWatch Logs res
 ### v2.7.0 and later: provisioned OpenSearch log publishing
 
 A deployment with a provisioned Amazon OpenSearch Service domain no longer adds an account-level CloudWatch Logs resource policy for the domain's slow search, slow index and application logs. The update creates three new log groups (`/aws/OpenSearchService/domains/<hash>/search-logs`, `.../<hash>/index-logs` and `.../<hash>/application-logs`, each with its own hash) with a resource policy on each, switches the domain's log publishing to them (an in-place change, the domain is not replaced), and deletes the old account-level policy (its name starts with `ESLogPolicy`). The stack's custom resource role holds `logs:DeleteResourcePolicy` for this, which has no resource level scoping; a scoped AWS CloudFormation execution role needs no extra permission for it. The three log groups that earlier releases created for the domain are no longer used. They keep their old logs and stay in your account until you delete them (their names start with the stack name and contain `OpenSearchDomain`). The new groups hold only logs written after the update. No action is needed with the default CDK bootstrap role. If an earlier update from a build that predates this release left the policy behind (the delete was skipped), list the policies with `aws logs describe-resource-policies --query 'resourcePolicies[].policyName' --output text` and delete the leftover one whose name starts with `ESLogPolicy` with `aws logs delete-resource-policy --policy-name <name>`. Check first that the name belongs to a deployment you have removed or updated, because the policy of a deployment still on an earlier release is in use.
+
+### v2.7.0 and later: files refused by their content
+
+Upload completion reads the first 64 bytes of each staged file and refuses a Windows executable, ELF, Mach-O or Java class header whatever the file name. An asset that already holds a file of one of these types keeps it, but a new version of that file cannot be uploaded, and a workflow that writes such a file as its output fails that file. Scripts that start with `#!` are accepted.
 
 ### v2.7.0 and later: web Application Load Balancer TLS policy in AWS GovCloud (US) and the AWS European Sovereign Cloud
 

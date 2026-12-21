@@ -22,10 +22,16 @@ import { getChangesCount } from "./utils/metadataHelpers";
 import Synonyms from "../../synonyms";
 
 /**
- * The narrowest the table is drawn. Its key, type and actions columns take 380px between them, so
+ * The width of the Value Type column. It fits the type selector with its widest label ("Multiline
+ * String", about 150px) inside the cell's 12px padding on each side.
+ */
+export const TYPE_COLUMN_WIDTH = "180px";
+
+/**
+ * The narrowest the table is drawn. Its key, type and actions columns take 440px between them, so
  * this leaves the value column 180px; a narrower container scrolls the table sideways.
  */
-const TABLE_MIN_WIDTH = "560px";
+const TABLE_MIN_WIDTH = "620px";
 
 interface MetadataTableProps {
     rows: MetadataRowState[];
@@ -403,7 +409,7 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
                             >
                                 <colgroup>
                                     <col style={{ width: "14%", minWidth: "180px" }} />
-                                    <col style={{ width: "120px" }} />
+                                    <col style={{ width: TYPE_COLUMN_WIDTH }} />
                                     <col />
                                     <col style={{ width: "80px" }} />
                                 </colgroup>
