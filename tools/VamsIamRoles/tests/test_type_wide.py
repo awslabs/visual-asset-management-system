@@ -236,6 +236,18 @@ class GateTests(TempDirCase):
         self.assertEqual(unaccepted_type_wide(plan), [])
         self.assertEqual(run_cli("validate", str(path), "--offline", "--approve", "--json")[0], 0)
 
+    def test_accept_type_wide_does_not_accept_a_policy_variable_in_a_resource(self):
+        path = self.plan()
+        plan = load(path)
+        role = plan["roles"][0]
+        statement = {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws-us-gov:s3:::${aws:username}-bucket/*"}
+        role.setdefault("inline", {})["Variable"] = {"Version": "2012-10-17", "Statement": [statement]}
+        path.write_text(json.dumps(plan, indent=2))
+        code, out, _err = run_cli("validate", str(path), "--offline", "--approve", "--accept-type-wide", "--json")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("policy variable", out)
+        self.assertFalse(load(path).get("acceptedTypeWide"))
+
     def test_accept_type_wide_needs_approve(self):
         path = self.plan()
         self.assertEqual(run_cli("validate", str(path), "--offline", "--accept-type-wide")[0], 1)
