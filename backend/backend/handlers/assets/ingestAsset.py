@@ -4,7 +4,7 @@
 import os
 from typing import Dict, List, Tuple
 import boto3
-from common.s3 import region_routing_s3_client, validateUnallowedFileExtensionAndContentType
+from common.s3 import region_routing_s3_client, unallowedFileExtension
 import json
 from botocore.config import Config
 from handlers.authz import CasbinEnforcer
@@ -14,7 +14,10 @@ from customLogging.auditLogging import (
     AUDIT_INTERNAL_CALL_KEY, audited_handler, internal_call_marker, log_action, log_file_upload
 )
 from common.apiRoutes import API_ASSETS, API_UPLOADS, API_UPLOAD_COMPLETE
-from common.assetUploads import UPLOAD_RECORD_NOT_FOUND, completion_refusal, validate_file_extension_against_database
+from common.assetUploads import (
+    UPLOAD_RECORD_NOT_FOUND, completion_refusal, unsupported_file_extension_refusal,
+    validate_file_extension_against_database,
+)
 from common.s3PathPatterns import PREVIEW_FILE_PATTERN, preview_file_has_allowed_extension
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
@@ -154,9 +157,10 @@ def verify_files_can_initialize(database, files):
                 if not is_valid:
                     raise VAMSGeneralErrorResponse(f"Error initializing upload: {error_message}")
 
+    refusal = unsupported_file_extension_refusal([file.relativeKey for file in files], unallowedFileExtension)
+    if refusal:
+        raise VAMSGeneralErrorResponse(f"Error initializing upload: {refusal[0]}")
     for file in files:
-        if not validateUnallowedFileExtensionAndContentType(file.relativeKey, ""):
-            raise VAMSGeneralErrorResponse("Error initializing upload: Files contain an unsupported file extension")
         if PREVIEW_FILE_PATTERN in file.relativeKey:
             if not preview_file_has_allowed_extension(file.relativeKey):
                 raise VAMSGeneralErrorResponse(

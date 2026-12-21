@@ -39,6 +39,11 @@ def _blocked_extension_check(key_path, content_type):
     return not key_path.lower().endswith(BLOCKED_EXTENSIONS)
 
 
+def _blocked_extension(key_path):
+    """common.s3.unallowedFileExtension for the same blocklist: the entry matched, or ""."""
+    return next((ext for ext in BLOCKED_EXTENSIONS if key_path.lower().endswith(ext)), "")
+
+
 def _event(*file_names):
     body = {
         "databaseId": DATABASE_ID, "assetId": ASSET_ID, "assetName": "New asset",
@@ -78,6 +83,7 @@ def ingest(monkeypatch):
     monkeypatch.setattr(_uploadFile, "get_default_bucket_details",
                         lambda bucket_id: {"bucketName": "b", "baseAssetsPrefix": ""})
     monkeypatch.setattr(_uploadFile, "validateUnallowedFileExtensionAndContentType", _blocked_extension_check)
+    monkeypatch.setattr(_uploadFile, "unallowedFileExtension", _blocked_extension, raising=False)
     monkeypatch.setattr(_uploadFile, "save_upload_details", lambda record: None)
     monkeypatch.setattr(_uploadFile, "generate_presigned_url", lambda *args, **kwargs: "https://s3.example/part")
     monkeypatch.setattr(_uploadFile, "s3", MagicMock(create_multipart_upload=lambda **kw: {"UploadId": "s3-up"}))
@@ -101,6 +107,7 @@ def ingest(monkeypatch):
     # raising=False: the regression proof runs this file against the handler before it checked names.
     monkeypatch.setattr(_ingestAsset, "validateUnallowedFileExtensionAndContentType", _blocked_extension_check,
                         raising=False)
+    monkeypatch.setattr(_ingestAsset, "unallowedFileExtension", _blocked_extension, raising=False)
     monkeypatch.setattr(_ingestAsset, "invoke_lambda", invoke_lambda)
 
     state.run = lambda *names: _ingestAsset.lambda_handler(_event(*names), MagicMock())
@@ -113,8 +120,12 @@ def _message(response):
 
 # (files, database restriction, text the refusal carries)
 REFUSED = [
-    pytest.param(["tool.exe"], "", "Files contain an unsupported file extension", id="blocked-extension"),
-    pytest.param(["ok.glb", "tool.exe"], "", "Files contain an unsupported file extension", id="blocked-second-file"),
+    pytest.param(["tool.exe"], "", "Files contain an unsupported file extension: 1 file uses .exe",
+                 id="blocked-extension"),
+    pytest.param(["ok.glb", "tool.exe"], "", "Files contain an unsupported file extension: 1 file uses .exe",
+                 id="blocked-second-file"),
+    pytest.param(["a.exe", "ok.glb", "b.exe"], "", "Files contain an unsupported file extension: 2 files use .exe",
+                 id="blocked-two-files"),
     pytest.param(["a.txt"], ".glb,.png", "Database does not allow this file extension. Allowed extensions: .glb, .png",
                  id="database-restriction"),
     pytest.param(["a.glb.previewFile.exe2"], "", "Preview files must have one of the allowed extensions",
