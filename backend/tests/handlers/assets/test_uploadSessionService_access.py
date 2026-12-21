@@ -221,6 +221,7 @@ class TestLimitsAndRates:
     def test_a_cancelled_session_holds_its_slot_until_cleanup_is_verified(self, env, monkeypatch):
         monkeypatch.setattr(svc, "LIMITS", us.SessionLimits(max_open_sessions_per_user=1))
         sid = env.create()
+        monkeypatch.setattr(us, "cleanup_files", lambda *a, **k: (0, 1, False))  # a cancel that did not finish
         env.call("DELETE", f"/uploads/sessions/{sid}")
         assert env.call("POST", "/uploads/sessions", {"databaseId": DATABASE_ID, "assetId": ASSET_ID})[0] == 409
         env.uploads.update_item(Key={"uploadId": sid, "assetId": ASSET_ID},

@@ -362,8 +362,9 @@ class TestCancelAndSkip:
         assert env.call("DELETE", f"/uploads/sessions/{sid}")[0] == 202
         assert env.multipart_uploads() == []
 
-    def test_a_cancelled_session_releases_its_cap_slot_after_cleanup_is_verified(self, env):
+    def test_a_cancelled_session_releases_its_cap_slot_after_cleanup_is_verified(self, env, monkeypatch):
         sid, _fid = _setup(env)
+        monkeypatch.setattr(us, "cleanup_files", lambda *a, **k: (0, 1, False))  # a cancel that did not finish
         env.call("DELETE", f"/uploads/sessions/{sid}")
         head = env.head(sid)
         assert us.holds_cap_slot(head) is True
