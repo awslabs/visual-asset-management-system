@@ -137,6 +137,8 @@ export const AUDIT_LOG_OPEN_QUERIES_INDEX = "OpenQueriesIndex";
  */
 export const UPLOAD_SESSION_FINALISER_MAX_RECEIVE_COUNT = 5;
 /** Visibility timeout of the finaliser queue: six times the 5-minute consumer timeout (spec section 12). */
+export const UPLOAD_SESSION_FINALISER_QUEUE_RETENTION = Duration.days(4);
+/** Retention of both upload session dead-letter queues: the SQS maximum, longer than the source queue's. */
 export const UPLOAD_SESSION_FINALISER_VISIBILITY_TIMEOUT = Duration.minutes(30);
 /** Oldest-message age on the finaliser queue above which the age alarm fires (spec section 12). */
 export const UPLOAD_SESSION_FINALISER_MAX_AGE_ALARM_MINUTES = 30;
@@ -2062,7 +2064,10 @@ export function storageResourcesBuilder(
         const uploadSessionFinaliserQueue = new sqs.Queue(scope, "UploadSessionFinaliserQueue", {
             ...uploadSessionQueueEncryption,
             visibilityTimeout: UPLOAD_SESSION_FINALISER_VISIBILITY_TIMEOUT,
-            retentionPeriod: Duration.days(14),
+            // 4 days (the SQS default). SQS ages a message from its first enqueue, not from the move to the
+            // dead-letter queue, so the dead-letter queue (14 days, the SQS maximum) must outlive the source
+            // queue: a range dead-lettered at the end of its 4 days still has 10 days for an operator.
+            retentionPeriod: UPLOAD_SESSION_FINALISER_QUEUE_RETENTION,
             deadLetterQueue: {
                 queue: uploadSessionFinaliserDlq,
                 maxReceiveCount: UPLOAD_SESSION_FINALISER_MAX_RECEIVE_COUNT,

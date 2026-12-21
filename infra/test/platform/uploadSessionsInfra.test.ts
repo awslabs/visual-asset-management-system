@@ -207,7 +207,12 @@ describe.each(TEMPLATES)("upload sessions enabled (%s)", (name) => {
         const [main, dlq, cleanupDlq] = QUEUE_PREFIXES.map((p) => queuesByLogicalPrefix(synth, p));
         expect([main.length, dlq.length, cleanupDlq.length]).toEqual([1, 1, 1]);
         expect(main[0].properties.VisibilityTimeout).toBe(1800);
-        expect(main[0].properties.MessageRetentionPeriod).toBe(14 * 24 * 3600);
+        expect(main[0].properties.MessageRetentionPeriod).toBe(4 * 24 * 3600);
+        // SQS ages a message from its first enqueue, so each dead-letter queue must outlive the source queue.
+        expect(dlq[0].properties.MessageRetentionPeriod).toBe(14 * 24 * 3600);
+        expect(dlq[0].properties.MessageRetentionPeriod).toBeGreaterThan(
+            main[0].properties.MessageRetentionPeriod
+        );
         expect(main[0].properties.RedrivePolicy.maxReceiveCount).toBe(
             UPLOAD_SESSION_FINALISER_MAX_RECEIVE_COUNT
         );

@@ -192,10 +192,6 @@ export const UPLOAD_SESSIONS_BOUNDS: Record<
     clientRequestsPerSecond: { min: 1, max: 10, unit: "requests per second" },
     moveMaxConcurrency: { min: 2, max: 20, unit: "concurrent moves" },
 };
-// Retention rules driven by app.uploadSessions.expiryDays. One pair of functions feeds both the record
-// expiry (session heads and file items, via the Lambda environment) and the asset bucket lifecycle
-// rules, so the two cannot drift; infra/test pins them equal. At the default 7 days they return today's
-// values (abort incomplete multipart uploads after 7 days, expire temp-uploads/ after 30 days).
 /** Days a session record outlives its logical expiry before DynamoDB time to live may delete it. */
 export const UPLOAD_SESSIONS_TTL_GRACE_DAYS = 7;
 
@@ -1722,6 +1718,10 @@ function resolveAuditSearchConfig(block: { search?: unknown }, config: ConfigPub
     block.search = resolved;
 }
 
+// Retention rules driven by app.uploadSessions.expiryDays. The next two functions feed both the record
+// expiry (session heads and file items, via the Lambda environment) and the asset bucket lifecycle
+// rules, so the two cannot drift; infra/test pins them equal. At the default 7 days they return today's
+// values (abort incomplete multipart uploads after 7 days, expire temp-uploads/ after 30 days).
 /** Days after which an incomplete multipart upload is aborted on a VAMS-created asset bucket. */
 export function uploadSessionsMultipartAbortDays(expiryDays: number): number {
     return Math.max(7, expiryDays);
