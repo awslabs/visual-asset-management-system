@@ -1,0 +1,62 @@
+# Upload Sessions
+
+The Upload Sessions API uploads files to an asset in a way that survives interruption. A **session** is one resumable upload request for one asset. The server keeps a record of the session and of each file in it, issues part upload URLs on demand, and lets the same user continue from another device until the session expires. The routes sit under `/uploads/sessions`. The older [`POST /uploads`](assets.md) flow is unchanged and remains the default for existing clients.
+
+Upload sessions are enabled per deployment with `app.uploadSessions.enabled` (default `true`; see [Configuration Reference](../deployment/configuration-reference.md)). While it is on, `GET /secure-config` lists `UPLOADSESSIONS` in `featuresEnabled` and returns the limits clients follow in `uploadSessionLimits`. While it is off, the routes do not exist and no session resource is deployed.
+
+## Concepts
+
+-   **Requester binding** -- A session belongs to the user who created it, taken from the verified identity and never from the request. Every route compares it with the caller, then checks the caller's permission on the asset **stored in the session**, not on any value in the request. A session that does not exist, one that belongs to another user, a malformed id, and one whose asset the caller can no longer reach all answer one `404` body.
+-   **Authorization** -- Every route needs API access to the route (Tier 1) and permission on the session's asset (Tier 2: `POST` for registering, URLs, completing and skipping; `GET` for reads). Cancel needs Tier 1 and being the requester only, so a user whose asset access was revoked can still free their storage. The `canResume` and `canAbort` flags are advisory results the API computes for the caller; each call is still enforced. A move that starts after the session is completed proceeds even if the caller's permission is later revoked: authorization is decided at the complete call.
+-   **Roles** -- All routes are under `/uploads`, so the Database User and Database Admin templates cover the `GET` and `POST` routes. Cancel and skip-file are `DELETE` routes; the Database User template grants them with `starts_with /uploads/sessions` in its DELETE route constraint. Roles created from an older template need that criterion added. The read-only templates grant nothing under `/uploads`.
+-   **Expiry** -- A session expires 7 days after creation by default (`app.uploadSessions.expiryDays`, 1 to 30). The expiry is absolute and is not extended by activity. An expired session answers `410` with `code: SESSION_EXPIRED` on every route. The call that notices it aborts its multipart uploads, deletes its staged objects and marks it `EXPIRED`; creating or listing sessions does the same for the caller's own expired sessions (at most five a call). A stream function backs this up for sessions nobody touches again (see the developer guide).
+-   **Completion modes** -- `autoMove` (default) moves each file into the asset once it is complete. `holdUntilComplete` keeps every file staged until the session is completed, then moves them; it has no rollback, and staged bytes are billed until they move or expire.
+-   **Limits** -- The server returns its limits when a session is created and in `/secure-config`: 100 files per register call (cap 200), 500 part URLs per call (cap 1,000), 100 files per batch complete (cap 200), file list pages of 200 (cap 500), 10,000 files and 10 TiB per session (hard cap 100,000 files), 50 TiB declared across a user's open sessions, 25 open sessions per user, and a client request rate of 5 requests per second. Every route stops starting work after about 20 of the 29 API seconds and answers with what it has, and every response stays under 5 MiB.
+-   **Rate limits** -- Each user has a per-minute call budget, a lower one for creating sessions and a bound on `ListParts`-bearing calls per user and per session. Over a limit the API answers `429` with `Retry-After`. If a limit cannot be evaluated the request is refused with `503`, never allowed.
+-   **Parts** -- A part is `(fileId, partNumber)`, computed the same way by client and server from the file size and the part size. The part size is the requested or default size (32 MiB by default, at least 5 MiB), raised in whole MiB so a file needs at most 9,000 parts. Each part URL signs the part's `Content-Length`: send exactly `contentLength` bytes.
+-   **File ids** -- The file id is derived by the server from the file's final key. A client-sent `clientFileId` is kept for correlation only.
+
+## States
+
+| Session state                                  | Meaning                                                           |
+| ---------------------------------------------- | ----------------------------------------------------------------- |
+| `OPEN`                                         | Files can be registered, uploaded and completed.                  |
+| `COMPLETING`                                   | The session was completed; the finaliser is moving files.         |
+| `COMPLETED`, `COMPLETED_WITH_ERRORS`, `FAILED` | Final results of the move.                                        |
+| `CANCELLED`                                    | The requester cancelled it, or its asset was archived or deleted. |
+| `EXPIRING`, `EXPIRED`                          | Past its expiry; cleanup is running or done.                      |
+
+File states are `PENDING`, `UPLOADED` (staged and verified), `MOVING`, `DONE`, `FAILED`, `SKIPPED`, `CANCELLED` and `EXPIRED`. `GET /uploads/{uploadId}` still works for a session record and shows its state under the older strings (`processing_async`, `completed`, `completed_with_errors`), for the requester only. The older `POST /uploads/{uploadId}/complete` refuses a session with the generic not-found answer.
+
+## Endpoints
+
+| Method and path                                               | Purpose                                                                                                                                                                                                |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /uploads/sessions`                                      | Create a session. Answers `201` with `sessionId`, `expiresAt`, `partSizeBytes` and `limits`. `clientRequestId` makes a retry return the same session. `409 SESSION_LIMIT_REACHED` at the per-user cap. |
+| `GET /uploads/sessions`                                       | The caller's sessions, newest first, with `canResume` and `canAbort`. Filters `status`, `databaseId`, `assetId`; `pageSize`, `nextToken`.                                                              |
+| `GET /uploads/sessions/{uploadId}`                            | One session.                                                                                                                                                                                           |
+| `DELETE /uploads/sessions/{uploadId}`                         | Cancel: aborts multipart uploads, deletes staged objects, answers `202`. A delayed second pass re-verifies. Repeating it is a no-op.                                                                   |
+| `POST /uploads/sessions/{uploadId}/complete`                  | Complete the session. `skipFailed: true` skips files that are pending or failed. Answers `202`; `409` with counts while files are pending or failed.                                                   |
+| `GET /uploads/sessions/{uploadId}/files`                      | The session's files, paged by `nextToken`, filter `state`.                                                                                                                                             |
+| `POST /uploads/sessions/{uploadId}/files`                     | Register files (see below).                                                                                                                                                                            |
+| `POST /uploads/sessions/{uploadId}/files/complete`            | Complete up to 100 files in one call.                                                                                                                                                                  |
+| `DELETE /uploads/sessions/{uploadId}/files/{fileId}`          | Skip a file and abort its upload.                                                                                                                                                                      |
+| `POST /uploads/sessions/{uploadId}/files/{fileId}/complete`   | Complete one file from `ListParts`.                                                                                                                                                                    |
+| `POST /uploads/sessions/{uploadId}/files/{fileId}/parts/urls` | Part URLs for one file: `partNumbers`, or `fromPart` with `count`, or `missing`.                                                                                                                       |
+| `POST /uploads/sessions/{uploadId}/parts/urls`                | Part URLs for several small files.                                                                                                                                                                     |
+
+### Register files
+
+Each file is checked for a blocked type, the database's extension rule, reserved path segments (`preview`, `temp-uploads` and the other VAMS folders), the asset path and the key length, then written with one conditional put. A retried batch changes nothing; a file already registered answers `exists`, and the same path with a different size answers `conflict`. The response lists one result per file with `status` `registered`, `exists`, `conflict`, `rejected` (with a `reason` code), `limit` (a cap was reached), `notAttempted` (the time budget ran out; send it again) or `error`.
+
+### Part URLs
+
+`missing: true` reads `ListParts` and returns URLs for the parts S3 does not hold, or holds at the wrong size. A large file is read in pages of 1,000 parts; the response carries `nextToken` when more remain. The first call for a file creates its multipart upload; if S3 reports the upload gone (`NoSuchUpload`), the next call creates a new one and the file is uploaded again. A `FAILED` file is reopened by a part request, up to five attempts.
+
+### Complete a file
+
+The server lists the parts and checks that every part is present, each part has its planned size and the total equals the registered size. Missing parts answer `409` and nothing is aborted. A part of the wrong size, an extra part or a wrong total aborts the upload and marks the file `FAILED` (`422`). Files up to 1 GiB and 1,000 parts complete in the call; larger files answer `202` and are queued. A repeat is idempotent.
+
+## Compatibility
+
+`POST /uploads`, `POST /uploads/{uploadId}/complete` and `GET /uploads/{uploadId}` behave as before for every record that is not a session. A client that does not find `UPLOADSESSIONS` in `featuresEnabled`, or that receives `404` or `403` on session create, uses the older flow.

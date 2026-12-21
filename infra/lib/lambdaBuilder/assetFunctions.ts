@@ -171,6 +171,19 @@ export function buildAssetService(
     storageResources.s3.assetAuxiliaryBucket.grantReadWrite(fun);
     storageResources.dynamo.databaseStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.assetUploadsStorageTable.grantReadWriteData(fun);
+    // An archived or permanently deleted asset cancels its open upload sessions (backend
+    // assetService.cancel_upload_sessions_for_asset): their file items are read and deleted here, and
+    // their multipart uploads and staged objects are cleaned through the asset bucket grants below.
+    if (storageResources.uploadSessions) {
+        fun.addEnvironment("UPLOAD_SESSIONS_ENABLED", "true");
+        // Only the calls the cancel path makes: read the items, mark them, delete them (batched).
+        storageResources.uploadSessions.filesStorageTable.grant(
+            fun,
+            "dynamodb:Query",
+            "dynamodb:UpdateItem",
+            "dynamodb:BatchWriteItem"
+        );
+    }
     storageResources.dynamo.assetLinksStorageTableV2.grantReadWriteData(fun);
     storageResources.dynamo.assetLinksMetadataStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.assetFileMetadataStorageTable.grantReadWriteData(fun);

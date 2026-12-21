@@ -10,6 +10,11 @@ import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../storage/storageBuilder-nestedStack";
 import { buildAuditLogService, AUDIT_LOG_ROUTES } from "../../lambdaBuilder/auditFunctions";
+import {
+    buildUploadSessionCleanup,
+    buildUploadSessionService,
+    UPLOAD_SESSION_ROUTES,
+} from "../../lambdaBuilder/uploadSessionFunctions";
 import { RouteRegistry, attachFunctionToApi } from "./apiRouteRegistry";
 import * as Config from "../../../config/config";
 
@@ -38,6 +43,10 @@ export interface ApiBuilder3NestedStackProps {
  * `test/api/nestedTemplateSizeGuard.test.ts` fails the build when a template nears the limit in the
  * shipped cells, so the next stack to fill up is caught before a deploy.
  *
+ * The resumable upload session service (`app.uploadSessions.enabled`, default true) and its stream
+ * cleanup function are built here as well, for the same reason: they hold the `/uploads/sessions`
+ * routes apart from ApiBuilder2. The stack exists when either feature is on.
+ *
  * The audit service deploys when `app.auditLogging.search.enabled` is true (the default) and access is
  * decided by authorization (Tier 1 route, Tier 2 per log group). Its handle table lives in the
  * storage stack. Building the function here moves no logical id of any other function, so no other
@@ -53,20 +62,50 @@ export class ApiBuilder3NestedStack extends NestedStack {
 
         const { config, registry, storageResources, lambdaCommonBaseLayer, vpc, subnets } = props;
 
-        const auditLogService = buildAuditLogService(
-            this,
-            lambdaCommonBaseLayer,
-            storageResources,
-            config,
-            vpc,
-            subnets
-        );
-        for (const route of AUDIT_LOG_ROUTES) {
-            attachFunctionToApi(this, auditLogService, {
-                routePath: route.routePath,
-                method: route.method,
-                registry: registry,
-            });
+        if (Config.isAuditSearchEnabled(config)) {
+            const auditLogService = buildAuditLogService(
+                this,
+                lambdaCommonBaseLayer,
+                storageResources,
+                config,
+                vpc,
+                subnets
+            );
+            for (const route of AUDIT_LOG_ROUTES) {
+                attachFunctionToApi(this, auditLogService, {
+                    routePath: route.routePath,
+                    method: route.method,
+                    registry: registry,
+                });
+            }
+        }
+
+        // The resumable upload session service and its stream cleanup function (#1528), only when
+        // app.uploadSessions.enabled is true (the storage stack then holds their table and queues).
+        if (storageResources.uploadSessions) {
+            const uploadSessionService = buildUploadSessionService(
+                this,
+                lambdaCommonBaseLayer,
+                storageResources,
+                config,
+                vpc,
+                subnets
+            );
+            for (const route of UPLOAD_SESSION_ROUTES) {
+                attachFunctionToApi(this, uploadSessionService, {
+                    routePath: route.routePath,
+                    method: route.method,
+                    registry: registry,
+                });
+            }
+            buildUploadSessionCleanup(
+                this,
+                lambdaCommonBaseLayer,
+                storageResources,
+                config,
+                vpc,
+                subnets
+            );
         }
 
         // Nag suppressions, scoped with appliesTo as in ApiBuilder2: the audit-table and log

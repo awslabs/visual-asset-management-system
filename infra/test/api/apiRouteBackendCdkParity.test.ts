@@ -346,3 +346,45 @@ describe("with vector search switched off the natural-language search route is i
         expect(cdk.size).toBeGreaterThan(100);
     });
 });
+
+describe("with upload sessions switched off the /uploads/sessions routes are in neither listing nor spec", () => {
+    // The twelve /uploads/sessions method+path pairs carry the UPLOADSESSIONS switch in apiRoutes.py
+    // (ApiRoute addon_feature), and ApiBuilder3 registers them only with app.uploadSessions.enabled, so a
+    // deployment with it off lists and registers none of them. The legacy /uploads routes stay in both.
+    const SESSION_PAIRS = DECLARED.filter((r) => r.name.startsWith("API_UPLOAD_SESSION")).flatMap(
+        (r) => r.methodPathPairs
+    );
+    const LEGACY_PAIRS = [
+        "POST /uploads",
+        "POST /uploads/{uploadId}/complete",
+        "GET /uploads/{uploadId}",
+    ];
+    const withoutSessions = (c: any) => {
+        withRouteContributingFeatures(c);
+        c.app.uploadSessions.enabled = false;
+    };
+
+    test("[control] the session routes were parsed, twelve method+path pairs", () => {
+        expect(SESSION_PAIRS).toHaveLength(12);
+        for (const pair of [...SESSION_PAIRS, ...LEGACY_PAIRS])
+            expect(BACKEND_PAIRS.has(pair)).toBe(true);
+    });
+
+    test("commercial, all route features on, sessions off: exactly the backend minus the session pairs", () => {
+        const synth = synthTemplate("commercial", {
+            mutate: withoutSessions,
+            mutateKey: "route-parity-upload-sessions-off",
+        });
+        const cdk = restApiPairs(synth);
+        for (const pair of SESSION_PAIRS) expect(cdk.has(pair)).toBe(false);
+        for (const pair of LEGACY_PAIRS) expect(cdk.has(pair)).toBe(true);
+        expect(cdk.has("GET /addon/physna/viewer")).toBe(true); // control: the mutation took effect
+        const expected = [...BACKEND_PAIRS].filter((pair) => !SESSION_PAIRS.includes(pair)).sort();
+        expect([...cdk].sort()).toEqual(expected);
+    });
+
+    test("commercial as shipped: every session route is registered with API Gateway", () => {
+        const cdk = restApiPairs(synthTemplate("commercial"));
+        for (const pair of SESSION_PAIRS) expect(cdk.has(pair)).toBe(true);
+    });
+});

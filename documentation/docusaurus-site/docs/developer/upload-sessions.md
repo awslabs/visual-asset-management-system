@@ -1,0 +1,43 @@
+# Upload Sessions (developer guide)
+
+How resumable upload sessions are built and operated. The client-facing contract is in [Upload Sessions API](../api/upload-sessions.md). Issue #1528; this page covers the backend API core (issue #2926).
+
+## Records
+
+-   **Head record** -- in the existing asset uploads table (key `uploadId` + `assetId`), marked `resumable: true` with `files: []`. The empty list is a rollback guard: a code version that does not know sessions refuses every key against it. It holds the requester (`UserId`), the asset and database, the completion mode, the part size, `sessionExpiresAt` (the logical expiry, enforced in code on every call) and `expiresAt` (the DynamoDB time-to-live, the logical expiry plus 7 days), and advisory counters. The head is found by a query on the partition `uploadId`; only session heads use a UUID id. The table's indexes are unchanged.
+-   **File items** -- in `UploadSessionFilesStorageTable` (partition `uploadId`, sort key `fileId`, TTL `expiresAt`, a stream with the old image, no indexes). The item stores the file's state, part table, S3 upload id, and the staged bucket, key and version, so cleanup needs no asset lookup. File ids are the base32 SHA-256 of the final key, 26 characters.
+-   **Staging** -- `<baseAssetsPrefix>temp-uploads/<tag>/<final key>`, the same layout and reserved prefix as the older upload flow.
+
+## Calls and cost
+
+Every route is bounded: 20 seconds of work in the 29 second API limit, 5 MiB of response, at most 16 parallel S3 or DynamoDB calls, `ListParts` pages of 1,000 parts. Registering uses one conditional `PutItem` per file; the file and byte caps are reserved on the head with one conditional update before the puts and the unused room is given back after, so a cap is never exceeded (the counters are advisory and the finaliser recounts). The multipart upload of a file is created at its first URL request: one caller wins a conditional write of `s3Creation = creating`, creates the upload and stores its id; a loser waits briefly (and a claim older than 60 seconds is taken over). Single-part files use the same path, so a resume costs one `ListParts` call.
+
+## Expiry and cleanup
+
+1.  Every session call compares `sessionExpiresAt` with the clock; the call that notices expiry reconciles the session within its time budget (the next call continues).
+2.  Create and list reconcile the caller's own expired sessions, at most five.
+3.  S3 lifecycle rules on VAMS-created asset buckets abort incomplete multipart uploads after `max(7, expiryDays)` days and expire `temp-uploads/` after `max(30, expiryDays + 7)` days. An external bucket needs its own abort rule.
+4.  DynamoDB time to live removes head and file records 7 days after the logical expiry.
+5.  The stream cleanup function (`uploadSessionCleanup`) receives the old image of every file item DynamoDB removes by time to live, aborts its multipart upload, deletes its staged object versions and finishes. It is idempotent, retries failed batches and dead-letters a record after three attempts into the cleanup dead-letter queue, which has an alarm.
+
+Cancelling also shortens the items' TTL to about an hour and queues a delayed `cleanupCheck`, because an abort can race parts still in flight. A cancelled session holds its slot in the per-user cap of open sessions until its cleanup is verified, and for at most 30 minutes after the cancel.
+
+An archived or permanently deleted asset cancels its open sessions (`common/uploadSessions.cancel_sessions_for_asset`, called by the asset service): the multipart uploads are aborted, staged objects deleted and file items removed. A database that still holds assets cannot be deleted, so no database hook is needed.
+
+## Finaliser queue messages
+
+The session routes only enqueue; the consumer is a later slice (issue #2927). Messages are JSON with `"v": 1`:
+
+| `type`         | Fields                                  | Sent by                                 |
+| -------------- | --------------------------------------- | --------------------------------------- |
+| `moveRange`    | `uploadId`, `afterFileId`, `limit` (50) | complete session (first range)          |
+| `moveFiles`    | `uploadId`, `fileIds` (at most 50)      | complete file, `autoMove` mode          |
+| `completeFile` | `uploadId`, `fileId`                    | complete file over 1 GiB or 1,000 parts |
+| `cleanupCheck` | `uploadId` (delay 15 minutes)           | cancel                                  |
+
+## Operations
+
+-   **Dead-letter queues** -- a message in the finaliser or cleanup dead-letter queue is signalled by an alarm. A move is safe to repeat, so redrive the finaliser messages once the cause is fixed. For a cleanup message, abort the file's multipart upload and delete the staged object named by the stream record, then delete the message.
+-   **Orphan multipart uploads** -- list incomplete uploads of a bucket under the staging prefix (`aws s3api list-multipart-uploads --prefix <baseAssetsPrefix>temp-uploads/`) and abort the ones whose session is gone.
+-   **Turning the feature off** -- with open sessions on an external bucket their parts stay until the bucket's abort rule applies; let sessions end first.
+-   **Logs** -- no handler logs a presigned URL or an S3 upload id; the audit record of a URL request holds the number of URLs.

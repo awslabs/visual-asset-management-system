@@ -51,6 +51,7 @@ def _regex(value):
 # constraints carry. Literals, one wildcard, the two route patterns of the read-only POST grants, and
 # the two template placeholders.
 SHIPPED_CRITERION_VALUES = [
+    '/uploads/sessions',
     '.*',
     'GLOBAL',
     '{{DATABASE_ID}}',

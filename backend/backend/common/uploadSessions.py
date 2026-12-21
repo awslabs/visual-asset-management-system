@@ -40,7 +40,7 @@ from botocore.exceptions import ClientError
 
 from customLogging.logger import safeLogger
 
-logger = safeLogger(service_name="UploadSessions")
+logger = safeLogger()
 
 # ---------------------------------------------------------------------------
 # Names
@@ -694,7 +694,6 @@ def query_files_page(files_table, session_id: str, start_key: Optional[dict], pa
     while True:
         response = files_table.query(**kwargs)
         batch = response.get("Items", [])
-        last_key = response.get("LastEvaluatedKey")
         room = page_size - len(items)
         if len(batch) > room:
             # The page filled mid-batch: resume right after the last row returned.
@@ -702,11 +701,11 @@ def query_files_page(files_table, session_id: str, start_key: Optional[dict], pa
             items.extend(batch)
             return items, {"uploadId": session_id, "fileId": batch[-1]["fileId"]}
         items.extend(batch)
-        if not last_key:
+        if "LastEvaluatedKey" not in response:
             return items, None
         if len(items) >= page_size or (deadline is not None and time.monotonic() > deadline):
-            return items, last_key
-        kwargs["ExclusiveStartKey"] = last_key
+            return items, response["LastEvaluatedKey"]
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
 
 
 def count_file_states(files_table, session_id: str, deadline: Optional[float] = None) -> Tuple[Dict[str, int], bool]:

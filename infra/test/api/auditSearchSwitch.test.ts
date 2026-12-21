@@ -25,11 +25,17 @@ jest.setTimeout(900_000);
 const PARTITIONS: TemplateName[] = ["commercial", "govcloud", "eusovereign"];
 const AUDIT_HANDLER = "handlers.audit.auditLogService.lambda_handler";
 
+// ApiBuilder3 also hosts the upload session functions (app.uploadSessions.enabled, #1528), so these cells
+// switch them off: the audit switch alone then decides whether the nested stack exists.
 const setSearch = (enabled: boolean) => (c: any) => {
     c.app.auditLogging.search.enabled = enabled;
+    c.app.uploadSessions.enabled = false;
 };
 const synth = (template: TemplateName, enabled: boolean): SynthResult =>
-    synthTemplate(template, { mutate: setSearch(enabled), mutateKey: `audit-search-${enabled}` });
+    synthTemplate(template, {
+        mutate: setSearch(enabled),
+        mutateKey: `audit-search-${enabled}-sessions-off`,
+    });
 
 const allText = (s: SynthResult): string => JSON.stringify(s.templates);
 const hasApiBuilder3 = (s: SynthResult): boolean =>
@@ -40,6 +46,28 @@ const queryTables = (s: SynthResult) =>
     s.where("AWS::DynamoDB::Table", (r) => r.logicalId.startsWith("AuditLogQueriesStorageTable"));
 const apiPaths = (s: SynthResult): string[] =>
     Object.keys(s.ofType("AWS::ApiGateway::RestApi")[0].properties.Body?.paths ?? {});
+
+describe.each(PARTITIONS)("audit log search off with upload sessions on (%s)", (template) => {
+    const s = synthTemplate(template, {
+        mutate: (c: any) => {
+            c.app.auditLogging.search.enabled = false;
+            c.app.uploadSessions.enabled = true;
+        },
+        mutateKey: "audit-search-false-sessions-on",
+    });
+
+    test("ApiBuilder3 holds the upload session functions and no audit function", () => {
+        expect(hasApiBuilder3(s)).toBe(true);
+        expect(auditFunctions(s)).toHaveLength(0);
+        expect(
+            s.where("AWS::Lambda::Function", (r) =>
+                /uploadSession/.test(String(r.properties.Handler))
+            )
+        ).toHaveLength(2);
+        expect(apiPaths(s).filter((p) => p.startsWith("/audit"))).toEqual([]);
+        expect(allText(s)).not.toContain("AUDITLOGSEARCH");
+    });
+});
 
 describe.each(PARTITIONS)("audit log search switched off (%s)", (template) => {
     const s = synth(template, false);

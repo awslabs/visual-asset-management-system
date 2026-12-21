@@ -68,20 +68,29 @@ const auditSearchOff = (c: any) => {
     c.app.auditLogging.search.enabled = false;
 };
 
+const uploadSessionsOff = (c: any) => {
+    c.app.uploadSessions.enabled = false;
+};
+
 const vectorSearchOff = (c: any) => {
     c.app.vectorSearch.enabled = false;
 };
 
-// The core switches the commercial template publishes in the list: audit log search and
-// natural-language search (app.vectorSearch.enabled), both on there.
-const COMMERCIAL_CORE = [CORE_FEATURES.AUDITLOGSEARCH, CORE_FEATURES.VECTORSEARCH];
+// The core switches the commercial template publishes in the list: audit log search, resumable upload
+// sessions (app.uploadSessions.enabled) and natural-language search (app.vectorSearch.enabled), all on there.
+const COMMERCIAL_CORE = [
+    CORE_FEATURES.AUDITLOGSEARCH,
+    CORE_FEATURES.UPLOADSESSIONS,
+    CORE_FEATURES.VECTORSEARCH,
+];
 
 // What each shipped template publishes with no add-on: GovCloud has audit log search but ships
-// vector search off, and EU Sovereign ships both off.
+// vector search off, and EU Sovereign ships audit log search and vector search off. All three ship upload
+// sessions on.
 const SHIPPED: Record<TemplateName, string> = {
     commercial: COMMERCIAL_CORE.join(","),
-    govcloud: CORE_FEATURES.AUDITLOGSEARCH,
-    eusovereign: "",
+    govcloud: [CORE_FEATURES.AUDITLOGSEARCH, CORE_FEATURES.UPLOADSESSIONS].join(","),
+    eusovereign: CORE_FEATURES.UPLOADSESSIONS,
 };
 
 const expectEveryListingLambda = (s: SynthResult, value: string) => {
@@ -104,14 +113,24 @@ describe("the add-on switches reach the listing Lambdas", () => {
     test("audit log search switched off: the variable leaves out its switch only", () => {
         expectEveryListingLambda(
             synthTemplate("commercial", { mutate: auditSearchOff, mutateKey: "auditSearchOff" }),
-            CORE_FEATURES.VECTORSEARCH
+            [CORE_FEATURES.UPLOADSESSIONS, CORE_FEATURES.VECTORSEARCH].join(",")
+        );
+    });
+
+    test("upload sessions switched off: the variable leaves out UPLOADSESSIONS only", () => {
+        expectEveryListingLambda(
+            synthTemplate("commercial", {
+                mutate: uploadSessionsOff,
+                mutateKey: "uploadSessionsOff",
+            }),
+            [CORE_FEATURES.AUDITLOGSEARCH, CORE_FEATURES.VECTORSEARCH].join(",")
         );
     });
 
     test("natural-language search switched off: the variable leaves out VECTORSEARCH only", () => {
         expectEveryListingLambda(
             synthTemplate("commercial", { mutate: vectorSearchOff, mutateKey: "vectorSearchOff" }),
-            CORE_FEATURES.AUDITLOGSEARCH
+            [CORE_FEATURES.AUDITLOGSEARCH, CORE_FEATURES.UPLOADSESSIONS].join(",")
         );
     });
 
@@ -222,6 +241,12 @@ describe("the backend reads the same variable and switch names", () => {
     test("the natural-language search switch name mirrors VAMS_APP_FEATURES.VECTORSEARCH", () => {
         expect(backendSource()).toMatch(
             new RegExp(`^CORE_FEATURE_VECTOR_SEARCH = "${CORE_FEATURES.VECTORSEARCH}"$`, "m")
+        );
+    });
+
+    test("the upload sessions switch name mirrors VAMS_APP_FEATURES.UPLOADSESSIONS", () => {
+        expect(backendSource()).toMatch(
+            new RegExp(`^CORE_FEATURE_UPLOAD_SESSIONS = "${CORE_FEATURES.UPLOADSESSIONS}"$`, "m")
         );
     });
 

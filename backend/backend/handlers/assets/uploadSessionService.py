@@ -206,9 +206,6 @@ class Request:
     def remaining(self) -> float:
         return self.deadline - time.monotonic()
 
-    def audit(self, action: Optional[str] = None, **fields):
-        log_action(self.event, action, **fields)
-
 
 # ---------------------------------------------------------------------------
 # Rate limits
@@ -265,7 +262,7 @@ def _bucket_details(bucket_id: str) -> dict:
         if not name or not prefix:
             raise VAMSGeneralErrorResponse("Error getting database default bucket details.")
         return {"bucketId": bucket.get("bucketId"), "bucketName": name,
-                "baseAssetsPrefix": normalize_base_prefix(prefix), **layout_fields(bucket),
+                "basePrefix": normalize_base_prefix(prefix), **layout_fields(bucket),
                 **bucket_region_fields(bucket)}
     except BucketNotConnectedError:
         raise
@@ -351,7 +348,7 @@ def _reconcile_expired(req: Request, head: dict, deadline: Optional[float] = Non
         done = us.set_head_status(uploads_table, head, us.SESSION_EXPIRED, (us.SESSION_EXPIRING,),
                                   {"cleanupVerifiedAt": us.iso()})
         if done is not None:
-            req.audit("uploadSessionExpired", database_id=head["databaseId"], asset_id=head["assetId"],
+            log_action(req.event, "uploadSessionExpired", database_id=head["databaseId"], asset_id=head["assetId"],
                       entity_id=head["uploadId"], on_behalf_of=head.get("UserId"))
         return True
     except Exception as error:
@@ -474,7 +471,7 @@ def create_session(req: Request, body: dict):
         if existing and existing.get("UserId") == req.user_id:
             return success(body=_create_body(req, existing))
         return _error(409, MSG_BAD_REQUEST, req.event)
-    req.audit("uploadSessionCreate", database_id=model.databaseId, asset_id=model.assetId, entity_id=session_id,
+    log_action(req.event, "uploadSessionCreate", database_id=model.databaseId, asset_id=model.assetId, entity_id=session_id,
               changes={"completionMode": model.completionMode, "partSizeBytes": part_size,
                        "checksumAlgorithm": head["checksumAlgorithm"]})
     _reconcile_callers_expired(req, heads)
@@ -513,7 +510,6 @@ def list_sessions(req: Request, query: dict):
     next_key = None
     while True:
         response = uploads_table.query(**kwargs)
-        last = response.get("LastEvaluatedKey")
         for head in response.get("Items", []):
             if model.status and us.effective_status(head) != model.status:
                 continue
@@ -524,10 +520,11 @@ def list_sessions(req: Request, query: dict):
                             "createdAt": head["createdAt"]}
                 break
         else:
-            if last and req.remaining() > 3:
-                kwargs["ExclusiveStartKey"] = last
-                continue
-            next_key = last
+            if "LastEvaluatedKey" in response:
+                if req.remaining() > 3:
+                    kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+                    continue
+                next_key = response["LastEvaluatedKey"]
         break
     expired_candidates = [h for h in rows if h.get("status") in (us.SESSION_OPEN, us.SESSION_EXPIRING)
                           and us.is_expired(h)]
@@ -538,7 +535,7 @@ def list_sessions(req: Request, query: dict):
     body: Dict[str, Any] = {"sessions": sessions}
     if next_key:
         body["nextToken"] = pagingToken.issue_token(next_key, "uploadSessionList")
-    req.audit("uploadSessionList", item_count=len(sessions))
+    log_action(req.event, "uploadSessionList", item_count=len(sessions))
     return success(body=body)
 
 
@@ -549,7 +546,7 @@ def list_sessions(req: Request, query: dict):
 def get_session(req: Request, session_id: str):
     session = _load_session(req, session_id, "GET")
     body = _session_body(req, session.head)
-    req.audit("uploadSessionGet", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
+    log_action(req.event, "uploadSessionGet", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
               entity_id=session_id)
     return success(body=body)
 
@@ -573,7 +570,7 @@ def list_files(req: Request, session_id: str, query: dict):
     if next_key:
         body["nextToken"] = pagingToken.issue_token(next_key, f"uploadSessionFiles:{session_id}")
     _guard_size(body)
-    req.audit("uploadSessionFilesList", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
+    log_action(req.event, "uploadSessionFilesList", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
               entity_id=session_id, item_count=len(rows))
     return success(body=body)
 
@@ -637,7 +634,7 @@ def register_files(req: Request, session_id: str, body: dict):
     asset = session.asset
     database = _get_database(head["databaseId"])
     bucket = _bucket_details(asset["bucketId"])
-    base_prefix = bucket["baseAssetsPrefix"]
+    base_prefix = bucket["basePrefix"]
     asset_base_key = (asset.get("assetLocation") or {}).get("Key") or derive_location(bucket, head["databaseId"],
                                                                                          head["assetId"])
     nested = nested_locations_of_asset(asset_table, buckets_table, asset, bucket["bucketName"], asset_base_key,
@@ -735,13 +732,13 @@ def register_files(req: Request, session_id: str, body: dict):
         index, plan = entry
         result = results[index]
         if result.get("status") == "registered":
-            req.audit("uploadSessionFilesRegister", database_id=head["databaseId"], asset_id=head["assetId"],
+            log_action(req.event, "uploadSessionFilesRegister", database_id=head["databaseId"], asset_id=head["assetId"],
                       entity_id=session_id, file_path=plan.model.relativeKey, bytes=plan.item["sizeBytes"],
                       changes={"fileId": plan.item["fileId"], "partCount": plan.item["partCount"],
                                "partSizeBytes": plan.item["partSizeBytes"]})
     for index, result in enumerate(results):
         if result and result.get("status") == "rejected":
-            req.audit("uploadSessionFilesRegister", outcome="denied", reason=result.get("reason"),
+            log_action(req.event, "uploadSessionFilesRegister", outcome="denied", reason=result.get("reason"),
                       database_id=head["databaseId"], asset_id=head["assetId"], entity_id=session_id,
                       file_path=model.files[index].relativeKey)
     return success(body=_register_body(results))
@@ -979,7 +976,7 @@ def part_urls_for_file(req: Request, session_id: str, file_id: str, body: dict):
         response["nextToken"] = next_token
     if us.CHECKSUM_ALGORITHMS.get(session.head.get("checksumAlgorithm", "")):
         response["checksumAlgorithm"] = session.head["checksumAlgorithm"]
-    req.audit("uploadSessionPartUrls", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
+    log_action(req.event, "uploadSessionPartUrls", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
               entity_id=session_id, item_count=len(urls), details={"fileCount": 1})
     return success(body=response)
 
@@ -1058,7 +1055,7 @@ def part_urls_for_files(req: Request, session_id: str, body: dict):
         files_out.append({"fileId": entry.fileId, "urls": rows, "partSizeBytes": us.to_int(item["partSizeBytes"]),
                           **({"truncated": True} if cut else {})})
     response = {"files": files_out, "pending": pending, "expiresInSeconds": LIMITS.url_expiry_seconds}
-    req.audit("uploadSessionPartUrls", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
+    log_action(req.event, "uploadSessionPartUrls", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
               entity_id=session_id, item_count=total_urls, details={"fileCount": len(files_out)})
     return success(body=response)
 
@@ -1200,7 +1197,7 @@ def complete_file(req: Request, session_id: str, file_id: str):
     if status == 200 and session.head.get("completionMode") == us.COMPLETION_MODE_AUTO_MOVE \
             and result.get("state") == us.FILE_UPLOADED:
         _enqueue_moves(session_id, [file_id])
-    req.audit("uploadSessionFileComplete", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
+    log_action(req.event, "uploadSessionFileComplete", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
               entity_id=session_id, file_path=item.get("relativeKey"),
               outcome="success" if status in (200, 202) else "failed",
               **({} if status in (200, 202) else {"reason": result.get("status", "conflict")}))
@@ -1240,7 +1237,7 @@ def complete_files(req: Request, session_id: str, body: dict):
     if session.head.get("completionMode") == us.COMPLETION_MODE_AUTO_MOVE:
         ready = [r["fileId"] for r in results if r.get("state") == us.FILE_UPLOADED and r.get("status") == "completed"]
         _enqueue_moves(session_id, ready)
-    req.audit("uploadSessionFileComplete", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
+    log_action(req.event, "uploadSessionFileComplete", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
               entity_id=session_id, item_count=len(results))
     body = {"files": results}
     _guard_size(body)
@@ -1317,7 +1314,7 @@ def complete_session(req: Request, session_id: str, body: dict):
         # Nothing will move the files: give the session back so the call can be repeated.
         us.set_head_status(uploads_table, head, us.SESSION_OPEN, (us.SESSION_COMPLETING,), remove=("completingAt",))
         return _error(503, us.MSG_RATE_UNAVAILABLE, req.event, headers={"Retry-After": "5"})
-    req.audit("uploadSessionComplete", database_id=head["databaseId"], asset_id=head["assetId"],
+    log_action(req.event, "uploadSessionComplete", database_id=head["databaseId"], asset_id=head["assetId"],
               entity_id=session_id, file_count=total, changes={"skipFailed": model.skipFailed,
                                                                "completionMode": head.get("completionMode")})
     return success(status_code=202, body={"uploadId": session_id, "status": us.SESSION_COMPLETING,
@@ -1349,7 +1346,7 @@ def cancel_session(req: Request, session_id: str):
     else:
         # The second pass: an abort can race parts still in flight, so it is repeated after a delay.
         _enqueue({"type": us.MESSAGE_CLEANUP_CHECK, "uploadId": session_id}, us.CLEANUP_CHECK_DELAY_SECONDS)
-    req.audit("uploadSessionCancel", database_id=head.get("databaseId"), asset_id=head.get("assetId"),
+    log_action(req.event, "uploadSessionCancel", database_id=head.get("databaseId"), asset_id=head.get("assetId"),
               entity_id=session_id, changes={"status": us.SESSION_CANCELLED})
     return success(status_code=202, body={"uploadId": session_id,
                                           "status": us.SESSION_CANCELLED if status != us.SESSION_EXPIRING else status,
@@ -1377,7 +1374,7 @@ def skip_file(req: Request, session_id: str, file_id: str):
     if moved is None:
         return _error(409, MSG_FILE_STATE, req.event)
     _bump(session.head, "filesSkipped", 1)
-    req.audit("uploadSessionFileSkip", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
+    log_action(req.event, "uploadSessionFileSkip", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
               entity_id=session_id, file_path=item.get("relativeKey"))
     return success(status_code=202, body={"fileId": file_id, "state": us.FILE_SKIPPED})
 
