@@ -4,14 +4,31 @@ Date: Thu, 21 Sep 2023 07:26:09 -0700
 Subject: [PATCH] Removed global CSS rules.
 
 ---
+ src/Annotation.js                      |  5 +++--
  src/Potree.js                          | 31 +++++++++-----
  src/PotreeRenderer.js                  | 11 +++--
  src/modules/loader/2.0/OctreeLoader.js | 57 +++++++++++++++++++-------
  src/viewer/potree.css                  | 46 +++++++++++++--------
  src/viewer/sidebar.html                | 17 ++++++--
  src/viewer/viewer.js                   | 18 ++++++--
- 6 files changed, 127 insertions(+), 53 deletions(-)
+ 7 files changed, 130 insertions(+), 55 deletions(-)
 
+diff --git a/src/Annotation.js b/src/Annotation.js
+index 8808ee50..a9afe55e 100644
+--- a/src/Annotation.js
++++ b/src/Annotation.js
+@@ -503,8 +503,9 @@ export class Annotation extends EventDispatcher {
+ 	}
+ 
+ 	hasView () {
+-		let hasPosTargetView = this.cameraTarget.x != null;
+-		hasPosTargetView = hasPosTargetView && this.cameraPosition.x != null;
++		// The annotation tool creates labels without a saved camera view.
++		let hasPosTargetView = this.cameraTarget != null && this.cameraTarget.x != null;
++		hasPosTargetView = hasPosTargetView && this.cameraPosition != null && this.cameraPosition.x != null;
+ 
+ 		let hasRadiusView = this.radius !== undefined;
+ 
 diff --git a/src/Potree.js b/src/Potree.js
 index 92e6fb57..923af93f 100644
 --- a/src/Potree.js
