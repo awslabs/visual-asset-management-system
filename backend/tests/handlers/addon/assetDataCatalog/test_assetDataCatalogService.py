@@ -443,12 +443,73 @@ def test_a1_file_index_only_asset_is_ready_with_one_table(world):
     assert body["tables"] == [{"table": "file_index", "source": "extract"}]
 
 
+def _ready_file_index_only(world, extra_objects=None, **asset_fields):
+    world.asset(**asset_fields)
+    world.record(lastCatalogCompletedAt="2026-03-01T00:00:00Z")
+    world.table_row("file_index")
+    world.s3.objects.update(extra_objects or {})
+
+
+def test_a1_names_root_data_files_when_no_table_formed(world):
+    _ready_file_index_only(world, {f"{A}/y.parquet": b"1", f"{A}/Z.CSV": b"1", f"{A}/model.glb": b"1",
+                                   f"{A}/sub/w.csv": b"1"})
+    body = _body(_run(_a1()))
+    assert body["noTableReason"] == "dataFilesAtAssetRoot" and body["rootDataFileCount"] == 3  # x.csv, y.parquet, Z.CSV
+    listing = [kwargs for name, kwargs in world.s3.calls if name == "list_objects_v2"]
+    assert len(listing) == 1 and listing[0]["Prefix"] == f"{A}/" and listing[0]["Delimiter"] == "/"
+
+
+def test_a1_gives_no_reason_without_root_data_files(world):
+    _ready_file_index_only(world, {f"{A}/sub/w.csv": b"1", f"{A}/model.glb": b"1"})
+    del world.s3.objects[f"{A}/x.csv"]
+    body = _body(_run(_a1()))
+    assert body["noTableReason"] is None and body["rootDataFileCount"] is None
+
+
+def test_a1_gives_no_reason_when_a_table_formed(world):
+    _ready_file_index_only(world)
+    world.table_row("events", source="inPlace")
+    body = _body(_run(_a1()))
+    assert body["noTableReason"] is None and body["rootDataFileCount"] is None
+    assert world.s3.lists == 0
+
+
+@pytest.mark.parametrize("record", [{"state": "enabled", "pendingWholeAssetRunId": "r"}, {"state": "deregistered"}])
+def test_a1_lists_the_root_only_when_ready(world, record):
+    _ready_file_index_only(world)
+    world.record(**record)
+    body = _body(_run(_a1()))
+    assert body["noTableReason"] is None
+    assert world.s3.lists == 0
+
+
+def test_a1_root_listing_failure_leaves_the_status_unchanged(world):
+    _ready_file_index_only(world)
+    world.s3.list_objects_v2 = MagicMock(side_effect=_client_error("AccessDenied", "ListObjectsV2"))
+    response = _run(_a1())
+    assert response["statusCode"] == 200 and _body(response)["catalogStatus"] == "ready"
+    assert _body(response)["noTableReason"] is None
+
+
+def test_a1_gives_no_reason_for_a_single_file_asset(world):
+    _ready_file_index_only(world, location=f"{A}/x.csv")
+    assert _body(_run(_a1()))["noTableReason"] is None
+
+
+def test_root_data_extensions_match_the_pipeline_inference():
+    source = (Path(__file__).resolve().parents[5] / "backendPipelines" / "system" / "assetDataCatalog" / "lambda"
+              / "catalogInference.py").read_text()
+    kinds = re.search(r"_EXTENSION_KINDS = \{(.*?)\}", source, re.S).group(1)
+    assert set(re.findall(r'"(\.[a-z]+)":', kinds)) == set(svc.ROOT_DATA_FILE_EXTENSIONS)
+
+
 def test_a1_body_keys(world):
     world.asset()
     world.record(schemaHash="h", schemaSource="user", lastCatalogExecutionId="e1", lastCatalogCompletedAt="2026-01-01T00:00:00Z")
     body = _body(_run(_a1()))
     assert set(body) == {"databaseId", "assetId", "capabilityEnabled", "catalogStatus", "generation", "schemaHash",
-                         "schemaSource", "lastCatalogExecutionId", "lastCatalogCompletedAt", "tables", "failureReason"}
+                         "schemaSource", "lastCatalogExecutionId", "lastCatalogCompletedAt", "tables", "failureReason",
+                         "noTableReason", "rootDataFileCount"}
     assert body["generation"] == 3 and body["failureReason"] is None
     world.catalog.delete_item(Key=st.catalog_state_key(D, A, "ASSET"))
     absent = _body(_run(_a1()))

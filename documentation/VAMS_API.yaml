@@ -16830,6 +16830,17 @@ components:
                     type: string
                     nullable: true
                     description: "The catalog pipeline code (PascalCase) that failed the last run, never an error `code`."
+                noTableReason:
+                    type: string
+                    nullable: true
+                    enum:
+                        - dataFilesAtAssetRoot
+                    description: "Set only when the catalog is `ready`, no table beyond `file_index` formed and data files (`.csv`, `.parquet`, `.jsonl`, `.ndjson`, `.mcap`, `.bag`) sit directly at the asset root. A file at the asset root never forms a table; put data files in a sub-folder."
+                rootDataFileCount:
+                    type: integer
+                    nullable: true
+                    maximum: 1000
+                    description: "The number of data files directly at the asset root when `noTableReason` is set (counted in the first 1,000 root entries); otherwise null."
         DataCatalogColumn:
             type: object
             properties:

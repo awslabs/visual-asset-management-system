@@ -1357,9 +1357,13 @@ Needs `GET` on the asset. Always answers `200` for such a caller, including when
     "lastCatalogExecutionId": "<execution id>",
     "lastCatalogCompletedAt": "2026-11-07T12:00:00Z",
     "tables": [{ "table": "file_index", "source": "extract" }],
-    "failureReason": null
+    "failureReason": null,
+    "noTableReason": "dataFilesAtAssetRoot",
+    "rootDataFileCount": 2
 }
 ```
+
+`noTableReason` and `rootDataFileCount` are `null` unless the status is `ready`, the asset has no table beyond `file_index` and data files (`.csv`, `.parquet`, `.jsonl`, `.ndjson`, `.mcap`, `.bag`) sit directly at the asset root. A file at the asset root never forms a table, so the fix is to put the data files in a sub-folder of the asset. `rootDataFileCount` counts the first 1,000 entries at the root. The route reads this from one root-level listing of the asset's bucket; a listing that fails leaves both fields `null` and the status unchanged.
 
 `catalogStatus` is the first match of: no catalog record, `notEnabled`; a `deregistering` or `deregistered` record, `deregistered`; a `failureReason`, `failed`; an `enabling` record, or an `enabled` one with an open run or a pending run, `building`; otherwise `ready`. Poll with a back-off (1, 2 and 4 seconds, then every 10) while the status is `building`.
 

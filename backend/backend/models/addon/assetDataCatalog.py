@@ -1152,6 +1152,10 @@ class DataCatalogAssetStatusResponseModel(BaseModel, extra="ignore"):
     lastCatalogCompletedAt: Optional[StrictStr] = None
     tables: conlist(DataCatalogTableSummaryModel, max_items=65) = Field(default_factory=list)
     failureReason: Optional[StrictStr] = None
+    # Set only when the catalog is ready, no table beyond file_index formed, and data files sit directly at the
+    # asset root (a root file never forms a table). ``rootDataFileCount`` is capped at ROOT_DATA_FILE_COUNT_CAP.
+    noTableReason: Optional[Literal["dataFilesAtAssetRoot"]] = None
+    rootDataFileCount: Optional[StrictInt] = None
 
 
 class DataCatalogAssetSchemaTableModel(BaseModel, extra="ignore"):
