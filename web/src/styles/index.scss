@@ -243,6 +243,18 @@ code {
     width: 35px !important;
 }
 
+/* #1163: below 480px a viewer's side panel reaches the wide/fullscreen buttons (.visualizer-footer: 15px
+   bottom + 44px high). The panels end above them via PANEL_BOTTOM (visualizerPlugin/core/viewerLayers.ts). */
+.visualizer-container {
+    container-type: inline-size;
+}
+
+@container (max-width: 479px) {
+    .visualizer-container-canvases {
+        --vams-viewer-footer-reserve: 48px;
+    }
+}
+
 .visualizer-container-canvas {
     width: 100%;
     height: 100%;
@@ -310,8 +322,23 @@ code {
     -webkit-touch-callout: none;
 }
 
+/* Hidden visually, not with display: none, so the radios stay in the tab order and keep their
+   accessible names: they are the carousel's keyboard controls. They sit at the bottom edge, by
+   the dots, because focusing one scrolls it into view, and the dots must be in view. No negative
+   margin: it would put the radio outside .slides, and focusing it would scroll that
+   overflow-hidden box and shift the slide image. */
 .carousel .slides input {
-    display: none;
+    position: absolute;
+    bottom: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
 
 .carousel .slide-container {
@@ -369,6 +396,19 @@ code {
 .carousel input#img-3:checked ~ .carousel-dots label#img-dot-3,
 .carousel input#img-4:checked ~ .carousel-dots label#img-dot-4 {
     opacity: 1;
+}
+
+/* The focused radio is invisible, so its dot carries the focus indicator. */
+.carousel input#img-1:focus-visible ~ .carousel-dots label#img-dot-1,
+.carousel input#img-2:focus-visible ~ .carousel-dots label#img-dot-2,
+.carousel input#img-3:focus-visible ~ .carousel-dots label#img-dot-3,
+.carousel input#img-4:focus-visible ~ .carousel-dots label#img-dot-4 {
+    opacity: 1;
+    /* Two tones, so the ring keeps 3:1 against both the slide image and the page: a 2px ring in the
+       focus colour with a 2px halo in the surface colour just outside it. */
+    outline: 2px solid var(--vams-border-selected);
+    outline-offset: 0;
+    box-shadow: 0 0 0 4px var(--vams-bg-primary);
 }
 
 .carousel input:checked + .slide-container .nav label {

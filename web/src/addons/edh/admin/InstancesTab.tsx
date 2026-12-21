@@ -43,6 +43,7 @@ import { countText, useTextFilter } from "../components/useTextFilter";
 import { useInFlight } from "../components/useInFlight";
 import { useRemovedRowRef } from "../../../features/orchestration/components/useReturnFocus";
 import NoMatches, { noMatchesText } from "../components/NoMatches";
+import RefreshFailedNotice from "../components/RefreshFailedNotice";
 import type { WorkstationState } from "../types";
 import { edhStateLabel } from "../labels";
 import ConfirmActionDialog, {
@@ -230,6 +231,10 @@ const SessionCards: React.FC<SessionCardsProps> = ({ rows, ariaLabel, stale, ren
 };
 
 /** The admin's view of EDH sessions: every session on the cluster, or the stale ones. */
+/** Whether the API refuses a stop of this session (a new launch EDH has not placed); its answer, not a guess. */
+export const isUnplacedLaunch = (instance: EdhAdminInstance): boolean =>
+    instance.unplacedLaunch === true;
+
 const InstancesTab: React.FC<InstancesTabProps> = ({ can }) => {
     const toast = useToast();
     const wide = useMinWidth(WORKSTATION_TABLE_MIN_WIDTH_PX);
@@ -283,7 +288,13 @@ const InstancesTab: React.FC<InstancesTabProps> = ({ can }) => {
                     onSelect: () => setPending({ action: "stop", instance }),
                     // Stop addresses the EDH session: one EDH no longer lists, or one that never
                     // received a session id, can only be deactivated.
-                    hidden: !canStop || instance.edhState === null || !instance.sessionId,
+                    // A new launch EDH has not placed (pending or placing, never started) cannot be
+                    // stopped: the API answers 409, so the menu offers Deactivate alone.
+                    hidden:
+                        !canStop ||
+                        instance.edhState === null ||
+                        !instance.sessionId ||
+                        isUnplacedLaunch(instance),
                 },
                 {
                     label: "Deactivate",
@@ -441,7 +452,6 @@ const InstancesTab: React.FC<InstancesTabProps> = ({ can }) => {
                         <label className="flex items-center gap-2 text-sm text-text-primary whitespace-nowrap">
                             Stopped for at least (minutes)
                             <input
-                                aria-label="Stopped minutes"
                                 type="number"
                                 min={1}
                                 className={`${control} w-24`}
@@ -457,9 +467,13 @@ const InstancesTab: React.FC<InstancesTabProps> = ({ can }) => {
                 </div>
             </div>
 
+            {!active.isLoading && active.error && active.data && (
+                <RefreshFailedNotice error={active.error} />
+            )}
+
             {active.isLoading ? (
                 <div className="p-8 text-center text-text-secondary">Loading sessions...</div>
-            ) : active.error ? (
+            ) : active.error && !active.data ? (
                 <div className="p-4 text-vams-error">
                     Error loading sessions: {toastErrorMessage(active.error)}
                 </div>

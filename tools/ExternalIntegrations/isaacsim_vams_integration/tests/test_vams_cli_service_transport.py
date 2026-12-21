@@ -151,6 +151,49 @@ class TestTransferFailuresKeepTheirReport:
         assert "/textures/big.png" in str(excinfo.value)
         assert "2 of 3" in str(excinfo.value)
 
+    def test_a_refused_upload_names_the_reason_vamscli_reported(self, transport, tmp_path):
+        """vamscli says why each file was not stored; the connector's message carries it (#2609)."""
+        source = tmp_path / "scene.usd"
+        source.write_text("usd")
+        reason = "Failed to initialize upload for sequence 1: Access forbidden. Not Authorized"
+        transport.results = [_CompletedProcess(returncode=1, stdout=json.dumps({
+            "overall_success": False, "total_files": 1, "successful_files": 0, "failed_files": 1,
+            "sequence_results": [{"sequence_number": 1, "successful_files": 0,
+                                  "failed_files": ["/scene.usd"], "error": reason,
+                                  "failed_file_errors": [{"relative_key": "/scene.usd",
+                                                          "error": reason}]}],
+        }))]
+        with pytest.raises(VamsTransferError) as excinfo:
+            transport.service.upload_file(str(source), "db", "a1")
+        assert str(excinfo.value) == f"Transfer failed: 1 of 1 file(s) failed (/scene.usd: {reason})"
+
+    def test_an_upload_reason_falls_back_to_the_sequence_error(self, transport, tmp_path):
+        """A report without ``failed_file_errors`` still carries the sequence's own error."""
+        source = tmp_path / "scene.usd"
+        source.write_text("usd")
+        transport.results = [_CompletedProcess(returncode=1, stdout=json.dumps({
+            "overall_success": False, "total_files": 2, "successful_files": 0, "failed_files": 2,
+            "sequence_results": [{"sequence_number": 1, "successful_files": 0,
+                                  "failed_files": ["/a.usd", "/b.usd"],
+                                  "error": "Upload initialization failed"}],
+        }))]
+        with pytest.raises(VamsTransferError) as excinfo:
+            transport.service.upload_file(str(source), "db", "a1")
+        assert ("(/a.usd: Upload initialization failed, /b.usd: Upload initialization failed)"
+                in str(excinfo.value))
+
+    def test_a_long_reason_is_cut_to_one_bounded_line(self, transport):
+        transport.results = [_CompletedProcess(returncode=1, stdout=json.dumps({
+            "overall_success": False, "total_files": 1, "successful_files": 0, "failed_files": 1,
+            "failed_downloads": [{"relative_key": "/a.glb", "error": "x\n" * 400}],
+        }))]
+        with pytest.raises(VamsTransferError) as excinfo:
+            transport.service._execute_command(["assets", "download", "x", "--json-output"])
+        message = str(excinfo.value)
+        assert "\n" not in message
+        assert message.endswith("...)")
+        assert len(message) < 300
+
     def test_a_total_failure_is_worded_as_such(self, transport):
         transport.results = [_CompletedProcess(returncode=1, stdout=_download_report(
             total=2, successful=0, failed=2, named=2))]
@@ -302,6 +345,20 @@ class TestProfileLookupFailureIsNamed:
         assert transport.service.web_deployed_url == "https://vams.example.invalid"
 
 
+# `vamscli auth status --json-output` for a Cognito sign-in whose access token has expired.
+_COGNITO_STATUS = {"success": True, "authenticated": True, "authentication_type": "cognito_token",
+                   "user_id": "u", "has_expiration": True, "is_expired": True,
+                   "refresh_supported": True}
+
+
+def _subcommand(argv):
+    """The command words of a recorded argv, without the executable, the root options and flags."""
+    words = [word for word in argv[1:] if not word.startswith("--")]
+    if "--profile" in argv:
+        words.remove(argv[argv.index("--profile") + 1])
+    return words
+
+
 class TestAuthGateFailureModes:
     """`check_authentication` and `logout` deliberately absorb a failure; `ensure_authenticated`
     must not."""
@@ -316,6 +373,35 @@ class TestAuthGateFailureModes:
         transport.results = [_CompletedProcess(stdout=json.dumps({
             "authenticated": True, "user_id": "u", "authentication_type": "token_override"}))]
         assert transport.service.is_authenticated() is True
+
+    def test_an_expired_cognito_sign_in_is_renewed_with_its_refresh_token(self, transport):
+        # A session taken over from the CLI profile has no cached password, so the CLI's refresh
+        # token is the only way it outlives its access token.
+        service = module.VamsCliService()
+        transport.results = [
+            _CompletedProcess(stdout=json.dumps(_COGNITO_STATUS)),
+            _CompletedProcess(stdout=json.dumps({"success": True})),
+            _CompletedProcess(stdout=json.dumps(dict(_COGNITO_STATUS, is_expired=False))),
+        ]
+        service.ensure_authenticated()
+        assert [_subcommand(argv) for argv in transport.argvs] == [
+            ["auth", "status"], ["auth", "refresh"], ["auth", "status"]]
+
+    def test_a_failed_renewal_leaves_the_sign_in_expired(self, transport):
+        service = module.VamsCliService()
+        transport.results = [
+            _CompletedProcess(stdout=json.dumps(_COGNITO_STATUS)),
+            _CompletedProcess(returncode=1, stdout=json.dumps({"error": "Refresh token expired"})),
+        ]
+        status = service.check_authentication()
+        assert (status.authenticated, status.is_expired) == (True, True)
+        assert transport.calls == 2
+
+    def test_a_token_with_no_refresh_is_not_renewed(self, transport):
+        transport.results = [_CompletedProcess(stdout=json.dumps(
+            dict(_COGNITO_STATUS, authentication_type="override_token", refresh_supported=False)))]
+        assert transport.service.is_authenticated() is False
+        assert transport.calls == 1
 
     def test_ensure_authenticated_raises_without_cached_credentials(self, transport):
         # A second service off the same stubs: the fixture's service has the auth gate stubbed out,

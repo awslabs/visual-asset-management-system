@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { apiClient } from "../../../services/apiClient";
-import { toTuple } from "../../../features/orchestration/api/client";
+import { toTuple, toWriteTuple } from "../../../features/orchestration/api/client";
 import type { EdhAmiBuild, EdhAmiRecipe, EdhAmiRecipeRequest, EdhListResponse } from "../types";
 
 const RECIPES_PATH = "addon/edh/admin/ami-recipes";
@@ -15,20 +15,20 @@ export const listAmiRecipes = () =>
 export const getAmiRecipe = (recipeId: string) =>
     toTuple<EdhAmiRecipe>(() => apiClient.get(recipePath(recipeId)));
 export const createAmiRecipe = (body: EdhAmiRecipeRequest) =>
-    toTuple<EdhAmiRecipe>(() => apiClient.post(RECIPES_PATH, { body }));
+    toWriteTuple<EdhAmiRecipe>(() => apiClient.post(RECIPES_PATH, { body }));
 export const updateAmiRecipe = (recipeId: string, body: EdhAmiRecipeRequest) =>
-    toTuple<EdhAmiRecipe>(() => apiClient.put(recipePath(recipeId), { body }));
+    toWriteTuple<EdhAmiRecipe>(() => apiClient.put(recipePath(recipeId), { body }));
 export const deleteAmiRecipe = (recipeId: string) =>
-    toTuple<{ recipeId: string; deleted: boolean; warnings: string[] }>(() =>
+    toWriteTuple<{ recipeId: string; deleted: boolean; warnings: string[] }>(() =>
         apiClient.del(recipePath(recipeId), {})
     );
 export const listAmiBuilds = (recipeId: string) =>
     toTuple<EdhListResponse<EdhAmiBuild>>(() => apiClient.get(recipePath(recipeId, "builds")));
 export const startAmiBuild = (recipeId: string) =>
-    toTuple<EdhAmiBuild>(() => apiClient.post(recipePath(recipeId, "builds"), {}));
+    toWriteTuple<EdhAmiBuild>(() => apiClient.post(recipePath(recipeId, "builds"), {}));
 export const registerAmiBuild = (recipeId: string, version: number) =>
-    toTuple<EdhAmiBuild>(() =>
+    toWriteTuple<EdhAmiBuild>(() =>
         apiClient.post(recipePath(recipeId, "builds", version, "register"), {})
     );
 export const retireAmiBuild = (recipeId: string, version: number) =>
-    toTuple<EdhAmiBuild>(() => apiClient.del(recipePath(recipeId, "builds", version), {}));
+    toWriteTuple<EdhAmiBuild>(() => apiClient.del(recipePath(recipeId, "builds", version), {}));

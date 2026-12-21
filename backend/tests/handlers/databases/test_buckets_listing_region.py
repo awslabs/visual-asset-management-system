@@ -27,6 +27,17 @@ from backend.backend.handlers.databases.databaseService import get_buckets
 from backend.backend.models.databases import BucketModel
 
 
+# A caller allowed to read every registration (Tier 2 `bucket` GET), so these tests see the projection.
+READER = {"tokens": ["reader"]}
+
+
+@pytest.fixture(autouse=True)
+def _bucket_reader():
+    with patch("backend.backend.handlers.databases.databaseService.CasbinEnforcer") as enforcer:
+        enforcer.return_value.enforce.return_value = True
+        yield enforcer
+
+
 _BACKEND = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "backend"))
 
 # Every handler module that reads or writes asset buckets, or mints presigned URLs for them.
@@ -40,10 +51,13 @@ ASSET_BUCKET_HANDLERS = [
     "handlers/workflows/executeWorkflow.py", "handlers/workflows/workflowTriggerService.py",
     "handlers/workflows/sfn/processWorkflowExecutionOutput.py",
     "handlers/workflows/sfn/interimPipelineTracking.py", "handlers/workflows/sfn/workflowTriggerDispatch.py",
-    "handlers/indexing/sqsBucketSync.py", "handlers/indexing/fileIndexer.py", "handlers/indexing/crReindexer.py",
+    "handlers/indexing/sqsBucketSync.py", "handlers/osSemanticSearch/osFileIndexer.py", "handlers/indexing/crReindexer.py",
+    "handlers/osVectorSearch/vectorIndexer.py", "handlers/osVectorSearch/vectorReindexer.py",
     "handlers/addon/garnetFramework/garnetDataIndexFile.py",
     "handlers/addon/physna/physnaCommon.py", "handlers/addon/physna/physnaFileSync.py",
+    "handlers/addon/miris/getAssetStatus.py",
     "handlers/pipelines/pipelineTemplateService.py",
+    "handlers/compliance/complianceEvaluationStore.py", "handlers/compliance/complianceTrigger.py",
 ]
 
 # Every bucket-details helper, as (module path, helper name, row variable it reads).
@@ -59,11 +73,12 @@ BUCKET_DETAILS_HELPERS = [
     ("handlers/workflows/sfn/processWorkflowExecutionOutput.py", "get_default_bucket_details"),
     ("handlers/workflows/executeWorkflow.py", "_asset_bucket_details"),
     ("handlers/metadata/metadataService.py", "get_bucket_details"),
-    ("handlers/indexing/fileIndexer.py", "get_bucket_details"),
-    ("handlers/indexing/assetIndexer.py", "get_bucket_details"),
+    ("handlers/osSemanticSearch/osFileIndexer.py", "get_bucket_details"),
+    ("handlers/osSemanticSearch/osAssetIndexer.py", "get_bucket_details"),
+    ("handlers/osVectorSearch/vectorIndexer.py", "_get_bucket_record"),
     ("handlers/addon/garnetFramework/garnetDataIndexFile.py", "get_bucket_details"),
     ("handlers/addon/physna/physnaCommon.py", "get_bucket_details"),
-    ("handlers/addon/physna/physnaCommon.py", "get_bucket_details_by_name"),
+    ("handlers/addon/miris/getAssetStatus.py", "get_asset_bucket_details"),
 ]
 
 
@@ -92,7 +107,7 @@ class TestBucketsListingRegion:
         ]
         with patch("backend.backend.handlers.databases.databaseService.dbClient") as db:
             db.scan.return_value = _scan_response(rows)
-            result = get_buckets({}, {})
+            result = get_buckets({}, READER)
         by_name = {i.bucketName: i for i in result.Items}
         assert by_name["local-bucket"].bucketRegion == "us-west-2"
         assert by_name["local-bucket"].bucketAccountId is None
@@ -104,7 +119,7 @@ class TestBucketsListingRegion:
                  "baseAssetsPrefix": "/"}]
         with patch("backend.backend.handlers.databases.databaseService.dbClient") as db:
             db.scan.return_value = _scan_response(rows)
-            result = get_buckets({}, {})
+            result = get_buckets({}, READER)
         payload = json.loads(json.dumps(result.dict()))
         assert payload["Items"][0]["bucketRegion"] is None
         assert payload["Items"][0]["bucketAccountId"] is None
@@ -145,7 +160,7 @@ class TestNoDeploymentRegionS3ClientInAssetHandlers:
         assert plain == [], (
             f"{relative} builds a plain S3 client ({plain}); use common.s3.region_routing_s3_client() / "
             f"region_routing_s3_resource() so calls are signed for each bucket's Region")
-        assert re.search(r"= region_routing_s3_(client|resource)\(\)", source), (
+        assert re.search(r"= region_routing_s3_(client|resource)\(", source), (
             f"{relative} holds no Region-routing S3 client")
 
     def test_no_handler_sets_the_regional_endpoint_variable_itself(self):

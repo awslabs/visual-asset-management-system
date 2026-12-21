@@ -92,6 +92,7 @@ LEGITIMATE_VALUES = {
     'OBJECT_NAME_ARRAY': ['My Asset 1'],
     'EMAIL': 'user@example.com',
     'USERID': 'first.last@example.com',
+    'IDENTITY_USERID': 'first.last@example.com',
     'REGEX': '.*',
     'NUMBER': '42',
     'BOOL': 'true',

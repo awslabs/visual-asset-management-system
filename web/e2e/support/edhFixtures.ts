@@ -20,6 +20,9 @@ export async function gotoEdh(
     route: "workstations" | "admin",
     heading: RegExp | string
 ): Promise<void> {
+    // Leave the previous page first: a hash set on the app while it is still starting is the race the
+    // router could lose (#1640), and a deep link from a fresh document does not hit it.
+    await page.goto("about:blank");
     await page.goto(`/#/edh/${route}/`, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible({
         timeout: 60_000,

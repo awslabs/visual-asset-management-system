@@ -7,9 +7,16 @@ import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from
 import { getDualValidAccessToken } from "../../../utils/authTokenUtils";
 import { appCache } from "../../../services/appCache";
 import { ViewerPluginProps } from "../../core/types";
+import { VIEWER_LAYER, PANEL_BOTTOM, aboveHostFooter } from "../../core/viewerLayers";
 import { CesiumDependencyManager } from "./dependencies";
+import { installPresignedStreamReads } from "./presignedStreamReads";
 import CesiumSceneGraph from "./components/CesiumSceneGraph";
-import { describeTilesetFailure, partialTilesetsNotice, tileFailureNotice } from "./tilesetFailure";
+import {
+    describeTilesetFailure,
+    isTilesetRefusal,
+    partialTilesetsNotice,
+    tileFailureNotice,
+} from "./tilesetFailure";
 
 // Offset of the viewer's own panels from the top of the scene while no notice is showing
 const OVERLAY_TOP_PX = 20;
@@ -40,6 +47,9 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
     const [viewerGeneration, setViewerGeneration] = useState(0);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    // Whether `error` is the API's refusal of every tileset with its own reason (D170): no
+    // format hint under it.
+    const [errorIsRefusal, setErrorIsRefusal] = useState(false);
     const [initError, setInitError] = useState<string | null>(null);
     // Tilesets that failed beside others that loaded, and failed tiles of a loaded tileset: the
     // model renders with holes, so both are reported without replacing the scene.
@@ -78,6 +88,20 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
             // Cleanup is handled by the viewer cleanup effect
         };
     }, []);
+
+    // Read every tileset file through a presigned S3 URL instead of the stream route's 307, which
+    // an external bucket with a single-origin CORS rule refuses (#1630). Installed before the
+    // tileset effects below run, and removed (the original request functions restored) on unmount.
+    useEffect(() => {
+        if (!cesiumLoaded || !config) return;
+        return installPresignedStreamReads((window as any).Cesium, {
+            streamPrefix: `${config.api}database/${databaseId}/assets/${encodeURIComponent(
+                assetId
+            )}/download/stream/`,
+            databaseId,
+            assetId,
+        });
+    }, [cesiumLoaded, config, databaseId, assetId]);
 
     // Scene control states
     const [showControls, setShowControls] = useState(true);
@@ -166,7 +190,9 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
             const encodedSegments = pathSegments.map((segment) => encodeURIComponent(segment));
             const encodedFileKey = encodedSegments.join("/");
 
-            let url = `${config.api}database/${databaseId}/assets/${assetId}/download/stream/${encodedFileKey}`;
+            let url = `${config.api}database/${databaseId}/assets/${encodeURIComponent(
+                assetId
+            )}/download/stream/${encodedFileKey}`;
             if (assetVersionId) {
                 url += `?assetVersionId=${encodeURIComponent(assetVersionId)}`;
             }
@@ -1281,6 +1307,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                 // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
                 console.error(`Error loading tileset ${key}:`, error);
                 setError(describeTilesetFailure(key, error));
+                setErrorIsRefusal(isTilesetRefusal(error));
             }
         },
         [
@@ -1302,6 +1329,8 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
 
             const tilesets: any[] = [];
             const failures: string[] = [];
+            // How many of the failures were the API's refusal with its own reason (D170).
+            let refusals = 0;
 
             for (let i = 0; i < keys.length; i++) {
                 const key = keys[i];
@@ -1349,6 +1378,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                     // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
                     console.error(`Error loading tileset ${key}:`, fileError);
                     failures.push(describeTilesetFailure(key, fileError));
+                    if (isTilesetRefusal(fileError)) refusals++;
                 }
             }
 
@@ -1356,6 +1386,8 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                 const notice = partialTilesetsNotice(failures, keys.length);
                 if (tilesets.length === 0) {
                     setError(notice);
+                    // The format hint stays while any tileset failed for another reason.
+                    setErrorIsRefusal(refusals === failures.length);
                 } else if (!tileFailures.current.dismissed) {
                     setTilesetWarning(notice);
                 }
@@ -1433,6 +1465,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
             try {
                 setLoading(true);
                 setError(null);
+                setErrorIsRefusal(false);
                 resetLoadWarnings();
 
                 // Clear existing tilesets
@@ -1449,6 +1482,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
             } catch (error) {
                 console.error("Error loading tilesets:", error);
                 setError(error instanceof Error ? error.message : "Failed to load 3D tilesets");
+                setErrorIsRefusal(false);
             } finally {
                 setLoading(false);
             }
@@ -1484,15 +1518,19 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                         Error Loading 3D Tileset
                     </h3>
                     <p style={{ color: "var(--vams-text-secondary)" }}>{error}</p>
-                    <p
-                        style={{
-                            color: "var(--vams-text-secondary)",
-                            fontSize: "0.9em",
-                            marginTop: "10px",
-                        }}
-                    >
-                        Supported format: .json (3D Tileset definition files)
-                    </p>
+                    {/* The API's refusal names its own reason; a format hint would point at the
+                        file instead (D170). */}
+                    {!errorIsRefusal && (
+                        <p
+                            style={{
+                                color: "var(--vams-text-secondary)",
+                                fontSize: "0.9em",
+                                marginTop: "10px",
+                            }}
+                        >
+                            Supported format: .json (3D Tileset definition files)
+                        </p>
+                    )}
                 </div>
             </div>
         );
@@ -1537,7 +1575,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                         top: "0",
                         left: "0",
                         right: "0",
-                        zIndex: 1001,
+                        zIndex: VIEWER_LAYER.notice,
                         pointerEvents: "none",
                     }}
                 >
@@ -1580,8 +1618,9 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                                     height: "20px",
                                 }}
                                 title="Dismiss error"
+                                aria-label="Dismiss error"
                             >
-                                ×
+                                <span aria-hidden="true">×</span>
                             </button>
                         </div>
                     )}
@@ -1619,8 +1658,9 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                                     fontWeight: "bold",
                                     padding: "0 0 0 12px",
                                 }}
+                                aria-label="Dismiss file version notice"
                             >
-                                ×
+                                <span aria-hidden="true">×</span>
                             </button>
                         </div>
                     )}
@@ -1676,8 +1716,9 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                                     height: "20px",
                                 }}
                                 title="Dismiss warning"
+                                aria-label="Dismiss warning"
                             >
-                                ×
+                                <span aria-hidden="true">×</span>
                             </button>
                         </div>
                     )}
@@ -1691,7 +1732,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                         top: "50%",
                         left: "50%",
                         transform: "translate(-50%, -50%)",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.cover,
                         backgroundColor:
                             "color-mix(in srgb, var(--vams-bg-primary) 90%, transparent)",
                         padding: "20px",
@@ -1727,14 +1768,14 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                 <div
                     style={{
                         position: "absolute",
-                        bottom: "10px",
+                        bottom: aboveHostFooter(70),
                         right: "10px",
                         backgroundColor: "rgba(0, 0, 0, 0.7)",
                         color: "white",
                         padding: "8px 12px",
                         borderRadius: "4px",
                         fontSize: "0.9em",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.info,
                     }}
                 >
                     {loadedTilesets.length === 1
@@ -1750,12 +1791,12 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                         position: "fixed",
                         top: overlayTop,
                         left: "10px",
-                        bottom: "20px",
+                        bottom: PANEL_BOTTOM,
                         backgroundColor: "rgba(0, 0, 0, 0.85)",
                         color: "white",
                         borderRadius: "8px",
                         fontSize: "0.85em",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.panel,
                         minWidth: "280px",
                         maxWidth: "320px",
                         display: "flex",
@@ -1784,8 +1825,9 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                                 height: "auto",
                             }}
                             title="Hide panel"
+                            aria-label="Hide panel"
                         >
-                            ×
+                            <span aria-hidden="true">×</span>
                         </button>
                         <div style={{ display: "flex", flex: 1, overflowX: "auto" }}>
                             <button
@@ -2397,7 +2439,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                         borderRadius: "4px",
                         cursor: "pointer",
                         fontSize: "0.8em",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.panel,
                     }}
                     title="Show scene controls"
                 >
@@ -2410,14 +2452,14 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                 <div
                     style={{
                         position: "absolute",
-                        bottom: "60px",
-                        left: "10px",
+                        bottom: aboveHostFooter(120),
+                        right: "10px",
                         backgroundColor: "rgba(76, 175, 80, 0.9)",
                         color: "white",
                         padding: "12px 16px",
                         borderRadius: "4px",
                         fontSize: "0.85em",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.info,
                         maxWidth: "300px",
                     }}
                 >
@@ -2449,8 +2491,12 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                         padding: "12px 16px",
                         borderRadius: "8px",
                         fontSize: "0.85em",
-                        zIndex: 1000,
-                        maxWidth: "300px",
+                        zIndex: VIEWER_LAYER.info,
+                        // Never wider than the room beside the scene panel (up to 320px wide, 10px
+                        // from the left edge) less a margin on each side.
+                        maxWidth: showControls
+                            ? "min(300px, max(140px, calc(100% - 320px - 10px - 24px)))"
+                            : "300px",
                         boxSizing: "border-box",
                         maxHeight: `min(50%, calc(100% - ${overlayTop} - ${OVERLAY_BOTTOM_PX}px))`,
                         overflowY: "auto",
@@ -2476,8 +2522,9 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                                 padding: "0 0 0 12px",
                             }}
                             title="Close"
+                            aria-label="Close"
                         >
-                            ×
+                            <span aria-hidden="true">×</span>
                         </button>
                     </div>
                     {pickedFeatureInfo.properties.length === 0 ? (
@@ -2498,14 +2545,14 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                 <div
                     style={{
                         position: "absolute",
-                        bottom: "10px",
-                        left: "10px",
+                        bottom: aboveHostFooter(10),
+                        right: "10px",
                         backgroundColor: "rgba(0, 0, 0, 0.7)",
                         color: "white",
                         padding: "8px 12px",
                         borderRadius: "4px",
                         fontSize: "0.8em",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.info,
                         maxWidth: "300px",
                     }}
                 >

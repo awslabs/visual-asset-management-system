@@ -126,11 +126,11 @@ Same structure as [List all pipelines](#list-all-pipelines).
 
 ### Error responses
 
-| Status | Description                 |
-| ------ | --------------------------- |
-| `400`  | Invalid `databaseId` format |
-| `403`  | Not authorized              |
-| `500`  | Internal server error       |
+| Status | Description                                                                                           |
+| ------ | ----------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid `databaseId` format                                                                           |
+| `403`  | Not authorized, or the caller may not read the database (the same answer for an unknown `databaseId`) |
+| `500`  | Internal server error                                                                                 |
 
 ---
 
@@ -552,6 +552,8 @@ POST /database/{databaseId}/pipelines/{pipelineId}/templates
 
 A `templateId` already in use on this pipeline is rejected with `400` rather than replacing the template — use [Update a template](#update-a-template) instead.
 
+When the template body is stored in Amazon S3 and the deployment's default bucket cannot be resolved (no registration is marked default, or several are), create and update answer `400` with `The workflow run bucket could not be resolved.` The same answer applies to [Execute a workflow](workflows.md#execute-a-workflow).
+
 #### Request body example
 
 ```json
@@ -844,6 +846,10 @@ default template for this pipeline.
 }
 ```
 
+A workflow step that names the template as its `defaultTemplateId` is reported the same way, in the same `warnings` array: runs of that workflow that use the step's default template fail until the workflow names a different default template for this pipeline.
+
+A workflow is named in a warning only when the caller may read it (GET on the workflow). Any other referencing workflow is counted instead, as `and N other workflow(s) not shown`. This changes only the text of the warnings; the delete is allowed or refused exactly as before.
+
 #### Error responses
 
 | Status | Description                                                                                     |
@@ -1133,6 +1139,7 @@ VAMS submits work to AWS Deadline Cloud. This is ideal for render-farm style bat
 
 -   Asynchronous only. A task token callback is mandatory, so `waitForCallback` is always enabled.
 -   The callback reports completion back to the Step Functions workflow.
+-   The optional job settings take the ranges Deadline Cloud `CreateJob` accepts: `deadlineCloud.priority` an integer from 0 to 100 (50 when absent), and `deadlineCloud.maxRetriesPerTask` and `deadlineCloud.maxFailedTasksCount` each an integer from 0 to 2147483647. A value outside its range, a fractional number, a boolean or text that is not a whole number is rejected with `400`, for example `deadlineCloud.priority must be an integer from 0 to 100`.
 
 :::warning[Deployment gate]
 `DeadlineCloud` is selectable only when the deployment enables `app.pipelines.deadlineCloudExecutionTypeEnabled` (default `false`). Create and update reject the type with `400` on a deployment that has it off. It is unavailable in the GovCloud and EU Sovereign partitions. See the [configuration reference](../deployment/configuration-reference.md).

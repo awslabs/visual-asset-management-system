@@ -17,8 +17,10 @@ type ShowMessageFunction = (props: {
 }) => void;
 
 interface CommentType {
+    databaseId: string;
     assetId: string;
-    "assetVersionId:commentId": string;
+    commentId: string;
+    assetVersionId: string;
     commentBody: string;
     commentOwnerID: string;
     commentOwnerUsername: string;
@@ -28,7 +30,7 @@ interface CommentType {
 
 interface AssetType {
     assetId: string;
-    assetLocation: Object;
+    assetLocation: object;
     assetName: string;
     assetType: string;
     currentVersion: {

@@ -10,12 +10,22 @@ import os
 
 logger = logging.getLogger(__name__)
 
+# The Pillow decoders an input image is opened with, passed as ``formats=`` to every ``Image.open`` of an
+# input so that Pillow tries no other decoder, whatever the file is named. The JPEG decoder also opens the
+# multi-picture JPEGs (MPO) that cameras write. The adapters' driver scripts run in the upstream
+# interpreters and cannot import this module, so they spell the same tuple out;
+# tests/test_input_image_formats.py holds every copy to this one.
+INPUT_IMAGE_FORMATS = ("PNG", "JPEG")
 # Formats Pillow must report for the file to be accepted
 ALLOWED_PILLOW_FORMATS = ("PNG", "JPEG", "MPO")
 # Reconstruction quality collapses below this; the models downsample to 518-1024 px internally
 MIN_EDGE_PIXELS = 256
 # Guards against a decompression-bomb style input before any model sees it
 MAX_EDGE_PIXELS = 16384
+# Total pixel cap, read from the header before any pixel is decoded. The edge limit alone admits 16384 x 16384
+# (268 MP, about 800 MB decoded as RGB). The same value is spelled out in the TRELLIS.2 driver script, which
+# runs in the upstream interpreter and cannot import this module (tests/test_input_image_formats.py holds it).
+MAX_TOTAL_PIXELS = 100_000_000
 
 BACKGROUND_REMOVAL_BACKENDS = ("none", "rembg", "birefnet", "rmbg2", "sam")
 
@@ -32,9 +42,14 @@ BACKGROUND_REMOVAL_BACKENDS = ("none", "rembg", "birefnet", "rmbg2", "sam")
 # class and processor and trade quality for speed and memory.
 #
 # Loaded through the transformers each model image already carries, which is not all of them: TripoSR's is
-# older than SamModel needs, and it cannot be raised in the shared layer without breaking that model's own
-# checkpoint -- see requirements.txt. Selecting sam there raises rather than falling back.
+# older than SamModel needs, and it cannot be raised in that image without breaking the model's own checkpoint
+# (TSR.from_pretrained fails on the renamed ViT modules of a newer transformers; locks/triposr holds the version).
+# Selecting sam there raises rather than falling back.
 SAM_MODEL_REPO = "facebook/sam-vit-huge"
+# The checkpoints SAM_MODEL_REPO may name. Each is pinned in hfguard/hf_pins.py, and a run naming any
+# other repository is refused before anything downloads: the setting is part of a run's configuration,
+# so leaving it open would let a run load an arbitrary repository's weights.
+SAM_MODEL_REPOS = ("facebook/sam-vit-huge", "facebook/sam-vit-large", "facebook/sam-vit-base")
 
 # HuggingFace repositories each background-removal backend needs. Declaring one here does two things: the
 # weight-cache CHECK asks about it, so a cache holding the model's weights but not the backend's reports a
@@ -66,6 +81,9 @@ BACKGROUND_REMOVAL_SESSIONS = {
     "birefnet": ("birefnet-general", "birefnet-general.onnx"),
 }
 
+# Present on a host with an NVIDIA GPU mapped into the container; absent on the Blender agent's CPU queue.
+NVIDIA_DEVICE = "/dev/nvidiactl"
+
 # A prompted mask that covers almost the whole frame, or almost none of it, means the prompt missed: it
 # names the background, or a speck. Either produces a reconstruction of the wrong thing, so it is rejected
 # rather than reconstructed.
@@ -95,34 +113,46 @@ class PreprocessError(RuntimeError):
     """An input image that cannot be used for reconstruction."""
 
 
-def validate_image(image_path: str) -> dict:
+def validate_image(image_path: str, asset_path: str = "") -> dict:
     """Verify the file is a decodable PNG/JPEG of usable resolution.
 
-    Pillow's ``verify()`` reads the signature and structure without decoding pixel data, so a file
-    renamed to ``.png`` is caught here. Returns the image's ``{format, mode, width, height}``.
+    ``asset_path`` is the file's path in its asset (``/inputs/photo.png``), and is what a refusal names:
+    ``image_path`` is a download under the container's input directory, which means nothing to the person
+    reading the failed run. Without one the refusal names the file alone, never the local path.
+
+    The file is opened with the PNG and JPEG decoders only (``INPUT_IMAGE_FORMATS``), so a file of another
+    format is refused here whatever its name, before any other decoder reads it. Pillow's ``verify()``
+    then reads the structure without decoding pixel data. Returns the image's
+    ``{format, mode, width, height}``.
     """
-    from PIL import Image
+    from PIL import Image, UnidentifiedImageError
+
+    shown = str(asset_path or "") or os.path.basename(image_path)
 
     if not os.path.isfile(image_path):
-        raise PreprocessError(f"Input image not found: {image_path}")
+        raise PreprocessError(f"Input image not found: {shown}")
     if os.path.getsize(image_path) == 0:
-        raise PreprocessError(f"Input image is empty: {image_path}")
+        raise PreprocessError(f"Input image is empty: {shown}")
 
     try:
-        with Image.open(image_path) as probe:
+        with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as probe:
             probe.verify()
+    except UnidentifiedImageError as e:
+        raise PreprocessError(
+            f"Input file is not a PNG or JPEG image: {shown}. Input images are decoded as PNG or "
+            f"JPEG only, whatever the file is named.") from e
     except Exception as e:
-        raise PreprocessError(f"Input file is not a readable image: {image_path} ({e})") from e
+        raise PreprocessError(f"Input file is not a readable image: {shown} ({e})") from e
 
     # verify() leaves the handle unusable, so reopen to read the header fields
-    with Image.open(image_path) as img:
+    with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as img:
         image_format = (img.format or "").upper()
         info = {"format": image_format, "mode": img.mode,
                 "width": img.width, "height": img.height}
 
     if image_format not in ALLOWED_PILLOW_FORMATS:
         raise PreprocessError(
-            f"Unsupported image format '{image_format}' for {image_path}; "
+            f"Unsupported image format '{image_format}' for {shown}; "
             f"expected one of {', '.join(ALLOWED_PILLOW_FORMATS)}")
 
     shortest = min(info["width"], info["height"])
@@ -136,8 +166,23 @@ def validate_image(image_path: str) -> dict:
             f"Input image is {info['width']}x{info['height']}; the longest edge must be at most "
             f"{MAX_EDGE_PIXELS} px")
 
+    if info["width"] * info["height"] > MAX_TOTAL_PIXELS:
+        raise PreprocessError(
+            f"Input image is {info['width']}x{info['height']}; it may hold at most {MAX_TOTAL_PIXELS} pixels")
+
     logger.info(f"Input image validated: {info}")
     return info
+
+
+def _session_options() -> dict:
+    """Keyword arguments for rembg.new_session: none on a GPU host, the CPU provider alone without one.
+
+    The images install onnxruntime-gpu, which reports TensorRT and CUDA as available whether or not the
+    host has a GPU. On a host with no NVIDIA device (the Blender agent's CPU queue) a session created with
+    that default list segfaults inside onnxruntime (exit 139, nothing logged), so such a host is held to the
+    CPU provider. A GPU job's devices are mapped in by its GPU resource requirement.
+    """
+    return {} if os.path.exists(NVIDIA_DEVICE) else {"providers": ["CPUExecutionProvider"]}
 
 
 def _remove_background_rembg(image_path: str, output_path: str, params: dict) -> None:
@@ -146,8 +191,9 @@ def _remove_background_rembg(image_path: str, output_path: str, params: dict) ->
     from PIL import Image
     from rembg import new_session, remove
 
-    with Image.open(image_path) as img:
-        cut = remove(img.convert("RGBA"), session=new_session(BACKGROUND_REMOVAL_SESSIONS["rembg"][0]))
+    with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as img:
+        session = new_session(BACKGROUND_REMOVAL_SESSIONS["rembg"][0], **_session_options())
+        cut = remove(img.convert("RGBA"), session=session)
     cut.save(output_path)
 
 
@@ -161,13 +207,13 @@ def _remove_background_birefnet(image_path: str, output_path: str, params: dict)
             "Background removal backend 'birefnet' is unavailable: rembg is not installed") from e
 
     try:
-        session = new_session(BACKGROUND_REMOVAL_SESSIONS["birefnet"][0])
+        session = new_session(BACKGROUND_REMOVAL_SESSIONS["birefnet"][0], **_session_options())
     except Exception as e:
         raise PreprocessError(
             f"Background removal backend 'birefnet' could not load the birefnet-general "
             f"session: {e}") from e
 
-    with Image.open(image_path) as img:
+    with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as img:
         cut = remove(img.convert("RGBA"), session=session)
     cut.save(output_path)
 
@@ -253,17 +299,25 @@ def _remove_background_sam(image_path: str, output_path: str, params: dict) -> N
     except ImportError as e:
         raise PreprocessError(
             "Background removal backend 'sam' is unavailable: torch and transformers are required. Each "
-            "model image carries its own transformers, and TripoSR's is older than SamModel needs -- see "
-            "the note in requirements.txt for why one cannot simply be added to the shared layer") from e
+            "model image carries its own transformers, and TripoSR's is older than SamModel needs: a newer "
+            "one breaks the TripoSR checkpoint, so that image keeps the version it has") from e
 
-    with Image.open(image_path) as img:
+    with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as img:
         source = img.convert("RGB")
     prompt, described = resolve_sam_prompt(params.get("SAM_PROMPT"), source.size)
     repo = str(params.get("SAM_MODEL_REPO") or SAM_MODEL_REPO).strip() or SAM_MODEL_REPO
+    if repo not in SAM_MODEL_REPOS:
+        raise PreprocessError(
+            f"SAM_MODEL_REPO '{repo}' is not one of the SAM checkpoints this pipeline loads; expected one of "
+            f"{', '.join(SAM_MODEL_REPOS)}")
     logger.info(f"Segmenting with SAM ({repo}) prompted by {described}")
 
-    model = SamModel.from_pretrained(repo)
-    processor = SamProcessor.from_pretrained(repo)
+    # The revision is passed as well as enforced by the pin guard, so this load reads the pinned commit
+    # even where the guard is not installed.
+    from hfguard.hf_pins import revision_for
+
+    model = SamModel.from_pretrained(repo, revision=revision_for(repo))
+    processor = SamProcessor.from_pretrained(repo, revision=revision_for(repo))
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model.to(device)
     model.eval()
@@ -324,8 +378,12 @@ def _remove_background_rmbg2(image_path: str, output_path: str, params: dict) ->
             "Background removal backend 'rmbg2' is unavailable: torch, torchvision and "
             "transformers are required") from e
 
+    # trust_remote_code runs the repository's own model code, so the pinned commit fixes the code as well
+    # as the weights.
+    from hfguard.hf_pins import revision_for
+
     model = AutoModelForImageSegmentation.from_pretrained(
-        "briaai/RMBG-2.0", trust_remote_code=True)
+        "briaai/RMBG-2.0", trust_remote_code=True, revision=revision_for("briaai/RMBG-2.0"))
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model.to(device)
     model.eval()
@@ -336,7 +394,7 @@ def _remove_background_rmbg2(image_path: str, output_path: str, params: dict) ->
         transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
     ])
 
-    with Image.open(image_path) as img:
+    with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as img:
         source = img.convert("RGB")
         tensor = transform(source).unsqueeze(0).to(device)
         with torch.no_grad():
@@ -387,12 +445,14 @@ def remove_background(image_path: str, work_dir: str, backend: str, params: dict
     return output_path
 
 
-def prepare_input_image(image_path: str, work_dir: str, backend: str, params: dict = None) -> tuple:
+def prepare_input_image(image_path: str, work_dir: str, backend: str, params: dict = None,
+                        asset_path: str = "") -> tuple:
     """Validate then background-remove. Returns ``(prepared_path, image_info)``.
 
     ``params`` carries the run's settings for a backend that takes options of its own -- SAM reads its
-    prompt from there. Optional, so a caller with nothing to pass need not invent a dict.
+    prompt from there. Optional, so a caller with nothing to pass need not invent a dict. ``asset_path`` is
+    the file's path in its asset, which a failed input check names in place of the local download.
     """
-    info = validate_image(image_path)
+    info = validate_image(image_path, asset_path)
     prepared = remove_background(image_path, work_dir, backend, params)
     return prepared, info

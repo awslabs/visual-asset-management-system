@@ -66,7 +66,8 @@ export type SectionId =
     | "pipelines-gpu"
     | "addons"
     | "api-webui"
-    | "metadata";
+    | "metadata"
+    | "compliance";
 
 export interface Section {
     id: SectionId;
@@ -92,6 +93,11 @@ export interface Rule {
     fieldPaths: string[];
     appliesWhen: (cfg: ConfigShape) => boolean;
     message: string;
+    /**
+     * The message for this configuration, when it should name what it is about (an entry's path, as
+     * `getConfig()` does). `evaluateRules()` puts it in `message`; `message` stays the fallback.
+     */
+    describe?: (cfg: ConfigShape) => string;
 }
 
 export interface RuleResult {

@@ -7,7 +7,7 @@ import React, { useState } from "react";
 import Controls from "./components/Controls";
 import SplatInfo from "./components/SplatInfo";
 import RenderSettings from "./components/RenderSettings";
-import { VIEWER_LAYER } from "../../core/viewerLayers";
+import { VIEWER_LAYER, PANEL_BOTTOM } from "../../core/viewerLayers";
 
 interface BabylonJSPanelProps {
     /** BabylonJS Scene instance. */
@@ -78,7 +78,7 @@ const BabylonJSPanel: React.FC<BabylonJSPanelProps> = ({
                 position: "absolute",
                 top: "20px",
                 left: "10px",
-                bottom: "20px",
+                bottom: PANEL_BOTTOM,
                 backgroundColor: "rgba(0, 0, 0, 0.85)",
                 color: "white",
                 borderRadius: "8px",

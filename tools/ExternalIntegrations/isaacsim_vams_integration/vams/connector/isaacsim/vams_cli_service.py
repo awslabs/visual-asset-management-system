@@ -18,7 +18,9 @@ import subprocess
 import shutil
 import tempfile
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+from .storage_adapter.cli_version import MIN_CLI_VERSION, parse_version, version_problem
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +30,8 @@ _MATCH_EVERYTHING_PATTERNS = ("*", "**", "*.*", "/*", "/**")
 
 # How many failed file keys a transfer-failure message names before it summarizes the rest.
 _MAX_NAMED_TRANSFER_FAILURES = 5
+# The longest failure reason a transfer-failure message carries for one file.
+_MAX_TRANSFER_REASON_CHARS = 200
 
 # The Amazon CA bundle an operator may place in the extension's certs directory (see certs/README.md).
 _BUNDLED_CA_FILE = os.path.normpath(
@@ -142,32 +146,52 @@ def _is_open_allow_list(allow: Optional[List[str]]) -> bool:
     return not patterns or all(p in _MATCH_EVERYTHING_PATTERNS for p in patterns)
 
 
-def _failed_transfer_keys(payload: Dict[str, Any]) -> List[str]:
-    """The relative keys a transfer report says failed.
+def _transfer_reason(value: Any) -> Optional[str]:
+    """A reported failure reason as one bounded line, or None when the report gives none."""
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())
+    if not text:
+        return None
+    if len(text) > _MAX_TRANSFER_REASON_CHARS:
+        text = text[:_MAX_TRANSFER_REASON_CHARS - 3] + "..."
+    return text
 
-    ``assets download`` reports them as ``failed_downloads`` entries carrying ``relative_key``;
-    ``file upload`` reports them as a per-sequence ``failed_files`` list of relative keys under
-    ``sequence_results`` (its top-level ``failed_files`` is a count, not a list).
+
+def _failed_transfer_entries(payload: Dict[str, Any]) -> List[Tuple[str, Optional[str]]]:
+    """The relative keys a transfer report says failed, each with the reason it gives.
+
+    ``assets download`` reports them as ``failed_downloads`` entries carrying ``relative_key`` and
+    ``error``; ``file upload`` reports them as a per-sequence ``failed_files`` list of relative keys
+    under ``sequence_results`` (its top-level ``failed_files`` is a count, not a list), with each
+    file's reason in the sequence's ``failed_file_errors`` and the whole sequence's in its ``error``.
     """
-    keys: List[str] = []
+    entries: List[Tuple[str, Optional[str]]] = []
     for entry in payload.get("failed_downloads") or []:
         if isinstance(entry, dict):
-            keys.append(entry.get("relative_key") or entry.get("local_path") or "?")
+            entries.append((entry.get("relative_key") or entry.get("local_path") or "?",
+                            _transfer_reason(entry.get("error"))))
         else:
-            keys.append(str(entry))
+            entries.append((str(entry), None))
     for sequence in payload.get("sequence_results") or []:
         if not isinstance(sequence, dict):
             continue
+        recorded = {entry.get("relative_key"): entry.get("error")
+                    for entry in sequence.get("failed_file_errors") or []
+                    if isinstance(entry, dict)}
         for entry in sequence.get("failed_files") or []:
-            keys.append(entry if isinstance(entry, str) else str(entry))
-    return keys
+            key = entry if isinstance(entry, str) else str(entry)
+            entries.append((key, _transfer_reason(recorded.get(key))
+                            or _transfer_reason(sequence.get("error"))))
+    return entries
 
 
 def _describe_transfer_failure(payload: Dict[str, Any]) -> str:
     """A one-line summary of a transfer report, distinguishing a partial from a total failure."""
     total = payload.get("total_files") or 0
     successful = payload.get("successful_files") or 0
-    keys = _failed_transfer_keys(payload)
+    entries = _failed_transfer_entries(payload)
+    keys = [f"{key}: {reason}" if reason else key for key, reason in entries]
     failed_count = payload.get("failed_files")
     if not isinstance(failed_count, int):
         failed_count = len(keys)
@@ -201,12 +225,17 @@ class VamsAuthenticationError(VamsCliError):
 
 
 class VamsAccessDeniedError(VamsCliError):
-    """Raised when VAMS refused the credential a call was made with (HTTP 401 or 403)."""
+    """Raised when VAMS did not accept the credential a call was made with (HTTP 401)."""
     pass
 
 
 class VamsNotInstalledError(VamsCliError):
     """Raised when the vamscli executable is not found."""
+    pass
+
+
+class VamsCliVersionError(VamsCliError):
+    """Raised when the installed vamscli is older than the connector needs."""
     pass
 
 
@@ -233,13 +262,13 @@ class VamsTransferError(VamsCliError):
 # The CLI exits with the same status for a refused credential as for any other failure, so a refusal
 # is recognised from the error it prints: the exception class a command names as the error type, the
 # heading the CLI's global handler puts on the message, or the CLI's own wording, which a command that
-# wraps the exception in a message of its own keeps.
-_ACCESS_DENIED_ERROR_TYPES = frozenset((
-    "PermissionDeniedError", "AuthenticationError", "OverrideTokenError", "TokenExpiredError"))
-_ACCESS_DENIED_HEADINGS = (
-    "Permission Denied:", "Authentication Error:", "Override Token Error:", "Token Expired:")
-_ACCESS_DENIED_WORDING = (
-    "Access forbidden.", "Authentication failed", "Override token authentication failed")
+# wraps the exception in a message of its own keeps. The API answers a key or token it does not accept
+# with 401, which the CLI raises as one of these. A 403 (PermissionDeniedError, "Access
+# forbidden.") is a denial of the call itself, on an entity, a role or the network path, which signing
+# in again does not change, so it is an ordinary error.
+_ACCESS_DENIED_ERROR_TYPES = frozenset(("AuthenticationError", "OverrideTokenError", "TokenExpiredError"))
+_ACCESS_DENIED_HEADINGS = ("Authentication Error:", "Override Token Error:", "Token Expired:")
+_ACCESS_DENIED_WORDING = ("Authentication failed", "Override token authentication failed")
 
 
 def _cli_error(message: str, error_type: str, exit_code: int = 1) -> VamsCliError:
@@ -262,6 +291,7 @@ class AuthStatus:
     expires_at: str = ""
     web_deployed_url: str = ""
     success: bool = False
+    refresh_supported: bool = False
 
 
 @dataclass
@@ -486,7 +516,44 @@ class VamsCliService:
         self._cached_auth_type: Optional[str] = None
         self._web_deployed_url: Optional[str] = None
 
+        self._cli_version: Optional[tuple] = None
+        self._cli_version_read = False
+
         self._verify_cli_installed()
+
+    def get_cli_version(self) -> Optional[tuple]:
+        """The installed vamscli version as (major, minor, patch), read once with ``vamscli --version``.
+
+        None when the output carries no version (the check then never blocks). The probe sets no ``--profile``:
+        ``--version`` needs no configured profile.
+        """
+        if self._cli_version_read:
+            return self._cli_version
+        try:
+            # nosemgrep: dangerous-subprocess-use-audit
+            result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
+                [self._vamscli, "--version"], capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=30, env=_ca_environment(os.environ.copy()),
+            )
+        except FileNotFoundError:
+            raise VamsNotInstalledError(
+                f"VAMS CLI not found: '{self._vamscli}'. "
+                "Install it from the VAMS repository with: pip install -e <path-to-VAMS>/tools/VamsCLI "
+                "(VamsCLI is not published on PyPI)"
+            )
+        except (subprocess.SubprocessError, OSError) as error:
+            logger.warning("Could not read the VAMS CLI version: %s", type(error).__name__)
+            return None
+        self._cli_version = parse_version(result.stdout) if result.returncode == 0 else None
+        self._cli_version_read = True
+        return self._cli_version
+
+    def check_cli_version(self, minimum: tuple = MIN_CLI_VERSION) -> None:
+        """Raise VamsCliVersionError, with a message that names both versions, when the installed vamscli is
+        older than ``minimum``. An unreadable version passes."""
+        problem = version_problem(self.get_cli_version(), minimum, "The VAMS Connector")
+        if problem:
+            raise VamsCliVersionError(problem, error_type="CliVersion")
 
     def _verify_cli_installed(self) -> None:
         """Verify that the vamscli executable is available."""
@@ -736,11 +803,23 @@ class VamsCliService:
 
     def check_authentication(self) -> AuthStatus:
         """
-        Check current authentication status.
+        Check current authentication status. A Cognito sign-in whose access token has expired is
+        renewed once with the CLI's refresh token, so a session the extension took over keeps
+        working past the token's lifetime; when the renewal fails the expired status is returned.
 
         Returns:
             AuthStatus dataclass with current auth state.
         """
+        status = self._read_auth_status()
+        if status.authenticated and status.is_expired and status.refresh_supported:
+            try:
+                self._execute_command(["auth", "refresh", "--json-output"])
+            except VamsCliError:
+                return status
+            return self._read_auth_status()
+        return status
+
+    def _read_auth_status(self) -> AuthStatus:
         try:
             output = self._execute_command(["auth", "status", "--json-output"])
             data = self._parse_json(output)
@@ -759,6 +838,7 @@ class VamsCliService:
                 expires_at=data.get("expires_at", ""),
                 web_deployed_url=data.get("web_deployed_url", ""),
                 success=data.get("success", False),
+                refresh_supported=data.get("refresh_supported", False) is True,
             )
 
             if status.web_deployed_url:

@@ -58,17 +58,26 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from aws_lambda_powertools.utilities.typing import LambdaContext
-# cryptography comes from the add-on's own layer (backendAddons/edh/rootKeySync/lambdaLayer), on this function only.
+# cryptography comes from the base layer (backend/lambdaLayers/base), as for every VAMS function.
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from common.addonResourceNames import AddonResourceKeys
 from common.resourceNames import get_table_name
+from common.ssmParameters import (
+    ParameterNotFoundError,
+    ParameterReadError,
+    ParameterUnavailableError,
+    read_parameter_value,
+)
 from customLogging.logger import safeLogger
+from customLogging.auditLogging import audited_handler
 from .common.edhRootKeySyncTrigger import ROOT_KEY_SYNC_MIN_INTERVAL_SECONDS, ROOT_KEY_SYNC_TRIGGER
 
 # Bounded clients: one call ends within (connect + read) x attempts = 26 s, so a call started with
-# RUN_RESERVE_SECONDS left still leaves the run time to log its outcome before the function's timeout.
+# RUN_RESERVE_SECONDS left still leaves the run time to log its outcome before the function's timeout. The
+# Systems Manager client serves the document checks and Run Command; the controller's instance id parameter is
+# read through common.ssmParameters, which ends a read within about 7 s.
 CLIENT_CONNECT_TIMEOUT_SECONDS = 3
 CLIENT_READ_TIMEOUT_SECONDS = 10
 CLIENT_TOTAL_ATTEMPTS = 2
@@ -98,7 +107,7 @@ INSTANCE_ID_PATTERN = re.compile(r"^i-[0-9a-f]{8,17}$")
 CONTROLLER_TAGS = {"edh:NodeType": "controller", "aws:cloudformation:stack-name": EDH_CLUSTER_ID}
 # The key EDH generates: 32 characters of [A-Za-z0-9] (edhwebui.sh, `tr -dc 'a-zA-Z0-9' | head -c 32`).
 ROOT_KEY_PATTERN = re.compile(r"^[A-Za-z0-9]{32}$")
-ROOT_KEY_SECRET_FIELD = "rootKey"
+ROOT_KEY_SECRET_FIELD = "rootKey"  # pragma: allowlist secret - field name or outcome code, not a value
 # The run's own RSA key: generated for each run, held only in this invocation's memory. Its DER public half is 422
 # bytes, 564 base64 characters, inside the publicKey parameter's 1000-character limit.
 RSA_KEY_SIZE = 3072
@@ -155,8 +164,8 @@ OUTCOME_DOCUMENT_NOT_VERIFIED = "documentNotVerified"
 # The run could not generate its RSA key pair, or its public half does not fit the document's parameter.
 OUTCOME_KEY_UNAVAILABLE = "keyUnavailable"
 OUTCOME_DECRYPT_FAILED = "decryptFailed"
-OUTCOME_SECRET_READ_FAILED = "secretReadFailed"
-OUTCOME_SECRET_WRITE_FAILED = "secretWriteFailed"
+OUTCOME_SECRET_READ_FAILED = "secretReadFailed"  # pragma: allowlist secret - field name or outcome code, not a value
+OUTCOME_SECRET_WRITE_FAILED = "secretWriteFailed"  # pragma: allowlist secret - field name or outcome code, not a value
 OUTCOME_RATE_LIMITED = "rateLimited"
 OUTCOME_BACKED_OFF = "backedOff"
 OUTCOME_OUT_OF_TIME = "outOfTime"
@@ -281,9 +290,11 @@ def _acquire_rate_limit(manual: bool, now: int) -> dict:
 
 
 def _controller_instance_id() -> str:
+    """EDH's controller instance id, read now (a replaced controller is found on the next run) through
+    common.ssmParameters; any refusal ends the run controllerNotFound."""
     try:
-        value = _ssm_client().get_parameter(Name=CONTROLLER_INSTANCE_ID_PARAMETER)["Parameter"]["Value"]
-    except (ClientError, BotoCoreError, KeyError, TypeError) as exc:
+        value = read_parameter_value(CONTROLLER_INSTANCE_ID_PARAMETER)
+    except (ParameterNotFoundError, ParameterUnavailableError, ParameterReadError, ValueError) as exc:
         logger.warning("EDH controller instance id could not be read", extra={"error": _error_code(exc)})
         raise _SyncStop(OUTCOME_CONTROLLER_NOT_FOUND)
     instance_id = str(value).strip()
@@ -602,6 +613,7 @@ def _request_id(context):
     return value if isinstance(value, str) and REQUEST_ID_PATTERN.match(value) else None
 
 
+@audited_handler
 def lambda_handler(event, context: LambdaContext):
     """One sync, whatever invoked it; the event is read for a label from a fixed set and nothing else. The
     answer is the outcome code alone."""

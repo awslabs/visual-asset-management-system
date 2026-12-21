@@ -23,6 +23,9 @@ jest.mock("../api/queries", () => ({
     useExecutionDetailMetadata: jest.fn(),
     useExecutionDetailFiles: jest.fn(),
     useExecutionResults: jest.fn(),
+    // The asset's stored location the input file paths are read against (#2139). Unknown by default:
+    // the File column then shows the stored key.
+    useAssetLocationKey: jest.fn(() => ({ data: undefined })),
 }));
 
 /**
@@ -482,6 +485,59 @@ describe("ExecutionDetailPage", () => {
         );
     };
 
+    it("shows the output ingestion progress of a run copying its large outputs", async () => {
+        renderDetail({
+            executionStatus: "RUNNING",
+            executionPhase: "INGESTING_OUTPUTS",
+            outputIngestion: {
+                filesTotal: 2,
+                filesDone: 1,
+                bytesTotal: 4096,
+                bytesDone: 1024,
+                files: [
+                    {
+                        relativeKey: "/scan.e57",
+                        status: "RUNNING",
+                        bytesTotal: 3072,
+                        partsTotal: 4,
+                        partsDone: 1,
+                    },
+                ],
+                filesTruncated: false,
+            },
+        });
+        expect(await screen.findByText("Ingesting outputs (1 of 2)")).toBeInTheDocument();
+        expect(screen.getByRole("table", { name: "Output files being copied" })).toHaveTextContent(
+            "/scan.e57"
+        );
+    });
+
+    it("shows no ingestion progress for a run without the phase", async () => {
+        renderDetail({ executionStatus: "SUCCEEDED" });
+        expect(await screen.findByRole("tab", { name: /Outputs/i })).toBeInTheDocument();
+        expect(screen.queryByTestId("output-ingestion-progress")).not.toBeInTheDocument();
+    });
+
+    it("marks an output file the copy engine landed, and only that one", async () => {
+        renderDetail({
+            outputs: {
+                files: [
+                    { relativeFilePath: "/big.e57", ingestionStatus: "SUCCEEDED" },
+                    { relativeFilePath: "/small.glb" },
+                ],
+            } as any,
+        });
+        await userEvent.click(await screen.findByRole("tab", { name: /Outputs/i }));
+        const table = screen.getByRole("table", { name: "Output files" });
+        expect(within(table).getAllByText("Ingested by copy engine")).toHaveLength(1);
+        expect(within(table).getByText("/big.e57").closest("td")).toHaveTextContent(
+            "Ingested by copy engine"
+        );
+        expect(within(table).getByText("/small.glb").closest("td")).not.toHaveTextContent(
+            "Ingested"
+        );
+    });
+
     it("marks a truncated input section where it is rendered, not only in the banner", async () => {
         // A user scrolled to the table must be able to tell the list is a subset; the page-level banner
         // is off-screen by then. Files now escalate to the paged route, so with the paged read still
@@ -812,6 +868,8 @@ describe("ExecutionDetailPage", () => {
                     renderedConfigLocation: {
                         bucket: "run-bkt",
                         key: "executions/e-t/input/1/config.json",
+                        bucketId: "registration-1",
+                        relativeKey: "executions/e-t/input/1/config.json",
                     },
                 },
             ],
@@ -819,9 +877,11 @@ describe("ExecutionDetailPage", () => {
 
         await userEvent.click(await screen.findByRole("tab", { name: /Pipelines/i }));
         expect(screen.getByText("Truncated")).toBeInTheDocument();
+        // The S3 path is what an operator reads the object with; the registration id is not shown.
         expect(
             screen.getByText("s3://run-bkt/executions/e-t/input/1/config.json")
         ).toBeInTheDocument();
+        expect(screen.queryByText(/registration-1/)).not.toBeInTheDocument();
     });
 
     it("shows no config location when the inline body is complete", async () => {
@@ -1473,6 +1533,133 @@ describe("ExecutionDetailPage output file links", () => {
 });
 
 /**
+ * #2139: the Inputs tab's File column and its deep link. The stored `inputAssetFileKey` is the file's
+ * full bucket key, so its form follows the asset's stored location; the path in the asset is read
+ * against that location (GET /database/{db}/assets/{asset} `assetLocation.Key`), for every shape.
+ */
+describe("ExecutionDetailPage input file paths for every asset location shape (#2139)", () => {
+    let queryClient: QueryClient;
+
+    const renderInputs = (location: string | null | undefined, inputFiles: any[]) => {
+        const {
+            useExecutionDetails,
+            useExecutionDetailMetadata,
+            useExecutionDetailFiles,
+            useExecutionResults,
+            useAssetLocationKey,
+        } = require("../api/queries");
+        const { useAllowedRoutes } = require("../permissions/useAllowedRoutes");
+        useExecutionDetailMetadata.mockReturnValue(IDLE_PAGED_METADATA);
+        useExecutionDetailFiles.mockReturnValue(IDLE_PAGED_METADATA);
+        useExecutionResults.mockReturnValue({
+            data: undefined,
+            pageContents: [],
+            isLoading: false,
+            isError: false,
+            error: null,
+        });
+        useAssetLocationKey.mockImplementation((databaseId?: string, assetId?: string) => ({
+            data: databaseId === "db1" && assetId === "x1" ? location : undefined,
+        }));
+        useExecutionDetails.mockReturnValue({
+            data: {
+                workflowExecutionId: "e-in",
+                workflowId: "wf-1",
+                workflowDatabaseId: "db1",
+                executionStatus: "SUCCEEDED",
+                inputFiles,
+                outputs: { files: [], metadata: [], results: [] },
+            },
+            isLoading: false,
+            error: null,
+        });
+        useAllowedRoutes.mockReturnValue({ loading: false, can: jest.fn(() => true) });
+        render(
+            <QueryClientProvider client={queryClient}>
+                <MemoryRouter initialEntries={["/executions/e-in?tab=inputs"]}>
+                    <ExecutionDetailPage executionId="e-in" />
+                </MemoryRouter>
+            </QueryClientProvider>
+        );
+        return screen.findByRole("table", { name: /input files/i });
+    };
+
+    const input = (inputAssetFileKey: string) => ({
+        databaseId: "db1",
+        assetId: "x1",
+        inputAssetFileKey,
+    });
+
+    beforeEach(() => {
+        queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        jest.clearAllMocks();
+    });
+
+    afterAll(() => {
+        // Later blocks render input rows without stating a location.
+        require("../api/queries").useAssetLocationKey.mockImplementation(() => ({
+            data: undefined,
+        }));
+    });
+
+    it.each([
+        ["at the root of an {assetId} registration", "x1/", "/x1/top.obj", "/top.obj"],
+        ["under a base prefix", "fr-t1/x1/", "/fr-t1/x1/top.obj", "/top.obj"],
+        ["on the {databaseId}/{assetId} layout", "db1/x1/", "/db1/x1/top.obj", "/top.obj"],
+        [
+            "on the database layout under a base prefix",
+            "fr-t1/db1/x1/",
+            "/fr-t1/db1/x1/parts/a.obj",
+            "/parts/a.obj",
+        ],
+        ["for a single-file asset's own object", "fr-t1/top.obj", "/fr-t1/top.obj", "/top.obj"],
+        [
+            "for a single-file asset's companion file",
+            "fr-t1/top.obj",
+            "/fr-t1/top.obj/top.mtl",
+            "/top.mtl",
+        ],
+    ])("shows and links the path in the asset %s", async (_label, location, storedKey, shown) => {
+        const table = await renderInputs(location, [input(storedKey)]);
+        expect(within(table).getByText(shown)).toBeInTheDocument();
+        expect(within(table).queryByText(storedKey)).not.toBeInTheDocument();
+        expect(
+            within(table).getByRole("link", { name: "Open in file manager" }).getAttribute("href")
+        ).toBe(`/#/databases/db1/assets/x1?filePath=${encodeURIComponent(shown)}`);
+    });
+
+    it("shows a whole-asset selection as / and opens the asset", async () => {
+        const table = await renderInputs("fr-t1/x1/", [input("/fr-t1/x1/")]);
+        expect(within(table).getByText("/")).toBeInTheDocument();
+        expect(within(table).getByRole("link", { name: "Open asset" }).getAttribute("href")).toBe(
+            "/#/databases/db1/assets/x1"
+        );
+    });
+
+    it("shows a v2.5-era whole-folder input as its stored key and opens the asset", async () => {
+        // A v2.5 release recorded a whole-folder input as the asset's location key, which could lack its
+        // trailing "/"; the upgrade appends the "/" to the location only. The location does not hold that
+        // key, as the backend reads it, so the row shows it as stored and links to the asset.
+        const table = await renderInputs("fr-t1/x1/", [input("/fr-t1/x1")]);
+        expect(within(table).getByText("/fr-t1/x1")).toBeInTheDocument();
+        expect(within(table).queryByText("/")).not.toBeInTheDocument();
+        expect(within(table).queryByRole("link", { name: "Open in file manager" })).toBeNull();
+        expect(within(table).getByRole("link", { name: "Open asset" }).getAttribute("href")).toBe(
+            "/#/databases/db1/assets/x1"
+        );
+    });
+
+    it("shows the stored key and opens the asset, not a path guessed from the asset id, while the location is unknown", async () => {
+        const table = await renderInputs(undefined, [input("/fr-t1/x1/top.obj")]);
+        expect(within(table).getByText("/fr-t1/x1/top.obj")).toBeInTheDocument();
+        expect(within(table).queryByRole("link", { name: "Open in file manager" })).toBeNull();
+        expect(within(table).getByRole("link", { name: "Open asset" }).getAttribute("href")).toBe(
+            "/#/databases/db1/assets/x1"
+        );
+    });
+});
+
+/**
  * The Pipelines tab's Sub-processes section. Sub-executions are resolved only on request — this page
  * is the one view that renders them — and the server states every way the data can be incomplete,
  * each of which must be shown beside what it qualifies.
@@ -1717,5 +1904,98 @@ describe("ExecutionDetailPage workflow version", () => {
     it("shows no version field when the service does not report one", () => {
         renderVersion({});
         expect(screen.queryByText("Workflow Version:")).not.toBeInTheDocument();
+    });
+});
+
+describe("ExecutionDetailPage when a later poll fails", () => {
+    it("keeps the loaded execution and says the page could not be refreshed", () => {
+        const queries = require("../api/queries");
+        const { useAllowedRoutes } = require("../permissions/useAllowedRoutes");
+        queries.useExecutionDetailMetadata.mockReturnValue(IDLE_PAGED_METADATA);
+        queries.useExecutionDetailFiles.mockReturnValue(IDLE_PAGED_METADATA);
+        queries.useExecutionResults.mockReturnValue({
+            data: undefined,
+            pageContents: [],
+            isLoading: false,
+            isError: false,
+            error: null,
+        });
+        queries.useExecutionDetails.mockReturnValue({
+            data: {
+                workflowExecutionId: "e-poll",
+                workflowId: "wf-1",
+                workflowDatabaseId: "db-1",
+                executionStatus: "RUNNING",
+                pipelines: [],
+            },
+            isLoading: false,
+            error: new Error("Service unavailable"),
+        });
+        useAllowedRoutes.mockReturnValue({ loading: false, can: jest.fn(() => true) });
+
+        render(
+            <QueryClientProvider client={new QueryClient()}>
+                <MemoryRouter>
+                    <ExecutionDetailPage executionId="e-poll" />
+                </MemoryRouter>
+            </QueryClientProvider>
+        );
+
+        expect(screen.getByRole("heading", { name: "Execution Detail" })).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                "Could not refresh: Service unavailable. The page shows the last answer."
+            )
+        ).toBeInTheDocument();
+        expect(screen.queryByText("Error Loading Execution")).not.toBeInTheDocument();
+    });
+
+    describe("when the execution cannot be read", () => {
+        const renderWithError = (error: any) => {
+            const { useExecutionDetails } = require("../api/queries");
+            const { useAllowedRoutes } = require("../permissions/useAllowedRoutes");
+            useExecutionDetails.mockReturnValue({ data: undefined, isLoading: false, error });
+            useAllowedRoutes.mockReturnValue({ loading: false, can: jest.fn(() => true) });
+            render(
+                <QueryClientProvider client={new QueryClient()}>
+                    <MemoryRouter>
+                        <ExecutionDetailPage executionId="not-a-real-id" />
+                    </MemoryRouter>
+                </QueryClientProvider>
+            );
+        };
+        const withStatus = (message: string, status: number) =>
+            Object.assign(new Error(message), { status });
+
+        it("says a link the API refuses with 400 is not valid, without the validator pattern", () => {
+            renderWithError(withStatus("Invalid executionId: ^(?:[a-f0-9]{32})$", 400));
+            expect(
+                screen.getByText("This execution does not exist or the link is not valid.")
+            ).toBeInTheDocument();
+            expect(screen.queryByText(/\^\(\?:/)).not.toBeInTheDocument();
+            expect(screen.getByRole("link", { name: "Back to executions" })).toHaveAttribute(
+                "href",
+                "/executions"
+            );
+        });
+
+        it("says the same for a 404", () => {
+            renderWithError(withStatus("Not found", 404));
+            expect(
+                screen.getByText("This execution does not exist or the link is not valid.")
+            ).toBeInTheDocument();
+        });
+
+        it("says the role may not view it for a 403", () => {
+            renderWithError(withStatus("Not Authorized", 403));
+            expect(
+                screen.getByText("Your role does not allow viewing this execution.")
+            ).toBeInTheDocument();
+        });
+
+        it("keeps the message of any other failure", () => {
+            renderWithError(withStatus("Service unavailable", 500));
+            expect(screen.getByText("Service unavailable")).toBeInTheDocument();
+        });
     });
 });

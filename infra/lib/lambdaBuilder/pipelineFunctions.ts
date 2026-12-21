@@ -10,7 +10,11 @@ import * as s3 from "aws-cdk-lib/aws-s3";
 import * as iam from "aws-cdk-lib/aws-iam";
 import { Construct } from "constructs";
 import { Duration } from "aws-cdk-lib";
-import { suppressCdkNagErrorsByGrantReadWrite } from "../helper/security";
+import {
+    suppressCdkNagErrorsByGrantReadWrite,
+    grantPagingTokenSecretRead,
+    suppressCdkNagUnscopableResourceWildcard,
+} from "../helper/security";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import { IAMArn, Service } from "../helper/service-helper";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
@@ -19,6 +23,7 @@ import * as Config from "../../config/config";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
+import { recordPassedRole } from "../helper/iamRoleBundle";
 import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     globalLambdaEnvironmentsAndPermissions,
@@ -147,6 +152,8 @@ export function buildPipelineServiceV2Function(
                 "sample_lambda_pipeline/lambda_pipeline_deployment_package.zip",
             ROLE_TO_ATTACH_TO_LAMBDA_PIPELINE: newPipelineLambdaRole.roleArn,
             LAMBDA_PYTHON_VERSION: LAMBDA_PYTHON_RUNTIME.name,
+            // Named in the VAMS:stack tag of a function created for a pipeline (#1685)
+            VAMS_STACK_NAME: config.env.coreStackName,
             SUBNET_IDS: newPipelineSubnetIds,
             SECURITYGROUP_IDS: newPipelineLambdaSecurityGroup
                 ? newPipelineLambdaSecurityGroup.securityGroupId
@@ -170,6 +177,7 @@ export function buildPipelineServiceV2Function(
     storageResources.s3.artefactsBucket.grantRead(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     // Auto-provisioning permissions: pass the pipeline-execution role to the new function, create the
@@ -179,12 +187,19 @@ export function buildPipelineServiceV2Function(
             effect: iam.Effect.ALLOW,
             actions: ["iam:PassRole"],
             resources: [newPipelineLambdaRole.roleArn],
+            // The role is only ever handed to the Lambda function created by lambda:CreateFunction.
+            conditions: {
+                StringEquals: { "iam:PassedToService": Service("LAMBDA").PrincipalString },
+            },
         })
     );
+    recordPassedRole(fun.role, newPipelineLambdaRole);
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
-            actions: ["lambda:CreateFunction"],
+            // TagResource: CreateFunction with Tags is refused without it. The functions VAMS creates for
+            // pipelines carry their pipeline in their tags so they can be found and cleaned up (#1685).
+            actions: ["lambda:CreateFunction", "lambda:TagResource"],
             resources: [
                 IAMArn("*" + config.name + "*").lambda,
                 IAMArn(BACKEND_GENERATED_NAME_PATTERN).lambda,
@@ -198,6 +213,11 @@ export function buildPipelineServiceV2Function(
             // ec2:Describe* actions do not support resource-level permissions.
             resources: ["*"],
         })
+    );
+    suppressCdkNagUnscopableResourceWildcard(
+        fun,
+        "ec2:DescribeSecurityGroups, DescribeSubnets and DescribeVpcs are read-only and support " +
+            "no resource-level permissions, so Resource must be '*'."
     );
     suppressCdkNagErrorsByGrantReadWrite(fun);
     return fun;

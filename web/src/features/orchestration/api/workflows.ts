@@ -4,7 +4,7 @@
  */
 
 import { apiClient } from "../../../services/apiClient";
-import { toTuple, pageAll } from "./client";
+import { toTuple, toWriteTuple, pageAll } from "./client";
 import type { Workflow, WorkflowCreateRequest, WorkflowTrigger } from "../types";
 
 /**
@@ -52,7 +52,7 @@ export async function getWorkflow(
 }
 
 export async function createWorkflow(body: WorkflowCreateRequest): Promise<[boolean, any]> {
-    return toTuple(() => apiClient.post(`database/${body.databaseId}/workflows`, { body }));
+    return toWriteTuple(() => apiClient.post(`database/${body.databaseId}/workflows`, { body }));
 }
 
 export async function updateWorkflow(
@@ -60,14 +60,16 @@ export async function updateWorkflow(
     workflowId: string,
     body: Partial<Workflow>
 ): Promise<[boolean, any]> {
-    return toTuple(() => apiClient.put(`database/${databaseId}/workflows/${workflowId}`, { body }));
+    return toWriteTuple(() =>
+        apiClient.put(`database/${databaseId}/workflows/${workflowId}`, { body })
+    );
 }
 
 export async function archiveWorkflow(
     databaseId: string,
     workflowId: string
 ): Promise<[boolean, any]> {
-    return toTuple(() => apiClient.del(`database/${databaseId}/workflows/${workflowId}`, {}));
+    return toWriteTuple(() => apiClient.del(`database/${databaseId}/workflows/${workflowId}`, {}));
 }
 
 export async function listTriggers(
@@ -108,7 +110,7 @@ export async function setTrigger(
     triggerType: string,
     body: WorkflowTrigger
 ): Promise<[boolean, any]> {
-    return toTuple(() =>
+    return toWriteTuple(() =>
         apiClient.put(
             `database/${databaseId}/workflows/${workflowId}/triggers/${triggerSegment(
                 triggerType
@@ -125,7 +127,7 @@ export async function deleteTrigger(
     workflowId: string,
     triggerType: string
 ): Promise<[boolean, any]> {
-    return toTuple(() =>
+    return toWriteTuple(() =>
         apiClient.del(
             `database/${databaseId}/workflows/${workflowId}/triggers/${triggerSegment(
                 triggerType

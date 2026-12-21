@@ -1,7 +1,20 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { unwrapMessage, toTuple, toTupleWithWarnings, pageAll, PAGE_ALL_MAX_PAGES } from "./client";
+import {
+    unwrapMessage,
+    toTuple,
+    toTupleWithWarnings,
+    toWriteTuple,
+    pageAll,
+    PAGE_ALL_MAX_PAGES,
+    failureStatus,
+    ServiceCallError,
+} from "./client";
+import {
+    NETWORK_FAILURE_MESSAGE,
+    WRITE_OUTCOME_UNKNOWN_MESSAGE,
+} from "../../../services/networkFailure";
 
 describe("orchestration api client helpers", () => {
     it("unwrapMessage returns .message when present", () => {
@@ -19,6 +32,63 @@ describe("orchestration api client helpers", () => {
         });
         expect(r[0]).toBe(false);
         expect(r[1]).toBe("boom");
+    });
+    it("a failed tuple carries the call's HTTP status without changing its shape", async () => {
+        const denied = await toTuple(async () => {
+            throw Object.assign(new Error("Not Authorized"), { status: 403 });
+        });
+        expect(denied).toEqual([false, "Not Authorized"]);
+        expect(Object.keys(denied)).toEqual(["0", "1"]);
+        expect(failureStatus(denied)).toBe(403);
+
+        const warned = await toTupleWithWarnings(async () => {
+            throw Object.assign(new Error("Not Found"), { status: 404 });
+        });
+        expect(failureStatus(warned)).toBe(404);
+    });
+    it("a failure with no response has no status", async () => {
+        const offline = await toTuple(async () => {
+            throw new TypeError("Failed to fetch");
+        });
+        expect(failureStatus(offline)).toBeUndefined();
+        expect(failureStatus([false, "rebuilt by a service"])).toBeUndefined();
+    });
+    it("a failure with no response carries the network message, not the browser's text", async () => {
+        const offline = await toTuple(async () => {
+            throw new TypeError("Failed to fetch");
+        });
+        expect(offline).toEqual([false, NETWORK_FAILURE_MESSAGE]);
+        const warned = await toTupleWithWarnings(async () => {
+            throw new TypeError("Failed to fetch");
+        });
+        expect(warned).toEqual([false, NETWORK_FAILURE_MESSAGE]);
+    });
+    it("a write with no response says it may have been carried out, and has no status", async () => {
+        const lost = async () => {
+            throw new TypeError("Failed to fetch");
+        };
+        const written = await toWriteTuple(lost);
+        expect(written).toEqual([false, WRITE_OUTCOME_UNKNOWN_MESSAGE]);
+        expect(failureStatus(written)).toBeUndefined();
+        const warned = await toTupleWithWarnings(lost, [], true);
+        expect(warned).toEqual([false, WRITE_OUTCOME_UNKNOWN_MESSAGE]);
+        expect(failureStatus(warned)).toBeUndefined();
+    });
+    it("a refused write keeps the API's message and status", async () => {
+        const refused = await toWriteTuple(async () => {
+            throw Object.assign(new Error("Not Authorized"), { status: 403 });
+        });
+        expect(refused).toEqual([false, "Not Authorized"]);
+        expect(failureStatus(refused)).toBe(403);
+        expect(await toWriteTuple(async () => ({ message: { id: "w1" } }))).toEqual([
+            true,
+            { id: "w1" },
+        ]);
+    });
+    it("ServiceCallError keeps the plain Error text", () => {
+        const e = new ServiceCallError("Not Authorized", 403);
+        expect(String(e)).toBe("Error: Not Authorized");
+        expect(e.status).toBe(403);
     });
     it("toTupleWithWarnings keeps warnings and only the named siblings of message", async () => {
         const resp = {

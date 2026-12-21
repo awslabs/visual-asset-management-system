@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -22,6 +23,12 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from common.ssmParameters import (
+    ParameterNotFoundError,
+    ParameterReadError,
+    ParameterUnavailableError,
+    read_parameter_value,
+)
 from customLogging.logger import safeLogger
 from models.addon.edh import AMI_RECIPE_COMPONENT_DATA_MAX_BYTES
 from .edhCatalogFields import KIND_BY_IMAGE_KIND
@@ -29,9 +36,14 @@ from .edhCatalogFields import KIND_BY_IMAGE_KIND
 logger = safeLogger(service_name="EdhImageBuilder")
 
 retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
-# The clients a recipe save looks the architecture up with: two attempts in all, each bounded by its connect
-# and read timeouts. edhAmiRecipes.ARCHITECTURE_LOOKUP_BUDGET_SECONDS bounds the lookups of one save.
+# The EC2 client a recipe save looks the architecture up with: two attempts in all, each bounded by its connect
+# and read timeouts. edhAmiRecipes.ARCHITECTURE_LOOKUP_BUDGET_SECONDS bounds the lookups of one save. The parent
+# image's parameter is read through common.ssmParameters, which bounds that read on its own.
 lookup_retry_config = Config(connect_timeout=2, read_timeout=3, retries={'total_max_attempts': 2, 'mode': 'standard'})
+# A build started at deployment or by the registrar rides out a short Parameter Store throttle on its parent
+# image's parameter: while the caller's wait lasts, a read Parameter Store could not answer in time is repeated
+# after this pause. A build an API request starts waits for nothing beyond the one bounded read.
+PARENT_IMAGE_READ_RETRY_PAUSE_SECONDS = 5.0
 
 RECIPE_TAG = "vams:edhAmiRecipe"
 HASH_TAG = "vams:edhAmiRecipeHash"
@@ -57,10 +69,19 @@ DEPLOYMENT_PARAMETERS = {
     "sessionSecretPrefix": ("EDH_SESSION_SECRET_PREFIX", re.compile(r"^[A-Za-z0-9/_+=.@-]+/\Z")),
 }
 _SLUG = re.compile(r"[^A-Za-z0-9_-]")
-_NOT_FOUND_CODES = ("InvalidAMIID.NotFound", "InvalidAMIID.Unavailable", "InvalidSnapshot.NotFound")
+_NOT_FOUND_CODES = ("InvalidAMIID.NotFound", "InvalidAMIID.Unavailable")
+_SNAPSHOT_NOT_FOUND_CODE = "InvalidSnapshot.NotFound"
+# The DeregisterImage results of a snapshot that is gone, or kept because another AMI uses it.
+_SNAPSHOT_DELETE_SETTLED_CODES = ("success", "skipped")
 # The DescribeImages errors of a parent AMI id EC2 does not find, and the refusal they become.
 _PARENT_NOT_FOUND_CODES = ("InvalidAMIID.NotFound", "InvalidAMIID.Malformed")
 PARENT_IMAGE_NOT_FOUND = "the parent image could not be found"
+# Refusal texts that name no recipe input and no AWS error code; the detail goes to the log only.
+COMPONENT_PLACEHOLDER_UNRESOLVED = "a component document names a placeholder the recipe does not declare"
+COMPONENT_DEPLOYMENT_VALUE_MALFORMED = "a component document names a deployment value not in its expected form"
+PARENT_SSM_PARAMETER_UNREADABLE = "the parent image's SSM parameter could not be read"
+PARENT_EDH_STACK_NOT_LISTED = "EDH lists no stack of the recipe's kind with the parent image's name"
+PARENT_REFERENCE_UNSUPPORTED = "the parent image reference is not supported"
 # The DescribeInstanceTypes error of a call naming an instance type EC2 does not offer.
 _INSTANCE_TYPE_NOT_OFFERED_CODE = "InvalidInstanceType"
 # The root volume's device name when the parent image does not report one.
@@ -69,6 +90,10 @@ DEFAULT_ROOT_DEVICE_NAME = "/dev/xvda"
 IN_USE_INSTANCE_STATES = ("pending", "running", "stopping", "stopped")
 
 _PLACEHOLDER = re.compile(r"\$\{(ASSET|PARAM|DEPLOY)_([^}]*)\}")
+
+# Clock and sleep of the parent image read's wait.
+_monotonic = time.monotonic
+_sleep = time.sleep
 
 
 class ParentImageUnavailable(Exception):
@@ -94,22 +119,20 @@ class ImageBuilderContext:
     cluster_id: str
     ib: Any
     ec2: Any
-    ssm: Any
     # Bucket the recipe bundles and asset trees were uploaded to; empty when the deployment seeds no
     # recipe with assets.
     artefacts_bucket: str = ""
     # ``${DEPLOY_<key>}`` values, keyed as DEPLOYMENT_PARAMETERS.
     deployment_parameters: Dict[str, str] = field(default_factory=dict)
-    # EC2 and SSM clients on lookup_retry_config, for the architecture lookups of a recipe save.
+    # EC2 client on lookup_retry_config, for the architecture lookups of a recipe save.
     lookup_ec2: Any = None
-    lookup_ssm: Any = None
 
 
 def deployment_parameters_from_env() -> Dict[str, str]:
     return {key: os.environ.get(variable, "") for key, (variable, _) in DEPLOYMENT_PARAMETERS.items()}
 
 
-def context_from_env(*, ib=None, ec2=None, ssm=None, lookup_ec2=None, lookup_ssm=None) -> ImageBuilderContext:
+def context_from_env(*, ib=None, ec2=None, lookup_ec2=None) -> ImageBuilderContext:
     return ImageBuilderContext(
         prefix=os.environ["EDH_AMI_BUILD_PREFIX"],
         cluster_id=os.environ["EDH_CLUSTER_ID"],
@@ -123,9 +146,7 @@ def context_from_env(*, ib=None, ec2=None, ssm=None, lookup_ec2=None, lookup_ssm
         deployment_parameters=deployment_parameters_from_env(),
         ib=ib or boto3.client("imagebuilder", config=retry_config),
         ec2=ec2 or boto3.client("ec2", config=retry_config),
-        ssm=ssm or boto3.client("ssm", config=retry_config),
         lookup_ec2=lookup_ec2 or boto3.client("ec2", config=lookup_retry_config),
-        lookup_ssm=lookup_ssm or boto3.client("ssm", config=lookup_retry_config),
     )
 
 
@@ -200,11 +221,11 @@ def substitute_component_data(data: str, artefacts_bucket: str, recipe: Dict[str
 
     resolved = _PLACEHOLDER.sub(resolve, data)
     if unresolved:
-        raise ComponentDocumentError(
-            f"unresolved placeholder(s) in component document: {', '.join(sorted(set(unresolved)))}")
+        logger.warning(f"Unresolved placeholder(s) in a component document: {', '.join(sorted(set(unresolved)))}")
+        raise ComponentDocumentError(COMPONENT_PLACEHOLDER_UNRESOLVED)
     if malformed:
-        raise ComponentDocumentError(
-            f"deployment value(s) not in the expected form for: {', '.join(sorted(set(malformed)))}")
+        logger.warning(f"Deployment value(s) not in the expected form for: {', '.join(sorted(set(malformed)))}")
+        raise ComponentDocumentError(COMPONENT_DEPLOYMENT_VALUE_MALFORMED)
     return resolved
 
 
@@ -233,23 +254,45 @@ def build_instance_types(recipe: Dict[str, Any]) -> List[str]:
     return [value] if isinstance(value, str) else list(value)
 
 
-def resolve_parent_image(parent_image: str, *, ctx: ImageBuilderContext, edh_client, kind: str) -> str:
+def read_parent_parameter(name: str, *, transient_wait_seconds: float = 0.0) -> str:
+    """The parent image parameter's value, read now through common.ssmParameters (bounded, uncached: a public
+    "latest" parameter moves when AWS publishes an AMI). A read refused because Parameter Store could not be
+    reached in time (``ParameterUnavailableError``) is repeated after ``PARENT_IMAGE_READ_RETRY_PAUSE_SECONDS``
+    while ``transient_wait_seconds`` lasts; every other refusal, and the last transient one, is raised."""
+    deadline = _monotonic() + max(0.0, transient_wait_seconds)
+    while True:
+        try:
+            return read_parameter_value(name)
+        except ParameterUnavailableError:
+            if _monotonic() + PARENT_IMAGE_READ_RETRY_PAUSE_SECONDS > deadline:
+                raise
+            _sleep(PARENT_IMAGE_READ_RETRY_PAUSE_SECONDS)
+
+
+def resolve_parent_image(parent_image: str, *, ctx: ImageBuilderContext, edh_client, kind: str,
+                         transient_wait_seconds: float = 0.0) -> str:
+    """The recipe's parent image as an AMI id. An ``ssm:`` parent is read through ``read_parent_parameter``,
+    waiting up to ``transient_wait_seconds`` on a Parameter Store that cannot be reached in time; any refusal is
+    ParentImageUnavailable(PARENT_SSM_PARAMETER_UNREADABLE)."""
     if parent_image.startswith("ami-"):
         return parent_image
     if parent_image.startswith(PARENT_SSM_PREFIX):
         name = parent_image[len(PARENT_SSM_PREFIX):]
         try:
-            return ctx.ssm.get_parameter(Name=name)["Parameter"]["Value"]
-        except ClientError as err:
-            raise ParentImageUnavailable(f"SSM parameter {name} could not be read ({err.response['Error']['Code']})")
+            return read_parent_parameter(name, transient_wait_seconds=transient_wait_seconds)
+        except (ParameterNotFoundError, ParameterUnavailableError, ParameterReadError, ValueError) as err:
+            logger.warning(f"Parent image SSM parameter {name} could not be read ({type(err).__name__})")
+            raise ParentImageUnavailable(PARENT_SSM_PARAMETER_UNREADABLE)
     if parent_image.startswith(PARENT_EDH_STACK_PREFIX):
         stack_name = parent_image[len(PARENT_EDH_STACK_PREFIX):]
         for record in edh_client.list_software_stacks(KIND_BY_IMAGE_KIND[kind]):
             if (isinstance(record, dict) and str(record.get(EDH_STACK_NAME_FIELD)) == stack_name
                     and record.get(EDH_STACK_AMI_FIELD)):
                 return str(record[EDH_STACK_AMI_FIELD])
-        raise ParentImageUnavailable(f"EDH lists no {kind} stack named {stack_name!r}")
-    raise ParentImageUnavailable(f"unsupported parent image reference: {parent_image!r}")
+        logger.warning(f"EDH lists no {kind} stack named {stack_name!r}")
+        raise ParentImageUnavailable(PARENT_EDH_STACK_NOT_LISTED)
+    logger.warning(f"Unsupported parent image reference: {parent_image!r}")
+    raise ParentImageUnavailable(PARENT_REFERENCE_UNSUPPORTED)
 
 
 def describe_parent_image(ec2, ami_id: str) -> Dict[str, Any]:
@@ -321,7 +364,8 @@ def visibility_tag(cluster_id: str) -> str:
 
 def ami_tags(recipe: Dict[str, Any], ctx: ImageBuilderContext) -> Dict[str, str]:
     """The tag set the built AMI and its snapshots carry: the VAMS tags plus the EDH cluster's
-    visibility tag, applied by the distribution configuration and again once the image is built."""
+    visibility tag, applied to both by the distribution configuration and to the AMI again once the
+    image is built."""
     return {**_tags(recipe, ctx), visibility_tag(ctx.cluster_id): VISIBILITY_TAG_VALUE}
 
 
@@ -442,8 +486,9 @@ def cancel_image(ctx: ImageBuilderContext, image_build_version_arn: str) -> None
     ctx.ib.cancel_image_creation(imageBuildVersionArn=image_build_version_arn)
 
 
-def tag_ami(ctx: ImageBuilderContext, ami_id: str, snapshot_ids: List[str], tags: Dict[str, str]) -> None:
-    ctx.ec2.create_tags(Resources=[ami_id, *snapshot_ids], Tags=[{"Key": k, "Value": v} for k, v in tags.items()])
+def tag_ami(ctx: ImageBuilderContext, ami_id: str, tags: Dict[str, str]) -> None:
+    """Tag the AMI. Its snapshots carry the distribution configuration's tags, which Image Builder writes."""
+    ctx.ec2.create_tags(Resources=[ami_id], Tags=[{"Key": k, "Value": v} for k, v in tags.items()])
 
 
 def instances_using_ami(ctx: ImageBuilderContext, ami_id: str) -> List[str]:
@@ -456,18 +501,36 @@ def instances_using_ami(ctx: ImageBuilderContext, ami_id: str) -> List[str]:
                    for instance in reservation.get("Instances", [])})
 
 
-def _ignore_not_found(call, **kwargs) -> None:
+def _error_code(err: ClientError) -> Optional[str]:
+    return err.response.get("Error", {}).get("Code")
+
+
+def _delete_snapshot(ctx: ImageBuilderContext, ami_id: str, snapshot_id: str) -> None:
+    """Delete one snapshot; one already gone is done, and any other failure is logged, not raised."""
     try:
-        call(**kwargs)
+        ctx.ec2.delete_snapshot(SnapshotId=snapshot_id)
     except ClientError as err:
-        if err.response.get("Error", {}).get("Code") not in _NOT_FOUND_CODES:
-            raise
+        if _error_code(err) != _SNAPSHOT_NOT_FOUND_CODE:
+            logger.error(f"{ami_id}: snapshot {snapshot_id} not deleted ({_error_code(err)})")
+    except Exception as err:
+        logger.error(f"{ami_id}: snapshot {snapshot_id} not deleted ({type(err).__name__})")
 
 
 def deregister_ami(ctx: ImageBuilderContext, ami_id: str, snapshot_ids: List[str]) -> None:
-    _ignore_not_found(ctx.ec2.deregister_image, ImageId=ami_id)
-    for snapshot in snapshot_ids:
-        _ignore_not_found(ctx.ec2.delete_snapshot, SnapshotId=snapshot)
+    """Deregister the AMI and delete its snapshots in the same call. EC2 keeps a snapshot another AMI also
+    uses. A snapshot EC2 reports it did not delete for another reason, and every recorded snapshot of an AMI
+    already gone, is then deleted on its own; a delete that fails is logged and not retried."""
+    try:
+        response = ctx.ec2.deregister_image(ImageId=ami_id, DeleteAssociatedSnapshots=True)
+    except ClientError as err:
+        if _error_code(err) not in _NOT_FOUND_CODES:
+            raise
+        leftover = list(snapshot_ids)
+    else:
+        leftover = [result["SnapshotId"] for result in response.get("DeleteSnapshotResults") or []
+                    if result.get("SnapshotId") and result.get("ReturnCode") not in _SNAPSHOT_DELETE_SETTLED_CODES]
+    for snapshot_id in leftover:
+        _delete_snapshot(ctx, ami_id, snapshot_id)
 
 
 def delete_image_build(ctx: ImageBuilderContext, image_build_version_arn: str) -> None:

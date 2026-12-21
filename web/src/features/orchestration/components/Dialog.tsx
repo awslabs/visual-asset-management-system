@@ -120,7 +120,9 @@ const Dialog: React.FC<DialogProps> = ({
                         onClick={(event) => {
                             if (busy) event.preventDefault();
                         }}
-                        className={`absolute top-4 right-4 text-text-secondary hover:text-text-primary ${BUSY_LOOK}`}
+                        className={`absolute top-4 right-4 text-text-secondary ${
+                            busy ? "" : "hover:text-text-primary"
+                        } ${BUSY_LOOK}`}
                     >
                         <span aria-hidden="true" className="text-xl">
                             ×

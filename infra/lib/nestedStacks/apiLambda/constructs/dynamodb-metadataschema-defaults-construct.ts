@@ -8,12 +8,13 @@ import * as cdk from "aws-cdk-lib";
 import { storageResources } from "../../storage/storageBuilder-nestedStack";
 import { AwsCustomResource, AwsSdkCall, PhysicalResourceId } from "aws-cdk-lib/custom-resources";
 import { SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT } from "../../../helper/seedCustomResource";
+import { addIamNagSuppressions } from "../../../helper/security";
 import { Construct } from "constructs";
 import { Config } from "../../../../config/config";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
-import { NagSuppressions } from "cdk-nag";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { SYSTEM_USER_ID } from "../../../../common/systemIdentity";
 
 export interface DynamoDbMetadataSchemaDefaultsConstructProps extends cdk.StackProps {
     customResourceRole: iam.Role;
@@ -448,7 +449,7 @@ function createField(
 
 /** `modifiedBy` of a default that no user has edited since a deployment wrote it. */
 const SEED_WRITERS = {
-    ":systemUser": { S: "SYSTEM_USER" },
+    ":systemUser": { S: SYSTEM_USER_ID },
     // Read-only match for rows that the 2.4.0 to 2.5.3 seeds wrote; never written by this construct.
     ":legacySystem": { S: "SYSTEM" },
 };
@@ -543,10 +544,10 @@ export class DynamoDbMetadataSchemaDefaultsConstruct extends Construct {
                         BOOL: true,
                     },
                     createdBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                     modifiedBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                 },
                 tableName + `_assetlinks_initialization`
@@ -596,10 +597,10 @@ export class DynamoDbMetadataSchemaDefaultsConstruct extends Construct {
                         BOOL: true,
                     },
                     createdBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                     modifiedBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                 },
                 tableName + `_database_initialization`
@@ -649,10 +650,10 @@ export class DynamoDbMetadataSchemaDefaultsConstruct extends Construct {
                         BOOL: true,
                     },
                     createdBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                     modifiedBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                 },
                 tableName + `_asset_initialization`
@@ -705,10 +706,10 @@ export class DynamoDbMetadataSchemaDefaultsConstruct extends Construct {
                         BOOL: true,
                     },
                     createdBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                     modifiedBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                 },
                 tableName + `_file_initialization`
@@ -754,10 +755,10 @@ export class DynamoDbMetadataSchemaDefaultsConstruct extends Construct {
                     BOOL: true,
                 },
                 createdBy: {
-                    S: "SYSTEM_USER",
+                    S: SYSTEM_USER_ID,
                 },
                 modifiedBy: {
-                    S: "SYSTEM_USER",
+                    S: SYSTEM_USER_ID,
                 },
             };
             if (fileMetadataSchema.fileKeyTypeRestriction) {
@@ -779,15 +780,11 @@ export class DynamoDbMetadataSchemaDefaultsConstruct extends Construct {
         }
 
         // Add CDK Nag suppressions
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: "Custom resource role requires DynamoDB PutItem permissions for metadata schema initialization. The permissions are scoped to the specific metadata schema table created by this deployment.",
-                },
-            ],
-            true
-        );
+        addIamNagSuppressions(this, [
+            {
+                id: "AwsSolutions-IAM5",
+                reason: "Custom resource role requires DynamoDB PutItem permissions for metadata schema initialization. The permissions are scoped to the specific metadata schema table created by this deployment.",
+            },
+        ]);
     }
 }

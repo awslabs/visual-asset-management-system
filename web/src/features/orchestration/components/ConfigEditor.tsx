@@ -12,14 +12,63 @@ import React, {
     useRef,
     useState,
 } from "react";
+import { lazyWithRetry } from "../../../utils/chunkLoadRecovery";
+import Callout from "./Callout";
+import { btnSecondary } from "./controlStyles";
 
 // Lazy-load the editor together with the local-Monaco setup (loader.config + workers) so the
 // runtime is bundled from `monaco-editor` (same-origin, CSP-safe) rather than fetched from a CDN.
 // Keeping the setup inside the lazy import keeps Monaco out of the main bundle.
-const Monaco = React.lazy(async () => {
+const loadMonaco = async () => {
     await import("./monacoSetup");
     return import("@monaco-editor/react");
-});
+};
+// A lazy component keeps its first rejection for good, so Retry swaps in a fresh one.
+let Monaco = lazyWithRetry(loadMonaco);
+const resetMonaco = () => {
+    Monaco = lazyWithRetry(loadMonaco);
+};
+
+/**
+ * Test helper: drops the cached editor download so a test starts from a fresh lazy component.
+ * @internal
+ */
+export const __resetMonaco = resetMonaco;
+
+/**
+ * Keeps a failed editor download inside the form: the rest of the page stays, and Retry asks for the
+ * editor again.
+ */
+class EditorLoadBoundary extends React.Component<
+    { children: React.ReactNode; onRetry: () => void },
+    { failed: boolean }
+> {
+    state = { failed: false };
+    static getDerivedStateFromError() {
+        return { failed: true };
+    }
+    componentDidCatch(error: unknown) {
+        console.error("The code editor could not be loaded", error);
+    }
+    retry = () => {
+        // The parent swaps in a fresh lazy component and renders again; the children it passes
+        // next hold that component.
+        this.props.onRetry();
+        this.setState({ failed: false });
+    };
+    render() {
+        if (this.state.failed) {
+            return (
+                <Callout tone="error" role="alert" title="The editor could not be loaded">
+                    <button type="button" onClick={this.retry} className={`${btnSecondary} mt-2`}>
+                        Retry
+                    </button>
+                </Callout>
+            );
+        }
+        return this.props.children;
+    }
+}
 
 interface ConfigEditorProps {
     value: string;
@@ -63,6 +112,8 @@ const ConfigEditor = forwardRef<ConfigEditorHandle, ConfigEditorProps>(function 
     // component on the target instead would remount Monaco on every step — slow, and it loses scroll
     // state and selection, which is what made stepping look like it did nothing.
     const editorRef = useRef<any>(null);
+    // Bumped by Retry so the editor renders again with a fresh lazy component.
+    const [, setLoadAttempt] = useState(0);
 
     useImperativeHandle(
         ref,
@@ -142,34 +193,41 @@ const ConfigEditor = forwardRef<ConfigEditorHandle, ConfigEditorProps>(function 
     }
 
     return (
-        <Suspense
-            fallback={
-                <div
-                    className="flex items-center justify-center bg-surface-secondary text-text-primary"
-                    style={{ height }}
-                >
-                    Loading editor...
-                </div>
-            }
+        <EditorLoadBoundary
+            onRetry={() => {
+                resetMonaco();
+                setLoadAttempt((n) => n + 1);
+            }}
         >
-            <Monaco
-                height={height}
-                language={monacoLanguage}
-                value={value}
-                onChange={onChange}
-                theme={isDark ? "vs-dark" : "vs"}
-                onMount={(editor: any) => {
-                    editorRef.current = editor;
-                    revealTarget();
-                }}
-                options={{
-                    readOnly,
-                    minimap: { enabled: false },
-                    lineNumbers: "on",
-                    scrollBeyondLastLine: false,
-                }}
-            />
-        </Suspense>
+            <Suspense
+                fallback={
+                    <div
+                        className="flex items-center justify-center bg-surface-secondary text-text-primary"
+                        style={{ height }}
+                    >
+                        Loading editor...
+                    </div>
+                }
+            >
+                <Monaco
+                    height={height}
+                    language={monacoLanguage}
+                    value={value}
+                    onChange={onChange}
+                    theme={isDark ? "vs-dark" : "vs"}
+                    onMount={(editor: any) => {
+                        editorRef.current = editor;
+                        revealTarget();
+                    }}
+                    options={{
+                        readOnly,
+                        minimap: { enabled: false },
+                        lineNumbers: "on",
+                        scrollBeyondLastLine: false,
+                    }}
+                />
+            </Suspense>
+        </EditorLoadBoundary>
     );
 });
 

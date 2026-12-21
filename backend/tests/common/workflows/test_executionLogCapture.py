@@ -242,3 +242,35 @@ class TestErrorHandlerRecord:
         dynamo.Table.return_value = table
         with patch.object(heh, "dynamodb", dynamo):
             assert heh._execution_start_date("E1", "db1", "wf1") == START
+
+
+@pytest.mark.unit
+class TestDataFreeStateMachineEvents:
+    """#345: a state machine logs every transition and no execution data, so an event holds the event
+    type, the state name and ids but no ``input``, ``output`` or ``parameters`` in its ``details``. The
+    capture treats a message as opaque text, so such events are stored like any other."""
+
+    EVENTS = [
+        '{"id":"1","type":"ExecutionStarted","details":{"roleArn":"arn:aws:iam::111122223333:role/r"},'
+        '"execution_arn":"arn:aws:states:us-east-1:111122223333:execution:m:E1"}',
+        '{"id":"2","type":"TaskStateEntered","details":{"name":"Step1"},"previous_event_id":"1"}',
+        '{"id":"3","type":"TaskFailed","details":{"error":"States.TaskFailed","cause":"x"},"previous_event_id":"2"}',
+    ]
+
+    def test_events_without_data_are_stored_in_order(self):
+        client, _ = _pages(self.EVENTS)
+
+        text, stream = elc.capture_execution_log(client, "/vams/workflows", "E1")
+
+        assert stream == "stream-0"
+        lines = text.splitlines()
+        assert len(lines) == 3
+        assert '"type":"ExecutionStarted"' in lines[0]
+        assert '"name":"Step1"' in lines[1]
+
+    def test_the_stored_text_holds_no_input_or_output_payload(self):
+        client, _ = _pages(self.EVENTS)
+
+        text, _ = elc.capture_execution_log(client, "/vams/workflows", "E1")
+
+        assert '"input"' not in text and '"output"' not in text

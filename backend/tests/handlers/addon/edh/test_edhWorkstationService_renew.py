@@ -62,7 +62,7 @@ SECRET_NAME = f"vams/edh-session/{BOOTSTRAP_OWN}"
 SECRET_ARN = f"arn:aws:secretsmanager:us-east-1:123456789012:secret:{SECRET_NAME}-AbCdEf"
 INSTANCE_ID = "i-0123456789abcdef0"
 NEW_KEY_VALUE = "vams_" + "n" * 64
-MINTED = {"apiKeyId": "key-new", "apiKey": NEW_KEY_VALUE, "expiresAt": "2099-01-01T08:00:00Z"}
+MINTED = {"apiKeyId": "key-new", "apiKey": NEW_KEY_VALUE, "expiresAt": "2099-01-01T08:00:00Z"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 OLD_KEY_VALUE = "vams_" + "o" * 64
 
@@ -506,7 +506,7 @@ class TestRenewReissuesTheSessionKey:
 
         (call,) = run.mint_calls
         assert call["row"]["credentialClaimedAt"]
-        assert call["row"]["apiKeyId"] == "key-old"
+        assert call["row"]["apiKeyId"] == "key-old"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert call["mfaEnabled"] is True
 
     def test_the_mint_gets_the_lambdas_deadline_less_the_renew_reserve(self, monkeypatch):
@@ -542,7 +542,7 @@ class TestRenewReissuesTheSessionKey:
         response = run.renew()
 
         assert response_body(response)["sessionBootstrap"] == "provisioned"
-        assert run.stored.item["apiKeyId"] == "key-new"
+        assert run.stored.item["apiKeyId"] == "key-new"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     def test_a_row_whose_key_the_sweep_revoked_is_re_keyed(self, monkeypatch):
         run = _Reissue(monkeypatch, _keyed_row(apiKeyId="", keyExpiresAt=""))
@@ -550,7 +550,7 @@ class TestRenewReissuesTheSessionKey:
         response = run.renew()
 
         assert response_body(response)["sessionBootstrap"] == "provisioned"
-        assert run.stored.item["apiKeyId"] == "key-new"
+        assert run.stored.item["apiKeyId"] == "key-new"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     def test_a_row_without_a_container_has_the_new_one_bound_to_its_instance_once_the_claim_is_released(
             self, monkeypatch):
@@ -657,7 +657,7 @@ class TestReissueOutcomes:
         assert run.mint_calls == []
         assert run.stored.item["credentialClaimedAt"] == held
         assert run.stored.item["leaseExpiresAt"] > row["leaseExpiresAt"]
-        assert run.stored.item["apiKeyId"] == "key-old"
+        assert run.stored.item["apiKeyId"] == "key-old"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     def test_a_claim_older_than_the_window_is_taken_over(self, monkeypatch):
         stale = credential_claim_stamp(datetime.now(timezone.utc) - timedelta(seconds=CREDENTIAL_CLAIM_SECONDS + 5))
@@ -698,7 +698,7 @@ class TestReissueOutcomes:
         assert response_body(response)["sessionBootstrap"] == "skipped"
         assert run.order == ["lease", "claim", "mint", "release"]
         assert "credentialClaimedAt" not in run.stored.item
-        assert run.stored.item["apiKeyId"] == "key-old"
+        assert run.stored.item["apiKeyId"] == "key-old"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     def test_a_mint_that_fails_is_unavailable_writes_no_secret_and_deletes_nothing(self, monkeypatch):
         run = _Reissue(monkeypatch, _keyed_row(), mint=("unavailable", None))
@@ -708,9 +708,9 @@ class TestReissueOutcomes:
         assert response_body(response)["sessionBootstrap"] == "unavailable"
         assert run.written == [] and run.deleted == []
         assert "credentialClaimedAt" not in run.stored.item
-        assert run.stored.item["apiKeyId"] == "key-old"
+        assert run.stored.item["apiKeyId"] == "key-old"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
-    @pytest.mark.parametrize("change", [{"state": "STOPPED"}, {"state": "DELETED"}, {"apiKeyId": "key-start"},
+    @pytest.mark.parametrize("change", [{"state": "STOPPED"}, {"state": "DELETED"}, {"apiKeyId": "key-start"},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                                         {"credentialClaimedAt": "2099-01-01T00:00:00.000000+00:00"}],
                              ids=["stopped", "deleted", "another key", "another claim"])
     def test_a_row_that_changed_under_the_claim_takes_the_new_key_back_before_any_secret_sees_it(
@@ -722,7 +722,7 @@ class TestReissueOutcomes:
         assert response["statusCode"] == 200
         assert response_body(response)["sessionBootstrap"] == "unavailable"
         assert run.written == []
-        assert run.deleted == [{"apiKeyId": "key-new", "bootstrapId": BOOTSTRAP_OWN, "userId": USER, "actor": USER}]
+        assert run.deleted == [{"apiKeyId": "key-new", "bootstrapId": BOOTSTRAP_OWN, "userId": USER, "actor": USER}]  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         # The key the row names stays as it was, and so does the secret.
         assert run.stored.item["apiKeyId"] == change.get("apiKeyId", "key-old")
 
@@ -747,7 +747,7 @@ class TestReissueOutcomes:
         assert response_body(response)["sessionBootstrap"] == "unavailable"
         assert run.deleted == [] and run.neutralised == []
         stored = run.stored.item
-        assert stored["apiKeyId"] == "key-new"
+        assert stored["apiKeyId"] == "key-new"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert "credentialClaimedAt" not in stored
         assert run.order[-2:] == ["write", "release"]
 
@@ -786,7 +786,7 @@ class TestReissueOutcomes:
 
         assert response["statusCode"] == 200
         assert response_body(response)["sessionBootstrap"] == "unavailable"
-        assert run.deleted == [{"apiKeyId": "key-new", "bootstrapId": BOOTSTRAP_OWN, "userId": USER, "actor": USER}]
+        assert run.deleted == [{"apiKeyId": "key-new", "bootstrapId": BOOTSTRAP_OWN, "userId": USER, "actor": USER}]  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert run.neutralised == [(BOOTSTRAP_OWN, False)]
         assert "credentialClaimedAt" not in run.stored.item
         (audit,) = run.renew_audit()
@@ -833,7 +833,7 @@ class TestReissueOutcomes:
         response = run.renew()
 
         assert response_body(response)["sessionBootstrap"] == "provisioned"
-        assert run.stored.item["apiKeyId"] == "key-new"
+        assert run.stored.item["apiKeyId"] == "key-new"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert "credentialClaimedAt" not in run.stored.item
         assert run.written == ["key-new"] and run.deleted == [] and run.neutralised == []
 
@@ -857,7 +857,7 @@ class TestReissueOutcomes:
         run.renew()
 
         assert run.mint_calls == []
-        assert run.stored.item["apiKeyId"] == "key-old"
+        assert run.stored.item["apiKeyId"] == "key-old"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     def test_a_settle_that_errors_takes_the_new_key_back_and_releases_the_claim(self, monkeypatch):
         run = _Reissue(monkeypatch, _keyed_row(), failing=("settle",))
@@ -866,7 +866,7 @@ class TestReissueOutcomes:
 
         assert [removed["apiKeyId"] for removed in run.deleted] == ["key-new"]
         assert run.written == []
-        assert run.stored.item["apiKeyId"] == "key-old"
+        assert run.stored.item["apiKeyId"] == "key-old"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert "credentialClaimedAt" not in run.stored.item
 
     def test_a_release_that_errors_leaves_the_new_key_with_the_desktop(self, monkeypatch):
@@ -876,7 +876,7 @@ class TestReissueOutcomes:
         run.renew()
 
         assert run.written == ["key-new"] and run.deleted == [] and run.neutralised == []
-        assert run.stored.item["apiKeyId"] == "key-new"
+        assert run.stored.item["apiKeyId"] == "key-new"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert run.stored.item["credentialClaimedAt"]
 
     def test_a_mint_that_raises_releases_the_claim(self, monkeypatch):

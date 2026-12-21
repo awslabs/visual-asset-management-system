@@ -88,6 +88,23 @@ def _token_gone(exc):
     return isinstance(exc, ClientError) and exc.response.get("Error", {}).get("Code") in TOKEN_GONE_ERROR_CODES
 
 
+def fail_task(task_token, message, sfn=None):
+    """Fail ``task_token`` with ``message`` as its cause. Never raises: the failure is already logged,
+    and a stale token must not mask it. No call without a token (a direct or local invocation)."""
+    if not task_token:
+        return
+    try:
+        sfn = sfn or _clients()[1]
+        sfn.send_task_failure(taskToken=task_token, error=FAILURE_ERROR_CODE,
+                              cause=report.failure_cause(message))
+    except Exception as exc:
+        if _token_gone(exc):
+            logger.info("the workflow task has already ended (%s): the run was aborted upstream",
+                        exc.response["Error"]["Code"])
+        else:
+            logger.error("send_task_failure failed: %s", exc)
+
+
 def require_live_token(sfn, task_token):
     """Raise ``RunCancelled`` when the task ``task_token`` belongs to has already ended.
 
@@ -361,15 +378,7 @@ def run_job(definition_raw, task_token, s3=None, sfn=None, agent_factory=None, s
                 token_state["reported"] = True
                 return
             token_state["reported"] = True
-        try:
-            sfn.send_task_failure(taskToken=task_token, error=FAILURE_ERROR_CODE,
-                                  cause=report.failure_cause(message))
-        except Exception as exc:  # the failure is already logged; a stale token must not mask it
-            if _token_gone(exc):
-                logger.info("the workflow task has already ended (%s): the run was aborted upstream",
-                            exc.response["Error"]["Code"])
-            else:
-                logger.error("send_task_failure failed: %s", exc)
+        fail_task(task_token, message, sfn)
 
     def report_success(payload):
         with token_lock:

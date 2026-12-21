@@ -363,4 +363,23 @@ describe("selectionErrorsFor", () => {
     it("keys a workflow by database and id", () => {
         expect(workflowKey(CONVERT)).toBe("db1:wf1");
     });
+
+    it("says the list is loading rather than that no workflows are available", () => {
+        renderPicker({ workflows: [], loading: true });
+        expect(screen.getByText("Loading workflows…")).toBeInTheDocument();
+        expect(screen.queryByText("No workflows available.")).not.toBeInTheDocument();
+    });
+
+    it("says the list could not be loaded and offers Retry", async () => {
+        const onRetry = jest.fn();
+        renderPicker({ workflows: [], loadFailed: true, onRetry });
+        expect(screen.getByText("Workflows could not be loaded.")).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+        expect(onRetry).toHaveBeenCalled();
+    });
+
+    it("still says no workflows are available once the list loaded empty", () => {
+        renderPicker({ workflows: [] });
+        expect(screen.getByText("No workflows available.")).toBeInTheDocument();
+    });
 });

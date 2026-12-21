@@ -41,7 +41,9 @@ def _event(body):
 def importer(monkeypatch):
     """Drive ``lambda_handler`` with storage, authorization and the audit writer stubbed."""
     monkeypatch.setattr(svc, 'constraints_table', MagicMock())
-    monkeypatch.setattr(svc, 'roles_table', MagicMock())
+    roles = MagicMock()
+    roles.get_item.return_value = {'Item': {'roleName': 'my-role'}}
+    monkeypatch.setattr(svc, 'roles_table', roles)
     enforcer = MagicMock()
     enforcer.return_value.enforceAPI.return_value = True
     monkeypatch.setattr(svc, 'CasbinEnforcer', enforcer)

@@ -59,15 +59,24 @@ def resize_foreground(image, ratio: float):
             f"The subject's bounding box is degenerate ({foreground.shape[1]}x"
             f"{foreground.shape[0]} px), so there is nothing to reconstruct.")
 
-    # Pad the subject to a square, keeping it centred
+    # The frame is padded, never downscaled, so a large subject or a small ratio yields a frame far over
+    # the input's own pixel count. Refuse it before any padded buffer is built: the TRELLIS.2 driver
+    # holds the same cap and would only fail it after the model has loaded.
     size = max(foreground.shape[0], foreground.shape[1])
+    new_size = int(size / ratio)
+    from preprocess import MAX_TOTAL_PIXELS
+    if new_size * new_size > MAX_TOTAL_PIXELS:
+        raise FramingError(
+            f"The framed image would be {new_size}x{new_size}; it may hold at most {MAX_TOTAL_PIXELS} "
+            f"pixels. Crop the image closer to the subject or scale it down, or use a higher framing ratio.")
+
+    # Pad the subject to a square, keeping it centred
     ph0, pw0 = (size - foreground.shape[0]) // 2, (size - foreground.shape[1]) // 2
     ph1, pw1 = size - foreground.shape[0] - ph0, size - foreground.shape[1] - pw0
     padded = np.pad(foreground, ((ph0, ph1), (pw0, pw1), (0, 0)), mode="constant",
                     constant_values=0)
 
     # Pad the square so the subject occupies `ratio` of the final frame
-    new_size = int(padded.shape[0] / ratio)
     ph0, pw0 = (new_size - size) // 2, (new_size - size) // 2
     ph1, pw1 = new_size - size - ph0, new_size - size - pw0
     framed = np.pad(padded, ((ph0, ph1), (pw0, pw1), (0, 0)), mode="constant", constant_values=0)
@@ -126,7 +135,9 @@ def frame_image(image_path: str, work_dir: str, ratio: float, background: str) -
     stem = os.path.splitext(os.path.basename(image_path))[0]
     output_path = os.path.join(work_dir, f"{stem}_framed.png")
 
-    with Image.open(image_path) as source:
+    from preprocess import INPUT_IMAGE_FORMATS
+
+    with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as source:
         cutout = source.convert("RGBA")
         framed = resize_foreground(cutout, value)
         if key != "none":

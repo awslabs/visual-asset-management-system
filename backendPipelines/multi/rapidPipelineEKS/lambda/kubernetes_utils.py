@@ -265,6 +265,32 @@ def with_retries(func, max_retries=3, backoff_base=2, operation_name="operation"
     logger.error(error_msg)
     raise RuntimeError(error_msg)
 
+def sts_host_for_region(region):
+    """Host of the Regional STS endpoint for ``region``, with that Region's partition DNS suffix.
+
+    The EKS token is a presigned STS ``GetCallerIdentity`` URL, and its host is part of what is
+    signed. The suffix depends on the partition (``amazonaws.com``, ``amazonaws.com.cn``, or
+    ``amazonaws.eu`` in the AWS European Sovereign Cloud), so it is taken from the endpoint botocore
+    resolves for the Region rather than written into the string. When botocore resolves the legacy
+    global host (``sts.amazonaws.com``, under ``AWS_STS_REGIONAL_ENDPOINTS=legacy``) or nothing,
+    the commercial Regional host is used, which matches the previous behaviour.
+    """
+    from urllib.parse import urlparse
+
+    regional_prefix = f'sts.{region}.'
+    # Only the partition's DNS suffix is wanted, so FIPS, dual-stack and configured endpoint URLs are ignored.
+    endpoint_config = Config(
+        use_fips_endpoint=False, use_dualstack_endpoint=False, ignore_configured_endpoint_urls=True
+    )
+    try:
+        host = urlparse(boto3.client('sts', region_name=region, config=endpoint_config).meta.endpoint_url).hostname or ''
+    except Exception as e:
+        logger.warning(f"Could not resolve the STS endpoint for {region}: {e}")
+        host = ''
+    if host.startswith(regional_prefix):
+        return host
+    return f'sts.{region}.amazonaws.com'
+
 def get_k8s_client():
     """
     Get a Kubernetes client configured for the EKS cluster
@@ -546,7 +572,8 @@ def get_k8s_client():
 
                 session = boto3.Session()
                 credentials = session.get_credentials()
-                region = session.region_name or 'us-west-2'
+                region = session.region_name
+                sts_host = sts_host_for_region(region)
 
                 # Log credential details (without exposing secrets)
                 if credentials:
@@ -590,7 +617,7 @@ def get_k8s_client():
                 method = 'GET'
                 canonical_uri = '/'
                 canonical_querystring = '&'.join([f'{k}={urllib.parse.quote_plus(str(v))}' for k, v in sorted(params.items())])
-                canonical_headers = f'host:sts.{region}.amazonaws.com\nx-k8s-aws-id:{cluster_name}\n'
+                canonical_headers = f'host:{sts_host}\nx-k8s-aws-id:{cluster_name}\n'
                 signed_headers = 'host;x-k8s-aws-id'
                 payload_hash = hashlib.sha256(b'').hexdigest()
 
@@ -624,7 +651,7 @@ def get_k8s_client():
 
                 # Build final presigned URL
                 query_string = '&'.join([f'{k}={urllib.parse.quote_plus(str(v))}' for k, v in sorted(params.items())])
-                presigned_url = f'https://sts.{region}.amazonaws.com/?{query_string}'
+                presigned_url = f'https://{sts_host}/?{query_string}'
 
                 logger.warning(f"⚠️ AUTH DEBUG: Generated presigned URL length: {len(presigned_url)}")
                 logger.warning(f"⚠️ AUTH DEBUG: Contains X-Amz-Signature: {'X-Amz-Signature' in presigned_url}")
@@ -661,18 +688,18 @@ def get_k8s_client():
                     import json
 
                     # Create temporary kubeconfig
-                    with tempfile.NamedTemporaryFile(delete=False) as kube_config: # nosemgrep: tempfile-without-flush
-                        kube_config_path = kube_config.name # nosemgrep: tempfile-without-flush
+                    with tempfile.NamedTemporaryFile(delete=False) as kube_config: # nosemgrep: tempfile-without-flush -- only the file name is used; nothing is written through this handle
+                        kube_config_path = kube_config.name # nosemgrep: tempfile-without-flush -- only the file name is used; nothing is written through this handle
 
                     # Try to get aws-auth ConfigMap using AWS CLI
                     logger.error("⚠️ Attempting to check aws-auth ConfigMap...")
                     cmd = f"AWS_STS_REGIONAL_ENDPOINTS=regional aws eks update-kubeconfig --name {cluster_name} --kubeconfig {kube_config_path}"
-                    # nosemgrep: subprocess-shell-true, dangerous-subprocess-use-audit
-                    subprocess.run(cmd, shell=True, check=False)  # nosemgrep: subprocess-shell-true  # nosec B602
+                    # nosemgrep: subprocess-shell-true, dangerous-subprocess-use-audit -- no user or asset input: cmd holds only the deployment's EKS_CLUSTER_NAME and a tempfile path
+                    subprocess.run(cmd, shell=True, check=False)  # nosec B602 - no user or asset input: cmd holds only the deployment's EKS_CLUSTER_NAME and a tempfile path
 
                     cmd = f"kubectl --kubeconfig={kube_config_path} get configmap -n kube-system aws-auth -o json"
-                    # nosemgrep: subprocess-shell-true, dangerous-subprocess-use-audit
-                    result = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)  # nosemgrep: subprocess-shell-true  # nosec B602
+                    # nosemgrep: subprocess-shell-true, dangerous-subprocess-use-audit -- no user or asset input: cmd holds only a tempfile path and constants
+                    result = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)  # nosec B602 - no user or asset input: cmd holds only a tempfile path and constants
 
                     if result.returncode == 0:
                         aws_auth = json.loads(result.stdout)
@@ -697,6 +724,7 @@ def get_k8s_client():
                     import base64
                     import datetime
                     import json
+                    from botocore.model import ServiceId
                     from botocore.signers import RequestSigner
                     from botocore.awsrequest import AWSRequest
 
@@ -704,14 +732,14 @@ def get_k8s_client():
                     session = boto3.session.Session()
                     sts = session.client('sts', config=retry_config)
                     service_id = 'sts'
-                    region = session.region_name or 'us-west-2'
+                    region = session.region_name
 
                     logger.warning(f"⚠️ AUTH DEBUG: Using region {region} for token generation")
                     logger.warning(f"⚠️ AUTH DEBUG: Using cluster name {cluster_name}")
 
                     # Get STS token (official method)
                     signer = RequestSigner(
-                        'sts',
+                        ServiceId('sts'),
                         region,
                         'sts',
                         'v4',
@@ -722,7 +750,7 @@ def get_k8s_client():
                     # Create request parameters
                     params = {
                         'method': 'GET',
-                        'url': 'https://sts.{}.amazonaws.com/?Action=GetCallerIdentity&Version=2011-06-15'.format(region),
+                        'url': 'https://{}/?Action=GetCallerIdentity&Version=2011-06-15'.format(sts_host_for_region(region)),
                         'body': {},
                         'headers': {
                             'x-k8s-aws-id': cluster_name
@@ -771,7 +799,8 @@ def get_k8s_client():
                         # Get session and credentials
                         session = boto3.Session()
                         credentials = session.get_credentials()
-                        region = session.region_name or 'us-west-2'
+                        region = session.region_name
+                        sts_host = sts_host_for_region(region)
 
                         # Check credentials
                         if not credentials:
@@ -807,27 +836,22 @@ def get_k8s_client():
 
                         # Method 1: Use STS client to generate proper presigned URL
                         try:
+                            from botocore.model import ServiceId
                             from botocore.signers import RequestSigner
 
-                            # Create request signer
+                            # Create request signer. RequestSigner needs a ServiceId, not a plain string.
                             signer = RequestSigner(
-                                'sts', region, 'sts', 'v4',
+                                ServiceId('sts'), region, 'sts', 'v4',
                                 credentials, session.events
                             )
 
-                            # Create request parameters
-                            params = {
-                                'Action': 'GetCallerIdentity',
-                                'Version': '2011-06-15'
-                            }
-
-                            # Create request dictionary for presigning
+                            # Create request dictionary for presigning. generate_presigned_url reads
+                            # 'url', so the Regional STS host (partition-aware) goes in the URL.
                             request_dict = {
-                                'url_path': '/',
-                                'query_string': urllib.parse.urlencode(params),
                                 'method': 'GET',
+                                'url': 'https://{}/?Action=GetCallerIdentity&Version=2011-06-15'.format(sts_host),
                                 'headers': {'x-k8s-aws-id': cluster_name},
-                                'body': b'',
+                                'body': {},
                                 'context': {}
                             }
 
@@ -881,7 +905,7 @@ def get_k8s_client():
                             method = 'GET'
                             canonical_uri = '/'
                             canonical_querystring = '&'.join([f'{k}={urllib.parse.quote_plus(str(v))}' for k, v in sorted(params.items())])
-                            canonical_headers = f'host:sts.{region}.amazonaws.com\nx-k8s-aws-id:{cluster_name}\n'
+                            canonical_headers = f'host:{sts_host}\nx-k8s-aws-id:{cluster_name}\n'
                             signed_headers = 'host;x-k8s-aws-id'
                             payload_hash = hashlib.sha256(b'').hexdigest()
 
@@ -915,7 +939,7 @@ def get_k8s_client():
 
                             # Build final presigned URL
                             query_string = '&'.join([f'{k}={urllib.parse.quote_plus(str(v))}' for k, v in sorted(params.items())])
-                            presigned_url = f'https://sts.{region}.amazonaws.com/?{query_string}'
+                            presigned_url = f'https://{sts_host}/?{query_string}'
 
                             logger.warning(f"⚠️ AUTH DEBUG: Manual presigned URL length: {len(presigned_url)}")
 
@@ -1731,7 +1755,7 @@ def cleanup_completed_job(job_name, namespace="default", force=False):
 
         # Optionally wait a moment and verify deletion
         import time
-        time.sleep(2) # nosemgrep: arbitrary-sleep
+        time.sleep(2) # nosemgrep: arbitrary-sleep -- one short pause before a single status read that only picks the log message
 
         try:
             # Try to get the job to see if it's really deleted

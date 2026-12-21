@@ -64,6 +64,18 @@ os.environ['S3_ASSET_BUCKETS_STORAGE_TABLE_NAME'] = 's3AssetBucketsStorageTable'
 # import; setdefault so a test module that pins its own name keeps it.
 os.environ.setdefault('WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE_NAME', 'workflowExecutionLocksStorageTable')
 
+# Compliance tables (break-glass env overrides so the compliance handlers and the evaluation store
+# resolve test names without an SSM call at import). The other tables the evaluation store resolves
+# (database, asset file metadata, metadata schema V2, pipeline executions, output results) are NOT
+# seeded here: the handler suites for those domains setdefault their own values at import and assert
+# on them, so a root default would pre-empt theirs. The compliance test conftest seeds them.
+os.environ['COMPLIANCE_SCHEMA_STORAGE_TABLE_NAME'] = 'complianceSchemaStorageTable'
+os.environ['COMPLIANCE_ASSET_STATE_STORAGE_TABLE_NAME'] = 'complianceAssetStateStorageTable'
+os.environ['COMPLIANCE_EVALUATION_STORAGE_TABLE_NAME'] = 'complianceEvaluationStorageTable'
+os.environ['COMPLIANCE_CASCADE_STORAGE_TABLE_NAME'] = 'complianceCascadeStorageTable'
+os.environ['COMPLIANCE_AUDIT_STORAGE_TABLE_NAME'] = 'complianceAuditStorageTable'
+os.environ['AUDIT_LOG_QUERIES_STORAGE_TABLE_NAME'] = 'auditLogQueriesStorageTable'
+
 # AWS credentials for testing
 os.environ['AWS_ACCESS_KEY_ID'] = 'test-access-key'
 os.environ['AWS_SECRET_ACCESS_KEY'] = 'test-secret-key'  # pragma: allowlist secret
@@ -80,6 +92,14 @@ sys.path.append(os.path.abspath('..'))
 sys.path.append(os.path.abspath('backend'))
 sys.path.append(os.path.abspath('backend/backend'))
 sys.path.append(os.path.abspath('tests/mocks'))
+
+# No test sends a real AWS request: one that no stub answered is refused before it leaves the host
+# (tests/awsRequestGuard.py), and the test that sent it fails. Installed before the early loads below
+# build any client, so the module-client defaults (tests/moduleClientStubs.py) reach every client.
+from tests import awsRequestGuard, moduleClientStubs
+
+awsRequestGuard.install()
+moduleClientStubs.install()
 
 # Create backend directory structure for imports
 backend_path = os.path.join(os.path.dirname(__file__), 'backend')
@@ -125,6 +145,14 @@ common_sync_tracking_early = import_module_from_path_early(
 )
 sys.modules['common.syncTracking'] = common_sync_tracking_early
 
+# fileClassIntent is pure stdlib; models/vectorsearch reads its class ids at module level, and the model
+# test modules import that model at collection time.
+common_file_class_intent_early = import_module_from_path_early(
+    'common.vectorsearch.fileClassIntent',
+    os.path.join(os.path.dirname(__file__), 'backend', 'common', 'vectorsearch', 'fileClassIntent.py')
+)
+sys.modules['common.vectorsearch.fileClassIntent'] = common_file_class_intent_early
+
 # logRedaction is pure regex logic; load early since executionService imports it at module level.
 common_log_redaction_early = import_module_from_path_early(
     'common.logRedaction',
@@ -139,9 +167,56 @@ common_tag_scope_early = import_module_from_path_early(
 )
 sys.modules['common.tagScope'] = common_tag_scope_early
 
+# tagScope imports models.common, which binds `log_errors` from the REAL customLogging.auditLogging
+# here, before tests/conftest.py installs the suite's no-op mock of that module (tests/mocks/
+# customLogging). Bind the mock's `log_errors` instead: otherwise every error response a handler test
+# builds writes through the real module's CloudWatch Logs client.
+sys.modules['models.common'].log_errors = import_module_from_path_early(
+    'customLogging.auditLogging',
+    os.path.join(os.path.dirname(__file__), 'tests', 'mocks', 'customLogging', 'auditLogging.py')
+).log_errors
+
 # Set up mock imports
 import pytest
 from unittest.mock import MagicMock
+
+
+@pytest.fixture(autouse=True)
+def _no_unstubbed_aws_request():
+    first = len(awsRequestGuard.refused_requests)
+    yield
+    refused = awsRequestGuard.claim(first)
+    if refused:
+        pytest.fail("the test sent AWS requests that no stub answered (refused, not sent): "
+                    + "; ".join(str(entry) for entry in refused), pytrace=False)
+
+
+# Module-level clients that handler tests reach on non-critical paths without stubbing them answer as
+# for a missing resource, unless the test stubs them itself (tests/moduleClientStubs.py).
+@pytest.fixture(autouse=True)
+def _module_clients_find_no_resource():
+    with moduleClientStubs.active():
+        yield
+
+
+# A refused request that no test claimed (sent during collection, by a module or session fixture, or by
+# a thread that outlived its test) fails the run, under pytest-xdist as well.
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    awsRequestGuard.collect_worker_entries(node)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    awsRequestGuard.finish_session(session)
+
+
+def pytest_terminal_summary(terminalreporter):
+    unclaimed = awsRequestGuard.unclaimed_descriptions()
+    if unclaimed:
+        terminalreporter.section("AWS requests sent outside a test (refused, not sent)", red=True)
+        for entry in unclaimed:
+            terminalreporter.line(entry)
+
 
 @pytest.fixture(autouse=True)
 def setup_mock_imports():
@@ -203,6 +278,15 @@ def setup_mock_imports():
     )
     sys.modules['common.s3PathPatterns'] = s3_path_patterns_module
 
+    # zipDownloads holds the Download as Zip rules: stdlib, botocore errors and the two modules above,
+    # and no client at import. The asset service's permanent delete calls it, so load the real module.
+    zip_downloads_module = import_module_from_path(
+        'common.zipDownloads',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'zipDownloads.py')
+    )
+    sys.modules['common.zipDownloads'] = zip_downloads_module
+    common_module.zipDownloads = zip_downloads_module
+
     # dynamoDbMetadataKeys is pure constants with no AWS dependencies, so load the
     # real module (single source of truth) rather than a duplicate mock copy.
     dynamodb_metadata_keys_module = import_module_from_path(
@@ -239,6 +323,23 @@ def setup_mock_imports():
         os.path.join(os.path.dirname(__file__), 'backend', 'common', 'resourceNames.py')
     )
     sys.modules['common.resourceNames'] = resource_names_module
+
+    # ssmParameters (the bounded, cached single-parameter lookup) is a real module too, loaded fresh
+    # for every test like resourceNames, so a handler a test loads gets an empty cache, no open
+    # back-off window and no client built under another test's patch.
+    ssm_parameters_module = import_module_from_path(
+        'common.ssmParameters',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'ssmParameters.py')
+    )
+    sys.modules['common.ssmParameters'] = ssm_parameters_module
+
+    # deployTimeValues (the OpenSearch, web URL and map key values, from the resource names or the
+    # parameters that held them before) is loaded fresh after both, so it binds this test's copies.
+    deploy_time_values_module = import_module_from_path(
+        'common.deployTimeValues',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'deployTimeValues.py')
+    )
+    sys.modules['common.deployTimeValues'] = deploy_time_values_module
 
     # assetHistory is a real module (asset lifecycle history writer); load it
     asset_history_module = import_module_from_path(
@@ -290,6 +391,63 @@ def setup_mock_imports():
 
     geolocation_module = import_module_from_path('common.indexing.geoLocation', os.path.join(mocks_base_path, 'common', 'indexing', 'geoLocation.py'))
     sys.modules['common.indexing.geoLocation'] = geolocation_module
+
+    # documentIds is pure (hashlib + typing) and is the single definition of the OpenSearch _id and
+    # the vector sort key, so load the REAL module by path rather than a mock copy.
+    document_ids_module = import_module_from_path(
+        'common.indexing.documentIds',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'indexing', 'documentIds.py')
+    )
+    sys.modules['common.indexing.documentIds'] = document_ids_module
+    indexing_pkg_module.documentIds = document_ids_module
+
+    # fileEnumeration composes the pure key helpers with the injected S3/DynamoDB clients its callers
+    # pass in; it creates no client of its own, so load the REAL module by path.
+    file_enumeration_module = import_module_from_path(
+        'common.indexing.fileEnumeration',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'indexing', 'fileEnumeration.py')
+    )
+    sys.modules['common.indexing.fileEnumeration'] = file_enumeration_module
+    indexing_pkg_module.fileEnumeration = file_enumeration_module
+
+    # openSearchDocumentWrites sends the indexers' single-document writes through an injected client
+    # and imports opensearchpy only inside its functions, so load the REAL module by path.
+    document_writes_module = import_module_from_path(
+        'common.indexing.openSearchDocumentWrites',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'indexing', 'openSearchDocumentWrites.py')
+    )
+    sys.modules['common.indexing.openSearchDocumentWrites'] = document_writes_module
+    indexing_pkg_module.openSearchDocumentWrites = document_writes_module
+
+    # databaseAccess is the search routes' database pre-filter. The real module builds DynamoDB
+    # clients and binds CasbinEnforcer at import, so the default here is the mock stand-in; tests of
+    # the pre-filter load the real module by path.
+    database_access_module = import_module_from_path(
+        'common.databaseAccess', os.path.join(mocks_base_path, 'common', 'databaseAccess.py')
+    )
+    sys.modules['common.databaseAccess'] = database_access_module
+    common_module.databaseAccess = database_access_module
+
+    # vectorsearch: embeddings is self-contained (stdlib + boto3, no client at import) and vectorStore
+    # is a store over an injected low-level client, so load the REAL package and modules by path.
+    vectorsearch_pkg_module = import_module_from_path(
+        'common.vectorsearch',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'vectorsearch', '__init__.py')
+    )
+    sys.modules['common.vectorsearch'] = vectorsearch_pkg_module
+    common_module.vectorsearch = vectorsearch_pkg_module
+    embeddings_module = import_module_from_path(
+        'common.vectorsearch.embeddings',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'vectorsearch', 'embeddings.py')
+    )
+    sys.modules['common.vectorsearch.embeddings'] = embeddings_module
+    vectorsearch_pkg_module.embeddings = embeddings_module
+    vector_store_module = import_module_from_path(
+        'common.vectorsearch.vectorStore',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'vectorsearch', 'vectorStore.py')
+    )
+    sys.modules['common.vectorsearch.vectorStore'] = vector_store_module
+    vectorsearch_pkg_module.vectorStore = vector_store_module
     
     # Import customLogging modules
     customLogging_module = import_module_from_path('customLogging', os.path.join(mocks_base_path, 'customLogging', '__init__.py'))
@@ -364,7 +522,6 @@ def setup_mock_imports():
         os.path.join(os.path.dirname(__file__), 'backend', 'handlers', 'indexing'),
         os.path.join(os.path.dirname(__file__), 'backend', 'handlers', 'metadata'),
         os.path.join(os.path.dirname(__file__), 'backend', 'handlers', 'metadataschema'),
-        os.path.join(os.path.dirname(__file__), 'backend', 'handlers', 'search'),
         os.path.join(os.path.dirname(__file__), 'backend', 'handlers', 'pipelines'),
         os.path.join(os.path.dirname(__file__), 'backend', 'models', 'assets'),
     ]
@@ -618,9 +775,9 @@ def setup_mock_imports():
         )
     
     # Add mock modules for search
-    if 'backend.handlers.search' not in sys.modules:
-        sys.modules['backend.handlers.search'] = MockModule()
-    if 'backend.handlers.search.search' not in sys.modules:
+    if 'backend.handlers.osSemanticSearch' not in sys.modules:
+        sys.modules['backend.handlers.osSemanticSearch'] = MockModule()
+    if 'backend.handlers.osSemanticSearch.search' not in sys.modules:
         def property_token_filter_to_opensearch_query(body):
             result = {
                 "query": {
@@ -689,7 +846,7 @@ def setup_mock_imports():
             def lambda_handler(self, event, context):
                 return {"statusCode": 200, "body": "{}"}
                 
-        sys.modules['backend.handlers.search.search'] = MockModule(
+        sys.modules['backend.handlers.osSemanticSearch.search'] = MockModule(
             SearchHandler=SearchHandler,
             property_token_filter_to_opensearch_query=property_token_filter_to_opensearch_query
         )

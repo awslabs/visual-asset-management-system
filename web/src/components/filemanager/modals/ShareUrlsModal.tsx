@@ -113,7 +113,7 @@ export const ShareUrlsModal: React.FC<ShareUrlsModalProps> = ({
                             }
                         }
                         filesToShare.push({
-                            key: subItem.keyPrefix,
+                            key: subItem.relativePath,
                             name: subItem.name,
                             versionId: subItem.versionId,
                             relativePath: displayPath,
@@ -157,7 +157,7 @@ export const ShareUrlsModal: React.FC<ShareUrlsModalProps> = ({
                         }
                     }
                     filesToShare.push({
-                        key: item.keyPrefix,
+                        key: item.relativePath,
                         name: item.name,
                         versionId: item.versionId,
                         relativePath: displayPath,
@@ -211,7 +211,9 @@ export const ShareUrlsModal: React.FC<ShareUrlsModalProps> = ({
                     .map((segment) => encodeURIComponent(segment))
                     .join("/");
 
-                let streamUrl = `${apiBase}database/${databaseId}/assets/${assetId}/download/stream/${encodedFileKey}`;
+                let streamUrl = `${apiBase}database/${databaseId}/assets/${encodeURIComponent(
+                    assetId
+                )}/download/stream/${encodedFileKey}`;
                 if (assetVersionId) {
                     streamUrl += `?assetVersionId=${encodeURIComponent(assetVersionId)}`;
                 }

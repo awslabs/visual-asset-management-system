@@ -80,8 +80,13 @@ const templateFor = (base: unknown, region: string) => {
     config.app.baseStackName = "vamstest";
     if (config.app.useAlb?.enabled) {
         config.app.useAlb.domainHost = "vams.example.com";
-        config.app.useAlb.certificateArn =
-            "arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555";
+        config.app.useAlb.certificateArn = `arn:${
+            config.env.region.startsWith("us-gov")
+                ? "aws-us-gov"
+                : config.env.region.startsWith("eusc")
+                ? "aws-eusc"
+                : "aws"
+        }:acm:${config.env.region}:123456789012:certificate/11111111-2222-3333-4444-555555555555`;
     }
     return config;
 };
@@ -366,226 +371,6 @@ describe("the ConfigBuilder mirrors the useFips EU Sovereign warning", () => {
     });
 });
 
-const REKOGNITION_UNAVAILABLE_MESSAGE =
-    /pipelines\.useGenAiMetadata3dLabeling is not supported in .* Amazon Rekognition/;
-
-/** Enables the GenAI labeling pipeline with a model id the Bedrock prefix rule accepts anywhere. */
-const enableGenAiLabeling = (c: any) => {
-    c.app.useGlobalVpc.enabled = true;
-    c.app.pipelines.useGenAiMetadata3dLabeling.enabled = true;
-    // A base model id with no cross-Region inference-profile prefix. The restricted templates ship
-    // the field empty, so without it the empty-id rule would answer for the arms below.
-    c.app.pipelines.useGenAiMetadata3dLabeling.bedrockModelId =
-        "anthropic.claude-3-5-sonnet-20240620-v1:0";
-};
-
-/** Adds useForAllLambdas, under which the VPC builder creates the Rekognition endpoint. */
-const enableGenAiLabelingForAllLambdas = (c: any) => {
-    enableGenAiLabeling(c);
-    c.app.useGlobalVpc.useForAllLambdas = true;
-};
-
-describe("GenAI metadata labeling needs Amazon Rekognition in the Region", () => {
-    // warningsMatching() calls run(), so a "warns" or "allows" case fails if getConfig() throws.
-    afterEach(() => {
-        (fs.readFileSync as unknown as jest.Mock).mockReset();
-    });
-
-    test("warns in the EU Sovereign Cloud and does not reject", () => {
-        const run = loadConfig(eusovereignTemplate, "eusc-de-east-1", enableGenAiLabeling);
-        const warnings = warningsMatching(run, REKOGNITION_UNAVAILABLE_MESSAGE);
-        expect(warnings).toHaveLength(1);
-        expect(warnings[0]).toMatch(/eusc-de-east-1 \(aws-eusc\)/);
-        expect(warnings[0]).toMatch(/Set pipelines\.useGenAiMetadata3dLabeling\.enabled to false/);
-    });
-
-    test("rejects it with useForAllLambdas, where the VPC builder adds the endpoint", () => {
-        expect(eusovereignTemplate.app.useGlobalVpc.addVpcEndpoints).toBe(true);
-        const run = loadConfig(
-            eusovereignTemplate,
-            "eusc-de-east-1",
-            enableGenAiLabelingForAllLambdas
-        );
-        expect(run).toThrow(REKOGNITION_UNAVAILABLE_MESSAGE);
-    });
-
-    test("the rejection names the Region, the partition and the field to change", () => {
-        const run = loadConfig(
-            eusovereignTemplate,
-            "eusc-de-east-1",
-            enableGenAiLabelingForAllLambdas
-        );
-        expect(run).toThrow(/eusc-de-east-1 \(aws-eusc\)/);
-        expect(run).toThrow(/Set pipelines\.useGenAiMetadata3dLabeling\.enabled to false/);
-    });
-
-    test("warns instead when addVpcEndpoints is false, because no endpoint is created", () => {
-        const run = loadConfig(eusovereignTemplate, "eusc-de-east-1", (c) => {
-            enableGenAiLabelingForAllLambdas(c);
-            c.app.useGlobalVpc.addVpcEndpoints = false;
-        });
-        expect(warningsMatching(run, REKOGNITION_UNAVAILABLE_MESSAGE)).toHaveLength(1);
-    });
-
-    test("warns in AWS GovCloud (US-East) and does not reject", () => {
-        const run = loadConfig(govcloudTemplate, "us-gov-east-1", enableGenAiLabeling);
-        expect(warningsMatching(run, REKOGNITION_UNAVAILABLE_MESSAGE)).toHaveLength(1);
-    });
-
-    test("rejects it in AWS GovCloud (US-East) with useForAllLambdas", () => {
-        const run = loadConfig(govcloudTemplate, "us-gov-east-1", enableGenAiLabelingForAllLambdas);
-        expect(run).toThrow(REKOGNITION_UNAVAILABLE_MESSAGE);
-    });
-
-    test("rejects it in AWS GovCloud (US-East) when the Region comes from CDK_DEFAULT_REGION", () => {
-        // The shipped GovCloud template leaves env.region null, so the Region usually comes from the
-        // CLI profile through CDK_DEFAULT_REGION. The rule reads the Region getConfig() resolves.
-        const savedRegion = process.env.CDK_DEFAULT_REGION;
-        process.env.CDK_DEFAULT_REGION = "us-gov-east-1";
-        try {
-            const run = loadConfig(govcloudTemplate, "us-gov-west-1", (c) => {
-                enableGenAiLabelingForAllLambdas(c);
-                c.env.region = null;
-            });
-            expect(run).toThrow(REKOGNITION_UNAVAILABLE_MESSAGE);
-            expect(run).toThrow(/us-gov-east-1 \(aws-us-gov\)/);
-        } finally {
-            if (savedRegion === undefined) delete process.env.CDK_DEFAULT_REGION;
-            else process.env.CDK_DEFAULT_REGION = savedRegion;
-        }
-    });
-
-    test("the rejection is reported ahead of the empty Bedrock model id the template ships", () => {
-        const run = loadConfig(eusovereignTemplate, "eusc-de-east-1", (c) => {
-            enableGenAiLabelingForAllLambdas(c);
-            c.app.pipelines.useGenAiMetadata3dLabeling.bedrockModelId = "";
-        });
-        expect(run).toThrow(REKOGNITION_UNAVAILABLE_MESSAGE);
-    });
-
-    test("accepts the shipped EU Sovereign config, which leaves the pipeline disabled", () => {
-        expect(eusovereignTemplate.app.pipelines.useGenAiMetadata3dLabeling.enabled).toBe(false);
-        const run = loadConfig(eusovereignTemplate, "eusc-de-east-1");
-        expect(warningsMatching(run, REKOGNITION_UNAVAILABLE_MESSAGE)).toEqual([]);
-    });
-
-    test("still allows the pipeline in AWS GovCloud (US-West), where Rekognition is offered", () => {
-        // Control: proves the rule is keyed on the partition and the Region rather than on
-        // app.govCloud.enabled, which both restricted templates set. The whole call must pass, so
-        // an earlier rule cannot stand in for this one.
-        const run = loadConfig(govcloudTemplate, "us-gov-west-1", enableGenAiLabeling);
-        expect(warningsMatching(run, REKOGNITION_UNAVAILABLE_MESSAGE)).toEqual([]);
-    });
-
-    test("still allows it in AWS GovCloud (US-West) with useForAllLambdas", () => {
-        const run = loadConfig(govcloudTemplate, "us-gov-west-1", enableGenAiLabelingForAllLambdas);
-        expect(warningsMatching(run, REKOGNITION_UNAVAILABLE_MESSAGE)).toEqual([]);
-    });
-
-    test("still allows the pipeline in the commercial partition", () => {
-        const run = loadConfig(commercialTemplate, "us-east-1", enableGenAiLabeling);
-        expect(warningsMatching(run, REKOGNITION_UNAVAILABLE_MESSAGE)).toEqual([]);
-    });
-
-    test("still allows it in the commercial partition with useForAllLambdas", () => {
-        const run = loadConfig(commercialTemplate, "us-east-1", (c) => {
-            enableGenAiLabelingForAllLambdas(c);
-            // The commercial template ships a public Serverless collection, which getConfig()
-            // rejects when every Lambda runs in the VPC.
-            c.app.openSearch.useServerless.allowPublic = false;
-        });
-        expect(warningsMatching(run, REKOGNITION_UNAVAILABLE_MESSAGE)).toEqual([]);
-    });
-});
-
-const REKOGNITION_WARNING_RULE_ID = "genai-rekognition-unavailable-in-region";
-const REKOGNITION_ERROR_RULE_ID = "genai-rekognition-endpoint-unavailable-in-region";
-
-/** The Rekognition rules the ConfigBuilder reports for a preset in `region`, with a VPC enabled. */
-const rekognitionRules = (
-    profile: "commercial" | "govcloud" | "eusovereign",
-    region: string | null,
-    options: { enabled?: boolean; useForAllLambdas?: boolean; addVpcEndpoints?: boolean } = {}
-) => {
-    const cfg = makeDefaultConfig(profile);
-    cfg.env.region = region;
-    cfg.app.useGlobalVpc.enabled = true;
-    cfg.app.useGlobalVpc.useForAllLambdas = options.useForAllLambdas ?? false;
-    cfg.app.useGlobalVpc.addVpcEndpoints = options.addVpcEndpoints ?? true;
-    cfg.app.pipelines.useGenAiMetadata3dLabeling.enabled = options.enabled ?? true;
-    return evaluateRules(cfg).filter(
-        (rule) => rule.id === REKOGNITION_WARNING_RULE_ID || rule.id === REKOGNITION_ERROR_RULE_ID
-    );
-};
-
-/** The ids of the Rekognition rules the ConfigBuilder reports. */
-const rekognitionRuleIds = (...args: Parameters<typeof rekognitionRules>) =>
-    rekognitionRules(...args).map((rule) => rule.id);
-
-describe("ConfigBuilder mirror of the Rekognition availability rules", () => {
-    // validation.ts is ported from getConfig() by hand and configBuilderSync.test.ts does not read it,
-    // so the builder rules are asserted against the same arms as the getConfig() rules above.
-    test.each([
-        ["eusovereign", "eusc-de-east-1", [REKOGNITION_WARNING_RULE_ID]],
-        ["govcloud", "us-gov-east-1", [REKOGNITION_WARNING_RULE_ID]],
-        ["govcloud", "us-gov-west-1", []],
-        ["commercial", "us-east-1", []],
-    ] as const)("%s preset in %s reports %j", (profile, region, expected) => {
-        expect(rekognitionRuleIds(profile, region)).toEqual(expected);
-    });
-
-    test.each([
-        ["eusovereign", "eusc-de-east-1", [REKOGNITION_ERROR_RULE_ID]],
-        ["govcloud", "us-gov-east-1", [REKOGNITION_ERROR_RULE_ID]],
-        ["govcloud", "us-gov-west-1", []],
-        ["commercial", "us-east-1", []],
-    ] as const)("%s preset in %s with useForAllLambdas reports %j", (profile, region, expected) => {
-        expect(rekognitionRuleIds(profile, region, { useForAllLambdas: true })).toEqual(expected);
-    });
-
-    test("reports the warning, not the error, when addVpcEndpoints is false", () => {
-        expect(
-            rekognitionRuleIds("eusovereign", "eusc-de-east-1", {
-                useForAllLambdas: true,
-                addVpcEndpoints: false,
-            })
-        ).toEqual([REKOGNITION_WARNING_RULE_ID]);
-    });
-
-    test("reports the endpoint rule as an error and the other rule as a warning", () => {
-        const [endpointRule] = rekognitionRules("eusovereign", "eusc-de-east-1", {
-            useForAllLambdas: true,
-        });
-        const [warningRule] = rekognitionRules("eusovereign", "eusc-de-east-1");
-        expect(endpointRule?.severity).toBe("error");
-        expect(warningRule?.severity).toBe("warning");
-    });
-
-    test("stays silent while the pipeline is disabled", () => {
-        expect(rekognitionRuleIds("eusovereign", "eusc-de-east-1", { enabled: false })).toEqual([]);
-        expect(
-            rekognitionRuleIds("eusovereign", "eusc-de-east-1", {
-                enabled: false,
-                useForAllLambdas: true,
-            })
-        ).toEqual([]);
-    });
-
-    test("stays silent while the Region is unset", () => {
-        expect(rekognitionRuleIds("govcloud", null)).toEqual([]);
-        expect(rekognitionRuleIds("govcloud", null, { useForAllLambdas: true })).toEqual([]);
-    });
-
-    test("[control] the builder reports a partition rule for the preset at all", () => {
-        // Without this, "reports []" is satisfied by an evaluateRules() that returns nothing.
-        const cfg = makeDefaultConfig("eusovereign");
-        cfg.app.openSearch.useServerless.enabled = true;
-        expect(evaluateRules(cfg).map((rule) => rule.id)).toContain(
-            "aoss-serverless-not-in-eusovereign"
-        );
-    });
-});
-
 /**
  * **Cross-Region Amazon S3 interface endpoints.** An external asset bucket may be in another Region
  * of the deployment's partition. When Lambdas run in the VPC, VAMS reaches that Region through a
@@ -595,8 +380,9 @@ describe("ConfigBuilder mirror of the Rekognition availability rules", () => {
  * `false` the operator supplies the network path and the configuration is accepted. The check is
  * keyed on the resolved partition, not `app.govCloud.enabled`. The commercial case is the control;
  * the no-cross-Region-bucket case proves the flag is inert until such a bucket appears, which is why
- * every shipped template carries it `true`. A cross-Region DEFAULT bucket is rejected in every
- * partition. The ConfigBuilder's hand-ported rules are asserted from the same arms.
+ * the commercial template carries it `true`. The GovCloud and EU Sovereign templates ship it `false`,
+ * so adding a bucket in another Region to either template is accepted as shipped. A cross-Region
+ * DEFAULT bucket is rejected in every partition. The ConfigBuilder's hand-ported rules are asserted from the same arms.
  */
 const CROSS_REGION_ENDPOINT_MESSAGE =
     /app\.useGlobalVpc\.addCrossRegionS3Endpoints is true, but cross-Region AWS PrivateLink to Amazon S3 is available in the commercial partition only/;
@@ -644,7 +430,13 @@ describe("cross-Region S3 interface endpoint partition gate", () => {
     test.each(restrictedArms)(
         "%s (%s) names the flag and both Regions in the error",
         (region, partition, bucketRegion, base) => {
-            const run = loadConfig(base(), region, withCrossRegionBucket(bucketRegion, partition));
+            const run = loadConfig(
+                base(),
+                region,
+                withCrossRegionBucket(bucketRegion, partition, (c) => {
+                    c.app.useGlobalVpc.addCrossRegionS3Endpoints = true;
+                })
+            );
             expect(run).toThrow(
                 new RegExp(
                     `addCrossRegionS3Endpoints[\\s\\S]*'${bucketRegion}'[\\s\\S]*'${region}'[\\s\\S]*\\(${partition}\\)[\\s\\S]*Set app\\.useGlobalVpc\\.addCrossRegionS3Endpoints to false`
@@ -677,6 +469,16 @@ describe("cross-Region S3 interface endpoint partition gate", () => {
                     c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
                 })
             );
+            expect(run).not.toThrow();
+        }
+    );
+
+    test.each(restrictedArms)(
+        "%s (%s) accepts a bucket in %s added to the shipped template as it ships",
+        (region, partition, bucketRegion, base) => {
+            // The template's own default must not be the value getConfig() refuses there.
+            expect((base() as any).app.useGlobalVpc.addCrossRegionS3Endpoints).toBe(false);
+            const run = loadConfig(base(), region, withCrossRegionBucket(bucketRegion, partition));
             expect(run).not.toThrow();
         }
     );
@@ -769,6 +571,183 @@ describe("cross-Region S3 interface endpoint partition gate", () => {
             warn.mockRestore();
         }
     });
+
+    // #2112: the search and indexer Lambdas also run in the VPC for a provisioned OpenSearch domain
+    // or a private Serverless collection, with useForAllLambdas false. Those deployments got no
+    // warning, and their file-indexer records timed out and were redriven (#2112).
+    test("warns for a private Serverless collection with useForAllLambdas false (#2112)", () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        try {
+            const run = loadConfig(
+                commercialTemplate,
+                "us-west-2",
+                withCrossRegionBucket("us-east-1", "aws", (c) => {
+                    c.app.useGlobalVpc.enabled = true;
+                    c.app.useGlobalVpc.useForAllLambdas = false;
+                    c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+                    c.app.openSearch.useServerless.enabled = true;
+                    c.app.openSearch.useServerless.allowPublic = false;
+                })
+            );
+            expect(run).not.toThrow();
+            const message = warn.mock.calls
+                .map(String)
+                .find((call) => /addCrossRegionS3Endpoints is false/.test(call));
+            expect(message).toBeDefined();
+            // Names the affected Lambdas, both fixes, and the dead-letter redrive (#2112).
+            expect(message).toMatch(/the search and indexing Lambdas run in the VPC/);
+            // Only those Lambdas are in the VPC; uploads and downloads still work.
+            expect(message).toMatch(/indexing and search of those buckets fail/);
+            expect(message).not.toMatch(/uploads, downloads and indexing/);
+            expect(message).toMatch(/turn app\.useGlobalVpc\.addCrossRegionS3Endpoints on/);
+            expect(message).toMatch(
+                /redrive the file indexer and vector indexer dead-letter queues/
+            );
+            // It is not the useForAllLambdas case, so it must not say so.
+            expect(message).not.toMatch(/useForAllLambdas is true/);
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    test("warns for a provisioned OpenSearch domain with useForAllLambdas false (#2112)", () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        try {
+            const run = loadConfig(
+                commercialTemplate,
+                "us-west-2",
+                withCrossRegionBucket("us-east-1", "aws", (c) => {
+                    c.app.useGlobalVpc.enabled = true;
+                    c.app.useGlobalVpc.useForAllLambdas = false;
+                    c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+                    // Exactly one OpenSearch method (config.ts rejects both).
+                    c.app.openSearch.useServerless.enabled = false;
+                    c.app.openSearch.useProvisioned.enabled = true;
+                })
+            );
+            expect(run).not.toThrow();
+            expect(
+                warn.mock.calls.some(
+                    (call) =>
+                        /the search and indexing Lambdas run in the VPC/.test(String(call[0])) &&
+                        /indexing and search of those buckets fail/.test(String(call[0])) &&
+                        /addCrossRegionS3Endpoints is false/.test(String(call[0]))
+                )
+            ).toBe(true);
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    // Outside the commercial partition getConfig() rejects addCrossRegionS3Endpoints with a
+    // cross-Region bucket (the error above), so the warning must not offer it as a fix there:
+    // the only fix is the VPC's own path. Both VPC placements, both restricted partitions.
+    test.each(restrictedArms)(
+        "%s (%s) does not offer the flag as a fix, for useForAllLambdas and for search only",
+        (region, partition, bucketRegion, base) => {
+            const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+            try {
+                // The same shape as the config the preset helpers hand to their callbacks.
+                const arms: [string, (c: ReturnType<typeof makeDefaultConfig>) => void][] = [
+                    ["useForAllLambdas", (c) => (c.app.useGlobalVpc.useForAllLambdas = true)],
+                    [
+                        "search only",
+                        (c) => {
+                            c.app.useGlobalVpc.useForAllLambdas = false;
+                            // Both restricted templates ship a provisioned OpenSearch domain, so
+                            // their search and indexer Lambdas run in the VPC as it is.
+                        },
+                    ],
+                ];
+                for (const [label, extra] of arms) {
+                    warn.mockClear();
+                    const run = loadConfig(
+                        base(),
+                        region,
+                        withCrossRegionBucket(bucketRegion, partition, (c) => {
+                            c.app.useGlobalVpc.enabled = true;
+                            c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+                            c.app.openSearch.useServerless.allowPublic = false;
+                            extra(c);
+                        })
+                    );
+                    expect(run).not.toThrow();
+                    const message = warn.mock.calls
+                        .map(String)
+                        .find((call) => /addCrossRegionS3Endpoints is false/.test(call));
+                    expect(message).toBeDefined();
+                    // The label prefixes the value so a failure names the arm that produced it.
+                    expect(`${label}: ${message}`).not.toMatch(
+                        /turn app\.useGlobalVpc\.addCrossRegionS3Endpoints on/
+                    );
+                    // It still names the fix that works there.
+                    expect(message).toMatch(/give the VPC its own path/);
+                    // And the impact that fits the arm: every Lambda in the VPC, or search only.
+                    expect(message).toMatch(
+                        label === "useForAllLambdas"
+                            ? /uploads, downloads and indexing of those buckets fail/
+                            : /indexing and search of those buckets fail/
+                    );
+                }
+            } finally {
+                warn.mockRestore();
+            }
+        }
+    );
+
+    // A private Serverless collection requires the VPC (config.ts rejects it otherwise), so the
+    // control with no Lambda in the VPC is a public collection with useForAllLambdas false.
+    test("does not warn when no Lambda runs in the VPC", () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        try {
+            const run = loadConfig(
+                commercialTemplate,
+                "us-west-2",
+                withCrossRegionBucket("us-east-1", "aws", (c) => {
+                    c.app.useGlobalVpc.enabled = true;
+                    c.app.useGlobalVpc.useForAllLambdas = false;
+                    c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+                    c.app.openSearch.useServerless.enabled = true;
+                    c.app.openSearch.useServerless.allowPublic = true;
+                    c.app.openSearch.useProvisioned.enabled = false;
+                })
+            );
+            expect(run).not.toThrow();
+            expect(
+                warn.mock.calls.some((call) =>
+                    /addCrossRegionS3Endpoints is false/.test(String(call[0]))
+                )
+            ).toBe(false);
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    test("the useForAllLambdas warning keeps its original wording", () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        try {
+            loadConfig(
+                commercialTemplate,
+                "us-west-2",
+                withCrossRegionBucket("us-east-1", "aws", (c) => {
+                    c.app.useGlobalVpc.enabled = true;
+                    c.app.useGlobalVpc.useForAllLambdas = true;
+                    c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+                    c.app.openSearch.useServerless.allowPublic = false;
+                })
+            )();
+            const message = warn.mock.calls
+                .map(String)
+                .find((call) => /addCrossRegionS3Endpoints is false/.test(call));
+            expect(message).toMatch(
+                /^Configuration Warning: app\.useGlobalVpc\.useForAllLambdas is true and app\.useGlobalVpc\.addCrossRegionS3Endpoints is false/
+            );
+            // The impact names every Lambda, because all of them run in the VPC here.
+            expect(message).toMatch(/uploads, downloads and indexing of those buckets fail/);
+        } finally {
+            warn.mockRestore();
+        }
+    });
 });
 
 describe("ConfigBuilder mirror of the cross-Region S3 endpoint rules", () => {
@@ -810,19 +789,31 @@ describe("ConfigBuilder mirror of the cross-Region S3 endpoint rules", () => {
             const cfg = makeDefaultConfig(profile as any);
             cfg.env.region = region;
             withBucket(cfg, bucketRegion, partition);
+            cfg.app.useGlobalVpc.addCrossRegionS3Endpoints = true;
             expect(ruleIds(cfg)).toEqual([CROSS_REGION_ENDPOINT_RULE_ID]);
             const rule = evaluateRules(cfg).find((r) => r.id === CROSS_REGION_ENDPOINT_RULE_ID);
             expect(rule?.severity).toBe("error");
         }
     );
 
-    test("govcloud preset clears the endpoint rule with the flag false", () => {
-        const cfg = makeDefaultConfig("govcloud");
-        cfg.env.region = "us-gov-west-1";
-        withBucket(cfg, "us-gov-east-1", "aws-us-gov");
-        cfg.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
-        expect(ruleIds(cfg)).toEqual([]);
-    });
+    // Both restricted presets ship with a provisioned OpenSearch domain, so their search and
+    // indexer Lambdas run in the VPC with useForAllLambdas false (#2112). With the flag false and
+    // a cross-Region bucket, the endpoint rule must not fire (the flag is false) and the warning
+    // must: those Lambdas have no route to Amazon S3 in the bucket's Region.
+    test.each([
+        ["govcloud", "us-gov-west-1", "us-gov-east-1", "aws-us-gov"],
+        ["eusovereign", "eusc-de-east-1", "eusc-de-west-1", "aws-eusc"],
+    ])(
+        "%s preset as it ships warns, and reports no endpoint rule, with a cross-Region bucket",
+        (profile, region, bucketRegion, partition) => {
+            const cfg = makeDefaultConfig(profile as any);
+            cfg.env.region = region;
+            withBucket(cfg, bucketRegion, partition);
+            expect(cfg.app.useGlobalVpc.addCrossRegionS3Endpoints).toBe(false);
+            expect(cfg.app.openSearch.useProvisioned.enabled).toBe(true);
+            expect(ruleIds(cfg)).toEqual([CROSS_REGION_NO_ENDPOINT_WARNING_RULE_ID]);
+        }
+    );
 
     test("govcloud preset with in-VPC Lambdas and the flag false reports the warning", () => {
         const cfg = makeDefaultConfig("govcloud");
@@ -864,23 +855,69 @@ describe("ConfigBuilder mirror of the cross-Region S3 endpoint rules", () => {
         withBucket(cfg, "us-gov-east-1", "aws-us-gov", true);
         expect(ruleIds(cfg)).toEqual([]);
     });
+
+    // #2112: the rule follows the search Lambdas' placement, not only useForAllLambdas.
+    test("reports the warning for a private Serverless collection with useForAllLambdas false (#2112)", () => {
+        const cfg = makeDefaultConfig("govcloud");
+        cfg.env.region = "us-gov-west-1";
+        withBucket(cfg, "us-gov-east-1", "aws-us-gov");
+        cfg.app.useGlobalVpc.enabled = true;
+        cfg.app.useGlobalVpc.useForAllLambdas = false;
+        cfg.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+        cfg.app.openSearch.useServerless.enabled = true;
+        cfg.app.openSearch.useServerless.allowPublic = false;
+        expect(ruleIds(cfg)).toEqual([CROSS_REGION_NO_ENDPOINT_WARNING_RULE_ID]);
+        const rule = evaluateRules(cfg).find(
+            (r) => r.id === CROSS_REGION_NO_ENDPOINT_WARNING_RULE_ID
+        );
+        expect(rule?.severity).toBe("warning");
+        expect(rule?.message).toMatch(
+            /redrive the file indexer and vector indexer dead-letter queues/
+        );
+        // One message serves every partition and both placements. It must not tell a restricted
+        // partition to turn the flag on, which getConfig() rejects there, so the flag is offered
+        // only as the commercial-partition alternative to the VPC's own path.
+        expect(rule?.message).not.toMatch(
+            /To fix it, turn app\.useGlobalVpc\.addCrossRegionS3Endpoints on/
+        );
+        expect(rule?.message).toMatch(
+            /To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app\.useGlobalVpc\.addCrossRegionS3Endpoints can instead be turned on/
+        );
+        // With useForAllLambdas false only indexing and search fail.
+        expect(rule?.message).toMatch(
+            /indexing and search of that bucket fail \(and with app\.useGlobalVpc\.useForAllLambdas, its uploads and downloads too\)/
+        );
+    });
+
+    test("stays silent for a public Serverless collection with useForAllLambdas false (#2112)", () => {
+        const cfg = makeDefaultConfig("govcloud");
+        cfg.env.region = "us-gov-west-1";
+        withBucket(cfg, "us-gov-east-1", "aws-us-gov");
+        cfg.app.useGlobalVpc.enabled = true;
+        cfg.app.useGlobalVpc.useForAllLambdas = false;
+        cfg.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+        cfg.app.openSearch.useProvisioned.enabled = false;
+        cfg.app.openSearch.useServerless.enabled = true;
+        cfg.app.openSearch.useServerless.allowPublic = true;
+        expect(ruleIds(cfg)).toEqual([]);
+    });
 });
 
 /**
  * **The Blender agent's Bedrock model.** The Image to 3D Blender agent reasons with a Bedrock model, and
  * which models an account may invoke differs by partition and by entitlement, so the model id follows the
  * labeling pipeline's rule: the commercial template carries one, the restricted-partition templates ship it
- * empty, `getConfig()` rejects an enabled agent with no model id in every partition, and rejects a
- * commercial-only `global.` or `us.` inference-profile prefix outside the `aws` partition. The model id is
+ * empty, `getConfig()` rejects an enabled agent with no model id in every partition, and rejects an
+ * inference-profile prefix the partition does not offer (`validateBedrockProfilePrefix`). The model id is
  * deployment configuration only; no template offers it per run. The ConfigBuilder's hand-ported rules are
  * asserted from the same arms.
  */
 const AGENT_MODEL_REQUIRED_MESSAGE =
     /useImageTo3d\.models\.blenderagent\.bedrockModelId must be set when the Blender agent is enabled/;
 const AGENT_MODEL_PREFIX_MESSAGE =
-    /useImageTo3d\.models\.blenderagent\.bedrockModelId is "[^"]+", whose "(global|us)\." cross-Region inference-profile prefix exists only in the commercial partition/;
+    /useImageTo3d\.models\.blenderagent\.bedrockModelId is "[^"]+", whose "[a-z-]+\." cross-Region inference-profile prefix exists only in the commercial partition/;
 const AGENT_MODEL_RULE_ID = "imageto3d-blenderagent-model-id";
-const AGENT_MODEL_PREFIX_RULE_ID = "imageto3d-blenderagent-model-id-commercial-only-prefix";
+const AGENT_MODEL_PREFIX_RULE_ID = "imageto3d-blenderagent-model-id-prefix-partition";
 
 /** Enable the Blender agent; `modelId` replaces the template's value when given. */
 const enableBlenderAgent = (modelId?: string) => (c: any) => {
@@ -935,7 +972,7 @@ describe("the Blender agent's Bedrock model id", () => {
         expect(run).toThrow(AGENT_MODEL_REQUIRED_MESSAGE);
     });
 
-    test.each(["global.openai.gpt-6-astra", "us.openai.gpt-6-astra"])(
+    test.each(["global.openai.gpt-6-astra", "eu.openai.gpt-6-astra", "jp.openai.gpt-6-astra"])(
         "rejects the commercial-only profile %s in GovCloud",
         (modelId) => {
             const run = loadConfig(govcloudTemplate, "us-gov-west-1", enableBlenderAgent(modelId));
@@ -995,5 +1032,93 @@ describe("ConfigBuilder mirror of the Blender agent model id rules", () => {
 
     test("stays silent while the agent is disabled", () => {
         expect(agentModelRuleIds("govcloud", "us-gov-west-1", undefined, false)).toEqual([]);
+    });
+});
+
+/**
+ * GenAI CAD STEP agent internet research (issue #1703). With research on, the agent sends search
+ * queries written from a run's design prompt to third-party web search engines and fetches public web
+ * pages, so the data leaves AWS and the partition. Research is off by default everywhere, and
+ * `getConfig()` refuses it in the GovCloud and EU Sovereign partitions whether or not the pipeline is
+ * enabled. The commercial partition is the control.
+ */
+const RESEARCH_REFUSED_MESSAGE =
+    /app\.pipelines\.useGenAiCadStepAgent\.allowInternetResearch is true while deploying to the '(aws-us-gov|aws-eusc)' partition/;
+
+describe("CAD STEP agent internet research", () => {
+    const allowResearch = (c: any) => {
+        c.app.pipelines.useGenAiCadStepAgent.allowInternetResearch = true;
+    };
+
+    test.each([
+        ["commercial", commercialTemplate],
+        ["GovCloud", govcloudTemplate],
+        ["EU Sovereign", eusovereignTemplate],
+    ])("the %s template ships it off", (_name, template) => {
+        expect((template as any).app.pipelines.useGenAiCadStepAgent.allowInternetResearch).toBe(
+            false
+        );
+    });
+
+    test("a config that leaves it unset resolves to off", () => {
+        const config = loadConfig(commercialTemplate, "us-east-1", (c) => {
+            delete c.app.pipelines.useGenAiCadStepAgent.allowInternetResearch;
+        })();
+        expect(config.app.pipelines.useGenAiCadStepAgent.allowInternetResearch).toBe(false);
+    });
+
+    test.each([
+        ["GovCloud", govcloudTemplate, "us-gov-west-1"],
+        ["EU Sovereign", eusovereignTemplate, "eusc-de-east-1"],
+    ])("%s refuses it, even with the pipeline disabled", (_name, template, region) => {
+        expect(loadConfig(template, region, allowResearch)).toThrow(RESEARCH_REFUSED_MESSAGE);
+    });
+
+    test.each([
+        ["GovCloud", govcloudTemplate, "us-gov-west-1"],
+        ["EU Sovereign", eusovereignTemplate, "eusc-de-east-1"],
+    ])("%s accepts the shipped value", (_name, template, region) => {
+        expect(loadConfig(template, region)).not.toThrow();
+    });
+
+    test("the commercial partition still allows it when the operator turns it on", () => {
+        const config = loadConfig(commercialTemplate, "us-east-1", allowResearch)();
+        expect(config.app.pipelines.useGenAiCadStepAgent.allowInternetResearch).toBe(true);
+    });
+});
+
+describe("the ConfigBuilder mirrors the CAD STEP research refusal", () => {
+    const fired = (cfg: ReturnType<typeof makeDefaultConfig>) =>
+        evaluateRules(cfg).filter(
+            (rule) => rule.id === "cad-step-agent-research-off-in-restricted-partitions"
+        );
+
+    test.each(["govcloud", "eusovereign"] as const)(
+        "the %s preset ships research off and raises nothing",
+        (preset) => {
+            const cfg = makeDefaultConfig(preset);
+            if (preset === "govcloud") cfg.env.region = "us-gov-west-1";
+            expect(cfg.app.pipelines.useGenAiCadStepAgent.allowInternetResearch).toBe(false);
+            expect(fired(cfg)).toEqual([]);
+        }
+    );
+
+    test.each([
+        ["govcloud", "us-gov-west-1"],
+        ["eusovereign", "eusc-de-east-1"],
+    ] as const)("raises an error for research on in the %s preset", (preset, region) => {
+        const cfg = makeDefaultConfig(preset);
+        cfg.env.region = region;
+        cfg.app.pipelines.useGenAiCadStepAgent.allowInternetResearch = true;
+        const rules = fired(cfg);
+        expect(rules).toHaveLength(1);
+        expect(rules[0].severity).toBe("error");
+    });
+
+    test("is silent in the commercial preset with research on", () => {
+        const cfg = makeDefaultConfig("commercial");
+        cfg.env.region = "us-east-1";
+        cfg.app.pipelines.useGenAiCadStepAgent.allowInternetResearch = true;
+        expect(fired(cfg)).toEqual([]);
     });
 });

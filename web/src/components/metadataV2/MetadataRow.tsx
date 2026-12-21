@@ -55,6 +55,10 @@ interface MetadataRowProps {
     onValidationError?: (error: string | undefined) => void;
     readOnly?: boolean;
     isFileAttribute?: boolean;
+    /** Whether the role may delete a stored field; a field added in this edit can always be removed. */
+    canDelete?: boolean;
+    /** Whether the role may change or clear a stored field; a field added in this edit stays editable. */
+    canEdit?: boolean;
 }
 
 export const MetadataRow: React.FC<MetadataRowProps> = ({
@@ -70,6 +74,8 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
     onValidationError,
     readOnly = false,
     isFileAttribute = false,
+    canDelete = true,
+    canEdit = true,
     rows,
 }) => {
     const [showRawEditor, setShowRawEditor] = useState(false);
@@ -80,6 +86,9 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
     const [modalOriginalValue, setModalOriginalValue] = useState<string>("");
 
     const isSchema = isSchemaField(row);
+    // Changing or clearing a field that is already stored saves with PUT; a field added in this edit
+    // saves with POST, so it stays editable for a role without PUT.
+    const valueReadOnly = readOnly || (!canEdit && !row.isNew);
     // Keys can only be edited for new rows (not yet saved)
     // Schema fields can never have their key or type edited
     const canEditKey = row.isNew && !isSchema;
@@ -178,7 +187,7 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
         const commonProps = {
             value: row.editValue,
             onChange: onValueChange,
-            disabled: readOnly || isDisabledDueToDeps,
+            disabled: valueReadOnly || isDisabledDueToDeps,
             ariaLabel: `${row.editKey} value`,
             error: row.validationError,
         };
@@ -343,7 +352,7 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                                     onChange={({ detail }) => onKeyChange(detail.value)}
                                     placeholder="Enter key name"
                                     ariaLabel="Metadata key"
-                                    disabled={readOnly}
+                                    disabled={valueReadOnly}
                                     invalid={
                                         row.isNew && (!row.editKey || row.editKey.trim() === "")
                                     }
@@ -387,22 +396,28 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                 </td>
 
                 {/* Metadata Type Column */}
-                <td style={{ padding: "6px 12px", verticalAlign: "middle" }}>
+                {/* The selector shrinks to the cell and the cell clips, so a label wider than the
+                    column is cut off here instead of being drawn over the value in the next cell. */}
+                <td style={{ padding: "6px 12px", verticalAlign: "middle", overflow: "hidden" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                         {canEditType ? (
-                            <Select
-                                selectedOption={{
-                                    label: getValueTypeLabel(row.editType),
-                                    value: row.editType ?? undefined,
-                                }}
-                                onChange={({ detail }) =>
-                                    onTypeChange(detail.selectedOption.value as MetadataValueType)
-                                }
-                                options={getAvailableValueTypes(isFileAttribute)}
-                                ariaLabel="Metadata type"
-                                expandToViewport={true}
-                                disabled={readOnly}
-                            />
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                                <Select
+                                    selectedOption={{
+                                        label: getValueTypeLabel(row.editType),
+                                        value: row.editType ?? undefined,
+                                    }}
+                                    onChange={({ detail }) =>
+                                        onTypeChange(
+                                            detail.selectedOption.value as MetadataValueType
+                                        )
+                                    }
+                                    options={getAvailableValueTypes(isFileAttribute)}
+                                    ariaLabel="Metadata type"
+                                    expandToViewport={true}
+                                    disabled={valueReadOnly}
+                                />
+                            </div>
                         ) : (
                             <span style={{ fontWeight: isSchema ? "bold" : "normal" }}>
                                 {getValueTypeLabel(row.metadataValueType || row.editType)}
@@ -451,7 +466,7 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                                                 setModalOriginalValue(row.editValue);
                                                 setShowComplexEditor(true);
                                             }}
-                                            disabled={readOnly || !areDependenciesMet}
+                                            disabled={valueReadOnly || !areDependenciesMet}
                                             ariaLabel="Edit value"
                                         >
                                             <span
@@ -479,7 +494,7 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                                 iconName="edit"
                                 onClick={() => setShowRawEditor(true)}
                                 ariaLabel="Edit raw value"
-                                disabled={readOnly || !areDependenciesMet}
+                                disabled={valueReadOnly || !areDependenciesMet}
                             />
                         </div>
                     </div>
@@ -495,33 +510,39 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                                     variant="icon"
                                     iconName="close"
                                     onClick={onCancel}
-                                    disabled={readOnly}
+                                    disabled={valueReadOnly}
                                     ariaLabel="Revert changes"
                                 />
                             </div>
                         )}
 
-                        {/* Delete/Clear button */}
-                        <div style={{ display: "inline-block" }} tabIndex={-1}>
-                            <Button
-                                variant="icon"
-                                iconName={isSchema ? "undo" : "remove"}
-                                onClick={() => {
-                                    // For schema fields, always skip modal (just clear)
-                                    if (isSchema) {
-                                        onDelete();
+                        {/* Delete/Clear button. Clearing a schema field and removing a field added
+                            in this edit call no delete, so only a stored field needs the grant. */}
+                        {(canDelete || isSchema || row.isNew) && (
+                            <div style={{ display: "inline-block" }} tabIndex={-1}>
+                                <Button
+                                    variant="icon"
+                                    iconName={isSchema ? "undo" : "remove"}
+                                    onClick={() => {
+                                        // For schema fields, always skip modal (just clear)
+                                        if (isSchema) {
+                                            onDelete();
+                                        }
+                                        // For non-schema: skip modal for new rows or rows with pending changes
+                                        else if (row.isNew || row.hasChanges) {
+                                            onDelete();
+                                        } else {
+                                            setShowDeleteConfirm(true);
+                                        }
+                                    }}
+                                    disabled={
+                                        (isSchema ? valueReadOnly : readOnly) ||
+                                        (isSchema && row.metadataSchemaRequired)
                                     }
-                                    // For non-schema: skip modal for new rows or rows with pending changes
-                                    else if (row.isNew || row.hasChanges) {
-                                        onDelete();
-                                    } else {
-                                        setShowDeleteConfirm(true);
-                                    }
-                                }}
-                                disabled={readOnly || (isSchema && row.metadataSchemaRequired)}
-                                ariaLabel={isSchema ? "Clear metadata" : "Delete metadata"}
-                            />
-                        </div>
+                                    ariaLabel={isSchema ? "Clear metadata" : "Delete metadata"}
+                                />
+                            </div>
+                        )}
                     </SpaceBetween>
                 </td>
             </tr>
@@ -548,7 +569,7 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                                     setModalValidationErrors([]);
                                     setIsModalValueValid(true);
                                 }}
-                                disabled={readOnly}
+                                disabled={valueReadOnly}
                             >
                                 Clear
                             </Button>
@@ -587,7 +608,7 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                             <XYZInput
                                 value={row.editValue}
                                 onChange={onValueChange}
-                                disabled={readOnly}
+                                disabled={valueReadOnly}
                                 ariaLabel={`${row.editKey} value`}
                                 onValidationChange={(isValid, errors) => {
                                     setIsModalValueValid(isValid);
@@ -599,7 +620,7 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                             <WXYZInput
                                 value={row.editValue}
                                 onChange={onValueChange}
-                                disabled={readOnly}
+                                disabled={valueReadOnly}
                                 ariaLabel={`${row.editKey} value`}
                                 onValidationChange={(isValid, errors) => {
                                     setIsModalValueValid(isValid);
@@ -611,7 +632,7 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                             <Matrix4x4Input
                                 value={row.editValue}
                                 onChange={onValueChange}
-                                disabled={readOnly}
+                                disabled={valueReadOnly}
                                 ariaLabel={`${row.editKey} value`}
                                 onValidationChange={(isValid, errors) => {
                                     setIsModalValueValid(isValid);
@@ -635,7 +656,7 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                                         <LLAInput
                                             value={row.editValue}
                                             onChange={onValueChange}
-                                            disabled={readOnly}
+                                            disabled={valueReadOnly}
                                             ariaLabel={`${row.editKey} value`}
                                             onValidationChange={(isValid, errors) => {
                                                 setIsModalValueValid(isValid);
@@ -647,7 +668,7 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                                         <GeoPointInput
                                             value={row.editValue}
                                             onChange={onValueChange}
-                                            disabled={readOnly}
+                                            disabled={valueReadOnly}
                                             ariaLabel={`${row.editKey} value`}
                                             onValidationChange={(isValid, errors) => {
                                                 setIsModalValueValid(isValid);
@@ -659,7 +680,7 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                                         <GeoJSONInput
                                             value={row.editValue}
                                             onChange={onValueChange}
-                                            disabled={readOnly}
+                                            disabled={valueReadOnly}
                                             ariaLabel={`${row.editKey} value`}
                                             onValidationChange={(isValid, errors) => {
                                                 setIsModalValueValid(isValid);
@@ -673,7 +694,7 @@ export const MetadataRow: React.FC<MetadataRowProps> = ({
                                         type={row.editType as "lla" | "geopoint" | "geojson"}
                                         value={row.editValue}
                                         onChange={onValueChange}
-                                        disabled={readOnly}
+                                        disabled={valueReadOnly}
                                     />
                                 )}
                             </div>

@@ -142,6 +142,15 @@ class TestTheLaunchedExecutionContext:
         for value in ("203.0.113.7", "curl/8.4.0", "000000000000", "abc123", "req-"):
             assert value not in sent
 
+    @pytest.mark.parametrize("make_event", [_rest_v1_event, _http_v2_event],
+                             ids=["rest-v1", "http-v2"])
+    def test_the_whole_execution_input_carries_no_client_ip_or_user_agent(self, make_event):
+        # The workflow state machine logs its execution data to the workflow log group, so every
+        # field of the input, not only executingRequestContext, is what that log group can show.
+        sent = json.dumps(_launched_input(make_event(_BODY)))
+        for value in ("203.0.113.7", "curl/8.4.0", "sourceIp", "userAgent"):
+            assert value not in sent
+
 
 @pytest.mark.unit
 class TestExecutingRequestContextHelper:

@@ -42,7 +42,7 @@ import backend.backend.handlers.addon.edh.edhWorkstationService as service
 
 FALLBACK_URL = "https://edh.example.internal/?#" + "a" * 36
 GOOD_URL = "https://edh.example.internal/?authToken=s3cr3t-t0k3n&username=vabc#" + SESSION_OWN
-PASSWORD = "winpw-" + "x" * 12
+PASSWORD = "winpw-" + "x" * 12  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 STAMP = "connectionCheckedAt"
 SESSION_B = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
 SESSION_C = "3c4d5e6f-7a8b-4c9d-8e1f-2a3b4c5d6e7f"

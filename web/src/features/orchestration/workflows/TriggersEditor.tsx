@@ -88,7 +88,7 @@ const TriggersEditor: React.FC<TriggersEditorProps> = ({
     const { data: triggers = NO_TRIGGERS, isLoading } = useTriggers(databaseId, workflowId);
     // The route check comes first: a trigger action the role may not call is hidden, on a system
     // workflow as on any other; only a callable one is then graded on the record.
-    const { can } = useAllowedRoutes();
+    const { can } = useAllowedRoutes({ databaseId });
     const canSet = can("PUT", TRIGGER_ROUTE);
     const canDelete = can("DELETE", TRIGGER_ROUTE);
 
@@ -165,7 +165,7 @@ const TriggersEditor: React.FC<TriggersEditorProps> = ({
             if (!ok) throw new Error(typeof data === "string" ? data : "Failed to set trigger");
             return data;
         },
-        onSuccess: (_data, variables) => {
+        onSuccess: (data, variables) => {
             invalidate();
             setSaveError(null);
             savedKeyRef.current = variables.key;
@@ -179,7 +179,16 @@ const TriggersEditor: React.FC<TriggersEditorProps> = ({
             );
             if (remaining.length !== pendingTriggers.length) onPendingTriggersChange?.(remaining);
             // The form closes on success, so the toast is the only confirmation the trigger saved.
-            toast.success("Trigger saved", { description: variables.key });
+            // A save the API accepted with non-fatal warnings (a stored default template the
+            // pipeline no longer has) says so, as the workflow builder does for its own saves.
+            const warnings: string[] = Array.isArray(data?.warnings) ? data.warnings : [];
+            if (warnings.length > 0) {
+                toast.warning(`Trigger saved: ${variables.key}`, {
+                    description: warnings.join(" "),
+                });
+            } else {
+                toast.success("Trigger saved", { description: variables.key });
+            }
         },
         onError: (err) => {
             // Kept inline as well: a rejection names the offending template or the conflicting

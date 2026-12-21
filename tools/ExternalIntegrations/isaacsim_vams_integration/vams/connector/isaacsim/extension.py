@@ -6,6 +6,7 @@ for browsing VAMS databases/assets/files, importing 3D assets (USD, URDF,
 MJCF), executing processing workflows, and uploading scenes.
 """
 
+import asyncio
 import logging
 import os
 import re
@@ -17,10 +18,19 @@ import omni.kit.app
 import omni.ui as ui
 
 from .connector import IsaacVAMSConnector, MalformedXmlError, _free_prim_path, _prim_name
+from .asset_paths import stored_key_path_in_asset
+from .content_connection import (
+    ContentConnectionError,
+    VamsContentConnection,
+    content_browser_api,
+    ensure_future,
+    read_profile_token,
+)
 from .vams_cli_service import (
     PipelineTemplate,
     VamsAccessDeniedError,
     VamsCliError,
+    VamsCliVersionError,
     VamsNotInstalledError,
     VamsProfileNotSetupError,
 )
@@ -29,6 +39,10 @@ logger = logging.getLogger(__name__)
 
 SETTING_PROFILE = "/exts/vams.connector.isaacsim/profile"
 SETTING_VAMSCLI_PATH = "/exts/vams.connector.isaacsim/vamscli_path"
+# Shows VAMS in the Content window under Omniverse Storage once signed in (Isaac Sim 6.1+). Off by default.
+SETTING_CONTENT_WINDOW = "/exts/vams.connector.isaacsim/content_window"
+# How often, with the Content window connection on, the extension checks for a sign-in that lands after startup.
+SIGN_IN_WATCH_SECONDS = 30
 
 _USD_EXTENSIONS = (".usd", ".usda", ".usdc", ".usdz")
 _URDF_EXTENSIONS = (".urdf",)
@@ -132,13 +146,18 @@ def _workflow_button(wf):
     return f"  {_bounded(text)}", tooltip
 
 
-def _asset_relative_key(file_key, asset_id):
-    """An execution's input file key as a path within its asset. The service records a file of the
-    asset as ``/<assetId>/<path>``; a key that does not start with the asset is returned as it is."""
-    prefix = f"/{asset_id}"
-    if asset_id and (file_key == prefix or file_key.startswith(f"{prefix}/")):
-        return file_key[len(prefix):] or "/"
-    return file_key
+def _execution_file_label(stored_key, location_key):
+    """What an execution row shows for its input file: ``(text, tooltip)``. The stored key is read against the
+    asset's stored location, never assumed to start with the asset id. When the location is unknown or does
+    not hold the key, the key is shown as stored and the tooltip says so. An empty key, or the asset's own
+    folder, shows a dash (the whole asset)."""
+    key = stored_key or ""
+    path = stored_key_path_in_asset(key, location_key)
+    if path is not None:
+        return ("-" if path == "/" else path), f"Stored key: {key}"
+    if key.strip("/") == "":
+        return "-", ""
+    return key, f"Stored key (path in the asset unavailable): {key}"
 
 
 def _choose_template_status(step):
@@ -199,6 +218,12 @@ class VamsConnectorExtension(omni.ext.IExt):
         profile = settings.get(SETTING_PROFILE) or "default"
         vamscli_path = settings.get(SETTING_VAMSCLI_PATH) or None
         self._profile = profile
+        self._vamscli_path = vamscli_path
+        content_window = settings.get(SETTING_CONTENT_WINDOW)
+        # Off unless set: adding the entry writes to the user's omniverse.toml (the Content window keeps its
+        # connections there), which the user turns on by this setting. The EDH isaacsim image sets it.
+        self._content_window_enabled = bool(content_window)
+        self._content = None
 
         self._connector = None
         self._window = None
@@ -215,6 +240,17 @@ class VamsConnectorExtension(omni.ext.IExt):
                 "Or set the path in extension settings:\n"
                 f"  {SETTING_VAMSCLI_PATH}",
             )
+            return
+
+        try:
+            self._connector._cli.check_cli_version()
+        except VamsCliVersionError as e:
+            logger.error("VAMS CLI too old: %s", e)
+            self._show_error_window("VAMS CLI Too Old", str(e))
+            return
+        except VamsNotInstalledError as e:
+            logger.error("VAMS CLI not installed: %s", e)
+            self._show_error_window("VAMS CLI Not Found", str(e))
             return
 
         self._init_state()
@@ -275,10 +311,71 @@ class VamsConnectorExtension(omni.ext.IExt):
 
     def _check_existing_session(self):
         if self._adopt_existing_session():
+            self._start_content_connection()
             self._load_databases()
+        else:
+            self._watch_for_late_sign_in()
+
+    def _watch_for_late_sign_in(self):
+        """With the Content window connection on and no sign-in at startup, checks the CLI profile every
+        SIGN_IN_WATCH_SECONDS and takes the sign-in over when one appears: an EDH desktop's sign-in that lands
+        after Isaac Sim started, or a ``vamscli auth login`` run in a terminal. The check runs off Kit's main
+        thread and stops at a sign-in in this window, at sign-out and at shutdown."""
+        if not getattr(self, "_content_window_enabled", False) or getattr(self, "_sign_in_watching", False):
+            return
+        self._sign_in_watching = True
+        ensure_future(self._late_sign_in_watch())
+
+    async def _late_sign_in_watch(self):
+        try:
+            while self._connector is not None and not self._connector._authenticated:
+                await asyncio.sleep(SIGN_IN_WATCH_SECONDS)
+                if self._connector is None or self._connector._authenticated:
+                    return
+                token = await asyncio.get_running_loop().run_in_executor(
+                    None, lambda: read_profile_token(self._profile, getattr(self, "_vamscli_path", None)))
+                if token and self._connector is not None and not self._connector._authenticated:
+                    if self._adopt_existing_session():
+                        self._start_content_connection()
+                        self._load_databases()
+                        return
+        finally:
+            self._sign_in_watching = False
+
+    # =========================================================================
+    # Content window connection
+    # =========================================================================
+
+    def _start_content_connection(self):
+        """Shows VAMS in the Content window (Omniverse Storage > VAMS). A failure leaves the VAMS window working."""
+        current = getattr(self, "_content", None)
+        if not getattr(self, "_content_window_enabled", False):
+            return
+        if current is not None and current.running:
+            # A new sign-in: the client library may hold a refused one, so connect again with the new one.
+            current.reconnect()
+            return
+        try:
+            import omni.client
+        except ImportError:
+            return
+        self._content = VamsContentConnection(self._profile, self._vamscli_path, omni_client=omni.client,
+                                              content_browser_api=content_browser_api())
+        try:
+            self._content.start()
+            logger.info("VAMS is in the Content window under Omniverse Storage > VAMS")
+        except ContentConnectionError as error:
+            logger.warning("VAMS Content window connection not started: %s", error)
+            self._content = None
+
+    def _stop_content_connection(self):
+        content, self._content = getattr(self, "_content", None), None
+        if content is not None:
+            content.stop()
 
     def on_shutdown(self):
         logger.info("VAMS Connector extension shutting down")
+        self._stop_content_connection()
         if self._connector and self._connector._authenticated and not self._session_adopted:
             try:
                 self._connector.logout()
@@ -416,6 +513,7 @@ class VamsConnectorExtension(omni.ext.IExt):
             self._set_status(f"Authenticated as {username}")
             if self._auth_frame:
                 self._auth_frame.collapsed = True
+            _defer(self._start_content_connection)
             _defer(self._load_databases)
         else:
             self._set_status("Authentication failed")
@@ -433,11 +531,13 @@ class VamsConnectorExtension(omni.ext.IExt):
             self._set_status(f"Authenticated as {user_id} ({kind})")
             if self._auth_frame:
                 self._auth_frame.collapsed = True
+            _defer(self._start_content_connection)
             _defer(self._load_databases)
         else:
             self._set_status("Token/API key authentication failed")
 
     def _on_logout(self):
+        self._stop_content_connection()
         self._connector.logout()
         self._session_adopted = False
         self._selected_db = None
@@ -460,8 +560,9 @@ class VamsConnectorExtension(omni.ext.IExt):
     # =========================================================================
 
     def _load_databases(self):
-        if not self._connector._authenticated:
-            self._adopt_existing_session()
+        if not self._connector._authenticated and self._adopt_existing_session():
+            # Refresh Databases took over a sign-in that landed after startup: show it in the Content window too.
+            self._start_content_connection()
         self._set_status("Loading databases...")
         try:
             self._databases = self._connector.list_databases()
@@ -728,6 +829,14 @@ class VamsConnectorExtension(omni.ext.IExt):
             self._workflow_executions = []
             execution_error = str(e)
 
+        # The asset's stored location, read once: an execution's stored input key is read against it.
+        location_key = None
+        if self._workflow_executions:
+            try:
+                location_key = (self._connector.get_asset(db_id, asset_id).get("assetLocation") or {}).get("Key")
+            except (VamsCliError, AttributeError):
+                location_key = None
+
         self._selected_workflow = None
         self._wf_stack.clear()
         with self._wf_stack:
@@ -782,9 +891,7 @@ class VamsConnectorExtension(omni.ext.IExt):
                     ui.Label("Started", style={"font_size": 10, "color": 0xFF666666})
                 for ex in self._workflow_executions:
                     s = ex.execution_status or "Unknown"
-                    key = ex.input_file_key or ""
-                    shown = _asset_relative_key(key, asset_id)
-                    fk = shown if shown and shown != "/" else "-"
+                    fk, key_tooltip = _execution_file_label(ex.input_file_key, location_key)
                     # Elided, so a long workflow ID, key or date cannot widen the window.
                     with ui.HStack(height=18):
                         ui.Label(f"  {s}", width=85,
@@ -792,7 +899,7 @@ class VamsConnectorExtension(omni.ext.IExt):
                         ui.Label(ex.workflow_id or "", width=110, elided_text=True,
                                  tooltip=ex.workflow_id or "",
                                  style={"font_size": 11, "color": 0xFFAAAAAA})
-                        ui.Label(fk, width=90, elided_text=True, tooltip=key,
+                        ui.Label(fk, width=90, elided_text=True, tooltip=key_tooltip,
                                  style={"font_size": 11, "color": 0xFFAAAAAA})
                         ui.Label(ex.start_date or "", elided_text=True,
                                  style={"font_size": 10, "color": 0xFF777777})

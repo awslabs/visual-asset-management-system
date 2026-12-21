@@ -9,7 +9,7 @@ import SceneGraph from "./components/SceneGraph";
 import MaterialLibrary from "./components/MaterialLibrary";
 import { MaterialLibraryItem } from "./ThreeJSMaterialLibrary";
 import { KeptSceneTreeHeight } from "../../components/useKeptSceneTreeHeight";
-import { VIEWER_LAYER } from "../../core/viewerLayers";
+import { VIEWER_LAYER, PANEL_BOTTOM } from "../../core/viewerLayers";
 
 interface ThreeJSPanelProps {
     scene: any;
@@ -130,7 +130,7 @@ const ThreeJSPanel: React.FC<ThreeJSPanelProps> = ({
                 position: "fixed",
                 top: "20px",
                 left: "10px",
-                bottom: "20px",
+                bottom: PANEL_BOTTOM,
                 backgroundColor: "rgba(0, 0, 0, 0.85)",
                 color: "white",
                 borderRadius: "8px",

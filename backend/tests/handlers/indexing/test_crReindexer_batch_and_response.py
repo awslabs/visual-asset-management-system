@@ -703,3 +703,29 @@ class TestResponseUrlIsNotLogged:
         rendered = "\n".join(repr(call) for call in recorder.method_calls)
         assert RESPONSE_URL not in rendered
         assert "CloudFormation response status" in rendered
+
+
+class TestRefreshLocationIndex:
+    """#2388: the migration writes the location index's marker and invokes the reindexer seconds later. A warm
+    container holds a cached "not ready" for INDEX_READY_CACHE_TTL_SECONDS, so the event can ask for an uncached read."""
+
+    def _invoke(self, m, event, ready):
+        with patch.object(m.ReindexUtility, "reindex_assets", return_value=_clean_asset_results()), \
+                patch.object(m, "reset_index_ready_cache") as reset, \
+                patch.object(m, "index_ready", return_value=ready):
+            response = m.lambda_handler(event, _context())
+        return reset, json.loads(response["body"])
+
+    def test_the_flag_clears_the_readiness_cache_and_reports_what_the_walk_used(self, crReindexer):
+        reset, body = self._invoke(crReindexer, {"operation": "assets", "refresh_location_index": True}, True)
+        reset.assert_called_once()
+        assert body["locationIndexUsed"] is True
+
+    def test_a_walk_without_the_index_is_reported(self, crReindexer):
+        _, body = self._invoke(crReindexer, {"operation": "assets", "refresh_location_index": True}, False)
+        assert body["locationIndexUsed"] is False
+
+    def test_a_normal_invocation_keeps_the_cache_and_adds_nothing(self, crReindexer):
+        reset, body = self._invoke(crReindexer, {"operation": "assets"}, True)
+        reset.assert_not_called()
+        assert "locationIndexUsed" not in body

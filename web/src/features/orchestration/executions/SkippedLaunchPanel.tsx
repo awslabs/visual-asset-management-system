@@ -11,15 +11,17 @@ const SCOPE_LABELS: Record<string, string> = {
     asset: "Per asset",
     assetFile: "Per input file",
     assetFileVersion: "Per input file version",
+    deployment: "Workflow redeploy failed",
 };
 
 const formatWhen = (value: string) => (value ? new Date(value).toLocaleString() : "N/A");
 
 /**
  * The detail page's panel for a SKIPPED record: the file-upload trigger launches the workflow's
- * concurrency restriction refused while another run held the lock. Everything shown comes from the
- * details API's `skip` block. The blocking run is linked only when the API sent its id, which it does
- * only for a caller allowed to read that run.
+ * concurrency restriction refused while another run held the lock, or that were refused because the
+ * workflow's state machine could not be brought up to date (scope `deployment`, no blocking run).
+ * Everything shown comes from the details API's `skip` block. The blocking run is linked only when the
+ * API sent its id, which it does only for a caller allowed to read that run.
  */
 const SkippedLaunchPanel: React.FC<{ skip: ExecutionSkip }> = ({ skip }) => {
     const launches =
@@ -41,7 +43,9 @@ const SkippedLaunchPanel: React.FC<{ skip: ExecutionSkip }> = ({ skip }) => {
             </p>
             <dl className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-1 mt-2 text-sm">
                 <div>
-                    <dt className="inline font-medium text-text-primary">Restriction: </dt>
+                    <dt className="inline font-medium text-text-primary">
+                        {skip.scope === "deployment" ? "Cause: " : "Restriction: "}
+                    </dt>
                     <dd className="inline">{SCOPE_LABELS[skip.scope] || skip.scope || "N/A"}</dd>
                 </div>
                 <div>

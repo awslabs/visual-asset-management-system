@@ -12,17 +12,21 @@ import { storageResources } from "../../storage/storageBuilder-nestedStack";
 import {
     AwsCustomResource,
     AwsSdkCall,
-    AwsCustomResourcePolicy,
     PhysicalResourceId,
     PhysicalResourceIdReference,
 } from "aws-cdk-lib/custom-resources";
-import { SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT } from "../../../helper/seedCustomResource";
+import {
+    SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT,
+    AUTH_DEFAULTS_SEED_TIMESTAMP,
+    SEED_USER_LIST_KEY_TIME,
+} from "../../../helper/seedCustomResource";
 import { Construct } from "constructs";
 import { Config } from "../../../../config/config";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { NagSuppressions } from "cdk-nag";
 import { kmsKeyPolicyStatementGenerator } from "../../../helper/security";
 import { addonAdminDefaultConstraints } from "../../addon/addonDefaultConstraints";
+import { SYSTEM_USER_ID } from "../../../../common/systemIdentity";
 
 export interface DynamoDbAuthDefaultsAdminConstructStackProps extends cdk.StackProps {
     customResourceRole: iam.Role;
@@ -132,16 +136,16 @@ function convertConstraintToNewFormat(constraint: any): any[] {
             ),
         },
         dateCreated: {
-            S: new Date().toISOString(),
+            S: AUTH_DEFAULTS_SEED_TIMESTAMP,
         },
         dateModified: {
-            S: new Date().toISOString(),
+            S: AUTH_DEFAULTS_SEED_TIMESTAMP,
         },
         createdBy: {
-            S: "SYSTEM_USER",
+            S: SYSTEM_USER_ID,
         },
         modifiedBy: {
-            S: "SYSTEM_USER",
+            S: SYSTEM_USER_ID,
         },
     };
 
@@ -225,7 +229,7 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                         S: "INTERNAL_SYSTEM",
                     },
                     createdOn: {
-                        S: new Date().toISOString(),
+                        S: AUTH_DEFAULTS_SEED_TIMESTAMP,
                     },
                     mfaRequired: {
                         BOOL: false,
@@ -257,7 +261,7 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                 "VAMS:AuthDefaults:bootstrapAdminMfaNotRequired",
                 `The seeded "${roleNameAdmin}" role is created with mfaRequired false, so the ` +
                     `bootstrap administrator "${props.config.app.adminUserId}" is not MFA ` +
-                    `protected. This role is re-seeded on every deployment, so change it by ` +
+                    `protected. This role is rewritten when a release or a configuration change changes the seed, so change it by ` +
                     `registering an MFA factor for that user and setting mfaRequired on a separate ` +
                     `role that carries the administrative permissions.`
             );
@@ -294,20 +298,32 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                 TableName: props.storageResources.dynamo.userRolesStorageTable.tableName,
                 Item: {
                     userId: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                     roleName: {
                         S: roleNameAdmin,
                     },
                     createdOn: {
-                        S: new Date().toISOString(),
+                        S: AUTH_DEFAULTS_SEED_TIMESTAMP,
                     },
                     object__type: {
                         S: "userRole",
                     },
+                    // Keys of the user-role listing index (backend/common/userRoleListing.py).
+                    allListPartition: {
+                        S: "userRole",
+                    },
+                    userListKey: {
+                        S: `${SEED_USER_LIST_KEY_TIME}#${SYSTEM_USER_ID}`,
+                    },
                 },
-                //ConditionExpression: "attribute_not_exists(userId)",
+                // A row that already carries its listing key keeps it: the user's key is the one its
+                // other rows share, and a re-put with the seed key would split the user in the index.
+                // The key's time part never changes (SEED_USER_LIST_KEY_TIME), and the listing moves a
+                // seeded user whose other rows carry another key onto one.
+                ConditionExpression: "attribute_not_exists(userListKey)",
             },
+            ignoreErrorCodesMatching: "ConditionalCheckFailedException",
             physicalResourceId: PhysicalResourceId.of(
                 props.storageResources.dynamo.userRolesStorageTable.tableName +
                     `_SystemUserInitialization`
@@ -334,14 +350,26 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                         S: roleNameAdmin,
                     },
                     createdOn: {
-                        S: new Date().toISOString(),
+                        S: AUTH_DEFAULTS_SEED_TIMESTAMP,
                     },
                     object__type: {
                         S: "userRole",
                     },
+                    // Keys of the user-role listing index (backend/common/userRoleListing.py).
+                    allListPartition: {
+                        S: "userRole",
+                    },
+                    userListKey: {
+                        S: `${SEED_USER_LIST_KEY_TIME}#${props.config.app.adminUserId}`,
+                    },
                 },
-                //ConditionExpression: "attribute_not_exists(userId)",
+                // A row that already carries its listing key keeps it: the user's key is the one its
+                // other rows share, and a re-put with the seed key would split the user in the index.
+                // The key's time part never changes (SEED_USER_LIST_KEY_TIME), and the listing moves a
+                // seeded user whose other rows carry another key onto one.
+                ConditionExpression: "attribute_not_exists(userListKey)",
             },
+            ignoreErrorCodesMatching: "ConditionalCheckFailedException",
             physicalResourceId: PhysicalResourceId.of(
                 props.storageResources.dynamo.userRolesStorageTable.tableName +
                     `_${roleNameIDCleanAdmin}initialization`
@@ -1542,6 +1570,656 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                 },
                 objectType: {
                     S: "userRole",
+                },
+            },
+            {
+                entityType: {
+                    S: "constraint",
+                },
+                sk: {
+                    S: "initial_admin_allow_all_complianceschemas",
+                },
+                constraintId: {
+                    S: "initial_admin_allow_all_complianceschemas",
+                },
+                criteriaAnd: {
+                    L: [
+                        {
+                            M: {
+                                field: {
+                                    S: "complianceSchemaName",
+                                },
+                                id: {
+                                    S: "admin_all_complianceschemas",
+                                },
+                                operator: {
+                                    S: "contains",
+                                },
+                                value: {
+                                    S: ".*",
+                                },
+                            },
+                        },
+                    ],
+                },
+                description: {
+                    S: "Allow GET/PUT/POST/DELETE on all compliance schemas for admin",
+                },
+                groupPermissions: {
+                    L: [
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-get-all-complianceschemas",
+                                },
+                                permission: {
+                                    S: "GET",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-put-all-complianceschemas",
+                                },
+                                permission: {
+                                    S: "PUT",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-post-all-complianceschemas",
+                                },
+                                permission: {
+                                    S: "POST",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-delete-all-complianceschemas",
+                                },
+                                permission: {
+                                    S: "DELETE",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                    ],
+                },
+                name: {
+                    S: "admin-allow-all-complianceschemas",
+                },
+                objectType: {
+                    S: "complianceSchema",
+                },
+            },
+            {
+                entityType: {
+                    S: "constraint",
+                },
+                sk: {
+                    S: "initial_admin_allow_all_complianceevaluations",
+                },
+                constraintId: {
+                    S: "initial_admin_allow_all_complianceevaluations",
+                },
+                criteriaAnd: {
+                    L: [
+                        {
+                            M: {
+                                field: {
+                                    S: "databaseId",
+                                },
+                                id: {
+                                    S: "admin_all_complianceevaluations",
+                                },
+                                operator: {
+                                    S: "contains",
+                                },
+                                value: {
+                                    S: ".*",
+                                },
+                            },
+                        },
+                    ],
+                },
+                description: {
+                    S: "Allow GET/PUT/POST/DELETE on all compliance evaluations for admin",
+                },
+                groupPermissions: {
+                    L: [
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-get-all-complianceevaluations",
+                                },
+                                permission: {
+                                    S: "GET",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-put-all-complianceevaluations",
+                                },
+                                permission: {
+                                    S: "PUT",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-post-all-complianceevaluations",
+                                },
+                                permission: {
+                                    S: "POST",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-delete-all-complianceevaluations",
+                                },
+                                permission: {
+                                    S: "DELETE",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                    ],
+                },
+                name: {
+                    S: "admin-allow-all-complianceevaluations",
+                },
+                objectType: {
+                    S: "complianceEvaluation",
+                },
+            },
+            {
+                entityType: {
+                    S: "constraint",
+                },
+                sk: {
+                    S: "initial_admin_allow_all_compliancecascades",
+                },
+                constraintId: {
+                    S: "initial_admin_allow_all_compliancecascades",
+                },
+                criteriaAnd: {
+                    L: [
+                        {
+                            M: {
+                                field: {
+                                    S: "cascadeId",
+                                },
+                                id: {
+                                    S: "admin_all_compliancecascades",
+                                },
+                                operator: {
+                                    S: "contains",
+                                },
+                                value: {
+                                    S: ".*",
+                                },
+                            },
+                        },
+                    ],
+                },
+                description: {
+                    S: "Allow GET/PUT/POST/DELETE on all compliance cascades for admin",
+                },
+                groupPermissions: {
+                    L: [
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-get-all-compliancecascades",
+                                },
+                                permission: {
+                                    S: "GET",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-put-all-compliancecascades",
+                                },
+                                permission: {
+                                    S: "PUT",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-post-all-compliancecascades",
+                                },
+                                permission: {
+                                    S: "POST",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-delete-all-compliancecascades",
+                                },
+                                permission: {
+                                    S: "DELETE",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                    ],
+                },
+                name: {
+                    S: "admin-allow-all-compliancecascades",
+                },
+                objectType: {
+                    S: "complianceCascade",
+                },
+            },
+            {
+                entityType: {
+                    S: "constraint",
+                },
+                sk: {
+                    S: "initial_admin_allow_all_compliancebindings",
+                },
+                constraintId: {
+                    S: "initial_admin_allow_all_compliancebindings",
+                },
+                criteriaAnd: {
+                    L: [
+                        {
+                            M: {
+                                field: {
+                                    S: "databaseId",
+                                },
+                                id: {
+                                    S: "admin_all_compliancebindings",
+                                },
+                                operator: {
+                                    S: "contains",
+                                },
+                                value: {
+                                    S: ".*",
+                                },
+                            },
+                        },
+                    ],
+                },
+                description: {
+                    S: "Allow GET/PUT/POST/DELETE on all compliance bindings for admin",
+                },
+                groupPermissions: {
+                    L: [
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-get-all-compliancebindings",
+                                },
+                                permission: {
+                                    S: "GET",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-put-all-compliancebindings",
+                                },
+                                permission: {
+                                    S: "PUT",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-post-all-compliancebindings",
+                                },
+                                permission: {
+                                    S: "POST",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-delete-all-compliancebindings",
+                                },
+                                permission: {
+                                    S: "DELETE",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                    ],
+                },
+                name: {
+                    S: "admin-allow-all-compliancebindings",
+                },
+                objectType: {
+                    S: "complianceBinding",
+                },
+            },
+            // Only admin is seeded for auditLog (fail-closed for every other role).
+            {
+                entityType: {
+                    S: "constraint",
+                },
+                sk: {
+                    S: "initial_admin_allow_auditlog",
+                },
+                constraintId: {
+                    S: "initial_admin_allow_auditlog",
+                },
+                criteriaAnd: {
+                    L: [
+                        {
+                            M: {
+                                field: {
+                                    S: "auditLogGroup",
+                                },
+                                id: {
+                                    S: "admin_all_auditlog",
+                                },
+                                operator: {
+                                    S: "contains",
+                                },
+                                value: {
+                                    S: ".*",
+                                },
+                            },
+                        },
+                    ],
+                },
+                description: {
+                    S: "Allow GET/PUT/POST/DELETE on all audit log groups for admin",
+                },
+                groupPermissions: {
+                    L: [
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-get-all-auditlog",
+                                },
+                                permission: {
+                                    S: "GET",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-put-all-auditlog",
+                                },
+                                permission: {
+                                    S: "PUT",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-post-all-auditlog",
+                                },
+                                permission: {
+                                    S: "POST",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-delete-all-auditlog",
+                                },
+                                permission: {
+                                    S: "DELETE",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                    ],
+                },
+                name: {
+                    S: "admin-allow-all-auditlog",
+                },
+                objectType: {
+                    S: "auditLog",
+                },
+            },
+            // Asset bucket registrations: the bucket listing and the bucket a database is put on.
+            {
+                entityType: {
+                    S: "constraint",
+                },
+                sk: {
+                    S: "initial_admin_allow_all_buckets",
+                },
+                constraintId: {
+                    S: "initial_admin_allow_all_buckets",
+                },
+                criteriaAnd: {
+                    L: [
+                        {
+                            M: {
+                                field: {
+                                    S: "bucketId",
+                                },
+                                id: {
+                                    S: "admin_all_buckets",
+                                },
+                                operator: {
+                                    S: "contains",
+                                },
+                                value: {
+                                    S: ".*",
+                                },
+                            },
+                        },
+                    ],
+                },
+                description: {
+                    S: "Allow GET/PUT/POST/DELETE on all asset bucket registrations for admin",
+                },
+                groupPermissions: {
+                    L: [
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-get-all-buckets",
+                                },
+                                permission: {
+                                    S: "GET",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-put-all-buckets",
+                                },
+                                permission: {
+                                    S: "PUT",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-post-all-buckets",
+                                },
+                                permission: {
+                                    S: "POST",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleNameAdmin,
+                                },
+                                id: {
+                                    S: "admin-allow-delete-all-buckets",
+                                },
+                                permission: {
+                                    S: "DELETE",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                    ],
+                },
+                name: {
+                    S: "admin-allow-all-buckets",
+                },
+                objectType: {
+                    S: "bucket",
                 },
             },
             ...addonAdminDefaultConstraints(props.config, roleNameAdmin),

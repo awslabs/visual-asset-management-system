@@ -6,10 +6,10 @@ import click
 from typing import Optional
 
 from .profile import ProfileManager, read_active_profile_name
-from .api_client import APIClient
+from .api_client import APIClient, api_version_is_too_old, api_version_too_old_message
 from .exceptions import (
     APIUnavailableError, SetupRequiredError, AuthenticationError,
-    GlobalInfrastructureError, RequestBlockedError
+    GlobalInfrastructureError, RequestBlockedError, PermissionDeniedError, VersionMismatchError
 )
 from ..constants import DEFAULT_PROFILE_NAME
 
@@ -64,6 +64,9 @@ def requires_setup_and_auth(func):
     This replaces the need for individual commands to check setup and handle
     global infrastructure concerns.
 
+    It refuses a command when the API version stored in the profile (written by `setup` and
+    `auth login`) is older than MINIMUM_API_VERSION; that costs no request.
+
     It performs NO per-command API availability pre-flight: that would cost a round trip on every
     invocation. The misconfiguration such a check used to catch — a stored API base URL missing its
     API Gateway stage — is caught where it is created, by `validate_api_gateway_reachable()` in
@@ -109,6 +112,15 @@ def requires_setup_and_auth(func):
                 f"Please run 'vamscli --profile {profile_name} setup <api-gateway-url>' first."
             )
         
+        # Minimum API version, read from the version stored at setup / login (no request). A profile
+        # with no stored version (set up by an older CLI) or an unreadable one is never blocked.
+        try:
+            stored_api_version = profile_manager.load_config().get('api_version')
+        except Exception:
+            stored_api_version = None
+        if stored_api_version and api_version_is_too_old(stored_api_version):
+            raise VersionMismatchError(api_version_too_old_message(stored_api_version, profile_manager.profile_name))
+
         # API availability check (global infrastructure concern)
         try:
             # Load configuration
@@ -262,12 +274,13 @@ def requires_api_access(func):
             
             if api_gateway_url:
                 api_client = APIClient(api_gateway_url, profile_manager)
-                # Check API availability - this will raise APIUnavailableError if issues, or
-                # RequestBlockedError when the deployment's web ACL blocked the check
+                # Check API availability - this will raise APIUnavailableError if issues,
+                # RequestBlockedError when the deployment's web ACL blocked the check, or
+                # PermissionDeniedError when the API's authorizer refused it
                 api_client.check_api_availability()
         
-        except (APIUnavailableError, RequestBlockedError):
-            # Re-raise API unavailable errors and web ACL blocks
+        except (APIUnavailableError, RequestBlockedError, PermissionDeniedError):
+            # Re-raise API unavailable errors, web ACL blocks and authorizer denials
             raise
         except Exception:
             # If we can't check availability, continue with the command

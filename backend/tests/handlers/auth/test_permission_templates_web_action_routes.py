@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """What the allowed-routes listing reports, to a role built from each database template, for the
-routes the web app gates its database, asset and search actions on.
+routes the web app gates its database, asset, search, subscription and API key actions on.
 
 The web pages disable or hide an action when ``GET /auth/routes/api/allowed`` does not list its route
 and method (``useAllowedRoutes().can()``). Their tests drive the pages with the listings in
@@ -42,7 +42,16 @@ EXPECTED_LISTING = {
         "/database/{databaseId}": {"GET"},
         "/assets": {"GET"},
         "/database/{databaseId}/assets/{assetId}": {"GET"},
+        "/database/{databaseId}/assets/{assetId}/download": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/getVersion/{assetVersionId}": {"GET"},
         "/database/{databaseId}/assets/{assetId}/metadata": {"GET"},
+        "/database/{databaseId}/assets/{assetId}/metadata/file": {"GET"},
+        "/asset-links/{assetLinkId}/metadata": {"GET"},
+        "/database/{databaseId}/metadata": {"GET"},
+        "/auth/user/api-keys": {"GET"},
+        "/auth/user/api-keys/{apiKeyId}": {"GET"},
+        "/subscriptions": {"GET"},
+        "/unsubscribe": {"DELETE"},
     },
     "database-user.json": {
         "/database": {"GET"},
@@ -50,13 +59,44 @@ EXPECTED_LISTING = {
         "/assets": {"GET", "POST"},
         "/uploads": {"POST"},
         "/database/{databaseId}/assets/{assetId}": {"GET"},
+        "/database/{databaseId}/assets/{assetId}/createFolder": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/unarchiveFile": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/createVersion": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/download": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/getVersion/{assetVersionId}": {"GET"},
+        # PUT on .../assetversions/{assetVersionId} (a version's Edit) is granted for the role's own
+        # database only, which the listing does not report; the asset page's scoped listing does.
+        "/database/{databaseId}/assets/{assetId}/assetversions/{assetVersionId}/archive": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/assetversions/{assetVersionId}/unarchive": {"POST"},
         "/database/{databaseId}/assets/{assetId}/archiveAsset": {"DELETE"},
+        "/database/{databaseId}/assets/{assetId}/archiveFile": {"DELETE"},
+        "/database/{databaseId}/assets/{assetId}/moveFile": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/copyFile": {"POST"},
         "/database/{databaseId}/assets/{assetId}/metadata": {"GET", "POST"},
+        "/database/{databaseId}/assets/{assetId}/metadata/file": {"GET", "POST"},
+        "/asset-links/{assetLinkId}/metadata": {"GET", "POST", "PUT", "DELETE"},
+        # PUT and DELETE are granted for the role's own database only (concrete-value grants), which
+        # the listing does not report, so the web does not gate the database metadata editor on them.
+        "/database/{databaseId}/metadata": {"GET", "POST"},
+        "/auth/user/api-keys": {"GET", "POST"},
+        "/auth/user/api-keys/{apiKeyId}": {"GET", "PUT", "DELETE"},
+        # The template grants PUT and DELETE; the handler refuses them for every caller.
+        "/subscriptions": {"GET", "POST", "PUT", "DELETE"},
+        "/unsubscribe": {"DELETE"},
     },
 }
-# Every route either listing names; each template is evaluated on all of them, so a route missing from
-# a template's listing asserts that the role is offered no method on it.
-GATED_ROUTE_PATHS = sorted(set().union(*(listing.keys() for listing in EXPECTED_LISTING.values())))
+# Routes the web gates an action on that no template above grants, so neither listing names them.
+UNLISTED_GATED_ROUTES = {
+    "/database/{databaseId}/assets/{assetId}/assetversions/{assetVersionId}",
+    "/database/{databaseId}/assets/{assetId}/deleteFile",
+    "/database/{databaseId}/assets/{assetId}/deleteAsset",
+    "/database/{databaseId}/assets/{assetId}/deleteAssetPreview",
+}
+# Every route either listing names, plus the unlisted ones; each template is evaluated on all of them,
+# so a route missing from a template's listing asserts that the role is offered no method on it.
+GATED_ROUTE_PATHS = sorted(
+    UNLISTED_GATED_ROUTES.union(*(listing.keys() for listing in EXPECTED_LISTING.values())))
 
 
 def _stored_constraints(template_name):

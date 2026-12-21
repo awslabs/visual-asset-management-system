@@ -11,6 +11,7 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as cr from "aws-cdk-lib/custom-resources";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { NagSuppressions } from "cdk-nag";
+import { addRoleDefaultPolicySuppressionsByPath } from "../../../../helper/security";
 
 import { storageResources } from "../../../storage/storageBuilder-nestedStack";
 import * as Config from "../../../../../config/config";
@@ -198,9 +199,9 @@ export class RapidPipelineEKSNestedStack extends NestedStack {
 
         // VAMS's state machine role. The wildcard is X-Ray, which `tracingEnabled: true` grants and which
         // publishes no resource to scope to.
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             this,
-            [`${eksConstructPath}/StateMachine/Role/DefaultPolicy/Resource`],
+            `${eksConstructPath}/StateMachine/Role/DefaultPolicy/Resource`,
             [
                 {
                     id: "AwsSolutions-IAM5",
@@ -212,9 +213,9 @@ export class RapidPipelineEKSNestedStack extends NestedStack {
 
         // aws-eks generates this cluster creation role; its wildcards are over the cluster's own
         // sub-resources, which do not exist until the cluster is created.
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             this,
-            [`${eksConstructPath}/EksCluster/Resource/CreationRole/DefaultPolicy/Resource`],
+            `${eksConstructPath}/EksCluster/Resource/CreationRole/DefaultPolicy/Resource`,
             [
                 {
                     id: "AwsSolutions-IAM5",

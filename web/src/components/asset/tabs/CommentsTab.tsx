@@ -6,7 +6,11 @@
 import React, { useEffect, useState, useRef } from "react";
 import { Box, Button, TextContent, Alert } from "@cloudscape-design/components";
 import { generateUUID } from "../../../common/utils/utils";
-import { fetchAllComments, fetchAsset, createComment } from "../../../services/APIService";
+import {
+    fetchAllComments,
+    fetchAssetWithStatus,
+    createComment,
+} from "../../../services/APIService";
 import JoditEditor from "jodit-react";
 import LoadingIcons from "react-loading-icons";
 import PopulateComments from "./comments/PopulateComments";
@@ -115,19 +119,18 @@ export const CommentsTab: React.FC<CommentsTabProps> = ({ assetId, databaseId, i
                     setAllComments([]);
                 }
 
-                if (assetId) {
+                if (assetId && databaseId) {
                     setLoading(true);
                     try {
                         const items = await fetchAllComments({
-                            assetId: assetId,
+                            databaseId,
+                            assetId,
                             showArchived: assetArchived,
                         });
                         if (items !== false && Array.isArray(items)) {
                             setReload(false);
                             setDisplayItemsWhileLoading(false);
-                            setAllComments(
-                                items.filter((item) => item.assetId.indexOf("#deleted") === -1)
-                            );
+                            setAllComments(items);
                         } else if (typeof items === "string" && items.includes("not found")) {
                             setError(
                                 `${Synonyms.Comments} data not found. The requested asset may have been deleted or you may not have permission to access it.`
@@ -176,12 +179,28 @@ export const CommentsTab: React.FC<CommentsTabProps> = ({ assetId, databaseId, i
             const loadAsset = async () => {
                 if (assetId && databaseId) {
                     try {
-                        const response = await fetchAsset({
+                        const [ok, response] = await fetchAssetWithStatus({
                             databaseId,
                             assetId,
                             showArchived: assetArchived,
                         });
-                        setAsset(response);
+                        if (ok && response && typeof response === "object") {
+                            setAsset(response);
+                        } else {
+                            // A failed read answers with its message, which is not the asset: the
+                            // comment would be filed against a made-up version.
+                            setAsset(null);
+                            const reason =
+                                typeof response === "string" && response
+                                    ? response
+                                    : "Unknown error";
+                            setError(`Failed to load ${Synonyms.asset} data: ${reason}`);
+                            showMessage({
+                                type: "error",
+                                message: `Failed to load ${Synonyms.asset} data: ${reason}`,
+                                dismissible: true,
+                            });
+                        }
                     } catch (error: any) {
                         console.error("Error fetching asset:", error);
                         setError(`Failed to load asset data: ${error.message || "Unknown error"}`);
@@ -252,25 +271,24 @@ export const CommentsTab: React.FC<CommentsTabProps> = ({ assetId, databaseId, i
             console.log("Using generated UUID as version ID:", versionId);
         }
 
-        const uuid = "x" + generateUUID();
-        const assetVersionIdAndCommentId = `${versionId}:${uuid}`;
-
         // call the API to post the comment
         setDisplayItemsWhileLoading(true);
         setLoading(true);
         setShowLoadingIcon(true);
         try {
+            // The API generates the comment id; the version the comment is about goes in the body
             const response = await createComment({
+                databaseId,
                 assetId,
-                assetVersionIdAndCommentId,
                 body: {
                     commentBody: content,
+                    assetVersionId: String(versionId),
                 },
             });
             console.log(response);
             // createComment resolves with [false, message] for a rejected request — a body over
-            // the API's length limit, a comment id that already exists, a permission denial — so
-            // the failure never reaches the catch below and has to be read off the result.
+            // the API's length limit, a permission denial — so the failure never reaches the catch
+            // below and has to be read off the result.
             if (response[0] === false) {
                 setShowLoadingIcon(false);
                 const reason = response[1] || "Unknown error";
@@ -390,7 +408,7 @@ export const CommentsTab: React.FC<CommentsTabProps> = ({ assetId, databaseId, i
                                                         <Button
                                                             data-testid="submitButton"
                                                             variant="primary"
-                                                            disabled={!assetId}
+                                                            disabled={!assetId || !asset?.assetId}
                                                         >
                                                             Submit
                                                         </Button>

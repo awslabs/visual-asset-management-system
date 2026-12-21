@@ -4,10 +4,10 @@
 import os
 import boto3
 import json
-import base64
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from common.timestamps import utc_now
+from common.pagingToken import bind_request, issue_token, read_token, InvalidPagingTokenError
 from typing import Dict, List, Optional, Tuple, Any
 from boto3.dynamodb.conditions import Key
 from boto3.dynamodb.types import TypeDeserializer
@@ -16,22 +16,32 @@ from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.constants import STANDARD_JSON_RESPONSE
-from common.s3MetadataKeys import VAMS_PRIMARY_TYPE_METADATA_KEY
+from common.s3MetadataKeys import VAMS_PRIMARY_TYPE_METADATA_KEY, decode_metadata_value
 from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
-    ALLOWED_PREVIEW_FILE_EXTENSIONS,
+    preview_file_has_allowed_extension,
     select_newest_preview_file,
 )
 from common.apiRoutes import API_ASSET_EXPORT
 from common.dynamoDbMetadataKeys import HIDDEN_FIELD_PREFIX
 from common.dynamodb import query_all_items, batch_get_items
+from common.assetLocations import (
+    contains, is_folder_location, normalize_base_prefix, normalize_location, relative_path_in,
+)
 from common.s3 import validateUnallowedFileExtensionAndContentType
 from common.validators import validate
 from common.s3 import region_routing_s3_client, bucket_region_fields, presigned_get_object_params
+from common.compliance.quarantineGuard import (
+    QuarantineBlockedResponse, check_quarantine_block, quarantine_refusal,
+)
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_file_download_bulk
+from customLogging.auditLogging import audited_handler, log_action, log_file_download_bulk
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
+from common.bucketOwnerMismatch import bucket_owner_mismatch_seen
+from common.fileAttribution import nested_locations_of_asset
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, commonHeaders, validation_error_message
 from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResponse
 from models.assetExport import (
@@ -100,11 +110,12 @@ buckets_table = dynamodb.Table(s3_asset_buckets_table_name)
 # carrying isBase64Encoded as literal text, so a compressed base64 body is not readable by a
 # client, and an inline body is additionally bounded by the 6 MB Lambda response limit.
 INLINE_RESPONSE_MAX_BYTES = 102400  # 100KB
-# Auxiliary-bucket prefix holding staged export payloads. The function's S3 put/get grant is
-# scoped to this prefix (ASSET_EXPORT_STAGING_PREFIX in
-# infra/lib/lambdaBuilder/assetFunctions.ts), so the two values move together.
-EXPORT_STAGING_PREFIX = "assetExports/"
-ALLOWED_PREVIEW_EXTENSIONS = ALLOWED_PREVIEW_FILE_EXTENSIONS
+# Auxiliary-bucket prefix holding staged export payloads. The function's S3 put/get grant and the
+# bucket's lifecycle expiry for staged payloads are scoped to this prefix
+# (ASSET_EXPORT_STAGING_PREFIX in infra/config/config.ts), so the two values move together. The
+# bucket's preview and viewer data sits under {databaseId}/, and the dot is a character no database
+# ID can contain, so the expiry on this prefix never reaches a database's auxiliary data.
+EXPORT_STAGING_PREFIX = "vams.assetExports/"
 # Concurrency cap for parallel per-asset export work. Bounds Lambda memory; not a data cap.
 MAX_PARALLEL_EXPORT_WORKERS = 10
 # Concurrency cap for the per-file S3 calls within one asset. The two pools multiply, so an
@@ -138,6 +149,7 @@ def get_default_bucket_details(bucketId: str) -> Dict:
             Limit=1
         )
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -145,11 +157,7 @@ def get_default_bucket_details(bucketId: str) -> Dict:
         if not bucket_name or not base_assets_prefix:
             raise VAMSGeneralErrorResponse("Database configuration invalid")
         
-        if not base_assets_prefix.endswith('/'):
-            base_assets_prefix += '/'
-
-        if base_assets_prefix.startswith('/'):
-            base_assets_prefix = base_assets_prefix[1:]
+        base_assets_prefix = normalize_base_prefix(base_assets_prefix)
 
         bucket_details = {
             'bucketId': bucket_id,
@@ -204,6 +212,9 @@ def get_asset_with_permissions(databaseId: str, assetId: str, operation: str, cl
         logger.exception(f"Error getting asset with permissions: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving asset")
 
+# The purpose an export continuation token is issued for, so it is read only by this export.
+EXPORT_TOKEN_PURPOSE = "assetExport"
+
 def create_pagination_token(last_index: int, asset_tree: List[Dict],
                             file_resume_after_key: Optional[str] = None) -> str:
     """Create pagination token
@@ -221,17 +232,15 @@ def create_pagination_token(last_index: int, asset_tree: List[Dict],
     }
     if file_resume_after_key:
         token_data['fileResumeAfterKey'] = file_resume_after_key
-    json_str = json.dumps(token_data)
-    return base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+    return issue_token(token_data, purpose=EXPORT_TOKEN_PURPOSE)
 
 def parse_pagination_token(token: str) -> Dict:
-    """Parse pagination token"""
-    try:
-        json_str = base64.b64decode(token.encode('utf-8')).decode('utf-8')
-        return json.loads(json_str)
-    except Exception as e:
-        logger.exception(f"Error parsing pagination token: {e}")
-        raise VAMSGeneralErrorResponse("Invalid pagination token format")
+    """Read a pagination token this export issued for this caller and asset (common.pagingToken).
+    Any other token is answered 400 "Invalid pagination token"."""
+    token_data = read_token(token, purpose=EXPORT_TOKEN_PURPOSE)
+    if not isinstance(token_data, dict):
+        raise InvalidPagingTokenError()
+    return token_data
 
 def stage_export_payload(payload_bytes: bytes, databaseId: str, assetId: str) -> str:
     """Write an export payload to the auxiliary bucket and return a presigned URL for it"""
@@ -780,6 +789,45 @@ def get_asset_version_info(databaseId: str, assetId: str, versionId: str) -> Opt
         logger.warning(f"Error getting version info for {databaseId}:{assetId} version {versionId}: {e}")
         return None
 
+def version_entry_key(file_key) -> str:
+    """The key a version entry is compared and deduplicated by: its path with exactly one leading '/'
+    removed, the key's part after the asset's location. The same rule as assetVersions.version_entry_key:
+    'x' and the legacy '/x' name one file, '//x' names the key with an empty segment after the location."""
+    file_key = str(file_key or '')
+    return file_key[1:] if file_key.startswith('/') else file_key
+
+
+def stored_version_entry_key(file_key) -> str:
+    """The form a version entry is stored and handed out in ('x', or '//x' for a key whose first segment
+    after the location is empty), as assetVersions.stored_version_entry_key."""
+    key = version_entry_key(file_key)
+    return '/' + key if key.startswith('/') else key
+
+
+def names_no_file(file_key) -> bool:
+    """Whether a version entry's key is made only of '/' (or is empty): the asset root, not a file."""
+    return not str(file_key or '').strip('/')
+
+
+def collapse_version_entries(items: List[Dict]) -> List[Dict]:
+    """The rows of an asset version's files, one per file, keyed by version_entry_key.
+
+    A version a file list created before #1795 can name one file both as '/a.txt' and 'a.txt' (D1),
+    and can hold a '/' row that names no file. The row stored in the current form
+    (stored_version_entry_key) wins, the first one read otherwise, and a row that names no file is
+    left out. '//a.txt' is another file and stays its own entry.
+    """
+    chosen: Dict[str, Dict] = {}
+    for item in items:
+        stored_key = str(item.get('fileKey') or '')
+        if names_no_file(stored_key):
+            continue
+        relative_key = version_entry_key(stored_key)
+        if relative_key not in chosen or stored_key == stored_version_entry_key(stored_key):
+            chosen[relative_key] = item
+    return list(chosen.values())
+
+
 def get_asset_file_versions(databaseId: str, assetId: str, assetVersionId: str) -> Optional[Dict]:
     """Get file versions for a specific asset version using the table PK (databaseId:assetId:assetVersionId is now the table PK)
 
@@ -805,10 +853,12 @@ def get_asset_file_versions(databaseId: str, assetId: str, assetVersionId: str) 
         if not items:
             return None
 
+        # The key is handed out in the form new entries are stored in (stored_version_entry_key), once
+        # per file; an entry stored before #1795 can carry a leading slash ('/x' for 'x').
         files = []
-        for item in items:
+        for item in collapse_version_entries(items):
             file_info = {
-                'relativeKey': item.get('fileKey'),
+                'relativeKey': stored_version_entry_key(item.get('fileKey')),
                 'versionId': item.get('versionId'),
                 'size': item.get('size'),
                 'lastModified': item.get('lastModified'),
@@ -829,7 +879,7 @@ def get_asset_file_versions(databaseId: str, assetId: str, assetVersionId: str) 
 
 def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
                   start_after_key: Optional[str] = None,
-                  exclude_folders: bool = False) -> List[Dict]:
+                  exclude_folders: bool = False, nested=None) -> List[Dict]:
     """List the current version of every object under an asset prefix
 
     A single paginated list_object_versions walk carries VersionId inline for each key, so the
@@ -851,14 +901,21 @@ def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
             root marker, which is why the export was returning exactly one fewer file than requested
             at every page size.
 
+        nested: The asset's ``NestedLocations``. A key another asset's location holds is that asset's
+            file, not this asset's: it is left out before it is built or counted against
+            `max_objects`, as every file route leaves it out.
+
     Returns:
         List of file dictionaries in S3 key order.
     """
     files = []
 
     try:
-        if not prefix.endswith('/'):
-            prefix = prefix + '/'
+        # The listing prefix is the location key without a stored leading '/', the keys uploads write and the
+        # file routes act on (#2240); a single-file location also matches keys that only share its
+        # characters, so each listed key is kept only when the location holds it
+        location = prefix = normalize_location(prefix)
+        single_file = not is_folder_location(location)
 
         list_kwargs = {'Bucket': bucket, 'Prefix': prefix, 'MaxKeys': S3_LISTING_PAGE_SIZE}
         if start_after_key:
@@ -884,6 +941,12 @@ def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
                 if start_after_key and key <= start_after_key:
                     continue
 
+                if single_file and not contains(location, key):
+                    continue
+
+                if nested is not None and not nested.keep(key):
+                    continue
+
                 is_folder = key.endswith('/')
 
                 # Dropped before the row is built, so it is neither returned nor counted against
@@ -892,10 +955,12 @@ def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
                     continue
 
                 relative_path = key
-                if relative_path.startswith(prefix):
-                    relative_path = relative_path[len(prefix):]
-                    if not relative_path.startswith('/'):
-                        relative_path = '/' + relative_path
+                if single_file:
+                    relative_path = relative_path_in(location, key)
+                elif relative_path.startswith(prefix):
+                    # One '/' added after the folder, so a key with an empty segment right after it is
+                    # '//x', the path that names it (#1977)
+                    relative_path = relative_path_in(location, relative_path) or '/' + relative_path[len(prefix):]
 
                 item = {
                     'fileName': os.path.basename(key),
@@ -931,6 +996,9 @@ def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
 
     except Exception as e:
         logger.exception(f"Error listing S3 files: {e}")
+        # A listing S3 refused on the bucket owner is not an empty asset: the export answers the 403
+        if bucket_owner_mismatch_seen():
+            raise
 
     return files
 
@@ -951,7 +1019,7 @@ def enrich_files_with_primary_type(bucket: str, files: List[Dict]) -> None:
         try:
             version_info = s3_client.head_object(Bucket=bucket, Key=file_item['key'])
             metadata = version_info.get('Metadata', {})
-            primary_type = metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, '')
+            primary_type = decode_metadata_value(metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, ''))
             file_item['primaryType'] = primary_type if primary_type else None
         except Exception as e:
             logger.warning(f"Error getting object metadata for {file_item['key']}: {e}")
@@ -1037,10 +1105,11 @@ def generate_presigned_url(bucket: str, key: str, version_id: str) -> Optional[s
         if version_id and version_id != 'null':
             params['VersionId'] = version_id
 
-        # SVG keys get the image/svg+xml type and an attachment disposition (common.s3)
+        # A download URL saves the file under its own name (an attachment disposition); SVG keys
+        # also get the image/svg+xml type (common.s3)
         url = s3_client.generate_presigned_url(
             'get_object',
-            Params=presigned_get_object_params(params),
+            Params=presigned_get_object_params(params, attachment=True),
             ExpiresIn=int(presigned_url_timeout)
         )
         
@@ -1092,11 +1161,8 @@ def get_base_file_for_preview(preview_file_path: str) -> str:
     return preview_file_path.split(PREVIEW_FILE_PATTERN)[0]
 
 def is_allowed_preview_extension(file_path: str) -> bool:
-    """Check if a preview file has an allowed extension"""
-    if PREVIEW_FILE_PATTERN in file_path:
-        extension = '.' + file_path.split(PREVIEW_FILE_PATTERN)[1]
-        return extension.lower() in ALLOWED_PREVIEW_EXTENSIONS
-    return False
+    """Check if a preview file has an allowed extension (after each .previewFile. marker)"""
+    return preview_file_has_allowed_extension(file_path)
 
 def spends_file_budget(file: Dict, include_folders: bool = False) -> bool:
     """Whether a listed row costs the caller one unit of `maxFiles`.
@@ -1286,6 +1352,12 @@ def process_asset_batch(
         asset["object__type"] = "asset"
         # Default deny: only authorize if enforcer exists AND grants access
         if casbin_enforcer and casbin_enforcer.enforce(asset, "GET"):
+            # Single choke point for the quarantine block: every asset whose files are about to
+            # be signed passes here once, after its Tier-2 check. A quarantined asset without a
+            # granted exception fails the whole export before any presigned GET URL is minted.
+            # An export that mints no file URLs delivers no file bytes and is not blocked.
+            if request_model.generatePresignedUrls:
+                check_quarantine_block(asset_info['databaseId'], asset_info['assetId'])
             authorized_assets[position] = (asset_info, asset)
         else:
             logger.warning(f"Permission denied for asset {asset_info['assetId']}")
@@ -1304,9 +1376,13 @@ def process_asset_batch(
         asset_info, asset = authorized_assets[position]
         bucket_details = get_default_bucket_details(asset['bucketId'])
         asset_location_key = asset.get('assetLocation', {}).get('Key', '')
+        # Files a nested asset's location holds are that asset's: they are neither listed nor signed here
+        nested = nested_locations_of_asset(asset_table, buckets_table, asset, bucket_details['bucketName'],
+                                           asset_location_key, asset_table_name=asset_storage_table_name)
         files = list_s3_files(
             bucket_details['bucketName'],
             asset_location_key,
+            nested=nested,
             max_objects=file_budget,
             start_after_key=start_after_key if position == 0 else None,
             # Folders the request is going to discard must not be counted against the budget the
@@ -1331,10 +1407,17 @@ def process_asset_batch(
                 position = futures[future]
                 try:
                     listings[position] = future.result()
+                except BucketNotConnectedError:
+                    # The asset's bucket registration is not connected: the export answers the 409 (D3),
+                    # never an empty page
+                    raise
                 except Exception as e:
                     logger.exception(
                         f"Error listing files for asset "
                         f"{authorized_assets[position][0]['assetId']}: {e}")
+                    if bucket_owner_mismatch_seen():
+                        # The route's error answer becomes the owner-mismatch 403, never an empty page
+                        raise
                     resolved_positions.add(position)
 
         # Counted in budget-spending files, matching the ceiling the listing itself applies. Counting
@@ -1424,7 +1507,8 @@ def process_asset_batch(
                             'value': None if value is None else str(value)
                         }
 
-            asset_location_key = asset.get('assetLocation', {}).get('Key', '')
+            # Without a stored leading '/', as the listing reads it, so each preview maps to its path (#2240)
+            asset_location_key = normalize_location(asset.get('assetLocation', {}).get('Key', ''))
 
             # Download URLs are issued only for a distributable asset, the same check the
             # dedicated download routes make before signing anything.
@@ -1495,8 +1579,9 @@ def process_asset_batch(
             # Process each base file
             export_files = []
             for file in base_files_list:
-                # Check version mismatch
-                relative_key = file['relativePath'].lstrip('/')
+                # Check version mismatch. The entry is looked up in its stored form, so '//x.glb' reads its
+                # own entry, not the entry 'x.glb' of the other file '/x.glb'
+                relative_key = stored_version_entry_key(file['relativePath'])
                 matching_version = file_version_lookup.get(relative_key)
 
                 if file['isFolder']:
@@ -1565,12 +1650,10 @@ def process_asset_batch(
                 if not file['isFolder']:
                     base_file_key = file['key']
                     top_preview = select_newest_preview_file(preview_lookup.get(base_file_key, []))
+                    # The path the file list gives the preview key, so '{location}//x.glb.previewFile.png'
+                    # is '//x.glb.previewFile.png', not the preview path of the other file '/x.glb'
                     if top_preview:
-                        if top_preview.startswith(asset_location_key):
-                            preview_relative = top_preview[len(asset_location_key):]
-                            if not preview_relative.startswith('/'):
-                                preview_relative = '/' + preview_relative
-                            preview_file_path = preview_relative
+                        preview_file_path = relative_path_in(asset_location_key, top_preview) or ''
 
                 export_file = {
                     'fileName': file['fileName'],
@@ -1843,6 +1926,12 @@ def export_assets(
 # Request Handlers
 #######################
 
+
+def _exported_files(asset) -> List:
+    files = asset.get('files') if isinstance(asset, dict) else getattr(asset, 'files', None)
+    return files if isinstance(files, list) else []
+
+
 def handle_post_export(event, context) -> APIGatewayProxyResponseV2:
     """Handle POST /export requests"""
     try:
@@ -1908,6 +1997,12 @@ def handle_post_export(event, context) -> APIGatewayProxyResponseV2:
             event
         )
         
+        exported = response_data.get('assets') or []
+        log_action(event, "assetExport", database_id=path_params['databaseId'], asset_id=path_params['assetId'],
+                   item_count=len(exported),
+                   file_count=sum(len(_exported_files(asset)) for asset in exported),
+                   request_parameters=request_model.dict(exclude_none=True))
+
         # Deliver inline, or redirect to a presigned URL when the payload is too large
         return build_export_response(
             response_data,
@@ -1922,6 +2017,11 @@ def handle_post_export(event, context) -> APIGatewayProxyResponseV2:
         return authorization_error(event=event)
     except VAMSAssetNotFoundResponse:
         return general_error(status_code=404, body={'message': 'Asset not found'}, event=event)
+    except QuarantineBlockedResponse as refusal:
+        # An expected refusal: one INFO line, no traceback (D174).
+        return quarantine_refusal(refusal, event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -1933,10 +2033,13 @@ def handle_post_export(event, context) -> APIGatewayProxyResponseV2:
 # Lambda Handler
 #######################
 
+
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for asset export operations"""
     global claims_and_roles, bucket_cache
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     # Clear bucket cache for each new request
     bucket_cache = {}
@@ -1965,6 +2068,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except QuarantineBlockedResponse as refusal:
+        # An expected refusal: one INFO line, no traceback (D174).
+        return quarantine_refusal(refusal, event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

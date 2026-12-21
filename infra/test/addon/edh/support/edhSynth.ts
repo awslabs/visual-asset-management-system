@@ -26,7 +26,7 @@ export function enableEdh(c: any): void {
     const edh = c.app.addons.useEdhWorkstations;
     edh.enabled = true;
     edh.edhApiEndpoint = "https://internal-edh.example.internal";
-    edh.edhAdminApiKeySecretArn = `arn:${c.env.partition}:secretsmanager:${c.env.region}:${ACCOUNT}:secret:edh-root-AbCdEf`;
+    edh.edhAdminApiKeySecretArn = `arn:${c.env.partition}:secretsmanager:${c.env.region}:${ACCOUNT}:secret:edh-root-AbCdEf`; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     edh.edhApiCaBundleSecretArn = "";
     edh.edhApiTlsServerName = "";
     edh.edhClusterId = "edh-t1";
@@ -63,6 +63,16 @@ export function enableEdhAmiBuilds(c: any): void {
     edh.amiBuilds.includeShippedRecipes = true;
     edh.amiBuilds.buildSubnetId = "";
     edh.predefinedImages.amiRecipes = [];
+}
+
+/**
+ * EDH Workstations hybrid with `lambdaSubnets` "private": the Lambdas that call EDH run in the private
+ * subnets, and the VPC that VAMS creates gains its public and private subnets and NAT gateways. No
+ * pipeline that needs private subnets is on in the shipped templates, so the add-on is what adds them.
+ */
+export function enableEdhPrivateSubnets(c: any): void {
+    enableEdh(c);
+    c.app.addons.useEdhWorkstations.lambdaSubnets = "private";
 }
 
 /** Construct id of the EDH Workstations nested stack; the add-on's template keys contain it. */

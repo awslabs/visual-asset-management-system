@@ -18,6 +18,9 @@ SYSTEM_RECORD_REFUSALS: FrozenSet[str] = frozenset({
     "System workflows cannot be archived or restored through the API; the deployment owns them.",
     "Templates of system pipelines cannot be added or deleted.",
     "Triggers of system workflows cannot be added or deleted.",
+    # A compliance schema save whose pipeline rule uses a system pipeline or workflow.
+    ("A pipeline rule cannot use a system pipeline. To require the generated metadata, add a metadata "
+     "rule on its genai_* fields."),
 })
 
 # (prefix, suffix) of each message that names the refused field between them.
@@ -44,3 +47,15 @@ def is_system_record_refusal(error: object) -> bool:
             if _FIELD_NAME.fullmatch(field):
                 return True
     return False
+
+
+def system_runs_hidden_hint(workflow_id=None, workflow_database_id=None) -> str:
+    """The text-mode line an execution list prints when the service hid system workflow runs.
+
+    The service shows a system workflow's runs by default only when the list is filtered to ONE
+    workflow, which takes both -w and --workflow-database-id. With -w alone it is not, so the hint
+    names the missing option as well as --include-system."""
+    if workflow_id and not workflow_database_id:
+        return ("System workflow runs hidden; add --include-system to list them, or add "
+                "--workflow-database-id to filter to that one workflow.")
+    return "System workflow runs hidden; add --include-system to list them."

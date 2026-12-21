@@ -11,6 +11,8 @@
  * line, so the checks hold when steps move between jobs.
  */
 
+import { createHash } from "crypto";
+
 import { exists, read } from "../docs/support/docsText";
 
 const CI = ".github/workflows/ci.yml";
@@ -118,6 +120,15 @@ const PYTHON_BUILT_FOR_EVERY_UBUNTU_IMAGE = [
  * A pinned release must be on the list. A minor-only version (`3.13`) resolves to that minor's
  * newest release in the manifest, so it needs one release of that minor on the list.
  */
+/**
+ * Python releases the same manifest has windows x64 and macOS (arm64 and x64) builds for, read on
+ * 2026-12-10. Release 3.12.x has none for either system, so the desktop job runs 3.13. It is the one job
+ * allowed off Ubuntu: `vamsiamroles-desktop-test` runs the offline suite of tools/VamsIamRoles there, because
+ * that tool is run by IAM teams on any desktop system. Every other job is still checked against the Ubuntu list.
+ */
+const PYTHON_BUILT_FOR_DESKTOP_IMAGES = ["3.13.13", "3.13.14", "3.13.15", "3.13.16", "3.13.17"];
+const DESKTOP_JOB = "vamsiamroles-desktop-test";
+
 const hasBuildOnEveryUbuntuImage = (version: string): boolean =>
     /^\d+\.\d+\.\d+$/.test(version)
         ? PYTHON_BUILT_FOR_EVERY_UBUNTU_IMAGE.includes(version)
@@ -150,17 +161,23 @@ describe("CI workflow", () => {
         expect(pytestRuns.length).toBe(1);
         expect(pytestRuns[0]).toMatch(/(^|\s)-n auto(\s|$)/);
         expect(pytestRuns[0]).toMatch(/(^|\s)--dist loadfile(\s|$)/);
-        expect(read("backend/requirements-dev.txt")).toMatch(/^pytest-xdist==\d+\.\d+\.\d+ ;/m);
+        expect(read("backend/requirements-dev.txt")).toMatch(/^pytest-xdist==\d+\.\d+\.\d+(\s|$)/m);
     });
 
-    test("push and pull_request both filter on main, release, development and development-*", () => {
+    test("push and pull_request both filter on main, release, support, development and development-*", () => {
         const filters = [...text.matchAll(/^\s+branches:\s*\[(.*)\]\s*$/gm)].map((m) =>
             m[1].split(",").map((b) => b.trim().replace(/^"|"$/g, ""))
         );
         expect(filters.length).toBe(2);
         filters.forEach((branches) => {
             expect(branches).toEqual(
-                expect.arrayContaining(["main", "release/**", "development", "development-*"])
+                expect.arrayContaining([
+                    "main",
+                    "release/**",
+                    "support/**",
+                    "development",
+                    "development-*",
+                ])
             );
         });
     });
@@ -174,6 +191,44 @@ describe("CI workflow", () => {
     test("the infra shards install the root packages the docs prettier test resolves", () => {
         const infraJob = /^ {4}infra-test:\n([\s\S]*?)\n {4}\S/m.exec(text)?.[1] ?? "";
         expect(infraJob).toMatch(/- name: Npm ci root directory\n\s+run: npm ci/);
+    });
+
+    describe("documentation site build", () => {
+        const docsJob = (): string =>
+            /^ {4}docs-build:\n([\s\S]*?)(?=\n {4}\S|$(?![\s\S]))/m.exec(text)?.[1] ?? "";
+
+        test("the site fails its build on a broken link or anchor (control: why CI builds it)", () => {
+            const config = read("documentation/docusaurus-site/docusaurus.config.ts");
+            expect(config).toMatch(/onBrokenLinks: "throw"/);
+            expect(config).toMatch(/onBrokenAnchors: "throw"/);
+        });
+
+        test("a CI job installs and builds the site from its own directory", () => {
+            const job = docsJob();
+            expect(job).toMatch(
+                /working-directory: documentation\/docusaurus-site\n\s+run: npm ci$/m
+            );
+            expect(job).toMatch(
+                /working-directory: documentation\/docusaurus-site\n\s+run: npm run build$/m
+            );
+        });
+
+        test("the build job skips pushes to main and release/**, where docs.yml builds the site", () => {
+            const condition = /^\s+if:\s*(.*)$/m.exec(docsJob())?.[1] ?? "";
+            expect(condition).toContain(
+                "!(github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')))"
+            );
+            // Control: docs.yml really is the build on those branches.
+            const docs = read(".github/workflows/docs.yml");
+            expect(docs).toMatch(/push:\n\s+branches:\n\s+- main\n\s+- "release\/\*"/);
+        });
+
+        test("the build job deploys nothing and keeps the read-only token", () => {
+            const job = docsJob();
+            expect(job).not.toBe("");
+            expect(job).not.toMatch(/gh-pages|permissions:/);
+            expect(text).toMatch(/^permissions:\n\s+contents: read$/m);
+        });
     });
 
     describe("infra type check", () => {
@@ -205,27 +260,50 @@ describe("CI workflow", () => {
     });
 
     describe("Python setup", () => {
-        const versions = setupPythonVersions(text);
+        const desktopJob =
+            new RegExp(`^ {4}${DESKTOP_JOB}:\\n[\\s\\S]*?(?=\\n {4}\\S|$(?![\\s\\S]))`, "m").exec(
+                text
+            )?.[0] ?? "";
+        // Every check below except the desktop one runs on the workflow without that job.
+        const ubuntuText = text.replace(desktopJob, "");
+        const versions = setupPythonVersions(ubuntuText);
 
         test("every setup-python step is found and sets python-version (control)", () => {
             expect(versions.length).toBeGreaterThan(0);
             expect(versions.length).toBe(
-                (text.match(/uses:\s*actions\/setup-python@/g) ?? []).length
+                (ubuntuText.match(/uses:\s*actions\/setup-python@/g) ?? []).length
             );
             versions.forEach((version) => expect(version).toMatch(/\S/));
         });
 
         test("every job runs on an Ubuntu image the recorded build list covers", () => {
-            const images = [...text.matchAll(/^\s+runs-on:\s*(\S+)\s*$/gm)].map((m) => m[1]);
+            const images = [...ubuntuText.matchAll(/^\s+runs-on:\s*(\S+)\s*$/gm)].map((m) => m[1]);
             expect(images.length).toBeGreaterThan(0);
             // A runs-on that is not a single literal label (a matrix expression, a list, a label
             // array) is not read above, so it would pass unchecked; every runs-on must be read.
-            expect(images.length).toBe((text.match(/^\s+runs-on:/gm) ?? []).length);
+            expect(images.length).toBe((ubuntuText.match(/^\s+runs-on:/gm) ?? []).length);
             images.forEach((image) => {
                 expect(["ubuntu-latest", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04"]).toContain(
                     image
                 );
             });
+        });
+
+        test("the one desktop job runs a matrix of Windows and macOS images on a recorded Python release", () => {
+            expect(desktopJob).not.toBe("");
+            expect(desktopJob).toMatch(/^\s+runs-on: \$\{\{ matrix\.os \}\}$/m);
+            const os = /^\s+os: \[([^\]]*)\]$/m.exec(desktopJob)?.[1] ?? "";
+            const images = os.split(",").map((image) => image.trim());
+            expect(images.length).toBeGreaterThan(0);
+            images.forEach((image) => expect(["windows-latest", "macos-latest"]).toContain(image));
+            const [version, ...more] = setupPythonVersions(desktopJob);
+            expect(more).toEqual([]);
+            expect(PYTHON_BUILT_FOR_DESKTOP_IMAGES).toContain(version);
+            // The suite is the one the Ubuntu job runs: same command, same directory.
+            expect(desktopJob).toContain("working-directory: tools/VamsIamRoles");
+            expect(desktopJob).toContain("python -m unittest discover -s tests -v");
+            // Control: the exemption covers this job only, so it grants nothing to another job.
+            expect(text.match(/^\s+runs-on:\s*\$\{\{/gm) ?? []).toHaveLength(1);
         });
 
         test("every setup-python version has a build on every Ubuntu runner image", () => {
@@ -247,7 +325,92 @@ describe("CI workflow", () => {
         });
     });
 
+    describe("Python dependency audit", () => {
+        const auditJob =
+            /^ {4}python-dependency-audit:\n([\s\S]*?)(?=\n {4}\S|$(?![\s\S]))/m.exec(text)?.[1] ??
+            "";
+        const script = read(".github/scripts/python_dependency_audit.py");
+
+        test("the job exists, carries the release-head guard and grants no extra permissions", () => {
+            expect(auditJob).not.toBe("");
+            expect(auditJob).toContain(
+                "if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')) }}"
+            );
+            expect(auditJob).not.toMatch(/permissions:/);
+        });
+
+        test("uv is installed by a SHA-pinned setup-uv at an exact version with its checksum", () => {
+            expect(auditJob).toMatch(
+                /uses: astral-sh\/setup-uv@[0-9a-f]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+version: "\d+\.\d+\.\d+"\n\s+checksum: [0-9a-f]{64}\b/
+            );
+            expect(auditJob).toMatch(/enable-cache: false/);
+        });
+
+        test("pip-audit runs at an exact version through the audit script", () => {
+            expect(auditJob).toMatch(/PIP_AUDIT_VERSION: "\d+\.\d+\.\d+"/);
+            expect(runCommands(auditJob)).toContain(
+                "python .github/scripts/python_dependency_audit.py"
+            );
+        });
+
+        test("the job checks .grype.yaml against the allowlist before the audit", () => {
+            const commands = runCommands(auditJob);
+            const check = commands.indexOf("python .github/scripts/grype_ignore_check.py");
+            expect(check).toBeGreaterThanOrEqual(0);
+            expect(check).toBeLessThan(
+                commands.indexOf("python .github/scripts/python_dependency_audit.py")
+            );
+        });
+
+        test("the script finds the projects with git ls-files, not a hand-kept list", () => {
+            expect(script).toContain('["git", "ls-files", "-z"]');
+            expect(script).toContain('os.path.basename(p) == "uv.lock"');
+        });
+
+        test("the script checks each lock, regenerates each export and audits strictly", () => {
+            expect(script).toContain('["uv", "lock", "--check"]');
+            expect(script).toContain('["uv", "export"] + flags');
+            expect(script).toMatch(/"--no-deps", "--disable-pip", "--strict"/);
+            // A cached advisory response must not stand in for the live service.
+            expect(script).toContain('tempfile.mkdtemp(prefix="pip-audit-cache-")');
+        });
+
+        test("a requirements file beside a lock that is not a uv export fails the audit", () => {
+            expect(script).toContain(
+                'REQUIREMENTS_FILE = re.compile(r"^requirements[^/]*\\.(txt|lock)$")'
+            );
+            expect(script).toContain("is not a uv export");
+            // Every group and extra of the lock is audited too, and the rangedInputs list is validated.
+            expect(script).toContain('"--all-extras"');
+            expect(script).toContain("check_ranged_inputs(root, tracked, set(lock_dirs))");
+        });
+
+        test("annotations escape %, CR and LF, and package names compare PEP 503-normalised", () => {
+            expect(script).toContain(
+                '.replace("%", "%25").replace("\\r", "%0D").replace("\\n", "%0A")'
+            );
+            expect(script).toContain('re.sub(r"[-_.]+", "-", str(name)).lower()');
+            // One helper writes every annotation, so none bypasses the escaping.
+            expect(script.match(/::error/g) ?? []).toHaveLength(1);
+        });
+    });
+
     describe("pipeline and VamsMCP suites", () => {
+        test("the 3D Basic golden job builds the image through its runner script", () => {
+            expect(runCommands(job("conversion-3dbasic-golden")).join("\n")).toContain(
+                "backendPipelines/conversion/3dBasic/lambdaContainer/tests/golden/run_golden.sh"
+            );
+        });
+
+        test("the 3D Basic golden job also runs the suite on the Batch target", () => {
+            const golden = job("conversion-3dbasic-golden");
+            expect(golden).toMatch(/GOLDEN_TARGET: batch/);
+            expect(golden).toMatch(/timeout-minutes: 30\n/);
+            expect(
+                runCommands(golden).filter((command) => command.includes("run_golden.sh"))
+            ).toHaveLength(2);
+        });
+
         const job = (name: string): string =>
             new RegExp(`^ {4}${name}:\\n([\\s\\S]*?)(?=\\n {4}\\S|$(?![\\s\\S]))`, "m").exec(
                 text
@@ -267,6 +430,16 @@ describe("CI workflow", () => {
             expect(read("backendPipelines/ci/pipeline_tests.py")).toMatch(/^GROUP_COUNT = 3$/m);
         });
 
+        test("the pipeline test jobs install the pinned uv before the runner builds environments with it", () => {
+            const pipelines = job("pipelines-test");
+            const uv = pipelines.indexOf("astral-sh/setup-uv@");
+            const run = pipelines.indexOf("python backendPipelines/ci/pipeline_tests.py run");
+            expect(uv).toBeGreaterThanOrEqual(0);
+            expect(run).toBeGreaterThan(uv);
+            expect(pipelines).toContain('version: "0.13.8"');
+            expect(read("backendPipelines/ci/pipeline_tests.py")).toContain('[uv, "venv"');
+        });
+
         test("each pipeline group installs the system packages the runner names, before its tests", () => {
             const pipelines = job("pipelines-test");
             const install = pipelines.indexOf(
@@ -284,17 +457,24 @@ describe("CI workflow", () => {
             );
         });
 
-        test("the VamsMCP suite installs VamsCLI before itself, then runs pytest", () => {
-            const commands = runCommands(job("vamsmcp-test"));
-            const cli = commands.indexOf("pip install -e ../VamsCLI");
-            const mcp = commands.indexOf('pip install -e ".[dev]"');
-            expect(cli).toBeGreaterThanOrEqual(0);
-            expect(mcp).toBeGreaterThan(cli);
-            expect(commands.some((command) => /^pytest\b/.test(command))).toBe(true);
+        test("the VamsCLI and VamsMCP suites install from their uv.lock, then run pytest", () => {
+            const uvSetup =
+                /uses: astral-sh\/setup-uv@[0-9a-f]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+version: "\d+\.\d+\.\d+"\n\s+checksum: [0-9a-f]{64}\b/;
+            ["vamscli-test", "vamsmcp-test"].forEach((name) => {
+                const body = job(name);
+                expect(body).toMatch(uvSetup);
+                const commands = runCommands(body);
+                const sync = commands.indexOf("uv sync --frozen --extra dev --python 3.12");
+                expect(sync).toBeGreaterThanOrEqual(0);
+                // The venv goes on PATH, so the pytest steps below run in the locked environment.
+                expect(commands).toContain('echo "$PWD/.venv/bin" >> "$GITHUB_PATH"');
+                expect(commands.some((command) => /^pytest\b/.test(command))).toBe(true);
+                expect(commands.some((command) => /pip install/.test(command))).toBe(false);
+            });
         });
 
-        test("both jobs carry a timeout", () => {
-            ["pipelines-test", "vamsmcp-test"].forEach((name) => {
+        test("the suite jobs and the 3D Basic golden job carry a timeout", () => {
+            ["pipelines-test", "vamsmcp-test", "conversion-3dbasic-golden"].forEach((name) => {
                 expect(job(name)).toMatch(/^ {8}timeout-minutes: \d+$/m);
             });
         });
@@ -466,13 +646,16 @@ describe("CI workflow", () => {
 
             // A suppression pinned to a line matches nothing once the file gains lines above it,
             // and the finding is reported again. Each pinned range must still hold a value of the
-            // kind its rule detects.
+            // kind its rule detects, and a detect-secrets entry must still hold the value that was
+            // reviewed: `value_sha1_prefix` records the first 8 characters of the SHA-1
+            // detect-secrets reports for it (`hashed_secret`), never the value.
             describe("line-pinned suppressions", () => {
                 type Suppression = {
                     rule_id: string;
                     path?: string;
                     line_start?: number;
                     line_end?: number;
+                    value_sha1_prefix?: string;
                     reason?: string;
                 };
                 const block = config.slice(config.indexOf("\n    suppressions:\n"));
@@ -489,6 +672,7 @@ describe("CI workflow", () => {
                             path: field("path"),
                             line_start: start === undefined ? undefined : Number(start),
                             line_end: end === undefined ? undefined : Number(end),
+                            value_sha1_prefix: field("value_sha1_prefix")?.replace(/^"|"$/g, ""),
                             reason: field("reason"),
                         };
                     });
@@ -534,6 +718,95 @@ describe("CI workflow", () => {
                                 `${where}: no matching value; lines read ${JSON.stringify(text)}`
                             );
                         }
+                    });
+                    expect(failures).toEqual([]);
+                });
+
+                // The strings on a line that detect-secrets can report as the secret of a rule. It
+                // hashes the secret as UTF-8 with SHA-1, so the reviewed value is on the line when
+                // one of these has the recorded hash. Hex and base64 findings are a whole run of
+                // the rule's character set, a basic-auth finding is the password of the URL, and a
+                // keyword finding is the value after the keyword, which is a quoted string, a run
+                // without separators, the rest of the line after `=` or `:`, or the text between
+                // two quote characters.
+                const candidates = (rule: string, lines: string[]): string[] => {
+                    const found = new Set<string>();
+                    lines.forEach((raw) => {
+                        const line = raw.replace(/\r$/, "");
+                        const add = (pattern: RegExp, group = 0) => {
+                            for (const m of line.matchAll(pattern)) {
+                                if (m[group]) {
+                                    found.add(m[group]);
+                                }
+                            }
+                        };
+                        if (rule === "SECRET-HEX-HIGH-ENTROPY-STRING") {
+                            add(/[0-9a-fA-F]+/g);
+                        } else if (rule === "SECRET-BASE64-HIGH-ENTROPY-STRING") {
+                            add(/[A-Za-z0-9+/=_-]+/g);
+                        } else if (rule === "SECRET-BASIC-AUTH-CREDENTIALS") {
+                            add(/:\/\/[^\s:@/]+:([^\s:@/]+)@/g, 1);
+                        } else {
+                            add(/[^\s"'`,;()<>[\]{}]+/g);
+                            add(/[=:]\s*(\S.*?)\s*$/g, 1);
+                            const quotes = [...line.matchAll(/["'`]/g)].map(
+                                (m) => m.index as number
+                            );
+                            quotes.forEach((from, i) =>
+                                quotes.slice(i + 1).forEach((to) => {
+                                    if (to > from + 1) {
+                                        found.add(line.slice(from + 1, to));
+                                    }
+                                })
+                            );
+                        }
+                    });
+                    return [...found];
+                };
+                const sha1Prefix = (value: string) =>
+                    createHash("sha1").update(value, "utf8").digest("hex").slice(0, 8);
+                const hashed = pinned.filter((s) => s.rule_id in tokens);
+
+                test("the value hash is the SHA-1 detect-secrets reports (control)", () => {
+                    // SHA-1 of the UTF-8 string, as PotentialSecret.hash_secret computes it.
+                    expect(sha1Prefix("abc")).toBe("a9993e36");
+                    expect(
+                        candidates("SECRET-HEX-HIGH-ENTROPY-STRING", ['"id": "0123abcd"'])
+                    ).toContain("0123abcd");
+                    expect(hashed.length).toBeGreaterThan(0);
+                });
+
+                test("each pinned detect-secrets entry records the hash of its reviewed value", () => {
+                    const malformed = hashed
+                        .filter(
+                            (s) => !/^[0-9a-f]{8}( [0-9a-f]{8})*$/.test(s.value_sha1_prefix ?? "")
+                        )
+                        .map((s) => `${s.path}:${s.line_start} (${s.rule_id})`);
+                    expect(malformed).toEqual([]);
+                });
+
+                test("each pinned range still holds the value that was reviewed", () => {
+                    const failures: string[] = [];
+                    hashed.forEach((s) => {
+                        const start = s.line_start as number;
+                        const end = s.line_end ?? start;
+                        if (!exists(s.path as string) || !s.value_sha1_prefix) {
+                            return; // reported by the tests above
+                        }
+                        const text = read(s.path as string)
+                            .split("\n")
+                            .slice(start - 1, end);
+                        const present = new Set(candidates(s.rule_id, text).map(sha1Prefix));
+                        s.value_sha1_prefix
+                            .split(" ")
+                            .filter((prefix) => !present.has(prefix))
+                            .forEach((prefix) =>
+                                failures.push(
+                                    `${s.path}:${start}-${end} (${s.rule_id}): no value with SHA-1 ` +
+                                        `${prefix}... on the pinned range; review the value there and ` +
+                                        `record its hash`
+                                )
+                            );
                     });
                     expect(failures).toEqual([]);
                 });

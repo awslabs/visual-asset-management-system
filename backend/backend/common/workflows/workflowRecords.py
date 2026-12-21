@@ -13,6 +13,7 @@ pipeline key resolves unambiguously.
 """
 
 from common.workflows.executionRecords import METADATA_INPUT_DEFAULTS, iso_now, workflow_composite_key
+from common.constants import SYSTEM_USER_ID
 
 WORKFLOW_SCHEMA_VERSION = 1
 
@@ -35,7 +36,7 @@ def build_internal_action_event(action, payload):
     """The direct-invoke event for a workflow-service internal action, as a SYSTEM_USER cross-call."""
     return {
         INTERNAL_ACTION_KEY: action,
-        "lambdaCrossCall": {"userName": "SYSTEM_USER"},
+        "lambdaCrossCall": {"userName": SYSTEM_USER_ID},
         "payload": dict(payload or {}),
     }
 

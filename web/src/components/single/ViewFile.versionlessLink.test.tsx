@@ -61,14 +61,13 @@ jest.mock("../metadata/FileMetadata", () => ({ __esModule: true, default: () => 
 const mockTableMounts: string[] = [];
 const mockTableLoads: string[] = [];
 jest.mock("../filemanager/components/FileVersionsTable", () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const ReactInMock = require("react");
     return {
         FileVersionsTable: (props: { databaseId: string; assetId: string; filePath: string }) => {
             ReactInMock.useEffect(() => {
                 mockTableMounts.push(props.filePath);
                 // Mount-only: counts table instances
-                // eslint-disable-next-line react-hooks/exhaustive-deps
             }, []);
             ReactInMock.useEffect(() => {
                 mockTableLoads.push(props.filePath);
@@ -92,9 +91,9 @@ jest.mock("../../visualizerPlugin/components/DynamicViewer", () => ({
     ),
 }));
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const ViewFile = require("./ViewFile").default;
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { fetchFileInfo } = require("../../services/APIService");
 
 let go: ReturnType<typeof useNavigate> = () => undefined;
@@ -256,5 +255,31 @@ describe("ViewFile link without a version", () => {
         expect(screen.queryByText("File Not Found")).toBeNull();
         expect(viewer()).toBe("assetA/a.glb@v-a.glb");
         expect(currentUrl).toBe(`${FILE_ROUTE}/a.glb?version=v-a.glb`);
+    });
+});
+
+describe("ViewFile link that names the file by its path in the asset (#1943)", () => {
+    // "/assetA/cloud.las" is the file in the subfolder "assetA/" of an asset stored at "assetA/" (key
+    // "assetA/assetA/cloud.las"). The page sends the link's path as it is, and the API decides what it
+    // names; the version sync keeps that path in the URL rather than one derived from the file's key.
+    const SUBFOLDER_LINK = `${FILE_ROUTE}/${encodeURIComponent("/assetA/cloud.las")}`;
+
+    it("looks the file up by the link's path, leading slash included", async () => {
+        await openAt(SUBFOLDER_LINK);
+
+        expect(
+            fetchFileInfo.mock.calls.map(([args]: [{ fileKey: string }]) => args.fileKey)
+        ).toEqual(["/assetA/cloud.las"]);
+    });
+
+    it("keeps the link's path in the URL when it writes the version", async () => {
+        await openAt(SUBFOLDER_LINK);
+
+        expect(currentUrl).toMatch(
+            new RegExp(`^${FILE_ROUTE}/(%2F|/)assetA(%2F|/)cloud\\.las\\?version=`)
+        );
+        expect(decodeURIComponent(currentUrl.split("/file/")[1].split("?")[0])).toBe(
+            "/assetA/cloud.las"
+        );
     });
 });

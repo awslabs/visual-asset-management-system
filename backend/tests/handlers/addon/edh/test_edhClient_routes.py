@@ -201,7 +201,7 @@ class TestUserHeaderPolicy:
 class TestSessionName:
     def test_a_bootstrap_id_becomes_its_32_hex_digits(self):
         name = _ec.edh_session_name("3f2c9d4e-8a1b-4c6d-9e0f-1a2b3c4d5e6f")
-        assert name == "3f2c9d4e8a1b4c6d9e0f1a2b3c4d5e6f"
+        assert name == "3f2c9d4e8a1b4c6d9e0f1a2b3c4d5e6f"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         assert len(name) == 32 and name.isalnum()
 
     def test_a_value_edh_would_rewrite_is_refused(self):

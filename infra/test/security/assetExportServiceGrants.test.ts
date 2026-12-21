@@ -8,16 +8,14 @@ import * as cdk from "aws-cdk-lib";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as kms from "aws-cdk-lib/aws-kms";
+import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as sns from "aws-cdk-lib/aws-sns";
 import { LayerVersion, Code, Runtime, Function } from "aws-cdk-lib/aws-lambda";
 import { Template } from "aws-cdk-lib/assertions";
 import { storageResources } from "../../lib/nestedStacks/storage/storageBuilder-nestedStack";
-import {
-    ASSET_EXPORT_STAGING_PREFIX,
-    buildAssetExportService,
-} from "../../lib/lambdaBuilder/assetFunctions";
+import { buildAssetExportService } from "../../lib/lambdaBuilder/assetFunctions";
 import * as Config from "../../config/config";
 import * as Service from "../../lib/helper/service-helper";
 import * as fs from "fs";
@@ -92,7 +90,10 @@ const buildFixture = () => {
         s3: lazy((id: string) => new s3.Bucket(stack, id)),
         cloudWatchAuditLogGroups: lazy(logGroup),
         sns: lazy((id: string) => new sns.Topic(stack, id)),
-        encryption: { kmsKey },
+        encryption: {
+            kmsKey,
+            pagingTokenSecret: new secretsmanager.Secret(stack, "PagingTokenSecret"),
+        },
     } as unknown as storageResources;
 
     // Lambda layers reject inline code, so the asset points at a real, TRACKED directory
@@ -174,7 +175,7 @@ describe("assetExportService large-export staging grants", () => {
                 f.stack.resolve(f.resources.s3.assetAuxiliaryBucket.bucketArn)
             ),
             kmsKeyRef: JSON.stringify(f.stack.resolve(f.kmsKey.keyArn)),
-            stagedObjects: `/${ASSET_EXPORT_STAGING_PREFIX}*`,
+            stagedObjects: `/${Config.ASSET_EXPORT_STAGING_PREFIX}*`,
         };
     };
 

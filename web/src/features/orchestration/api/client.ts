@@ -2,9 +2,43 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { NotAbortableSubExecution } from "../types";
+import { requestFailureMessage, writeFailureMessage } from "../../../services/networkFailure";
 
 export function unwrapMessage(resp: any): any {
     return resp && typeof resp === "object" && "message" in resp ? resp.message : resp;
+}
+
+/**
+ * The HTTP status a failed call answered with, carried on its `[false, message]` tuple so a query
+ * can tell a final answer (a 403 or 404) from a transient failure without parsing the message.
+ * Non-enumerable, so destructuring, equality checks and serialization see the plain tuple.
+ */
+const FAILURE_STATUS = Symbol("failureStatus");
+
+/**
+ * The `[false, message]` tuple for a thrown call, tagged with its HTTP status when it has one. A
+ * call that got no response carries no status, so it stays retryable, and its message is
+ * `NETWORK_FAILURE_MESSAGE` for a read and `WRITE_OUTCOME_UNKNOWN_MESSAGE` for a write, which the API
+ * may have carried out.
+ */
+function failureTuple(e: any, write = false): [false, string] {
+    const message = write
+        ? writeFailureMessage(e, "Request failed")
+        : requestFailureMessage(e, "Request failed");
+    const tuple: [false, string] = [false, message];
+    if (typeof e?.status === "number") {
+        Object.defineProperty(tuple, FAILURE_STATUS, { value: e.status, enumerable: false });
+    }
+    return tuple;
+}
+
+/**
+ * The HTTP status of a failed `toTuple` / `toTupleWithWarnings` result, or undefined when the call
+ * failed without a response (a network failure) or the tuple was rebuilt by its service.
+ */
+export function failureStatus(result: readonly unknown[]): number | undefined {
+    const status = (result as any)?.[FAILURE_STATUS];
+    return typeof status === "number" ? status : undefined;
 }
 
 export async function toTuple<T = any>(fn: () => Promise<any>): Promise<[boolean, T | string]> {
@@ -12,7 +46,22 @@ export async function toTuple<T = any>(fn: () => Promise<any>): Promise<[boolean
         return [true, unwrapMessage(await fn()) as T];
     } catch (e: any) {
         console.log(e);
-        return [false, e?.message || "Request failed"];
+        return failureTuple(e);
+    }
+}
+
+/**
+ * `toTuple` for a write (POST, PUT, PATCH or DELETE): a call that got no reply says the request may
+ * have been carried out, instead of saying it could not reach the service.
+ */
+export async function toWriteTuple<T = any>(
+    fn: () => Promise<any>
+): Promise<[boolean, T | string]> {
+    try {
+        return [true, unwrapMessage(await fn()) as T];
+    } catch (e: any) {
+        console.log(e);
+        return failureTuple(e, true);
     }
 }
 
@@ -42,10 +91,13 @@ export type MessageSibling = Exclude<keyof ResultWithWarnings, "message" | "warn
  * a deleted template still named by a trigger, an aborted execution whose sub-process could not be
  * stopped — so these arrays are the only signal that the plain success is not the whole answer.
  * A named sibling is present on the result only when the response carries it as a non-empty array.
+ * Pass `write` for a POST, PUT, PATCH or DELETE, so a call that got no reply is worded as
+ * `toWriteTuple` words it.
  */
 export async function toTupleWithWarnings<T = any>(
     fn: () => Promise<any>,
-    siblings: readonly MessageSibling[] = []
+    siblings: readonly MessageSibling[] = [],
+    write = false
 ): Promise<[boolean, ResultWithWarnings<T> | string]> {
     try {
         const resp = await fn();
@@ -62,7 +114,20 @@ export async function toTupleWithWarnings<T = any>(
         return [true, result];
     } catch (e: any) {
         console.log(e);
-        return [false, e?.message || "Request failed"];
+        return failureTuple(e, write);
+    }
+}
+
+/**
+ * The error a query hook throws for a failed service tuple: the service's message plus the HTTP
+ * status, when the call got one, so the query client's retry rule can see a final answer. Keeps
+ * the plain `Error` name, so pages that print the error show the same text as before.
+ */
+export class ServiceCallError extends Error {
+    status?: number;
+    constructor(message: string, status?: number) {
+        super(message);
+        this.status = status;
     }
 }
 

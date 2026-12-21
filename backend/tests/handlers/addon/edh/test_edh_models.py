@@ -335,7 +335,7 @@ class TestOsSignInResponseModel:
     def test_a_windows_local_account_carries_its_password(self):
         model = parse(
             event={"sessionId": "abc", "osFamily": "windows", "username": "vabc",
-                   "credential": "desktopPassword", "password": "winpw-" + "x" * 12},
+                   "credential": "desktopPassword", "password": "winpw-" + "x" * 12},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
             model=edh_models.OsSignInResponseModel,
         )
         assert (model.osFamily, model.username, model.credential, model.password) == (

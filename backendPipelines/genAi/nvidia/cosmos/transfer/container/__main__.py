@@ -18,6 +18,8 @@ or non-zero on failure.
 import json
 import logging
 import os
+import posixpath
+import re
 import subprocess
 import sys
 import time
@@ -54,6 +56,20 @@ OUTPUT_DIR = Path("/tmp/output")
 HF_CACHE_BASE = f"/mnt/efs/cosmos-models/hf_cache/{S3_HF_CACHE_PREFIX.split('/')[0]}"
 
 
+def describe_definition_source(definition_source: str) -> str:
+    """How the pipeline definition was passed, for the job log: inline JSON or a file path, and its
+    length. The text itself is not logged."""
+    kind = "inline JSON" if definition_source.lstrip().startswith("{") else "file path"
+    return f"{kind}, {len(definition_source)} characters"
+
+
+def describe_definition(definition) -> str:
+    """The parsed pipeline definition as the job log shows it: its top-level keys, not their values."""
+    if isinstance(definition, dict):
+        return f"keys {list(definition)}"
+    return f"a JSON {type(definition).__name__}"
+
+
 def load_pipeline_definition() -> Dict:
     """
     Load pipeline definition from command line argument or environment variable.
@@ -79,7 +95,7 @@ def load_pipeline_definition() -> Dict:
     else:
         raise ValueError("No pipeline definition provided via command line or PIPELINE_DEFINITION env var")
 
-    logger.info(f"Loading pipeline definition from: {definition_source[:100]}...")
+    logger.info(f"Loading pipeline definition: {describe_definition_source(definition_source)}")
 
     # Try parsing as JSON string first
     try:
@@ -93,10 +109,15 @@ def load_pipeline_definition() -> Dict:
         if definition_path.exists():
             with open(definition_path, "r") as f:
                 return json.load(f)
+    except OSError as e:
+        # An OSError names the path it was given, which here can be the inline text.
+        logger.warning(f"Failed to load as file: {e.strerror or type(e).__name__}")
     except Exception as e:
         logger.warning(f"Failed to load as file: {e}")
 
-    raise ValueError(f"Could not parse pipeline definition as JSON or load from file: {definition_source}")
+    raise ValueError(
+        f"Could not parse pipeline definition as JSON or load from file "
+        f"({describe_definition_source(definition_source)})")
 
 
 def parse_s3_uri(s3_uri: str) -> Tuple[str, str]:
@@ -174,11 +195,152 @@ def upload_to_s3(local_path: Path, s3_uri: str) -> None:
     logger.info(f"Uploaded {local_path.stat().st_size} bytes to S3")
 
 
-def compute_relative_subdir(input_s3_path: str, asset_id: str) -> str:
+# The control input is a file of the run's asset, named relative to the asset root.
+MAX_CONTROL_PATH_LENGTH = 1024
+_CONTROL_PATH_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+_CONTROL_PATH_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
+CONTROL_PATH_RULE = (
+    "The control path must name a file in the asset, relative to the asset root: no URI scheme, "
+    f"backslash, control character, or '.', '..' or empty path segment, at most {MAX_CONTROL_PATH_LENGTH} "
+    "characters")
+
+
+NO_ASSET_ROOT_RULE = "A control path is not available on a step whose input file an earlier step produced."
+NESTED_CONTROL_PATH_RULE = ("The control path must name a file of the run's asset, not of an asset stored "
+                            "inside its folder.")
+NESTED_LOCATIONS_UNKNOWN = ("A control path is not available: VAMS could not list the assets stored inside the "
+                            "run's asset. The asset location index may not be ready (run the assetLocationIndex "
+                            "migration step), the read failed (run again), or more than 2,000 are stored there.")
+
+
+# The preview file marker, `{file}.previewFile.{ext}` (the backend's `s3PathPatterns`).
+PREVIEW_FILE_PATTERN = ".previewFile."
+
+
+# `normalize_location`, `_is_preview_of` and `contains` repeat the backend's location rule
+# (`common/assetLocations.py`), because pipeline code cannot import `backend/`;
+# `backendPipelines/tests/test_cosmos_control_location_rule_matches_core.py` holds them to it.
+def normalize_location(key: Optional[str]) -> str:
+    """The location key in its stored S3 form: no leading ``/``; empty for no location."""
+    return (key or "").lstrip("/")
+
+
+def _is_preview_of(base_key: str, object_key: str) -> bool:
+    """Whether ``object_key`` is ``{base_key}.previewFile.{ext}``, a preview directly beside the base key."""
+    stem = base_key + PREVIEW_FILE_PATTERN
+    if not object_key.startswith(stem):
+        return False
+    extension = object_key[len(stem):]
+    return bool(extension) and "/" not in extension
+
+
+def contains(location: Optional[str], object_key: Optional[str]) -> bool:
+    """Whether an S3 object key belongs to an asset location.
+
+    A folder location contains every key that starts with it, the folder marker
+    itself included. A single-file location contains its own key, every key under
+    ``{file key}/`` and its own previews. An empty location contains nothing.
     """
-    Extract relative path between assetId and filename in S3 key.
+    loc = normalize_location(location)
+    if not loc or not object_key:
+        return False
+    if loc.endswith("/"):
+        return object_key.startswith(loc)
+    return object_key == loc or object_key.startswith(loc + "/") or _is_preview_of(loc, object_key)
+
+
+def nested_locations_of_root(manifest, bucket, root):
+    """The stored locations of other assets nested in the run asset's location (``root`` in ``bucket``),
+    from the manifest's ``assetNestedLocations``, which VAMS writes when the execution starts: ``[]`` when
+    none are. None when the manifest does not say (no such field, or a record VAMS could not complete), so
+    a file of the asset named by a run setting cannot be shown to be the asset's own."""
+    records = manifest.get("assetNestedLocations") if isinstance(manifest, dict) else None
+    if not isinstance(records, list) or not bucket or not normalize_location(root):
+        return None
+    root = normalize_location(root)
+    for record in records:
+        if (isinstance(record, dict) and record.get("bucket") == bucket
+                and normalize_location(record.get("assetRootS3Key")) == root):
+            locations = record.get("locations")
+            if not isinstance(locations, list) or not all(isinstance(loc, str) for loc in locations):
+                return None
+            return locations
+    return []
+
+
+def held_by_nested(nested_locations, object_key) -> bool:
+    """Whether a location of another asset nested in the run asset's holds ``object_key``: the key is
+    that asset's file."""
+    return any(contains(location, object_key) for location in nested_locations or ())
+
+
+def run_nested_locations(definition: Dict):
+    """The stored locations of other assets nested in the run's asset root, from the step's manifest
+    (``inputManifestS3Location``, an ``s3://`` location VAMS wrote): ``[]`` when none are, None when the
+    manifest cannot be read or does not list them. Never read from the definition itself."""
+    location = definition.get("inputManifestS3Location") or ""
+    if not isinstance(location, str) or not location.startswith("s3://"):
+        return None
+    # The root's bucket as control_input_s3_uri takes it: the input's bucket when none is named.
+    bucket = definition.get("inputAssetRootBucket") or parse_s3_uri(definition.get("inputS3AssetFilePath") or "")[0]
+    return nested_locations_of_root(
+        manifest_io._get_json(location), (bucket or "").strip(),
+        (definition.get("inputAssetRootS3Key") or "").strip())
+
+
+def normalize_control_path(value) -> str:
+    """The control input path as a file path relative to the asset root (a leading ``/`` names the
+    asset root), or ``""`` when the definition names none. Any other value raises ``ValueError``."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(CONTROL_PATH_RULE)
+    path = value.strip()
+    if (len(path) > MAX_CONTROL_PATH_LENGTH or _CONTROL_PATH_CONTROL_CHARACTERS.search(path)
+            or "\\" in path or _CONTROL_PATH_SCHEME.match(path)):
+        raise ValueError(CONTROL_PATH_RULE)
+    segments = path.lstrip("/").split("/")
+    if any(segment in ("", ".", "..") for segment in segments):
+        raise ValueError(CONTROL_PATH_RULE)
+    return "/".join(segments)
+
+
+def control_input_s3_uri(control_path: str, definition: Dict, input_s3_path: str, asset_id: str,
+                         nested_locations=None) -> str:
+    """The ``s3://`` URI of the control input: ``control_path`` under the asset root.
+
+    The asset root is the manifest's ``inputAssetRootS3Key`` in ``inputAssetRootBucket`` (the input's
+    bucket when the definition names no root bucket). A definition that names no asset root has no control
+    input available and raises ``ValueError``, as does a path that is not a file within the root, or one
+    that a location of another asset stored inside the root holds (``nested_locations``, from the step's
+    manifest; None when the run does not list them, and then no control input is available)."""
+    relative = normalize_control_path(control_path)
+    if not relative:
+        raise ValueError(CONTROL_PATH_RULE)
+    input_bucket, input_key = parse_s3_uri(input_s3_path)
+    root = (definition.get("inputAssetRootS3Key") or "").lstrip("/")
+    bucket = definition.get("inputAssetRootBucket") or input_bucket
+    if not root.strip("/"):
+        raise ValueError(NO_ASSET_ROOT_RULE)
+    root = root if root.endswith("/") else root + "/"
+    key = posixpath.normpath(root + relative)
+    if not key.startswith(root) or key == root.rstrip("/"):
+        raise ValueError(CONTROL_PATH_RULE)
+    if nested_locations is None:
+        raise ValueError(NESTED_LOCATIONS_UNKNOWN)
+    if held_by_nested(nested_locations, key):
+        raise ValueError(NESTED_CONTROL_PATH_RULE)
+    return f"s3://{bucket}/{key}"
+
+
+def compute_relative_subdir(input_s3_path: str, asset_id: str, relative_path: str = "") -> str:
+    """
+    The input's subdirectory within its asset: the folder of its manifest ``relativePath`` when the
+    definition names one, else the key segments between the asset ID and the filename.
 
     Example:
+        relative_path: /test/pump.mp4 -> "test/"
+    Example (no relative_path):
         input_s3_path: s3://bucket/xd130a6d6.../test/pump.mp4
         asset_id: xd130a6d6...
         -> "test/"
@@ -186,10 +348,16 @@ def compute_relative_subdir(input_s3_path: str, asset_id: str) -> str:
     Args:
         input_s3_path: Full S3 URI of input file
         asset_id: Asset ID
+        relative_path: The input's manifest relativePath ("" when the definition names none)
 
     Returns:
         Relative subdirectory path (with trailing slash, or empty string)
     """
+    # Only the first '/' is removed: '//clip.mp4' is its own file in the empty-named folder ('/').
+    relative = str(relative_path or "")
+    relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
+    if relative:
+        return relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
     _, key = parse_s3_uri(input_s3_path)
     parts = key.split("/")
 
@@ -270,7 +438,7 @@ def main():
         definition = load_pipeline_definition()
         # Each asset bucket's Region, so every S3 command below addresses the bucket where it is.
         manifest_io.register_bucket_regions(definition.get("bucketRegions"))
-        logger.info(f"Pipeline definition loaded: {json.dumps(definition, indent=2)}")
+        logger.info(f"Pipeline definition loaded: {describe_definition(definition)}")
 
         # Extract required fields
         model_type = definition.get("modelType", "transfer")
@@ -328,6 +496,12 @@ def main():
         if not input_s3_asset_file_path:
             raise ValueError("inputS3AssetFilePath is required for transfer pipeline")
 
+        # A control input the run names is located, and its path checked, before any model or file
+        # is fetched.
+        control_s3_uri = (control_input_s3_uri(control_path, definition, input_s3_asset_file_path, asset_id,
+                                               run_nested_locations(definition))
+                          if normalize_control_path(control_path) else "")
+
         # Determine prompt (cosmosPrompt takes precedence)
         prompt = cosmos_prompt if cosmos_prompt else (input_parameters_prompt or "Transform the video")
 
@@ -367,15 +541,13 @@ def main():
 
         # Step 3: Download control signal (optional)
         control_video_path = None
-        if control_path:
+        if control_s3_uri:
             logger.info("=" * 80)
             logger.info("Step 3: Downloading control signal video")
             logger.info("=" * 80)
 
-            # control_path is a relative path within the asset in the same bucket
-            # Construct full S3 URI from the input file's bucket and asset ID
-            input_bucket, _ = parse_s3_uri(input_s3_asset_file_path)
-            control_s3_uri = f"s3://{input_bucket}/{asset_id}/{control_path}"
+            # control_path names a file of the run's asset, relative to the asset root the manifest
+            # recorded (assetRootS3Key, in the bucket assetRootBucket)
             control_video_path = INPUT_DIR / "control.mp4"
             download_from_s3(control_s3_uri, control_video_path)
         else:
@@ -424,7 +596,8 @@ def main():
         output_base = output_base.rstrip("/") + "/"
 
         # Preserve relative path and input filename from the input file
-        relative_subdir = compute_relative_subdir(input_s3_asset_file_path, asset_id)
+        relative_subdir = compute_relative_subdir(input_s3_asset_file_path, asset_id,
+                                                  definition.get("inputRelativePath") or "")
         input_filename_stem = Path(parse_s3_uri(input_s3_asset_file_path)[1]).stem
 
         output_filename = f"{input_filename_stem}_CosmosTransfer_{control_type}_{timestamp}.mp4"

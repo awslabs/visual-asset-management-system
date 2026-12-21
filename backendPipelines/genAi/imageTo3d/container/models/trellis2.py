@@ -34,6 +34,7 @@ DRIVER_TEMPLATE = '''
 import json
 import os
 import sys
+import warnings
 
 # Set before the upstream imports: the decoder reads EXR environment maps, and the allocator hint keeps
 # a large reconstruction inside the card's memory.
@@ -97,7 +98,11 @@ if not settings["preprocess_image"]:
 pipeline = Trellis2ImageTo3DPipeline.from_pretrained(settings["hf_repo"])
 pipeline.cuda()
 
-image = Image.open(image_path)
+# Pillow's decompression-bomb limit: a file over 2 x this many pixels raises, and one over it warns, which
+# the next line turns into an error. Must equal preprocess.MAX_TOTAL_PIXELS.
+Image.MAX_IMAGE_PIXELS = 100_000_000
+warnings.simplefilter("error", Image.DecompressionBombWarning)
+image = Image.open(image_path, formats=("PNG", "JPEG"))
 if image.mode != "RGBA":
     image = image.convert("RGBA")
 

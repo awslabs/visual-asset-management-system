@@ -9,7 +9,8 @@
  */
 
 import { createLoadingManager, isolatedUrlModifier } from "./assetDependencyResolver";
-import { checkUsdzSize, isUsdzBytes } from "./usdDependencies";
+import { checkZipSize, isUsdzBytes } from "./usdDependencies";
+import { isOcctNoGeometryError, loadOCCTFile } from "./occtLoader";
 
 export interface LoaderResult {
     object: any; // THREE.Object3D or THREE.Group
@@ -89,23 +90,91 @@ function isEvalBlockedError(error: any): boolean {
 }
 
 /**
+ * Where the Draco mesh decoder is served: the Three.js viewer's own folder on the web origin, as
+ * `web/customInstalls/threejs/install.js` copies it (#924). Never a CDN, so Draco-compressed glTF
+ * opens under the default Content Security Policy and in deployments without internet access.
+ */
+export const DRACO_DECODER_PATH = "/viewers/threejs/draco/";
+
+/**
+ * The two decoder files in DRACO_DECODER_PATH, named explicitly. With explicit files DRACOLoader
+ * has no pure-JavaScript fallback to request, which is not served: in a browser without
+ * WebAssembly it reports that WebAssembly is required instead.
+ */
+export const DRACO_DECODER_FILES = {
+    js: `${DRACO_DECODER_PATH}draco_wasm_wrapper.js`,
+    wasm: `${DRACO_DECODER_PATH}draco_decoder.wasm`,
+};
+
+/**
+ * The reason a loader's error callback was given. Three's loaders pass an Error; DRACOLoader passes
+ * its worker's message object, `{ type: "error", id, error: "<reason>" }`. Always returns text and
+ * never throws, so the load's promise settles whatever value the callback receives.
+ */
+export function loaderErrorReason(error: unknown): string {
+    try {
+        if (error instanceof Error) {
+            return typeof error.message === "string" && error.message
+                ? error.message
+                : String(error);
+        }
+        if (error && typeof error === "object") {
+            const { error: reason, message } = error as { error?: unknown; message?: unknown };
+            if (typeof reason === "string" && reason) {
+                return reason;
+            }
+            const nested =
+                reason && typeof reason === "object"
+                    ? (reason as { message?: unknown }).message
+                    : undefined;
+            if (typeof nested === "string" && nested) {
+                return nested;
+            }
+            if (typeof message === "string" && message) {
+                return message;
+            }
+            const json = JSON.stringify(error);
+            if (json && json !== "{}") {
+                return json;
+            }
+        }
+        return String(error);
+    } catch {
+        return "unknown error";
+    }
+}
+
+/**
  * Load GLTF/GLB file
  * Note: For .gltf files, dependencies should be pre-loaded using preloadGLTFDependencies
  * For .glb files, everything is embedded so no pre-loading needed
+ *
+ * With the bundle's `DRACOLoader`, meshes compressed with KHR_draco_mesh_compression are decoded
+ * (#924). The Draco loader gets three's default manager, not `manager`: it fetches only its own
+ * decoder (DRACO_DECODER_FILES), and only for a file that uses the extension, while `manager`
+ * answers every URL that is not a blob or data URL with a placeholder. It is disposed when the
+ * parse settles, so no decoder worker outlives the load.
  */
 export async function loadGLTF(
     arrayBuffer: ArrayBuffer,
     fileName: string,
     GLTFLoader: any,
-    manager?: any
+    manager?: any,
+    DRACOLoader?: any
 ): Promise<LoaderResult> {
     return new Promise((resolve, reject) => {
         const loader = new GLTFLoader(manager);
+        const dracoLoader = DRACOLoader ? new DRACOLoader() : null;
+        if (dracoLoader) {
+            dracoLoader.setDecoderPath(DRACO_DECODER_FILES);
+            loader.setDRACOLoader(dracoLoader);
+        }
 
         loader.parse(
             arrayBuffer,
             "", // Empty base path since we pre-load dependencies with blob URLs
             (gltf: any) => {
+                dracoLoader?.dispose();
                 console.log(
                     `GLTF loaded: ${fileName}, animations: ${gltf.animations?.length || 0}`
                 );
@@ -114,8 +183,9 @@ export async function loadGLTF(
                     animations: gltf.animations || [],
                 });
             },
-            (error: any) => {
-                reject(new Error(`Failed to load GLTF: ${error.message || error}`));
+            (error: unknown) => {
+                dracoLoader?.dispose();
+                reject(new Error(`Failed to load GLTF: ${loaderErrorReason(error)}`));
             }
         );
     });
@@ -346,16 +416,23 @@ export async function load3DS(
 }
 
 /**
- * Load 3MF file
+ * Load a 3MF file. A 3MF is a zip package: its entry count and declared size are checked against
+ * ZIP_LIMITS before it is parsed, whatever its first bytes are, and it is not parsed when the
+ * bundle has no zip reader to check it with.
  */
 export async function load3MF(
     arrayBuffer: ArrayBuffer,
     fileName: string,
     ThreeMFLoader: any,
-    manager?: any
+    manager?: any,
+    unzipSync?: (data: Uint8Array, opts: any) => any
 ): Promise<LoaderResult> {
     return new Promise((resolve, reject) => {
         try {
+            if (!unzipSync) {
+                throw new Error("this viewer bundle cannot check the 3MF package's size");
+            }
+            checkZipSize(new Uint8Array(arrayBuffer), unzipSync, "3MF");
             const loader = new ThreeMFLoader(manager);
             const object = loader.parse(arrayBuffer);
             resolve({ object });
@@ -383,7 +460,7 @@ export async function loadUSD(
             }
             const bytes = new Uint8Array(arrayBuffer);
             if (isUsdzBytes(bytes) && unzipSync) {
-                checkUsdzSize(bytes, unzipSync);
+                checkZipSize(bytes, unzipSync);
             }
             const loader = new USDLoader(manager);
             loader.parse(
@@ -446,8 +523,6 @@ export async function loadFile(
 
         // Try to load with OCCT loader
         try {
-            const { loadOCCTFile } = await import("./occtLoader");
-
             // Create blob URL from arrayBuffer for OCCT loader
             const blob = new Blob([arrayBuffer]);
             const blobUrl = URL.createObjectURL(blob);
@@ -471,6 +546,11 @@ export async function loadFile(
                         `Please contact your administrator to enable CAD format support for this viewer.`
                 );
             }
+            // A file with no drawable geometry already says what to do; the viewer recognizes it
+            // only without a prefix (#1734).
+            if (isOcctNoGeometryError(error?.message ?? "")) {
+                throw error;
+            }
             throw new Error(`Failed to load CAD file: ${error.message || error}`);
         }
     }
@@ -485,6 +565,7 @@ export async function loadFile(
     const {
         THREE,
         GLTFLoader,
+        DRACOLoader,
         OBJLoader,
         FBXLoader,
         STLLoader,
@@ -501,7 +582,7 @@ export async function loadFile(
     switch (extension) {
         case "gltf":
         case "glb":
-            return loadGLTF(arrayBuffer, fileName, GLTFLoader, loadingManager);
+            return loadGLTF(arrayBuffer, fileName, GLTFLoader, loadingManager, DRACOLoader);
         case "obj":
             return loadOBJ(arrayBuffer, fileName, OBJLoader, loadingManager, options.materials);
         case "fbx":
@@ -515,7 +596,7 @@ export async function loadFile(
         case "3ds":
             return load3DS(arrayBuffer, fileName, TDSLoader, loadingManager);
         case "3mf":
-            return load3MF(arrayBuffer, fileName, ThreeMFLoader, loadingManager);
+            return load3MF(arrayBuffer, fileName, ThreeMFLoader, loadingManager, fflate?.unzipSync);
         case "usd":
         case "usda":
         case "usdc":

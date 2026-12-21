@@ -20,9 +20,10 @@ jest.mock("../api/queries", () => ({
 }));
 
 // Mock useAllowedRoutes
-jest.mock("../permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: jest.fn(),
-}));
+jest.mock("../permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("../permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(jest.fn())
+);
 
 // Mock useNavigate
 const mockNavigate = jest.fn();
@@ -328,6 +329,58 @@ describe("WorkflowsPage", () => {
         await screen.findByRole("menu");
         expect(screen.queryByRole("menuitem", { name: "Archive" })).not.toBeInTheDocument();
         expect(screen.getByRole("menuitem", { name: "View" })).toBeInTheDocument();
+    });
+
+    const renderOrdinaryWorkflow = (can: (method: string, route: string) => boolean) => {
+        const { useWorkflows, useWorkflowMutations } = require("../api/queries");
+        const { useAllowedRoutes } = require("../permissions/useAllowedRoutes");
+        useWorkflows.mockReturnValue(
+            infinite([
+                {
+                    workflowId: "mine",
+                    workflowName: "Mine",
+                    databaseId: "db1",
+                    category: "Processing",
+                    enabled: true,
+                    archived: false,
+                    specifiedPipelines: [],
+                },
+            ])
+        );
+        useWorkflowMutations.mockReturnValue({ archiveWorkflow: { mutateAsync: jest.fn() } });
+        useAllowedRoutes.mockReturnValue({ loading: false, can });
+        render(
+            <QueryClientProvider client={queryClient}>
+                <MemoryRouter>
+                    <WorkflowsPage />
+                </MemoryRouter>
+            </QueryClientProvider>
+        );
+    };
+    const WORKFLOW_ROUTE = "/database/{databaseId}/workflows/{workflowId}";
+
+    it("offers View on an ordinary workflow to a role that may read but not update it (#1176)", async () => {
+        renderOrdinaryWorkflow((method, route) => !(method === "PUT" && route === WORKFLOW_ROUTE));
+        await userEvent.click(screen.getByRole("button", { name: "Actions for Mine" }));
+        await screen.findByRole("menu");
+        expect(screen.queryByRole("menuitem", { name: "Edit" })).not.toBeInTheDocument();
+        expect(screen.getByRole("menuitem", { name: "View" })).toBeInTheDocument();
+    });
+
+    it("offers Edit, not View, to a role that may update the workflow", async () => {
+        renderOrdinaryWorkflow(() => true);
+        await userEvent.click(screen.getByRole("button", { name: "Actions for Mine" }));
+        await screen.findByRole("menu");
+        expect(screen.getByRole("menuitem", { name: "Edit" })).toBeInTheDocument();
+        expect(screen.queryByRole("menuitem", { name: "View" })).not.toBeInTheDocument();
+    });
+
+    it("offers neither to a role that may not read the workflow", async () => {
+        renderOrdinaryWorkflow((_method, route) => route !== WORKFLOW_ROUTE);
+        await userEvent.click(screen.getByRole("button", { name: "Actions for Mine" }));
+        await screen.findByRole("menu");
+        expect(screen.queryByRole("menuitem", { name: "Edit" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("menuitem", { name: "View" })).not.toBeInTheDocument();
     });
 
     it("explains why a disabled workflow's Execute action is unavailable", async () => {

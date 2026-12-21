@@ -86,8 +86,11 @@ import backend.backend.handlers  # noqa: E402,F401
 def _fresh_edh_module_state(monkeypatch):
     """The module-level singletons and caches the EDH handlers lean on start empty and are emptied
     again after each test: the client's Secrets Manager handle, HTTP pool, root key and CA bundle, the SSM
-    resource-name cache, the capacity-reservation module's cache of EDH's private-subnet zones, whose SSM
-    client is a stand-in holding no parameter (zones unknown) unless a test installs its own, and the workstation
+    resource-name cache and back-off state (restored after the test), the state of common.ssmParameters, the
+    lookup every EDH Parameter Store read goes through (its cache, missing-parameter record and back-off window,
+    restored after the test), whose client is a stand-in holding no parameter (EDH's private-subnet zones unknown,
+    a parent image parameter not found) unless a test installs its own and whose clock is a FakeClock, the
+    capacity-reservation module's cache of EDH's private-subnet zones, and the workstation
     service's cache of EC2's instance-type facts. Imported lazily so
     the environment above is in place first, and by the package paths every EDH test and support module
     patches."""
@@ -96,12 +99,19 @@ def _fresh_edh_module_state(monkeypatch):
     # Only once a test module has imported it: importing it here would resolve its ``common`` imports before the
     # handler package has set them up for a test run that collects nothing else of the add-on.
     reservations = sys.modules.get("backend.backend.handlers.addon.edh.common.edhCapacityReservations")
-    if reservations is not None:
-        from backend.tests.handlers.addon.edh.edhReservationTestSupport import FakeSsm
-        monkeypatch.setattr(reservations, "ssm", FakeSsm())
+    from backend.tests.handlers.addon.edh.edhParameterStoreTestSupport import reset_shared_lookup
+    reset_shared_lookup(monkeypatch)
 
     root_key_sync = sys.modules.get("backend.backend.handlers.addon.edh.common.edhRootKeySyncTrigger")
     workstation_service = sys.modules.get("backend.backend.handlers.addon.edh.edhWorkstationService")
+    # The session sweep reads an instance's EC2 state reason for a start EC2 returned to stopped; a test that does
+    # not install its own stand-in reads an answer naming no instance, never EC2 itself.
+    reconciler = sys.modules.get("backend.backend.handlers.addon.edh.edhSessionReconciler")
+    if reconciler is not None:
+        from unittest.mock import MagicMock
+        no_instance = MagicMock()
+        no_instance.describe_instances.return_value = {"Reservations": []}
+        monkeypatch.setattr(reconciler, "ec2", no_instance)
 
     def reset():
         ec._reset_client_state_for_tests()
@@ -111,12 +121,14 @@ def _fresh_edh_module_state(monkeypatch):
             workstation_service._instance_type_facts_cache.clear()
         if reservations is not None:
             reservations._subnet_zones_cache.update(zones=None, readAt=None)
-        resource_names = sys.modules.get("common.resourceNames")
-        if isinstance(getattr(resource_names, "_cache", None), dict):
-            resource_names._cache.clear()
-            resource_names._missing_keys.clear()
-            resource_names._cache_fetched_at = 0.0
-            resource_names._ssm_client = None
+
+    # The SSM resource-name cache and back-off state, through monkeypatch so they are restored after the test.
+    resource_names = sys.modules.get("common.resourceNames")
+    if isinstance(getattr(resource_names, "_cache", None), dict):
+        for name, value in (("_cache", {}), ("_cache_fetched_at", 0.0), ("_ssm_client", None),
+                            ("_missing_keys", {}), ("_failed_sweeps", 0), ("_sweep_retry_after", 0.0),
+                            ("_window_logged_for", None)):
+            monkeypatch.setattr(resource_names, name, value, raising=False)
 
     reset()
     yield

@@ -52,13 +52,13 @@ def _module():
 
 @pytest.mark.unit
 class TestSameFormatGuardIgnoresExtensionSpelling:
-    SUBDIR = "parts/housing"
+    SUBDIR = "parts/housing/"
 
     @pytest.mark.parametrize("output_spelling", ["obj", ".obj", "OBJ", ".OBJ"])
     def test_every_spelling_of_the_same_format_takes_the_folder(self, output_spelling):
         mod = _module()
         result = mod.output_relative_subdir(self.SUBDIR, ".obj", output_spelling)
-        assert result == f"{self.SUBDIR}/{mod.SAME_FORMAT_OUTPUT_SUBDIR}", (
+        assert result == f"{self.SUBDIR}{mod.SAME_FORMAT_OUTPUT_SUBDIR}/", (
             f"outputType={output_spelling!r} skipped the folder, so the write-back resolves onto "
             f"the input's own key"
         )
@@ -74,4 +74,4 @@ class TestSameFormatGuardIgnoresExtensionSpelling:
         """An empty subdirectory is the case where the folder is the ONLY thing separating the
         output from its source, so it must not collapse to an empty path."""
         mod = _module()
-        assert mod.output_relative_subdir("", ".obj", "obj") == mod.SAME_FORMAT_OUTPUT_SUBDIR
+        assert mod.output_relative_subdir("", ".obj", "obj") == f"{mod.SAME_FORMAT_OUTPUT_SUBDIR}/"

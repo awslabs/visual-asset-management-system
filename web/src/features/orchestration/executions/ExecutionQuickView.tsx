@@ -9,6 +9,8 @@ import QuickView from "../components/QuickView";
 import StatusBadge from "../components/StatusBadge";
 import InfoTooltip from "../components/InfoTooltip";
 import { OUTPUTS_SCOPE_HELP } from "./outputsHelp";
+import OutputIngestionProgress, { IngestedBadge } from "./OutputIngestionProgress";
+import { InputFilePath } from "./InputFilePath";
 import { useExecutionDetails } from "../api/queries";
 import type { ReturnFocusTo } from "../components/useReturnFocus";
 
@@ -37,19 +39,6 @@ const Section: React.FC<{
 );
 
 /** Label/value row. */
-/**
- * An input file's path WITHIN its asset. The stored `inputAssetFileKey` is asset-root-relative and
- * begins with the assetId segment ("/{assetId}/folder/file.ext"), so it is stripped here — the panel
- * already identifies the execution, and repeating the id on every row (once from the key, once from a
- * prepended prefix) just crowded the path out of view.
- */
-const inputPath = (f: any): string => {
-    const key: string = f?.inputAssetFileKey || f?.relativeFilePath || "";
-    if (!key) return "—";
-    const prefix = `/${f?.assetId}`;
-    return f?.assetId && key.startsWith(prefix) ? key.slice(prefix.length) || "/" : key;
-};
-
 const Row: React.FC<{ label: string; value: React.ReactNode }> = ({ label, value }) => (
     <div className="flex justify-between gap-3 py-0.5">
         <span className="text-text-secondary">{label}</span>
@@ -126,6 +115,11 @@ const ExecutionQuickView: React.FC<ExecutionQuickViewProps> = ({
                         <div className="flex items-center gap-2 mb-2">
                             <StatusBadge status={details.executionStatus} />
                         </div>
+                        <OutputIngestionProgress
+                            executionPhase={details.executionPhase}
+                            outputIngestion={details.outputIngestion}
+                            compact
+                        />
                         {/* The panel is also opened from a file's provenance link, where nothing
                             else on screen names the run. */}
                         <Row
@@ -195,7 +189,9 @@ const ExecutionQuickView: React.FC<ExecutionQuickViewProps> = ({
                                                     : undefined
                                             }
                                         >
-                                            <span>{inputPath(f)}</span>
+                                            {/* The path in the asset, read against its stored
+                                                location (#2139). */}
+                                            <InputFilePath file={f} />
                                             {/* A run can read one file at two versions; the short
                                                 version id keeps the two rows distinguishable. */}
                                             {f?.versionId && (
@@ -263,6 +259,7 @@ const ExecutionQuickView: React.FC<ExecutionQuickViewProps> = ({
                                             {f.assetFileVersionId
                                                 ? ` (v ${f.assetFileVersionId})`
                                                 : ""}
+                                            <IngestedBadge ingestionStatus={f.ingestionStatus} />
                                         </li>
                                     ))}
                                 {outputMetadata

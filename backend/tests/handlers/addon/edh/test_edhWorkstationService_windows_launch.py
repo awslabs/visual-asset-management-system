@@ -36,7 +36,7 @@ WINDOWS_STACK = {
     service.EDH_FIELD_STACK_OS_FAMILY: "windows",
     service.EDH_FIELD_STACK_ROOT_SIZE: 60,
 }
-MINTED = {"apiKeyId": "key-1", "apiKey": "vams_" + "k" * 64, "expiresAt": "2026-09-08T20:00:00Z"}
+MINTED = {"apiKeyId": "key-1", "apiKey": "vams_" + "k" * 64, "expiresAt": "2026-09-08T20:00:00Z"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 def _with_root_size(value):

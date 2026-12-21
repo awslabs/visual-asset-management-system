@@ -18,8 +18,8 @@ EVENT = {
     "queryStringParameters": None,
     "headers": {"authorization": "Bearer test-token"},
 }
-MINTED = {"apiKeyId": "key-2", "apiKey": "vams_" + "k" * 64, "expiresAt": "2026-09-08T20:00:00Z"}
-SECRET_ARN = "secret-arn-" + BOOTSTRAP_ID
+MINTED = {"apiKeyId": "key-2", "apiKey": "vams_" + "k" * 64, "expiresAt": "2026-09-08T20:00:00Z"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+SECRET_ARN = "secret-arn-" + BOOTSTRAP_ID  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 def _row(os_family):

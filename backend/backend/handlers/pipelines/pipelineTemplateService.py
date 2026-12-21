@@ -37,7 +37,8 @@ from common.auth.apiEvent import normalize_event
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_actions
+from common.eventLogSummary import event_log_summary
+from customLogging.auditLogging import audited_handler, log_action, log_actions
 from models.common import (
     APIGatewayProxyResponseV2,
     success,
@@ -64,11 +65,13 @@ from common.workflows import templateTagSchema as tts
 from common.workflows.defaultBucket import (
     resolve_default_bucket,
     default_bucket_key,
+    DEFAULT_BUCKET_UNRESOLVED_MESSAGE,
     DefaultBucketNotFoundError,
 )
 from common.s3 import region_routing_s3_client
 from common.workflows.triggerTemplateValidation import (
     triggers_referencing_template,
+    workflows_referencing_template,
     validate_template_not_breaking_triggers,
 )
 from common.workflows.systemRecords import (
@@ -728,7 +731,41 @@ def _delete_offloaded_objects(row):
                 logger.warning(f"Failed deleting offloaded template object {key}: {e}")
 
 
-def _delete_reference_warnings(database_id, pipeline_id, template_id):
+def _split_readable_workflows(workflow_keys, claims_and_roles):
+    """Split (databaseId, workflowId) keys into (readable keys, count not shown), by the Tier-2 GET
+    check on the workflow object that the workflow read path applies. Fails closed: with no tokens, or
+    an enforcement error, every workflow is counted and none named. Stops naming after
+    MAX_REFERENCING_TRIGGER_LABELS readable workflows; the rest are reported only as a count."""
+    keys = list(workflow_keys)
+    if not (claims_and_roles and claims_and_roles.get("tokens")):
+        return [], len(keys)
+    readable, hidden = [], 0
+    enforcer = CasbinEnforcer(claims_and_roles)
+    for index, (db, wf) in enumerate(keys):
+        if len(readable) >= MAX_REFERENCING_TRIGGER_LABELS:
+            hidden += len(keys) - index
+            break
+        try:
+            row = _workflow_table().get_item(Key={"databaseId": db, "workflowId": wf}).get("Item")
+            obj = dict(row) if row else {"databaseId": db, "workflowId": wf}
+            obj["object__type"] = "workflow"
+            obj.setdefault("name", obj.get("workflowName", ""))
+            allowed = enforcer.enforce(obj, "GET")
+        except Exception as e:  # noqa: BLE001 - fail closed
+            logger.warning(f"Workflow readability check failed for a delete warning: {e}")
+            allowed = False
+        if allowed:
+            readable.append((db, wf))
+        else:
+            hidden += 1
+    return readable, hidden
+
+
+def _hidden_workflows_label(count):
+    return f"and {count} other workflow(s) not shown"
+
+
+def _delete_reference_warnings(database_id, pipeline_id, template_id, claims_and_roles=None):
     """Non-blocking warnings for a template being deleted that triggers still name as a default
     (empty list when none).
 
@@ -740,10 +777,15 @@ def _delete_reference_warnings(database_id, pipeline_id, template_id):
         return []
     logger.info(f"Template {database_id}:{pipeline_id}:{template_id} being deleted is a trigger "
                 f"default for {len(refs)} trigger(s)")
+    # Name a referencing workflow only to a caller who may read it; the rest are counted.
+    trigger_types = {}
+    for (db, wf, trigger_type) in refs:
+        trigger_types.setdefault((db, wf), []).append(trigger_type)
+    readable, hidden = _split_readable_workflows(list(trigger_types), claims_and_roles)
     labels = [f"'{db}:{wf}' (trigger '{trigger_type}')"
-              for (db, wf, trigger_type) in refs[:MAX_REFERENCING_TRIGGER_LABELS]]
-    if len(refs) > MAX_REFERENCING_TRIGGER_LABELS:
-        labels.append(f"and {len(refs) - MAX_REFERENCING_TRIGGER_LABELS} more")
+              for (db, wf) in readable for trigger_type in trigger_types[(db, wf)]]
+    if hidden:
+        labels.append(_hidden_workflows_label(hidden))
     return [
         f"this template was chosen as a default template by the trigger(s) of auto-triggered "
         f"workflow(s) {', '.join(labels)}. Triggered executions of those workflows will fail until "
@@ -751,14 +793,39 @@ def _delete_reference_warnings(database_id, pipeline_id, template_id):
     ]
 
 
-def delete_template(database_id, pipeline_id, template_id, event=None):
+def _delete_workflow_reference_warnings(database_id, pipeline_id, template_id, claims_and_roles=None):
+    """Non-blocking warnings for a template being deleted that workflow steps still name as their
+    `defaultTemplateId` (empty list when none). A run of such a workflow resolves that template for the
+    step and is refused when it is gone, so the caller is told which workflows to repoint (N1 of the
+    #1411 fix, which refuses a save that names an unknown template)."""
+    refs, complete = workflows_referencing_template(_workflow_table(), database_id, pipeline_id, template_id)
+    if not refs:
+        return []
+    logger.info(f"Template {database_id}:{pipeline_id}:{template_id} being deleted is the default template "
+                f"of a step in {len(refs)}{'' if complete else '+'} workflow(s)")
+    readable, hidden = _split_readable_workflows(refs, claims_and_roles)
+    labels = [f"'{db}:{wf}'" for (db, wf) in readable]
+    if hidden:
+        labels.append(_hidden_workflows_label(hidden))
+    if not complete:
+        labels.append("and possibly more")
+    return [
+        f"this template is the default template of a step in workflow(s) {', '.join(labels)}. Runs of "
+        f"those workflows that use that step's default template will fail until the workflow names a "
+        f"different default template for this pipeline."
+    ]
+
+
+def delete_template(database_id, pipeline_id, template_id, event=None, claims_and_roles=None):
     composite = pr.pipeline_composite_key(database_id, pipeline_id)
     row = _get_template_row(database_id, pipeline_id, template_id)
     if not row:
         return validation_error(status_code=404, body={"message": "Template not found"})
     # Read the trigger references BEFORE the row goes, so the warnings describe the state the caller
     # acted on.
-    warnings = _delete_reference_warnings(database_id, pipeline_id, template_id)
+    warnings = (_delete_reference_warnings(database_id, pipeline_id, template_id, claims_and_roles)
+                + _delete_workflow_reference_warnings(database_id, pipeline_id, template_id,
+                                                      claims_and_roles))
     _templates_table().delete_item(
         Key={"pipelineDatabaseId:pipelineId": composite, "templateId": template_id}
     )
@@ -802,9 +869,10 @@ def _validate_ids(path_parameters):
     return None
 
 
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     normalize_event(event)
-    logger.info(event)
+    logger.info(f"Event: {event_log_summary(event)}")
     try:
         path_parameters = event.get("pathParameters", {}) or {}
         query_parameters = event.get("queryStringParameters", {}) or {}
@@ -865,6 +933,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 return validation_error(status_code=404, body={"message": "Template not found"}, event=event)
             if method == "GET":
                 fields = _load_tag_schema_fields(database_id, pipeline_id, template_id) or []
+                log_action(event, "pipelineTemplateTagSchemaGet", database_id=database_id,
+                           pipelineId=pipeline_id, templateId=template_id)
                 return success(body={"message": TagSchemaResponseModel(
                     pipelineDatabaseId=database_id, pipelineId=pipeline_id,
                     templateId=template_id, fields=fields).dict()})
@@ -877,6 +947,9 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                     database_id, pipeline_id, template_id, template_row, fields, username)
                 if errors:
                     return validation_error(body={"message": errors}, event=event)
+                log_action(event, "pipelineTemplateTagSchemaUpdate", database_id=database_id,
+                           pipelineId=pipeline_id, templateId=template_id, item_count=len(fields),
+                           changes={"fields": fields})
                 return success(body={"message": TagSchemaResponseModel(
                     pipelineDatabaseId=database_id, pipelineId=pipeline_id,
                     templateId=template_id, fields=fields).dict()})
@@ -888,9 +961,13 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 if not row:
                     return validation_error(status_code=404, body={"message": "Template not found"}, event=event)
                 fields = _load_tag_schema_fields(database_id, pipeline_id, template_id)
+                log_action(event, "pipelineTemplateGet", database_id=database_id, pipelineId=pipeline_id,
+                           templateId=template_id)
                 return success(body={"message": _template_to_response(row, tag_schema_fields=fields).dict()})
-            return success(body={
-                "message": list_templates(database_id, pipeline_id, query_parameters).dict()})
+            listing = list_templates(database_id, pipeline_id, query_parameters)
+            log_action(event, "pipelineTemplateList", database_id=database_id, pipelineId=pipeline_id,
+                       item_count=len(listing.Items), request_parameters=dict(query_parameters or {}))
+            return success(body={"message": listing.dict()})
 
         if method == "POST":
             if system_locked:
@@ -912,7 +989,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             if system_locked:
                 logger.info(f"Template delete on system pipeline {database_id}:{pipeline_id} refused")
                 return validation_error(body={"message": SYSTEM_TEMPLATE_LOCKED_MESSAGE}, event=event)
-            return delete_template(database_id, pipeline_id, template_id, event)
+            return delete_template(database_id, pipeline_id, template_id, event, claims_and_roles)
 
         return validation_error(body={"message": "Method not allowed"}, event=event)
 
@@ -935,7 +1012,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         return internal_error(event=event)
     except DefaultBucketNotFoundError as de:
         logger.exception(f"Default bucket not resolved: {de}")
-        return internal_error(event=event)
+        return validation_error(body={"message": DEFAULT_BUCKET_UNRESOLVED_MESSAGE}, event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={"message": str(v)}, event=event)

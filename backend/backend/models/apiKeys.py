@@ -80,7 +80,7 @@ class CreateApiKeyRequestModel(BaseModel, extra='ignore'):
             },
             'userId': {
                 'value': values.get('userId'),
-                'validator': 'USERID'
+                'validator': 'IDENTITY_USERID'
             },
             'description': {
                 'value': values.get('description'),

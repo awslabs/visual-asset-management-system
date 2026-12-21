@@ -26,6 +26,12 @@ import {
 } from "./APIService";
 import { fetchFileVersions } from "./AssetVersionService";
 import { fetchMetadata } from "./MetadataService";
+import {
+    QUARANTINE_REFUSAL_BODY,
+    QUARANTINE_REFUSAL_MESSAGE,
+    QUARANTINE_REFUSAL_STATUS,
+    QUARANTINE_REFUSED_DOWNLOAD,
+} from "../visualizerPlugin/core/quarantineRefusal.testdata";
 
 /**
  * A 403 the deployment's AWS WAF web ACL answered (the WAF_FILTERED body) is not a permission
@@ -69,13 +75,13 @@ describe("deleteComment", () => {
     it("returns a blocked request's message rather than the 403", async () => {
         (apiClient.del as jest.Mock).mockRejectedValue(blocked());
         expect(
-            await deleteComment({ assetId: "a1", assetVersionIdAndCommentId: "v1:c1" })
+            await deleteComment({ databaseId: "db1", assetId: "a1", commentId: "c1" })
         ).toStrictEqual([false, BLOCKED_MESSAGE]);
     });
 
     it("keeps the bare 403 of a permission denial", async () => {
         (apiClient.del as jest.Mock).mockRejectedValue(denied());
-        expect(await deleteComment({ assetId: "a1", assetVersionIdAndCommentId: "v1:c1" })).toBe(
+        expect(await deleteComment({ databaseId: "db1", assetId: "a1", commentId: "c1" })).toBe(
             403
         );
     });
@@ -92,9 +98,27 @@ describe("downloadAsset", () => {
         expect(await download()).toStrictEqual([false, BLOCKED_MESSAGE, undefined]);
     });
 
-    it("keeps the 403 of a permission denial", async () => {
+    it("keeps the 403 of a permission denial, with the API's message beside it", async () => {
         (apiClient.post as jest.Mock).mockRejectedValue(denied());
-        expect(await download()).toStrictEqual([false, "Not Authorized", 403]);
+        expect(await download()).toStrictEqual([false, "Not Authorized", 403, "Not Authorized"]);
+    });
+
+    it("carries the API's own reason for a refusal, such as a quarantined asset (D166)", async () => {
+        // The body every file route answers (D169); APIService.quarantineRefusal.test.ts runs it
+        // through the real apiClient.
+        (apiClient.post as jest.Mock).mockRejectedValue(
+            new ApiError(
+                QUARANTINE_REFUSAL_MESSAGE,
+                QUARANTINE_REFUSAL_STATUS,
+                QUARANTINE_REFUSAL_BODY
+            )
+        );
+        expect(await download()).toStrictEqual(QUARANTINE_REFUSED_DOWNLOAD);
+    });
+
+    it("says the service could not be reached when fetch rejects without a response", async () => {
+        (apiClient.post as jest.Mock).mockRejectedValue(new TypeError("Failed to fetch"));
+        expect(await download()).toStrictEqual([false, NETWORK_FAILURE_MESSAGE, undefined]);
     });
 });
 

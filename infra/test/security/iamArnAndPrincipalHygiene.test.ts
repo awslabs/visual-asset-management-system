@@ -224,8 +224,20 @@ describe("sns:ListTopics is not granted on a topic-scoped statement", () => {
             path.resolve(__dirname, "..", "../lib/lambdaBuilder/assetFunctions.ts"),
             "utf-8"
         );
-        expect(assetFunctions).toContain("sns:CreateTopic");
         expect(assetFunctions).toContain("sns:DeleteTopic");
+        // Asset create and bucket sync make no topic (#1557): only the subscription service creates one, on
+        // an asset's first subscription, so no builder but that one may grant it.
+        const indexingFunctions = fs.readFileSync(
+            path.resolve(__dirname, "..", "../lib/lambdaBuilder/indexingFunctions.ts"),
+            "utf-8"
+        );
+        const subscriptionFunctions = fs.readFileSync(
+            path.resolve(__dirname, "..", "../lib/lambdaBuilder/subscriptionFunctions.ts"),
+            "utf-8"
+        );
+        expect(assetFunctions).not.toContain("sns:CreateTopic");
+        expect(indexingFunctions).not.toContain("sns:CreateTopic");
+        expect(subscriptionFunctions).toContain("sns:CreateTopic");
         // The pinned per-asset topic ARN the remaining grants are scoped to.
         expect(assetFunctions).toContain("assetTopicWildcardArn");
     });

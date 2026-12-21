@@ -34,6 +34,11 @@ import {
     buildOpenPipelineEKSFunction,
     buildVamsExecuteRapidPipelineEKSFunction,
 } from "../lambdaBuilder/rapidPipelineEKSFunctions";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
+import {
+    EKS_SERVICE_LINKED_ROLE_SERVICE_NAMES,
+    limitServiceLinkedRoleCreation,
+} from "../../../../../helper/serviceLinkedRoleScope";
 
 export interface RapidPipelineEKSConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -116,6 +121,25 @@ export class RapidPipelineEKSConstruct extends Construct {
                   ]
                 : undefined,
         });
+
+        // The cluster creation role may create the service-linked roles of Amazon EKS and of its managed
+        // node groups, and no other. The CDK grants iam:CreateServiceLinkedRole on every resource with no
+        // service condition. With pre-created VAMS stack roles the role is supplied and has no generated
+        // policy to scope.
+        const creationRolePolicy = cluster.node
+            .findAll()
+            .find(
+                (c) =>
+                    c instanceof iam.Policy && c.node.path.endsWith("/CreationRole/DefaultPolicy")
+            );
+        if (creationRolePolicy) {
+            limitServiceLinkedRoleCreation(
+                creationRolePolicy as iam.Policy,
+                EKS_SERVICE_LINKED_ROLE_SERVICE_NAMES
+            );
+        } else if (!props.config.app.iamRoleConfig?.useCustomVamsStackRoles) {
+            throw new Error("The EKS cluster creation role policy was not found");
+        }
 
         // A private Kubernetes API endpoint is reached over the cluster's cross-account network
         // interfaces inside the VPC, so the pipeline Lambdas' security groups have to be admitted on
@@ -598,11 +622,12 @@ export class RapidPipelineEKSConstruct extends Construct {
         });
         pipelineJobRoleBinding.node.addDependency(pipelineJobRole);
 
-        consolidatedHandler.role &&
+        if (consolidatedHandler.role) {
             cluster.awsAuth.addRoleMapping(consolidatedHandler.role, {
                 groups: [pipelineKubernetesGroup],
                 username: "pipeline-lambda",
             });
+        }
 
         // Ordering matters on an UPGRADE, where the aws-auth mapping is being narrowed rather than
         // created. If the ConfigMap were patched first, the Lambda would hold a group that grants
@@ -649,6 +674,10 @@ export class RapidPipelineEKSConstruct extends Construct {
                 // current object). DefaultInputVersionId supplies "" when the execution input
                 // has no such field (an openPipeline from before it, during an upgrade).
                 inputVersionId: sfn.JsonPath.stringAt("$.inputVersionId"),
+                // The input's asset-relative path from its manifest entry; CONSTRUCT_PIPELINE takes the
+                // output subfolder from it. DefaultInputVersionId supplies "" for an execution input
+                // without it.
+                inputRelativePath: sfn.JsonPath.stringAt("$.inputRelativePath"),
                 // The execution's name, under which CONSTRUCT_PIPELINE records the job name it builds,
                 // so a cleanup started after a stopped execution can find the job. A context-object
                 // path is always present.
@@ -1122,7 +1151,7 @@ export class RapidPipelineEKSConstruct extends Construct {
         // States.JsonMerge keeps every field the execution input has and adds only what it lacks.
         const stageInputVersionDefault = new sfn.Pass(this, "StageInputVersionDefault", {
             parameters: {
-                defaults: { inputVersionId: "" },
+                defaults: { inputVersionId: "", inputRelativePath: "" },
                 "input.$": "$",
             },
         });
@@ -1143,11 +1172,7 @@ export class RapidPipelineEKSConstruct extends Construct {
             // The middle link of the timeout chain in config.ts: the longest run getConfig() accepts
             // fits inside it, and the registered pipeline's taskTimeout outlasts it.
             timeout: Duration.seconds(Config.RAPID_PIPELINE_EKS_STATE_MACHINE_TIMEOUT_SECONDS),
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
             stateMachineName: stateMachineName,
             comment: "Enhanced EKS Pipeline with comprehensive error handling and monitoring",

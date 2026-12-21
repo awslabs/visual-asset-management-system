@@ -441,7 +441,8 @@ class TestEndStateRefresh:
                 patch.object(po, "record_execution_outputs",
                              side_effect=lambda **kw: order.append(("record", kw["execution_log"]))), \
                 patch.object(po, "_refresh_execution_log",
-                             side_effect=lambda *a: order.append(("refresh",) + a)):
+                             # context= is the attempt's Lambda context (#1271 D4: skipped near the deadline)
+                             side_effect=lambda *a, **_k: order.append(("refresh",) + a)):
             po._process_results_only({"workflowExecutionId": EXEC, "endStatePipelineExecutionId": "p1",
                                       "workflowDatabaseId": "db", "workflowId": "wf"})
 
@@ -586,7 +587,7 @@ class TestTheLogsEndpointServesTheMoreCompleteCopy:
         assert (body["logsSource"], body["executionLog"]) == ("stored", "only stored")
 
     def test_the_live_log_is_redacted(self):
-        token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJlc2lnbmF0dXJl"
+        token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJlc2lnbmF0dXJl"  # pragma: allowlist secret - test fixture, a token stub with no valid signature
         body = _logs_response(_main(""), _live([f'{{"Authorization": "Bearer {token}"}}']))
 
         assert body["logsSource"] == "live"

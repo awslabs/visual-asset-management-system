@@ -28,6 +28,20 @@
  * It also counts the Region's AWS CloudTrail trails when `app.addStackCloudTrailLogs` creates one: a
  * fresh deploy into a Region that already holds five fails on the trail, late in the core stack.
  *
+ * It also reads the free addresses of the imported subnets (see checkImportedSubnetAddresses) and compares
+ * them with what the enabled features place in each subnet group (scripts/subnetAddressEstimate.ts): a
+ * fresh deploy into subnets that are too small fails about 25 minutes in. Below the low-end figure fails;
+ * below the high-end figure warns.
+ *
+ * It also compares the account's IAM role headroom (`iam:GetAccountSummary`, Roles against RolesQuota,
+ * an account-wide figure) with the number of roles a fresh stack creates: a deploy that runs into the
+ * quota fails late and rolls back. The check warns and does not block when the caller may not read the
+ * summary.
+ *
+ * It also counts the Region's VPCs, internet gateways and Elastic IP addresses when VAMS creates the VPC
+ * (see checkVpcResourceQuotas): a deploy into a Region already at one of those quotas fails when it
+ * creates the VPC or the NAT gateways' addresses, and rolls back.
+ *
  * Usage: `npm run check.quotas [-- --config-file <name>]` (or `--config-file=<name>`), with the same value
  * the deploy passes as CDK context `configFile` (default `config.json`).
  *
@@ -37,7 +51,13 @@
 
 import { execFileSync } from "child_process";
 import * as fs from "fs";
+import * as path from "path";
 import { configFileFromArgs, resolveConfigFilePath } from "../config/configFile";
+import {
+    availabilityZoneCount,
+    estimateSubnetAddresses,
+    SubnetGroup,
+} from "./subnetAddressEstimate";
 
 /** One quota that a config value must fit inside. */
 interface QuotaCheck {
@@ -276,6 +296,588 @@ export function checkCloudTrailTrails(
     };
 }
 
+export interface SubnetCheckResult {
+    status: "SKIP" | "OK" | "WARN" | "FAIL" | "UNKNOWN";
+    message: string;
+}
+
+/** Whether the core stack exists (an upgrade). False when it does not; undefined when unknown. */
+function coreStackExists(region: string, stackName: string, exec: ExecFn): boolean | undefined {
+    try {
+        exec("aws", [
+            "cloudformation",
+            "describe-stacks",
+            "--region",
+            region,
+            "--stack-name",
+            stackName,
+            "--output",
+            "json",
+        ]);
+        return true;
+    } catch (error) {
+        const stderr = String((error as { stderr?: unknown })?.stderr ?? (error as Error)?.message);
+        return /does not exist/i.test(stderr) ? false : undefined;
+    }
+}
+
+/** The configuration keys that list the imported subnets of each group. */
+const SUBNET_ID_KEYS: Record<SubnetGroup, string> = {
+    isolated: "optionalExternalIsolatedSubnetIds",
+    private: "optionalExternalPrivateSubnetIds",
+    public: "optionalExternalPublicSubnetIds",
+};
+
+function listedSubnetIds(vpc: any, group: SubnetGroup): string[] {
+    return String(vpc?.[SUBNET_ID_KEYS[group]] ?? "")
+        .split(",")
+        .map((id) => id.trim())
+        .filter((id) => id !== "" && id !== "UNDEFINED" && id !== "null");
+}
+
+/**
+ * Imported subnets must have room for what the enabled features place in them. A synth cannot see free
+ * addresses (it runs offline), so a subnet that is too small used to fail a fresh deployment about 25
+ * minutes in with "subnet ... is out of IP addresses", roll the stack back, and meanwhile use up
+ * addresses other workloads in a shared subnet needed. The gate asks EC2 before the deploy.
+ *
+ * The need comes from the configuration (estimateSubnetAddresses, the figures of the networking page):
+ * a subnet with fewer free addresses than the low-end figure FAILS; one between the low-end and the
+ * high-end figure (twice the low-end, the buffer for replacement during an upgrade and uneven spread)
+ * WARNS and the check still passes. An upgrade already holds its interfaces in the subnets, so a count
+ * below the low-end is a warning there.
+ */
+export function checkImportedSubnetAddresses(
+    config: any,
+    region: string,
+    exec: ExecFn = runAws,
+    env: NodeJS.ProcessEnv = process.env
+): SubnetCheckResult {
+    const vpc = config?.app?.useGlobalVpc;
+    const vpcId = String(vpc?.optionalExternalVpcId ?? "").trim();
+    if (!vpc?.enabled || !vpcId || vpcId === "UNDEFINED" || vpcId === "null") {
+        return {
+            status: "SKIP",
+            message:
+                "imported subnet addresses: not checked (needs useGlobalVpc with an external VPC)",
+        };
+    }
+    const estimate = estimateSubnetAddresses(config);
+    const groups = (["isolated", "private", "public"] as SubnetGroup[]).filter(
+        (g) => listedSubnetIds(vpc, g).length > 0 && estimate[g].low > 0
+    );
+    if (groups.length === 0) {
+        return {
+            status: "SKIP",
+            message:
+                "imported subnet addresses: no imported subnet group needs addresses for the enabled features",
+        };
+    }
+
+    const failing: string[] = [];
+    const flagged = new Set<SubnetGroup>();
+    const warning: string[] = [];
+    const ok: string[] = [];
+    const unknown: string[] = [];
+    for (const group of groups) {
+        const need = estimate[group];
+        let subnets: { SubnetId?: string; AvailableIpAddressCount?: number }[];
+        try {
+            const out = exec("aws", [
+                "ec2",
+                "describe-subnets",
+                "--region",
+                region,
+                "--subnet-ids",
+                ...listedSubnetIds(vpc, group),
+                "--output",
+                "json",
+            ]);
+            subnets = JSON.parse(out).Subnets ?? [];
+        } catch (error) {
+            const stderr = String(
+                (error as { stderr?: unknown })?.stderr ?? (error as Error)?.message
+            );
+            if (/InvalidSubnetID\.NotFound/i.test(stderr)) {
+                // A wrong id is a configuration error, not a missing permission.
+                const named = stderr.match(/subnet-[0-9a-z]+/gi) ?? [];
+                unknown.push(
+                    `imported ${group} subnet id(s) not found in ${region}` +
+                        (named.length > 0 ? ` (${Array.from(new Set(named)).join(", ")})` : "") +
+                        `: check ${SUBNET_ID_KEYS[group]} and env.region`
+                );
+                continue;
+            }
+            // Keep going: a FAIL already found for another group must not be dropped (exit 1 beats exit 2).
+            unknown.push(
+                `could not describe the imported ${group} subnets. Grant ec2:DescribeSubnets or check ` +
+                    `manually that each has at least ${need.low} free addresses (${need.high} recommended)`
+            );
+            continue;
+        }
+        const free = (s: { AvailableIpAddressCount?: number }) => s.AvailableIpAddressCount ?? 0;
+        const below = subnets.filter((s) => free(s) < need.low);
+        const between = subnets.filter((s) => free(s) >= need.low && free(s) < need.high);
+        const describe = (list: typeof subnets) =>
+            list.map((s) => `${s.SubnetId} has ${free(s)}`).join(", ");
+        if (below.length > 0 || between.length > 0) flagged.add(group);
+        if (below.length > 0) {
+            failing.push(
+                `imported ${group} subnet(s) with too few free addresses (${describe(below)}; ` +
+                    `${need.low} needed, ${need.high} recommended)`
+            );
+        }
+        if (between.length > 0) {
+            warning.push(
+                `imported ${group} subnet(s) below the recommended free addresses (${describe(
+                    between
+                )}; ` + `${need.low} needed, ${need.high} recommended)`
+            );
+        }
+        if (below.length === 0 && between.length === 0) {
+            ok.push(
+                `${group}: ${subnets.length} checked, each has at least ${need.high} free addresses`
+            );
+        }
+    }
+
+    // The advice names only what drives the flagged groups: the Lambda pairings count in the isolated
+    // subnets, and in the private subnets for the private pipelines' functions, only with useForAllLambdas.
+    const lambdaPairs =
+        vpc.useForAllLambdas === true && (flagged.has("isolated") || flagged.has("private"));
+    const advice =
+        "The need follows the enabled features (see 'IP Addresses by Option' in the networking " +
+        "documentation)" +
+        (lambdaPairs
+            ? "; with useForAllLambdas Lambda keeps one network interface per distinct subnet and " +
+              "security group pair in each subnet"
+            : "") +
+        ". Use larger or emptier subnets, or turn off a feature or lower its concurrency.";
+    const unknownText = unknown.length > 0 ? ` ${unknown.join("; ")}.` : "";
+    if (failing.length > 0) {
+        const message = `${failing.concat(warning).join("; ")}. ${advice}${unknownText}`;
+        const baseStackName = config?.app?.baseStackName || env.STACK_NAME;
+        const exists =
+            config?.name && baseStackName
+                ? coreStackExists(region, `${config.name}-core-${baseStackName}-${region}`, exec)
+                : undefined;
+        if (exists === true) {
+            return {
+                // A group that could not be read is not verified, so it still ends in exit 2.
+                status: unknown.length > 0 ? "UNKNOWN" : "WARN",
+                message: `${message} This stack already exists, so its interfaces may be part of the count.`,
+            };
+        }
+        return { status: "FAIL", message };
+    }
+    if (unknown.length > 0) {
+        const found = warning.length > 0 ? `${warning.join("; ")}. ${advice}` : "";
+        return { status: "UNKNOWN", message: `${found}${unknownText}`.trim() };
+    }
+    if (warning.length > 0) {
+        return { status: "WARN", message: `${warning.join("; ")}. ${advice}` };
+    }
+    return { status: "OK", message: `imported subnets: ${ok.join("; ")}` };
+}
+
+/**
+ * Roles a fresh stack creates when no synthesized output is available. A measured fresh deployment
+ * created about 143; the count varies with the enabled features, so this is an estimate.
+ */
+export const ESTIMATED_ROLES_PER_STACK = 150;
+
+export interface RoleCheckResult {
+    status: "OK" | "FAIL" | "WARN";
+    message: string;
+}
+
+export interface SynthRoleCount {
+    roles: number;
+    /** true when the count covers only this configuration's core stack and its nested stacks */
+    confident: boolean;
+}
+
+/**
+ * Counts `AWS::IAM::Role` resources of the core stack `coreStackName` and the nested stacks its template
+ * references (`aws:asset:path` metadata), so templates of another configuration in the same `cdkOutDir`
+ * are not counted. When no core stack name is given, or a nested stack cannot be resolved to a template
+ * file, the count covers every template in the directory and `confident` is false. Returns undefined when
+ * the directory holds no template, a counted template is older than the configuration file (a stale
+ * synth), or the core stack's template is absent (a synth of another configuration).
+ */
+export function countSynthesizedRoles(
+    cdkOutDir: string,
+    configMtimeMs: number,
+    coreStackName?: string
+): SynthRoleCount | undefined {
+    try {
+        const files = fs.readdirSync(cdkOutDir).filter((f) => f.endsWith(".template.json"));
+        if (files.length === 0) return undefined;
+        if (coreStackName && !files.includes(`${coreStackName}.template.json`)) return undefined;
+        const countRoles = (resources: any): number =>
+            Object.values(resources ?? {}).filter((r: any) => r?.Type === "AWS::IAM::Role").length;
+        const load = (f: string): any => {
+            const full = path.join(cdkOutDir, f);
+            if (fs.statSync(full).mtimeMs < configMtimeMs) throw new Error("stale");
+            return JSON.parse(fs.readFileSync(full, "utf8"));
+        };
+        let roles = 0;
+        let confident = false;
+        if (coreStackName) {
+            confident = true;
+            const seen = new Set<string>();
+            const queue = [`${coreStackName}.template.json`];
+            while (queue.length > 0) {
+                const f = queue.pop() as string;
+                if (seen.has(f)) continue;
+                seen.add(f);
+                const resources = load(f).Resources ?? {};
+                roles += countRoles(resources);
+                for (const r of Object.values<any>(resources)) {
+                    if (r?.Type !== "AWS::CloudFormation::Stack") continue;
+                    const nested = r?.Metadata?.["aws:asset:path"];
+                    if (typeof nested === "string" && files.includes(nested)) queue.push(nested);
+                    else confident = false;
+                }
+            }
+        }
+        if (!confident) {
+            roles = 0;
+            for (const f of files) roles += countRoles(load(f).Resources);
+        }
+        return roles > 0 ? { roles, confident } : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * An account allows a fixed number of IAM roles (default 1000, adjustable), shared by every stack in it.
+ * A fresh deployment needs about ESTIMATED_ROLES_PER_STACK, or the count in the synthesized templates
+ * when they are current; one that does not fit fails late and rolls back. An existing core stack already
+ * holds its roles, so only the headroom is reported then. IAM is global, so the check is the same in
+ * every partition. A caller without `iam:GetAccountSummary` gets a warning, not a failure. Only a count from
+ * a current synthesized output of this configuration can fail the check: the estimate, or any count while
+ * `app.iamRoleConfig.useCustomVamsStackRoles` supplies the roles, is reported as a warning.
+ */
+export function checkIamRoleHeadroom(
+    config: any,
+    region: string,
+    exec: ExecFn = runAws,
+    env: NodeJS.ProcessEnv = process.env,
+    synthesizedRoles?: number,
+    synthesisConfident = true
+): RoleCheckResult {
+    let summary: { Roles?: number; RolesQuota?: number };
+    try {
+        summary = JSON.parse(
+            exec("aws", [
+                "iam",
+                "get-account-summary",
+                "--region",
+                region,
+                "--query",
+                "SummaryMap",
+                "--output",
+                "json",
+            ])
+        );
+    } catch {
+        return {
+            status: "WARN",
+            message:
+                "could not read the account's IAM role count (iam:GetAccountSummary), so the role quota " +
+                `was not checked. A fresh deployment needs roughly ${ESTIMATED_ROLES_PER_STACK} IAM roles.`,
+        };
+    }
+    const used = summary?.Roles;
+    const quota = summary?.RolesQuota;
+    if (typeof used !== "number" || typeof quota !== "number") {
+        return {
+            status: "WARN",
+            message: "the IAM account summary has no Roles or RolesQuota value; not checked.",
+        };
+    }
+    const headroom = quota - used;
+    const baseStackName = config?.app?.baseStackName || env.STACK_NAME;
+    const exists =
+        config?.name && baseStackName
+            ? coreStackExists(region, `${config.name}-core-${baseStackName}-${region}`, exec)
+            : undefined;
+    if (exists === true) {
+        return {
+            status: "OK",
+            message: `IAM roles in the account: ${used} of ${quota} (${headroom} free); the core stack exists, so an update adds few roles`,
+        };
+    }
+    const needed = synthesizedRoles ?? ESTIMATED_ROLES_PER_STACK;
+    const source = synthesizedRoles !== undefined ? "from the synthesized templates" : "estimated";
+    if (needed <= headroom) {
+        return {
+            status: "OK",
+            message: `IAM roles in the account: ${used} of ${quota} (${headroom} free), a fresh stack needs about ${needed} (${source})`,
+        };
+    }
+    if (
+        synthesizedRoles === undefined ||
+        !synthesisConfident ||
+        config?.app?.iamRoleConfig?.useCustomVamsStackRoles
+    ) {
+        return {
+            status: "WARN",
+            message:
+                `the account has ${used} of ${quota} IAM roles (${headroom} free) and a fresh stack needs ` +
+                `about ${needed} (${source}). The count is not confirmed: run the synth for this configuration ` +
+                (synthesisConfident
+                    ? ""
+                    : "(the synthesized figure counts every template in cdk.out because this configuration's stack tree could not be identified, so it may include other configurations) ") +
+                "for an exact figure; with app.iamRoleConfig.useCustomVamsStackRoles the stack creates few roles.",
+        };
+    }
+    return {
+        status: "FAIL",
+        message:
+            `the account has ${used} of ${quota} IAM roles (${headroom} free) and a fresh stack needs ` +
+            `about ${needed} (${source}), so the deploy would fail on the role quota. Delete unused ` +
+            "roles or request an increase of the IAM 'Roles per account' quota.",
+    };
+}
+
+/**
+ * Whether a VAMS-created VPC gets public and private subnets, and with them an internet gateway and a NAT
+ * gateway (with an Elastic IP address) in each Availability Zone. Mirrors vpcHasPrivateAndPublicSubnets
+ * (lib/helper/vpcSubnetLayout.ts), which needs the full `getConfig()` result; this reads the raw file, so
+ * every key may be absent. test/config/deployQuotasVpcResources.test.ts keeps the two in step.
+ */
+export function createsPublicAndPrivateSubnets(config: any): boolean {
+    const app = config?.app ?? {};
+    const p = app.pipelines ?? {};
+    const on = (o: any) => o?.enabled === true;
+    const edh = app.addons?.useEdhWorkstations;
+    return (
+        (on(app.useAlb) && app.useAlb.usePublicSubnet === true) ||
+        on(p.useRapidPipeline?.useEcs) ||
+        on(p.useRapidPipeline?.useEks) ||
+        on(p.useModelOps) ||
+        on(p.useSplatToolbox) ||
+        on(p.useIsaacLabTraining) ||
+        on(p.useNvidiaCosmos) ||
+        on(p.useNvidiaCosmos3) ||
+        on(p.useNvidiaGr00t) ||
+        (on(p.useGenAiCadStepAgent) && p.useGenAiCadStepAgent.runtime === "fargate") ||
+        on(p.useImageTo3d) ||
+        (on(edh) && edh.lambdaSubnets === "private") ||
+        app.addons?.useMirisStreaming?.upload?.enabled === true
+    );
+}
+
+export interface VpcQuotaCheckResult {
+    status: "SKIP" | "OK" | "WARN" | "FAIL" | "UNKNOWN";
+    message: string;
+}
+
+/** One Region-level count that a VAMS-created VPC adds to. */
+interface VpcQuota {
+    what: string;
+    serviceCode: string;
+    quotaCode: string;
+    quotaName: string;
+    /** How many this deploy adds. */
+    adds: number;
+    /** The describe call, and how to count its output. */
+    describe: string[];
+    count: (out: any) => number;
+    permission: string;
+}
+
+/** The applied value of a Service Quotas quota through `exec`; undefined when it could not be read. */
+function readQuota(
+    region: string,
+    serviceCode: string,
+    quotaCode: string,
+    exec: ExecFn
+): number | undefined {
+    try {
+        const out = exec("aws", [
+            "service-quotas",
+            "get-service-quota",
+            "--region",
+            region,
+            "--service-code",
+            serviceCode,
+            "--quota-code",
+            quotaCode,
+            "--query",
+            "Quota.Value",
+            "--output",
+            "text",
+        ]).trim();
+        const value = Number(out);
+        return out !== "" && Number.isFinite(value) ? value : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * A VPC that VAMS creates (`app.useGlobalVpc.enabled` without `optionalExternalVpcId`) adds one VPC to the
+ * Region, and when it also has public and private subnets (createsPublicAndPrivateSubnets) one internet
+ * gateway and one NAT gateway, with an Elastic IP address, per Availability Zone (the CDK default; the VPC
+ * builder sets no `natGateways`). A Region already at one of those quotas fails the deploy when it creates
+ * the resource, and rolls it back, so the counts are compared with the quotas before the deploy.
+ *
+ * An existing core stack already holds its VPC, and may already hold the gateway and the addresses, so a
+ * count that leaves no room for them is a warning there. A count or a quota that cannot be read is
+ * UNKNOWN (exit 2).
+ */
+export function checkVpcResourceQuotas(
+    config: any,
+    region: string,
+    exec: ExecFn = runAws,
+    env: NodeJS.ProcessEnv = process.env
+): VpcQuotaCheckResult {
+    const vpc = config?.app?.useGlobalVpc;
+    const vpcId = String(vpc?.optionalExternalVpcId ?? "").trim();
+    if (vpc?.enabled !== true) {
+        return { status: "SKIP", message: "VPC quotas: not checked (app.useGlobalVpc is off)" };
+    }
+    if (vpcId && vpcId !== "UNDEFINED" && vpcId !== "null") {
+        return {
+            status: "SKIP",
+            message: `VPC quotas: not checked (the deploy uses the existing VPC ${vpcId})`,
+        };
+    }
+    const publicAndPrivate = createsPublicAndPrivateSubnets(config);
+    const zones = availabilityZoneCount(config);
+    const quotas: VpcQuota[] = [
+        {
+            what: "VPCs",
+            serviceCode: "vpc",
+            quotaCode: "L-F678F1CE",
+            quotaName: "VPCs per Region",
+            adds: 1,
+            describe: ["ec2", "describe-vpcs", "--query", "Vpcs[].VpcId"],
+            count: (ids) => (Array.isArray(ids) ? ids.length : 0),
+            permission: "ec2:DescribeVpcs",
+        },
+    ];
+    if (publicAndPrivate) {
+        quotas.push(
+            {
+                what: "internet gateways",
+                serviceCode: "vpc",
+                quotaCode: "L-A4707A72",
+                quotaName: "Internet gateways per Region",
+                adds: 1,
+                describe: [
+                    "ec2",
+                    "describe-internet-gateways",
+                    "--query",
+                    "InternetGateways[].InternetGatewayId",
+                ],
+                count: (ids) => (Array.isArray(ids) ? ids.length : 0),
+                permission: "ec2:DescribeInternetGateways",
+            },
+            {
+                what: "Elastic IP addresses",
+                serviceCode: "ec2",
+                quotaCode: "L-0263D0A3",
+                quotaName: "EC2-VPC Elastic IPs",
+                adds: zones,
+                // The addresses Elastic Load Balancing manages for internet-facing load balancers carry
+                // ServiceManaged and do not count against this quota.
+                describe: [
+                    "ec2",
+                    "describe-addresses",
+                    "--query",
+                    "Addresses[].{id: AllocationId, managed: ServiceManaged}",
+                ],
+                count: (list) =>
+                    Array.isArray(list) ? list.filter((a: any) => !a?.managed).length : 0,
+                permission: "ec2:DescribeAddresses",
+            }
+        );
+    }
+
+    const short: { q: VpcQuota; used: number; limit: number }[] = [];
+    const ok: string[] = [];
+    const unknown: string[] = [];
+    for (const q of quotas) {
+        let used: number;
+        try {
+            used = q.count(
+                JSON.parse(
+                    exec("aws", [
+                        q.describe[0],
+                        q.describe[1],
+                        "--region",
+                        region,
+                        ...q.describe.slice(2),
+                        "--output",
+                        "json",
+                    ])
+                )
+            );
+        } catch {
+            unknown.push(
+                `could not count the Region's ${q.what}. Grant ${q.permission} or check manually`
+            );
+            continue;
+        }
+        const limit = readQuota(region, q.serviceCode, q.quotaCode, exec);
+        if (limit === undefined) {
+            unknown.push(
+                `could not read the '${q.quotaName}' quota (${q.quotaCode}). Grant ` +
+                    "servicequotas:GetServiceQuota or check manually"
+            );
+            continue;
+        }
+        if (used + q.adds > limit) short.push({ q, used, limit });
+        else ok.push(`${q.what} ${used} of ${limit} (this deploy adds ${q.adds})`);
+    }
+
+    const unknownText = unknown.length > 0 ? ` ${unknown.join("; ")}.` : "";
+    if (short.length > 0) {
+        const findings = short
+            .map(
+                ({ q, used, limit }) =>
+                    `${region} has ${used} ${q.what} and its '${q.quotaName}' quota (${q.quotaCode}) is ` +
+                    `${limit}, so the ${q.adds} this VPC adds do not fit`
+            )
+            .join("; ");
+        const remedy =
+            " Request an increase of that quota, or deploy into an existing VPC with " +
+            "app.useGlobalVpc.optionalExternalVpcId.";
+        const baseStackName = config?.app?.baseStackName || env.STACK_NAME;
+        const exists =
+            config?.name && baseStackName
+                ? coreStackExists(region, `${config.name}-core-${baseStackName}-${region}`, exec)
+                : undefined;
+        if (exists === true) {
+            return {
+                status: unknown.length > 0 ? "UNKNOWN" : "WARN",
+                message:
+                    `${findings}.${remedy} This stack already exists, so its VPC, and any gateway and ` +
+                    `addresses it already has, are part of the count.${unknownText}`,
+            };
+        }
+        return { status: "FAIL", message: `${findings}.${remedy}${unknownText}` };
+    }
+    if (unknown.length > 0) {
+        return { status: "UNKNOWN", message: `VPC quotas:${unknownText}` };
+    }
+    return { status: "OK", message: `VPC quotas in ${region}: ${ok.join("; ")}` };
+}
+
+function configMtimeMs(): number {
+    try {
+        return fs.statSync(resolveConfigFilePath(configFileFromArgs(process.argv.slice(2))))
+            .mtimeMs;
+    } catch {
+        return Infinity;
+    }
+}
+
 function main(): void {
     const config = readConfig();
     const region: string | undefined =
@@ -341,6 +943,43 @@ function main(): void {
     if (trails.status === "OK") checked++;
     if (trails.status === "UNKNOWN") process.exitCode = 2;
     if (trails.status === "FAIL") failures.push(trails.message);
+
+    const subnetsResult = checkImportedSubnetAddresses(config, region);
+    console.log(
+        `  ${subnetsResult.status === "OK" ? "OK  " : subnetsResult.status} ${
+            subnetsResult.message
+        }`
+    );
+    if (subnetsResult.status === "OK") checked++;
+    if (subnetsResult.status === "UNKNOWN") process.exitCode = 2;
+    if (subnetsResult.status === "FAIL") failures.push(subnetsResult.message);
+
+    const vpcResult = checkVpcResourceQuotas(config, region);
+    console.log(`  ${vpcResult.status === "OK" ? "OK  " : vpcResult.status} ${vpcResult.message}`);
+    if (vpcResult.status === "OK") checked++;
+    if (vpcResult.status === "UNKNOWN") process.exitCode = 2;
+    if (vpcResult.status === "FAIL") failures.push(vpcResult.message);
+
+    const synthCount = countSynthesizedRoles(
+        path.join(__dirname, "..", "cdk.out"),
+        configMtimeMs(),
+        config?.name && (config?.app?.baseStackName || process.env.STACK_NAME)
+            ? `${config.name}-core-${
+                  config?.app?.baseStackName || process.env.STACK_NAME
+              }-${region}`
+            : undefined
+    );
+    const roles = checkIamRoleHeadroom(
+        config,
+        region,
+        runAws,
+        process.env,
+        synthCount?.roles,
+        synthCount?.confident
+    );
+    console.log(`  ${roles.status === "OK" ? "OK  " : roles.status} ${roles.message}`);
+    if (roles.status === "OK") checked++;
+    if (roles.status === "FAIL") failures.push(roles.message);
 
     if (failures.length > 0) {
         console.log("\nassertDeployQuotas: FAILED — the deploy would be rejected:");

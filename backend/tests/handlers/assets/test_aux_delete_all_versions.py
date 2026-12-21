@@ -163,6 +163,27 @@ class TestAssetServiceAuxiliaryDelete:
         assert _entries(aux_s3, "db1/a10/") == [("db1/a10/model.glb/preview/model.png", False)]
         assert _entries(aux_s3, "db2/a1/") == [("db2/a1/model.glb/preview/model.png", False)]
 
+    @pytest.mark.parametrize("location", [
+        {"Key": "/"}, {"Key": "//"}, {"Key": "///"}, {"Key": ""}, {"Key": None}, {}, None,
+    ])
+    def test_a_location_that_names_no_folder_deletes_nothing(self, aux_s3, location):
+        # A key of only slashes would otherwise give the prefix "db1/": every asset of the database.
+        _put(aux_s3, "db1/a/model.glb/preview/model.png")
+        _put(aux_s3, "db1/b/scan.e57/preview/scan.e57.png", then_delete=True)
+        before = _entries(aux_s3, "db1/")
+        assert len(before) == 5
+
+        m = _fresh_asset_service()
+        spy = MagicMock(wraps=aux_s3)
+        # The harness loads assetService with a stand-in for this helper; the real one strips the slashes.
+        with patch.object(m, "s3", spy), \
+             patch.object(m, "s3_assetAuxiliary_bucket", AUX_BUCKET), \
+             patch.object(m, "aux_bucket_asset_file_base", assetFiles.aux_bucket_asset_file_base):
+            m.delete_assetAuxiliary_files("db1", location)
+
+        assert _entries(aux_s3, "db1/") == before
+        assert spy.method_calls == []
+
 
 @pytest.mark.unit
 class TestAssetVersionsAuxiliaryDelete:

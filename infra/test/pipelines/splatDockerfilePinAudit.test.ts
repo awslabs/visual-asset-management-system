@@ -43,6 +43,7 @@ import {
     assertRecordedPinPosture,
     pinRecordKey,
     RECORDED_UNPINNED_SOURCES,
+    disableColmapOnnxFetch,
 } from "../../lib/nestedStacks/pipelines/3dRecon/splatToolbox/constructs/dockerfilePinAudit";
 
 /** Verbatim excerpts of the synced Dockerfile at the recorded upstream commit. */
@@ -391,5 +392,33 @@ describe("assertRecordedPinPosture", () => {
         const source = fs.readFileSync(CONSTRUCT_SOURCE, "utf8");
         expect(source).toContain("assertRecordedPinPosture(finalDockerfile)");
         expect(source).toContain("Cause: ${error}");
+    });
+});
+
+describe("the COLMAP ONNX Runtime download", () => {
+    const colmapRun = [
+        'ENV COLMAP_VERSION="4.0.4"',
+        "RUN wget https://github.com/colmap/colmap/archive/refs/tags/${COLMAP_VERSION}.zip \\",
+        "    && unzip ${COLMAP_VERSION}.zip && rm ${COLMAP_VERSION}.zip \\",
+        "    && cd colmap-${COLMAP_VERSION}/ && mkdir build && cd build \\",
+        '    && cmake .. -GNinja -DCMAKE_CUDA_ARCHITECTURES="${TCNN_CUDA_ARCHITECTURES}" -DMARCH_NATIVE=OFF \\',
+        "    && ninja -j${NINJA_JOBS} install",
+        "RUN mkdir -p /opt/other && cd /opt/other && cmake .. -GNinja",
+    ].join("\n");
+
+    it("turns the ONNX option off for the COLMAP configure step only", () => {
+        const out = disableColmapOnnxFetch(colmapRun);
+        expect(out).toContain("cmake .. -DONNX_ENABLED=OFF -GNinja -DCMAKE_CUDA_ARCHITECTURES");
+        expect(out.match(/-DONNX_ENABLED=OFF/g)).toHaveLength(1);
+        expect(out).toContain("cd /opt/other && cmake .. -GNinja");
+    });
+
+    it("is idempotent", () => {
+        const once = disableColmapOnnxFetch(colmapRun);
+        expect(disableColmapOnnxFetch(once)).toBe(once);
+    });
+
+    it("fails the sync when the COLMAP build step is not found", () => {
+        expect(() => disableColmapOnnxFetch("RUN echo nothing here")).toThrow(/COLMAP/);
     });
 });

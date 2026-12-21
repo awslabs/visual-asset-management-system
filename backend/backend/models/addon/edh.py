@@ -64,13 +64,14 @@ WORKSTATION_ACTIVITIES = ('starting', 'stopping')
 # Why a workstation that asked for a capacity reservation runs on-demand: the reservation was full at launch, or
 # had ended when the stopped workstation was started.
 CAPACITY_RESERVATION_FALLBACK_REASONS = ('full', 'ended')
-# Why a workstation EDH reports running cannot be connected to: its remote display session has ended.
-CONNECTION_UNAVAILABLE_REASONS = ('DISPLAY_SESSION_ENDED',)
+# Why a workstation cannot be connected to: its remote display session has ended while EDH reports it running, or EDH
+# reports a desktop that has run in its error state (its Amazon DCV health check failed).
+CONNECTION_UNAVAILABLE_REASONS = ('DISPLAY_SESSION_ENDED', 'DESKTOP_ERROR')
 # What the owner signs in to a desktop's operating system with: the password EDH generated for a Windows local
 # account, the user's own directory password for a Windows directory account, or nothing (Amazon DCV signs a Linux
 # session in).
-OS_SIGN_IN_DESKTOP_PASSWORD = 'desktopPassword'
-OS_SIGN_IN_DIRECTORY_PASSWORD = 'directoryPassword'
+OS_SIGN_IN_DESKTOP_PASSWORD = 'desktopPassword'  # pragma: allowlist secret - constant, a sign-in method name, not a password
+OS_SIGN_IN_DIRECTORY_PASSWORD = 'directoryPassword'  # pragma: allowlist secret - constant, a sign-in method name, not a password
 OS_SIGN_IN_NONE = 'none'
 OS_SIGN_IN_CREDENTIALS = (OS_SIGN_IN_DESKTOP_PASSWORD, OS_SIGN_IN_DIRECTORY_PASSWORD, OS_SIGN_IN_NONE)
 
@@ -169,7 +170,7 @@ class CreateWorkstationRequestModel(BaseModel, extra='ignore'):
 
     _trim_names = validator('name', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _run_validate({
             'bootstrapId': {'value': values.get('bootstrapId'), 'validator': 'UUID'},
@@ -199,9 +200,12 @@ class WorkstationRecordModel(BaseModel, extra='ignore'):
     createdAt: str
     updatedAt: str
     connectionAvailable: bool = False
-    # Why a workstation EDH reports running cannot be connected to: ``DISPLAY_SESSION_ENDED``, its remote display
-    # session has ended (a stop and a start recover it). Returned only while the row is ACTIVE and running and not
-    # connectable, never a stale value a stop or a delete left on the row; None otherwise.
+    # Why a workstation cannot be connected to: ``DISPLAY_SESSION_ENDED``, EDH reports it running but its remote display
+    # session has ended (a stop and a start recover it), returned only while the row is ACTIVE and running and not
+    # connectable; ``DESKTOP_ERROR``, EDH reports a workstation that has run in its error state (its Amazon DCV health
+    # check failed; it keeps its state and disk, and the error itself revokes nothing), returned only while the row
+    # is ACTIVE, STOPPED or CREATING and not connectable. Never a stale value a stop, a delete or a later state left
+    # on the row; None otherwise.
     connectionUnavailableReason: Optional[str] = None
     # Launch bookkeeping kept by the launch worker: the generic error code of a definite refusal
     # and the number of launch starts made for the row.
@@ -226,7 +230,8 @@ class WorkstationRecordModel(BaseModel, extra='ignore'):
     # What the workstation is doing between two states (``starting`` or ``stopping``), derived from the row when
     # the record is read, never taken from the row as stored; and what its last start that did not happen
     # recorded, kept beside ``lastError`` while the row stays STOPPED, or, for a start EDH accepted that stalled
-    # (``START_STALLED``), while the row stays CREATING. The stamp of that accepted start is not declared.
+    # (``START_STALLED``) or a new launch EDH has not placed (``LAUNCH_STALLED``), while the row stays CREATING. The
+    # stamp of that accepted start is not declared.
     activity: Optional[str] = None
     startFailure: Optional[Dict[str, str]] = None
     # The image the workstation runs: the EDH image name and, for an image an AMI recipe build produced, the
@@ -244,7 +249,7 @@ class WorkstationRecordModel(BaseModel, extra='ignore'):
     _project_edh_failure = validator('edhFailure', pre=True, allow_reuse=True)(edh_failure_projection)
     _project_start_failure = validator('startFailure', pre=True, allow_reuse=True)(start_failure_projection)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _require_one_of(values, 'state', WORKSTATION_STATES)
         _require_one_of(values, 'osFamily', EDH_OS_FAMILIES)
@@ -274,7 +279,7 @@ class OsSignInResponseModel(BaseModel, extra='ignore'):
     credential: str
     password: Optional[str] = None
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _require_one_of(values, 'osFamily', EDH_OS_FAMILIES)
         _require_one_of(values, 'credential', OS_SIGN_IN_CREDENTIALS)
@@ -299,7 +304,7 @@ class RegisterVdiImageRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _run_validate({
             'stackName': {'value': values.get('stackName'), 'validator': 'OBJECT_NAME'},
@@ -326,7 +331,7 @@ class RegisterSimulationImageRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _run_validate({
             'stackName': {'value': values.get('stackName'), 'validator': 'OBJECT_NAME'},
@@ -358,7 +363,7 @@ class RegisterCapacityReservationRequestModel(BaseModel, extra='ignore'):
 
     _trim_names = validator('label', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _run_validate({'label': {'value': values.get('label'), 'validator': 'OBJECT_NAME'}})
         return values
@@ -374,7 +379,7 @@ class UpdateCapacityReservationRequestModel(BaseModel, extra='ignore'):
 
     _trim_names = validator('label', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if all(values.get(key) is None for key in ('label', 'fallbackToOnDemand', 'enabled')):
             raise ValueError("Provide at least one of label, fallbackToOnDemand, enabled")
@@ -448,7 +453,7 @@ class SubmitContainerJobRequestModel(BaseModel, extra='ignore'):
 
     _trim_names = validator('name', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _run_validate({
             'jobDefinition': {'value': values.get('jobDefinition'), 'validator': 'STRING_256'},
@@ -511,7 +516,7 @@ class AmiRecipeComponentModel(BaseModel, extra='ignore'):
     name: Optional[str] = Field(None, min_length=1, max_length=64, regex=edh_component_name_pattern)
     data: Optional[str] = Field(None, min_length=1, max_length=AMI_RECIPE_COMPONENT_DATA_MAX_BYTES)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         has_arn = bool(values.get('arn'))
         has_inline = bool(values.get('name')) or bool(values.get('data'))
@@ -603,7 +608,7 @@ class AmiRecipeRequestModel(BaseModel, extra='ignore'):
             raise ValueError(f"parentImage as an SSM parameter path must start with {EDH_PARENT_SSM_PREFIX}")
         return values
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _require_one_of(values, 'kind', AMI_RECIPE_KINDS)
         _require_one_of(values, 'osFamily', EDH_OS_FAMILIES)

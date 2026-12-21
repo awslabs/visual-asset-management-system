@@ -54,7 +54,18 @@ class TestAssetVersionCreateCommand:
         assert '--files' in result.output
         assert '--json-input' in result.output
         assert '--json-output' in result.output
-    
+
+    def test_create_help_files_example_disables_use_latest_files(self, cli_runner):
+        """The --files example must not fail with --use-latest-files at its default."""
+        result = cli_runner.invoke(asset_version, ['create', '--help'])
+        assert result.exit_code == 0
+        # Click rewraps the help text, so compare the example with its whitespace collapsed.
+        help_text = " ".join(result.output.split())
+        assert (
+            'vamscli asset-version create -d my-db -a my-asset --comment "Specific files" '
+            "--no-use-latest-files --files"
+        ) in help_text
+
     def test_create_success(self, cli_runner, asset_version_command_mocks):
         """Test successful version creation."""
         with asset_version_command_mocks as mocks:
@@ -353,7 +364,8 @@ class TestAssetVersionRevertCommand:
                 'revert',
                 '-d', 'test-db',
                 '-a', 'test-asset',
-                '-v', '1'
+                '-v', '1',
+                '--comment', 'Revert'
             ])
             
             assert result.exit_code == 0
@@ -374,7 +386,8 @@ class TestAssetVersionRevertCommand:
                 'revert',
                 '-d', 'test-db',
                 '-a', 'test-asset',
-                '-v', '999'
+                '-v', '999',
+                '--comment', 'Revert'
             ])
             
             assert result.exit_code == 1
@@ -399,6 +412,7 @@ class TestAssetVersionRevertCommand:
                 '-d', 'test-db',
                 '-a', 'test-asset',
                 '-v', '1',
+                '--comment', 'Revert',
                 '--revert-metadata'
             ])
             
@@ -407,7 +421,7 @@ class TestAssetVersionRevertCommand:
             
             # Verify API call includes revertMetadata flag
             mocks['api_client'].revert_asset_version.assert_called_once_with(
-                'test-db', 'test-asset', '1', {'revertMetadata': True}
+                'test-db', 'test-asset', '1', {'comment': 'Revert', 'revertMetadata': True}
             )
     
     def test_revert_without_metadata_default(self, cli_runner, asset_version_command_mocks):
@@ -427,7 +441,8 @@ class TestAssetVersionRevertCommand:
                 'revert',
                 '-d', 'test-db',
                 '-a', 'test-asset',
-                '-v', '1'
+                '-v', '1',
+                '--comment', 'Revert'
             ])
             
             assert result.exit_code == 0
@@ -435,7 +450,7 @@ class TestAssetVersionRevertCommand:
             
             # Verify API call does NOT include revertMetadata flag (default false)
             mocks['api_client'].revert_asset_version.assert_called_once_with(
-                'test-db', 'test-asset', '1', {}
+                'test-db', 'test-asset', '1', {'comment': 'Revert'}
             )
     
     def test_revert_error(self, cli_runner, asset_version_command_mocks):
@@ -449,7 +464,8 @@ class TestAssetVersionRevertCommand:
                 'revert',
                 '-d', 'test-db',
                 '-a', 'test-asset',
-                '-v', '1'
+                '-v', '1',
+                '--comment', 'Revert'
             ])
             
             assert result.exit_code == 1
@@ -1069,11 +1085,9 @@ class TestAssetVersionCommandsIntegration:
         assert result.exit_code == 2  # Click parameter error
         assert 'Missing option' in result.output or 'required' in result.output.lower()
         
-        # Test create without comment
-        result = runner.invoke(asset_version, ['create', '-d', 'test-db', '-a', 'test-asset'])
-        assert result.exit_code == 2  # Click parameter error
-        assert 'Missing option' in result.output or 'required' in result.output.lower()
-        
+        # A missing --comment is refused after setup is checked, because --json-input can carry
+        # the comment instead (TestCommentRequiredUnlessJsonInput)
+
         # Test revert without version
         result = runner.invoke(asset_version, ['revert', '-d', 'test-db', '-a', 'test-asset'])
         assert result.exit_code == 2  # Click parameter error
@@ -1273,3 +1287,67 @@ class TestAssetVersionHelpCommands:
 
 if __name__ == '__main__':
     pytest.main([__file__])
+
+
+class TestCommentRequiredUnlessJsonInput:
+    """`create` and `revert` need a comment from --comment or from --json-input (#2209, #2153).
+
+    `create` declared --comment as a required Click option, so a call that carried the comment in
+    --json-input, as the command's own help shows, was refused as a missing option. `revert` left
+    --comment optional although the API refuses a revert without one
+    (RevertAssetVersionRequestModel.comment, min_length=1), so the call failed with a 400.
+    """
+
+    def test_create_takes_the_comment_from_json_input(self, cli_runner, asset_version_command_mocks):
+        with asset_version_command_mocks as mocks:
+            mocks['api_client'].create_asset_version.return_value = {
+                'success': True, 'message': 'ok', 'assetId': 'test-asset',
+                'assetVersionId': '2', 'operation': 'create',
+                'timestamp': '2024-01-01T00:00:00Z', 'skippedFiles': []
+            }
+            body = {'useLatestFiles': True, 'comment': 'From JSON'}
+            result = cli_runner.invoke(asset_version, [
+                'create', '-d', 'test-db', '-a', 'test-asset', '--json-input', json.dumps(body)
+            ])
+            assert result.exit_code == 0, result.output
+            mocks['api_client'].create_asset_version.assert_called_once_with(
+                'test-db', 'test-asset', body
+            )
+
+    def test_create_without_comment_or_json_input_is_refused(self, cli_runner, asset_version_command_mocks):
+        with asset_version_command_mocks as mocks:
+            result = cli_runner.invoke(asset_version, ['create', '-d', 'test-db', '-a', 'test-asset'])
+            assert result.exit_code == 2
+            assert '--comment is required when not using --json-input' in result.output
+            mocks['api_client'].create_asset_version.assert_not_called()
+
+    def test_revert_without_comment_or_json_input_is_refused(self, cli_runner, asset_version_command_mocks):
+        with asset_version_command_mocks as mocks:
+            result = cli_runner.invoke(asset_version, [
+                'revert', '-d', 'test-db', '-a', 'test-asset', '-v', '1'
+            ])
+            assert result.exit_code == 2
+            assert '--comment is required when not using --json-input' in result.output
+            mocks['api_client'].revert_asset_version.assert_not_called()
+
+    def test_revert_takes_the_comment_from_json_input(self, cli_runner, asset_version_command_mocks):
+        with asset_version_command_mocks as mocks:
+            mocks['api_client'].revert_asset_version.return_value = {
+                'success': True, 'message': 'ok', 'assetId': 'test-asset',
+                'assetVersionId': '3', 'operation': 'revert',
+                'timestamp': '2024-01-01T00:00:00Z', 'skippedFiles': []
+            }
+            body = {'comment': 'From JSON', 'revertMetadata': True}
+            result = cli_runner.invoke(asset_version, [
+                'revert', '-d', 'test-db', '-a', 'test-asset', '-v', '1', '--json-input', json.dumps(body)
+            ])
+            assert result.exit_code == 0, result.output
+            mocks['api_client'].revert_asset_version.assert_called_once_with(
+                'test-db', 'test-asset', '1', body
+            )
+
+    @pytest.mark.parametrize('command', ['create', 'revert'])
+    def test_help_says_when_comment_is_required(self, cli_runner, command):
+        result = cli_runner.invoke(asset_version, [command, '--help'])
+        assert result.exit_code == 0
+        assert '[REQUIRED unless using --json-input]' in result.output

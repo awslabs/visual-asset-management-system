@@ -29,11 +29,13 @@ import meshcleanup
 import preprocess
 import printfeatures
 import texturing
+from hfguard import hf_pins
 from model_manager import (
     backup_cache_to_s3,
     ensure_models_cached,
     fetch_rembg_session,
     fetch_repo,
+    model_cache_path,
     resolve_hf_home,
     resolve_rembg_home,
     session_weight_candidates,
@@ -86,6 +88,13 @@ def load_pipeline_definition() -> dict:
 
     logger.info("Reading the pipeline definition from the supplied JSON")
     return json.loads(source)
+
+
+def describe_definition(definition) -> str:
+    """The pipeline definition as the job log shows it: its top-level keys, not their values."""
+    if isinstance(definition, dict):
+        return f"keys {list(definition)}"
+    return f"a JSON {type(definition).__name__}"
 
 
 def load_allowed_settings() -> dict:
@@ -175,6 +184,12 @@ def resolve_settings(allowed: dict, params: dict, model: str) -> dict:
     unknown = sorted(supplied - other_models - set(accepted))
     if unknown:
         logger.info(f"Dropped settings not in config.json: {', '.join(unknown)}")
+    if "INVALIDATE_MODEL_CACHE" in supplied:
+        # A run setting before 2.7.0. The cache is shared by every run of the model, so clearing it is a
+        # deployment decision now.
+        logger.warning("INVALIDATE_MODEL_CACHE is no longer a run setting and was ignored. To start every "
+                       "model on an empty cache, raise app.pipelines.useImageTo3d.modelCacheGeneration "
+                       "and deploy.")
     return settings
 
 
@@ -219,6 +234,33 @@ def download_input_image(input_file: dict, local_subdir: str = "") -> Path:
     return local_path
 
 
+def input_asset_path(object_key: str, definition: dict) -> str:
+    """An input file's path in its asset (``/inputs/photo.png``), for messages about that file.
+
+    A failed input check is read by the person who started the run, who knows the file by where it sits in
+    the asset and not by the local download under ``INPUT_DIR``. The primary input's manifest
+    ``relativePath`` is that path as given. Any other view is placed by the asset root's key
+    (``inputAssetRootS3Key``), or failing that by the ``assetId`` segment of its key. Every segment below
+    the root is kept, so ``<root>/x.png`` (an empty folder name) reads ``//x.png``. A key none of these
+    place (a direct container invocation, a chained step's input) is named by its file name alone.
+    """
+    key = str(object_key or "")
+    primary = (definition.get("inputFile") or {}).get("objectKey", "")
+    relative = str(definition.get("inputRelativePath") or "")
+    if relative and key == primary:
+        return relative if relative.startswith("/") else "/" + relative
+    root = str(definition.get("inputAssetRootS3Key") or "")
+    if root:
+        root = root if root.endswith("/") else root + "/"
+        if key.startswith(root) and len(key) > len(root):
+            return "/" + key[len(root):]
+    asset_id = str(definition.get("assetId") or "")
+    parts = key.split("/")
+    if asset_id and asset_id in parts[:-1]:
+        return "/" + "/".join(parts[parts.index(asset_id) + 1:])
+    return parts[-1]
+
+
 def select_starting_meshes(meshes: list) -> list:
     """The meshes that count as starting points: one per stem, preferring the glTF.
 
@@ -237,8 +279,11 @@ def select_starting_meshes(meshes: list) -> list:
     return [by_stem[stem] for stem in sorted(by_stem)]
 
 
-def download_input_images(definition: dict) -> list:
+def download_input_images(definition: dict, asset_paths: dict = None) -> list:
     """Every view of the subject, primary first, as local paths.
+
+    ``asset_paths``, when given, is filled with each local path's path in the asset
+    (``input_asset_path``), for the messages of the input checks that follow.
 
     A model that reconstructs from several views reads all of them; every other model reads the first and
     the rest are refused by its adapter rather than ignored. The definition's ``inputFiles`` list is
@@ -276,6 +321,8 @@ def download_input_images(definition: dict) -> list:
         local_subdir = str(index) if name in local_names else ""
         local_names.add(name)
         paths.append(download_input_image(entry, local_subdir=local_subdir))
+        if asset_paths is not None:
+            asset_paths[str(paths[-1])] = input_asset_path(key, definition)
     if len(paths) > 1:
         logger.info(f"Downloaded {len(paths)} views: "
                     f"{', '.join(Path(path).name for path in paths)}")
@@ -682,7 +729,7 @@ def run() -> None:
     definition = load_pipeline_definition()
     global CURRENT_DEFINITION
     CURRENT_DEFINITION = definition
-    logger.info(f"Pipeline definition: {json.dumps(definition)}")
+    logger.info(f"Pipeline definition: {describe_definition(definition)}")
     # Asset buckets outside the deployment Region, registered before the first S3 call.
     s3.register_bucket_regions(definition.get("bucketRegions"))
 
@@ -718,11 +765,20 @@ def run() -> None:
 
     # Output keys are composed before any GPU work: a definition that cannot address its own output
     # must fail immediately rather than after a generation run.
-    relative_subdir = export.compute_relative_subdir(input_file.get("objectKey", ""), asset_id)
+    relative_subdir = export.compute_relative_subdir(input_file.get("objectKey", ""), asset_id,
+                                                     definition.get("inputRelativePath", ""))
     logger.info(f"Relative subdirectory within asset {asset_id}: '{relative_subdir}'")
 
     hf_home = resolve_hf_home(model)
     os.environ["HF_HOME"] = hf_home
+    s3_model_prefix = os.environ.get("S3_MODEL_PREFIX", "")
+    # The EFS directory and the S3 prefix are composed by one rule in two places (here, and the CDK job
+    # definition); a disagreement would back one model's directory up over another's, so it stops the run.
+    expected_prefix = f"imageTo3d/{model_cache_path(model)}"
+    if s3_model_prefix.strip("/") != expected_prefix:
+        raise ValueError(f"S3_MODEL_PREFIX is '{s3_model_prefix}' but this model's cache directory is "
+                         f"{hf_home}, whose prefix is '{expected_prefix}'; the job definition and the "
+                         f"container disagree on the model cache layout")
     # rembg reads its weights from U2NET_HOME, which the image points at a baked copy of the default
     # session's file. Moved under the model's cache directory, the S3 backup and restore carry them with
     # the model's own weights, and the baked copy seeds the default session so it never downloads.
@@ -738,8 +794,7 @@ def run() -> None:
         ensure_models_cached(
             hf_home=hf_home,
             s3_bucket=os.environ.get("S3_MODEL_BUCKET", ""),
-            s3_prefix=os.environ.get("S3_MODEL_PREFIX", ""),
-            invalidate=_is_true(settings.get("INVALIDATE_MODEL_CACHE", "false")),
+            s3_prefix=s3_model_prefix,
             # The repos this model declares, so the check asks whether ITS weights are cached rather
             # than whether the cache holds anything -- and so it can answer from a handful of directory
             # reads instead of a walk of the whole tree. The selected background-removal backend's own
@@ -766,7 +821,9 @@ def run() -> None:
             fetch_rembg_session(*session, home=rembg_home, seed_from=image_rembg_home)
 
     with timer.stage("inputDownload"):
-        input_files = download_input_images(definition)
+        # Each download's path in the asset, which a failed input check names in place of the local path.
+        input_asset_paths = {}
+        input_files = download_input_images(definition, input_asset_paths)
         # A run's input files are photographs, plus -- for the one model that can refine an existing
         # model -- at most one mesh. They are told apart by extension here, once, so the image pipeline
         # below never sees a mesh and the model receives each kind by name.
@@ -805,7 +862,7 @@ def run() -> None:
                 str(input_image), str(WORK_DIR), settings.get("BACKGROUND_REMOVAL", "rembg"),
                 # A backend with options of its own reads them from the run's settings; SAM takes its
                 # prompt from there.
-                settings)
+                settings, asset_path=input_asset_paths.get(str(input_image), ""))
         else:
             prepared_image, image_info = None, {"source": "none", "startingMesh": Path(starting_mesh).name}
         # Each further view goes through the SAME preprocessing, because a model conditioned on several
@@ -814,7 +871,8 @@ def run() -> None:
         prepared_views = [prepared_image] if prepared_image else []
         for extra in input_images[1:]:
             prepared_extra, _ = preprocess.prepare_input_image(
-                str(extra), str(WORK_DIR), settings.get("BACKGROUND_REMOVAL", "rembg"), settings)
+                str(extra), str(WORK_DIR), settings.get("BACKGROUND_REMOVAL", "rembg"), settings,
+                asset_path=input_asset_paths.get(str(extra), ""))
             prepared_views.append(prepared_extra)
 
     with timer.stage("generate"):
@@ -935,7 +993,7 @@ def run() -> None:
     try:
         backup_cache_to_s3(hf_home=hf_home,
                            s3_bucket=os.environ.get("S3_MODEL_BUCKET", ""),
-                           s3_prefix=os.environ.get("S3_MODEL_PREFIX", ""),
+                           s3_prefix=s3_model_prefix,
                            required_files=segmentation_weights)
     except Exception as backup_error:
         logger.warning(f"Backing the model cache up to S3 failed (non-fatal): {backup_error}")
@@ -948,6 +1006,12 @@ def run() -> None:
 
 def main() -> None:
     try:
+        # First, before anything imports transformers or diffusers: every HuggingFace download in this
+        # process uses its pinned commit (hfguard/hf_pins.py). Upstream processes install it themselves
+        # through models.base.run_upstream.
+        if not hf_pins.install():
+            raise RuntimeError("huggingface_hub is not installed in this image, so HuggingFace downloads "
+                               "cannot be held to their pinned commits")
         run()
     except Exception as e:
         logger.error(f"Pipeline failed: {e}")

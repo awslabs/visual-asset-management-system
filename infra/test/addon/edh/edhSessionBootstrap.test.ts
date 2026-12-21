@@ -31,7 +31,7 @@ import { enableEdh } from "./support/edhSynth";
 // A full-app synth is ~20 s and this file needs three of them (two templates, bootstrap on and off).
 jest.setTimeout(600_000);
 
-const SECRET_PREFIX = "vams/edh-session/";
+const SECRET_PREFIX = "vams/edh-session/"; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 const roleArn = (partition: string) =>
     `arn:${partition}:iam::${ACCOUNT}:role/EdhDesktopInstanceRole`;
 const prefixArn = (s: SynthResult) =>

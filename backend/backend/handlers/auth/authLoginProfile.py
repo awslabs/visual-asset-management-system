@@ -12,7 +12,7 @@ from handlers.authz import CasbinEnforcer
 from common.resourceNames import get_table_name, ResourceKeys
 from common.validators import validate, normalize_userid
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_auth_other
+from customLogging.auditLogging import log_auth_other, audited_handler
 from models.common import (
     validation_error_message,
     APIGatewayProxyResponseV2, internal_error, success,
@@ -65,6 +65,7 @@ def get_user(userId):
     return response.get("Item") or {'userId': userId}
 
 
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     global claims_and_roles
 
@@ -105,13 +106,19 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         # written for the authenticated caller.
         if pathUserId and method in ("POST", "GET") and authorizerUserId == pathUserId:
             if method == "POST":
-                email = ""
+                email = None
                 body = event.get('body')
                 if body:
                     if isinstance(body, str):
                         body = json.loads(body)
                     request = parse(body, model=UpdateLoginProfileRequestModel)
-                    email = request.email or ""
+                    email = request.email
+                if email is None:
+                    # No email in the request (the web sign-in sends no body): start from the
+                    # stored email, so a sign-in whose token has no email claim does not clear
+                    # an email the user recorded earlier. A token email still replaces it in
+                    # the override below.
+                    email = get_user(pathUserId).get('email') or ""
                 profile = create_update_user(pathUserId, email, event)
 
                 # AUDIT LOG: User profile created/updated
@@ -119,7 +126,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                     "userId": pathUserId,
                     "operation": "create_update",
                     "selfAccess": True
-                })
+                }, entity_id=pathUserId, ids={"targetUserId": pathUserId}, changes={"email": email})
                 return success(body=profile)
 
             # GET
@@ -130,7 +137,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 "userId": pathUserId,
                 "operation": "get",
                 "selfAccess": True
-            })
+            }, entity_id=pathUserId, ids={"targetUserId": pathUserId})
             return success(body=profile)
 
         # ADMINISTRATION ROUTE (viewing another user) is not implemented yet.

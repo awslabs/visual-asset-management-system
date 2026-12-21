@@ -1618,6 +1618,18 @@ class TestPerPipelineFilteredManifest:
         assert manifest_puts, "pipeline 1 manifest was not written"
         return json.loads(manifest_puts[0].kwargs["Body"].decode("utf-8"))
 
+    def test_manifest_entries_carry_the_assets_bucket_id(self):
+        # Each entry names its asset bucket twice: by NAME (`bucket`, what the pipeline reads S3 with)
+        # and by registration id (`bucketId`, what a consumer resolving the bucket row needs). The id
+        # is the asset row's -- the same value the bucket-name lookup was keyed on.
+        wf, pipe = self._multi_input_workflow()
+        body = {"inputFiles": [
+            {"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/f.glb"},
+            {"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/g.glb"}]}
+        manifest = self._launch_and_read_manifest(wf, pipe, body)
+        assert [f["bucketId"] for f in manifest["inputFiles"]] == [_ASSET["bucketId"]] * 2
+        assert {f["bucket"] for f in manifest["inputFiles"]} == {"asset-bucket"}
+
     def test_manifest_excludes_files_the_pipeline_filters_reject(self):
         # Workflow allows multiple files with no filters; the pipeline allows only *.glb. The manifest
         # must carry the .glb only — the pipeline never sees the .txt the workflow selected.
@@ -1797,6 +1809,21 @@ class TestRenderOutputPathExtension:
         manifest = json.loads(manifest_puts[0].kwargs["Body"].decode("utf-8"))
         assert manifest["outputTarget"]["fileBaseExecutionPathExtension"] == "/out/f/"
 
+    def test_output_asset_root_key_reaches_the_manifest_and_the_sfn_input(self):
+        # #2292: nothing set outputTarget.assetRootS3Key, so {{outputTargetAssetRootS3Key}} rendered
+        # "". Step 1's manifest names the output asset's location, in the form its input entries
+        # carry theirs, and the Step Functions input carries it for the later steps' manifests.
+        body = {"inputFiles": [{"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/f.glb"}]}
+        resp, m_s3, m_sfn = self._launch(body)
+        assert resp["statusCode"] == 200, resp["body"]
+        sent = json.loads(m_sfn.start_execution.call_args.kwargs["input"])
+        assert sent["outputAssetRootS3Key"] == "a1/"
+        manifest_puts = [c for c in m_s3.put_object.call_args_list
+                         if c.kwargs.get("Key", "").endswith("pipeline1/manifest.json")]
+        manifest = json.loads(manifest_puts[0].kwargs["Body"].decode("utf-8"))
+        assert manifest["outputTarget"]["assetRootS3Key"] == "a1/"
+        assert manifest["outputTarget"]["assetRootS3Key"] == manifest["inputFiles"][0]["assetRootS3Key"]
+
     def test_extension_without_placeholders_keeps_its_authored_trailing_slash(self):
         """The trailing slash decides folder-vs-glue placement, so it is carried through verbatim
         rather than forced on."""
@@ -1861,6 +1888,16 @@ class TestRenderOutputPathExtension:
         with pytest.raises(ewv2.VAMSGeneralErrorResponse):
             ewv2._render_output_path_extension(
                 "/{{firstAssetFileFileName}}/", manifest, {})
+
+    @pytest.mark.parametrize("name", [".. .glb", " ...glb", "..\u00a0.glb"])
+    def test_rendered_padded_traversal_is_rejected(self, name):
+        # The rendered value is held to the same '..' segment rule the output completion applies to
+        # each file key, so a launch that completion would refuse is refused here instead.
+        manifest = {"inputFiles": [{"relativePath": f"/{name}", "key": f"a1/{name}", "bucket": "b"}],
+                    "outputs": {}, "outputTarget": {}, "auxBucket": "", "auxTempPrefix": ""}
+        with pytest.raises(ewv2.VAMSGeneralErrorResponse, match="invalid path"):
+            ewv2._render_output_path_extension(
+                "/{{firstAssetFileFileNameNoExt}}/", manifest, {})
 
 
 @pytest.mark.unit

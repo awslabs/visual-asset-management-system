@@ -3,15 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { storedVersionEntryKey } from "../versionFilePath";
+
 /**
- * Normalize path to ensure consistent format
+ * Normalize path to the form a version entry is sent, stored and compared in
  * @param path Path to normalize
- * @returns Normalized path without leading slash
+ * @returns "x" for "/x" or "x", and "//x" for "//x" (the key with an empty segment after the location)
  */
-export const normalizePath = (path: string): string => {
-    // Remove leading slash if present
-    return path.startsWith("/") ? path.substring(1) : path;
-};
+export const normalizePath = (path: string): string => storedVersionEntryKey(path);
 
 /**
  * Format file size for display

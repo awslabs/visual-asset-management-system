@@ -16,7 +16,7 @@ needs. Pure Python (no pyvista), shared by the referenced-file fetch and the spl
 A thumbnail reads one level: the finest whose splat count is at most ``LOD_SPLAT_FACTOR`` times the
 splat budget, else the coarsest. For an LCC 2 scene only that level's chunk files are fetched.
 
-The description is untrusted input (ARCC BSC1): it is read up to a size limit, and a chunk file name
+The description is untrusted input (input validation): it is read up to a size limit, and a chunk file name
 is accepted only as a relative path that stays beside the scene; the caller resolves it against the
 asset with the referenced-file rules and refuses the conversion when any name is not accepted.
 """
@@ -111,6 +111,34 @@ def lcc_level_counts(meta: dict) -> List[int]:
     if not isinstance(counts, list) or not all(isinstance(c, int) and c >= 0 for c in counts):
         return []
     return counts
+
+
+# The data files splat-transform's LCC 1 reader opens beside ``meta.lcc``: the unit index and the
+# splat records always, the spherical-harmonic records only for a scene that carries them. It never
+# opens ``environment.bin``: the environment is only written for a level-of-detail output.
+LCC_DATA_FILES = ("data.bin", "index.bin")
+LCC_SH_FILE = "shcoef.bin"
+
+
+def lcc_has_sh(meta) -> bool:
+    """Whether splat-transform reads ``shcoef.bin`` for this LCC 1 scene, as its reader decides: a
+    ``fileType`` of ``Portable`` has none and ``Quality`` has them; a scene without a ``fileType`` (before
+    LCC 1 version 4) has them when its ``attributes`` name ``shcoef``."""
+    if not isinstance(meta, dict):
+        return False
+    file_type = meta.get("fileType")
+    if file_type == "Portable":
+        return False
+    if file_type == "Quality":
+        return True
+    attributes = meta.get("attributes")
+    return isinstance(attributes, list) and any(
+        isinstance(attribute, dict) and attribute.get("name") == "shcoef" for attribute in attributes)
+
+
+def lcc_data_files(meta) -> List[str]:
+    """The files beside ``meta.lcc`` that splat-transform reads for this scene."""
+    return list(LCC_DATA_FILES) + ([LCC_SH_FILE] if lcc_has_sh(meta) else [])
 
 
 # --------------------------------------------------------------------------------------------------

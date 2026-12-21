@@ -137,11 +137,11 @@ Same structure as [List all workflows](#list-all-workflows).
 
 ### Error responses
 
-| Status | Description                                              |
-| ------ | -------------------------------------------------------- |
-| `400`  | Invalid `databaseId` format, or an invalid `hasTriggers` |
-| `403`  | Not authorized                                           |
-| `500`  | Internal server error                                    |
+| Status | Description                                                                                           |
+| ------ | ----------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid `databaseId` format, or an invalid `hasTriggers`                                              |
+| `403`  | Not authorized, or the caller may not read the database (the same answer for an unknown `databaseId`) |
+| `500`  | Internal server error                                                                                 |
 
 ---
 
@@ -361,7 +361,7 @@ Returns the updated workflow, in the same shape as [Get a workflow](#get-a-workf
 | `500`  | Internal server error                                                                                                                                                                                                                                                                                                                                              |
 
 :::note[A save-consistency problem blocks or warns depending on the request]
-When the request supplies `specifiedPipelines`, a consistency problem in that set is a `400` carrying a `saveErrors` list. An edit that leaves the stored pipeline set untouched — a rename, a description change, enable or disable — reports the same conditions as `warnings` on a successful save instead, so a workflow whose pipeline was archived after it was added stays editable without replacing the pipeline list.
+When the request supplies `specifiedPipelines`, a step whose `defaultTemplateId` names a template its pipeline does not have is refused with a `400` (`The default template '<id>' was not found for pipeline '<db>:<id>'.`) when the reference is new or changed. A reference the stored workflow already held, whose template was deleted since, saves with that notice in `warnings`, so a rename still works. A consistency problem in that set is a `400` carrying a `saveErrors` list. An edit that leaves the stored pipeline set untouched — a rename, a description change, enable or disable — reports the same conditions as `warnings` on a successful save instead, so a workflow whose pipeline was archived after it was added stays editable without replacing the pipeline list.
 :::
 
 ---
@@ -428,7 +428,7 @@ Two conditions on an additional trigger of a type are rejected with `400`; the h
 
 Trigger endpoints are authorized on the parent workflow: API-level access is checked first, followed by object-level Casbin policy enforcement on the owning workflow.
 
-A trigger-launched execution runs as the reserved system identity rather than as the user whose action fired the trigger, and its execution record reflects this (`triggerType` `File-Upload`, `triggeredByUserId` set to the system identity). This is intentional: the user who uploaded a file may not hold permission to run the workflow, but the trigger must still process the upload reliably, so the execution is decoupled from the acting user's permissions. Executions started directly through the [execute endpoint](#execute-a-workflow) run as the calling user.
+An execution the system launches runs as the reserved system identity rather than as a user, and its execution record reflects this: `triggerType` is `File-Upload` when an upload trigger fired it and a system trigger value such as `System-Reindex` (the vector-search reindexer's runs) when VAMS launched it for a system feature, and `triggeredByUserId` is the system identity. This is intentional: the user who uploaded a file may not hold permission to run the workflow, but the trigger must still process the upload reliably, so the execution is decoupled from the acting user's permissions. Executions started directly through the [execute endpoint](#execute-a-workflow) run as the calling user.
 
 On a **system workflow** (`isSystem: true`) the triggers are part of the shipped bundle. [Set a trigger](#set-a-trigger) may switch a stored trigger on or off: `enabled` is free, and `inputFileFilters` and `defaultTemplateIds`, when sent, must equal the stored trigger — the comparison is made after the same normalisation the store applies, so re-sending the stored trigger with `enabled` flipped is accepted, and a body carrying only `enabled` keeps the stored filters and templates. A key with no stored trigger, a locked field that differs, and [Delete a trigger](#delete-a-trigger) are refused with `400` (`Triggers of system workflows cannot be added or deleted.`, or a message naming the field). A request that pairs `enabled` with a changed filter or template set is refused as a whole, so `enabled` is not changed either.
 
@@ -453,9 +453,9 @@ GET /database/{databaseId}/workflows/{workflowId}/triggers
 | --------------- | ------ | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `maxItems`      | number | No       | `100`   | Maximum number of triggers to return. Clamped to 500 — a larger request is served a 500-row page and the remainder as a token. |
 | `pageSize`      | number | No       | `100`   | Number of triggers per page, clamped to `maxItems`.                                                                            |
-| `startingToken` | string | No       | `null`  | Continuation token from a previous response's `NextToken`.                                                                     |
+| `startingToken` | string | No       | `null`  | The previous response's `NextToken`, unmodified, to get the triggers after it.                                                 |
 
-`NextToken` is present only while more triggers remain; page until it is absent. A page bounded by `pageSize` can hold no triggers and still carry a token, so an empty page is not the end of the listing.
+`NextToken` is present only while more triggers remain; page until it is absent. A page bounded by `pageSize` can hold no triggers and still carry a token, so an empty page is not the end of the listing. The token is opaque, works only for the user it was issued to on the same workflow's listing, and expires 24 hours after it was issued.
 
 The single-workflow response ([Get a workflow](#get-a-workflow)) embeds the same triggers as an unpaged `triggers` array, which is the shape to read for a workflow whose trigger set is small.
 
@@ -485,19 +485,19 @@ The single-workflow response ([Get a workflow](#get-a-workflow)) embeds the same
                 "dateModified": "2026-03-15T10:30:00Z"
             }
         ],
-        "NextToken": "eyJ..."
+        "NextToken": "v1.8KqzN0pW..."
     }
 }
 ```
 
 #### Error responses
 
-| Status | Description             |
-| ------ | ----------------------- |
-| `400`  | Invalid path parameters |
-| `403`  | Not authorized          |
-| `404`  | Workflow not found      |
-| `500`  | Internal server error   |
+| Status | Description                                                                                                                                                              |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid path parameters, or `Invalid pagination token`: a token from before the upgrade, from another user or another workflow's listing, edited, or older than 24 hours |
+| `403`  | Not authorized                                                                                                                                                           |
+| `404`  | Workflow not found                                                                                                                                                       |
+| `500`  | Internal server error                                                                                                                                                    |
 
 ### Get a trigger
 
@@ -594,7 +594,7 @@ PUT /database/{databaseId}/workflows/{workflowId}/triggers/{triggerType}
 Returns the stored trigger, in the same shape as [Get a trigger](#get-a-trigger).
 
 :::note[A trigger's templates must be headless-runnable]
-A trigger fires headless executions, which cannot supply template tags interactively. When a template named in `defaultTemplateIds` has a required tag with no default value, the request is rejected with `400` and a `triggerTemplateErrors` list under `message`, identifying each offending template, its pipeline, and the tag keys at fault. Give each such tag a default value or make it optional, or choose a different default template. `defaultTemplateIds` may be omitted, and a trigger need not name a default template for every pipeline. The one exception is described below: a pipeline that requires a template and receives none from any other source.
+A trigger fires headless executions, which cannot supply template tags interactively. A `defaultTemplateIds` entry that names a template its pipeline does not have is refused with `400` (`The default template '<id>' was not found for pipeline '<db>:<id>'.`) when the entry is new or changed; an entry the stored trigger already holds, whose template was deleted since, saves with that notice in `warnings`. The check runs after the pipeline access check, so a caller without access to the pipeline gets the same answer whether or not the template exists. When the template's body is stored in Amazon S3 and the deployment's default bucket cannot be resolved, the check cannot run: the trigger is saved and the response carries a `warnings` array under `message` naming each template that was not checked. The same array carries one notice for each default template the stored trigger already named that no longer exists for its pipeline. When a template named in `defaultTemplateIds` has a required tag with no default value, the request is rejected with `400` and a `triggerTemplateErrors` list under `message`, identifying each offending template, its pipeline, and the tag keys at fault. Give each such tag a default value or make it optional, or choose a different default template. `defaultTemplateIds` may be omitted, and a trigger need not name a default template for every pipeline. The one exception is described below: a pipeline that requires a template and receives none from any other source.
 
 ```json
 {
@@ -623,12 +623,12 @@ This second check is best-effort: a step whose pipeline record cannot be read, o
 
 #### Error responses
 
-| Status | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `400`  | Validation error; a chosen default template has a required tag with no default value; a pipeline of the workflow requires a template and no default template is set for it (both report `triggerTemplateErrors`); or, on a system workflow, a trigger key with no stored trigger (`Triggers of system workflows cannot be added or deleted.`) or a changed `inputFileFilters`/`defaultTemplateIds` (a message naming the field); or the workflow is archived (`Workflow is archived and cannot have a trigger set. Restore the workflow first.`) |
-| `403`  | Not authorized                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `404`  | Workflow not found                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `500`  | Internal server error                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Validation error; a chosen default template does not exist for its pipeline; a chosen default template has a required tag with no default value; a pipeline of the workflow requires a template and no default template is set for it (both report `triggerTemplateErrors`); or, on a system workflow, a trigger key with no stored trigger (`Triggers of system workflows cannot be added or deleted.`) or a changed `inputFileFilters`/`defaultTemplateIds` (a message naming the field); or the workflow is archived (`Workflow is archived and cannot have a trigger set. Restore the workflow first.`) |
+| `403`  | Not authorized                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `404`  | Workflow not found                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `500`  | Internal server error                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 ### Delete a trigger
 
@@ -845,6 +845,8 @@ An execution never truncates silently. When an entity is bounded, the execute re
 | `perInputFile`        | selected input file         | the file                                                          |
 | `perInputFileVersion` | selected input file version | that version of the file                                          |
 
+![Workflow execution locks: acquire at launch, SKIPPED records, release points](/img/workflowExecutionLocks.png)
+
 Before the state machine starts, the launch writes one lock row per distinct asset, file, or file version among its selected inputs, each a conditional write that succeeds only when no unexpired row exists for it. A launch takes all of its locks or none: it takes them in a fixed order, and on a conflict it releases the ones it took, starts nothing, and answers `400` with a message naming the granularity: `A conflicting execution of this workflow is already running for this asset.`, `… for this file.`, or `… for this file version.` The response names no execution, asset, or file; the contested lock and its holder are recorded in the service log. Of two launches racing for one scope, exactly one starts, and an asset's execution history, however long, plays no part in the decision.
 
 A file is identified by its full key in its asset bucket, so a file moved or renamed while a run holds it is a different file to the lock. Whole-asset and folder selections, and files in an unversioned bucket, have no version id, so under `perInputFileVersion` they lock as they do under `perInputFile`. A whole-asset or folder selection takes one lock of its own, on the asset root or the folder key, and does not cover the files inside it: under `perInputFile` and `perInputFileVersion` a run on the whole asset or a folder and a run on one of its files can go at the same time. Under `perAsset` both lock the asset.
@@ -864,15 +866,16 @@ A `fileUpload` trigger that fires twice for the same file version therefore laun
 
 #### Skipped trigger launches
 
-A `fileUpload` trigger launch refused by a lock is recorded as an execution with status `SKIPPED`, so the refusal shows in the asset's and the global executions lists. A manual or API launch is not recorded: its caller gets the `400` itself. The trigger dispatcher still receives the same `400`.
+A `fileUpload` trigger launch refused by a lock, or refused with `409` because the workflow's state machine could not be brought up to date, is recorded as an execution with status `SKIPPED`, so the refusal shows in the asset's and the global executions lists. A manual or API launch is not recorded: its caller gets the `400` or `409` itself. The trigger dispatcher still receives the same `400` or `409`.
 
 -   **One record per blocking execution and lock.** Every launch one running execution refuses on one lock key lands on the same `SKIPPED` record, which counts them. For example, 50 uploads into a `perAsset` workflow's asset give one `RUNNING` execution and one `SKIPPED` record with `skippedLaunchCount: 49`.
--   **List fields.** A `SKIPPED` row adds `skippedLaunchCount`, `skipScope` (`asset`, `assetFile` or `assetFileVersion`) and `skipReason` (the fixed message of the refused launch). Its start and stop date are the first refused launch. Other rows are unchanged.
+-   **One record per asset and reason for a failed redeploy.** A launch refused because the workflow's redeploy failed has no blocking execution. Every such launch of one workflow into one asset with the same reason lands on one record (`skipScope: deployment`); an upload into another asset, or a different reason, starts its own. The refusal is recorded only after the launch's input checks pass: a launch whose input asset is gone or not readable, or that breaks the workflow's file-count rule, gets that check's `400`, `403` or `404` and is not recorded. The next upload retries the redeploy.
+-   **List fields.** A `SKIPPED` row adds `skippedLaunchCount`, `skipScope` (`asset`, `assetFile`, `assetFileVersion` or `deployment`) and `skipReason` (the message of the refused launch: the fixed lock message, or the `409` message with the redeploy's reason). Its start and stop date are the first refused launch. Other rows are unchanged.
 -   **Details.** `GET /workflows/executions/{executionId}/details` adds a `skip` block: `reason`, `scope`, `count`, `firstSkippedDate`, `lastSkippedDate`, the first 20 `files` and `filesTruncated`. `inputFiles` and the details files route (`collection=input`) list every file recorded; files are recorded for the first 100 refused launches, and later ones are only counted. `blockingExecutionId` is present only when you may read the blocking execution; it is omitted alike when you may not and when that execution no longer exists.
 -   **Access.** A `SKIPPED` record is read under the same rule as any trigger-launched execution: `GET` on its workflow and on the assets of its files.
--   **Actions.** A `SKIPPED` record has no logs (the logs route says so), no pipelines and nothing to stop. **Re-run** launches its recorded files as a new execution, as you, through the normal checks, with the trigger's templates and output target. **Permanent delete** removes it. **Abort** answers `400` (`This execution was skipped and has nothing to abort.`) and writes nothing; a group abort leaves it alone and reports it as `skipped-terminal`.
+-   **Actions.** A `SKIPPED` record has no logs (the logs route says so), no pipelines and nothing to stop. **Re-run** launches its recorded files as one new execution, as you, through the normal checks, with the trigger's templates and output target. A record that holds more than one file (repeated uploads into one asset land on one `asset` or `deployment` record) cannot be re-run on a workflow that takes one input file per execution (`inputFileArity` `one`, the default): the re-run answers `400` naming the number of files and launches nothing, so run the workflow on the files one at a time. **Permanent delete** removes it. **Abort** answers `400` (`This execution was skipped and has nothing to abort.`) and writes nothing; a group abort leaves it alone and reports it as `skipped-terminal`.
 -   **Filtering.** Lists include `SKIPPED` records by default; `status=SKIPPED` lists only them, and `excludeStatus=SKIPPED` leaves them out. `excludeStatus` takes one status or a comma-separated list and is applied before the page is cut, so pages stay full; an unknown status, or excluding the status `status` selects, answers `400`. On an asset's list an execution is left out only once it has passed the same read check as the listing, so an execution you may not read is treated exactly as without the parameter; at most 200 executions are left out per page; a page that reaches that limit stops with a `NextToken` and a warning. The web app's **All except skipped** sends `excludeStatus=SKIPPED`.
--   **Retention.** Records are kept like other executions, with no expiry. Their number is bounded by the number of blocking executions.
+-   **Retention.** Records are kept like other executions, with no expiry. Their number is bounded by the number of blocking executions, plus one per asset and reason for each failed redeploy.
 
 :::note[Executions running during the update hold no lock]
 Locks are taken by the launch. An execution that started before the update that introduced them holds none, so a launch on the same scope is not refused until that execution ends.
@@ -919,8 +922,9 @@ self-output, so a workflow with chaining enabled can fire on a file it wrote its
 group of them accepts one another's output in a cycle.
 :::
 
-The built-in Potree point-cloud preview, 3D preview thumbnail, and GenAI 3D metadata labeling workflows
-ship with chaining enabled, so a converted mesh or point cloud still receives a preview and metadata.
+The built-in Potree point-cloud preview, 3D preview thumbnail, and
+[SYSTEM GenAI metadata](../pipelines/system-genai-metadata.md) workflows ship with chaining enabled, so a
+converted mesh or point cloud still receives a preview and metadata.
 
 ### Output path prefix
 
@@ -1012,9 +1016,9 @@ Executing requires access to this route plus `GET` permission on the workflow, `
 | `outputFileBaseExecutionPathExtension` | string | No       | Base path (under the output asset) that output files are written beneath, inserted immediately before each output file's own name. May contain dynamic tag placeholders (e.g. `{{firstAssetFileFileNameNoExt}}`) resolved at launch. **Omit** to inherit the workflow's `defaultOutputFileBaseExecutionPathExtension`; send `""` or `/` to write at the asset root regardless. Must not contain `..` or backslashes. See [Output path prefix](#output-path-prefix).                                                                                                                   |
 | `pipelineExecutionParameters`          | object | No       | Per-pipeline execution parameters, keyed by `pipelineId`. Each value may set `templateId`, `templateTags`, or a `customTemplateOverride`.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `executionGroupId`                     | string | No       | Group id for bulk grouping / abort-by-group: 3-63 characters of letters, numbers, `-` and `_`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `triggerType`                          | string | No       | `manual` (default) or `fileUpload`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `triggerType`                          | string | No       | `manual` (default) or `fileUpload`. A system trigger value (`System-<Identifier>`) returns `400`: system pipeline runs are started by VAMS itself, never through this request.                                                                                                                                                                                                                                                                                                                                                                                                        |
 
-`relativeFileKey` is asset-relative (leading `/`); `/` selects the whole asset and `/folder/` a folder.
+`relativeFileKey` is asset-relative (leading `/`); `/` selects the whole asset and `/folder/` a folder. It is always read as the file's path in the asset, so `/a1/cloud.laz` in an asset stored at `a1/` is the file `a1/a1/cloud.laz` of a subfolder named like the asset ([file path](files.md#concepts)).
 
 ### Request body example
 
@@ -1065,23 +1069,25 @@ Executing requires access to this route plus `GET` permission on the workflow, `
 -   a pipeline that declares a metadata type the run named no source for;
 -   an entity whose metadata was bounded by the [per-entity limits](#metadata-limits), and an entity whose metadata was emptied by the [total bound](#the-total-bound);
 -   a metadata-source database whose metadata could not be read;
+-   a `pipelineExecutionParameters` key that names no pipeline of the workflow, such as a mistyped pipeline ID or the workflow ID (`pipelineExecutionParameters names '<key>', which is not a pipeline of this workflow; its parameters were not used.`);
+-   a pipeline the run sent `templateTags` for that ran with no template and no custom override (`pipeline '<db>:<id>': templateTags were ignored because no template was selected.`);
 -   a `metadataSourceDatabaseId` the run did not use. Sending it together with `inputFiles` succeeds — a run with input files derives its metadata-source databases from those files' assets — and the warning names the database that was ignored, so the setting is not silently dropped.
 
 The execution starts in every case.
 
 :::note[An execution always runs its pipelines' current settings]
-A workflow's AWS Step Functions definition encodes each referenced pipeline's execution type, target, callback mode, timeouts, and AWS Deadline Cloud job settings. Before starting, the launch checks that the workflow's deployed definition was built from those pipelines' current settings, and redeploys the workflow first when it was not — a pipeline changed and its background redeploy has not reached this workflow yet, or the workflow was deployed by an earlier release. The execution then starts on the published state machine version built from those settings. When the workflow cannot be brought up to date, nothing is started and the request returns `409`.
+A workflow's AWS Step Functions definition encodes each referenced pipeline's execution type, target, callback mode, timeouts, and AWS Deadline Cloud job settings. Before starting, the launch checks that the workflow's deployed definition was built from those pipelines' current settings, and redeploys the workflow first when it was not — a pipeline changed and its background redeploy has not reached this workflow yet, or the workflow was deployed by an older VAMS deployment. The execution then starts on the published state machine version built from those settings. When the workflow cannot be brought up to date, nothing is started and the request returns `409`.
 :::
 
 ### Error responses
 
-| Status | Description                                                                                                                                                                                                                                                                                                                         |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Validation, template-resolution, or cross-entity validation error, including `metadataSourceAssets` spanning more assets than `assetScope` allows; or a conflicting execution already running under the workflow's `concurrencyRestriction` (a lock another execution holds on one of the selected assets, files, or file versions) |
-| `403`  | Not authorized (API, input asset, metadata-source asset or database, output asset, workflow, or pipeline level)                                                                                                                                                                                                                     |
-| `409`  | The workflow's state machine could not be brought up to date with its pipelines' current settings, so no execution was started. Retryable; the message carries any reason.                                                                                                                                                          |
-| `429`  | Throttling -- too many requests                                                                                                                                                                                                                                                                                                     |
-| `500`  | Internal server error or execution limit exceeded                                                                                                                                                                                                                                                                                   |
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Validation, template-resolution, or cross-entity validation error, the default bucket cannot be resolved (`The workflow run bucket could not be resolved.`), including `metadataSourceAssets` spanning more assets than `assetScope` allows; or a conflicting execution already running under the workflow's `concurrencyRestriction` (a lock another execution holds on one of the selected assets, files, or file versions); or an input file's asset is quarantined without an exception and the deployment sets `app.compliance.quarantineBlocksDownload` (`message` "Asset is quarantined and its files cannot be used as workflow input"; a re-run is decided the same way, and a run VAMS starts itself is not refused) |
+| `403`  | Not authorized (API, input asset, metadata-source asset or database, output asset, workflow, or pipeline level)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `409`  | The workflow's state machine could not be brought up to date with its pipelines' current settings, so no execution was started. Retryable; the message carries any reason.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `429`  | Throttling -- too many requests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `500`  | Internal server error or execution limit exceeded                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 ---
 
@@ -1125,9 +1131,12 @@ Each filter is optional and all supplied filters are AND-ed.
 | `workflowDatabaseId` | string | No       | --                 | List only executions of workflows in this database. Accepts `GLOBAL` for the shared workflow catalog.                                                                                       |
 | `status`             | string | No       | --                 | List only executions with this `executionStatus` (for example `RUNNING`, `SUCCEEDED`, `FAILED`).                                                                                            |
 | `excludeStatus`      | string | No       | --                 | Leave out executions of these statuses (one, or comma-separated), before the page is cut. See [Skipped trigger launches](#skipped-trigger-launches).                                        |
-| `triggerType`        | string | No       | --                 | List only executions with this trigger type (`Manual` or `File-Upload`).                                                                                                                    |
+| `triggerType`        | string | No       | --                 | List only executions with this trigger type (`Manual`, `File-Upload`, or a system trigger value such as `System-MyFeature`).                                                                |
 | `groupId`            | string | No       | --                 | List only executions in this execution group.                                                                                                                                               |
+| `includeSystem`      | string | No       | see below          | `true` to include runs of system workflows, `false` to leave them out. Any other value returns 400.                                                                                         |
 | `startingToken`      | string | No       | --                 | Continuation token from a previous response's `NextToken`. A token that cannot be decoded returns 400 rather than serving the first page again.                                             |
+
+Runs of [system workflows](#system-workflow-runs) are not returned unless `includeSystem=true`. When the list is filtered to one workflow (`workflowId` with `workflowDatabaseId`, or the path form) and that workflow is a system workflow you can read, its runs are returned unless `includeSystem=false`. They are removed after the asset's candidate executions are read, so a page can come back short or empty with a `NextToken`, the same as with the other filters.
 
 ### Response
 
@@ -1154,13 +1163,17 @@ The applied lower bound is echoed back as `filterStartDate`.
                 "assetId": "building-01",
                 "executionError": "",
                 "executionLog": "",
+                "isSystem": false,
                 "outputTypes": ["File"]
             }
         ],
-        "filterStartDate": "2025-12-15T10:30:00Z"
+        "filterStartDate": "2025-12-15T10:30:00Z",
+        "includeSystem": false
     }
 }
 ```
+
+`includeSystem` in the response says whether the page includes system workflow runs, and each row's `isSystem` marks one.
 
 Each row carries `outputTypes`, the subset of `["File", "Metadata", "Result"]` the run produced — the
 same field the global list reports, read from the execution's configuration record. It is `[]` for a
@@ -1178,12 +1191,12 @@ All executions are returned, both completed and running. Completed executions us
 
 ### Error responses
 
-| Status | Description                                                     |
-| ------ | --------------------------------------------------------------- |
-| `400`  | Invalid path or filter parameter, or an invalid `startingToken` |
-| `403`  | Not authorized                                                  |
-| `404`  | Asset not found                                                 |
-| `500`  | Internal server error                                           |
+| Status | Description                                                                                                             |
+| ------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid path or filter parameter, or an invalid `startingToken`                                                         |
+| `403`  | Not authorized. A caller without read access also gets this for a missing asset.                                        |
+| `404`  | Asset not found, for a caller who may read the asset's archived record (for example an admin or a database-admin role). |
+| `500`  | Internal server error                                                                                                   |
 
 ---
 
@@ -1211,9 +1224,10 @@ GET /workflows/executions
 | `workflowDatabaseId`          | string  | No       | Filter by workflow database id.                                                                                                                                                    |
 | `status`                      | string  | No       | Filter by execution status.                                                                                                                                                        |
 | `excludeStatus`               | string  | No       | Leave out executions of these statuses (one, or comma-separated), before the page is cut. See [Skipped trigger launches](#skipped-trigger-launches).                               |
-| `triggerType`                 | string  | No       | Filter by trigger type (`Manual`, `File-Upload`).                                                                                                                                  |
+| `triggerType`                 | string  | No       | Filter by trigger type (`Manual`, `File-Upload`, or a system trigger value such as `System-MyFeature`).                                                                            |
 | `groupId`                     | string  | No       | Filter by execution group id.                                                                                                                                                      |
 | `triggeredByUserId`           | string  | No       | Filter by the user who triggered the execution.                                                                                                                                    |
+| `includeSystem`               | string  | No       | `true` to include runs of system workflows, `false` to leave them out. Any other value returns 400. See [System workflow runs](#system-workflow-runs).                             |
 
 ### Response
 
@@ -1231,6 +1245,7 @@ GET /workflows/executions
                 "triggerType": "Manual",
                 "triggeredByUserId": "user@example.com",
                 "executionGroupId": "",
+                "isSystem": false,
                 "outputLocationType": "asset",
                 "outputAssetId": "x1a2b3c4-d5e6-7890",
                 "outputDatabaseId": "my-database",
@@ -1238,10 +1253,21 @@ GET /workflows/executions
             }
         ],
         "filterStartDate": "2025-12-15T10:30:00Z",
+        "includeSystem": false,
         "NextToken": "…"
     }
 }
 ```
+
+### System workflow runs
+
+A run launched from a system workflow (one registered with `isSystem: true`, see [System pipelines](../concepts/pipelines-and-workflows.md#system-pipelines)) is recorded with `isSystem: true`. Both execution lists leave these runs out by default, so the lists show the runs users start:
+
+-   `includeSystem=true` returns them, each row marked `isSystem: true`.
+-   When the list is filtered to one workflow (`workflowId` with `workflowDatabaseId`) and that workflow is a system workflow you can read, its runs are returned by default; `includeSystem=false` still leaves them out.
+-   The response's `includeSystem` reports which applied.
+
+A run recorded before this field existed reads `isSystem: false` and is always listed. The setting only chooses which rows a page includes: every listed row still passes the same permission check, and the details, logs and abort routes are unchanged. Hidden rows count toward the page's work like rows other filters remove, and a continuation token resumes after the last row read either way.
 
 Each row reports the run's output target: `outputLocationType` (`asset`, or `none` for a results-only
 execution that writes no files), and `outputAssetId` / `outputDatabaseId` naming the destination. These
@@ -1323,6 +1349,16 @@ Aborting a single execution returns:
 }
 ```
 
+The message is `Execution aborted` when the call stopped a running execution, also when another writer, such as the AWS Step Functions status change for the call's own stop, recorded `ABORTED` first. An execution that was not running keeps its status, and the call still returns `200` with a message that names that status. This covers an execution that had already finished (`SUCCEEDED`, `FAILED`, `ABORTED`, or `TIMED_OUT`) and one that finished on its own (`SUCCEEDED`, `FAILED`, or `TIMED_OUT`) while the abort ran. The status is `unknown` when the execution's record is gone:
+
+```json
+{
+    "message": "Execution was not running (status SUCCEEDED), so it was not aborted."
+}
+```
+
+When the abort of an execution that was not running still sent a stop request to a sub-process of a pipeline that did not finish on its own, as described above, the message adds `The sub-processes of its pipelines that did not finish on their own were sent a stop request.` The sentence is absent when no stop request went out, for example when those pipelines registered no sub-process or only ones VAMS cannot stop.
+
 A single-execution abort may include a `warnings` array when a best-effort inner sub-process abort failed, and a `notAbortable` array when a registered sub-process is of a type VAMS cannot stop (an externally owned pipeline's own compute, say). Each `notAbortable` entry is \{`resourceType`, `label`, `stageName`, `locator`\}, listed once per registered locator; `locator` is the registered id, or the final segment of a registered ARN (never the ARN itself). The sub-process is left running and its `warnings` sentence says so as well. Every sub-process `warnings` sentence names a sub-process the same way, by its registered id or the final segment of its registered ARN. `warnings` also carries a sentence when the outer Step Functions execution could not be confirmed stopped (the stop failed and Step Functions still reports it running, or could not be asked): the execution keeps its [concurrency locks](#concurrency-restriction) until it ends, and repeating the abort retries the stop. Both arrays are absent from a clean abort.
 
 ```json
@@ -1394,7 +1430,11 @@ Reconstructs the execute request from an execution's stored records and launches
 
 A re-run reproduces the original request exactly, with input file versions resolved as described below. When a configuration value was too large to record in full on the original run — a pipeline step's template tag values, the custom configuration body of a template-less step, or the execution's metadata source asset list — the reconstruction returns `400` rather than launching a run that differs from the original. Start a new execution supplying those values.
 
+A `SKIPPED` record that holds more than one input file cannot be re-run on a workflow that takes one input file per execution (`inputFileArity` `one`, the default): the request returns `400` naming the number of files and launches nothing. Run the workflow on the files one at a time (see [Skipped trigger launches](#skipped-trigger-launches)).
+
 Input file versions: for each input file, a re-run reuses the version recorded as pinned at launch; otherwise it reads the file's current version. A version is pinned only when the caller chose it: a `versionId` named in an execute request through the API or the CLI, or a version picked in the web: an older version chosen in the execute wizard, or a file run from the file manager while an asset version is browsed, even when that version is still the current one. A web launch from the current asset view and a launch by a `fileUpload` trigger are not pinned (the trigger's run still reads the uploaded version), so their re-runs read the current version. Executions recorded before version 2.7.0 carry no pinned record, so their re-runs read the current version. A pinned version that has since been deleted is refused the same way as an execute request naming that version.
+
+A system pipeline run (a `triggerType` that starts with `System-`, started by VAMS for a system feature) cannot be re-run: the request returns `400` and launches nothing. Start the operation again from the feature that created it.
 
 ```
 POST /workflows/executions/{executionId}/rerun
@@ -1422,13 +1462,13 @@ A re-run requires that the caller can view the original execution (`GET` on its 
 
 ### Error responses
 
-| Status | Description                                                                                                                                                |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid `executionId` or `executionGroupId`, a stored configuration value too large to reproduce exactly, or the reconstructed execution failed validation |
-| `403`  | Not authorized (API, the execute route, workflow, an asset, or a referenced pipeline)                                                                      |
-| `404`  | Execution not found, or the workflow or an asset the reconstruction references is gone                                                                     |
-| `429`  | Throttling -- too many requests                                                                                                                            |
-| `500`  | Internal server error, or re-run is unavailable in this deployment                                                                                         |
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid `executionId` or `executionGroupId`, a system pipeline run, a stored configuration value too large to reproduce exactly, a `SKIPPED` record holding more input files than its single-file workflow takes, or the reconstructed execution failed validation; or an input file's asset is quarantined without an exception and the deployment sets `app.compliance.quarantineBlocksDownload` (`message` "Asset is quarantined and its files cannot be used as workflow input", as on the execute route) |
+| `403`  | Not authorized (API, the execute route, workflow, an asset, or a referenced pipeline)                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `404`  | Execution not found, or the workflow or an asset the reconstruction references is gone                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `429`  | Throttling -- too many requests                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `500`  | Internal server error, or re-run is unavailable in this deployment                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 ---
 
@@ -1484,6 +1524,21 @@ GET /workflows/executions/{executionId}/details
 ```
 
 The route is keyed on the execution identifier because an execution may span input files across multiple assets.
+
+While output files over 1 GiB are still being copied into the asset, the execution stays `RUNNING` and the response adds `executionPhase: "INGESTING_OUTPUTS"` and `outputIngestion`. Both fields are absent for every other execution.
+
+| `outputIngestion` field | Type    | Description                                                          |
+| ----------------------- | ------- | -------------------------------------------------------------------- |
+| `filesTotal`            | number  | Output files over 1 GiB the execution is copying.                    |
+| `filesDone`             | number  | Of those, the files whose copy has ended (landed or failed).         |
+| `bytesTotal`            | number  | Total size of those files.                                           |
+| `bytesDone`             | number  | Size of the files that have landed.                                  |
+| `files`                 | array   | One entry per copy, sorted by `relativeKey`, at most 100. See below. |
+| `filesTruncated`        | boolean | `true` when the execution has more copies than `files` lists.        |
+
+Each `files` entry has `relativeKey`, `status` (`QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED` or `CANCELLED`), `bytesTotal`, `partsTotal`, `partsDone` and `error`. `error` is a generic reason, set only for a `FAILED` or `CANCELLED` copy, and empty otherwise. The entries are display progress read from an eventually consistent index, so a copy can show its previous status for a moment.
+
+Once such a file has landed, its `outputs.files` row carries `ingestionStatus: "SUCCEEDED"`. A file whose copy failed is left out of `outputs.files`, and `executionError` names it.
 
 ### Path parameters
 
@@ -1543,7 +1598,9 @@ The route is keyed on the execution identifier because an execution may span inp
                 "renderedConfigTruncated": false,
                 "renderedConfigLocation": {
                     "bucket": "vams-execution-run-bucket",
-                    "key": "executions/a1b2c3d4e5f60718293a4b5c6d7e8f90/input/1/config.json"
+                    "key": "executions/a1b2c3d4e5f60718293a4b5c6d7e8f90/input/1/config.json",
+                    "bucketId": "5f0c7e9a-2b1d-4c3e-8f6a-9d0b1c2e3f4a",
+                    "relativeKey": "executions/a1b2c3d4e5f60718293a4b5c6d7e8f90/input/1/config.json"
                 },
                 "templateId": "high-quality",
                 "templateTags": [{ "key": "scale", "value": "1.0" }],
@@ -1711,9 +1768,9 @@ Which pipeline a row belongs to follows from what that pipeline reads:
 
 The metadata sources of the run are reported alongside its inputs. `metadataSourceDatabases` lists every database whose metadata the run captured, matching the rows in `inputDatabaseMetadata`, and `metadataSourceAssets` lists the assets named purely as metadata sources. `metadataSourceDatabaseId` is the single database a run with no input files named; it is empty for a run whose databases came from its input files. Viewing an execution requires `GET` permission on every database in `metadataSourceDatabases`, so the databases reported are exactly those access to this view required. See [Metadata inputs](#metadata-inputs).
 
-For executions whose output target is an asset, each output file carries the target asset identity — `assetId` and `databaseId` — derived from the execution's output target. When a matching file version-history record exists, `assetFileVersionId` is also added, identifying the specific S3 file version the execution wrote in the output asset. It is absent for an output with no history record. A `s3VersionId` may also be present, which is the version of the object as the execution staged it rather than as the asset holds it.
+For executions whose output target is an asset, each output file carries the target asset identity — `assetId` and `databaseId` — derived from the execution's output target. `assetFileVersionId` is also added, identifying the specific S3 file version the execution wrote in the output asset. `s3VersionId` is the version of the object as the execution staged it, not the version the asset holds. `assetFileVersionId` is recorded on the output row when the write-back lands the file; for a row without it (recorded before the field was written, an unversioned bucket, an output a retried attempt took over, a preview) it is read from version history when a matching record exists, and is otherwise absent.
 
-An output file's `relativeFilePath` is relative to the output asset with no leading slash, and it reflects where the file landed — the run's output path prefix is already applied, so it always matches the write location.
+An output file's `relativeFilePath` is relative to the output asset with no leading slash, and it reflects where the file landed — the run's output path prefix is already applied, so it always matches the write location. A file whose key has an empty segment right after the asset's folder keeps its slashes: an output written to `//x.glb` is recorded as `//x.glb`, and one written to `/x.glb` as `x.glb`. Add a leading slash to a value that has none to get the file's path in the asset.
 
 `results` lists structured result files a pipeline emits to the execution's `results/` output folder (as opposed to asset files). Each entry carries the file's path relative to that folder (`relativeFilePath`), the file content (`resultsContent`), and `resultsContentTruncated`, which is `true` when the stored content was truncated to fit the field limit.
 :::
@@ -1723,7 +1780,7 @@ Every collection in the response is bounded so a run with a very large number of
 
 A file counts once against those bounds whatever it carries. Its metadata and its attributes ride on one row rather than two, so granting a pipeline `fileAttributes` adds keys to existing rows instead of adding rows — the bounds are spent per entity, not per key. A file carrying attributes and no metadata still occupies one row, so a run whose pipelines read attributes alone reaches the same bound as one reading metadata alone.
 
-`truncatedCollections` names every collection that came back partial, and is an empty array when the view is complete. The names it can contain are `inputFiles`, `inputMetadata`, `inputDatabaseMetadata`, `outputs.files`, `outputs.metadata`, `outputs.results`, and — when the step section's configuration bodies were bounded — `pipelines` and `inputConfigurations`. A collection named there holds fewer rows than the execution produced. The three metadata collections — `inputMetadata`, `inputDatabaseMetadata`, and `outputs.metadata` — are retrievable in full from [Read a metadata collection by page](#read-a-metadata-collection-by-page), one page at a time. `inputFiles`, `outputs.files`, and `outputs.results` have no paged equivalent, which is why this view spends its budget on them first: a row trimmed from one of those three is reachable only by re-running the execution.
+`truncatedCollections` names every collection that came back partial, and is an empty array when the view is complete. The names it can contain are `inputFiles`, `inputMetadata`, `inputDatabaseMetadata`, `outputs.files`, `outputs.metadata`, `outputs.results`, and — when the step section's configuration bodies were bounded — `pipelines` and `inputConfigurations`. A collection named there holds fewer rows than the execution produced. The three metadata collections — `inputMetadata`, `inputDatabaseMetadata`, and `outputs.metadata` — are retrievable in full from [Read a metadata collection by page](#read-a-metadata-collection-by-page), one page at a time. `inputFiles` and `outputs.files` are retrievable in full from [Page execution detail files](#page-execution-detail-files). The result text of `outputs.results` pages through [Get execution results](#get-execution-results), concatenated, one page at a time.
 
 A collection is bounded two ways, and either bound names it here: a row count, and a size budget measured over the serialized rows. The size budget is what keeps the response inside the AWS Lambda synchronous-response limit, because a metadata row carries a whole entity's captured map and a row count alone says nothing about how large each row is. An execution over many files that each carry hundreds of metadata entries therefore returns a bounded, flagged view rather than failing. When a collection reports the metadata each pipeline read, the budget is spent evenly across the pipelines, so every pipeline stays represented and no step's absence is mistaken for a step that read nothing.
 
@@ -1822,7 +1879,14 @@ The body the pipeline actually read is written to Amazon S3 per step, and `rende
 
 The inline copy is bounded by the record's field limit, and again by the response's own share for the step section: a run whose steps together carry more configuration than that share has each step's inline copy shortened, or removed when what would remain is too short to read as configuration. `renderedConfigLocation` survives either bound, so the fully substituted body stays reachable.
 
-`renderedConfigTruncated` reports whether the inline copy was shortened. The entry carries `renderedConfigLocation` — a \{`bucket`, `key`\} pair identifying the Amazon S3 object that holds the fully substituted body — whenever that object exists, not only on truncation:
+`renderedConfigTruncated` reports whether the inline copy was shortened. The entry carries `renderedConfigLocation` — the Amazon S3 object that holds the fully substituted body — whenever that object exists, not only on truncation:
+
+| Field         | Description                                                                                                                                                       |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bucket`      | The name of the run bucket, the VAMS default asset bucket the step ran in.                                                                                        |
+| `key`         | The object's full key in that bucket.                                                                                                                             |
+| `bucketId`    | The run bucket's registration, its identity inside VAMS (the `bucketId` of `GET /buckets`). Absent for an execution started before the registration was recorded. |
+| `relativeKey` | The key relative to the registration's `baseAssetsPrefix`; the same as `key` for a bucket registered at its root. Present with `bucketId`.                        |
 
 ```json
 {
@@ -1830,8 +1894,10 @@ The inline copy is bounded by the record's field limit, and again by the respons
     "renderedConfig": "{\"outputFormat\": \"gltf\", \"materials\": [",
     "renderedConfigTruncated": true,
     "renderedConfigLocation": {
-        "bucket": "vams-execution-run-bucket",
-        "key": "executions/a1b2c3d4e5f60718293a4b5c6d7e8f90/input/1/config.json"
+        "bucket": "customer-asset-bucket",
+        "key": "vams/executions/a1b2c3d4e5f60718293a4b5c6d7e8f90/input/1/config.json",
+        "bucketId": "5f0c7e9a-2b1d-4c3e-8f6a-9d0b1c2e3f4a",
+        "relativeKey": "executions/a1b2c3d4e5f60718293a4b5c6d7e8f90/input/1/config.json"
     }
 }
 ```
@@ -1871,8 +1937,8 @@ Three collections are addressable, matching the detail view's three metadata sec
 | `output`        | `outputs.metadata`      | The metadata each step wrote.                 |
 
 The detail view's `inputFiles` and `outputs.files` collections are paged by
-[Page execution detail files](#page-execution-detail-files), and `outputs.results` is read in full by
-[Get execution results](#get-execution-results).
+[Page execution detail files](#page-execution-detail-files). The result text of `outputs.results` pages
+through [Get execution results](#get-execution-results), concatenated, one page at a time.
 
 ### Path parameters
 
@@ -1987,6 +2053,7 @@ Two collections are addressable (there is no `inputDatabase` — that split is m
                 "fileSize": 184320,
                 "contentType": "model/gltf-binary",
                 "s3VersionId": "AbC123…",
+                "assetFileVersionId": "XyZ789…",
                 "pipelineId": "3d-conversion-pipeline"
             }
         ],
@@ -2128,6 +2195,8 @@ GET /workflows/executions/{executionId}/logs
 ```
 
 The stored execution log is captured as the run ends, while Amazon CloudWatch Logs is still ingesting the run's events, and is refreshed once they are in; it never holds events logged after it was taken, and when the refresh could not confirm that every event was in, its last line says the log may be incomplete. For the whole execution, truncated mode therefore also runs a live CloudWatch Logs search for the execution and returns whichever of the two holds more of the log's lines (the live search also when it holds as many lines as a stored copy marked as possibly incomplete), so the stored copy is returned only when the live search is empty, unavailable, or shorter (for example after the log group's retention has removed the events). When both are empty it falls back to the Step Functions execution history — the authoritative record of the run's state transitions, available immediately with no ingestion lag. `logsSource` reports the origin of the returned text: `"stored"`, `"live"` (CloudWatch), or `"sfnHistory"` (Step Functions execution history).
+
+State machine log events show each state transition (event type, state name, timestamps and ids) without the state input and output, so a state machine's own log lines carry no payloads. The error and cause of a failed run come from the Step Functions execution, and the container and Lambda log lines are unchanged.
 
 When `pipelineExecutionId` is supplied in truncated mode, the stored per-pipeline log is returned instead, falling back to a live CloudWatch Logs search for that pipeline execution when the stored log is empty (`logsSource` as above):
 

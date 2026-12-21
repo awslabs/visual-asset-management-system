@@ -40,6 +40,7 @@ from vamscli.utils.api_client import (
     APIClient,
     _AUTHORIZER_DENIED_MESSAGE,
     _RESOURCE_POLICY_MESSAGE,
+    _VERSION_CHECK_DENIED_MESSAGE,
     _WAF_BLOCKED_MESSAGE,
     _WAF_OR_STAGE_MESSAGE,
     _api_error_message,
@@ -49,6 +50,7 @@ from vamscli.utils.api_client import (
 from vamscli.utils import global_exceptions
 from vamscli.utils.exceptions import (
     APIError,
+    BusinessLogicError,
     APIUnavailableError,
     AuthenticationError,
     ConfigurationError,
@@ -118,6 +120,7 @@ GLOBAL_ERRORS = [
     pytest.param(RateLimitExceededError, "Rate Limit Exceeded", id="RateLimitExceededError"),
     pytest.param(TokenExpiredError, "Token Expired", id="TokenExpiredError"),
     pytest.param(PermissionDeniedError, "Permission Denied", id="PermissionDeniedError"),
+    pytest.param(BusinessLogicError, "Error", id="BusinessLogicError"),
 ]
 
 
@@ -201,6 +204,8 @@ CLASSIFIED = [
     pytest.param({"message": "API keys cannot be created or updated with a temporary session key"}, None,
                  FORBIDDEN_HANDLER, id="handler-temporary-session-key"),
     pytest.param({"message": "Forbidden: role lacks"}, None, FORBIDDEN_HANDLER, id="handler-forbidden-prefix"),
+    pytest.param({"message": "Access to the asset's storage location was denied. Contact an administrator."},
+                 None, FORBIDDEN_HANDLER, id="handler-storage-location-denied"),
     pytest.param({"message": "Forbidden", "extra": 1}, None, FORBIDDEN_HANDLER, id="handler-forbidden-extra"),
     pytest.param(CLOUDFRONT_BLOCK_PAGE, None, FORBIDDEN_WAF, id="cloudfront-block-page"),
     pytest.param("<html><body><h1>403 Forbidden</h1></body></html>", None, FORBIDDEN_UNKNOWN,
@@ -439,6 +444,17 @@ class TestAnsweredOnce:
         assert str(excinfo.value) == "Access forbidden. Not Authorized"
         assert (len(wire.sends), wire.refreshes) == (1, 0)
 
+    def test_a_storage_location_denial_is_answered_once_without_a_refresh(self, monkeypatch):
+        client = _client()
+        message = "Access to the asset's storage location was denied. Contact an administrator."
+        wire = _Wire(monkeypatch, client, _response({"message": message}))
+
+        with pytest.raises(PermissionDeniedError) as excinfo:
+            client.get("/database/d/assets/a", include_auth=True)
+
+        assert str(excinfo.value) == f"Access forbidden. {message}"
+        assert (len(wire.sends), wire.refreshes) == (1, 0)
+
     @pytest.mark.parametrize("body", [RESOURCE_POLICY_DENY, RESOURCE_POLICY_DENY_TEMPLATED],
                              ids=["gateway-default", "templated"])
     @pytest.mark.parametrize("raise_http_errors", [False, True])
@@ -461,8 +477,8 @@ class TestAnsweredOnce:
         wire = _Wire(monkeypatch, client, _response(AUTHORIZATION_HEADER_COMPLAINT))
 
         with pytest.raises(APIError) as excinfo:
-            client.get("/database/x/assets?startingToken=query-value", include_auth=include_auth,
-                       raise_http_errors=raise_http_errors)
+            client.get("/database/x/assets", params={"startingToken": "query-value"},
+                       include_auth=include_auth, raise_http_errors=raise_http_errors)
 
         text = str(excinfo.value)
         assert text == _no_route_message("GET", "/api/database/x/assets")
@@ -591,6 +607,16 @@ class TestGlobalHandler:
         assert document["error"] == f"{heading}: the message"
         assert document["error_type"] == error_class.__name__
 
+    def test_an_uncaught_typed_business_error_is_reported_with_its_own_class_name(self, monkeypatch):
+        """Issue #372: a typed error a command did not catch is an "Error", not "Unexpected error"."""
+        from vamscli.utils.exceptions import AssetNotFoundError
+
+        document = json.loads(_handled(monkeypatch, AssetNotFoundError("Asset 'a' not found"), json_mode=True))
+
+        assert document["error"] == "Error: Asset 'a' not found"
+        assert document["error_type"] == "AssetNotFoundError"
+        assert "Unexpected" not in document["error"]
+
     def test_the_cases_name_every_error_the_handler_names(self):
         """The handler's exception import lists the errors it has a branch for."""
         tree = ast.parse(inspect.getsource(global_exceptions))
@@ -645,7 +671,8 @@ class TestBlockWording:
             for fragment in SIGN_IN_WORDING:
                 assert fragment not in rendered, fragment
 
-    @pytest.mark.parametrize("text", [_RESOURCE_POLICY_MESSAGE, _AUTHORIZER_DENIED_MESSAGE])
+    @pytest.mark.parametrize("text", [_RESOURCE_POLICY_MESSAGE, _AUTHORIZER_DENIED_MESSAGE,
+                                      _VERSION_CHECK_DENIED_MESSAGE])
     def test_a_denial_reads_as_one(self, text):
         assert text.startswith("Access forbidden.")
 
@@ -685,6 +712,23 @@ class TestSignInAndSetupPaths:
         assert "AWS WAF web ACL" in str(excinfo.value)
         assert "names no deployed stage" in str(excinfo.value)
 
+    @pytest.mark.parametrize("body,headers", [
+        (AUTHORIZER_DENY, None),
+        (AUTHORIZER_DENY_TEMPLATED, None),
+        ({"Message": "something"}, ACCESS_DENIED),
+    ], ids=["explicit-deny", "explicit-deny-templated", "access-denied-type"])
+    def test_the_availability_check_reports_an_authorizer_deny_as_a_refusal(self, monkeypatch, body, headers):
+        """The API answered, so the check does not call it unavailable (#1358)."""
+        client = _client()
+        wire = _Wire(monkeypatch, client, _response(body, headers=headers))
+
+        with pytest.raises(PermissionDeniedError) as excinfo:
+            client.check_api_availability()
+        assert str(excinfo.value) == _VERSION_CHECK_DENIED_MESSAGE
+        assert "source IP address" in str(excinfo.value)
+        assert "not currently available" not in str(excinfo.value)
+        assert len(wire.sends) == 1
+
     def test_the_availability_check_keeps_its_404_message(self, monkeypatch):
         client = _client()
         _Wire(monkeypatch, client, _response({"message": "Not Found"}, status=404))
@@ -704,7 +748,8 @@ class TestSignInAndSetupPaths:
     @pytest.mark.parametrize("body,error,error_type", [
         (MARKER, f"Request Blocked: {_WAF_BLOCKED_MESSAGE}", "RequestBlockedError"),
         (BARE, "API Unavailable: VAMS API answered the version check with a bare 403", "APIUnavailableError"),
-    ], ids=["web-acl-marker", "bare-forbidden"])
+        (AUTHORIZER_DENY_TEMPLATED, f"Permission Denied: {_VERSION_CHECK_DENIED_MESSAGE}", "PermissionDeniedError"),
+    ], ids=["web-acl-marker", "bare-forbidden", "authorizer-deny"])
     def test_auth_login_stops_when_its_availability_check_is_blocked(self, monkeypatch, generic_command_mocks,
                                                                     body, error, error_type):
         """`auth login` runs the legacy availability check first; a block there ends the command.

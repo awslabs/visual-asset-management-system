@@ -18,6 +18,7 @@ import * as workflowService from "./workflows";
 import * as executionService from "./executions";
 import * as databaseService from "./databases";
 import * as assetService from "./assets";
+import { ServiceCallError, failureStatus } from "./client";
 import type {
     Pipeline,
     PipelineCreateRequest,
@@ -81,6 +82,8 @@ export const qk = {
         ["assetFilePages", databaseId, assetId, prefix] as const,
     fileVersions: (databaseId: string, assetId: string, relativeFileKey: string) =>
         ["fileVersions", databaseId, assetId, relativeFileKey] as const,
+    assetLocation: (databaseId: string, assetId: string) =>
+        ["assetLocation", databaseId, assetId] as const,
 };
 
 /** All databases the caller can see — for the create-in-database picker on the global list pages. */
@@ -170,6 +173,21 @@ export function useFileVersions(databaseId?: string, assetId?: string, relativeF
     });
 }
 
+/**
+ * An asset's stored location key (`assetLocation.Key` of GET /database/{databaseId}/assets/{assetId}),
+ * or null when the asset cannot be read. The execution views read a stored input key against it
+ * (`storedKeyPathInAsset`), once per asset however many of its files a run read (#2139).
+ */
+export function useAssetLocationKey(databaseId?: string, assetId?: string) {
+    return useQuery({
+        queryKey: qk.assetLocation(databaseId || "", assetId || ""),
+        queryFn: () => assetService.getAssetLocationKey(databaseId as string, assetId as string),
+        enabled: !!databaseId && !!assetId,
+        // A location does not change while an execution is viewed.
+        staleTime: 5 * 60 * 1000,
+    });
+}
+
 // Execution scope discriminated union
 export type ExecutionScope =
     | { kind: "global" }
@@ -200,10 +218,17 @@ export function computeListRefetchInterval(rows: any[], pageCount: number): numb
     return base * Math.max(1, pageCount);
 }
 
-// Helper to throw on service [false, msg] tuple for query error state
+// Helper to throw on service [false, msg] tuple for query error state. The thrown error carries the call's HTTP status, so the query client's retry rule
+// (utils/queryRetry.ts) gives up at once on a final answer such as a 403 or 404.
 async function callService<T>(serviceFn: () => Promise<[boolean, T | string]>): Promise<T> {
-    const [ok, data] = await serviceFn();
-    if (!ok) throw new Error(typeof data === "string" ? data : "Service call failed");
+    const result = await serviceFn();
+    const [ok, data] = result;
+    if (!ok) {
+        throw new ServiceCallError(
+            typeof data === "string" ? data : "Service call failed",
+            failureStatus(result)
+        );
+    }
     return data as T;
 }
 
@@ -628,7 +653,9 @@ export function useTriggers(databaseId: string, workflowId: string) {
 // EXECUTION HOOKS
 // ============================================================================
 
-type ExecutionListResponse = { Items: Execution[]; NextToken?: string };
+// includeSystem: whether the page includes system workflow runs (the server's echo of the applied
+// value, so a board left on the default can show it).
+type ExecutionListResponse = { Items: Execution[]; NextToken?: string; includeSystem?: boolean };
 
 export function useExecutions(scope: ExecutionScope, filters?: Record<string, string>, opts?: any) {
     return useInfiniteQuery({
@@ -640,8 +667,7 @@ export function useExecutions(scope: ExecutionScope, filters?: Record<string, st
             }
 
             if (scope.kind === "global") {
-                const [ok, data] = await executionService.listExecutionsGlobal(params);
-                if (!ok) throw new Error(typeof data === "string" ? data : "Service call failed");
+                const data = await callService(() => executionService.listExecutionsGlobal(params));
                 return withItems<ExecutionListResponse>(data);
             } else if (scope.kind === "workflow") {
                 // The global-list endpoint matches workflowId and workflowDatabaseId independently.
@@ -654,17 +680,15 @@ export function useExecutions(scope: ExecutionScope, filters?: Record<string, st
                     workflowId: scope.workflowId,
                     workflowDatabaseId: scope.databaseId,
                 };
-                const [ok, data] = await executionService.listExecutionsGlobal(workflowParams);
-                if (!ok) throw new Error(typeof data === "string" ? data : "Service call failed");
+                const data = await callService(() =>
+                    executionService.listExecutionsGlobal(workflowParams)
+                );
                 return withItems<ExecutionListResponse>(data);
             } else {
                 // Asset scope
-                const [ok, data] = await executionService.listExecutionsForAsset(
-                    scope.databaseId,
-                    scope.assetId,
-                    params
+                const data = await callService(() =>
+                    executionService.listExecutionsForAsset(scope.databaseId, scope.assetId, params)
                 );
-                if (!ok) throw new Error(typeof data === "string" ? data : "Service call failed");
                 return withItems<ExecutionListResponse>(data);
             }
         },
@@ -869,6 +893,7 @@ export function useExecutionResults(executionId: string, enabled: boolean) {
         hasNextPage: Boolean(query.hasNextPage),
         isFetchingNextPage: query.isFetchingNextPage,
         fetchNextPage: query.fetchNextPage,
+        refetch: query.refetch,
     };
 }
 

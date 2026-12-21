@@ -4,7 +4,7 @@
  */
 
 import Synonyms from "../../../synonyms";
-import { getChangeSourceLabel } from "./changeSourceLabels";
+import { getChangeSourceLabel, getProvenanceLabel } from "./changeSourceLabels";
 
 /**
  * Every value the backend can stamp into vams-changesource, mirroring
@@ -25,6 +25,7 @@ const BACKEND_CHANGE_SOURCE_VALUES = [
     "assetUnarchive",
     "fileRevert",
     "fileMetadataUpdate",
+    "fileRelocate",
 ];
 
 describe("getChangeSourceLabel", () => {
@@ -50,5 +51,24 @@ describe("getChangeSourceLabel", () => {
         expect(getChangeSourceLabel("somethingNewer")).toBe("somethingNewer");
         expect(getChangeSourceLabel(undefined)).toBe("");
         expect(getChangeSourceLabel(null)).toBe("");
+    });
+});
+
+describe("getProvenanceLabel (#1888 in-dev D23)", () => {
+    it("adds the relocation to the original source of a version the upgrade relocated", () => {
+        expect(getProvenanceLabel("direct", "fileRelocate")).toBe(
+            "Direct S3 · relocated (upgrade)"
+        );
+        expect(getProvenanceLabel("upload", "fileRelocate")).toBe("Upload · relocated (upgrade)");
+    });
+
+    it("reads a version recorded as the relocation itself, or with no source, as the relocation", () => {
+        expect(getProvenanceLabel("fileRelocate", "fileRelocate")).toBe("File Relocate (upgrade)");
+        expect(getProvenanceLabel(undefined, "fileRelocate")).toBe("File Relocate (upgrade)");
+    });
+
+    it("is the change source label for any other version", () => {
+        expect(getProvenanceLabel("upload", undefined)).toBe("Upload");
+        expect(getProvenanceLabel(undefined, undefined)).toBe("");
     });
 });

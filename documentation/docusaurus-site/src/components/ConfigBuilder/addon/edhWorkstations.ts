@@ -20,9 +20,11 @@ import {
     g,
     isAbsent,
     isBlank,
+    isLocalHostname,
     isValidUrl,
     partitionForRegionName,
     SECRETSMANAGER_ARN_PATTERN,
+    urlHostname,
 } from "../ruleHelpers";
 import type { VpcRequiringFeature } from "../ruleHelpers";
 
@@ -115,6 +117,7 @@ export const EDH_DEFAULTS: ConfigShape = {
         edhApiCaBundleSecretArn: "",
         edhApiTlsServerName: "",
         edhClusterId: "",
+        lambdaSubnets: "isolated",
         edhRootKeyAutoSync: true,
         autoProvisionUsers: true,
         edhAllowedInstanceTypes: [],
@@ -126,7 +129,7 @@ export const EDH_DEFAULTS: ConfigShape = {
         sessionBootstrap: {
             enabled: false,
             sessionKeyTtlMinutes: 480,
-            secretNamePrefix: "vams/edh-session/",
+            secretNamePrefix: "vams/edh-session/", // pragma: allowlist secret - secret-name prefix, not a secret
             workstationInstanceRoleArns: [],
             launchManifest: false,
         },
@@ -171,7 +174,7 @@ export const EDH_FIELDS: FieldMeta[] = [
         section: "addons",
         advanced: true,
         placeholder: "https://internal-edh-alb.us-east-1.elb.amazonaws.com",
-        help: "Scheme and host of the EDH management load balancer (https, no path). A path is not caught before deployment: it makes every add-on function fail at initialization, and the deployment rolls back. Private addresses and .internal names are accepted; loopback and link-local are not.",
+        help: "Scheme and host of the EDH management load balancer (https, no path). A path is not caught before deployment: it makes every add-on function fail at initialization, and the deployment rolls back. Private addresses and .internal names are accepted; loopback, link-local and unspecified addresses are not.",
         visibleWhen: edhEnabled,
     },
     {
@@ -211,6 +214,22 @@ export const EDH_FIELDS: FieldMeta[] = [
         section: "addons",
         advanced: true,
         help: "Required when EDH Workstations is enabled. 1-113 tag-key characters (letters, digits, spaces, _.:/=+@-).",
+        visibleWhen: edhEnabled,
+    },
+    {
+        path: "app.addons.useEdhWorkstations.lambdaSubnets",
+        label: "EDH — Lambda subnets",
+        input: "select",
+        section: "addons",
+        advanced: true,
+        options: [
+            { value: "isolated", label: "Isolated (no route out of the VPC)" },
+            {
+                value: "private",
+                label: "Private (NAT egress, for an internet-facing EDH load balancer)",
+            },
+        ],
+        help: "Subnets the add-on's functions that call EDH run in. Isolated reaches an internal EDH load balancer in the same or a connected VPC. Private reaches an internet-facing one through the VPC's NAT gateways: a VPC that VAMS creates gains public and private subnets and one NAT gateway per Availability Zone, and an imported VPC needs app.useGlobalVpc.optionalExternalPrivateSubnetIds. Admit the NAT addresses on the EDH load balancer.",
         visibleWhen: edhEnabled,
     },
     {
@@ -512,10 +531,11 @@ export const EDH_RULES: Rule[] = [
             if (!edhEnabled(c)) return false;
             const endpoint = g(c, "app.addons.useEdhWorkstations.edhApiEndpoint");
             if (isBlank(endpoint) || !isValidUrl(endpoint)) return false;
-            return edhEndpointHostBlocked(endpoint);
+            const host = urlHostname(endpoint);
+            return host !== undefined && isLocalHostname(host);
         },
         message:
-            "useEdhWorkstations.edhApiEndpoint resolves to a loopback or link-local address. It is called by a Lambda that holds the EDH root key, so it must name the EDH management load balancer. Private addresses and .internal names are accepted.",
+            "useEdhWorkstations.edhApiEndpoint must name the EDH management load balancer. Its host is a loopback, link-local or unspecified address or a localhost name. Private addresses and .internal names are accepted.",
     },
     {
         id: "edh-adminkey-secretarn-required",
@@ -660,6 +680,35 @@ export const EDH_RULES: Rule[] = [
         },
         message:
             "useEdhWorkstations.edhClusterId must be the EDH cluster's CloudFormation stack name (a letter, then letters, digits and hyphens, such as edh-prod) while edhRootKeyAutoSync is on: the root key sync finds the EDH controller by that stack name. Set edhRootKeyAutoSync to false to keep another id.",
+    },
+    // ----- (edhWorkstationsConfig.ts: "The subnet tier of the Lambdas that call EDH") -----
+    {
+        id: "edh-lambdasubnets-value",
+        severity: "error",
+        fieldPaths: ["app.addons.useEdhWorkstations.lambdaSubnets"],
+        appliesWhen: (c) => {
+            if (!edhEnabled(c)) return false;
+            const value = g(c, "app.addons.useEdhWorkstations.lambdaSubnets");
+            // Unset is "isolated", as getConfig() fills it in.
+            return !isAbsent(value) && !["isolated", "private"].includes(String(value));
+        },
+        message: 'useEdhWorkstations.lambdaSubnets must be "isolated" or "private".',
+    },
+    {
+        id: "edh-lambdasubnets-private-imported-vpc",
+        severity: "error",
+        fieldPaths: [
+            "app.addons.useEdhWorkstations.lambdaSubnets",
+            "app.useGlobalVpc.optionalExternalVpcId",
+            "app.useGlobalVpc.optionalExternalPrivateSubnetIds",
+        ],
+        appliesWhen: (c) =>
+            edhEnabled(c) &&
+            g(c, "app.addons.useEdhWorkstations.lambdaSubnets") === "private" &&
+            !isBlank(g(c, "app.useGlobalVpc.optionalExternalVpcId")) &&
+            isBlank(g(c, "app.useGlobalVpc.optionalExternalPrivateSubnetIds")),
+        message:
+            'useEdhWorkstations.lambdaSubnets "private" places the add-on\'s Lambdas in the private subnets of the imported VPC, and app.useGlobalVpc.optionalExternalPrivateSubnetIds names none. List private subnets that route through a NAT gateway, or set lambdaSubnets to "isolated".',
     },
     {
         id: "edh-instancetypes-pattern",
@@ -1061,23 +1110,6 @@ function edhArnPartitionMismatch(cfg: ConfigShape, arn: unknown): boolean {
     const partition = partitionForRegionName(g(cfg, "env.region"));
     if (partition === undefined || typeof arn !== "string") return false;
     return arn.split(":")[1] !== partition;
-}
-
-/** The loopback / link-local hosts `validateInternalHttpsEndpoint` blocks (edhWorkstationsConfig.ts). */
-function edhEndpointHostBlocked(value: unknown): boolean {
-    let host: string;
-    try {
-        host = new URL(String(value)).hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    } catch {
-        return false;
-    }
-    return (
-        host === "localhost" ||
-        host.endsWith(".localhost") ||
-        host === "::1" ||
-        /^127\./.test(host) ||
-        /^169\.254\./.test(host)
-    );
 }
 
 function edhIsNonEmptyString(value: unknown): boolean {

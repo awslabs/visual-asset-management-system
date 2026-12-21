@@ -6,7 +6,7 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useWorkflows, useWorkflowMutations, useDatabases } from "../api/queries";
-import { useAllowedRoutes } from "../permissions/useAllowedRoutes";
+import { useAllowedRoutesByDatabase } from "../permissions/useAllowedRoutes";
 import { SYSTEM_RECORD_REASONS } from "../permissions/systemRecordReasons";
 import CategoryGroupedList from "../components/CategoryGroupedList";
 import FilterBar, { FilterFacets, type FilterValue } from "../components/FilterBar";
@@ -80,7 +80,6 @@ const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ databaseId }) => {
         }
     }, [filterActive, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
-    const { loading: permissionsLoading, can } = useAllowedRoutes();
     const { archiveWorkflow } = useWorkflowMutations();
 
     // Databases for the "Database" filter facet — global (database-less) page only.
@@ -135,6 +134,20 @@ const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ databaseId }) => {
         return true;
     });
 
+    // Each row's actions are decided for the row's own database: one scoped listing per distinct
+    // database among the rows (at most MAX_SCOPED_DATABASES_PER_VIEW; rows past it keep the unscoped
+    // answer). The page opened for one database decides every action, its Create button included,
+    // for that database.
+    const routeAccess = useAllowedRoutesByDatabase(
+        databaseId ? [databaseId] : filteredWorkflows.map((row: any) => row.databaseId)
+    );
+    const permissionsLoading =
+        routeAccess.loading || (!!databaseId && routeAccess.loadingFor(databaseId));
+    const can = (method: string, path: string) =>
+        databaseId ? routeAccess.canFor(databaseId, method, path) : routeAccess.can(method, path);
+    const canForRow = (row: any, method: string, path: string) =>
+        routeAccess.canFor(row.databaseId, method, path);
+
     const handleArchive = async (workflow: Workflow) => {
         try {
             await archiveWorkflow.mutateAsync({
@@ -174,17 +187,25 @@ const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ databaseId }) => {
         // its reason. The route check comes first: an action the role may not call stays hidden.
         const isSystem = !!workflow.isSystem;
         const builderRoute = `/databases/${workflow.databaseId}/workflows/${workflow.workflowId}`;
+        // A role that may read a workflow but not update it opens it read-only through View, as a
+        // system workflow does (#1176); the builder locks its fields from the same route decision.
+        const mayUpdate = canForRow(
+            workflow,
+            "PUT",
+            "/database/{databaseId}/workflows/{workflowId}"
+        );
+        const mayRead = canForRow(workflow, "GET", "/database/{databaseId}/workflows/{workflowId}");
 
         const contextMenuItems: ContextMenuItem[] = [
             {
                 label: "Edit",
                 onSelect: () => navigate(builderRoute),
-                hidden: !can("PUT", "/database/{databaseId}/workflows/{workflowId}") || isSystem,
+                hidden: !mayUpdate || isSystem,
             },
             {
                 label: "View",
                 onSelect: () => navigate(builderRoute),
-                hidden: !isSystem,
+                hidden: !(isSystem || (!mayUpdate && mayRead)),
             },
             {
                 label: "Execute",
@@ -213,7 +234,11 @@ const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ databaseId }) => {
                 danger: true,
                 disabled: isSystem,
                 disabledReason: isSystem ? SYSTEM_RECORD_REASONS.archiveWorkflow : undefined,
-                hidden: !can("DELETE", "/database/{databaseId}/workflows/{workflowId}"),
+                hidden: !canForRow(
+                    workflow,
+                    "DELETE",
+                    "/database/{databaseId}/workflows/{workflowId}"
+                ),
             },
         ];
 

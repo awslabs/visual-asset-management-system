@@ -28,6 +28,26 @@ jest.mock("../common/StatusMessage", () => ({
     useStatusMessage: () => ({ showMessage: jest.fn() }),
 }));
 
+// The header's compliance badge asks the permissions check for the compliance state route. These
+// tests are about the archived header, so the listing allows only `mockAllowedRoute` (none unless a
+// case sets it): the role cannot read compliance state and no state is read (AssetDetailsPane.test.tsx
+// covers the badge, an archived asset's included). The listing names the signed-in user, whose
+// subscription the live asset's toggle asks about.
+let mockAllowedRoute = "";
+jest.mock("../../features/orchestration/permissions/useAllowedRoutes", () => ({
+    useAllowedRoutes: () => ({
+        loading: false,
+        failed: false,
+        userId: "admin",
+        can: (method: string, path: string) => `${method} ${path}` === mockAllowedRoute,
+    }),
+}));
+const mockFetchComplianceState = jest.fn();
+jest.mock("../../services/ComplianceService", () => ({
+    ...jest.requireActual("../../services/ComplianceService"),
+    fetchComplianceState: (...args: any[]) => mockFetchComplianceState(...args),
+}));
+
 const archivedAsset = {
     assetId: "a1",
     assetName: "Widget",
@@ -41,6 +61,15 @@ const archivedAsset = {
     previewLocation: { Key: "preview/widget.png" },
 };
 
+/** The reason a disabled control announces: the hidden text its aria-describedby names. */
+const describedReason = (el: HTMLElement) =>
+    (el.getAttribute("aria-describedby") ?? "")
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent ?? "")
+        .join(" ")
+        .trim();
+
 const renderPane = (props: any) => {
     const onOpenDeleteModal = jest.fn();
     const onOpenUnarchiveModal = jest.fn();
@@ -49,6 +78,7 @@ const renderPane = (props: any) => {
         <AssetDetailsPane
             asset={archivedAsset}
             databaseId="db1"
+            assetId="a1"
             onOpenUpdateAsset={onOpenUpdateAsset}
             onOpenDeleteModal={onOpenDeleteModal}
             onOpenUnarchiveModal={onOpenUnarchiveModal}
@@ -61,6 +91,7 @@ const renderPane = (props: any) => {
 describe("AssetDetailsPane for an archived asset", () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        mockAllowedRoute = "";
         localStorage.setItem("user", JSON.stringify({ username: "admin" }));
         mockDownloadAsset.mockResolvedValue([true, "https://example.test/preview.png"]);
         mockCheckSubscription.mockResolvedValue([true, false]);
@@ -133,6 +164,8 @@ describe("AssetDetailsPane for an archived asset", () => {
         renderPane({ isArchived: true });
         expect(mockCheckSubscription).not.toHaveBeenCalled();
         expect(mockDownloadAsset).not.toHaveBeenCalled();
+        // The role cannot read compliance state, so the badge reads none.
+        expect(mockFetchComplianceState).not.toHaveBeenCalled();
     });
 
     it("a live asset keeps Delete, Edit and Subscribe and shows no archived notice", async () => {
@@ -145,5 +178,32 @@ describe("AssetDetailsPane for an archived asset", () => {
         // Control for the archived case: a live asset does ask for its status and its preview
         await waitFor(() => expect(mockCheckSubscription).toHaveBeenCalled());
         await waitFor(() => expect(mockDownloadAsset).toHaveBeenCalled());
+    });
+
+    it("disables a live asset's Edit, with the reason, when the asset's listing has no PUT on it (#943)", async () => {
+        // ViewAsset.permissions.test.tsx holds the per-role proof.
+        const { onOpenUpdateAsset } = renderPane({
+            isArchived: false,
+            asset: { ...archivedAsset, status: undefined },
+        });
+        const edit = screen.getByRole("button", { name: "Edit" });
+        expect(edit).toHaveAttribute("aria-disabled", "true");
+        expect(describedReason(edit)).toBe("Your role does not allow editing this asset.");
+        fireEvent.click(edit);
+        expect(onOpenUpdateAsset).not.toHaveBeenCalled();
+        await screen.findByRole("button", { name: /subscribe/i });
+    });
+
+    it("enables a live asset's Edit when the asset's listing has PUT on it (#943)", async () => {
+        mockAllowedRoute = "PUT /database/{databaseId}/assets/{assetId}";
+        const { onOpenUpdateAsset } = renderPane({
+            isArchived: false,
+            asset: { ...archivedAsset, status: undefined },
+        });
+        const edit = screen.getByRole("button", { name: "Edit" });
+        expect(edit).not.toHaveAttribute("aria-disabled", "true");
+        fireEvent.click(edit);
+        expect(onOpenUpdateAsset).toHaveBeenCalledTimes(1);
+        await screen.findByRole("button", { name: /subscribe/i });
     });
 });

@@ -18,6 +18,12 @@ export interface ViewerPluginConfig {
     supportsMultiFile: boolean;
     canFullscreen: boolean;
     priority: number;
+    /**
+     * Opens automatically in visualize mode when this viewer is the top-priority match among
+     * several and no other match shares its priority. Off when absent: several matches then
+     * show the viewer chooser.
+     */
+    autoSelect?: boolean;
     dependencies: string[];
     // Accepted but not read: every viewer loads on first use.
     loadStrategy: "lazy" | "eager";
@@ -74,6 +80,9 @@ export interface ViewerPluginProps {
      *  shared top-level pair — this is what lets a multi-file selection span assets. Indices
      *  align with multiFileKeys. Falls back to top-level assetId/databaseId when absent. */
     multiFiles?: FileInfo[];
+    /** The one file being viewed (set only for a single-file selection): its size and generated
+     *  preview key, as the host listed them. Absent when the host did not have them. */
+    fileInfo?: FileInfo;
     versionId?: string;
     assetVersionId?: string;
     viewerMode: string;

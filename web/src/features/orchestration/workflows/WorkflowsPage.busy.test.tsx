@@ -23,7 +23,10 @@ jest.mock("../api/queries", () => ({
     useWorkflowMutations: jest.fn(),
     useDatabases: jest.fn(() => ({ data: [], isLoading: false, error: null })),
 }));
-jest.mock("../permissions/useAllowedRoutes", () => ({ useAllowedRoutes: jest.fn() }));
+jest.mock("../permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("../permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(jest.fn())
+);
 jest.mock("../executions/ExecuteWorkflowModal", () => ({ __esModule: true, default: () => null }));
 
 const workflow = (workflowId: string, workflowName: string, category: string) => ({

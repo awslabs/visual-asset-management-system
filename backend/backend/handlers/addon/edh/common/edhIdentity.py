@@ -14,7 +14,9 @@ EDH principal.
 import base64
 import hashlib
 
-SYSTEM_USER_ID = "SYSTEM_USER"
+# Re-exported: the add-on handlers import it from here.
+from common.constants import SYSTEM_USER_ID  # noqa: F401
+
 EDH_UID_PREFIX = "v"
 EDH_UID_DIGEST_CHARS = 15
 

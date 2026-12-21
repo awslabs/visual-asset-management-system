@@ -21,6 +21,8 @@ import Breadcrumb from "../components/Breadcrumb";
 import Stepper from "../components/Stepper";
 import { btnPrimary, btnSecondary } from "../components/controlStyles";
 import { BusyButton } from "../components/BusyControls";
+import { DisabledReasonButton, DisabledReasonTooltip } from "../components/DisabledReason";
+import { routeDisabledReason } from "../permissions/routeDisabledReason";
 import { useFocusHandOff } from "../components/useFocusHandOff";
 import { validateWorkflow, allPipelineRefsSelected } from "./workflowValidation";
 import TriggerDraftsEditor from "./TriggerDraftsEditor";
@@ -250,8 +252,29 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
     const queryClient = useQueryClient();
     // Trigger writes go to their own endpoint with their own Tier-1 grant, so a role may create a
     // workflow yet be unable to set a trigger on it.
-    const { loading: permissionsLoading, can } = useAllowedRoutes();
+    const {
+        loading: permissionsLoading,
+        failed: permissionsFailed,
+        can,
+    } = useAllowedRoutes({
+        databaseId,
+    });
     const canSetTriggers = can("PUT", TRIGGER_ROUTE);
+    // The page is open to every role that may read the workflow; Enabled and Save change it, so they
+    // follow the role's update route (web/CLAUDE.md 6.4: the route check runs first). A system
+    // workflow always shows its fields locked; an ordinary workflow's fields lock too when the role
+    // has no update route, and the page reads as a view. The API still authorizes the save.
+    const updateDeniedReason =
+        mode === "edit"
+            ? routeDisabledReason(
+                  permissionsLoading,
+                  !!permissionsFailed,
+                  can("PUT", "/database/{databaseId}/workflows/{workflowId}"),
+                  "Your role does not allow changing this workflow."
+              )
+            : undefined;
+    const systemChangeDeniedReason = updateDeniedReason;
+    const readOnly = isSystemWorkflow || !!updateDeniedReason;
 
     const [state, dispatch] = useReducer(workflowFormReducer, initialState);
     const [wizardStep, setWizardStep] = useState<string>("basic");
@@ -276,16 +299,30 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
     // TemplatesFetcher rows only mount on that step, so in edit mode — where the pipelines are already
     // chosen — arriving there previously meant waiting on a fetch per pipeline with nothing rendered.
     // Session-scoped: the entries are dropped when the builder unmounts.
+    // Templates are asked for only on pipelines in the list the API returned for this role: a
+    // pipeline the role cannot read has no templates it may read, and asking would answer 403.
+    const readablePipelineKeys = React.useMemo(
+        () => new Set(pipelines.map((p: any) => `${p.databaseId}:${p.pipelineId}`)),
+        [pipelines]
+    );
+    const isReadablePipelineRef = useCallback(
+        (ref: { pipelineId?: string; pipelineDatabaseId?: string }) =>
+            !!ref.pipelineId &&
+            !!ref.pipelineDatabaseId &&
+            pipelinesLoaded &&
+            readablePipelineKeys.has(`${ref.pipelineDatabaseId}:${ref.pipelineId}`),
+        [pipelinesLoaded, readablePipelineKeys]
+    );
     const templatePrefetchTargets = React.useMemo(
         () =>
             state.specifiedPipelines
-                .filter((ref) => ref.pipelineId && ref.pipelineDatabaseId)
+                .filter((ref) => isReadablePipelineRef(ref))
                 .map((ref) => ({
                     databaseId: ref.pipelineDatabaseId as string,
                     pipelineId: ref.pipelineId,
                     defaultTemplateId: ref.defaultTemplateId || undefined,
                 })),
-        [state.specifiedPipelines]
+        [state.specifiedPipelines, isReadablePipelineRef]
     );
     usePrefetchPipelineTemplates(templatePrefetchTargets);
 
@@ -491,6 +528,7 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
 
     const handleSave = async () => {
         if (!isSystemWorkflow && state.validationErrors.length > 0) return;
+        if (systemChangeDeniedReason) return;
 
         dispatch({ type: "SET_SAVING", saving: true });
         dispatch({ type: "SET_SAVE_ERROR", error: null });
@@ -592,10 +630,12 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
             const message = `${unsaved} unsaved trigger${
                 unsaved === 1 ? "" : "s"
             } will be discarded. Leave anyway?`;
+            // eslint-disable-next-line no-alert -- outside #2586; asks before discarding unsaved triggers
             if (!confirm(message)) return;
         } else if (
             state.dirty &&
             !savedWithWarnings &&
+            // eslint-disable-next-line no-alert -- outside #2586; asks before discarding unsaved changes
             !confirm("Discard this workflow and leave without saving?")
         ) {
             return;
@@ -626,7 +666,7 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
                 <h1 className="text-text-primary">
                     {mode === "create"
                         ? "Create Workflow"
-                        : isSystemWorkflow
+                        : readOnly
                         ? "View Workflow"
                         : "Edit Workflow"}
                 </h1>
@@ -644,10 +684,7 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
 
             {wizardStep === "basic" && (
                 <div className="space-y-4">
-                    <fieldset
-                        disabled={isSystemWorkflow}
-                        className="m-0 p-0 border-0 min-w-0 space-y-4"
-                    >
+                    <fieldset disabled={readOnly} className="m-0 p-0 border-0 min-w-0 space-y-4">
                         {/* Workflow ID is auto-generated by the backend on create (prevents collisions);
                             it is not a user-entered field on the web. It is shown read-only when editing.
                             The CLI keeps it as an optional override for CDK auto-registration. */}
@@ -755,17 +792,29 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
                     </fieldset>
                     <div>
                         <label className="flex items-center gap-2">
-                            <input
-                                type="checkbox"
-                                checked={state.enabled}
-                                onChange={(e) =>
-                                    dispatch({
-                                        type: "SET_FIELD",
-                                        field: "enabled",
-                                        value: e.target.checked,
-                                    })
-                                }
-                            />
+                            <DisabledReasonTooltip reason={systemChangeDeniedReason}>
+                                <input
+                                    type="checkbox"
+                                    checked={state.enabled}
+                                    aria-disabled={systemChangeDeniedReason ? true : undefined}
+                                    aria-description={systemChangeDeniedReason}
+                                    className={
+                                        systemChangeDeniedReason
+                                            ? "opacity-50 cursor-not-allowed"
+                                            : undefined
+                                    }
+                                    onChange={(e) => {
+                                        // A denied change keeps the box focusable with its reason;
+                                        // the box is controlled, so ignoring the change keeps its value.
+                                        if (systemChangeDeniedReason) return;
+                                        dispatch({
+                                            type: "SET_FIELD",
+                                            field: "enabled",
+                                            value: e.target.checked,
+                                        });
+                                    }}
+                                />
+                            </DisabledReasonTooltip>
                             <span className="text-sm font-medium text-text-primary">
                                 {state.enabled ? "Enabled" : "Disabled"}
                             </span>
@@ -776,9 +825,9 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
 
             {wizardStep === "execution" && (
                 <fieldset
-                    disabled={isSystemWorkflow}
+                    disabled={readOnly}
                     className={`m-0 p-0 border-0 min-w-0 space-y-4${
-                        isSystemWorkflow ? " [&_:disabled]:opacity-50" : ""
+                        readOnly ? " [&_:disabled]:opacity-50" : ""
                     }`}
                 >
                     <WorkflowSystemConfigFields
@@ -833,17 +882,17 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
             {wizardStep === "pipelines" && (
                 <div className="space-y-4">
                     <fieldset
-                        disabled={isSystemWorkflow}
+                        disabled={readOnly}
                         className={`m-0 p-0 border-0 min-w-0 space-y-4${
-                            isSystemWorkflow ? " [&_:disabled]:opacity-50" : ""
+                            readOnly ? " [&_:disabled]:opacity-50" : ""
                         }`}
                     >
                         {state.specifiedPipelines.map((ref, idx) => {
-                            if (!ref.pipelineId || !ref.pipelineDatabaseId) return null;
+                            if (!isReadablePipelineRef(ref)) return null;
                             return (
                                 <TemplatesFetcher
                                     key={`${ref.pipelineDatabaseId}:${ref.pipelineId}-${idx}`}
-                                    pipelineDatabaseId={ref.pipelineDatabaseId}
+                                    pipelineDatabaseId={ref.pipelineDatabaseId as string}
                                     pipelineId={ref.pipelineId}
                                     onTemplatesLoaded={handleTemplatesLoaded}
                                 />
@@ -856,7 +905,7 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
                             onChange={(value) =>
                                 dispatch({ type: "SET_FIELD", field: "specifiedPipelines", value })
                             }
-                            disabled={isSystemWorkflow}
+                            disabled={readOnly}
                         />
                         {state.specifiedPipelines.length > 0 && (
                             <Suspense
@@ -990,6 +1039,7 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
 
             {/* Live validation is relevant on every step. */}
             <WorkflowValidationPanel
+                readOnly={readOnly}
                 validationErrors={state.validationErrors}
                 validationWarnings={state.validationWarnings}
                 backendWarnings={state.backendWarnings}
@@ -1018,17 +1068,26 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
                                 idempotent) so further edits remain saveable, but is withdrawn on
                                 the create path where a second submit would create a second
                                 workflow. Continue only leaves the form. */}
-                            {(!savedWithWarnings || mode === "edit") && (
-                                <BusyButton
-                                    ref={saveRef}
-                                    onClick={handleSave}
-                                    busy={state.saving}
-                                    busyLabel="Saving..."
-                                    disabled={isSaveDisabled}
+                            {systemChangeDeniedReason ? (
+                                <DisabledReasonButton
+                                    disabledReason={systemChangeDeniedReason}
                                     className={btnPrimary}
                                 >
                                     Save
-                                </BusyButton>
+                                </DisabledReasonButton>
+                            ) : (
+                                (!savedWithWarnings || mode === "edit") && (
+                                    <BusyButton
+                                        ref={saveRef}
+                                        onClick={handleSave}
+                                        busy={state.saving}
+                                        busyLabel="Saving..."
+                                        disabled={isSaveDisabled}
+                                        className={btnPrimary}
+                                    >
+                                        Save
+                                    </BusyButton>
+                                )
                             )}
                             {savedWithWarnings && (
                                 <button

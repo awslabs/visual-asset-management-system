@@ -60,11 +60,12 @@ class TestSkippedExecutionDetails:
     def test_details_show_the_skip_block(self, cli_runner, generic_command_mocks):
         with generic_command_mocks('execution') as mocks:
             mocks['api_client'].get_execution_details.return_value = {'message': SKIP_DETAILS}
+            mocks['api_client'].get_asset.return_value = {'assetLocation': {'Key': 'a1/'}}
             result = cli_runner.invoke(cli, ['execution', 'details', 's1'])
             assert result.exit_code == 0
             assert 'Skipped launches: 49 (asset)' in result.output
             assert 'Blocked by: e-blocking' in result.output
-            assert 'db1:a1/a1/f.glb  (v v1)' in result.output
+            assert 'db1:a1/f.glb  (v v1)' in result.output
             assert 'more files exist' in result.output
 
     def test_details_omit_the_blocking_run_the_api_withheld(self, cli_runner, generic_command_mocks):

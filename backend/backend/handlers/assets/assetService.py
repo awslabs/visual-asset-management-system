@@ -4,7 +4,6 @@
 import os
 import boto3
 import json
-import base64
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -21,14 +20,38 @@ from common.validators import validate
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from handlers.assets.assetCount import update_asset_count
-from handlers.assets.assetFiles import delete_s3_prefix_all_versions, aux_bucket_asset_file_base
+from handlers.assets.assetFiles import (
+    delete_s3_prefix_all_versions, aux_bucket_asset_file_base, S3PrefixDeleteIncomplete,
+    delete_files_metadata, delete_file_version_records, delete_auxiliary_files_of_keys,
+    record_invocation_context,
+)
 from customLogging.logger import safeLogger
+from customLogging.auditLogging import audited_handler, log_action
 from common.dynamodb import validate_pagination_info, to_update_expr, query_all_items, batch_get_items, BATCH_GET_CHUNK_SIZE, get_asset_record, asset_authorization_object, ARCHIVED_ASSET_DATABASE_SUFFIX
+from common.commentSubscriptionKeys import COMMENT_PARTITION_KEY, COMMENT_SORT_KEY, comment_partition, subscription_key
 from common.s3 import is_object_version_archived, list_all_object_versions, region_routing_s3_client, bucket_region_fields
 from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_ASSET_ARCHIVE,
     VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE,
     normalize_history_file_path,
+)
+from common.assetProvenance import asset_edit_provenance
+from common.auxBaseCollisions import assert_no_cross_bucket_aux_overlap
+from common.assetLocations import (
+    UNARCHIVE_LOCATION_IN_USE_REFUSAL, NestedLocations, contains, fill_location_attributes, held_objects,
+    is_folder_location, normalize_base_prefix, normalize_location, relative_path_in, unarchive_conflicts,
+)
+from common.assetLocationConversion import (
+    MOVE_PENDING_REFUSAL, MovedVersionsDeleteIncomplete, delete_moved_source_versions, is_pending_move,
+)
+from common.fileAttribution import nested_locations_of_asset
+from common import zipDownloads as zd
+from common.pagingToken import (
+    bind_request,
+    issue_token,
+    read_token,
+    InvalidPagingTokenError,
+    PagingTokenUnavailableError,
 )
 from common.assetHistory import (
     CHANGE_SOURCE_EDIT,
@@ -38,13 +61,16 @@ from common.assetHistory import (
     build_asset_snapshot,
     write_asset_history_record,
 )
-from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import bucket_status, require_connected
+from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, VAMSAssetNotFoundResponse, validation_error_message
 from models.assetsV3 import (
     GetAssetRequestModel, GetAssetsRequestModel, UpdateAssetRequestModel,
     ArchiveAssetRequestModel, UnarchiveAssetRequestModel, DeleteAssetRequestModel, 
     AssetResponseModel, AssetOperationResponseModel, CurrentVersionModel, 
     AssetLocationModel, AssetPreviewLocationModel
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 region = os.environ.get('AWS_REGION', 'us-east-1')
@@ -119,6 +145,7 @@ try:
     except Exception:
         asset_file_version_history_table_name = None
     subscription_table_name = get_table_name(ResourceKeys.SUBSCRIPTIONS_STORAGE_TABLE)
+    zip_download_requests_table_name = get_table_name(ResourceKeys.ZIP_DOWNLOAD_REQUESTS_STORAGE_TABLE)
     send_email_function_name = os.environ["SEND_EMAIL_FUNCTION_NAME"]
     
 except Exception as e:
@@ -140,6 +167,7 @@ asset_versions_files_table = dynamodb.Table(asset_versions_files_table_name) if 
 asset_file_metadata_versions_table = dynamodb.Table(asset_file_metadata_versions_table_name) if asset_file_metadata_versions_table_name else None
 subscription_table = dynamodb.Table(subscription_table_name) if subscription_table_name else None
 asset_file_version_history_table = dynamodb.Table(asset_file_version_history_table_name) if asset_file_version_history_table_name else None
+zip_download_requests_table = dynamodb.Table(zip_download_requests_table_name)
 
 
 class AuthorizationDenied(Exception):
@@ -155,8 +183,12 @@ class AuthorizationDenied(Exception):
 # Version Functions
 #######################
 
-def get_default_bucket_details(bucketId):
-    """Get default S3 bucket details from database default bucket DynamoDB"""
+def get_default_bucket_details(bucketId, allow_disconnected=False):
+    """Get default S3 bucket details from database default bucket DynamoDB.
+
+    Raises BucketNotConnectedError (409) when the registration is not connected, unless `allow_disconnected`
+    (the record-only answers: asset get and list, which report `bucketStatus` instead). The returned details
+    carry `bucketStatus`."""
     try:
 
         bucket_response = buckets_table.query(
@@ -165,6 +197,8 @@ def get_default_bucket_details(bucketId):
         )
         # Use the first item from the query results
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        if not allow_disconnected:
+            require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -173,31 +207,28 @@ def get_default_bucket_details(bucketId):
         if not bucket_name or not base_assets_prefix:
             raise VAMSGeneralErrorResponse(f"Error getting database default bucket details.")
         
-        #Make sure we end in a slash for the path
-        if not base_assets_prefix.endswith('/'):
-            base_assets_prefix += '/'
-
-        # Remove leading slash from file path if present
-        if base_assets_prefix.startswith('/'):
-            base_assets_prefix = base_assets_prefix[1:]
+        base_assets_prefix = normalize_base_prefix(base_assets_prefix)
 
         return {
             'bucketId': bucket_id,
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
+            'bucketStatus': bucket_status(bucket),
             **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting bucket details: {e}")
         raise VAMSGeneralErrorResponse(f"Error getting bucket details.")
 
-def get_asset_bucket_details(asset):
+def get_asset_bucket_details(asset, allow_disconnected=False):
     """Get bucket details for an asset record, validating the record carries a bucketId"""
     bucket_id = asset.get('bucketId')
     if not bucket_id:
         logger.error(f"Asset record {asset.get('databaseId')}:{asset.get('assetId')} is missing bucketId")
         raise VAMSGeneralErrorResponse("Asset record is invalid (missing bucket details).")
-    return get_default_bucket_details(bucket_id)
+    return get_default_bucket_details(bucket_id, allow_disconnected=allow_disconnected)
 
 def enrich_asset_listing_page(items):
     """Attach version information and bucketName to one page of listed asset records.
@@ -232,13 +263,16 @@ def enrich_asset_listing_page(items):
         bucket_id = enhanced_item['bucketId']
         if bucket_id not in bucket_details_by_id:
             try:
-                bucket_details_by_id[bucket_id] = get_default_bucket_details(bucket_id)
+                bucket_details_by_id[bucket_id] = get_default_bucket_details(bucket_id, allow_disconnected=True)
             except VAMSGeneralErrorResponse:
                 logger.error(f"Bucket details unavailable for bucketId {bucket_id}; "
                              f"its assets are listed without a bucketName")
                 bucket_details_by_id[bucket_id] = None
         bucket_details = bucket_details_by_id[bucket_id]
         enhanced_item["bucketName"] = bucket_details['bucketName'] if bucket_details else None
+        # Where the asset's registration stands ("active" or "disconnected"), from the row read above
+        if bucket_details:
+            enhanced_item["bucketStatus"] = bucket_details.get('bucketStatus')
 
     return enhanced_items
 
@@ -278,7 +312,7 @@ def _current_version_from_row(version_item):
         DateModified=version_item.get('dateCreated', ''),
         Comment=version_item.get('comment', ''),
         description=version_item.get('description', ''),
-        createdBy=version_item.get('createdBy', 'SYSTEM_USER'),
+        createdBy=version_item.get('createdBy', SYSTEM_USER_ID),
         # A version without an alias is stored with '' and reported as null
         versionAlias=version_item.get('versionAlias') or None
     )
@@ -456,27 +490,59 @@ def mark_file_as_archived(key, bucket):
         Key=key
     )
 
-def delete_assetAuxiliary_files(databaseId, assetLocation):
+def nested_locations_for(asset, bucket_name):
+    """The stored locations of other assets nested in this asset's location, read for an archive, unarchive
+    or permanent delete of the asset (``fileAttribution.nested_locations_of_asset``, destructive): the files
+    they hold belong to those assets and are left alone."""
+    return nested_locations_of_asset(asset_table, buckets_table, asset, bucket_name, destructive=True,
+                                     asset_table_name=asset_database)
+
+
+# The answer to an archive, unarchive or permanent delete of an asset whose stored location is not valid.
+# Generic: it names no key or bucket.
+INVALID_ASSET_LOCATION_MESSAGE = ("The asset's storage location is not valid, so its files cannot be changed. "
+                                  "Nothing was changed.")
+
+
+def stored_location_model(location, model_cls, database_id=None, asset_id=None):
+    """The validated `model_cls` (AssetLocationModel or AssetPreviewLocationModel) of a stored location.
+
+    None when the asset has no such location: the attribute is absent or null, or its `Key` is absent, null
+    or empty (earlier releases stored `{"Key": ""}` for an asset without a preview). A non-empty key the model
+    refuses, or a value that is not a location at all, raises VAMSGeneralErrorResponse, so the route answers
+    an error with nothing changed instead of reporting success with the files left as they were.
+    `database_id` and `asset_id` name the asset in the refusal's log line.
+    """
+    if location is None or isinstance(location, model_cls):
+        return location
+    owner = f"asset {database_id}:{asset_id}" if (database_id or asset_id) else "asset"
+    if isinstance(location, dict):
+        if not location.get('Key'):
+            return None
+        try:
+            return model_cls(**location)
+        except ValidationError as e:
+            logger.error(f"Stored {model_cls.__name__} of {owner} is not valid: {e}")
+            raise VAMSGeneralErrorResponse(INVALID_ASSET_LOCATION_MESSAGE)
+    logger.error(f"Stored {model_cls.__name__} of {owner} is a {type(location).__name__}, not a location")
+    raise VAMSGeneralErrorResponse(INVALID_ASSET_LOCATION_MESSAGE)
+
+
+def delete_assetAuxiliary_files(databaseId, assetLocation, nested: NestedLocations = None):
     """Delete auxiliary files for an asset
 
     Args:
         databaseId: The database ID owning the asset
         assetLocation: The asset location object with Key (dict or AssetLocationModel)
-    """
-    # Convert to AssetLocationModel if it's a dictionary
-    if isinstance(assetLocation, dict):
-        try:
-            location_model = AssetLocationModel(**assetLocation)
-        except ValidationError as e:
-            logger.warning(f"Invalid asset location format: {e}")
-            return
-    elif isinstance(assetLocation, AssetLocationModel):
-        location_model = assetLocation
-    else:
-        logger.warning("Invalid asset location type")
-        return
+        nested: The locations of other assets nested in the asset's location; their auxiliary data is kept
 
-    if not location_model.Key:
+    Raises:
+        VAMSGeneralErrorResponse: the location is not valid (stored_location_model)
+    """
+    location_model = stored_location_model(assetLocation, AssetLocationModel)
+    # A key of only slashes names no asset files, like an empty one: its auxiliary prefix would be
+    # `{databaseId}/`, the auxiliary data of every asset in the database
+    if location_model is None or not normalize_location(location_model.Key):
         return
 
     # Auxiliary objects live under the database-scoped per-file layout
@@ -491,7 +557,8 @@ def delete_assetAuxiliary_files(databaseId, assetLocation):
         paginator = s3.get_paginator('list_object_versions')
         for page in paginator.paginate(Bucket=s3_assetAuxiliary_bucket, Prefix=key):
             entries = [{'Key': entry['Key'], 'VersionId': entry['VersionId']}
-                       for entry in page.get('Versions', []) + page.get('DeleteMarkers', [])]
+                       for entry in page.get('Versions', []) + page.get('DeleteMarkers', [])
+                       if not nested or nested.keep_aux(databaseId, entry['Key'])]
             for i in range(0, len(entries), 1000):  # DeleteObjects takes at most 1000 entries
                 batch = entries[i:i + 1000]
                 response = s3.delete_objects(
@@ -510,7 +577,7 @@ def delete_assetAuxiliary_files(databaseId, assetLocation):
     return
 
 def build_asset_archive_history_record(database_id, asset_id, relative_file_path,
-                                       marker_version_id, user_id):
+                                       marker_version_id, user_id, is_folder_marker=False):
     """Build an assetArchive change-history record.
 
     Asset archive soft-deletes each file via an S3 delete marker, which carries
@@ -520,7 +587,7 @@ def build_asset_archive_history_record(database_id, asset_id, relative_file_path
     user created earlier by archiving individual files.
     """
     relative_file_path = normalize_history_file_path(relative_file_path)
-    return {
+    record = {
         "databaseId:assetId:filePath": f"{database_id}:{asset_id}:{relative_file_path}",
         "versionId": marker_version_id or "null",
         "databaseId:assetId": f"{database_id}:{asset_id}",
@@ -528,10 +595,15 @@ def build_asset_archive_history_record(database_id, asset_id, relative_file_path
         "assetId": asset_id,
         "filePath": relative_file_path,
         "changeSource": VAMS_CHANGE_SOURCE_ASSET_ARCHIVE,
-        "changeUserId": user_id or "SYSTEM_USER",
+        "changeUserId": user_id or SYSTEM_USER_ID,
         "recordCreated": utc_now().isoformat() + "Z",
         "s3LastModified": "",
     }
+    if is_folder_marker:
+        # The delete marker of an empty folder's marker object: recorded so an unarchive brings the folder back
+        # (#1775). Not a file version; a reader that lists versions looks rows up by (filePath, versionId).
+        record["isFolderMarker"] = True
+    return record
 
 
 def get_asset_archive_marker_versions(database_id, asset_id):
@@ -568,7 +640,12 @@ def get_asset_archive_marker_versions(database_id, asset_id):
     return markers
 
 
-def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, user_id=None):
+class AssetFilesNotArchivedError(Exception):
+    """An asset archive could not archive every file in S3; the markers it created were removed."""
+
+
+def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, user_id=None,
+                             nested: NestedLocations = None):
     """Archive all files in a multi-file asset
 
     Each created delete marker is recorded in the file version history with
@@ -582,21 +659,13 @@ def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, 
         database_id: The database ID (for provenance records)
         asset_id: The asset ID (for provenance records)
         user_id: The acting user (for provenance records)
-    """
-    # Convert to AssetLocationModel if it's a dictionary
-    if isinstance(location, dict):
-        try:
-            location_model = AssetLocationModel(**location)
-        except ValidationError as e:
-            logger.warning(f"Invalid asset location format: {e}")
-            return
-    elif isinstance(location, AssetLocationModel):
-        location_model = location
-    else:
-        logger.warning("Invalid asset location type")
-        return
+        nested: The locations of other assets nested in this location; their files are not archived
 
-    prefix = location_model.Key
+    Raises:
+        VAMSGeneralErrorResponse: the location is not valid (stored_location_model)
+    """
+    location_model = stored_location_model(location, AssetLocationModel)
+    prefix = location_model.Key if location_model else None
     if not prefix:
         return
 
@@ -604,72 +673,123 @@ def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, 
     logger.info(f'Archiving folder with multiple files from bucket: {bucket}')
 
     paginator = s3.get_paginator('list_objects_v2')
-    files = []
-    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
-        if 'Contents' in page:
-            for obj in page.get('Contents', []):
-                files.append(obj['Key'])
+    # A single-file location is listed by its own prefixes (its object, its previews, its companion
+    # folder), so keys that only share its characters are never read; held_objects yields each held key once
+    def _list(list_prefix, cap):
+        for page in paginator.paginate(Bucket=bucket, Prefix=list_prefix,
+                                       PaginationConfig={'MaxItems': cap} if cap else {}):
+            yield from page.get('Contents', [])
+
+    files = [obj['Key'] for obj in held_objects(prefix, _list) if not nested or nested.keep(obj['Key'])]
 
     def _archive_one(key):
+        """(key, VersionId, is a delete marker, failed) for one key; an object already archived is not a failure."""
         try:
             response = mark_file_as_archived(key, bucket)
             logger.info(f"S3 archive response for {key}: {response}")
-
-            # Record provenance for the created delete marker (best-effort).
-            # Folder markers get no history record.
-            if (asset_file_version_history_table and database_id and asset_id
-                    and not key.endswith('/')):
-                marker_version_id = response.get('VersionId')
-                relative_path = key[len(prefix):] if key.startswith(prefix) else key
-                try:
-                    asset_file_version_history_table.put_item(
-                        Item=build_asset_archive_history_record(
-                            database_id, asset_id, relative_path,
-                            marker_version_id, user_id
-                        )
-                    )
-                except Exception as he:
-                    logger.exception(f"Failed writing assetArchive history for {key}: {he}")
+            return key, response.get('VersionId'), bool(response.get('DeleteMarker')), False
 
         except s3.exceptions.InvalidObjectState as ios:
             logger.exception(f"S3 object already archived: {key}")
             logger.exception(ios)
+            return key, None, False, False
 
         except Exception as e:
             logger.exception(f"Error archiving file {key}: {e}")
+            return key, None, False, True
 
-    if files:
-        max_workers = min(MAX_PARALLEL_S3_WORKERS, len(files))
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            list(executor.map(_archive_one, files))
+    def _remove_marker(entry):
+        """True when the delete marker was removed."""
+        key, marker_version_id = entry
+        try:
+            s3.delete_object(Bucket=bucket, Key=key, VersionId=marker_version_id)
+            return True
+        except Exception as e:
+            logger.exception(f"Failed removing the delete marker of {key} after a failed archive: {e}")
+            return False
 
-    return
+    def _record_marker(entry):
+        # Provenance for the created delete marker (best-effort), so a later unarchive restores only what this
+        # archive archived. A folder marker is recorded too (`isFolderMarker`), so an empty folder comes back
+        # with the asset (#1775)
+        key, marker_version_id = entry
+        try:
+            asset_file_version_history_table.put_item(
+                Item=build_asset_archive_history_record(
+                    database_id, asset_id, relative_path_in(prefix, key),
+                    marker_version_id, user_id,
+                    is_folder_marker=key.endswith('/')
+                )
+            )
+        except Exception as he:
+            logger.exception(f"Failed writing assetArchive history for {key}: {he}")
+
+    if not files:
+        return
+
+    max_workers = min(MAX_PARALLEL_S3_WORKERS, len(files))
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        results = list(executor.map(_archive_one, files))
+
+    created = [(key, marker) for key, marker, _is_marker, failed in results if not failed and marker]
+    failed_keys = [key for key, _marker, _is_marker, failed in results if failed]
+    if failed_keys:
+        # A file that could not be archived leaves the asset active, so the delete markers this archive
+        # already created are removed again and the asset's files stay as they were. Only a version S3
+        # reported as a delete marker is removed, so no object version is ever deleted here
+        markers = [(key, marker) for key, marker, is_marker, failed in results if not failed and marker and is_marker]
+        logger.error(f"Archive of {len(failed_keys)} of {len(files)} file(s) failed; "
+                     f"removing {len(markers)} delete marker(s) this archive created")
+        markers_left = 0
+        if markers:
+            with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(markers))) as executor:
+                markers_left = len([removed for removed in executor.map(_remove_marker, markers) if not removed])
+        message = f"{len(failed_keys)} of {len(files)} file(s) could not be archived"
+        if markers_left:
+            message += f"; {markers_left} delete marker(s) could not be removed, so the asset may be partly archived"
+        raise AssetFilesNotArchivedError(message)
+
+    if asset_file_version_history_table and database_id and asset_id and created:
+        with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(created))) as executor:
+            list(executor.map(_record_marker, created))
+
+def preview_is_archived(key, bucket):
+    """Whether the current version of exactly ``key`` is a delete marker, so the preview is already archived.
+
+    A failed read answers False, so the archive goes on as it does for a preview that is not archived.
+    """
+    try:
+        versions_response = list_all_object_versions(bucket, key, client=s3)
+    except Exception as e:
+        logger.warning(f"Could not read the versions of preview {key}: {e}")
+        return False
+    return any(marker.get('IsLatest') and marker.get('Key') == key
+               for marker in versions_response.get('DeleteMarkers', []))
+
 
 def archive_file_preview(location, bucket):
     """Archive a single file
     
     Args:
         location: The asset location object with Key and optional Bucket (dict or AssetPreviewLocationModel)
-    """
-    # Convert to AssetPreviewLocationModel if it's a dictionary
-    if isinstance(location, dict):
-        try:
-            location_model = AssetPreviewLocationModel(**location)
-        except ValidationError as e:
-            logger.warning(f"Invalid preview location format: {e}")
-            return
-    elif isinstance(location, AssetPreviewLocationModel):
-        location_model = location
-    else:
-        logger.warning("Invalid preview location type")
-        return
 
-    key = location_model.Key
+    Raises:
+        VAMSGeneralErrorResponse: the location is not valid (stored_location_model)
+    """
+    location_model = stored_location_model(location, AssetPreviewLocationModel)
+    key = location_model.Key if location_model else None
     if not key:
         return
     
     # Get bucket from location or use default
     logger.info(f"Archiving item: {bucket}:{key}")
+
+    # A preview that is already archived gets no second delete marker: unarchive_file_preview removes only
+    # the marker that is the current version, so a stacked one would keep the preview archived (as
+    # archive_multi_assetFiles lists current objects only, so an archived file gets no second marker)
+    if preview_is_archived(key, bucket):
+        logger.info(f"Preview already archived, no new delete marker: {bucket}:{key}")
+        return
 
     try:
         response = mark_file_as_archived(key, bucket)
@@ -683,7 +803,13 @@ def archive_file_preview(location, bucket):
         logger.exception(f"Error archiving file {key}: {e}")
     return
 
-def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, user_id=None):
+def _legacy_history_path(path: str) -> str:
+    """The file history path an earlier release recorded for ``path``: every leading ``/`` collapsed to one."""
+    return "/" + (path or "").lstrip("/")
+
+
+def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, user_id=None,
+                               nested: NestedLocations = None):
     """Selectively unarchive an asset's files by removing the delete markers
     that the asset archive created.
 
@@ -701,26 +827,21 @@ def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None
         database_id: The database ID (for provenance lookup/records)
         asset_id: The asset ID (for provenance lookup/records)
         user_id: The acting user (for provenance records)
+        nested: The locations of other assets nested in this location; their files are not restored
 
     Returns:
         Number of files restored.
-    """
-    # Convert to AssetLocationModel if it's a dictionary
-    if isinstance(location, dict):
-        try:
-            location_model = AssetLocationModel(**location)
-        except ValidationError as e:
-            logger.warning(f"Invalid asset location format: {e}")
-            return 0
-    elif isinstance(location, AssetLocationModel):
-        location_model = location
-    else:
-        logger.warning("Invalid asset location type")
-        return 0
 
-    prefix = location_model.Key
+    Raises:
+        VAMSGeneralErrorResponse: the location is not valid (stored_location_model)
+    """
+    location_model = stored_location_model(location, AssetLocationModel)
+    prefix = location_model.Key if location_model else None
     if not prefix:
         return 0
+    # Without a stored leading '/', where the archive put its markers (held_objects), for the listing and for
+    # the single-file candidate path alike (#2240)
+    prefix = normalize_location(prefix)
 
     archive_markers = get_asset_archive_marker_versions(database_id, asset_id) if (database_id and asset_id) else {}
     if not archive_markers:
@@ -742,10 +863,22 @@ def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None
                 if not delete_marker.get('IsLatest'):
                     continue
                 key = delete_marker['Key']
-                relative_path = normalize_history_file_path(
-                    key[len(prefix):] if key.startswith(prefix) else key
-                )
-                if delete_marker['VersionId'] in archive_markers.get(relative_path, set()):
+                if not contains(prefix, key) or (nested and not nested.keep(key)):
+                    continue
+                relative_path = normalize_history_file_path(relative_path_in(prefix, key))
+                candidates = [relative_path]
+                if not is_folder_location(prefix):
+                    # A single-file location's archive may be recorded relative to the bare file
+                    # key ('/' for the object, '/.previewFile.png' for a preview)
+                    candidates.append(normalize_history_file_path(key[len(prefix):]))
+                # An archive before 2.7.0 recorded a path with every leading '/' collapsed to one, so
+                # '{location}/x' ('//x') was recorded under '/x' (#1977). Its marker is still matched by
+                # its own VersionId, so another file's record under that path restores nothing here.
+                candidates += [_legacy_history_path(path) for path in candidates]
+                recorded = set()
+                for path in dict.fromkeys(candidates):
+                    recorded |= archive_markers.get(path, set())
+                if delete_marker['VersionId'] in recorded:
                     markers_to_remove.append((key, delete_marker['VersionId'], relative_path))
 
         def _remove_marker(marker):
@@ -756,7 +889,8 @@ def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None
                 if asset_file_version_history_table:
                     try:
                         record = build_asset_archive_history_record(
-                            database_id, asset_id, relative_path, version_id, user_id
+                            database_id, asset_id, relative_path, version_id, user_id,
+                            is_folder_marker=key.endswith('/')
                         )
                         record['changeSource'] = VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE
                         # New SK so the assetArchive record is preserved as history
@@ -772,7 +906,10 @@ def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None
         if markers_to_remove:
             max_workers = min(MAX_PARALLEL_S3_WORKERS, len(markers_to_remove))
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                restored_count = sum(1 for ok in executor.map(_remove_marker, markers_to_remove) if ok)
+                results = list(executor.map(_remove_marker, markers_to_remove))
+            # The count is files: a restored folder marker is not one
+            restored_count = sum(1 for ok, marker in zip(results, markers_to_remove)
+                                 if ok and not marker[0].endswith('/'))
     except Exception as e:
         logger.exception(f"Error unarchiving files: {e}")
 
@@ -783,21 +920,12 @@ def unarchive_file_preview(location, bucket):
     
     Args:
         location: The asset location object with Key and optional Bucket (dict or AssetPreviewLocationModel)
-    """
-    # Convert to AssetPreviewLocationModel if it's a dictionary
-    if isinstance(location, dict):
-        try:
-            location_model = AssetPreviewLocationModel(**location)
-        except ValidationError as e:
-            logger.warning(f"Invalid preview location format: {e}")
-            return
-    elif isinstance(location, AssetPreviewLocationModel):
-        location_model = location
-    else:
-        logger.warning("Invalid preview location type")
-        return
 
-    key = location_model.Key
+    Raises:
+        VAMSGeneralErrorResponse: the location is not valid (stored_location_model)
+    """
+    location_model = stored_location_model(location, AssetPreviewLocationModel)
+    key = location_model.Key if location_model else None
     if not key:
         return
     
@@ -1105,16 +1233,11 @@ def get_assets(databaseId, query_params, showArchived=False):
     # maxItems is the per-response ceiling and pageSize the per-query batch size
     page_size = _listing_limit(query_params)
 
-    # A token is the LastEvaluatedKey of one partition. The listing resumes in that partition,
-    # and any partition before it was already read to the end.
+    # A token carries the LastEvaluatedKey of one partition (common.pagingToken). The listing
+    # resumes in that partition, and any partition before it was already read to the end.
     exclusive_start_key = None
     if query_params.get('startingToken'):
-        try:
-            decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-            exclusive_start_key = json.loads(decoded_token)
-        except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-            logger.exception(f"Invalid startingToken format: {e}")
-            raise VAMSGeneralErrorResponse("Invalid pagination token")
+        exclusive_start_key = read_token(query_params['startingToken'])
         token_db_id = None
         if isinstance(exclusive_start_key, dict) and isinstance(exclusive_start_key.get('databaseId'), dict):
             token_db_id = exclusive_start_key['databaseId'].get('S')
@@ -1174,10 +1297,11 @@ def get_assets(databaseId, query_params, showArchived=False):
             
             # A partition that stopped at the Limit ends the page; its key is the next token
             if 'LastEvaluatedKey' in response:
-                json_str = json.dumps(response['LastEvaluatedKey'])
-                next_token = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+                next_token = issue_token(response['LastEvaluatedKey'])
                 break
                 
+        except PagingTokenUnavailableError:
+            raise
         except Exception as e:
             logger.exception(f"Error querying assets for database {db_id}: {e}")
             raise VAMSGeneralErrorResponse(f"Error retrieving assets.")
@@ -1229,12 +1353,7 @@ def get_all_assets(query_params, showArchived=False):
         
         # Add ExclusiveStartKey if startingToken provided
         if query_params.get('startingToken'):
-            try:
-                decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-                scan_params['ExclusiveStartKey'] = json.loads(decoded_token)
-            except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-                logger.exception(f"Invalid startingToken format: {e}")
-                raise VAMSGeneralErrorResponse("Invalid pagination token")
+            scan_params['ExclusiveStartKey'] = read_token(query_params['startingToken'])
         
         # Single scan call with pagination
         response = dynamodb_client.scan(**scan_params)
@@ -1264,22 +1383,24 @@ def get_all_assets(query_params, showArchived=False):
         # Build response with nextToken
         result = {'Items': items}
 
-        # Return LastEvaluatedKey as nextToken if present (base64 encoded)
+        # Return LastEvaluatedKey as nextToken if present (common.pagingToken)
         if 'LastEvaluatedKey' in response:
             # More assets remain; expose a truncation indicator so callers that do
             # not follow NextToken can detect the result is incomplete.
-            json_str = json.dumps(response['LastEvaluatedKey'])
-            result['NextToken'] = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+            result['NextToken'] = issue_token(response['LastEvaluatedKey'])
             result['truncated'] = True
             logger.warning("Asset listing truncated; more results available via NextToken")
 
         return result
         
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        raise
     except Exception as e:
         logger.exception(f"Error scanning all assets: {e}")
         raise VAMSGeneralErrorResponse(f"Error retrieving all assets.")
 
-def update_asset(databaseId, assetId, update_data, claims_and_roles):
+
+def update_asset(databaseId, assetId, update_data, claims_and_roles, event=None):
     """Update an existing asset with new data
     
     Args:
@@ -1308,9 +1429,43 @@ def update_asset(databaseId, assetId, update_data, claims_and_roles):
     # Update the fields
     logger.info(f"Updating asset {assetId} in database {databaseId}")
     
+    # The values the edit replaces, taken before the fields below are set on the read copy.
+    prior_values = {field: asset.get(field) for field in update_data if field in asset}
+
     # Update only the editable fields. `edited_attributes` accumulates exactly what this
-    # request changes, so the write below touches nothing else on the record.
+    # request changes, so the write below touches nothing else on the record but the change
+    # provenance. `stored_asset` is the row as read, before the edits below are applied to `asset`.
+    stored_asset = dict(asset)
     edited_attributes = {}
+
+    # A name and a tag list can carry object-level authority, so the check above, made against
+    # the stored record, is satisfied by the very values the edit replaces. A constraint matches
+    # its action exactly (`r.act == p.act`), and a rule that gates visibility is written as a GET
+    # rule while the edit itself is a PUT, so a PUT-only check never consults it. A change to
+    # either is therefore authorized for GET as well: the caller must already reach the asset they
+    # are renaming or retagging, and must still reach the record they are about to write. A name or
+    # tag that keeps the asset out of their reach can neither be dropped nor attached. The changed
+    # record differs from the stored one only in the changed name and tags, so the decision
+    # isolates the edit; PUT on the stored record is established above, and an edit that resubmits
+    # the stored name and tags is gated exactly once.
+    renamed = 'assetName' in update_data and update_data['assetName'] != stored_asset.get('assetName')
+    retagged = 'tags' in update_data and (
+        sorted(update_data['tags']) != sorted(stored_asset.get('tags') or []))
+    if renamed or retagged:
+        stored_record = {**stored_asset, 'object__type': 'asset'}
+        changed_record = dict(stored_record)
+        if renamed:
+            changed_record['assetName'] = update_data['assetName']
+        if retagged:
+            changed_record['tags'] = update_data['tags']
+        change_enforcer = CasbinEnforcer(claims_and_roles)
+        for enforced_asset, enforced_action in (
+            (stored_record, "GET"),
+            (changed_record, "GET"),
+            (changed_record, "PUT"),
+        ):
+            if not change_enforcer.enforce(enforced_asset, enforced_action):
+                raise AuthorizationDenied()
 
     if 'assetName' in update_data:
         asset['assetName'] = update_data['assetName']
@@ -1341,27 +1496,6 @@ def update_asset(databaseId, assetId, update_data, claims_and_roles):
         existing_tags = asset.get('tags') or []
         added_tags = [tag for tag in new_tags if tag not in existing_tags]
 
-        # A tag can carry object-level authority, so the check above — made against the stored
-        # tag list — is satisfied by the very tags a tag edit replaces. A constraint matches its
-        # action exactly (`r.act == p.act`), and a tag that gates visibility is written as a GET
-        # rule while the edit itself is a PUT, so a PUT-only check never consults it. A tag change
-        # is therefore authorized for GET as well: the caller must already reach the asset they are
-        # retagging, and must still reach the record they are about to write. A tag that keeps the
-        # asset out of their reach can neither be dropped nor attached. The two objects differ only
-        # in the tag list, so the decision isolates the tag change; PUT on the stored tag list is
-        # established above, and an unchanged tag list is still gated exactly once.
-        if sorted(new_tags) != sorted(existing_tags):
-            stored_asset = {**asset, 'object__type': 'asset'}
-            post_mutation_asset = {**stored_asset, 'tags': new_tags}
-            tag_change_enforcer = CasbinEnforcer(claims_and_roles)
-            for enforced_asset, enforced_action in (
-                (stored_asset, "GET"),
-                (post_mutation_asset, "GET"),
-                (post_mutation_asset, "PUT"),
-            ):
-                if not tag_change_enforcer.enforce(enforced_asset, enforced_action):
-                    raise AuthorizationDenied()
-
         # The shared validators raise ValueError, which this handler does not translate — it
         # would surface as a 500. Re-raised as VAMSGeneralErrorResponse so a rejected tag is a
         # 400 with its reason, matching the create path.
@@ -1381,11 +1515,19 @@ def update_asset(databaseId, assetId, update_data, claims_and_roles):
 
     # Save the updated asset. Only the edited attributes are written, so a field another
     # writer changed between the read above and this write — an upload completion setting
-    # assetType or previewLocation, a version bump — is not reverted. Conditional on the
-    # record still existing so an asset archived mid-edit is not recreated.
+    # assetType or previewLocation, a version bump — is not reverted. An edit that changes the
+    # name, description or tags also records itself as the asset's latest change
+    # (`asset_edit_provenance`), which is what re-evaluates the asset's compliance. Conditional on
+    # the record still existing so an asset archived mid-edit is not recreated.
     try:
         if edited_attributes:
-            keys_map, values_map, expr = to_update_expr(edited_attributes)
+            provenance, removed_attributes = asset_edit_provenance(stored_asset, edited_attributes)
+            keys_map, values_map, expr = to_update_expr({**edited_attributes, **provenance})
+            if removed_attributes:
+                removed_names = {f"#r{index}": attribute
+                                 for index, attribute in enumerate(removed_attributes)}
+                keys_map.update(removed_names)
+                expr += " REMOVE " + ", ".join(removed_names)
             asset_table.update_item(
                 Key={'databaseId': databaseId, 'assetId': assetId},
                 UpdateExpression=expr,
@@ -1397,9 +1539,13 @@ def update_asset(databaseId, assetId, update_data, claims_and_roles):
         # Record edit in asset history (best-effort)
         write_asset_history_record(
             databaseId, assetId, CHANGE_SOURCE_EDIT,
-            claims_and_roles.get("tokens", ["SYSTEM_USER"])[0],
+            claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0],
             build_asset_snapshot(asset)
         )
+        if event is not None:
+            log_action(event, "assetUpdate", database_id=databaseId, asset_id=assetId,
+                       changes=edited_attributes,
+                       previous={field: prior_values[field] for field in edited_attributes if field in prior_values})
 
         # Create response
         timestamp = utc_now().isoformat()
@@ -1455,6 +1601,12 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
         logger.info(f"Asset {assetId} in database {databaseId} is already archived")
         raise VAMSGeneralErrorResponse("Asset is already archived")
 
+    # Both stored locations are checked before any file is archived, so an invalid one refuses the archive
+    # with nothing changed
+    asset_location = stored_location_model(asset.get('assetLocation'), AssetLocationModel, databaseId, assetId)
+    preview_location = stored_location_model(asset.get('previewLocation'), AssetPreviewLocationModel,
+                                             databaseId, assetId)
+
     #Get bucket details for asset
     bucketDetails = get_asset_bucket_details(asset)
     bucket_name = bucketDetails['bucketName']
@@ -1465,17 +1617,18 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
     try:
         # Update asset record with archived status
         now = utc_now().isoformat()
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
         # Archive asset files in S3, recording assetArchive provenance per file
         # so unarchive can selectively restore exactly these files
-        if "assetLocation" in asset:
-            archive_multi_assetFiles(asset['assetLocation'], bucket_name,
-                                     databaseId, assetId, username)
+        if asset_location is not None:
+            archive_multi_assetFiles(asset_location, bucket_name,
+                                     databaseId, assetId, username,
+                                     nested=nested_locations_for(asset, bucket_name))
 
         # Archive preview if exists
-        if "previewLocation" in asset:
-            archive_file_preview(asset['previewLocation'], bucket_name)
+        if preview_location is not None:
+            archive_file_preview(preview_location, bucket_name)
         
         # Add archive metadata
         asset['status'] = 'archived'
@@ -1488,8 +1641,8 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
         archived_db_id = f"{databaseId}#deleted"
         asset['databaseId'] = archived_db_id
         
-        # Save to archived location
-        asset_table.put_item(Item=asset)
+        # Save to archived location (the whole row: it keeps or gains the location index attributes)
+        asset_table.put_item(Item=fill_location_attributes(asset, bucket_name))
 
         # Delete from original location
         asset_table.delete_item(Key={'databaseId': databaseId, 'assetId': assetId})
@@ -1517,9 +1670,19 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
             operation="archive",
             timestamp=now
         )
+    except BucketNotConnectedError:
+        raise
+    except AssetFilesNotArchivedError as e:
+        # The text carries only counts, never keys, so the caller can see whether the asset may be partly archived
+        logger.exception(f"Error archiving asset: {e}")
+        raise VAMSGeneralErrorResponse(f"Error archiving asset: {e}")
     except Exception as e:
         logger.exception(f"Error archiving asset: {e}")
         raise VAMSGeneralErrorResponse(f"Error archiving asset.")
+
+UNARCHIVE_ID_IN_USE_MESSAGE = ("The database already holds a live asset with this ID. Archive or permanently "
+                               "delete that asset before unarchiving this one.")
+
 
 def unarchive_asset(databaseId, assetId, request_model, claims_and_roles):
     """Unarchive an asset (restore from soft delete)
@@ -1547,8 +1710,10 @@ def unarchive_asset(databaseId, assetId, request_model, claims_and_roles):
         asset = get_asset_details(original_db_id, assetId, showArchived=True)
 
     # Check authorization before existence and archive state, so a refused caller cannot use
-    # the not-found or not-archived response to learn either
-    if not authorize_single_asset(asset, original_db_id, assetId, "PUT", claims_and_roles):
+    # the not-found or not-archived response to learn either. The read includes archived assets,
+    # so a missing asset is decided as an archived one would be.
+    if not authorize_single_asset(asset, original_db_id, assetId, "PUT", claims_and_roles,
+                                  include_archived=True):
         raise AuthorizationDenied()
 
     if not asset:
@@ -1565,31 +1730,65 @@ def unarchive_asset(databaseId, assetId, request_model, claims_and_roles):
         logger.info(f"Database {original_db_id} for asset {assetId} has been deleted; not unarchiving")
         raise VAMSGeneralErrorResponse("The asset's database has been deleted. Re-create the database before unarchiving this asset.")
 
+    # Only while the database holds no live asset with the same id: restoring the archived row over
+    # it would replace that asset's record
+    live_row = asset_table.get_item(Key={'databaseId': original_db_id, 'assetId': assetId},
+                                    ConsistentRead=True).get('Item')
+    if live_row and live_row.get('databaseId') == original_db_id:
+        logger.info(f"Database {original_db_id} holds a live asset {assetId}; not unarchiving")
+        raise VAMSGeneralErrorResponse(UNARCHIVE_ID_IN_USE_MESSAGE)
+
     # Get bucket details for asset
     bucketDetails = get_asset_bucket_details(asset)
     bucket_name = bucketDetails['bucketName']
+
+    # Not while another live asset is stored at exactly this asset's location: the unarchive would make the
+    # location shared again, and bucket sync could not attribute a new file there. A nested pair is no
+    # conflict (each key has one deepest owner). Read from the location index once it is ready, before
+    # anything is written; the response names neither asset.
+    conflicts = unarchive_conflicts(asset_table, asset, bucket_name, asset_table_name=asset_database)
+    if conflicts:
+        logger.info(f"Not unarchiving asset {assetId} in database {original_db_id}: {len(conflicts)} other live "
+                    "asset(s) are stored at its location")
+        raise VAMSGeneralErrorResponse(UNARCHIVE_LOCATION_IN_USE_REFUSAL)
+
+    # Nor while a live asset of this database in ANOTHER bucket holds an overlapping auxiliary base: the two
+    # would share preview and viewer data. Before anything is written; the response names no other asset.
+    assert_no_cross_bucket_aux_overlap(asset_table, buckets_table, asset_database, original_db_id, bucket_name,
+                                       normalize_location((asset.get('assetLocation') or {}).get('Key')),
+                                       include_archived=False)
+
+    # Restoring files reads both stored locations: they are checked before any file is restored, so an
+    # invalid one refuses the unarchive with nothing changed
+    asset_location = preview_location = None
+    if request_model.unarchiveFiles:
+        asset_location = stored_location_model(asset.get('assetLocation'), AssetLocationModel,
+                                               original_db_id, assetId)
+        preview_location = stored_location_model(asset.get('previewLocation'), AssetPreviewLocationModel,
+                                                 original_db_id, assetId)
 
     # Unarchive the asset record; file restoration is opt-in
     logger.info(f"Unarchiving asset {assetId} from database {archived_db_id}")
 
     try:
         now = utc_now().isoformat()
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
         files_restored = 0
 
         # Optionally restore the files this asset's archive operation archived
         # (assetArchive provenance only — individually archived files stay
         # archived). Default restores the asset record only.
         if request_model.unarchiveFiles:
-            if "assetLocation" in asset:
+            if asset_location is not None:
                 files_restored = unarchive_multi_assetFiles(
-                    asset['assetLocation'], bucket_name,
-                    original_db_id, assetId, username
+                    asset_location, bucket_name,
+                    original_db_id, assetId, username,
+                    nested=nested_locations_for(asset, bucket_name)
                 )
 
             # Unarchive preview if exists
-            if "previewLocation" in asset:
-                unarchive_file_preview(asset['previewLocation'], bucket_name)
+            if preview_location is not None:
+                unarchive_file_preview(preview_location, bucket_name)
         
         # Remove archive metadata - INCLUDING status field
         asset.pop('status', None)  # Remove status entirely
@@ -1606,8 +1805,15 @@ def unarchive_asset(databaseId, assetId, request_model, claims_and_roles):
         # Move back to original database ID
         asset['databaseId'] = original_db_id
         
-        # Save to original location
-        asset_table.put_item(Item=asset)
+        # Save to original location (the whole row: it keeps or gains the location index attributes),
+        # conditional on no live row having appeared since the check above
+        try:
+            asset_table.put_item(Item=fill_location_attributes(asset, bucket_name),
+                                 ConditionExpression='attribute_not_exists(assetId)')
+        except ClientError as e:
+            if e.response.get('Error', {}).get('Code') == 'ConditionalCheckFailedException':
+                raise VAMSGeneralErrorResponse(UNARCHIVE_ID_IN_USE_MESSAGE)
+            raise
 
         # Delete from archived location
         asset_table.delete_item(Key={'databaseId': archived_db_id, 'assetId': assetId})
@@ -1642,6 +1848,8 @@ def unarchive_asset(databaseId, assetId, request_model, claims_and_roles):
             operation="unarchive",
             timestamp=now
         )
+    except VAMSGeneralErrorResponse:
+        raise
     except Exception as e:
         logger.exception(f"Error unarchiving asset: {e}")
         raise VAMSGeneralErrorResponse("Error unarchiving asset")
@@ -1660,6 +1868,10 @@ def _delete_asset_links_for_permanent_deletion(databaseId: str, assetId: str, de
     -- the asset row is already gone by this point -- but the lookup itself is not swallowed,
     since a failed lookup here would leave every link behind while the deletion reported
     success.
+
+    The compliance trigger records each removed link on the asset at its other end from the link
+    table's stream (the deleted asset's own row is already gone, so only the survivor is stamped);
+    nothing is written for it here.
     """
     asset_key = f"{databaseId}:{assetId}"
     link_ids = {}
@@ -1681,6 +1893,112 @@ def _delete_asset_links_for_permanent_deletion(databaseId: str, assetId: str, de
                 f"{asset_links_table_name} (assetLinkId={asset_link_id})")
         except Exception as e:
             logger.warning(f"Error deleting asset link {asset_link_id} for asset {assetId}: {e}")
+            continue
+
+
+# The answer to a permanent delete Amazon S3 does not complete. Generic: it names no key or bucket.
+ASSET_DELETE_INCOMPLETE_MESSAGE = (
+    "Error permanently deleting asset: the asset's storage could not be fully deleted. Check that VAMS "
+    "can delete objects in the asset's storage bucket (its permissions and any object lock), then try "
+    "again. The asset and its remaining files were kept.")
+
+
+def _delete_asset_objects_for_permanent_deletion(asset, bucket_name, database_id, asset_id, deleted_items):
+    """Delete every object version and delete marker in the asset's file and preview locations.
+
+    Runs before any record of the asset is removed. The keys of another asset nested in the location,
+    and every key of a location another live asset also holds, are that asset's: they are neither
+    deleted nor reported. When S3 keeps a version or delete marker, the files whose every version is
+    gone lose their file records (metadata, attributes and version snapshot rows, as a file delete
+    removes) and their auxiliary data, the asset keeps everything else, and the delete raises so it can
+    be retried. Each key has its own asset-relative path, so a kept file keeps its records. The records
+    are removed in batches, not one file at a time.
+
+    An asset a v2.6 to v2.7 ``move`` converted first loses the old versions the move left at its former file
+    key and previews, outside the location (``common.assetLocationConversion``): before the location, whose
+    copies name them, so a retry after a refused S3 call still finds them.
+    """
+    location = None
+    removed_keys, kept_keys = [], []
+    files_complete, complete = True, True
+
+    # The auxiliary cleanup reads the stored location: it is checked before anything is deleted, so an invalid
+    # one refuses the delete with the asset and its files kept, instead of failing after the files are gone
+    asset_location = None
+    if "assetLocation" in asset and "Key" in asset["assetLocation"]:
+        asset_location = stored_location_model(asset["assetLocation"], AssetLocationModel, database_id, asset_id)
+
+    try:
+        deleted_items["s3_objects"].extend(delete_moved_source_versions(s3, bucket_name, asset))
+    except MovedVersionsDeleteIncomplete:
+        logger.error(f"Permanent delete of asset {asset_id} stopped with the asset kept: the old versions of "
+                     f"its moved file could not all be deleted")
+        raise VAMSGeneralErrorResponse(ASSET_DELETE_INCOMPLETE_MESSAGE)
+
+    if "assetLocation" in asset and "Key" in asset["assetLocation"]:
+        location = asset["assetLocation"]["Key"]
+        if location:
+            logger.info(f"Deleting S3 asset objects and all versions with prefix {location} from bucket {bucket_name}")
+            # The files of an asset nested in the location are that asset's and stay
+            nested = nested_locations_for(asset, bucket_name)
+            try:
+                removed_keys = delete_s3_prefix_all_versions(bucket_name, location, location=location,
+                                                             nested=nested)
+            except S3PrefixDeleteIncomplete as incomplete:
+                removed_keys, kept_keys = incomplete.deleted_keys, incomplete.failed_keys
+                files_complete = complete = False
+            deleted_items["s3_objects"].extend(removed_keys)
+
+            # Also delete any auxiliary files
+            if files_complete:
+                delete_assetAuxiliary_files(database_id, asset_location, nested=nested)
+
+    if complete and "previewLocation" in asset and "Key" in asset["previewLocation"]:
+        prefix = asset["previewLocation"]["Key"]
+        if prefix:
+            logger.info(f"Deleting S3 preview objects and all versions with prefix {prefix} from bucket {bucket_name}")
+            try:
+                deleted_items["s3_objects"].extend(delete_s3_prefix_all_versions(bucket_name, prefix, location=prefix))
+            except S3PrefixDeleteIncomplete:
+                complete = False
+
+    if complete:
+        return
+
+    removed_files = [key for key in removed_keys if not key.endswith('/') and relative_path_in(location, key)]
+    removed_paths = [relative_path_in(location, key) for key in removed_files]
+    delete_files_metadata(database_id, asset_id, removed_paths)
+    delete_file_version_records(database_id, asset_id, removed_paths)
+    if not files_complete:
+        delete_auxiliary_files_of_keys(database_id, removed_files)
+
+    logger.error(f"Permanent delete of asset {asset_id} stopped with the asset kept: {len(removed_keys)} S3 "
+                 f"key(s) deleted, {len(kept_keys)} kept, {len(removed_paths)} file record(s) removed")
+    raise VAMSGeneralErrorResponse(ASSET_DELETE_INCOMPLETE_MESSAGE)
+
+
+# The answer to a permanent delete that could not remove every zip download of the asset. Generic.
+ASSET_ZIP_DOWNLOADS_DELETE_INCOMPLETE_MESSAGE = (
+    "Error permanently deleting asset: the asset's zip downloads could not all be removed. The asset was "
+    "kept; try again.")
+
+
+def _delete_zip_downloads_for_permanent_deletion(database_id, asset_id, deleted_items):
+    """Remove every user's zip download jobs of the asset: their rows, open archive uploads and every
+    object version under the asset's prepared-downloads prefix (common.zipDownloads.delete_asset_downloads,
+    which also stops a job still running and starts its delayed sweep).
+
+    Runs after the asset's own objects and before any record of the asset is removed, so a cleanup that
+    leaves something behind keeps the asset and a retry of the delete finishes it."""
+    try:
+        removed = zd.delete_asset_downloads(zip_download_requests_table, s3, s3_assetAuxiliary_bucket,
+                                            database_id, asset_id, logger)
+    except zd.AssetDownloadsDeleteIncomplete as incomplete:
+        logger.error(f"Permanent delete of asset {asset_id} stopped with the asset kept: {incomplete}")
+        raise VAMSGeneralErrorResponse(ASSET_ZIP_DOWNLOADS_DELETE_INCOMPLETE_MESSAGE)
+    deleted_items["dynamodb_tables"].append(f"{zip_download_requests_table_name} (zip download jobs)")
+    logger.info(f"Removed the zip downloads of asset {asset_id}: {removed}")
+
 
 def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles):
     """Permanently delete an asset from all systems
@@ -1705,12 +2023,19 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
     asset = get_asset_details(databaseId, assetId, showArchived=True)
 
     # Check authorization before existence, so a refused caller cannot use the not-found
-    # response to learn which assets exist
-    if not authorize_single_asset(asset, databaseId, assetId, "DELETE", claims_and_roles):
+    # response to learn which assets exist. The read includes archived assets, so a missing
+    # asset is decided as an archived one would be.
+    if not authorize_single_asset(asset, databaseId, assetId, "DELETE", claims_and_roles,
+                                  include_archived=True):
         raise AuthorizationDenied()
 
     if not asset:
-        raise VAMSGeneralErrorResponse("Asset not found in database")
+        raise VAMSAssetNotFoundResponse()
+
+    # A v2.6 to v2.7 move still copying the asset's file into its folder holds the file outside the location
+    # until it finishes; the delete waits for the upgrade step to finish it
+    if is_pending_move(asset):
+        raise VAMSGeneralErrorResponse(MOVE_PENDING_REFUSAL)
 
     #Get bucket details for asset
     bucketDetails = get_asset_bucket_details(asset)
@@ -1718,7 +2043,7 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
 
     # Capture the last-known asset state for the history record before deletion
     pre_delete_snapshot = build_asset_snapshot(asset)
-    delete_user_id = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    delete_user_id = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # Begin deletion process
     logger.info(f"Permanently deleting asset {assetId} from database {databaseId}")
@@ -1729,6 +2054,15 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
             "s3_objects": [],
             "dynamodb_tables": []
         }
+
+        original_db_id = databaseId.replace("#deleted", "")
+
+        # 1. Delete all S3 objects (assets files and preview) before any record, so a delete S3
+        #    refuses keeps the asset for a retry
+        _delete_asset_objects_for_permanent_deletion(asset, bucket_name, original_db_id, assetId, deleted_items)
+
+        # Every user's zip download jobs of the asset, also before any record
+        _delete_zip_downloads_for_permanent_deletion(original_db_id, assetId, deleted_items)
 
         # Delete SNS topic if it exists
         if 'snsTopic' in asset and asset['snsTopic']:
@@ -1744,12 +2078,11 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
         # Delete subscription record if it exists
         if subscription_table:
             try:
-                # Delete the subscription record where eventName is 'Asset Version Change' and entityName_entityId is 'Asset#{assetId}'
+                # The asset's own subscription row, keyed by its original database and asset id, so
+                # an asset with the same id in another database keeps its subscription
                 subscription_table.delete_item(
-                    Key={
-                        'eventName': 'Asset Version Change',
-                        'entityName_entityId': f'Asset#{assetId}'
-                    }
+                    Key=subscription_key('Asset Version Change', 'Asset',
+                                         databaseId.replace("#deleted", ""), assetId)
                 )
                 logger.info(f"Successfully deleted subscription record for asset {assetId}")
             except Exception as e:
@@ -1759,32 +2092,6 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
         # Subscribers are notified when the asset is archived. A permanent delete sends no
         # email: its topic and subscription record are already gone at this point.
 
-        original_db_id = databaseId.replace("#deleted", "")
-
-        # 1. Delete all S3 objects (assets files and preview)
-        if "assetLocation" in asset and "Key" in asset["assetLocation"]:
-            prefix = asset["assetLocation"]["Key"]
-            if prefix:
-                # Get bucket from assetLocation or use default
-                logger.info(f"Deleting S3 asset objects and all versions with prefix {prefix} from bucket {bucket_name}")
-                
-                # Delete all objects and all versions with this prefix
-                deleted_keys = delete_s3_prefix_all_versions(bucket_name, prefix)
-                deleted_items["s3_objects"].extend(deleted_keys)
-                
-                # Also delete any auxiliary files
-                delete_assetAuxiliary_files(original_db_id, asset["assetLocation"])
-
-        if "previewLocation" in asset and "Key" in asset["previewLocation"]:
-            prefix = asset["previewLocation"]["Key"]
-            if prefix:
-                # Get bucket from assetLocation or use default
-                logger.info(f"Deleting S3 preview objects and all versions with prefix {prefix} from bucket {bucket_name}")
-                
-                # Delete all objects and all versions with this prefix
-                deleted_keys = delete_s3_prefix_all_versions(bucket_name, prefix)
-                deleted_items["s3_objects"].extend(deleted_keys)
-        
         # 2. Delete from asset table (both active and archived locations)
         # First try the original database ID
         asset_table.delete_item(Key={'databaseId': original_db_id, 'assetId': assetId})
@@ -1809,34 +2116,38 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
         # 5. Delete from asset uploads table if available
         if asset_upload_table:
             try:
-                # Query using the GSI to find uploads for this asset
-                response = asset_upload_table.query(
+                # Query using the GSI to find uploads for this asset, every page: each row found is
+                # deleted, so a row past the first page would otherwise be left behind. A row is
+                # deleted only when it names this asset's database.
+                for item in query_all_items(
+                    asset_upload_table,
                     IndexName='AssetIdGSI',
                     KeyConditionExpression=Key('assetId').eq(assetId)
-                )
-                
-                for item in response.get('Items', []):
-                    if 'uploadId' in item:
+                ):
+                    if 'uploadId' in item and item.get('databaseId') in (databaseId, original_db_id):
                         asset_upload_table.delete_item(Key={'uploadId': item['uploadId'], 'assetId': assetId})
                         deleted_items["dynamodb_tables"].append(f"{asset_upload_table_name} (uploadId={item['uploadId']}, assetId={assetId})")
             except Exception as e:
                 logger.warning(f"Error deleting asset uploads: {e}")
         
-        # 6. Delete from comments table if available
+        # 6. Delete from comments table if available: the asset's live and soft-deleted comments, keyed
+        # by its original database and asset id, every page (as for the uploads above)
         if comment_table:
             try:
-                # Query to find all comments for this asset
-                response = comment_table.query(
-                    KeyConditionExpression=Key('assetId').eq(assetId)
-                )
-                
-                for item in response.get('Items', []):
-                    if 'assetVersionId:commentId' in item:
-                        comment_table.delete_item(Key={
-                            'assetId': assetId,
-                            'assetVersionId:commentId': item['assetVersionId:commentId']
-                        })
-                        deleted_items["dynamodb_tables"].append(f"{comment_table_name} (assetId={assetId}, assetVersionId:commentId={item['assetVersionId:commentId']})")
+                for deleted in (False, True):
+                    partition = comment_partition(original_db_id, assetId, deleted=deleted)
+                    for item in query_all_items(
+                        comment_table,
+                        KeyConditionExpression=Key(COMMENT_PARTITION_KEY).eq(partition)
+                    ):
+                        if COMMENT_SORT_KEY in item:
+                            comment_table.delete_item(Key={
+                                COMMENT_PARTITION_KEY: partition,
+                                COMMENT_SORT_KEY: item[COMMENT_SORT_KEY]
+                            })
+                            deleted_items["dynamodb_tables"].append(
+                                f"{comment_table_name} ({COMMENT_PARTITION_KEY}={partition}, "
+                                f"commentId={item[COMMENT_SORT_KEY]})")
             except Exception as e:
                 logger.warning(f"Error deleting asset comments: {e}")
         
@@ -1966,6 +2277,8 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
             operation="delete",
             timestamp=now
         )
+    except VAMSGeneralErrorResponse:
+        raise
     except Exception as e:
         logger.exception(f"Error permanently deleting asset: {e}")
         raise VAMSGeneralErrorResponse(f"Error permanently deleting asset.")
@@ -2043,9 +2356,12 @@ def handle_get_request(event):
             enhanced_asset = enhance_asset_with_version_info(asset)
 
             #Get bucket details for asset
-            bucketDetails = get_asset_bucket_details(asset)
+            bucketDetails = get_asset_bucket_details(asset, allow_disconnected=True)
             enhanced_asset["bucketName"] = bucketDetails['bucketName']
+            enhanced_asset["bucketStatus"] = bucketDetails.get('bucketStatus')
 
+            log_action(event, "assetGet", database_id=path_parameters['databaseId'],
+                       asset_id=path_parameters['assetId'], request_parameters={"showArchived": show_archived})
             # Convert to AssetResponseModel for consistent response format
             return success(body=format_asset_response(enhanced_asset))
 
@@ -2090,8 +2406,19 @@ def handle_get_request(event):
                 logger.exception(f"Validation error in query parameters: {v}")
                 return validation_error(body={'message': validation_error_message(v)}, event=event)
 
+            # A listing scoped to one database answers only a caller who may read that database. It is
+            # decided on the id alone, before any read, so an unknown id gets the same refusal.
+            if len(claims_and_roles["tokens"]) == 0:
+                return authorization_error()
+            if not CasbinEnforcer(claims_and_roles).enforce(
+                    {"object__type": "database", "databaseId": path_parameters['databaseId']}, "GET"):
+                return authorization_error()
+
             # Get the assets
             assets_result = get_assets(path_parameters['databaseId'], query_params, show_archived)
+            log_action(event, "assetList", database_id=path_parameters['databaseId'],
+                       item_count=len(assets_result.get('Items', [])),
+                       request_parameters={**query_params, "showArchived": show_archived})
 
             # Enhance the page with version information and bucket details (batched reads)
             enhanced_items = enrich_asset_listing_page(assets_result.get('Items', []))
@@ -2142,6 +2469,8 @@ def handle_get_request(event):
 
             # Get all assets
             assets_result = get_all_assets(query_params, show_archived)
+            log_action(event, "assetList", item_count=len(assets_result.get('Items', [])),
+                       request_parameters={**query_params, "showArchived": show_archived})
 
             # Enhance the page with version information and bucket details (batched reads)
             enhanced_items = enrich_asset_listing_page(assets_result.get('Items', []))
@@ -2159,6 +2488,10 @@ def handle_get_request(event):
                 response['truncated'] = assets_result['truncated']
                 
             return success(body=response)
+            
+    except BucketNotConnectedError as e:
+            
+        return bucket_not_connected_error(e, event)
             
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": str(e)}, event=event)
@@ -2231,6 +2564,8 @@ def handle_put_request(event):
                 request_model,
                 claims_and_roles
             )
+            log_action(event, "assetUnarchive", database_id=path_parameters['databaseId'],
+                       asset_id=path_parameters['assetId'], changes=request_model.dict(exclude_none=True))
             return success(body=result.dict())
         
         # Otherwise, handle regular update
@@ -2242,7 +2577,8 @@ def handle_put_request(event):
             path_parameters['databaseId'], 
             path_parameters['assetId'], 
             update_model.dict(exclude_unset=True, exclude_none=True),
-            claims_and_roles
+            claims_and_roles,
+            event=event
         )
 
         # Return success response
@@ -2256,6 +2592,8 @@ def handle_put_request(event):
     except ValueError as v:
         logger.exception(f"Value error: {v}")
         return validation_error(body={'message': str(v)}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2326,6 +2664,8 @@ def handle_delete_request(event):
                 request_model,
                 claims_and_roles
             )
+            log_action(event, "assetArchive", database_id=path_parameters['databaseId'],
+                       asset_id=path_parameters['assetId'], changes=request_model.dict(exclude_none=True))
             return success(body=result.dict())
             
         elif API_DELETE_ASSET.matches(path):
@@ -2337,6 +2677,8 @@ def handle_delete_request(event):
                 request_model,
                 claims_and_roles
             )
+            log_action(event, "assetDelete", database_id=path_parameters['databaseId'],
+                       asset_id=path_parameters['assetId'], changes=request_model.dict(exclude_none=True))
             return success(body=result.dict())
             
         else:
@@ -2348,6 +2690,8 @@ def handle_delete_request(event):
                 request_model,
                 claims_and_roles
             )
+            log_action(event, "assetArchive", database_id=path_parameters['databaseId'],
+                       asset_id=path_parameters['assetId'], changes=request_model.dict(exclude_none=True))
             return success(body=result.dict())
 
     except AuthorizationDenied:
@@ -2355,6 +2699,10 @@ def handle_delete_request(event):
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except VAMSAssetNotFoundResponse:
+        return general_error(body={"message": "Asset not found"}, status_code=404, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2362,10 +2710,14 @@ def handle_delete_request(event):
         logger.exception(f"Error handling DELETE request: {e}")
         return internal_error(event=event)
 
+
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for asset service APIs"""
     global claims_and_roles
+    record_invocation_context(context)
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     try:
         # Parse request
@@ -2395,6 +2747,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

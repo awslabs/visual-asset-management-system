@@ -25,6 +25,21 @@ class TestExecutionList:
             assert 'Output Type: asset' in result.output
             assert 'dbOut:aOut' in result.output
 
+    def test_trigger_type_is_forwarded_verbatim_including_system_reindex(self, cli_runner, generic_command_mocks):
+        """The filter is a stored-form equality on the server, so the CLI must not normalise it."""
+        with generic_command_mocks('execution') as mocks:
+            mocks['api_client'].list_executions.return_value = {'message': {'Items': []}}
+            result = cli_runner.invoke(cli, ['execution', 'list', '--trigger-type', 'System-Reindex'])
+            assert result.exit_code == 0, result.output
+            params = mocks['api_client'].list_executions.call_args.kwargs['params']
+            assert params['triggerType'] == 'System-Reindex'
+
+    def test_trigger_type_help_names_the_three_stored_values(self, cli_runner):
+        result = cli_runner.invoke(cli, ['execution', 'list', '--help'])
+        assert result.exit_code == 0
+        # Click rewraps help text, so compare on a whitespace-normalised view.
+        assert 'Manual / File-Upload / System-Reindex' in " ".join(result.output.split())
+
     def test_list_omits_output_target_for_results_only(self, cli_runner, generic_command_mocks):
         """A results-only run writes no files and has no destination asset, so the output lines are
         omitted rather than printed as N/A."""
@@ -440,6 +455,21 @@ class TestExecutionDetails:
             assert result.exit_code == 0
             assert 'Config body: truncated in this response' in result.output
             assert 's3://run-bkt/executions/e1/input/1/config.json' in result.output
+            assert 'Run bucket ID' not in result.output
+
+    def test_details_names_the_run_bucket_registration_when_recorded(self, cli_runner,
+                                                                     generic_command_mocks):
+        with generic_command_mocks('execution') as mocks:
+            result = self._details(mocks, cli_runner, {
+                'workflowExecutionId': 'e1',
+                'pipelines': [{'name': 'p1', 'executionStatus': 'SUCCEEDED',
+                               'renderedConfigLocation': {'bucket': 'run-bkt',
+                                                          'key': 'vams/executions/e1/input/1/config.json',
+                                                          'bucketId': 'reg-1',
+                                                          'relativeKey': 'executions/e1/input/1/config.json'}}]})
+            assert result.exit_code == 0
+            assert 's3://run-bkt/vams/executions/e1/input/1/config.json' in result.output
+            assert 'Run bucket ID: reg-1' in result.output
 
     def test_details_omits_the_config_location_when_not_truncated(self, cli_runner,
                                                                   generic_command_mocks):
@@ -849,6 +879,30 @@ class TestExecutionDetailsMetadata:
             assert result.exit_code != 0
             assert '--collection' in result.output
 
+    @pytest.mark.parametrize('command, method', [
+        ('metadata', 'get_execution_details_metadata'), ('files', 'get_execution_details_files')])
+    def test_a_400_without_a_token_does_not_blame_a_token(self, cli_runner, generic_command_mocks, command,
+                                                          method):
+        """The route also answers 400 for an invalid --pipeline-id or --page-size."""
+        with generic_command_mocks('execution') as mocks:
+            getattr(mocks['api_client'], method).side_effect = InvalidExecutionDataError(
+                "pipelineId is invalid.")
+            result = cli_runner.invoke(cli, ['execution', 'details', command, 'e1', '--pipeline-id', 'x y'])
+            assert result.exit_code != 0
+            assert 'pipelineId is invalid' in result.output
+            assert 'pagination token' not in result.output
+
+    @pytest.mark.parametrize('command', ['metadata', 'files'])
+    @pytest.mark.parametrize('option, value', [('--page-size', '0'), ('--page-size', '-5'),
+                                               ('--max-items', '0')])
+    def test_a_page_size_below_one_is_refused(self, cli_runner, generic_command_mocks, command, option, value):
+        with generic_command_mocks('execution') as mocks:
+            result = cli_runner.invoke(cli, ['execution', 'details', command, 'e1', option, value,
+                                             '--auto-paginate'])
+            assert result.exit_code == 2
+            mocks['api_client'].get_execution_details_metadata.assert_not_called()
+            mocks['api_client'].get_execution_details_files.assert_not_called()
+
     def test_empty_collection_message(self, cli_runner, generic_command_mocks):
         with generic_command_mocks('execution') as mocks:
             mocks['api_client'].get_execution_details_metadata.return_value = {'message': {
@@ -1217,6 +1271,29 @@ class TestExecutionAbort:
             assert '  - e1: Sub-process may still be running' in result.output
             assert 'Left running (VAMS cannot stop these sub-process types): ' \
                    'e2: Mock Slurm job (slurmJob, in MockTrain)' in result.output
+
+    NOT_RUNNING = 'Execution was not running (status SUCCEEDED), so it was not aborted.'
+
+    def test_abort_of_a_finished_run_prints_the_not_running_message(self, cli_runner, generic_command_mocks):
+        """Issue #344: the handler says a finished run was not aborted; the CLI prints that sentence
+        and adds no line of its own claiming the run was aborted."""
+        with generic_command_mocks('execution') as mocks:
+            mocks['api_client'].abort_execution.return_value = {'message': self.NOT_RUNNING}
+            result = cli_runner.invoke(cli, ['execution', 'abort', 'e1'])
+            assert result.exit_code == 0, result.output
+            assert self.NOT_RUNNING in result.output
+            assert 'Execution aborted' not in result.output
+
+    def test_abort_of_a_finished_run_json_carries_the_not_running_message(
+            self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('execution') as mocks:
+            mocks['api_client'].abort_execution.return_value = {
+                'message': self.NOT_RUNNING, 'warnings': ['Sub-process abort failed']}
+            result = cli_runner.invoke(cli, ['execution', 'abort', 'e1', '--json-output'])
+            assert result.exit_code == 0, result.output
+            payload = json.loads(result.output)
+            assert payload['message'] == self.NOT_RUNNING
+            assert payload['warnings'] == ['Sub-process abort failed']
 
     def test_abort_requires_target(self, cli_runner, generic_command_mocks):
         with generic_command_mocks('execution'):
@@ -1713,3 +1790,82 @@ class TestExecutionDetailsResultsPaging:
             assert data['pageCount'] == 3
             assert data['NextToken'] == 'again'
             assert 'Stopped after 3 pages' in data['note']
+
+
+class TestAPageThatFailsKeepsWhatWasRead:
+    """A page that fails part way through an auto-paginated read keeps what was read and names the
+    token that re-reads the failed page."""
+
+    PAGES = TestExecutionDetailsResultsPaging.PAGES
+
+    def test_results_to_a_file_keep_the_pages_written(self, cli_runner, generic_command_mocks, tmp_path):
+        from vamscli.utils.exceptions import APIError
+
+        out = tmp_path / "result.txt"
+        with generic_command_mocks('execution') as mocks:
+            mocks['api_client'].get_execution_results.side_effect = [
+                self.PAGES[0], APIError("Server error (503): try again later")]
+            result = cli_runner.invoke(cli, ['execution', 'details', 'results', 'e1', '-o', str(out),
+                                             '--json-output'])
+            assert result.exit_code == 1
+            assert out.read_text() == 'first-'
+            error = json.loads(result.stdout)
+            assert (error['startingToken'], error['pagesRead'], error['rowsWritten'], error['outputFile']) == (
+                'tok-2', 1, 2, str(out))
+
+            mocks['api_client'].get_execution_results.side_effect = [
+                self.PAGES[0], APIError("Server error (503): try again later")]
+            text = cli_runner.invoke(cli, ['execution', 'details', 'results', 'e1', '-o', str(out)])
+            assert text.exit_code == 1
+            assert "Resume with --starting-token tok-2" in text.output
+
+    def test_results_stream_each_page_to_the_file_as_it_arrives(self, cli_runner, generic_command_mocks,
+                                                                tmp_path):
+        out = tmp_path / "result.txt"
+        seen = []
+
+        def page(execution_id, params=None):
+            seen.append(out.read_text() if out.exists() else None)
+            return self.PAGES[len(seen) - 1]
+
+        with generic_command_mocks('execution') as mocks:
+            mocks['api_client'].get_execution_results.side_effect = page
+            result = cli_runner.invoke(cli, ['execution', 'details', 'results', 'e1', '-o', str(out)])
+        assert result.exit_code == 0, result.output
+        # The file is created once the first page has arrived.
+        assert seen == [None, 'first-', 'first-second-'] and out.read_text() == 'first-second-third'
+
+    def test_a_first_page_that_fails_leaves_an_existing_file_as_it_was(self, cli_runner, generic_command_mocks,
+                                                                       tmp_path):
+        from vamscli.utils.exceptions import APIError
+
+        out = tmp_path / "result.txt"
+        out.write_text("an earlier run's results")
+        with generic_command_mocks('execution') as mocks:
+            mocks['api_client'].get_execution_results.side_effect = APIError("Server error (503): try again later")
+            result = cli_runner.invoke(cli, ['execution', 'details', 'results', 'e1', '-o', str(out)])
+        assert result.exit_code == 1
+        assert out.read_text() == "an earlier run's results"
+
+    def test_a_first_page_that_fails_names_no_token(self, cli_runner, generic_command_mocks, tmp_path):
+        from vamscli.utils.exceptions import ExecutionNotFoundError
+
+        with generic_command_mocks('execution') as mocks:
+            mocks['api_client'].get_execution_results.side_effect = ExecutionNotFoundError("Execution not found")
+            result = cli_runner.invoke(cli, ['execution', 'details', 'results', 'e1', '-o',
+                                             str(tmp_path / "r.txt"), '--json-output'])
+        assert result.exit_code == 1
+        assert 'startingToken' not in json.loads(result.stdout)
+
+    def test_files_name_the_token_of_the_page_that_failed(self, cli_runner, generic_command_mocks):
+        from vamscli.utils.exceptions import APIError
+
+        with generic_command_mocks('execution') as mocks:
+            mocks['api_client'].get_execution_details_files.side_effect = [
+                {'message': {'Items': [{'relativeFilePath': '/a'}], 'NextToken': 'f-2'}},
+                APIError("Server error (503): try again later")]
+            result = cli_runner.invoke(cli, ['execution', 'details', 'files', 'e1', '--collection', 'output',
+                                             '--auto-paginate', '--json-output'])
+        assert result.exit_code == 1
+        error = json.loads(result.stdout)
+        assert (error['startingToken'], error['rowsRead']) == ('f-2', 1)

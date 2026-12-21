@@ -90,12 +90,12 @@ class TestContentHash:
         assert store.content_hash(RECIPE) == expected
         assert store.content_hash({**RECIPE, "assets": None, "parameters": None, "assetPrefix": None}) == expected
         assert store.content_hash({**RECIPE, "assets": [], "parameters": {}}) == expected
-        assert expected == "f4687085e8b03a765341afc668c336fc573214ac5a3c4260f9c3dec5f7e56899"
+        assert expected == "f4687085e8b03a765341afc668c336fc573214ac5a3c4260f9c3dec5f7e56899"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 
     def test_the_deployment_values_a_recipe_names_change_the_hash_and_none_leaves_it_as_it_was(self):
         base = store.content_hash(RECIPE)
         assert store.content_hash(RECIPE, {}) == base
-        assert base == "f4687085e8b03a765341afc668c336fc573214ac5a3c4260f9c3dec5f7e56899"
+        assert base == "f4687085e8b03a765341afc668c336fc573214ac5a3c4260f9c3dec5f7e56899"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         a = store.content_hash(RECIPE, {"sessionSecretPrefix": "team-a/edh-session/"})
         b = store.content_hash(RECIPE, {"sessionSecretPrefix": "team-b/edh-session/"})
         assert len({base, a, b}) == 3

@@ -40,7 +40,11 @@ def _load_by_path(module_name, path):
 def shipped(monkeypatch):
     monkeypatch.setenv("AWS_REGION", "us-west-2")
     monkeypatch.delenv("VAMS_LAMBDAS_IN_VPC", raising=False)
-    return _load_by_path("_shipped_common_s3_regions", os.path.join(BACKEND, "common", "s3.py"))
+    module = _load_by_path("_shipped_common_s3_regions", os.path.join(BACKEND, "common", "s3.py"))
+    # The buckets table carries none of the names a test does not register (deployment Region); a test
+    # of the lookup sets its own table.
+    module._buckets_table = MagicMock(**{"query.return_value": {"Items": []}})
+    return module
 
 
 @pytest.fixture
@@ -78,6 +82,26 @@ class TestClientFactory:
         assert config.max_pool_connections == shipped.S3_CLIENT_MAX_POOL_CONNECTIONS
         assert shipped.S3_CLIENT_MAX_POOL_CONNECTIONS >= shipped.MAX_PARALLEL_S3_WORKERS
 
+    def test_a_router_with_a_config_override_builds_its_own_bounded_clients(self, shipped):
+        from botocore.config import Config
+        bounded = Config(connect_timeout=1, read_timeout=2,
+                         retries={"total_max_attempts": 2, "mode": "standard"})
+        router = shipped.region_routing_s3_client(bounded)
+        shipped.register_bucket_region("bounded-remote", "eu-west-1")
+        remote = router._client_for("bounded-remote")
+        for client in (router._client_for("local"), remote):
+            config = client.meta.config
+            assert (config.connect_timeout, config.read_timeout) == (1, 2)
+            assert config.retries == {"total_max_attempts": 2, "mode": "standard"}
+            assert config.signature_version == "s3v4"
+            assert config.s3.get("addressing_style") == "path"
+        assert remote.meta.region_name == "eu-west-1"
+        assert remote is router._client_for("bounded-remote")
+        # The shared per-Region clients keep their own configuration.
+        assert remote is not shipped.s3_client_for_region("eu-west-1")
+        assert shipped.region_routing_s3_client()._client_for("bounded-remote") is \
+            shipped.s3_client_for_region("eu-west-1")
+
     def test_no_endpoint_url_is_set(self, shipped):
         # Partition rule 2: the SDK resolves the endpoint per Region.
         client = shipped.s3_client_for_region("eu-west-1")
@@ -101,7 +125,8 @@ class TestBucketRegionHelpers:
         assert shipped.bucket_region({}) == "us-west-2"
         assert shipped.bucket_region(None) == "us-west-2"
 
-    def test_bucket_region_fields_shape(self, shipped):
+    def test_bucket_region_fields_shape(self, shipped, monkeypatch):
+        monkeypatch.setattr(shipped, "discover_bucket_region", lambda name: None)  # S3 reports none
         assert shipped.bucket_region_fields(
             {"bucketName": "b", "bucketRegion": "eu-west-1", "bucketAccountId": "222222222222"}
         ) == {"bucketRegion": "eu-west-1", "bucketAccountId": "222222222222"}
@@ -111,7 +136,8 @@ class TestBucketRegionHelpers:
         shipped.bucket_region_fields({"bucketName": "remote-b", "bucketRegion": "eu-west-1"})
         assert shipped.bucket_region_for_name("remote-b") == "eu-west-1"
 
-    def test_s3_client_for_bucket_uses_the_details_region(self, shipped):
+    def test_s3_client_for_bucket_uses_the_details_region(self, shipped, monkeypatch):
+        monkeypatch.setattr(shipped, "discover_bucket_region", lambda name: None)  # S3 reports none
         client = shipped.s3_client_for_bucket({"bucketName": "remote-b", "bucketRegion": "eu-west-1"})
         assert client.meta.region_name == "eu-west-1"
         assert shipped.s3_client_for_bucket({"bucketName": "local-b"}).meta.region_name == "us-west-2"
@@ -331,13 +357,20 @@ class TestMockParity:
     copy decisions as the shipped module."""
 
     SURFACE = ["deployment_region", "lambdas_in_vpc", "s3_client_for_region", "s3_resource_for_region",
-               "bucket_region", "bucket_region_fields", "register_bucket_region", "bucket_region_for_name",
+               "bucket_region", "bucket_region_fields", "register_bucket_region",
+               "register_bucket_owner", "expected_bucket_owner", "bucket_region_for_name",
                "s3_client_for_bucket", "s3_resource_for_bucket", "s3_client_for_bucket_name",
                "s3_resource_for_bucket_name", "copy_s3_object", "RegionRoutingS3Client",
                "RegionRoutingS3Resource", "region_routing_s3_client", "region_routing_s3_resource",
                "s3_asset_client", "s3_asset_resource", "S3_ASSET_CLIENT_CONFIG", "MAX_PARALLEL_S3_WORKERS",
                "S3_CLIENT_MAX_POOL_CONNECTIONS", "presigned_get_object_params",
-               "SVG_RESPONSE_CONTENT_TYPE", "SVG_RESPONSE_CONTENT_DISPOSITION"]
+               "SVG_RESPONSE_CONTENT_TYPE", "SVG_RESPONSE_CONTENT_DISPOSITION",
+               "attachment_content_disposition", "ATTACHMENT_DISPOSITION_MAX_LENGTH",
+               "S3_ASSET_SINGLE_ATTEMPT_CLIENT_CONFIG", "s3_single_attempt_client_for_region",
+               "copy_s3_object_repeat_safe", "is_retryable_write_error", "single_request_copy_backoff",
+               "SINGLE_REQUEST_COPY_MAX_BYTES", "SINGLE_REQUEST_COPY_MAX_ATTEMPTS",
+               "SINGLE_REQUEST_COPY_BACKOFF_BASE", "SINGLE_REQUEST_COPY_MAX_BACKOFF_SECONDS",
+               "LANDED_CHECK_CLOCK_MARGIN_SECONDS", "LANDED_CHECK_MAX_VERSION_HEADS"]
 
     def test_the_mock_exposes_the_surface(self, mock_module):
         missing = [name for name in self.SURFACE if not hasattr(mock_module, name)]

@@ -4,24 +4,23 @@
  */
 
 import React from "react";
-import {
-    Cards,
-    Box,
-    SpaceBetween,
-    Badge,
-    Link,
-    Button,
-    Header,
-    Pagination,
-    CollectionPreferences,
-    Popover,
-    Icon,
-} from "@cloudscape-design/components";
+import Cards from "@cloudscape-design/components/cards";
+import Box from "@cloudscape-design/components/box";
+import SpaceBetween from "@cloudscape-design/components/space-between";
+import Badge from "@cloudscape-design/components/badge";
+import Link from "@cloudscape-design/components/link";
+import Button from "@cloudscape-design/components/button";
+import Header from "@cloudscape-design/components/header";
+import Pagination from "@cloudscape-design/components/pagination";
+import CollectionPreferences from "@cloudscape-design/components/collection-preferences";
+import Popover from "@cloudscape-design/components/popover";
+import Icon from "@cloudscape-design/components/icon";
 import { SearchResult, FIELD_MAPPINGS, SearchExplanation } from "../types";
 import PreviewThumbnailCell from "../SearchPreviewThumbnail/PreviewThumbnailCell";
 import FilePreviewThumbnailCell from "../SearchPreviewThumbnail/FilePreviewThumbnailCell";
 import Synonyms from "../../../synonyms";
 import { formatFileSizeForDisplay } from "../../../common/utils/fileSize";
+import { AssetActionDisabledReasons } from "../SearchPageTypes";
 
 // Helper function to extract and format metadata and attribute fields with type information
 const extractMetadata = (
@@ -264,7 +263,11 @@ interface CardViewProps {
     // Actions
     onCreateAsset?: () => void;
     onDeleteSelected?: () => void;
+    /** Why Create and Delete Selected are unavailable to the signed-in role, as the list views get them. */
+    assetActionDisabledReasons?: AssetActionDisabledReasons;
     totalItems?: number;
+    /** The total is a minimum (hits.total.relation "gte"): the counter shows it with "+". */
+    totalItemsIsLowerBound?: boolean;
 }
 
 const CardView: React.FC<CardViewProps> = ({
@@ -283,8 +286,19 @@ const CardView: React.FC<CardViewProps> = ({
     preferences,
     onCreateAsset,
     onDeleteSelected,
+    assetActionDisabledReasons,
     totalItems,
+    totalItemsIsLowerBound = false,
 }) => {
+    // A selection with an archived asset can only be permanently deleted, so it needs that
+    // permission, as in the table view.
+    const hasArchivedAssetSelected = selectedItems.some((item: any) => {
+        const source = item?._source ?? item;
+        return source?.bool_archived === true || source?.status === "archived";
+    });
+    const deleteSelectedDisabledReason =
+        assetActionDisabledReasons?.delete ??
+        (hasArchivedAssetSelected ? assetActionDisabledReasons?.permanentDelete : undefined);
     const formatFieldValue = (key: string, value: any) => {
         if (!value) return "-";
 
@@ -358,7 +372,9 @@ const CardView: React.FC<CardViewProps> = ({
                     {isAsset && (
                         <Box>
                             <Link
-                                href={`#/databases/${source.str_databaseid}/assets/${source.str_assetid}`}
+                                href={`#/databases/${
+                                    source.str_databaseid
+                                }/assets/${encodeURIComponent(String(source.str_assetid))}`}
                                 fontSize="heading-s"
                             >
                                 {source.str_assetname || "Unnamed Asset"}
@@ -380,7 +396,9 @@ const CardView: React.FC<CardViewProps> = ({
                             {source.str_assetname && source.str_assetid && (
                                 <Box>
                                     <Link
-                                        href={`#/databases/${source.str_databaseid}/assets/${source.str_assetid}`}
+                                        href={`#/databases/${
+                                            source.str_databaseid
+                                        }/assets/${encodeURIComponent(source.str_assetid)}`}
                                         fontSize="body-m"
                                     >
                                         {source.str_assetname}
@@ -556,19 +574,29 @@ const CardView: React.FC<CardViewProps> = ({
             }
             header={
                 <Header
-                    counter={totalItems ? `(${totalItems})` : ""}
+                    counter={
+                        totalItems ? `(${totalItems}${totalItemsIsLowerBound ? "+" : ""})` : ""
+                    }
                     actions={
                         <SpaceBetween direction="horizontal" size="xs">
                             {recordType === "asset" && (
                                 <Button
-                                    disabled={selectedItems.length === 0}
+                                    disabled={
+                                        selectedItems.length === 0 || !!deleteSelectedDisabledReason
+                                    }
+                                    disabledReason={deleteSelectedDisabledReason}
                                     onClick={onDeleteSelected}
                                 >
                                     Delete Selected
                                 </Button>
                             )}
                             {onCreateAsset && (
-                                <Button onClick={onCreateAsset} variant="primary">
+                                <Button
+                                    onClick={onCreateAsset}
+                                    variant="primary"
+                                    disabled={!!assetActionDisabledReasons?.create}
+                                    disabledReason={assetActionDisabledReasons?.create}
+                                >
                                     Create {Synonyms.Asset}
                                 </Button>
                             )}

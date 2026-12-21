@@ -82,10 +82,25 @@ class TestTheRoutesAnswerFixed400s:
         event = {"requestContext": {"http": {"method": "GET"}},
                  "pathParameters": {"databaseId": "db-one", "assetId": "asset1"},
                  "queryStringParameters": {"status": "FAILED", "excludeStatus": "FAILED"}}
-        with patch(f"{MOD}.get_executions") as listing:
+        with patch.object(le, "claims_and_roles", {"tokens": ["u1"]}), \
+                patch(f"{MOD}.CasbinEnforcer", return_value=_allow_all()), \
+                patch(f"{MOD}.get_executions") as listing:
             response = le.handle_get_request(event)
         assert response["statusCode"] == 400
         assert json.loads(response["body"])["message"] == em.EXCLUDE_STATUS_CONFLICT_MESSAGE
+        listing.assert_not_called()
+
+    def test_the_asset_route_checks_api_access_first(self):
+        event = {"requestContext": {"http": {"method": "GET"}},
+                 "pathParameters": {"databaseId": "db-one", "assetId": "asset1"},
+                 "queryStringParameters": {"excludeStatus": "NOPE"}}
+        refused = MagicMock()
+        refused.enforceAPI.return_value = False
+        with patch.object(le, "claims_and_roles", {"tokens": ["u1"]}), \
+                patch(f"{MOD}.CasbinEnforcer", return_value=refused), \
+                patch(f"{MOD}.get_executions") as listing:
+            response = le.handle_get_request(event)
+        assert response["statusCode"] == 403
         listing.assert_not_called()
 
 
@@ -161,6 +176,14 @@ def _ids(rows):
     return [r["workflowExecutionId"] for r in rows]
 
 
+def _with_cursor(message):
+    """The message with its opaque NextToken replaced by the cursor inside it: two tokens for the
+    same cursor differ byte for byte, so listings are compared on where they resume."""
+    if "NextToken" not in message:
+        return message
+    return dict(message, NextToken=_decode(message["NextToken"]))
+
+
 @pytest.mark.unit
 class TestAssetListExclusion:
     def test_without_the_parameter_the_walk_reads_no_main_row_early(self):
@@ -233,7 +256,7 @@ class TestAssetListExclusion:
             [{"Items": rows}], statuses,
             {"pageSize": page_size, "excludeStatus": "SKIPPED",
              "filterStartDate": PINNED_START_DATE}, refused=refused)
-        assert excluded == plain
+        assert _with_cursor(excluded) == _with_cursor(plain)
         assert excluded_handed == plain_handed
         assert not set(plain_handed) & refused
 
@@ -349,11 +372,19 @@ class TestGlobalListExclusion:
         with patch(f"{MOD}.dynamodb") as ddb, \
                 patch(f"{MOD}.CasbinEnforcer", return_value=_allow_all()):
             ddb.Table.return_value = table
-            le.get_global_executions({}, {"status": "FAILED"})
+            # includeSystem=true leaves out the system-run term (#1121), so these compare the query
+            # with and without the other filters only.
+            le.get_global_executions({}, {"status": "FAILED", "includeSystem": "true"})
             with_status = table.query.call_args.kwargs
-            le.get_global_executions({}, {})
+            le.get_global_executions({}, {"includeSystem": "true"})
             plain = table.query.call_args.kwargs
+            le.get_global_executions({}, {})
+            default = table.query.call_args.kwargs
         assert "FilterExpression" not in plain
+        # By default the only term is the system-run one, never a status exclusion.
+        from boto3.dynamodb.conditions import ConditionExpressionBuilder
+        built = ConditionExpressionBuilder().build_expression(default["FilterExpression"])
+        assert set(built.attribute_name_placeholders.values()) == {"isSystem"}
         assert with_status["FilterExpression"].get_expression()["operator"] == "="
 
     @mock_aws
@@ -385,7 +416,7 @@ class TestGlobalListExclusion:
                             {}, dict(query, filterStartDate="2026-01-01T00:00:00Z"))
                     message = json.loads(response["body"])["message"]
                     token = message.get("NextToken")
-                    pages.append((_ids(message["Items"]), token))
+                    pages.append((_ids(message["Items"]), _decode(token) if token else None))
                     if not token:
                         return pages
 

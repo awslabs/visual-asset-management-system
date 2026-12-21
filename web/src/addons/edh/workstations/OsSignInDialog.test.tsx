@@ -19,7 +19,7 @@ jest.mock("../../../features/orchestration/components/ToastProvider", () => ({
     useToast: () => mockToast,
 }));
 
-const PASSWORD = "winpw-" + "x".repeat(12);
+const PASSWORD = "winpw-" + "x".repeat(12); // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 const SIGN_IN = {
     sessionId: "s-6",
     osFamily: "windows",

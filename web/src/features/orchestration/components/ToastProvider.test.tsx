@@ -4,7 +4,7 @@
  */
 
 import React from "react";
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, act, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ToastProvider, useToast, toastErrorMessage } from "./ToastProvider";
 
@@ -143,6 +143,313 @@ describe("ToastProvider", () => {
         expect(region).toHaveStyle({ position: "fixed", top: "20px", right: "20px" });
         // Cloudscape groups the stack; presence of the group proves Flashbar rendered it.
         expect(region.querySelector('[role="group"]')).toBeTruthy();
+    });
+
+    it("returns the id of the toast on screen for a collapsed repeat (#2030)", async () => {
+        const ids: string[] = [];
+        const IdRaiser: React.FC = () => {
+            const toast = useToast();
+            return (
+                <>
+                    <button
+                        onClick={() =>
+                            ids.push(
+                                toast.error("Archive failed", { description: "403 Forbidden" })
+                            )
+                        }
+                    >
+                        raise
+                    </button>
+                    <button onClick={() => toast.dismiss(ids[ids.length - 1])}>
+                        dismiss-latest
+                    </button>
+                </>
+            );
+        };
+        renderWithProvider(<IdRaiser />);
+        await userEvent.click(screen.getByText("raise"));
+        await userEvent.click(screen.getByText("raise"));
+
+        expect(screen.getAllByRole("alert")).toHaveLength(1);
+        expect(ids[1]).toBe(ids[0]);
+        // A caller that dismisses its own toast by the id it was given dismisses the one on screen.
+        await userEvent.click(screen.getByText("dismiss-latest"));
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("starts no dismiss timer for a collapsed repeat (#2030)", () => {
+        jest.useFakeTimers();
+        const setTimeoutSpy = jest.spyOn(global, "setTimeout");
+        renderWithProvider(<Raiser />);
+        act(() => {
+            screen.getByText("raise-error").click();
+        });
+        act(() => {
+            screen.getByText("raise-error").click();
+        });
+
+        // One 8 s error window, for the one toast on screen.
+        expect(setTimeoutSpy.mock.calls.filter(([, ms]) => ms === 8000)).toHaveLength(1);
+        setTimeoutSpy.mockRestore();
+    });
+
+    describe("focus (#1085)", () => {
+        // Cloudscape moves focus to a new alert with CSS.escape, which jsdom does not provide.
+        beforeAll(() => {
+            const g = globalThis as any;
+            if (!g.CSS?.escape) {
+                g.CSS = {
+                    ...(g.CSS ?? {}),
+                    escape: (value: string) => value.replace(/["\\]/g, "\\$&"),
+                };
+            }
+        });
+
+        const raise = (label: string) => {
+            const button = screen.getByText(label);
+            act(() => {
+                button.focus();
+                button.click();
+            });
+            return button;
+        };
+
+        it("returns focus to the control the user was on when a focused error toast hides itself", () => {
+            jest.useFakeTimers();
+            renderWithProvider(<Raiser />);
+            raise("raise-success");
+            const raiseError = raise("raise-error");
+
+            // Cloudscape moves focus to an alert added while another toast is showing.
+            act(() => {
+                jest.advanceTimersByTime(600);
+            });
+            expect(screen.getByRole("alert")).toContainElement(
+                document.activeElement as HTMLElement
+            );
+
+            act(() => {
+                jest.advanceTimersByTime(8_000);
+            });
+            expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+            expect(document.activeElement).toBe(raiseError);
+        });
+
+        it("returns focus when a caller dismisses the focused toast by id", () => {
+            jest.useFakeTimers();
+            renderWithProvider(<Raiser />);
+            raise("raise-success");
+            const raiseError = raise("raise-error");
+            act(() => {
+                jest.advanceTimersByTime(600);
+            });
+            expect(screen.getByRole("alert")).toContainElement(
+                document.activeElement as HTMLElement
+            );
+
+            // dismissAll is a caller's dismissal; focus is not left on the page body.
+            act(() => {
+                screen.getByText("dismiss-all").click();
+            });
+            expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+            expect(document.activeElement).toBe(raiseError);
+        });
+
+        it("leaves the close button's focus move to Cloudscape", () => {
+            jest.useFakeTimers();
+            renderWithProvider(<Raiser />);
+            raise("raise-success");
+            raise("raise-error");
+            act(() => {
+                jest.advanceTimersByTime(600);
+            });
+
+            fireEvent.click(screen.getByRole("button", { name: /dismiss error notification/i }));
+            act(() => {
+                jest.advanceTimersByTime(10);
+            });
+            // Cloudscape moves focus to the next toast's close button, not back to the page.
+            expect(document.activeElement).toBe(
+                screen.getByRole("button", { name: /dismiss success notification/i })
+            );
+        });
+    });
+
+    // #1085 with other toasts on screen. Cloudscape animates a removed toast out (its node stays on the
+    // page for the exit) unless motion is reduced, so each case runs both ways.
+    describe.each([
+        ["motion on", false],
+        ["reduced motion", true],
+    ])("focus with other toasts on screen (%s)", (_mode, reducedMotion) => {
+        const ids: Record<string, string> = {};
+        let noteCount = 0;
+        const StackRaiser: React.FC = () => {
+            const toast = useToast();
+            return (
+                <>
+                    <button
+                        onClick={() =>
+                            (ids.error = toast.error("Archive failed", {
+                                description: "403 Forbidden",
+                            }))
+                        }
+                    >
+                        raise-error
+                    </button>
+                    <button onClick={() => (ids.success = toast.success("Archived"))}>
+                        raise-success
+                    </button>
+                    <button onClick={() => toast.warning("Pinned", { duration: 0 })}>
+                        raise-pinned
+                    </button>
+                    <button onClick={() => toast.info("Heads up")}>raise-info</button>
+                    <button onClick={() => toast.info(`Note ${++noteCount}`)}>raise-note</button>
+                    <button onClick={() => toast.dismiss(ids.error)}>dismiss-error-by-id</button>
+                    <button onClick={() => toast.dismissAll()}>dismiss-all</button>
+                    <button>elsewhere</button>
+                </>
+            );
+        };
+
+        beforeAll(() => {
+            const g = globalThis as any;
+            if (!g.CSS?.escape) {
+                g.CSS = {
+                    ...(g.CSS ?? {}),
+                    escape: (value: string) => value.replace(/["\\]/g, "\\$&"),
+                };
+            }
+        });
+        beforeEach(() => {
+            jest.useFakeTimers();
+            noteCount = 0;
+            if (reducedMotion) document.body.classList.add("awsui-motion-disabled");
+            renderWithProvider(<StackRaiser />);
+        });
+        afterEach(() => {
+            document.body.classList.remove("awsui-motion-disabled");
+        });
+
+        // A toast's text inside the stack (a status toast's text is also in Cloudscape's announcer).
+        const inStack = (text: string) =>
+            within(screen.getByLabelText("Notifications")).getByText(text);
+        const tick = (ms: number) =>
+            act(() => {
+                jest.advanceTimersByTime(ms);
+            });
+        // A click from the keyboard user's point of view: the control has focus as it is pressed.
+        const press = (label: string) => {
+            const button = screen.getByText(label);
+            act(() => {
+                button.focus();
+                button.click();
+            });
+            return button;
+        };
+        // A toast raised by the page, with focus left where it is.
+        const raiseInBackground = (label: string) =>
+            act(() => {
+                screen.getByText(label).click();
+            });
+        // Raise the error while another toast shows, and let Cloudscape move focus into it.
+        const errorTakesFocus = () => {
+            const control = press("raise-error");
+            tick(600);
+            expect(screen.getByRole("alert")).toContainElement(
+                document.activeElement as HTMLElement
+            );
+            return control;
+        };
+
+        it("returns focus when the focused error's timer ends while a pinned toast stays", () => {
+            press("raise-pinned");
+            const control = errorTakesFocus();
+
+            tick(8_000);
+            tick(500);
+            expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+            expect(inStack("Pinned")).toBeInTheDocument();
+            expect(document.activeElement).toBe(control);
+
+            // Nothing moves focus later, when the stack next renders.
+            raiseInBackground("raise-info");
+            tick(10);
+            expect(document.activeElement).toBe(control);
+        });
+
+        it("returns focus when the focused error's timer ends while a later toast stays", () => {
+            press("raise-success");
+            const control = errorTakesFocus();
+            tick(3_400);
+            raiseInBackground("raise-info"); // on screen until 9 s; the error leaves at 8 s
+
+            tick(4_000);
+            tick(500);
+            expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+            expect(inStack("Heads up")).toBeInTheDocument();
+            expect(document.activeElement).toBe(control);
+        });
+
+        it("returns focus when the page dismisses the focused error by id while a toast stays", () => {
+            press("raise-pinned");
+            const control = errorTakesFocus();
+
+            raiseInBackground("dismiss-error-by-id");
+            tick(500);
+            expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+            expect(inStack("Pinned")).toBeInTheDocument();
+            expect(document.activeElement).toBe(control);
+        });
+
+        it("after the close button moves focus to the next toast, returns focus when that one leaves", () => {
+            press("raise-success");
+            const control = errorTakesFocus();
+
+            fireEvent.click(screen.getByRole("button", { name: /dismiss error notification/i }));
+            tick(200);
+            expect(document.activeElement).toBe(
+                screen.getByRole("button", { name: /dismiss success notification/i })
+            );
+
+            tick(5_000); // the success toast's 5 s window ends; the stack is empty
+            expect(screen.queryByText("Archived")).not.toBeInTheDocument();
+            expect(document.activeElement).toBe(control);
+        });
+
+        it("returns focus when the cap drops the focused error", () => {
+            press("raise-pinned");
+            const control = errorTakesFocus();
+            // Four more toasts: the cap of four drops the pinned toast, then the error.
+            for (let i = 0; i < 4; i++) raiseInBackground("raise-note");
+            tick(500);
+
+            expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+            expect(inStack("Note 4")).toBeInTheDocument();
+            expect(document.activeElement).toBe(control);
+        });
+
+        it("returns focus when dismissAll clears three toasts", () => {
+            press("raise-success");
+            const control = errorTakesFocus();
+            raiseInBackground("raise-info");
+
+            raiseInBackground("dismiss-all");
+            tick(500);
+            expect(screen.queryByLabelText("Notifications")).not.toBeInTheDocument();
+            expect(document.activeElement).toBe(control);
+        });
+
+        it("leaves focus where the user moved it", () => {
+            press("raise-pinned");
+            errorTakesFocus();
+            const elsewhere = screen.getByText("elsewhere");
+            act(() => elsewhere.focus());
+
+            tick(8_000);
+            tick(500);
+            expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+            expect(document.activeElement).toBe(elsewhere);
+        });
     });
 
     it("degrades to a no-op outside a provider rather than throwing", async () => {

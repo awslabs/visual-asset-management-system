@@ -25,9 +25,6 @@ from backend.tests.handlers.addon.edh.edhRowWriteTestSupport import (
 from backend.backend.handlers.addon.edh.common.edhIdentity import edh_uid_for
 import backend.backend.handlers.addon.edh.edhAdminService as service
 
-NOW = datetime.now(timezone.utc)
-RECENT = (NOW - timedelta(minutes=5)).isoformat()
-OLD = (NOW - timedelta(hours=5)).isoformat()
 BOOTSTRAP_LAUNCH = "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a"
 
 
@@ -40,22 +37,35 @@ EDH_SESSIONS = [
     edh_desktop("s-4", edh_uid_for("erin"), "pending", session_name=edh_session_name(BOOTSTRAP_LAUNCH)),
 ]
 
-SECRET_NAME = "vams/edh-session/b-1"
+SECRET_NAME = "vams/edh-session/b-1"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 CLEARED_KEY = dict(bootstrap.CLEARED_KEY_ATTRIBUTES)
 CLEARED_ALL = {**CLEARED_KEY, **bootstrap.CLEARED_SECRET_ATTRIBUTES}
 
 
+def _recent():
+    """Five minutes before the call: inside the 15-minute creating grace and the 120-minute stale
+    cutoff. Taken when a test builds its rows, never at import, because the service compares it with
+    its own clock when the test runs, and a worker may reach this file long after collecting it."""
+    return (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+
+
+def _old():
+    """Five hours before the call: past the creating grace and the stale cutoff."""
+    return (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
+
+
 def _rows():
+    recent, old = _recent(), _old()
     launch = session_row(bootstrapId=BOOTSTRAP_LAUNCH, userId="erin", edhUid=edh_uid_for("erin"),
-                         name="fresh", state="CREATING", edhState=None, connectionAvailable=False, updatedAt=RECENT)
+                         name="fresh", state="CREATING", edhState=None, connectionAvailable=False, updatedAt=recent)
     launch.pop("sessionId")
     return [
         session_row(bootstrapId="b-1", sessionId="s-1", userId="alice", edhUid="vowner1", name="cad-1",
-                    imageId="7", osFamily="linux", instanceType="g4dn.xlarge", updatedAt=RECENT),
+                    imageId="7", osFamily="linux", instanceType="g4dn.xlarge", updatedAt=recent),
         session_row(bootstrapId="b-9", sessionId="s-9", userId="bob", edhUid="vowner9", name="orphan",
-                    imageId="8", osFamily="windows", instanceType="g5.xlarge", updatedAt=OLD),
+                    imageId="8", osFamily="windows", instanceType="g5.xlarge", updatedAt=old),
         session_row(bootstrapId="b-6", sessionId="s-6", userId="dave", edhUid="vowner6", name="parked",
-                    state="STOPPED", edhState="stopped", connectionAvailable=False, updatedAt=RECENT),
+                    state="STOPPED", edhState="stopped", connectionAvailable=False, updatedAt=recent),
         session_row(bootstrapId="b-0", sessionId="s-0", userId="zoe", edhUid="vowner0", name="gone",
                     state="DELETED", connectionAvailable=False),
         launch,
@@ -247,6 +257,25 @@ class TestStaleInstances:
         assert response["statusCode"] == 400
         assert fakes.edh.calls == []
 
+    @pytest.mark.parametrize("value", ["525601", str(10 ** 10)])
+    def test_an_idle_minutes_value_above_a_year_is_400(self, monkeypatch, value):
+        fakes = install_admin_fakes(monkeypatch, edh=_client())
+
+        response = fakes.module.lambda_handler(make_event("GET", STALE_PATH, query={"idleMinutes": value}), {})
+
+        assert response["statusCode"] == 400
+        assert response_body(response)["message"] == "idleMinutes must be at most 525600"
+        assert fakes.edh.calls == []
+
+    def test_the_largest_idle_minutes_value_is_accepted(self, monkeypatch):
+        fakes = install_admin_fakes(monkeypatch, edh=_client(), rows=_rows())
+
+        response = fakes.module.lambda_handler(
+            make_event("GET", STALE_PATH, query={"idleMinutes": "525600"}), {})
+
+        assert response["statusCode"] == 200
+        assert response_body(response)["idleMinutes"] == 525600
+
     def test_null_query_parameters_on_a_rest_event_use_the_default(self, monkeypatch):
         fakes = install_admin_fakes(monkeypatch, edh=_client(), rows=_rows())
 
@@ -293,6 +322,57 @@ class TestStopAndDeactivate:
         body = response_body(response)
         assert (body["sessionId"], body["state"], body["userId"]) == ("s-1", "STOPPED", "alice")
 
+    @pytest.mark.parametrize("state", ["pending", "placing"])
+    def test_stop_of_a_desktop_edh_has_not_placed_is_409_and_calls_nothing(self, monkeypatch, state):
+        # No instance yet: EDH would refuse the stop, so the admin is told to deactivate instead.
+        fakes = install_admin_fakes(
+            monkeypatch, edh=_client([edh_desktop("s-1", "vowner1", state)]), rows=_rows())
+
+        response = fakes.module.lambda_handler(
+            make_event("POST", instance_path("s-1", "stop"), path_params={"sessionId": "s-1"}), {})
+
+        assert response["statusCode"] == 409
+        assert response_body(response)["message"] == (
+            "This workstation has not been placed yet. Deactivate it instead.")
+        assert fakes.edh.calls_to("stop_desktop") == []
+        fakes.table.update_item.assert_not_called()
+
+    def test_the_list_flags_the_launch_the_stop_would_refuse(self, monkeypatch):
+        sessions = [edh_desktop("s-1", "vowner1", "pending"),
+                    edh_desktop("s-2", "vowner2", "pending", instance_id="i-0abc"),
+                    edh_desktop("s-3", "vowner3", "running")]
+        fakes = install_admin_fakes(monkeypatch, edh=_client(sessions), rows=_rows())
+
+        response = fakes.module.lambda_handler(make_event("GET", INSTANCES_PATH), {})
+
+        flags = {item["sessionId"]: item["unplacedLaunch"] for item in response_body(response)["Items"]}
+        assert flags["s-1"] is True
+        assert flags["s-2"] is False
+        assert flags["s-3"] is False
+
+    def test_stop_of_a_pending_desktop_that_has_an_instance_is_still_sent_to_edh(self, monkeypatch):
+        # A resumed desktop is pending again but keeps its instance: EDH can carry that stop out.
+        fakes = install_admin_fakes(
+            monkeypatch,
+            edh=_client([edh_desktop("s-1", "vowner1", "pending", instance_id="i-0abc")]),
+            rows=_rows())
+
+        response = fakes.module.lambda_handler(
+            make_event("POST", instance_path("s-1", "stop"), path_params={"sessionId": "s-1"}), {})
+
+        assert response["statusCode"] == 200
+        assert fakes.edh.calls_to("stop_desktop") == [("vowner1", "s-1")]
+
+    def test_deactivate_of_a_desktop_edh_has_not_placed_is_allowed(self, monkeypatch):
+        fakes = install_admin_fakes(
+            monkeypatch, edh=_client([edh_desktop("s-1", "vowner1", "pending")]), rows=_rows())
+
+        response = fakes.module.lambda_handler(
+            make_event("POST", instance_path("s-1", "deactivate"), path_params={"sessionId": "s-1"}), {})
+
+        assert response["statusCode"] == 200
+        assert fakes.edh.calls_to("delete_desktop") == [(ec.EDH_SERVICE_ACTOR_UID, "s-1")]
+
     def test_deactivate_deletes_in_edh_as_the_service_actor_and_marks_the_row_deleted(self, monkeypatch):
         fakes = install_admin_fakes(monkeypatch, edh=_client(), rows=_rows())
 
@@ -313,7 +393,7 @@ class TestStopAndDeactivate:
         # start, and one it deletes cannot be started again, so the owner's next start is not held off.
         _install_revoke(monkeypatch)
         rows = _keyed_rows() if keyed else _rows()
-        next(row for row in rows if row["bootstrapId"] == "b-1")["startRequestedAt"] = RECENT
+        next(row for row in rows if row["bootstrapId"] == "b-1")["startRequestedAt"] = _recent()
         fakes = install_admin_fakes(monkeypatch, edh=_client(), rows=rows)
 
         response = fakes.module.lambda_handler(
@@ -383,7 +463,7 @@ class TestStopAndDeactivate:
 
     def test_an_old_creating_launch_edh_does_not_list_is_deactivated_locally(self, monkeypatch):
         rows = _rows()
-        rows[-1]["updatedAt"] = OLD
+        rows[-1]["updatedAt"] = _old()
         fakes = install_admin_fakes(monkeypatch, edh=_client([]), rows=rows)
 
         response = fakes.module.lambda_handler(
@@ -445,6 +525,22 @@ class TestStopAndDeactivate:
         assert response["statusCode"] == 404
         assert fakes.edh.calls_to("stop_desktop") == []
 
+    @pytest.mark.parametrize("action", ["stop", "deactivate"])
+    def test_a_caller_limited_to_one_os_family_gets_one_answer_for_an_unknown_and_a_refused_session(
+            self, monkeypatch, action):
+        # The role may act on Windows workstations only; s-1 is a Linux one.
+        def windows_only(obj, act):
+            return obj.get("edhOsFamily") == "windows"
+        answers = []
+        for identifier in ("s-1", "nope"):
+            fakes = install_admin_fakes(monkeypatch, edh=_client(), rows=_rows(), enforce=windows_only)
+            response = fakes.module.lambda_handler(
+                make_event("POST", instance_path(identifier, action), path_params={"sessionId": identifier}), {})
+            answers.append((response["statusCode"], response_body(response)))
+            assert fakes.edh.calls_to("stop_desktop") == []
+        assert answers[0] == answers[1]
+        assert answers[0][0] == 403
+
     def test_a_tier_2_denial_is_403_before_any_edh_action(self, monkeypatch):
         fakes = install_admin_fakes(monkeypatch, edh=_client(), rows=_rows(), enforce=lambda obj, act: False)
 
@@ -505,7 +601,7 @@ class TestStopAndDeactivateRevokeTheCredential:
         assert revoke.call_args.kwargs == {"delete_secret": False, "actor": ADMIN}
         # The revoke is handed the row's stored key: the state write itself touches no credential
         # attribute, so a key the revoke could not take back stays on the row for the sweep to find.
-        assert revoke.rows_seen[-1]["apiKeyId"] == "key-b-1"
+        assert revoke.rows_seen[-1]["apiKeyId"] == "key-b-1"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         # The state lands first, then the cleared key attributes; the container's name stays.
         assert update_attribute_sets(fakes) == [{"state", "connectionAvailable", "stopRequestedAt"}, set(CLEARED_KEY)]
         assert written_values(fakes, "state") == ["STOPPED"]
@@ -610,7 +706,7 @@ class TestStopAndDeactivateRevokeTheCredential:
         lagging, current = _keyed_rows(), _keyed_rows()
         for row in current:
             if row["bootstrapId"] == bootstrap_id:
-                row.update(apiKeyId="key-fresh", secretName=f"vams/edh-session/{bootstrap_id}")
+                row.update(apiKeyId="key-fresh", secretName=f"vams/edh-session/{bootstrap_id}")  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         fakes = install_admin_fakes(monkeypatch, edh=_client(), rows=lagging)
         _lagging_reads(fakes, lagging, current)
 
@@ -619,7 +715,7 @@ class TestStopAndDeactivateRevokeTheCredential:
 
         assert response["statusCode"] == 200
         assert revoke.rows_seen, "the credential the row holds was not taken back"
-        assert revoke.rows_seen[-1]["apiKeyId"] == "key-fresh"
+        assert revoke.rows_seen[-1]["apiKeyId"] == "key-fresh"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     def test_a_session_without_a_row_has_no_credential_to_revoke(self, monkeypatch):
         revoke = _install_revoke(monkeypatch)
@@ -658,7 +754,7 @@ class TestStopAndDeactivateSignOutEveryKeyOfTheDesktop:
                              ("key-b-9", "temporary-session-edh-b-9")):
             keys.seed(key_id, name, user_id="alice", expires_at="2099-01-01T00:00:00Z",
                       created_at="2026-09-28T12:00:00Z")
-        secrets.seed(SECRET_NAME, '{"apiKey": "vams_key-b-1"}')
+        secrets.seed(SECRET_NAME, '{"apiKey": "vams_key-b-1"}')  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         for name, value in (("lambda_client", keys), ("secretsmanager_client", secrets),
                             ("log_auth_changes", MagicMock())):
             monkeypatch.setattr(bootstrap, name, value)

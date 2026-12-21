@@ -897,6 +897,93 @@ class TestPipelineEnd:
         assert failure.call_args.kwargs["cause"] == "Essential container in task exited"
         assert out == event
 
+    def test_a_lambda_error_document_reports_its_message_not_the_stack_trace(self):
+        # #1155: a Lambda function error carries a JSON document with a stack trace; the waiting task
+        # gets the message, not the document cut at a character limit.
+        mod = self._load()
+        document = json.dumps({"errorMessage": "The photograph is larger than the limit",
+                               "errorType": "Exception",
+                               "stackTrace": ["  File \"/var/task/constructPipeline.py\", line 9"]})
+        event = {"jobName": "ImageTo3dJob_x", "externalSfnTaskToken": "tok-123",
+                 "error": {"Error": "Exception", "Cause": document}}
+        failure = MagicMock()
+        with patch.object(mod.sfn, "send_task_failure", failure):
+            mod.lambda_handler(event, MagicMock())
+        cause = failure.call_args.kwargs["cause"]
+        assert cause == "The photograph is larger than the limit"
+        assert "stackTrace" not in cause and "/var/task" not in cause
+
+    def test_a_plain_cause_is_bounded_and_a_missing_one_gets_the_default(self):
+        mod = self._load()
+        assert mod.failure_cause({"Cause": "x" * 1000}) == "x" * 256
+        assert mod.failure_cause({"Error": "States.TaskFailed"}) == mod.DEFAULT_CAUSE
+        assert mod.failure_cause({"Cause": "  "}) == mod.DEFAULT_CAUSE
+
+    def test_a_batch_state_timeout_names_the_queue_wait(self):
+        # The Batch state's own bound ends a job that waited for GPU capacity; Step Functions gives
+        # that States.Timeout no cause, so the waiting task gets one that says what the limit counts.
+        mod = self._load()
+        event = {
+            "jobName": "ImageTo3dJob_x",
+            "externalSfnTaskToken": "tok-123",
+            "error": {"Error": "States.Timeout"},
+        }
+        success, failure = MagicMock(), MagicMock()
+        with patch.object(mod.sfn, "send_task_success", success), \
+                patch.object(mod.sfn, "send_task_failure", failure):
+            mod.lambda_handler(event, MagicMock())
+        success.assert_not_called()
+        assert failure.call_args.kwargs["error"] == "States.Timeout"
+        assert "AWS Batch queue" in failure.call_args.kwargs["cause"]
+        assert failure.call_args.kwargs["cause"] == mod.STATE_TIMEOUT_CAUSE
+
+    def test_a_batch_state_timeout_ends_the_runs_job_on_every_queue(self):
+        # Step Functions ends the .sync job at the state's bound; pipelineEnd ends it too, as a
+        # backup, so a queued GPU job does not start after the run has failed.
+        mod = self._load()
+        event = {"jobName": "ImageTo3dJob_x", "externalSfnTaskToken": "tok-123",
+                 "error": {"Error": "States.Timeout"}}
+        listings = {
+            "general": {"jobSummaryList": [{"jobId": "j-old", "status": "FAILED"},
+                                           {"jobId": "j-queued", "status": "RUNNABLE"}]},
+            "large-gpu": {"jobSummaryList": [{"jobId": "j-running", "status": "RUNNING"}]},
+        }
+        batch = MagicMock()
+        batch.list_jobs.side_effect = lambda jobQueue, filters: listings[jobQueue]
+        failure = MagicMock()
+        with patch.object(mod, "batch", batch), \
+                patch.object(mod, "BATCH_JOB_QUEUES", ["general", "large-gpu"]), \
+                patch.object(mod.sfn, "send_task_failure", failure):
+            mod.lambda_handler(event, MagicMock())
+        assert all(c.kwargs["filters"] == [{"name": "JOB_NAME", "values": ["ImageTo3dJob_x"]}]
+                   for c in batch.list_jobs.call_args_list)
+        assert sorted(c.kwargs["jobId"] for c in batch.terminate_job.call_args_list) == [
+            "j-queued", "j-running"]
+        failure.assert_called_once()
+
+    def test_another_failure_ends_no_job(self):
+        mod = self._load()
+        event = {"jobName": "ImageTo3dJob_x", "externalSfnTaskToken": "tok-123",
+                 "error": {"Error": "States.TaskFailed", "Cause": "exit 1"}}
+        batch = MagicMock()
+        with patch.object(mod, "batch", batch), patch.object(mod, "BATCH_JOB_QUEUES", ["general"]), \
+                patch.object(mod.sfn, "send_task_failure", MagicMock()):
+            mod.lambda_handler(event, MagicMock())
+        batch.list_jobs.assert_not_called()
+        batch.terminate_job.assert_not_called()
+
+    def test_a_failed_job_lookup_still_reports_the_timeout(self):
+        mod = self._load()
+        event = {"jobName": "ImageTo3dJob_x", "externalSfnTaskToken": "tok-123",
+                 "error": {"Error": "States.Timeout"}}
+        batch = MagicMock()
+        batch.list_jobs.side_effect = RuntimeError("throttled")
+        failure = MagicMock()
+        with patch.object(mod, "batch", batch), patch.object(mod, "BATCH_JOB_QUEUES", ["general"]), \
+                patch.object(mod.sfn, "send_task_failure", failure):
+            mod.lambda_handler(event, MagicMock())
+        assert failure.call_args.kwargs["cause"] == mod.STATE_TIMEOUT_CAUSE
+
     def test_truncates_an_oversized_error_and_cause(self):
         mod = self._load()
         event = {
@@ -907,7 +994,7 @@ class TestPipelineEnd:
         with patch.object(mod.sfn, "send_task_failure", failure):
             mod.lambda_handler(event, MagicMock())
         assert len(failure.call_args.kwargs["error"]) == 256
-        assert len(failure.call_args.kwargs["cause"]) == 32000
+        assert len(failure.call_args.kwargs["cause"]) == 256
 
     def test_no_token_sends_nothing(self):
         mod = self._load()

@@ -133,14 +133,13 @@ def relative_subdir_of(input_key, asset_id):
     An asset key is sliced at the threaded assetId segment. A chained workflow step's input is the
     prior step's output, `pipelines/{pipelineId}/{jobName}/output/{executionId}/files/{relative}/{name}`,
     which carries no assetId: its directory within the asset is the segments between that `files`
-    marker and the file name. A key of neither shape raises OutputNameError, so the run is refused
-    before any compute instead of writing its output at the asset root."""
-    parts = [p for p in str(input_key or "").split("/") if p]
+    marker and the file name. Empty segments are kept: `{assetId}//part.step` is in the empty-named
+    folder ('/'). A key of neither shape raises OutputNameError, so the run is refused before any
+    compute instead of writing its output at the asset root."""
+    parts = str(input_key or "").split("/")
     if asset_id and asset_id in parts:
-        inner = parts[parts.index(asset_id) + 1:-1]
-        return "/".join(inner) + "/" if inner else ""
+        return "".join(p + "/" for p in parts[parts.index(asset_id) + 1:-1])
     for i in range(len(parts) - 3):
-        if parts[i] == "output" and parts[i + 2] == "files":
-            inner = parts[i + 3:-1]
-            return "/".join(inner) + "/" if inner else ""
+        if parts[i] == "output" and parts[i + 1] and parts[i + 2] == "files":
+            return "".join(p + "/" for p in parts[i + 3:-1])
     raise OutputNameError("The input file's folder within its asset cannot be determined from its key")

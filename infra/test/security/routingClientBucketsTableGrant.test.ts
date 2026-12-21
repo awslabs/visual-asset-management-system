@@ -19,12 +19,13 @@
  * `AWS::Lambda::Function` whose `Handler` names one of those modules — across every nested stack,
  * whatever builder created it — and its role's policies (inline, attached and managed) must carry a
  * `dynamodb:Query` statement on the `S3AssetBucketsStorageTable`. The add-on handlers exist only when
- * their add-ons are enabled, so the assembly is synthesized with both add-ons on.
+ * their add-ons are enabled, so the assembly is synthesized with the Physna, Garnet and Miris add-ons on.
  */
 
 import * as fs from "fs";
 import * as path from "path";
 import { synthTemplate, SynthResult, Resource } from "../support/templateSynth";
+import { MIRIS_TEST_SECRET_ARN } from "../addon/mirisUploadHarness";
 
 const RATCHET = path.join(
     __dirname,
@@ -53,13 +54,15 @@ function routingHandlerModules(): string[] {
 
 /**
  * Modules in the list that are imported by other handlers rather than deployed as a Lambda of their
- * own: no `Handler` names them, so there is nothing to assert for them here.
+ * own: no `Handler` names them, so there is nothing to assert for them here. The compliance store's
+ * S3 calls run in the Lambdas that evaluate (evaluate service, trigger, cascade executor), whose
+ * shared `grantEvaluationEngineReads` grants read on the buckets table.
  */
-const LIBRARY_MODULES = new Set(["physnaCommon"]);
+const LIBRARY_MODULES = new Set(["physnaCommon", "complianceEvaluationStore"]);
 
 const synth = (): SynthResult =>
     synthTemplate("commercial", {
-        mutateKey: "routing-client-grants-addons-on",
+        mutateKey: "routing-client-grants-addons-on-with-miris",
         mutate: (c) => {
             c.app.addons.usePhysnaSync.enabled = true;
             c.app.addons.usePhysnaSync.tenantId = "11111111-2222-3333-4444-555555555555";
@@ -68,6 +71,11 @@ const synth = (): SynthResult =>
             c.app.addons.useGarnetFramework.garnetApiToken = "token";
             c.app.addons.useGarnetFramework.garnetIngestionQueueSqsUrl =
                 "https://sqs.us-east-1.amazonaws.com/123456789012/garnet-ingest";
+            c.app.webUi.allowUnsafeEvalFeatures = true;
+            Object.assign(c.app.addons.useMirisStreaming, {
+                enabled: true,
+                apiKeySecretArn: MIRIS_TEST_SECRET_ARN,
+            });
         },
     });
 
@@ -97,6 +105,19 @@ function statementsForRole(s: SynthResult, stack: string, roleLogicalId: string)
         if (r.type === "AWS::IAM::Role" && r.logicalId === roleLogicalId) {
             for (const p of r.properties.Policies ?? [])
                 out.push(...(p.PolicyDocument?.Statement ?? []));
+            // A customer managed policy the role names in ManagedPolicyArns carries no Roles.
+            const attached = new Set(
+                ((r.properties.ManagedPolicyArns ?? []) as any[]).map((arn) => arn?.Ref)
+            );
+            for (const managed of inStack) {
+                if (
+                    managed.type === "AWS::IAM::ManagedPolicy" &&
+                    attached.has(managed.logicalId) &&
+                    !JSON.stringify(managed.properties.Roles ?? []).includes(roleLogicalId)
+                ) {
+                    out.push(...(managed.properties.PolicyDocument?.Statement ?? []));
+                }
+            }
         }
     }
     return out;

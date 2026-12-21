@@ -25,24 +25,19 @@ export function isRequestBlocked(error: unknown): boolean {
     return error instanceof ApiError && error.status === 403 && error.body?.blockedBy === "waf";
 }
 
-/**
- * Message for a request that never produced a readable response. `fetch` rejects with a
- * TypeError ("Failed to fetch", "NetworkError when attempting to fetch resource.", "Load failed")
- * when the network fails or the browser drops the response, for example when a web ACL also
- * blocks a cross-origin request's CORS preflight.
- */
-export const NETWORK_FAILURE_MESSAGE =
-    "The request could not reach the service. It may have been blocked by a firewall or the network.";
-
-/** Whether an error is a request that never reached the service or whose response was dropped. */
-export function isNetworkFailure(error: unknown): boolean {
-    return error instanceof TypeError;
-}
+export { NETWORK_FAILURE_MESSAGE, isNetworkFailure } from "./networkFailure";
 
 interface ApiClientOptions {
     queryStringParameters?: Record<string, string>;
     body?: any;
     headers?: Record<string, string>;
+    /** Aborts the request in flight. */
+    signal?: AbortSignal;
+    /**
+     * How many times a 503 is asked again, each time after the server's Retry-After (default 2s).
+     * Only a request that names it waits: other 503s are surfaced at once.
+     */
+    retryUnavailable?: number;
 }
 
 type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
@@ -150,7 +145,19 @@ class ApiClient {
         // Resolve every path relative to the stage-inclusive base (e.g. ".../api/").
         // A leading "/" would make new URL() treat the path as origin-absolute and drop
         // the base's stage segment, so strip it and always resolve relative to fullBase.
-        const relativePath = path.replace(/^\/+/, "");
+        // A '#' or '?' in the path can only come from a value placed in it (an asset id may end
+        // in '#'): new URL() would read it as the start of a fragment or a query and the request
+        // would address another resource. No API path carries either delimiter, because query
+        // parameters go in queryParams, so both are percent-encoded here. So is a '%' that does
+        // not start an escape (an asset id may also end in '%'). A '%' followed by two hex digits
+        // is kept: callers pass segments they already encoded (EDH ids, workflow trigger types).
+        // shortcut: a raw value holding '%' and two hex digits is sent as that escape; no id the
+        // backend accepts has one ('%' only as an asset id's last character). If one ever can,
+        // encode that value in its service instead.
+        const relativePath = path
+            .replace(/^\/+/, "")
+            .replace(/[#?]/g, (c) => encodeURIComponent(c))
+            .replace(/%(?![0-9A-Fa-f]{2})/g, "%25");
         const url = new URL(relativePath, fullBase.endsWith("/") ? fullBase : fullBase + "/");
         if (queryParams) {
             Object.entries(queryParams).forEach(([key, value]) => {
@@ -176,7 +183,8 @@ class ApiClient {
         method: HttpMethod,
         path: string,
         options?: ApiClientOptions,
-        retried = false
+        retried = false,
+        unavailableRetries = 0
     ): Promise<any> {
         let headers: Record<string, string>;
         try {
@@ -188,13 +196,16 @@ class ApiClient {
                 throw tokenError;
             }
             if (!retried) {
-                return this.request(method, path, options, true);
+                return this.request(method, path, options, true, unavailableRetries);
             }
             throw tokenError;
         }
 
         const url = this.buildUrl(path, options?.queryStringParameters);
         const init: RequestInit = { method, headers };
+        if (options?.signal) {
+            init.signal = options.signal;
+        }
         if (method !== "GET" && options?.body !== undefined) {
             init.body = JSON.stringify(options.body);
         }
@@ -208,9 +219,15 @@ class ApiClient {
                 if (!retried) {
                     const retryAfterMs = parseRetryAfterMs(response.headers.get("Retry-After"));
                     await delay(retryAfterMs);
-                    return this.request(method, path, options, true);
+                    return this.request(method, path, options, true, unavailableRetries);
                 }
                 throw await parseErrorResponse(response);
+            }
+            if (response.status === 503 && unavailableRetries < (options?.retryUnavailable ?? 0)) {
+                const waitMs = parseRetryAfterMs(response.headers.get("Retry-After"));
+                // Up to 10 percent extra so tabs that hit the same 503 do not all ask again at once.
+                await delay(waitMs + Math.random() * waitMs * 0.1);
+                return this.request(method, path, options, retried, unavailableRetries + 1);
             }
             if (response.status === 401 || response.status === 403) {
                 // The REST authorizer answers a token it does not accept (expired, invalid or
@@ -228,7 +245,7 @@ class ApiClient {
                     // Re-issue once through request() so the Authorization header is rebuilt
                     // from the refreshed token rather than replaying the rejected one. Safe to
                     // repeat any verb: a 401 means the handler never ran.
-                    return this.request(method, path, options, true);
+                    return this.request(method, path, options, true, unavailableRetries);
                 }
                 // Alive: a denial or a block, not an expired session — surface it.
             }

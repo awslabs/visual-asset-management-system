@@ -93,6 +93,9 @@ def _invoke(monkeypatch, items, event=None, sns_error=None, dynamo_error=None):
     dynamo = RecordingDynamo(items, error=dynamo_error)
     monkeypatch.setattr(sendEmail, "sns_client", sns)
     monkeypatch.setattr(sendEmail, "dynamodb_client", dynamo)
+    # One subscriber who may view the asset; the check itself is covered by
+    # test_sendEmail_send_time_check.py.
+    monkeypatch.setattr(sendEmail, "clear_recipients", lambda *args: 1)
     response = sendEmail.lambda_handler(event if event is not None else _event(), None)
     return response, sns, dynamo
 
@@ -176,6 +179,23 @@ class TestSanitizeSnsSubject:
         folded = sendEmail.sanitize_sns_subject(
             "a" + chr(0x2028) + "b" + chr(0x200B) + "c")
         assert folded == "a b c"
+
+    def test_unicode_whitespace_folds_to_one_space(self):
+        # The asset name rule admits Unicode whitespace; U+0085 NEXT LINE is a line break.
+        assert sendEmail.sanitize_sns_subject(
+            "[Blade\u00a0\u3000Two\u0085x] - File or Asset Changed (3)") == \
+            "[Blade Two x] - File or Asset Changed (3)"
+
+    def test_non_ascii_characters_are_kept(self):
+        subject = "[Turbine \u00e9tude \u6d4b\u8bd5] - File or Asset Changed (3)"
+        assert sendEmail.sanitize_sns_subject(subject) == subject
+
+    def test_the_bound_counts_utf16_code_units_and_keeps_characters_whole(self):
+        # The bound is counted in UTF-16 code units: an emoji counts twice, so 99 emoji
+        # (198 units) are cut to 49, and a cut never leaves half of one.
+        trimmed = sendEmail.sanitize_sns_subject("\U0001F600" * 99)
+        assert trimmed == "\U0001F600" * 49
+        assert sendEmail.sanitize_sns_subject("x" * 98 + "\U0001F600") == "x" * 98
 
 
 @pytest.mark.unit

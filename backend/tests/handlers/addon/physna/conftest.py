@@ -43,6 +43,8 @@ import types
 # satisfy module-load, and then re-register via a session-scoped fixture
 # below so they survive the autouse fixture's clobbering.
 _auth_mock = types.ModuleType("handlers.auth")
+# The claims key a failed custom claims check sets; handlers.authz and auth/routes import it.
+_auth_mock.CLAIMS_CHECK_FAILED = "claimsCheckFailed"
 
 
 def _mock_request_to_claims(event):
@@ -50,6 +52,12 @@ def _mock_request_to_claims(event):
 
 
 _auth_mock.request_to_claims = _mock_request_to_claims
+# The same authMethod values the root conftest's handlers.auth stub carries.
+# customLogging.auditLogging imports AUTH_METHOD_API_KEY, so without them a
+# test module that first imports auditLogging after this stub is installed
+# fails at collection (test_physna_auth_stub_surface.py).
+_auth_mock.AUTH_METHOD_JWT = "jwt"
+_auth_mock.AUTH_METHOD_API_KEY = "apiKey"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 sys.modules["handlers.auth"] = _auth_mock
 
 
@@ -130,3 +138,13 @@ if "customLogging.auditLogging" not in sys.modules:
     ):
         setattr(_audit_mock, _name, _noop)
     sys.modules["customLogging.auditLogging"] = _audit_mock
+
+
+@pytest.fixture(autouse=True)
+def _no_live_size_probe(monkeypatch):
+    """The size gate in physnaFileSync reads the object's size with a HeadObject call on the module-level S3
+    client. Tests that do not exercise the gate see no size (the gate does not apply) instead of a live call."""
+    module = sys.modules.get("backend.backend.handlers.addon.physna.physnaFileSync")
+    if module is not None and hasattr(module, "_get_s3_content_length"):
+        monkeypatch.setattr(module, "_get_s3_content_length", lambda bucket, key: None)
+    yield

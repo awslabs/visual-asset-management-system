@@ -6,7 +6,7 @@
 import React, { useState } from "react";
 import VeerumControls from "./VeerumControls";
 import VeerumSceneGraph from "./VeerumSceneGraph";
-import { VIEWER_LAYER } from "../../core/viewerLayers";
+import { VIEWER_LAYER, PANEL_BOTTOM } from "../../core/viewerLayers";
 
 interface VeerumPanelProps {
     viewerController: any;
@@ -37,7 +37,7 @@ const VeerumPanel: React.FC<VeerumPanelProps> = ({
                 position: "fixed",
                 top: initError ? "50px" : "20px",
                 left: "10px",
-                bottom: "20px",
+                bottom: PANEL_BOTTOM,
                 backgroundColor: "rgba(0, 0, 0, 0.85)",
                 color: "white",
                 borderRadius: "8px",

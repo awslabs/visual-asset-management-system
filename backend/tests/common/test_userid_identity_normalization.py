@@ -311,7 +311,7 @@ class TestEveryUserIdEntryPointNormalizes:
         matches = {}
         for path in sorted(root.rglob('*.py')):
             text = path.read_text(encoding='utf-8')
-            if re.search(r"""['"]validator['"]\s*:\s*['"]USERID(_ARRAY)?['"]""", text):
+            if re.search(r"""['"]validator['"]\s*:\s*['"](IDENTITY_)?USERID(_ARRAY)?['"]""", text):
                 matches[path.relative_to(root).as_posix()] = text
         return matches
 

@@ -24,6 +24,34 @@ class OutputFormat(str, Enum):
     PLY = "ply"
 
 
+class ColorDepth(str, Enum):
+    """Bit depth of the colour values a LAS/LAZ file stores in its 16-bit colour fields (#1406).
+
+    ``AUTO`` reads the whole file: colour is 8-bit when no channel of any point is above 255, else
+    16-bit. A very dark 16-bit file (every value at most 255) also reads as 8-bit under ``AUTO``;
+    ``SIXTEEN`` fixes it. ``EIGHT`` always treats the values as 8-bit and ``SIXTEEN`` never does.
+    """
+
+    AUTO = "auto"
+    EIGHT = "8"
+    SIXTEEN = "16"
+
+    @classmethod
+    def parse(cls, value) -> "ColorDepth":
+        """The depth a parameter value names: ``auto``, ``8`` or ``16`` (a number or a string, any
+        case). An absent or blank value is ``auto``; anything else raises ``ValueError``."""
+        if value is None:
+            return cls.AUTO
+        if not isinstance(value, bool):
+            text = str(value).strip().lower()
+            if text == "":
+                return cls.AUTO
+            for member in cls:
+                if text == member.value:
+                    return member
+        raise ValueError(f"colorDepth must be auto, 8 or 16, but {value!r} was supplied")
+
+
 class SourceConfig(BaseModel):
     """Source dataset CRS configuration."""
 
@@ -64,6 +92,13 @@ class TransformConfig(BaseModel):
     parallel_scans: bool = Field(
         default=True,
         description="Process scan positions in parallel",
+    )
+    color_depth: ColorDepth = Field(
+        default=ColorDepth.AUTO,
+        description=(
+            "Bit depth of a LAS/LAZ file's colour values: auto (read the whole file), 8 (always "
+            "8-bit values in the 16-bit fields) or 16 (never). Other formats ignore it."
+        ),
     )
 
 

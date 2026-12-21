@@ -153,3 +153,68 @@ describe("FileVersionsTable — sorting", () => {
         expect(document.querySelector("th[aria-sort]")).toBeNull();
     });
 });
+
+describe("FileVersionsTable — a version the upgrade relocated (#1888 in-dev D23)", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockCan.mockReturnValue(true);
+    });
+
+    it("shows the original source with the relocation, and a relocation row as the relocation", async () => {
+        renderTable([
+            version({
+                changeSource: "direct",
+                changeUserId: undefined,
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+                relocatedBy: "fileRelocate",
+            }),
+            version({
+                versionId: "v-older",
+                isLatest: false,
+                changeSource: "fileRelocate",
+                changeUserId: "SYSTEM_USER",
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+                changeAssetFileVersionFrom: "src-1",
+                relocatedBy: "fileRelocate",
+            }),
+        ]);
+
+        expect(await screen.findByText("Direct S3 · relocated (upgrade)")).toBeInTheDocument();
+        expect(screen.getByText("File Relocate (upgrade)")).toBeInTheDocument();
+    });
+});
+
+describe("FileVersionsTable — versions written or deleted straight in Amazon S3 (#2151)", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockCan.mockReturnValue(true);
+    });
+
+    it("labels a direct write and a direct delete marker as Direct S3", async () => {
+        renderTable([
+            version({
+                versionId: "dm-1",
+                isArchived: true,
+                size: 0,
+                etag: null,
+                changeSource: "direct",
+                changeUserId: undefined,
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+            }),
+            version({
+                versionId: "v-direct",
+                isLatest: false,
+                changeSource: "direct",
+                changeUserId: undefined,
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+            }),
+        ]);
+
+        expect(await screen.findAllByText("Direct S3")).toHaveLength(2);
+        expect(screen.queryByText("Unknown")).toBeNull();
+    });
+});

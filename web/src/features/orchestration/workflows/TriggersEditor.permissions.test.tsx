@@ -129,3 +129,52 @@ describe("TriggersEditor actions by role", () => {
         expect(editButton()).not.toHaveAttribute("aria-disabled");
     });
 });
+
+// A custom role whose policies name one database: only the listing for the workflow's database
+// holds the trigger PUT and DELETE.
+describe("TriggersEditor actions for a role scoped to the workflow's database", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        __resetCache();
+    });
+
+    const renderScopedTo = async (databaseId: string) => {
+        mockFetchAllowedApiRoutes.mockImplementation(async (scope?: { databaseId?: string }) => [
+            true,
+            {
+                routes: scope?.databaseId === databaseId ? ADMIN_ROUTES : READ_ONLY_ROUTES,
+                userId: "u1",
+            },
+        ]);
+        (useTriggers as jest.Mock).mockReturnValue({ data: [stored], isLoading: false });
+        render(
+            <QueryClientProvider client={new QueryClient()}>
+                <TriggersEditor
+                    databaseId="db1"
+                    workflowId="wf-1"
+                    pipelineRefs={[]}
+                    systemLocked={false}
+                />
+            </QueryClientProvider>
+        );
+        await act(() => Promise.resolve());
+        expect(screen.getByText("*.glb")).toBeInTheDocument();
+    };
+
+    it("offers Add, Edit and Delete read from the workflow database's listing", async () => {
+        await renderScopedTo("db1");
+        expect(mockFetchAllowedApiRoutes).toHaveBeenCalledWith({ databaseId: "db1" });
+        expect(
+            await screen.findByRole("button", { name: /add file upload trigger/i })
+        ).not.toHaveAttribute("aria-disabled");
+        expect(editButton()).toBeInTheDocument();
+        expect(deleteButton()).toBeInTheDocument();
+    });
+
+    it("[control] offers none of them when only another database's listing holds them", async () => {
+        await renderScopedTo("db2");
+        expect(addButton()).not.toBeInTheDocument();
+        expect(editButton()).not.toBeInTheDocument();
+        expect(deleteButton()).not.toBeInTheDocument();
+    });
+});

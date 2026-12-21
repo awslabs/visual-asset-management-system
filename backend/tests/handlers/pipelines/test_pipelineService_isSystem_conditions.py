@@ -102,7 +102,7 @@ def _message(resp):
 @pytest.fixture(autouse=True)
 def _quiet_side_paths():
     with patch(f"{PS}._pipeline_save_warnings", return_value=[]), \
-         patch(f"{PS}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid: cfg), \
+         patch(f"{PS}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid, *rest: cfg), \
          patch(f"{PS}.find_pipeline_id_owner", return_value=None):
         yield
 

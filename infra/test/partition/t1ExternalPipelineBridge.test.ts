@@ -14,7 +14,7 @@
  *    of that condition, not a grant on its own, so a statement WITHOUT the condition is the defect.
  *  - Workflow role invoke targets (`invokeTargets`): exact ARNs are added verbatim per service beside the
  *    unchanged same-account name patterns, and no per-account wildcard appears.
- *  - Execution log read grant (`app.pipelines.executionLogReadPrefixes`): the executionService read scope
+ *  - Execution log read grant (`app.pipelines.executionLogReadPrefixes`): the executionLogs read scope
  *    is the two VAMS-own groups plus the configured list, and nothing else.
  *  - SSM integration surface: the bus ARN, event source prefix, workflow role ARN and import function
  *    name are published under `resourceNames/`.
@@ -251,18 +251,17 @@ describe("workflow role invoke targets", () => {
 });
 
 /* ------------------------------------------------------------------------------------------------ *
- * Enabler 8 — executionService log read allow-list
+ * Enabler 8 — execution logs view (executionLogs) log read allow-list
  * ------------------------------------------------------------------------------------------------ */
 
-describe("executionService log read grant", () => {
+describe("executionLogs log read grant", () => {
     const LOGS_ACTIONS = ["logs:FilterLogEvents", "logs:GetLogEvents", "logs:DescribeLogStreams"];
 
     /** Log-group resource entries with their `:*` stream suffix stripped and de-duplicated. */
     const logGroups = (s: SynthResult): string[] => {
-        const entries = resourcesFor(
-            lambdaRoleStatements(s, "executionService"),
-            LOGS_ACTIONS[0]
-        ).map((r) => r.replace(/:\*$/, ""));
+        const entries = resourcesFor(lambdaRoleStatements(s, "executionLogs"), LOGS_ACTIONS[0]).map(
+            (r) => r.replace(/:\*$/, "")
+        );
         return Array.from(new Set(entries));
     };
 
@@ -286,7 +285,7 @@ describe("executionService log read grant", () => {
     });
 
     test.each(ALL_TEMPLATES)("%s grants every log action the same group set", (name) => {
-        const statements = lambdaRoleStatements(synth(name), "executionService");
+        const statements = lambdaRoleStatements(synth(name), "executionLogs");
         const sets = LOGS_ACTIONS.map((action) =>
             resourcesFor(statements, action)
                 .filter((r) => r.includes(":log-group:"))
@@ -299,13 +298,13 @@ describe("executionService log read grant", () => {
 
     test.each(ALL_TEMPLATES)("%s with an extra prefix reads it, with and without :*", (name) => {
         const s = bridgeSynth(name);
-        const entries = resourcesFor(lambdaRoleStatements(s, "executionService"), LOGS_ACTIONS[0]);
+        const entries = resourcesFor(lambdaRoleStatements(s, "executionLogs"), LOGS_ACTIONS[0]);
         const extra = `arn:${s.partition}:logs:${s.region}:123456789012:log-group:${EXTRA_LOG_PREFIX}`;
         expect(entries).toContain(extra);
         expect(entries).toContain(`${extra}:*`);
         // The shipped template does not read it, so the grant really is config-driven.
         expect(
-            resourcesFor(lambdaRoleStatements(synth(name), "executionService"), LOGS_ACTIONS[0])
+            resourcesFor(lambdaRoleStatements(synth(name), "executionLogs"), LOGS_ACTIONS[0])
         ).not.toContain(extra);
     });
 });
@@ -385,18 +384,43 @@ describe("SSM integration surface", () => {
         const canonical = Object.values(RESOURCE_PARAM_KEYS).flatMap((category) =>
             Object.values(category as Record<string, string>)
         );
-        // crOsReindexer is published only when the reindexer is built (search enabled), so it is the
-        // one canonical key allowed to be absent.
+        // The two reindexer names are published only when their function is built (OpenSearch or
+        // vector search enabled), so they are the canonical keys allowed to be absent.
+        // The audit log queries table (dynamoTables/auditLogQueriesStorage) is built, and published,
+        // only when audit log search is enabled; the EU Sovereign template turns it off.
+        // The map key ARN (location/apiKeyArn) is published only with Amazon Location Service, which
+        // the GovCloud and EU Sovereign templates leave off.
+        const searchOff = name === "eusovereign";
+        const locationOff = name !== "commercial";
+        const optional = new Set<string>([
+            RESOURCE_PARAM_KEYS.lambdaFunctions.crOsReindexer,
+            RESOURCE_PARAM_KEYS.lambdaFunctions.vectorReindexer,
+        ]);
         const required = canonical.filter(
-            (key) => key !== RESOURCE_PARAM_KEYS.lambdaFunctions.crOsReindexer
+            (key) =>
+                !optional.has(key) &&
+                !(searchOff && key === RESOURCE_PARAM_KEYS.dynamoTables.auditLogQueriesStorage) &&
+                !(locationOff && key === RESOURCE_PARAM_KEYS.location.apiKeyArn)
         );
         for (const key of required) {
             expect(names.filter((n) => n.endsWith(`/resourceNames/${key}`))).toHaveLength(1);
         }
-        // 67 registry parameters (ResourceNamesBuilder) + the two late-bound ones here, plus the
-        // reindexer when search is enabled.
-        expect(names.length).toBeGreaterThanOrEqual(69);
-        expect(names.length).toBeLessThanOrEqual(70);
+        if (locationOff) {
+            expect(
+                names.filter((n) =>
+                    n.endsWith(`/resourceNames/${RESOURCE_PARAM_KEYS.location.apiKeyArn}`)
+                )
+            ).toEqual([]);
+        }
+        // 78 registry parameters (ResourceNamesBuilder, including the audit log queries table and the
+        // two legacy comment and subscription table names) + the three late-bound ones here (the
+        // workflow role ARN, the import function and the copy engine function) + the deploy-time
+        // values (the OpenSearch endpoint and two index names, the web URL and, with Amazon Location
+        // Service, the map key ARN), plus one reindexer name per enabled search engine.
+        const searchOffCount = searchOff ? 1 : 0;
+        const deployTimeValues = locationOff ? 4 : 5;
+        expect(names.length).toBeGreaterThanOrEqual(81 + deployTimeValues - searchOffCount);
+        expect(names.length).toBeLessThanOrEqual(83 + deployTimeValues - searchOffCount);
     });
 
     test.each(ALL_TEMPLATES)("%s binds the workflow role ARN parameter to the role", (name) => {

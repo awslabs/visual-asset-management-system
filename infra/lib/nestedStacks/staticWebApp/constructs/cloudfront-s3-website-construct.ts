@@ -158,6 +158,9 @@ export class CloudFrontS3WebSiteConstruct extends Construct {
         // Configure custom domain if enabled
         let certificate: acm.ICertificate | undefined;
         let domainNames: string[] | undefined;
+        // The viewer TLS floor applies only with a custom certificate. The default *.cloudfront.net
+        // certificate uses the policy CloudFront sets for it, so the property is left unset there.
+        let minimumProtocolVersion: cloudfront.SecurityPolicyProtocol | undefined;
 
         if (props.config.app.useCloudFront.customDomain.enabled) {
             // Import ACM certificate (must be in us-east-1 for CloudFront)
@@ -169,6 +172,7 @@ export class CloudFrontS3WebSiteConstruct extends Construct {
 
             // Set custom domain name
             domainNames = [props.config.app.useCloudFront.customDomain.domainHost];
+            minimumProtocolVersion = cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021; // Required by security
         }
 
         const cloudFrontDistribution = new cloudfront.Distribution(this, "WebAppDistribution", {
@@ -199,7 +203,7 @@ export class CloudFrontS3WebSiteConstruct extends Construct {
 
             defaultRootObject: "index.html",
             webAclId: props.webAcl != "" ? props.webAcl : undefined,
-            minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021, // Required by security
+            minimumProtocolVersion: minimumProtocolVersion,
             enableLogging: true,
             logBucket: props.webAppAccessLogsBucket,
             logFilePrefix: "cloudfront-access-logs/",
@@ -259,11 +263,19 @@ export class CloudFrontS3WebSiteConstruct extends Construct {
             [
                 {
                     id: "AwsSolutions-CFR4",
-                    reason: "Custom domain support is now available through configuration. When custom domain is disabled, CloudFront uses the default certificate. When enabled, customers must provide their own ACM certificate in us-east-1.",
+                    reason: "With the default *.cloudfront.net certificate, CloudFront fixes the viewer security policy at TLSv1 (TLS 1.0 and later) for every path, /api/* included, and no distribution setting can raise it. A custom domain (app.useCloudFront.customDomain, with an ACM certificate in us-east-1) gets TLSv1.2_2021. See documentation/docusaurus-site/docs/architecture/security.md#amazon-cloudfront-viewer-tls.",
                 },
             ],
             true
         );
+
+        // The distribution only (no children).
+        NagSuppressions.addResourceSuppressions(cloudFrontDistribution, [
+            {
+                id: "AwsSolutions-CFR1",
+                reason: "Geo restriction is a deployment policy, not a VAMS default, and VAMS ships no geo restriction setting. A deployment that needs it adds it with its own web ACL policy, for example a geographic match rule in its own WAF configuration or an AWS Firewall Manager policy.",
+            },
+        ]);
 
         // export any cf outputs
         new cdk.CfnOutput(this, "WebAppBucket", {

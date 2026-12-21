@@ -190,7 +190,7 @@ class TestEdhRouteMatching:
         ("API_EDH_CATALOG_CAPACITY_RESERVATIONS", "/addon/edh/catalog/capacity-reservations"),
         ("API_EDH_ADMIN_CAPACITY", "/addon/edh/admin/capacity"),
         ("API_EDH_ADMIN_CAPACITY_RESERVATIONS", "/addon/edh/admin/capacity-reservations"),
-        ("API_EDH_ADMIN_CAPACITY_RESERVATION", "/addon/edh/admin/capacity-reservations/cr-0123456789abcdef0"),
+        ("API_EDH_ADMIN_CAPACITY_RESERVATION", "/addon/edh/admin/capacity-reservations/cr-0123456789abcdef0"),  # pragma: allowlist secret - test fixture, an id or placeholder, not a credential
     ])
     def test_each_action_path_is_claimed_by_exactly_one_edh_route(self, route_name, path):
         claimants = [route for route in EDH_ROUTES if route.matches(path)]
@@ -200,4 +200,4 @@ class TestEdhRouteMatching:
         assert apiRoutes.API_EDH_WORKSTATION_STOP.matches("/addon/edh/workstations/3f2a/stop/now") is False
         assert apiRoutes.API_EDH_CATALOG_IMAGES.matches("/addon/edh/catalog/images/abc") is False
         assert apiRoutes.API_EDH_ADMIN_CAPACITY_RESERVATION.matches(
-            "/addon/edh/admin/capacity-reservations/cr-0123456789abcdef0/extra") is False
+            "/addon/edh/admin/capacity-reservations/cr-0123456789abcdef0/extra") is False  # pragma: allowlist secret - test fixture, an id or placeholder, not a credential

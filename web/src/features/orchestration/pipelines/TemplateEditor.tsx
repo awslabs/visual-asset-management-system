@@ -53,7 +53,7 @@ const TemplateEditor: React.FC<TemplateEditorProps> = ({
                 .some((v: string) => String(v).toLowerCase().includes(needle))
         );
     }, [templates, searchText]);
-    const { can } = useAllowedRoutes();
+    const { can } = useAllowedRoutes({ databaseId });
     const { data: pipeline } = usePipeline(databaseId, pipelineId);
     const pipelineLabel = pipelineName || pipeline?.pipelineName || pipelineId;
     // Templates of a system pipeline cannot be added or deleted (the backend answers 400), so those
@@ -71,6 +71,7 @@ const TemplateEditor: React.FC<TemplateEditorProps> = ({
     // tag schema, so there is no archived copy to restore.
     const handleDelete = async (templateId: string) => {
         if (
+            // eslint-disable-next-line no-alert -- outside #2586; asks before a permanent template delete
             !confirm(
                 `Permanently delete template "${templateId}" and its stored config body? ` +
                     "This cannot be undone."

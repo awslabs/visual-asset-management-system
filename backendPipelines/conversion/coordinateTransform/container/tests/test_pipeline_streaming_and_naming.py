@@ -104,6 +104,7 @@ def _load_pipeline_module():
 pipeline = _load_pipeline_module()
 
 from coord_xform.config import (  # noqa: E402
+    ColorDepth,
     OnMismatch,
     OutputConfig,
     OutputFormat,
@@ -475,6 +476,37 @@ def test_a_crs_mismatch_raises_a_catchable_exception(monkeypatch, tmp_path):
     )
 
 
+def test_the_rejection_message_names_the_file_not_its_container_path(monkeypatch, tmp_path):
+    """#1779: the rejection reaches the user, and the path is a scratch location inside the container."""
+    scratch = tmp_path / "coord_xform_abc123" / "input" / "cloud.laz"
+    mismatch = _mismatch()
+    mismatch.file_path = scratch
+    harness = _Harness(scan_layout=[1])
+    harness.install(monkeypatch, validation_results=[mismatch])
+
+    with pytest.raises(Exception) as rejected:
+        pipeline.run_pipeline(_config(tmp_path, on_mismatch=OnMismatch.ERROR), [scratch])
+
+    message = str(rejected.value)
+    assert "cloud.laz" in message
+    assert str(tmp_path) not in message and "coord_xform_abc123" not in message
+
+
+def test_a_file_that_fails_is_reported_by_name_not_by_container_path(monkeypatch, tmp_path):
+    harness = _Harness(scan_layout=[1])
+    harness.install(monkeypatch)
+
+    def boom(path):
+        raise ValueError("unreadable header")
+
+    monkeypatch.setattr(pipeline, "discover_scan_dataset", boom)
+    scratch = tmp_path / "coord_xform_abc123" / "input" / "cloud.laz"
+
+    report = pipeline.run_pipeline(_config(tmp_path), [scratch])
+
+    assert report.errors == ["cloud.laz: ValueError: unreadable header"]
+
+
 def test_the_rejection_happens_before_any_point_is_read(monkeypatch, tmp_path):
     """The rejection is worth nothing if the container has already paid for the transform."""
     harness = _Harness(scan_layout=[5])
@@ -624,3 +656,21 @@ def test_a_laz_free_format_list_is_accepted_with_the_default_true(monkeypatch, t
     )
 
     assert [path.name for path in report.output_files] == ["cloud_EPSG_27700.las"]
+
+
+def test_the_run_hands_the_colour_depth_setting_to_the_reader(monkeypatch, tmp_path):
+    """#1406 review D2: `colorDepth` is read by the LAS/LAZ reader, which is told through its
+    `colour_depth` attribute so the other readers and their callers keep the same signature."""
+    harness = _Harness(scan_layout=[1])
+    harness.install(monkeypatch)
+    readers = []
+    make_reader = harness._reader
+    monkeypatch.setattr(
+        pipeline, "get_reader", lambda fmt: readers.append(make_reader()) or readers[-1]
+    )
+    config = _config(tmp_path)
+    config.transform.color_depth = ColorDepth.SIXTEEN
+
+    pipeline.run_pipeline(config, [tmp_path / "cloud.laz"])
+
+    assert [reader.colour_depth for reader in readers] == [ColorDepth.SIXTEEN]

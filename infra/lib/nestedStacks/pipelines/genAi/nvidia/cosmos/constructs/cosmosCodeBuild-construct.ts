@@ -17,6 +17,11 @@ import { Stack, RemovalPolicy, Duration } from "aws-cdk-lib";
 import { NagSuppressions } from "cdk-nag";
 import * as Config from "../../../../../../../config/config";
 import { contentImageTag } from "../../../../../../helper/containerImageTag";
+import {
+    NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY,
+    NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
+    addIamNagSuppressions,
+} from "../../../../../../helper/security";
 import { codeBuildTriggerCode } from "../../../../constructs/codeBuildTrigger";
 
 export interface CosmosCodeBuildConstructProps extends cdk.StackProps {
@@ -241,10 +246,6 @@ export class CosmosCodeBuildConstruct extends Construct {
                 triggerProvider,
                 [
                     {
-                        id: "AwsSolutions-IAM4",
-                        reason: "Custom resource provider framework uses AWS managed policies for basic Lambda execution. This is CDK-managed infrastructure.",
-                    },
-                    {
                         id: "AwsSolutions-IAM5",
                         reason: "Custom resource provider framework requires wildcard permissions for log group creation. This is CDK-managed infrastructure.",
                     },
@@ -255,15 +256,19 @@ export class CosmosCodeBuildConstruct extends Construct {
                 ],
                 true
             );
+            addIamNagSuppressions(triggerProvider, [
+                {
+                    id: "AwsSolutions-IAM4",
+                    reason: "Custom resource provider framework uses AWS managed policies for basic Lambda execution. This is CDK-managed infrastructure.",
+                    appliesTo: [NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY],
+                },
+                NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
+            ]);
 
             // Suppressions for the trigger function itself
             NagSuppressions.addResourceSuppressions(
                 triggerFunction,
                 [
-                    {
-                        id: "AwsSolutions-IAM4",
-                        reason: "Build trigger Lambda uses AWSLambdaBasicExecutionRole managed policy for CloudWatch logging.",
-                    },
                     {
                         id: "AwsSolutions-IAM5",
                         reason: "Build trigger Lambda role requires wildcard for log stream creation under its log group.",
@@ -271,6 +276,14 @@ export class CosmosCodeBuildConstruct extends Construct {
                 ],
                 true
             );
+            addIamNagSuppressions(triggerFunction, [
+                {
+                    id: "AwsSolutions-IAM4",
+                    reason: "Build trigger Lambda uses AWSLambdaBasicExecutionRole managed policy for CloudWatch logging.",
+                    appliesTo: [NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY],
+                },
+                NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
+            ]);
 
             return { repository, imageUri, codeBuildProjectName: project.projectName };
         };

@@ -64,16 +64,22 @@ To create multiple metadata entries at once:
 
 The bulk operation response indicates how many items succeeded and failed, with detailed error messages for any failures.
 
-![Asset detail page showing metadata section with key-value pairs](/img/view_asset_page_20260323_v2.5.png)
+**Save All** saves in `REPLACE_ALL` mode, and VAMS decides that mode when you save: it needs permission to create, change and delete metadata on the asset, file or database (the `POST`, `PUT` and `DELETE` actions on it). **Save All** is offered to a role that may change metadata there, so for a role that may change it but not create or delete it, the save is refused.
+
+![Asset detail page showing metadata section with key-value pairs](/img/view_asset_page_20261109_v2.7.png)
 
 ## Editing metadata
 
+File metadata is read-only (no add, edit, bulk edit or commit) for a role whose permissions do not allow writing file metadata. Switching between the File Metadata and File Attributes tabs while a read is loading shows only the rows of the tab you are on. On a narrow screen the metadata table scrolls sideways inside its panel; it can be reached with the keyboard.
+
+On an asset's, a file's or an asset link's metadata, **Edit** and **Clear** on a stored field and the **Bulk Edit** toggle are offered only to a role that may change metadata there (the `PUT` action on its route), and **Add Row** only to a role that may create it (`POST`). A field you add stays editable until you save it. A role that may not create, change or delete an asset link's metadata sees it read-only; links you add while creating an asset keep every control until the asset is saved.
+
 VAMS supports two update modes for metadata:
 
-| Update mode          | Behavior                                                                                                                                                 |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **UPDATE** (default) | Updates only the specified metadata keys. Existing keys not included in the request are left unchanged.                                                  |
-| **REPLACE_ALL**      | Replaces the entire metadata set for the entity. All existing metadata keys not included in the request are deleted. Limited to 500 items per operation. |
+| Update mode          | Behavior                                                                                                                                                                                                                                                                                                          |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **UPDATE** (default) | Updates only the specified metadata keys. Existing keys not included in the request are left unchanged.                                                                                                                                                                                                           |
+| **REPLACE_ALL**      | Replaces the entire metadata set for the entity. All existing metadata keys not included in the request are deleted. Removing keys also requires delete permission on the metadata (the `DELETE` method on its route); without it the save is refused and nothing is written. Limited to 500 items per operation. |
 
 To edit a metadata entry:
 
@@ -82,10 +88,12 @@ To edit a metadata entry:
 3. Choose **Save** to persist the change.
 
 :::warning
-The `REPLACE_ALL` mode permanently removes any metadata keys not included in the update request. Use this mode with caution.
+The `REPLACE_ALL` mode permanently removes any metadata keys not included in the update request, and needs delete permission on the metadata to do so. Use this mode with caution.
 :::
 
 ## Deleting metadata
+
+Delete appears only for a role that may delete that metadata, on an asset, a file or an asset link. Another role can still add and change fields, and in Bulk Edit a CSV import keeps every stored field the file leaves out.
 
 ### Single deletion
 
@@ -143,7 +151,7 @@ Each schema targets one entity type:
 5. Add one or more schema fields.
 6. Choose **Create Schema**.
 
-![Metadata schema editor showing field definitions and value types](/img/edit_schema_management_20260323_v2.5.png)
+![Metadata schema editor showing field definitions and value types](/img/edit_schema_management_20261109_v2.7.png)
 
 ### File type restriction matching
 

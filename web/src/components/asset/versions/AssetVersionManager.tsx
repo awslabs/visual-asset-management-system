@@ -23,12 +23,24 @@ import { fetchAssetS3Files } from "../../../services/APIService";
 import { AssetVersionList } from "./components/AssetVersionList";
 import { FileVersionsList } from "./components/FileVersionsList";
 import { CreateAssetVersionModal } from "./components/CreateAssetVersionModal";
-import { RevertVersionModal } from "./components/RevertVersionModal";
+import { REVERT_VERSION_ROUTE, RevertVersionModal } from "./components/RevertVersionModal";
 import { EditVersionModal } from "./components/EditVersionModal";
 import { ArchiveVersionModal } from "./components/ArchiveVersionModal";
+import {
+    ARCHIVE_VERSION_ROUTE,
+    DOWNLOAD_ROUTE,
+    EDIT_VERSION_ROUTE,
+    GET_VERSION_ROUTE,
+    UNARCHIVE_VERSION_ROUTE,
+} from "./versionRoutes";
 import { useAssetVersions } from "./hooks/useAssetVersions";
 import { useAssetArchived } from "../../../context/ArchivedAssetContext";
+import { useAllowedRoutes } from "../../../features/orchestration/permissions/useAllowedRoutes";
+import { routeDisabledReason } from "../../../features/orchestration/permissions/routeDisabledReason";
+import Synonyms from "../../../synonyms";
 import AssetVersionComparison, { EnhancedAssetVersionComparison } from "./AssetVersionComparison";
+
+const CREATE_VERSION_ROUTE = "/database/{databaseId}/assets/{assetId}/createVersion";
 
 // TypeScript interfaces
 export interface AssetVersion {
@@ -87,6 +99,8 @@ interface AssetVersionContextType {
     setPageSize: (size: number) => void;
     setSelectedVersion: (version: AssetVersion | null) => void;
     refreshVersions: () => void;
+    /** Tells the page that a version changed, after a change made from the list itself. */
+    onVersionsChanged?: () => void;
     compareMode: boolean;
     setCompareMode: (mode: boolean) => void;
     versionToCompare: AssetVersion | null;
@@ -140,9 +154,62 @@ interface AssetVersionContextType {
 
 export const AssetVersionContext = createContext<AssetVersionContextType | undefined>(undefined);
 
-export const AssetVersionManager: React.FC = () => {
+interface AssetVersionManagerProps {
+    /** Called after a version is created, reverted to, edited, archived or unarchived. */
+    onVersionsChanged?: () => void;
+}
+
+export const AssetVersionManager: React.FC<AssetVersionManagerProps> = ({ onVersionsChanged }) => {
     const { databaseId, assetId } = useParams<{ databaseId: string; assetId: string }>();
     const assetArchived = useAssetArchived();
+    // Create New Version and each version's Revert, Edit, Download, Archive and Unarchive are greyed
+    // with their reason unless the role may call the route their own action calls (Download: the
+    // version read its dialog makes and the download request after it); the API still authorizes
+    // each request.
+    const {
+        loading: permissionsLoading,
+        failed: permissionsFailed,
+        can,
+    } = useAllowedRoutes({
+        databaseId,
+        assetId,
+    });
+    const createVersionDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("POST", CREATE_VERSION_ROUTE),
+        `Your role does not allow creating versions of this ${Synonyms.asset}.`
+    );
+    const revertDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("POST", REVERT_VERSION_ROUTE),
+        `Your role does not allow reverting this ${Synonyms.asset}.`
+    );
+    const editDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("PUT", EDIT_VERSION_ROUTE),
+        `Your role does not allow editing versions of this ${Synonyms.asset}.`
+    );
+    const downloadDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("GET", GET_VERSION_ROUTE) && can("POST", DOWNLOAD_ROUTE),
+        `Your role does not allow downloading this ${Synonyms.asset}'s files.`
+    );
+    const archiveDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("POST", ARCHIVE_VERSION_ROUTE),
+        `Your role does not allow archiving versions of this ${Synonyms.asset}.`
+    );
+    const unarchiveDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("POST", UNARCHIVE_VERSION_ROUTE),
+        `Your role does not allow unarchiving versions of this ${Synonyms.asset}.`
+    );
 
     // State for modals
     const [showCreateModal, setShowCreateModal] = useState(false);
@@ -526,6 +593,7 @@ export const AssetVersionManager: React.FC = () => {
         setPageSize,
         setSelectedVersion,
         refreshVersions,
+        onVersionsChanged,
         compareMode,
         setCompareMode,
         versionToCompare,
@@ -603,6 +671,8 @@ export const AssetVersionManager: React.FC = () => {
                                     <Button
                                         onClick={() => setShowCreateModal(true)}
                                         variant="primary"
+                                        disabled={!!createVersionDisabledReason}
+                                        disabledReason={createVersionDisabledReason}
                                     >
                                         Create New Version
                                     </Button>
@@ -881,6 +951,11 @@ export const AssetVersionManager: React.FC = () => {
                     {/* Asset Versions List */}
                     <AssetVersionList
                         onRevertVersion={handleRevertVersion}
+                        revertDisabledReason={revertDisabledReason}
+                        editDisabledReason={editDisabledReason}
+                        downloadDisabledReason={downloadDisabledReason}
+                        archiveDisabledReason={archiveDisabledReason}
+                        unarchiveDisabledReason={unarchiveDisabledReason}
                         onVersionSelect={handleCompareSelect}
                         onEditVersion={handleEditVersion}
                         onArchiveVersion={handleArchiveVersion}
@@ -927,6 +1002,7 @@ export const AssetVersionManager: React.FC = () => {
                     onSuccess={() => {
                         setShowCreateModal(false);
                         refreshVersions();
+                        onVersionsChanged?.();
                     }}
                 />
 
@@ -938,6 +1014,7 @@ export const AssetVersionManager: React.FC = () => {
                         onSuccess={() => {
                             setShowRevertModal(false);
                             refreshVersions();
+                            onVersionsChanged?.();
                         }}
                     />
                 )}
@@ -952,6 +1029,7 @@ export const AssetVersionManager: React.FC = () => {
                         onSuccess={() => {
                             setShowEditModal(false);
                             refreshVersions();
+                            onVersionsChanged?.();
                         }}
                     />
                 )}
@@ -966,6 +1044,7 @@ export const AssetVersionManager: React.FC = () => {
                         onSuccess={() => {
                             setShowArchiveModal(false);
                             refreshVersions();
+                            onVersionsChanged?.();
                         }}
                     />
                 )}

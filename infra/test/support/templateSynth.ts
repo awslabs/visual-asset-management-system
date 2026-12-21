@@ -50,11 +50,19 @@ import * as Infra from "../../lib/core-stack";
 import { buildCrossRegionBucketNotificationStacks } from "../../lib/crossRegionBucketNotifications-stack";
 import { buildApiOriginVerifyStack } from "../../lib/apiOriginVerify-stack";
 import { s3AssetBucketRecords } from "../../lib/helper/s3AssetBuckets";
+import { applyVamsStackRoleCustomization } from "../../lib/helper/iamRoleCustomization";
+import {
+    IAM_ROLE_BUNDLE_FILE,
+    IamRoleBundle,
+    captureIamRoleBundle,
+    writeIamRoleBundle,
+} from "../../lib/helper/iamRoleBundle";
 import commercialTemplate from "../../config/config.template.commercial.json";
 import govcloudTemplate from "../../config/config.template.govcloud.json";
 import eusovereignTemplate from "../../config/config.template.eusovereign.json";
 import cdkJson from "../../cdk.json";
 import { newTestApp } from "./testApp";
+import { vectorIndexNameFor } from "./vectorIndexName";
 import { canonicalJson, sharedSynth, synthCacheKey } from "./synthCache";
 import { SplatToolboxConstruct } from "../../lib/nestedStacks/pipelines/3dRecon/splatToolbox/constructs/splatToolbox-construct";
 
@@ -91,6 +99,18 @@ export interface SynthWarning {
     message: string;
 }
 
+/** `iam-policy-report.json` as AWS CDK writes it with `iam.Role.customizeRoles` (one entry per role). */
+export interface IamPolicyReport {
+    roles: Array<{
+        /** Construct path of the role: the key `precreatedRoles` maps to a role name. */
+        roleConstructPath: string;
+        roleName: string;
+        /** true for a role with no pre-created name mapped; absent for a role referenced by name. */
+        missing?: boolean;
+        [field: string]: unknown;
+    }>;
+}
+
 /** Every resource in every emitted template, with helpers for querying across all of them. */
 export class SynthResult {
     constructor(
@@ -103,8 +123,31 @@ export class SynthResult {
         /** Error-level annotations; CDK Nag findings arrive here when the synth ran with `nag`. */
         readonly errors: SynthWarning[] = [],
         /** Info-level annotations; CDK Nag logs each suppressed finding here under `nag`. */
-        readonly infos: SynthWarning[] = []
+        readonly infos: SynthWarning[] = [],
+        /**
+         * `iam-policy-report.json` of the assembly, written only with VAMS stack role customization
+         * (`app.iamRoleConfig.useCustomVamsStackRoles`); undefined otherwise.
+         */
+        readonly policyReport?: IamPolicyReport,
+        /**
+         * `vams-iam-role-bundle.json` as written (the exact bytes), present only with VAMS stack role
+         * customization; undefined otherwise.
+         */
+        readonly iamRoleBundleText?: string,
+        /**
+         * `manifest.json` and `tree.json` of the assembly as written, keyed by file name, present only with
+         * VAMS stack role customization: with the templates and the two files above, what `vams-iam-roles`
+         * reads from a `cdk.out` directory (see `writeIamRolesToolInput`).
+         */
+        readonly assemblyMetadataText?: Record<string, string>
     ) {}
+
+    /** The parsed IAM role bundle, or undefined when none was written. */
+    get iamRoleBundle(): IamRoleBundle | undefined {
+        return this.iamRoleBundleText === undefined
+            ? undefined
+            : JSON.parse(this.iamRoleBundleText);
+    }
 
     ofType(type: string): Resource[] {
         return this.resources.filter((r) => r.type === type);
@@ -167,6 +210,7 @@ function escapeRegExp(s: string): string {
  * config `synthTemplate` synthesizes, for a test that builds part of the app from it. The ALB's
  * domain host and certificate ARN are replaced only when the shipped template enables the ALB, so
  * a mutate that enables it on the commercial template keeps that template's placeholder values.
+ * Exported also so the fill can be asserted without a synth.
  */
 export function buildTemplateConfig(name: TemplateName, mutate?: (c: any) => void): Config.Config {
     const t = TARGET[name];
@@ -202,10 +246,18 @@ export function buildTemplateConfig(name: TemplateName, mutate?: (c: any) => voi
     internal.openSearchFileIndexName = "files";
     internal.resourceNamesSSMParamPrefix = `/${stackName}/resourceNames`;
     internal.openSearchDomainEndpointSSMParam = `/${stackName}/aos/endPoint`;
+    internal.openSearchAssetIndexNameSSMParam = `/${stackName}/aos/assetIndexName`;
+    internal.openSearchFileIndexNameSSMParam = `/${stackName}/aos/fileIndexName`;
     internal.locationServiceApiKeyArnSSMParam = `/${stackName}/location/apiKeyArn`;
     internal.webUrlDeploymentSSMParam = `/${stackName}/web/deployedUrl`;
 
     mutate?.(internal);
+    // Derived after the mutator so an arm that enables or re-points vector search names the index
+    // from the block it synthesizes with. getConfig() derives this field the same way and never
+    // reads it from config.json, so the block is the only input here too.
+    internal.vectorIndexName = vectorIndexNameFor(
+        internal.app?.pipelines?.useSystemGenAiMetadata?.bedrockModels
+    );
     assertNoUntrackedDockerAsset(config);
     return config;
 }
@@ -406,6 +458,9 @@ export function synthTemplate(
                     warnings: r.warnings,
                     errors: r.errors,
                     infos: r.infos,
+                    policyReport: r.policyReport ?? null,
+                    iamRoleBundleText: r.iamRoleBundleText ?? null,
+                    assemblyMetadataText: r.assemblyMetadataText ?? null,
                 }),
             (text) => {
                 const payload = JSON.parse(text);
@@ -418,7 +473,10 @@ export function synthTemplate(
                     templateResources(payload.templates),
                     payload.warnings,
                     payload.errors,
-                    payload.infos
+                    payload.infos,
+                    payload.policyReport ?? undefined,
+                    payload.iamRoleBundleText ?? undefined,
+                    payload.assemblyMetadataText ?? undefined
                 );
             },
             comparableSynth
@@ -446,7 +504,7 @@ export function synthTemplate(
  *
  * None of these can be asserted on without a test being flaky already.
  */
-function comparableSynth(text: string): string {
+export function comparableSynth(text: string): string {
     const normalized = text
         .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g, "<iso-timestamp>")
         .replace(/\b1\d{12}\b/g, "<epoch-ms>")
@@ -520,6 +578,11 @@ function synthFresh(
 
     Service.SetConfig(config);
 
+    // Same wiring as bin/infra.ts: VAMS stack role customization (`iam.Role.customizeRoles` on the
+    // app) before any stack is built. A no-op unless the config sets
+    // `app.iamRoleConfig.useCustomVamsStackRoles`.
+    applyVamsStackRoleCustomization(app, config);
+
     // Same wiring as bin/infra.ts: one notification stack per cross-Region bucket Region, created
     // before the core stack and feeding it the topic ARNs. Emits nothing for the shipped templates.
     const crossRegionBuckets = buildCrossRegionBucketNotificationStacks(app, config);
@@ -530,7 +593,7 @@ function synthFresh(
 
     // Construct id MUST equal stackName — see the header note on Nag suppression paths.
     const stack = new Infra.CoreVAMSStack(app, stackName, {
-        env: { account: ACCOUNT, region: t.region },
+        env: { account: config.env.account, region: t.region },
         stackName,
         ssmWafArnRegional: wafArns?.regional ?? "",
         ssmWafArnCloudfront: wafArns?.cloudfront ?? "",
@@ -552,7 +615,9 @@ function synthFresh(
         );
     }
 
+    const bundle = captureIamRoleBundle(app, config);
     const asm = app.synth();
+    writeIamRoleBundle(asm, bundle, app);
     const templates: Record<string, any> = {};
     for (const file of fs.readdirSync(asm.directory)) {
         if (!file.endsWith(".template.json")) continue;
@@ -560,6 +625,22 @@ function synthFresh(
         templates[stackKey] = JSON.parse(fs.readFileSync(path.join(asm.directory, file), "utf8"));
     }
     const resources = templateResources(templates);
+    const policyReportFile = path.join(asm.directory, "iam-policy-report.json");
+    const policyReport = fs.existsSync(policyReportFile)
+        ? JSON.parse(fs.readFileSync(policyReportFile, "utf8"))
+        : undefined;
+    const bundleFile = path.join(asm.directory, IAM_ROLE_BUNDLE_FILE);
+    const iamRoleBundleText = fs.existsSync(bundleFile)
+        ? fs.readFileSync(bundleFile, "utf8")
+        : undefined;
+    const assemblyMetadataText = policyReport
+        ? Object.fromEntries(
+              ["manifest.json", "tree.json"].map((file) => [
+                  file,
+                  fs.readFileSync(path.join(asm.directory, file), "utf8"),
+              ])
+          )
+        : undefined;
 
     if (resources.length === 0) {
         // A zero-resource result would satisfy every negative assertion in the suite.
@@ -607,8 +688,38 @@ function synthFresh(
         resources,
         warnings,
         errors,
-        infos
+        infos,
+        policyReport,
+        iamRoleBundleText,
+        assemblyMetadataText
     );
+}
+
+/**
+ * Write the files `vams-iam-roles` reads from a `cdk.out` directory into `directory`: every template, the IAM
+ * policy report, the IAM role bundle, `manifest.json` and `tree.json`. Only for a synth with VAMS stack role
+ * customization, and with path metadata on (`aws:cdk:enable-path-metadata`, which the CDK CLI sets), because the
+ * tool finds each construct reference's resource by its `aws:cdk:path`.
+ */
+export function writeIamRolesToolInput(s: SynthResult, directory: string): void {
+    if (!s.policyReport || s.iamRoleBundleText === undefined || !s.assemblyMetadataText) {
+        throw new Error("writeIamRolesToolInput(): the synth has no IAM policy report");
+    }
+    fs.mkdirSync(directory, { recursive: true });
+    for (const [stackKey, template] of Object.entries(s.templates)) {
+        fs.writeFileSync(
+            path.join(directory, `${stackKey}.template.json`),
+            JSON.stringify(template)
+        );
+    }
+    fs.writeFileSync(
+        path.join(directory, "iam-policy-report.json"),
+        JSON.stringify(s.policyReport)
+    );
+    fs.writeFileSync(path.join(directory, IAM_ROLE_BUNDLE_FILE), s.iamRoleBundleText);
+    for (const [file, text] of Object.entries(s.assemblyMetadataText)) {
+        fs.writeFileSync(path.join(directory, file), text);
+    }
 }
 
 /** All three shipped templates. Used by anything asserting a partition-wide property. */

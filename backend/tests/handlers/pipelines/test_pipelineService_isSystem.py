@@ -70,7 +70,7 @@ def _quiet_side_paths():
     """The save-warning and Lambda-provisioning helpers read other tables / call Lambda; neither is
     under test here, so both are pinned to their pass-through results."""
     with patch(f"{MOD}._pipeline_save_warnings", return_value=[]), \
-         patch(f"{MOD}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid: cfg), \
+         patch(f"{MOD}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid, *rest: cfg), \
          patch(f"{MOD}.find_pipeline_id_owner", return_value=None):
         yield
 

@@ -7,6 +7,7 @@ const { execSync } = require("child_process");
 const fs = require("fs-extra");
 const path = require("path");
 const { checkViewerEnabled } = require("../utility/checkViewerEnabled");
+const { assertNoBuildPath } = require("../utility/checkNoBuildPath");
 
 // Configurations
 const viewerId = "gaussian-splat-viewer-playcanvas";
@@ -44,6 +45,8 @@ const buildBundle = async () => {
     try {
         console.log("PlayCanvas: Building bundle with webpack...");
         await execSync("npx webpack", { cwd: npmPackageDir, stdio: "inherit" });
+        // The bundle must not name a path on this machine (#1165)
+        assertNoBuildPath(path.join(npmPackageDir, "dist"), "PlayCanvas");
         console.log("PlayCanvas: Bundle build complete");
     } catch (err) {
         console.error("PlayCanvas: Bundle build error:", err);

@@ -12,6 +12,7 @@ import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import { Navigation } from "./layout/Navigation";
+import { ActiveNavHrefProvider } from "./layout/activeNavHref";
 import LandingPage from "./pages/LandingPage";
 import Spinner from "@cloudscape-design/components/spinner";
 import { useNavigate } from "react-router";
@@ -37,7 +38,6 @@ const ExecutionsPage = lazyWithRetry(() => import("./pages/ExecutionsPage"));
 const ExecutionDetail = lazyWithRetry(() => import("./pages/ExecutionDetail"));
 const Constraints = lazyWithRetry(() => import("./pages/auth/Constraints"));
 const Tags = lazyWithRetry(() => import("./pages/Tag/Tags"));
-const Subscriptions = lazyWithRetry(() => import("./pages/Subscription/Subscriptions"));
 const Roles = lazyWithRetry(() => import("./pages/auth/Roles"));
 const UserRoles = lazyWithRetry(() => import("./pages/auth/UserRoles"));
 const CognitoUsers = lazyWithRetry(() => import("./pages/auth/CognitoUsers"));
@@ -49,6 +49,13 @@ const MetadataSchema = lazyWithRetry(() => import("./pages/MetadataSchema"));
 const ViewFile = lazyWithRetry(() => import("./components/single/ViewFile"));
 const AssetIngestion = lazyWithRetry(() => import("./components/single/AssetIngestion"));
 const AssetDownloadsPage = lazyWithRetry(() => import("./pages/AssetDownload"));
+const ZipDownloadsPage = lazyWithRetry(() => import("./pages/ZipDownloadsPage"));
+const ComplianceSchemas = lazyWithRetry(() => import("./pages/ComplianceSchemas"));
+const ComplianceQuarantine = lazyWithRetry(() => import("./pages/ComplianceQuarantine"));
+const ComplianceCascades = lazyWithRetry(() => import("./pages/ComplianceCascades"));
+const ComplianceAuditLog = lazyWithRetry(() => import("./pages/ComplianceAuditLog"));
+const AuditLogSearch = lazyWithRetry(() => import("./pages/auth/AuditLogSearch"));
+const DatabaseCompliance = lazyWithRetry(() => import("./pages/DatabaseCompliance"));
 
 export interface RouteOption {
     path: string;
@@ -64,8 +71,8 @@ export interface RouteOption {
 
 const coreRouteTable: RouteOption[] = [
     { path: "/", Page: LandingPage, active: "#/" },
-    { path: "/search", Page: SearchPage, active: "#/" },
-    { path: "/search/:databaseId/assets", Page: SearchPage, active: "#/" },
+    { path: "/search", Page: SearchPage, active: "#/assets/" },
+    { path: "/search/:databaseId/assets", Page: SearchPage, active: "#/assets/" },
     { path: "/assets", Page: SearchPage, active: "#/assets/" },
     { path: "/databases", Page: Databases, active: "#/databases/" },
     {
@@ -144,6 +151,9 @@ const coreRouteTable: RouteOption[] = [
     { path: "/workflows", Page: WorkflowsPage2, active: "#/workflows/" },
     { path: "/executions", Page: ExecutionsPage, active: "#/executions/" },
     { path: "/executions/:executionId", Page: ExecutionDetail, active: "#/executions/" },
+    // Download as Zip: the caller's own zip downloads across assets (the page states when the
+    // deployment has the feature off)
+    { path: "/zipdownloads", Page: ZipDownloadsPage, active: "#/zipdownloads/" },
     {
         path: "/databases/:databaseId/workflows/:workflowId/triggers",
         Page: WorkflowTriggersPage,
@@ -184,11 +194,6 @@ const coreRouteTable: RouteOption[] = [
         active: "#/auth/tags/",
     },
     {
-        path: "/auth/subscriptions",
-        Page: Subscriptions,
-        active: "#/auth/subscriptions/",
-    },
-    {
         path: "/auth/roles",
         Page: Roles,
         active: "#/auth/roles/",
@@ -222,6 +227,36 @@ const coreRouteTable: RouteOption[] = [
         path: "/metadataschema",
         Page: MetadataSchema,
         active: "#/metadataschema/",
+    },
+    {
+        path: "/databases/:databaseId/compliance",
+        Page: DatabaseCompliance,
+        active: "#/databases/",
+    },
+    {
+        path: "/compliance/schemas",
+        Page: ComplianceSchemas,
+        active: "#/compliance/schemas/",
+    },
+    {
+        path: "/compliance/quarantine",
+        Page: ComplianceQuarantine,
+        active: "#/compliance/quarantine/",
+    },
+    {
+        path: "/compliance/cascades",
+        Page: ComplianceCascades,
+        active: "#/compliance/cascades/",
+    },
+    {
+        path: "/compliance/audit",
+        Page: ComplianceAuditLog,
+        active: "#/compliance/audit/",
+    },
+    {
+        path: "/auth/audit-log-search",
+        Page: AuditLogSearch,
+        active: "#/auth/audit-log-search/",
     },
     {
         path: "*",
@@ -406,6 +441,9 @@ export const AppRoutes = ({ navigationOpen, setNavigationOpen, user }: AppRoutes
     const [loading, setLoading] = useState(true);
     const [checkAttempt, setCheckAttempt] = useState(0);
     const [routesCheckFailed, setRoutesCheckFailed] = useState(false);
+    // A page may override its route's highlighted side-navigation href from its own resolved
+    // state (layout/activeNavHref.tsx); null keeps the route's `active` value.
+    const [activeNavOverride, setActiveNavOverride] = useState<string | null>(null);
 
     const retryRoutesCheck = () => {
         setRoutesCheckFailed(false);
@@ -536,7 +574,11 @@ export const AppRoutes = ({ navigationOpen, setNavigationOpen, user }: AppRoutes
                             )
                         }
                         navigation={
-                            <Navigation key={checkAttempt} activeHref={active} user={user} />
+                            <Navigation
+                                key={checkAttempt}
+                                activeHref={activeNavOverride ?? active}
+                                user={user}
+                            />
                         }
                         navigationOpen={navigationOpen}
                         onNavigationChange={({ detail }) => setNavigationOpen(detail.open)}
@@ -552,5 +594,9 @@ export const AppRoutes = ({ navigationOpen, setNavigationOpen, user }: AppRoutes
     // Every route this deployment has is mounted, so a URL the role does not allow reaches the
     // no-access panel, and an unknown URL, or the page of an add-on the deployment does not run, the
     // not-found panel.
-    return <Routes>{activeRouteTable.map(buildRoute)}</Routes>;
+    return (
+        <ActiveNavHrefProvider setActiveNavHref={setActiveNavOverride}>
+            <Routes>{activeRouteTable.map(buildRoute)}</Routes>
+        </ActiveNavHrefProvider>
+    );
 };

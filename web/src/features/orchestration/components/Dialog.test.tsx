@@ -142,6 +142,8 @@ describe("Dialog held while busy", () => {
         expect(close).toHaveAttribute("aria-disabled", "true");
         expect(close).not.toBeDisabled();
         expect(close).toHaveClass(...BUSY_LOOK.split(" "));
+        // The hover brightening is withheld too, so the control does not look pressable.
+        expect(close).not.toHaveClass("hover:text-text-primary");
 
         screen.getByRole("button", { name: "Deleting..." }).focus();
         await user.keyboard("{Escape}");
@@ -149,6 +151,13 @@ describe("Dialog held while busy", () => {
         await user.click(close);
         expect(onOpenChange).not.toHaveBeenCalledWith(false);
         expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("brightens the close button on hover when the dialog is not busy", () => {
+        render(<Held busy={false} onOpenChange={jest.fn()} />);
+        expect(screen.getByRole("button", { name: "Close dialog" })).toHaveClass(
+            "hover:text-text-primary"
+        );
     });
 
     it("closes as before once the request is answered", async () => {

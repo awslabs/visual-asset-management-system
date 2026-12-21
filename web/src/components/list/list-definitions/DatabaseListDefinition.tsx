@@ -5,7 +5,8 @@
 
 import React from "react";
 import ListDefinition from "./types/ListDefinition";
-import { Link } from "@cloudscape-design/components";
+import { Link, StatusIndicator } from "@cloudscape-design/components";
+import Box from "@cloudscape-design/components/box";
 import ColumnDefinition from "./types/ColumnDefinition";
 import Synonyms from "../../../synonyms";
 
@@ -16,6 +17,14 @@ import Synonyms from "../../../synonyms";
  * @param {boolean} options.showMapThumbnails - Whether to show the map thumbnail column
  * @param {React.ComponentType} options.MapThumbnailComponent - Component to render map thumbnails
  * @param {string} options.mapStyleUrl - Map style URL for thumbnails
+ * @param {boolean | Function} options.showCompliance - Whether to show the compliance page link,
+ *   beneath the database name; a function decides it per row (receives the row)
+ * @param {boolean | Function} options.showMetadata - Whether to show the metadata link column (the
+ *   default); a function decides each row's link, and the column is shown when any row has one
+ * @param {"assets" | "compliance" | "none" | Function} options.nameLinkTarget - Page the database
+ *   name links to: the database's assets (the default), its compliance page, or no link; a
+ *   function decides it per row
+ * @param {Array} options.items - The rows, read when showMetadata is a function
  */
 // Bucket names, prefixes and extension lists are long single tokens; wrapping alone cannot break
 // them, so the table would still be wider than a laptop-width page.
@@ -24,7 +33,21 @@ const BreakAnywhere = (props: any) => (
 );
 
 export const createDatabaseListDefinition = (options: any = {}) => {
-    const { onMetadataClick, showMapThumbnails, MapThumbnailComponent, mapStyleUrl } = options;
+    const {
+        onMetadataClick,
+        showMapThumbnails,
+        MapThumbnailComponent,
+        mapStyleUrl,
+        showCompliance,
+        showMetadata = true,
+        nameLinkTarget = "assets",
+        items = [],
+    } = options;
+    const perRow = (value: any, item: any) => (typeof value === "function" ? value(item) : value);
+    const showMetadataColumn =
+        typeof showMetadata === "function"
+            ? items.some((item: any) => showMetadata(item))
+            : showMetadata;
 
     const columnDefinitions = [
         new ColumnDefinition({
@@ -32,8 +55,41 @@ export const createDatabaseListDefinition = (options: any = {}) => {
             header: "Name",
             cellWrapper: (props: any) => {
                 const { item } = props;
+                const linkTarget = perRow(nameLinkTarget, item);
+                let name;
+                if (linkTarget === "compliance") {
+                    name = (
+                        <Link href={`#/databases/${item.databaseId}/compliance`}>
+                            {props.children}
+                        </Link>
+                    );
+                } else if (linkTarget === "none") {
+                    name = <>{props.children}</>;
+                } else {
+                    name = (
+                        <Link href={`#/databases/${item.databaseId}/assets/`}>
+                            {props.children}
+                        </Link>
+                    );
+                }
+                if (!perRow(showCompliance, item)) {
+                    return name;
+                }
+                // The compliance page link sits beneath the name rather than in a column of its
+                // own, so it adds no width to a list that already has many columns.
                 return (
-                    <Link href={`#/databases/${item.databaseId}/assets/`}>{props.children}</Link>
+                    <>
+                        {name}
+                        <Box variant="small" display="block">
+                            <Link
+                                variant="secondary"
+                                fontSize="body-s"
+                                href={`#/databases/${item.databaseId}/compliance`}
+                            >
+                                Compliance
+                            </Link>
+                        </Box>
+                    </>
                 );
             },
             sortingField: "databaseId",
@@ -59,6 +115,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
             header: "Metadata",
             cellWrapper: (props: any) => {
                 const { item } = props;
+                if (!perRow(showMetadata, item)) return null;
                 return (
                     <Link
                         onFollow={(e) => {
@@ -126,7 +183,18 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         new ColumnDefinition({
             id: "bucketName",
             header: "Bucket Name",
-            cellWrapper: BreakAnywhere,
+            // A registration removed from the configuration is marked from the API's bucketStatus
+            cellWrapper: (props: any) => (
+                <BreakAnywhere>
+                    {props.children}
+                    {props.item?.bucketStatus === "disconnected" && (
+                        <>
+                            {" "}
+                            <StatusIndicator type="warning">Disconnected</StatusIndicator>
+                        </>
+                    )}
+                </BreakAnywhere>
+            ),
             sortingField: "bucketName",
         }),
         new ColumnDefinition({
@@ -142,7 +210,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         "databaseId",
         "description",
         "assetCount",
-        "metadata",
+        ...(showMetadataColumn ? ["metadata"] : []),
         "restrictMetadataOutsideSchemas",
         "restrictFileUploadsToExtensions",
         "bucketName",

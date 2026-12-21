@@ -17,6 +17,7 @@ import * as cdk from "aws-cdk-lib";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as events from "aws-cdk-lib/aws-events";
 import * as kms from "aws-cdk-lib/aws-kms";
+import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
@@ -27,6 +28,8 @@ import { storageResources } from "../../lib/nestedStacks/storage/storageBuilder-
 import {
     buildExecuteWorkflowV2Function,
     buildExecutionServiceFunction,
+    buildExecutionDetailsFunction,
+    buildExecutionLogsFunction,
     buildHandleExecutionErrorFunction,
     buildInterimPipelineTrackingFunction,
     buildProcessWorkflowExecutionOutputFunction,
@@ -124,7 +127,10 @@ const synthWorkflowLambda = (
     }
     const logGroup = (id: string) => new logs.LogGroup(stack, id);
     const resources = {
-        encryption: { kmsKey: new kms.Key(stack, "Key") },
+        encryption: {
+            kmsKey: new kms.Key(stack, "Key"),
+            pagingTokenSecret: new secretsmanager.Secret(stack, "PagingTokenSecret"),
+        },
         s3: {
             assetAuxiliaryBucket: new s3.Bucket(stack, "AuxBucket"),
             artefactsBucket: new s3.Bucket(stack, "ArtefactsBucket"),
@@ -241,6 +247,42 @@ const resourceEntries = (template: Template, lambdaId: string, action: string): 
         .flatMap((s) => ([] as any[]).concat(s.Resource ?? []))
         .map((r) => (typeof r === "string" ? r : JSON.stringify(r)));
 
+/**
+ * Every allowed `action resource` pair on `lambdaId`'s role whose resource names the table `tableLogicalId`,
+ * sorted and without duplicates. The table's ARN reads `<table>` and an index of it `<table>/index/<name>`;
+ * any other resource shape that names the table is kept as its JSON, so it shows in a failing diff.
+ */
+const grantsOnTable = (template: Template, lambdaId: string, tableLogicalId: string): string[] => {
+    const arn = JSON.stringify({ "Fn::GetAtt": [tableLogicalId, "Arn"] });
+    const form = (resource: any): string | undefined => {
+        const json = JSON.stringify(resource);
+        if (!json.includes(`"${tableLogicalId}"`)) return undefined;
+        if (json === arn) return "<table>";
+        const parts = resource?.["Fn::Join"]?.[0] === "" ? resource["Fn::Join"][1] : undefined;
+        if (
+            Array.isArray(parts) &&
+            parts.length === 2 &&
+            JSON.stringify(parts[0]) === arn &&
+            typeof parts[1] === "string"
+        ) {
+            return `<table>${parts[1]}`;
+        }
+        return json;
+    };
+    const pairs = statementsOnRole(template, lambdaId)
+        .filter((s) => s.Effect === "Allow")
+        .flatMap((s) =>
+            ([] as string[]).concat(s.Action ?? []).flatMap((action) =>
+                ([] as any[])
+                    .concat(s.Resource ?? [])
+                    .map(form)
+                    .filter((r): r is string => r !== undefined)
+                    .map((r) => `${action} ${r}`)
+            )
+        );
+    return [...new Set(pairs)].sort();
+};
+
 /** The environment map of the lambda whose Handler names `handlerSuffix`. */
 const environmentOf = (template: Template, handlerSuffix: string): Record<string, unknown> => {
     for (const fn of Object.values(template.findResources("AWS::Lambda::Function")) as any[]) {
@@ -349,6 +391,28 @@ describe("interimPipelineTracking least privilege", () => {
         expect(writeRefs).toContain(logicalIdOf("pipelineExecutionsStorageTable"));
     });
 
+    // #1207 D9: a later step's folder input leaves out the files of assets nested in it, read from the
+    // asset table's location index. The next manifest's inputAssets reads each input asset's record by
+    // key. The role queries that index, gets items by key on the base table, and holds nothing else on
+    // the table: every (action, resource) pair that names it is listed, so an extra action (BatchGetItem),
+    // a GetItem moved to an index, or a Query on the base table fails here.
+    test("queries the asset table's location index, gets asset records by key, and nothing else", () => {
+        const { template, logicalIdOf } = synthed();
+        expect(
+            grantsOnTable(template, "interimPipelineTracking", logicalIdOf("assetStorageTable"))
+        ).toEqual(["dynamodb:GetItem <table>", "dynamodb:Query <table>/index/AssetLocationGSI"]);
+        // No DynamoDB action reaches the table through a wildcard resource either.
+        expect(
+            statementsOnRole(template, "interimPipelineTracking").filter(
+                (s) =>
+                    ([] as string[])
+                        .concat(s.Action ?? [])
+                        .some((a) => a.startsWith("dynamodb:")) &&
+                    ([] as unknown[]).concat(s.Resource ?? []).includes("*")
+            )
+        ).toEqual([]);
+    });
+
     // The handler reads no log group ARN from its environment.
     test("sets no workflow log group ARN in the environment", () => {
         const env = environmentOf(synthed().template, "interimPipelineTracking.lambda_handler");
@@ -385,42 +449,54 @@ describe("executionService environment", () => {
  * history on any CDK-named pipeline state machine, the Batch container group every Batch pipeline
  * writes to by default, and the Batch job a self-submitting pipeline registers by id. A missing grant
  * surfaces as an UNKNOWN stage or a `denied` log source, never as a failed request, so it is the
- * grant that has to be asserted.
+ * grant that has to be asserted. The details view runs on executionDetails and the logs view on
+ * executionLogs; the abort (executionService) stops what they read.
  */
-describe("executionService sub-execution read grants", () => {
-    const synthed = () =>
+describe("execution service sub-execution grants", () => {
+    const build = (builder: typeof buildExecutionServiceFunction) => () =>
         synthWorkflowLambda((scope, layer, resources, extra, config) =>
-            buildExecutionServiceFunction(
-                scope,
-                layer,
-                resources,
-                extra.workflowsLogGroup,
-                config,
-                undefined as any,
-                []
-            )
+            builder(scope, layer, resources, extra.workflowsLogGroup, config, undefined as any, [])
         );
-    const STATES_ACTIONS = [
+    const service = build(buildExecutionServiceFunction);
+    const details = build(buildExecutionDetailsFunction);
+    const logs = build(buildExecutionLogsFunction);
+    const READERS: [string, () => ReturnType<typeof service>][] = [
+        ["executionDetails", details],
+        ["executionLogs", logs],
+    ];
+    const READ_STATES_ACTIONS = [
         "states:DescribeExecution",
-        "states:StopExecution",
         "states:GetExecutionHistory",
         "states:DescribeStateMachine",
     ];
     const LOGS_ACTIONS = ["logs:FilterLogEvents", "logs:GetLogEvents", "logs:DescribeLogStreams"];
 
-    test("keeps the four Step Functions actions on every state machine and execution", () => {
+    test.each(READERS)("%s reads every state machine and execution", (lambdaId, synthed) => {
         const { template } = synthed();
-        for (const action of STATES_ACTIONS) {
-            const entries = resourceEntries(template, "executionService", action);
+        for (const action of READ_STATES_ACTIONS) {
+            const entries = resourceEntries(template, lambdaId, action);
             expect(entries).toContain("arn:aws:states:us-east-1:123456789012:stateMachine:*");
             expect(entries).toContain("arn:aws:states:us-east-1:123456789012:execution:*");
         }
+        expect(actionsOnRole(template, lambdaId)).not.toContain("states:StopExecution");
     });
 
-    test("reads the Batch default container log group and its streams", () => {
-        const { template } = synthed();
+    test("the execution service describes and stops executions, and reads no history", () => {
+        const { template } = service();
+        for (const action of ["states:DescribeExecution", "states:StopExecution"]) {
+            expect(resourceEntries(template, "executionService", action)).toContain(
+                "arn:aws:states:us-east-1:123456789012:execution:*"
+            );
+        }
+        const actions = actionsOnRole(template, "executionService");
+        expect(actions).not.toContain("states:GetExecutionHistory");
+        expect(actions).not.toContain("states:DescribeStateMachine");
+    });
+
+    test("the logs view reads the Batch default container log group and its streams", () => {
+        const { template } = logs();
         for (const action of LOGS_ACTIONS) {
-            const entries = resourceEntries(template, "executionService", action);
+            const entries = resourceEntries(template, "executionLogs", action);
             expect(entries).toContain(
                 "arn:aws:logs:us-east-1:123456789012:log-group:/aws/batch/job"
             );
@@ -434,24 +510,52 @@ describe("executionService sub-execution read grants", () => {
         }
     });
 
-    test("grants batch:DescribeJobs on the account-wide resource the action forces", () => {
-        const { template } = synthed();
-        expect(actionsOnRole(template, "executionService")).toContain("batch:DescribeJobs");
-        expect(resourceEntries(template, "executionService", "batch:DescribeJobs")).toEqual(["*"]);
-        // The abort grant it sits beside is unchanged.
-        expect(resourceEntries(template, "executionService", "batch:TerminateJob")).toEqual(["*"]);
+    test.each([
+        ["executionService", service],
+        ["executionDetails", details],
+    ] as [string, () => ReturnType<typeof service>][])(
+        "%s reads only the groups the reconcile's log capture reads",
+        (lambdaId, synthed) => {
+            const { template } = synthed();
+            const entries = resourceEntries(template, lambdaId, "logs:FilterLogEvents");
+            expect(entries.filter((e) => e.includes("WorkflowsLogGroup"))).toHaveLength(2);
+            expect(entries.filter((e) => !e.includes("WorkflowsLogGroup")).sort()).toEqual([
+                "arn:aws:logs:us-east-1:123456789012:log-group:*vams*",
+                "arn:aws:logs:us-east-1:123456789012:log-group:*vams*:*",
+            ]);
+            const actions = actionsOnRole(template, lambdaId);
+            expect(actions).not.toContain("logs:GetLogEvents");
+            expect(actions).not.toContain("logs:DescribeLogStreams");
+        }
+    );
+
+    test.each(READERS)(
+        "%s holds batch:DescribeJobs on the account-wide resource the action forces",
+        (lambdaId, synthed) => {
+            const { template } = synthed();
+            expect(resourceEntries(template, lambdaId, "batch:DescribeJobs")).toEqual(["*"]);
+            expect(actionsOnRole(template, lambdaId)).not.toContain("batch:TerminateJob");
+        }
+    );
+
+    test("the abort holds batch:TerminateJob on the job ARNs of this account and Region", () => {
+        const { template } = service();
+        expect(resourceEntries(template, "executionService", "batch:TerminateJob")).toEqual([
+            "arn:aws:batch:us-east-1:123456789012:job/*",
+        ]);
+        expect(actionsOnRole(template, "executionService")).not.toContain("batch:DescribeJobs");
     });
 
     // A SageMaker training job or pipeline execution a pipeline registered is stopped on abort and
-    // described for the details view. Both carry a run-time name, so the scope is the account and
-    // Region's training-job and pipeline-execution namespaces — never a bare `*`, and never another
-    // account or Region.
+    // described for the details and logs views. Both carry a run-time name, so the scope is the
+    // account and Region's training-job and pipeline-execution namespaces — never a bare `*`, and
+    // never another account or Region.
     const SAGEMAKER_RESOURCES = [
         "arn:aws:sagemaker:us-east-1:123456789012:training-job/*",
         "arn:aws:sagemaker:us-east-1:123456789012:pipeline/*/execution/*",
     ].sort();
-    test("grants the two SageMaker Stop and two Describe actions on this account's namespaces", () => {
-        const { template } = synthed();
+    test("the abort holds the two SageMaker Stop and two Describe actions on this account's namespaces", () => {
+        const { template } = service();
         for (const action of [
             "sagemaker:StopTrainingJob",
             "sagemaker:StopPipelineExecution",
@@ -463,6 +567,24 @@ describe("executionService sub-execution read grants", () => {
             );
         }
     });
+
+    test.each(READERS)(
+        "%s holds the two SageMaker Describe actions and no Stop",
+        (lambdaId, synthed) => {
+            const { template } = synthed();
+            for (const action of [
+                "sagemaker:DescribeTrainingJob",
+                "sagemaker:DescribePipelineExecution",
+            ]) {
+                expect(resourceEntries(template, lambdaId, action).sort()).toEqual(
+                    SAGEMAKER_RESOURCES
+                );
+            }
+            expect(
+                actionsOnRole(template, lambdaId).filter((a) => a.startsWith("sagemaker:Stop"))
+            ).toEqual([]);
+        }
+    );
 });
 
 /**
@@ -519,13 +641,12 @@ describe("handleExecutionError sub-process stop grants", () => {
         ).not.toContain("*");
     });
 
-    // Batch generates job ids with no deployment-specific prefix, so this one genuinely cannot be
-    // scoped by name. Pinned rather than left implicit: it is the one wildcard in this family, and a
-    // reviewer comparing it with StopExecution above should find the asymmetry asserted on purpose.
-    test("keeps batch:TerminateJob on the account-wide resource Batch ids force", () => {
+    // Batch generates job ids with no deployment-specific prefix, so this one cannot be scoped by
+    // name; it is scoped to the account and Region instead (and no longer `*`).
+    test("holds batch:TerminateJob on the job ARNs of this account and Region", () => {
         expect(
             resourceEntries(synthed().template, "handleExecutionError", "batch:TerminateJob")
-        ).toEqual(["*"]);
+        ).toEqual(["arn:aws:batch:us-east-1:123456789012:job/*"]);
     });
 
     // The failure path shares the stop implementation with the abort path, so it holds the same two
@@ -690,7 +811,7 @@ const stubLogicalId = (template: Template): string => {
  * redeploys a stale workflow before starting it. Both are done BY the workflow service, which holds
  * the Step Functions deploy permissions and the state-machine role it passes. The callers therefore get
  * exactly one new permission — lambda:InvokeFunction on the workflow service's own function ARN — and
- * no Step Functions or iam:PassRole grant (ARCC BSC6, IAM least privilege).
+ * no Step Functions or iam:PassRole grant (IAM least privilege).
  */
 describe("workflow-service internal invoke grants", () => {
     // The pipeline-Lambda role pipelineService attaches to auto-provisioned functions is built from
@@ -777,6 +898,23 @@ describe("workflow-service internal invoke grants", () => {
         expect(actions).toContain("lambda:InvokeFunction");
     });
 
+    // pipelineService passes the pipeline-Lambda role to lambda:CreateFunction and nowhere else; the
+    // condition limits which service may receive the role and does not change any other grant.
+    test("may pass the pipeline-Lambda role only to Lambda", () => {
+        const { template } = pipelineServiceSynth();
+        const passRole = statementsOnRole(template, "pipelineService").filter((s) =>
+            ([] as string[]).concat(s.Action ?? []).includes("iam:PassRole")
+        );
+        expect(passRole).toHaveLength(1);
+        expect(passRole[0].Condition).toEqual({
+            StringEquals: { "iam:PassedToService": "lambda.amazonaws.com" },
+        });
+        // The grants that create and invoke functions are not narrowed by that condition.
+        const actions = actionsOnRole(template, "pipelineService");
+        expect(actions).toContain("lambda:CreateFunction");
+        expect(actions).toContain("lambda:InvokeFunction");
+    });
+
     test("executeWorkflow gains no deploy or iam:PassRole permission", () => {
         const actions = actionsOnRole(executeSynth().template, "executeWorkflow");
         for (const action of [
@@ -840,6 +978,37 @@ describe("workflowService state machine version grants", () => {
             expect(entries).toContain("arn:aws:states:us-east-1:123456789012:stateMachine:vams-*");
             expect(entries).not.toContain("*");
         }
+    });
+
+    // Create/UpdateStateMachine pass LAMBDA_ROLE_ARN, the workflow role, and no other role. The grant
+    // used to be a `*{config.name}*` role-name pattern with no service condition, which also covered
+    // every other VAMS deployment's roles in the account.
+    test("may pass only the workflow role, and only to Step Functions", () => {
+        const { template } = synthed();
+        const roleId = Object.keys(template.findResources("AWS::IAM::Role")).find((id) =>
+            id.startsWith("WorkflowRole")
+        );
+        expect(roleId).toBeDefined();
+        const passRole = statementsOnRole(template, "workflowService").filter((s) =>
+            ([] as string[]).concat(s.Action ?? []).includes("iam:PassRole")
+        );
+        expect(passRole).toHaveLength(1);
+        expect(passRole[0].Effect).toEqual("Allow");
+        expect(([] as string[]).concat(passRole[0].Action)).toEqual(["iam:PassRole"]);
+        expect(([] as unknown[]).concat(passRole[0].Resource)).toEqual([
+            { "Fn::GetAtt": [roleId, "Arn"] },
+        ]);
+        expect(passRole[0].Condition).toEqual({
+            StringEquals: { "iam:PassedToService": "states.amazonaws.com" },
+        });
+        expect(resourceEntries(template, "workflowService", "iam:PassRole")).not.toContain(
+            "arn:aws:iam::123456789012:role/*vams*"
+        );
+        // The role the handler passes (LAMBDA_ROLE_ARN) is the role the grant names: pointing the
+        // variable at another role would fail every create and update with AccessDenied.
+        expect(
+            environmentOf(template, "workflows.workflowService.lambda_handler").LAMBDA_ROLE_ARN
+        ).toEqual({ "Fn::GetAtt": [roleId, "Arn"] });
     });
 });
 
@@ -957,6 +1126,18 @@ describe("concurrency lock table grants", () => {
                 []
             )
         );
+    const executionDetails = () =>
+        synthWorkflowLambda((scope, layer, resources, extra, config) =>
+            buildExecutionDetailsFunction(
+                scope,
+                layer,
+                resources,
+                extra.workflowsLogGroup,
+                config,
+                undefined as any,
+                []
+            )
+        );
     const interim = () =>
         synthWorkflowLambda((scope, layer, resources, extra, config) =>
             buildInterimPipelineTrackingFunction(
@@ -989,6 +1170,7 @@ describe("concurrency lock table grants", () => {
         ],
         ["handleExecutionError", handleError, ["dynamodb:DeleteItem", "dynamodb:Query"]],
         ["executionService", executionService, ["dynamodb:DeleteItem", "dynamodb:Query"]],
+        ["executionDetails", executionDetails, ["dynamodb:DeleteItem", "dynamodb:Query"]],
     ])("%s holds exactly the lock actions it calls", (lambdaId, build, expected) => {
         const synthed = (build as () => SynthedLambda)();
         expect(
@@ -1024,6 +1206,7 @@ describe("concurrency lock table grants", () => {
         ["processWorkflowExecutionOutput", processOutput],
         ["handleExecutionError", handleError],
         ["executionService", executionService],
+        ["executionDetails", executionDetails],
     ])("%s queries the lock table's holder index only", (lambdaId, build) => {
         const synthed = build();
         const lockId = synthed.logicalIdOf("workflowExecutionLocksStorageTable");
@@ -1059,37 +1242,36 @@ describe("concurrency lock table grants", () => {
         }
     );
 
-    test("executionService gains no second grant on the tables it already reads", () => {
-        // Its inline policy is close to the size limit, and a statement pushed into an overflow
-        // policy loses the role's cdk-nag suppressions (a GovCloud synth then fails on them).
+    test("executionService names the tables the lock release reads only once", () => {
+        // The release reads the workflow row and the input rows, which the service's own grants already
+        // cover, so the lock policy adds only the lock-table calls: each table stays one ARN in one
+        // statement, which keeps the role inside IAM's inline policy quota.
         const synthed = executionService();
-        const workflowId = synthed.logicalIdOf("workflowStorageTableV2");
-        const inputsId = synthed.logicalIdOf("workflowExecutionInputsStorageTable");
-        const statementsNaming = (logicalId: string) =>
-            statementsOnRole(synthed.template, "executionService").filter((s) =>
-                JSON.stringify(s.Resource ?? "").includes(logicalId)
+        for (const field of [
+            "workflowStorageTableV2",
+            "workflowExecutionInputsStorageTable",
+        ] as const) {
+            const id = synthed.logicalIdOf(field);
+            const naming = statementsOnRole(synthed.template, "executionService").filter((s) =>
+                ([] as any[])
+                    .concat(s.Resource ?? [])
+                    .some(
+                        (r) => JSON.stringify(r) === JSON.stringify({ "Fn::GetAtt": [id, "Arn"] })
+                    )
             );
-        expect(statementsNaming(workflowId).length).toBeGreaterThan(0);
-        expect(
-            statementsNaming(workflowId).filter(
-                (s) => JSON.stringify(s.Action) === JSON.stringify("dynamodb:GetItem")
-            )
-        ).toEqual([]);
-        expect(
-            statementsNaming(inputsId).filter(
-                (s) => JSON.stringify(s.Action) === JSON.stringify("dynamodb:Query")
-            )
-        ).toEqual([]);
+            expect([field, naming.length]).toEqual([field, 1]);
+        }
     });
 
     test("the lock-table grants need the shared key, which each lock handler already holds", () => {
         // table.grant() adds no key permissions, so the customer managed key must come from the
-        // handler's own KMS statement; pin it on all four so a refactor that drops it is caught here.
+        // handler's own KMS statement; pin it on all five so a refactor that drops it is caught here.
         for (const [lambdaId, build] of [
             ["executeWorkflow", executeWorkflow],
             ["processWorkflowExecutionOutput", processOutput],
             ["handleExecutionError", handleError],
             ["executionService", executionService],
+            ["executionDetails", executionDetails],
         ] as const) {
             const actions = actionsOnRole(build().template, lambdaId);
             expect(actions).toEqual(
@@ -1136,6 +1318,7 @@ describe("concurrency lock table grants", () => {
             ],
         ],
         ["executionService", executionService, ["workflowExecutionLocksStorageTable"]],
+        ["executionDetails", executionDetails, ["workflowExecutionLocksStorageTable"]],
     ])(
         "%s holds its lock statements in a policy of their own, never its default or overflow policy",
         (lambdaId, build, lockFields) => {
@@ -1163,6 +1346,7 @@ describe("concurrency lock table grants", () => {
         ["processWorkflowExecutionOutput", processOutput],
         ["handleExecutionError", handleError],
         ["executionService", executionService],
+        ["executionDetails", executionDetails],
     ])("%s is deployed after its lock policy", (lambdaId, build) => {
         const { template } = build();
         const [policyId] = Object.keys(template.findResources("AWS::IAM::Policy")).filter((id) =>

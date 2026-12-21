@@ -26,9 +26,16 @@ from common.validators import trim_name
 from models.common import validation_error_message
 from common.workflows import executionValidation as ev
 from common.workflows import templateRender as tr
+from common.workflows.stepfunctions_builder import DEADLINE_JOB_SETTING_RANGES, deadline_job_setting
 from customLogging.logger import safeLogger
 
 logger = safeLogger()
+
+# Appended to the target refusals: the workflow role only reaches outside targets that match this rule.
+_OUTSIDE_TARGET_NAME_HINT = (
+    "A function, queue or event bus VAMS did not create can only be reached when its name contains the "
+    "deployment name (default 'vams'); a function name may also start with 'vams-'. Otherwise list its "
+    "exact ARN under app.pipelines.externalPipelineBridges invokeTargets.")
 
 # A bare Lambda function name or name:alias/version (AWS allows [a-zA-Z0-9-_], up to 140 chars,
 # optionally suffixed with a ":alias" or ":version"). Full ARNs are validated separately via the
@@ -190,7 +197,8 @@ def _validate_system_config_shape(cfg, context):
             raise ValueError(f"{context}.assetScope must be an object")
         for k, v in scope.items():
             if k not in _ASSET_SCOPE_KEYS:
-                raise ValueError(f"{context}.assetScope has unknown key '{k}'; allowed: {_ASSET_SCOPE_KEYS}")
+                raise ValueError(
+                    f"{context}.assetScope has unknown key '{k}'; allowed: {', '.join(_ASSET_SCOPE_KEYS)}")
             if not isinstance(v, bool):
                 raise ValueError(f"{context}.assetScope.{k} must be a boolean")
 
@@ -200,7 +208,8 @@ def _validate_system_config_shape(cfg, context):
             raise ValueError(f"{context}.metadataInputs must be an object")
         for k, v in metadata.items():
             if k not in _METADATA_INPUT_KEYS:
-                raise ValueError(f"{context}.metadataInputs has unknown key '{k}'; allowed: {_METADATA_INPUT_KEYS}")
+                raise ValueError(
+                    f"{context}.metadataInputs has unknown key '{k}'; allowed: {', '.join(_METADATA_INPUT_KEYS)}")
             if not isinstance(v, bool):
                 raise ValueError(f"{context}.metadataInputs.{k} must be a boolean")
 
@@ -223,7 +232,7 @@ def _validate_input_file_filters(filters, context):
     for key in filters:
         if key not in _INPUT_FILE_FILTER_KEYS:
             raise ValueError(
-                f"{context} has unknown key '{key}'; allowed: {_INPUT_FILE_FILTER_KEYS}")
+                f"{context} has unknown key '{key}'; allowed: {', '.join(_INPUT_FILE_FILTER_KEYS)}")
     for list_key in _INPUT_FILE_FILTER_KEYS:
         if list_key in filters:
             lst = filters[list_key]
@@ -262,7 +271,7 @@ def _validate_template_overrides(overrides):
     for key in overrides:
         if key not in TEMPLATE_OVERRIDE_KEYS:
             raise ValueError(
-                f"overrides may only contain {TEMPLATE_OVERRIDE_KEYS}; got unknown key '{key}'")
+                f"overrides may only contain {', '.join(TEMPLATE_OVERRIDE_KEYS)}; got unknown key '{key}'")
     _validate_system_config_shape(overrides, "overrides")
 
 
@@ -386,7 +395,7 @@ def validate_system_config_keys(system_config, context="systemConfig"):
     for key in system_config:
         if key not in _SYSTEM_CONFIG_KEYS:
             raise ValueError(
-                f"{context} has unknown key '{key}'; allowed: {_SYSTEM_CONFIG_KEYS}")
+                f"{context} has unknown key '{key}'; allowed: {', '.join(_SYSTEM_CONFIG_KEYS)}")
 
 
 def _validate_pipeline_system_config(system_config):
@@ -600,7 +609,7 @@ def _validate_execution_config(execution_config):
     for key in config:
         if key not in _EXECUTION_CONFIG_KEYS:
             raise ValueError(
-                f"executionConfig has unknown key '{key}'; allowed: {_EXECUTION_CONFIG_KEYS}")
+                f"executionConfig has unknown key '{key}'; allowed: {', '.join(_EXECUTION_CONFIG_KEYS)}")
     exec_type = config.get("executionType", "Lambda")
 
     checks = {}
@@ -616,13 +625,15 @@ def _validate_execution_config(execution_config):
                 checks["lambda.resourceId"] = {"value": resource_id, "validator": "ARN"}
             elif not _LAMBDA_FUNCTION_NAME_PATTERN.match(resource_id):
                 raise ValueError(
-                    "lambda.resourceId must be a Lambda function ARN or a valid function name")
+                    "lambda.resourceId must be a Lambda function ARN or a valid function name. "
+                    f"{_OUTSIDE_TARGET_NAME_HINT}")
     elif exec_type == "SQS":
         # The queue URL becomes the sendMessage task's QueueUrl. An absent value would emit a state
         # machine with an empty target, so it is required here rather than at workflow-save time.
         queue_url = _execution_config_sub_block(config, "sqs").get("queueUrl")
         if not queue_url:
-            raise ValueError("sqs.queueUrl is required for the SQS execution type")
+            raise ValueError(
+                f"sqs.queueUrl is required for the SQS execution type. {_OUTSIDE_TARGET_NAME_HINT}")
         checks["sqs.queueUrl"] = {"value": queue_url, "validator": "SQS_QUEUE_URL"}
     elif exec_type == "EventBridge":
         # busArn is optional (an absent bus resolves to the account's default event bus); source and
@@ -666,17 +677,14 @@ def _validate_execution_config(execution_config):
         if len(template_body) > MAX_DEADLINE_TEMPLATE_LENGTH:
             raise ValueError(
                 f"deadlineCloud.template must be at most {MAX_DEADLINE_TEMPLATE_LENGTH} characters")
-        # The createJob task state casts these to int.
-        for field in ("priority", "maxRetriesPerTask", "maxFailedTasksCount"):
+        # Deadline Cloud createJob refuses a value outside its range, and DynamoDB cannot store a
+        # float, so a fractional, non-numeric or out-of-range value is refused here (400) rather than
+        # failing the write (500) or every run of a workflow that uses the pipeline.
+        for field in DEADLINE_JOB_SETTING_RANGES:
             raw = dc.get(field)
             if raw in (None, ""):
                 continue
-            try:
-                value = int(raw)
-            except (ValueError, TypeError):
-                raise ValueError(f"deadlineCloud.{field} must be an integer")
-            if value < 0:
-                raise ValueError(f"deadlineCloud.{field} cannot be negative")
+            deadline_job_setting(field, raw, f"deadlineCloud.{field}")
     if checks:
         (valid, message) = validate(checks)
         if not valid:
@@ -725,7 +733,7 @@ class CreatePipelineRequestModel(BaseModel, extra='ignore'):
         'databaseId', 'pipelineId', 'pipelineName', 'category',
         pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _validate_id(values.get("databaseId"), allow_global=True)
         if values.get("pipelineId"):
@@ -756,7 +764,7 @@ class UpdatePipelineRequestModel(BaseModel, extra='ignore'):
         'pipelineName', 'category', pre=True, allow_reuse=True)(reject_control_characters)
     _trim_names = validator('pipelineName', 'category', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if not any(v is not None for v in values.values()):
             raise ValueError("At least one field must be provided for update")
@@ -832,7 +840,7 @@ def _validate_tag_schema_field_bounds(tag_schema):
         for key in field:
             if key not in allowed_keys:
                 raise ValueError(
-                    f"tagSchema[{index}] has unknown key '{key}'; allowed: {allowed_keys}")
+                    f"tagSchema[{index}] has unknown key '{key}'; allowed: {', '.join(allowed_keys)}")
         try:
             TemplateTagFieldModel(**field)
         except PydanticValidationError as e:
@@ -874,7 +882,7 @@ class CreateTemplateRequestModel(BaseModel, extra='ignore'):
     # reader cannot distinguish from the first.
     _trim_names = validator('templateId', 'templateName', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if values.get("templateId"):
             _validate_id(values.get("templateId"))
@@ -907,7 +915,7 @@ class UpdateTemplateRequestModel(BaseModel, extra='ignore'):
         'templateName', pre=True, allow_reuse=True)(reject_control_characters)
     _trim_names = validator('templateName', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if not any(v is not None for v in values.values()):
             raise ValueError("At least one field must be provided for update")

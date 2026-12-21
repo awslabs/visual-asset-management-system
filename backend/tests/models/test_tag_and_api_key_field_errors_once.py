@@ -43,8 +43,8 @@ def _assert_one_error_on(errors, field):
 
 TAG = {"tagName": "tag1", "description": "a tag", "tagTypeName": "type1"}
 TAG_TYPE = {"tagTypeName": "type1", "description": "a tag type"}
-API_KEY = {"apiKeyName": "key1", "userId": "user1", "description": "a key"}
-USER_API_KEY = {"apiKeyName": "key1", "description": "a key", "expiresAt": "2099-01-01T00:00:00Z"}
+API_KEY = {"apiKeyName": "key1", "userId": "user1", "description": "a key"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+USER_API_KEY = {"apiKeyName": "key1", "description": "a key", "expiresAt": "2099-01-01T00:00:00Z"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 @pytest.mark.unit
@@ -84,7 +84,7 @@ class TestRootChecksStillRun:
     def test_valid_requests_pass(self):
         assert CreateTagRequestModel(**TAG).tagName == "tag1"
         assert UpdateTagTypeRequestModel(**TAG_TYPE).tagTypeName == "type1"
-        assert CreateApiKeyRequestModel(**API_KEY).apiKeyName == "key1"
+        assert CreateApiKeyRequestModel(**API_KEY).apiKeyName == "key1"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert UpdateApiKeyRequestModel(isActive="true").isActive == "true"
 
     @pytest.mark.parametrize("model", [UpdateApiKeyRequestModel, UpdateUserApiKeyRequestModel])

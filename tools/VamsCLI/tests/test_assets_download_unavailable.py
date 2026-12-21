@@ -184,23 +184,27 @@ class TestFlattenConflictDoesNotInvokeTheListCommand:
     """
 
     @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
-    def test_single_file_plus_preview_conflict_is_reported_not_a_usage_error(
+    def test_flatten_name_conflict_is_reported_not_a_usage_error(
         self, mock_asyncio_run, cli_runner, assets_command_mocks
     ):
         with assets_command_mocks as mocks:
-            # The file itself, then its preview — both resolve to the same flattened local name.
-            mocks['api_client'].download_asset_file.side_effect = [
-                {'downloadUrl': 'https://example.invalid/file', 'expiresIn': 86400},
-                {'downloadUrl': 'https://example.invalid/preview', 'expiresIn': 86400},
-            ]
+            # Two files of one name in different folders both flatten to `dup.txt`. (A file and its preview no
+            # longer collide: the preview is saved under its own `.previewFile.` name, issue #1310.)
+            mocks['api_client'].list_asset_files.return_value = {'items': [
+                {'relativePath': '/a/dup.txt', 'isFolder': False, 'size': 1},
+                {'relativePath': '/b/dup.txt', 'isFolder': False, 'size': 1},
+            ]}
             mock_asyncio_run.return_value = _download_result([])
 
-            result = cli_runner.invoke(cli, [
-                'assets', 'download', '/tmp',
-                '-d', 'test-database', '-a', 'test-asset',
-                '--file-key', '/folder/dup.txt', '--file-previews', '--flatten-download-tree',
-                '--json-output',
-            ])
+            with patch('vamscli.commands.assets.generate_presigned_urls', return_value={
+                    '/a/dup.txt': {'downloadUrl': 'https://example.invalid/a'},
+                    '/b/dup.txt': {'downloadUrl': 'https://example.invalid/b'}}):
+                result = cli_runner.invoke(cli, [
+                    'assets', 'download', '/tmp',
+                    '-d', 'test-database', '-a', 'test-asset',
+                    '--file-key', '/', '--recursive', '--flatten-download-tree',
+                    '--json-output',
+                ])
 
             # In JSON mode the conflict is a hard error rather than an interactive prompt.
             assert result.exit_code != 0

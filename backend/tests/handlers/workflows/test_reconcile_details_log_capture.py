@@ -102,7 +102,7 @@ class TestTheDetailsReconcileStoresTheLog:
         assert "executionError" not in written
 
     def test_the_stored_log_is_redacted(self):
-        token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJlc2lnbmF0dXJl"
+        token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJlc2lnbmF0dXJl"  # pragma: allowlist secret - test fixture, a token stub with no valid signature
         events = [{"message": f'{EXEC} {{"Authorization": "Bearer {token}"}}', "timestamp": 1}]
         _item, main_table, _read = _reconcile(
             {"status": "ABORTED", "stopDate": STOP},

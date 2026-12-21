@@ -31,15 +31,16 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
 import { NagSuppressions } from "cdk-nag";
 import { IAMArn, Service } from "../../../../helper/service-helper";
+import { recordPassedRole } from "../../../../helper/iamRoleBundle";
 
 // Timeout of every Lambda attached to an `/addon/edh/*` route. API Gateway answers 504 at its
 // integration timeout, whose floor is this constant, so a longer function timeout would only keep a
 // request the caller has already lost running against the EDH cluster.
 export const EDH_API_LAMBDA_TIMEOUT = Duration.seconds(API_GATEWAY_DEFAULT_TIMEOUT_SECONDS);
 
-// The tags the AMI recipe service and registrar write on an AMI and its snapshots, as
-// `common/edhImageBuilder.py` spells them: the recipe, its content hash and the deployment prefix, plus
-// EDH's per-cluster visibility tag. The IAM conditions on AMI tagging and deletion name these keys.
+// The tags the AMI recipe service and registrar write on an AMI, as `common/edhImageBuilder.py` spells
+// them: the recipe, its content hash and the deployment prefix, plus EDH's per-cluster visibility tag.
+// The IAM conditions on AMI tagging and on AMI and snapshot deletion name these keys.
 const EDH_AMI_DEPLOYMENT_TAG = "vams:deployment";
 const EDH_AMI_VAMS_TAG_KEYS = [
     "vams:edhAmiRecipe",
@@ -54,7 +55,10 @@ const EDH_CLUSTER_TAG_KEY = "edh:ClusterId";
 const EDH_NODE_TYPE_TAG_KEY = "edh:NodeType";
 const EDH_DESKTOP_NODE_TYPE = "dcv_node";
 
-/** VPC placement shared by every add-on Lambda: isolated subnets behind the add-on security group. */
+/**
+ * VPC placement shared by every add-on Lambda: the subnets of the tier `lambdaSubnets` names (isolated by
+ * default, private for an internet-facing EDH load balancer) behind the add-on security group.
+ */
 export interface EdhLambdaNetwork {
     vpc: ec2.IVpc;
     subnets: ec2.ISubnet[];
@@ -100,11 +104,6 @@ interface NewEdhFunctionProps {
     environment: Record<string, string>;
     reservedConcurrentExecutions?: number;
     /**
-     * Layers the function carries before the base layer. Lambda extracts layers in order and a later one
-     * overwrites an earlier one's files at the same path, so the base layer, last, keeps every file of its own.
-     */
-    layersBeforeBase?: LayerVersion[];
-    /**
      * Whether the function runs in the VPC. Unset, it follows the add-on's rule: in the VPC whenever the
      * add-on is on, since the handlers reach the EDH ALB over it.
      */
@@ -127,7 +126,7 @@ function newEdhFunction(props: NewEdhFunctionProps): lambda.Function {
         code: lambda.Code.fromAsset(path.join(__dirname, `../../../../../../backend/backend`)),
         handler: `handlers.addon.edh.${name}.lambda_handler`,
         runtime: LAMBDA_PYTHON_RUNTIME,
-        layers: [...(props.layersBeforeBase ?? []), lambdaCommonBaseLayer],
+        layers: [lambdaCommonBaseLayer],
         timeout: timeout,
         memorySize: Config.LAMBDA_MEMORY_SIZE,
         vpc: inVpc ? network.vpc : undefined,
@@ -319,7 +318,9 @@ export function grantMoveStoppedDesktopToOnDemand(
                 id: "AwsSolutions-IAM5",
                 reason: `ec2:ModifyInstanceCapacityReservationAttributes on the instances of this account and Region that carry EDH's desktop tags (${EDH_CLUSTER_TAG_KEY} = the configured edhClusterId and ${EDH_NODE_TYPE_TAG_KEY} = ${EDH_DESKTOP_NODE_TYPE}), which EDH puts on every desktop it launches; a desktop's instance id is known only once EDH has launched it. The worker sets only the open reservation preference, before the start of a stopped desktop whose capacity reservation has ended.`,
                 appliesTo: [
-                    { regex: "/^Resource::arn:<AWS::Partition>:ec2:[^:]+:[^:]+:instance\\/\\*$/g" },
+                    {
+                        regex: "/^Resource::arn:<AWS::Partition>:ec2:[^:]+:(?:[^:]+|<AWS::AccountId>):instance\\/\\*$/g",
+                    },
                 ],
             },
         ],
@@ -356,6 +357,8 @@ export function buildEdhWorkstationServiceFunction(
     grantReadEdhPrivateSubnets(fun, config.app.addons.useEdhWorkstations.edhClusterId);
     // The instance-type catalog shows each type's vCPUs, memory and GPUs.
     grantDescribeInstanceTypes(fun);
+    // A start EDH accepted that EC2 returned to stopped records why, from the instance's EC2 state reason.
+    grantDescribeInstances(fun);
     return fun;
 }
 
@@ -445,9 +448,10 @@ export function buildEdhLaunchWorkerFunction(
 }
 
 /**
- * Lets the launch worker read a stopped desktop's instance for the Availability Zone a refused start
- * names. `ec2:DescribeInstances` accepts no resource ARN or resource-level condition, so the grant
- * names `*`; it is read-only.
+ * Lets a function read a workstation's instance: the launch worker for the Availability Zone a refused
+ * start names, and the workstation service and the session reconciler for the state reason of a start
+ * EC2 accepted and then returned to stopped. `ec2:DescribeInstances` accepts no resource ARN or
+ * resource-level condition, so the grant names `*`; it is read-only.
  */
 export function grantDescribeInstances(fun: lambda.Function): void {
     fun.addToRolePolicy(
@@ -462,7 +466,7 @@ export function grantDescribeInstances(fun: lambda.Function): void {
         [
             {
                 id: "AwsSolutions-IAM5",
-                reason: "ec2:DescribeInstances accepts no resource ARN or resource-level condition, so the read of a stopped workstation's instance, for the Availability Zone a refused start names, names every resource; it is read-only.",
+                reason: "ec2:DescribeInstances accepts no resource ARN or resource-level condition, so the read of a workstation's instance, for the Availability Zone a refused start names and the state reason of a start EC2 returned to stopped, names every resource; it is read-only.",
                 appliesTo: [{ regex: "/^Resource::\\*$/g" }],
             },
         ],
@@ -604,7 +608,7 @@ export function applySessionBootstrapEnvironmentAndPermissions(
             reason: "Session secrets are created at request time, one per EDH workstation launch, under the deployment's configured name prefix; the wildcard is bounded to that prefix and to the lifecycle actions of those secrets.",
             appliesTo: [
                 {
-                    regex: "/^Resource::arn:[a-z-]+:secretsmanager:[a-z0-9-]+:\\d{12}:secret:.*\\*$/g",
+                    regex: "/^Resource::arn:[a-z-]+:secretsmanager:[a-z0-9-]+:(?:\\d{12})?:secret:.*\\*$/g",
                 },
             ],
         });
@@ -625,7 +629,7 @@ export function buildEdhSessionReconcilerFunction(
     network: EdhLambdaNetwork,
     secrets: EdhLambdaSecrets
 ): lambda.Function {
-    return buildCommonEdhLambda({
+    const fun = buildCommonEdhLambda({
         scope,
         name: "edhSessionReconciler",
         timeout: Duration.minutes(15),
@@ -636,6 +640,9 @@ export function buildEdhSessionReconcilerFunction(
         network,
         secrets,
     });
+    // A start EDH accepted that EC2 returned to stopped records why, from the instance's EC2 state reason.
+    grantDescribeInstances(fun);
+    return fun;
 }
 
 // The sync waits up to 60 s for its Run Command invocation; the rest covers the reads, the decrypt and the
@@ -654,18 +661,17 @@ export const EDH_ROOT_KEY_SYNC_MAX_EVENT_AGE = Duration.minutes(15);
  *
  * It calls no EDH route, only AWS Systems Manager, Amazon EC2, AWS Secrets Manager and Amazon DynamoDB, so it
  * follows VAMS's deployment-wide rule: in the VPC, behind the add-on security group, only with
- * `useGlobalVpc.enabled` and `useForAllLambdas`. There the core SSM and Secrets Manager interface endpoints,
- * the add-on's EC2 endpoint and the DynamoDB gateway endpoint carry its calls (with `addVpcEndpoints`).
+ * `useGlobalVpc.enabled` and `useForAllLambdas`. There it runs in the isolated subnets whatever
+ * `lambdaSubnets` says (the stack passes it an isolated-subnet network), and the core SSM and Secrets Manager
+ * interface endpoints, the add-on's EC2 endpoint and the DynamoDB gateway endpoint carry its calls (with
+ * `addVpcEndpoints`).
  *
- * It generates an RSA key pair for each run with `cryptography`, which the base layer does not carry, so it
- * alone carries the add-on's own layer of `cryptography`, `cffi` and `pycparser`
- * (`EdhRootKeySyncLayerConstruct`), ahead of the base layer. The two layers share no package, so neither
- * replaces a package file or package metadata of the other.
+ * It generates an RSA key pair for each run with `cryptography`, which it takes from the base layer like
+ * every other add-on function: one copy of `cryptography`, `cffi` and `pycparser` on its path.
  */
 export function buildEdhRootKeySyncFunction(
     scope: Construct,
     lambdaCommonBaseLayer: LayerVersion,
-    cryptographyLayer: LayerVersion,
     storageResources: storageResources,
     config: Config.Config,
     network: EdhLambdaNetwork,
@@ -676,7 +682,6 @@ export function buildEdhRootKeySyncFunction(
         name: "edhRootKeySync",
         timeout: EDH_ROOT_KEY_SYNC_TIMEOUT,
         lambdaCommonBaseLayer,
-        layersBeforeBase: [cryptographyLayer],
         inVpc: config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas,
         config,
         network,
@@ -698,7 +703,7 @@ export function buildEdhRootKeySyncFunction(
                 actions: ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"],
                 resources: [storageKey.keyArn],
                 conditions: {
-                    StringEquals: { "kms:ViaService": Service("DYNAMODB", false).Endpoint },
+                    StringEquals: { "kms:ViaService": Service("DYNAMODB").ViaServiceName },
                 },
             })
         );
@@ -1001,10 +1006,10 @@ export function applyEdhAmiBuildEnvironmentAndPermissions(
             resources: ["*"],
         })
     );
-    // AMI and snapshot tagging and deletion are bound to this deployment's `vams:deployment` tag value,
-    // so the grants never reach another deployment's images. The tag write is limited to the keys VAMS
-    // writes; an AMI already carries the deployment tag from its distribution configuration, while a
-    // snapshot is first tagged by the build's completion.
+    // AMI tagging and AMI and snapshot deletion are bound to this deployment's `vams:deployment` tag
+    // value, so the grants never reach another deployment's images. Image Builder writes the
+    // distribution configuration's tags on the AMI and on its snapshots, so both carry the deployment
+    // tag before VAMS touches them; the tag write is limited to the AMI and to the keys VAMS writes.
     const amiTagRequest = {
         StringEquals: { [`aws:RequestTag/${EDH_AMI_DEPLOYMENT_TAG}`]: resources.prefix },
         "ForAllValues:StringEquals": {
@@ -1027,13 +1032,8 @@ export function applyEdhAmiBuildEnvironmentAndPermissions(
             },
         })
     );
-    fn.addToRolePolicy(
-        new iam.PolicyStatement({
-            actions: ["ec2:CreateTags"],
-            resources: [ec2Arn("snapshot")],
-            conditions: amiTagRequest,
-        })
-    );
+    // An AMI is deregistered with its snapshots in one call; EC2 checks `ec2:DeleteSnapshot` on each
+    // snapshot it deletes. A snapshot the call leaves, or one of an AMI already gone, is deleted on its own.
     if (deletes) {
         fn.addToRolePolicy(
             new iam.PolicyStatement({
@@ -1069,6 +1069,7 @@ export function applyEdhAmiBuildEnvironmentAndPermissions(
             conditions: { StringEquals: { "iam:PassedToService": Service("EC2").PrincipalString } },
         })
     );
+    recordPassedRole(fn.role, resources.instanceRole);
     // Image Builder creates its service-linked role on first use.
     fn.addToRolePolicy(
         new iam.PolicyStatement({
@@ -1091,7 +1092,7 @@ export function applyEdhAmiBuildEnvironmentAndPermissions(
         [
             {
                 id: "AwsSolutions-IAM5",
-                reason: "Image Builder objects are created at runtime from recipe content and named with the deployment prefix, so the grant is scoped to that prefix; list and describe calls take no resource ARN; AMI and snapshot tagging and deletion are conditioned on this deployment's vams:deployment tag value (a snapshot's first tag write is conditioned on the request carrying it); public AMI parameters live under /aws/service; the service-linked role name is fixed by Image Builder.",
+                reason: "Image Builder objects are created at runtime from recipe content and named with the deployment prefix, so the grant is scoped to that prefix; list and describe calls take no resource ARN; AMI tagging and AMI and snapshot deletion are conditioned on this deployment's vams:deployment tag value, which Image Builder writes on the AMI and its snapshots; public AMI parameters live under /aws/service; the service-linked role name is fixed by Image Builder.",
                 appliesTo: [
                     {
                         regex: "/^Resource::arn:.*:imagebuilder:.*:.*:(component|image-recipe|image-pipeline|image|infrastructure-configuration|distribution-configuration)\\/.*\\*$/g",

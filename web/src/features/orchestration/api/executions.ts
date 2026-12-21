@@ -4,18 +4,30 @@
  */
 
 import { apiClient } from "../../../services/apiClient";
-import { toTuple, toTupleWithWarnings } from "./client";
+import { NETWORK_FAILURE_MESSAGE } from "../../../services/networkFailure";
+import { toTuple, toTupleWithWarnings, toWriteTuple } from "./client";
 import type { ResultWithWarnings } from "./client";
 import type { ExecuteRequest, Execution, ExecutionDetail, ExecuteResponse } from "../types";
+
+/**
+ * Shown for a launch that got no response: the request may have reached the API, so the run may
+ * have started, and launching again could start a second one.
+ */
+export const LAUNCH_OUTCOME_UNKNOWN_MESSAGE =
+    "The launch request got no reply, so the run may have started. Check the Executions list before launching again.";
 
 export async function executeWorkflow(
     workflowDatabaseId: string,
     workflowId: string,
     body: ExecuteRequest
 ): Promise<[boolean, ExecuteResponse | string]> {
-    return toTuple(() =>
+    const result = await toTuple<ExecuteResponse>(() =>
         apiClient.post(`workflows/${workflowDatabaseId}/${workflowId}/execute`, { body })
     );
+    if (!result[0] && result[1] === NETWORK_FAILURE_MESSAGE) {
+        return [false, LAUNCH_OUTCOME_UNKNOWN_MESSAGE];
+    }
+    return result;
 }
 
 export async function listExecutionsGlobal(
@@ -160,24 +172,28 @@ export async function abortExecution(
     executionId: string,
     groupId?: string
 ): Promise<[boolean, ResultWithWarnings | string]> {
-    return toTupleWithWarnings(() => {
-        const opts = groupId ? { queryStringParameters: { groupId } } : {};
-        return apiClient.del(`workflows/executions/${executionId}`, opts);
-    }, ["notAbortable"]);
+    return toTupleWithWarnings(
+        () => {
+            const opts = groupId ? { queryStringParameters: { groupId } } : {};
+            return apiClient.del(`workflows/executions/${executionId}`, opts);
+        },
+        ["notAbortable"],
+        true
+    );
 }
 
 export async function rerunExecution(
     executionId: string,
     executionGroupId?: string
 ): Promise<[boolean, any]> {
-    return toTuple(() => {
+    return toWriteTuple(() => {
         const body = executionGroupId ? { executionGroupId } : {};
         return apiClient.post(`workflows/executions/${executionId}/rerun`, { body });
     });
 }
 
 export async function permanentDeleteExecution(executionId: string): Promise<[boolean, any]> {
-    return toTuple(() =>
+    return toWriteTuple(() =>
         apiClient.del(`workflows/executions/${executionId}/permanent`, {
             body: { confirmDelete: true },
         })

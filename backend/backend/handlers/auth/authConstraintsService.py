@@ -30,7 +30,7 @@ from common.validators import validate
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_auth_changes
+from customLogging.auditLogging import log_action, log_auth_changes, audited_handler
 from common.dynamodb import validate_pagination_info
 from models.common import (
     validation_error_message,
@@ -44,6 +44,7 @@ from models.roleConstraints import (
     GetConstraintPermissionObjectsResponseModel,
     MAX_CONSTRAINT_LIST_PAGE_SIZE, MAX_LIST_MAX_ITEMS,
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 retry_config = Config(
@@ -146,8 +147,8 @@ def _transform_to_denormalized_format(constraint_data):
         # Metadata
         'dateCreated': constraint_data.get('dateCreated', utc_now().isoformat()),
         'dateModified': utc_now().isoformat(),
-        'createdBy': constraint_data.get('createdBy', 'SYSTEM_USER'),
-        'modifiedBy': constraint_data.get('modifiedBy', 'SYSTEM_USER'),
+        'createdBy': constraint_data.get('createdBy', SYSTEM_USER_ID),
+        'modifiedBy': constraint_data.get('modifiedBy', SYSTEM_USER_ID),
     }
     
     # Create one item per UNIQUE groupId (not per permission)
@@ -426,7 +427,7 @@ def create_or_update_constraint(constraint_data, claims_and_roles):
         
         # Add metadata
         now = utc_now().isoformat()
-        username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else "SYSTEM_USER"
+        username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else SYSTEM_USER_ID
         constraint_data['dateModified'] = now
         constraint_data['modifiedBy'] = username
         if 'dateCreated' not in constraint_data:
@@ -643,6 +644,7 @@ def handle_get_request(event):
             # Note: Constraints don't have object-level authorization in Casbin
             # Only API-level authorization is checked in the lambda_handler
             if constraint:
+                log_action(event, "constraintGet", constraintId=constraint_id)
                 # Convert to ConstraintResponseModel for consistent response format
                 try:
                     response_model = ConstraintResponseModel(**constraint)
@@ -685,6 +687,9 @@ def handle_get_request(event):
                     # Fall back to raw item if conversion fails
                     formatted_items.append(item)
             
+            log_action(event, "constraintList", item_count=len(formatted_items),
+                       request_parameters=dict(query_params))
+
             # Build response
             response = {"message": {"Items": formatted_items}}
             if 'NextToken' in constraints_result:
@@ -762,7 +767,7 @@ def handle_post_request(event):
             "objectType": request_model.objectType,
             "groupPermissions": request_model.groupPermissions,
             "userPermissions": request_model.userPermissions
-        })
+        }, entity_id=result.constraintId, changes=request_model.dict(exclude_unset=True))
         
         # Return success response with constraint data
         response_body = result.dict()
@@ -830,6 +835,7 @@ def handle_delete_request(event):
         return internal_error(event=event)
 
 
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for auth constraints service APIs"""
     global claims_and_roles

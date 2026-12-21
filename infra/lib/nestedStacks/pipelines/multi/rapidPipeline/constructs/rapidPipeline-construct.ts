@@ -30,12 +30,22 @@ import * as Config from "../../../../../../config/config";
 import {
     NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
     generateUniqueNameHash,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import { kmsKeyPolicyStatementGenerator } from "../../../../../helper/security";
-import { grantExternalAssetBucketKmsKeys } from "../../../../../helper/security";
+import {
+    grantExternalAssetBucketKmsKeys,
+    suppressCdkNagExternalAssetBucketObjects,
+} from "../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistration-construct";
+import {
+    pipelineJobTags,
+    tagEcsTaskDefinition,
+    VAMS_PIPELINE_TAG_VALUES,
+} from "../../../constructs/pipelineJobTags";
 
 import { LogGroup, RetentionDays } from "aws-cdk-lib/aws-logs"; // remove once ECS cluster is moved to VAMS vpc
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface RapidPipelineConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -386,6 +396,11 @@ export class RapidPipelineConstruct extends NestedStack {
             memoryLimitMiB: 16384, // 16 GB
             cpu: 2048, // 2 vCPU
         });
+        // Each task the state machine starts takes these by propagation (propagatedTagSource below).
+        tagEcsTaskDefinition(
+            taskDefinition,
+            pipelineJobTags(props.config, VAMS_PIPELINE_TAG_VALUES.rapidPipelineEcs)
+        );
 
         const containerDefinition = taskDefinition.addContainer(
             "RapidPipelineContainerDefinition",
@@ -625,11 +640,7 @@ export class RapidPipelineConstruct extends NestedStack {
                 // The middle link of the timeout chain in config.ts: the Fargate task bound and the
                 // two Lambda steps fit inside it, and the registered pipeline's taskTimeout outlasts it.
                 timeout: Duration.seconds(Config.RAPID_PIPELINE_ECS_STATE_MACHINE_TIMEOUT_SECONDS),
-                logs: {
-                    destination: stateMachineLogGroup,
-                    includeExecutionData: true,
-                    level: sfn.LogLevel.ALL,
-                },
+                logs: stateMachineLogs(stateMachineLogGroup),
                 tracingEnabled: true,
             }
         );
@@ -762,17 +773,43 @@ export class RapidPipelineConstruct extends NestedStack {
                 },
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: reason,
+                    reason: "Object ARNs of the named asset and auxiliary buckets: a bucket grant covers its objects, and Amazon S3 expresses that only as the bucket ARN plus a key wildcard.",
                     appliesTo: [
                         {
                             // https://github.com/cdklabs/cdk-nag#suppressing-a-rule
-                            regex: "/^Resource::.*/g",
+                            regex: "/^Resource::<.*Bucket.*\\.Arn>\\/\\*$/g",
+                        },
+                    ],
+                },
+                {
+                    id: "AwsSolutions-IAM5",
+                    reason: "Qualifier ARNs of this pipeline's own functions: grantInvoke covers a function's versions and aliases, which reaches no other function.",
+                    appliesTo: [{ regex: "/^Resource::<.*\\.Arn>:\\*$/g" }],
+                },
+                {
+                    id: "AwsSolutions-IAM5",
+                    reason: "states:SendTaskSuccess and SendTaskFailure take a task token and support no resource-level scoping; the executions holding the tokens are created per run. Scoped to this account and Region.",
+                    appliesTo: [
+                        {
+                            regex: "/^Resource::arn:[A-Za-z0-9-]+:states:[A-Za-z0-9-]+:[A-Za-z0-9-]+:\\*$/g",
+                        },
+                    ],
+                },
+                {
+                    id: "AwsSolutions-IAM5",
+                    reason: "All revisions of this pipeline's one ECS task definition: the Step Functions ECS RunTask integration grants the task definition family with a revision wildcard.",
+                    appliesTo: [
+                        {
+                            regex: '/^Resource::arn:.*"Ref":"RapidPipelineTaskDefinition[A-Z0-9]+".*:\\*$/g',
                         },
                     ],
                 },
             ],
             true
         );
+        // The functions' asset bucket grants on an external bucket name it by its configured ARN, which
+        // the stack-reference entry above does not match.
+        suppressCdkNagExternalAssetBucketObjects(this);
 
         NagSuppressions.addResourceSuppressions(
             this,
@@ -872,7 +909,7 @@ export class RapidPipelineConstruct extends NestedStack {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/RapidPipelineProcessing-StateMachine/Role/DefaultPolicy/Resource`,
             [
@@ -955,7 +992,7 @@ export class RapidPipelineConstruct extends NestedStack {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/vamsExecuteRapidPipeline/ServiceRole/DefaultPolicy/Resource`,
             [

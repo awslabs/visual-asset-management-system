@@ -19,7 +19,7 @@ from casbin.util import util as casbin_util
 from simpleeval import AttributeDoesNotExist
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import log_authorization, log_authorization_api
-from handlers.auth import request_to_claims
+from handlers.auth import request_to_claims, CLAIMS_CHECK_FAILED
 from datetime import datetime, timedelta
 from common.constants import (
     PERMISSION_CONSTRAINT_FIELDS,
@@ -304,6 +304,21 @@ class ObjectTypeRoutingEnforcer(ExpressionCachingEnforcer):
             return None
         return policy_assertion, routes.by_type.get(object_type, routes.shared)
 
+    def object_type_has_lines(self, object_type):
+        """Whether a request whose object__type is ``object_type`` walks any policy line: a line
+        gated on that type, or a shared line (which may match it). Read from the routes; None when
+        they do not describe the loaded policy, as ``_route`` would walk every line then. Decides
+        nothing."""
+        with self._enforce_lock:
+            routes = self._policy_routes
+            if routes is None or not isinstance(object_type, str):
+                return None
+            policy_assertion = (self.model["p"] or {}).get("p")
+            if (policy_assertion is None or policy_assertion.policy is not routes.source
+                    or len(routes.source) != routes.source_length):
+                return None
+            return bool(routes.by_type.get(object_type, routes.shared))
+
     def _build_policy_routes(self):
         try:
             matcher = self.model["m"]["m"].value
@@ -386,6 +401,13 @@ class CasbinEnforcer:
         self.claims_and_roles = claims_and_roles  # Store for audit logging
         user_id = claims_and_roles["tokens"][0]
         mfaEnabled = is_mfa_enabled(claims_and_roles)
+
+        # The custom claims check raised for this request (request_to_claims): decide it on a
+        # deny-all service of its own, which refuses every Tier 1 and Tier 2 check and is never
+        # cached for the user, so the user's later requests are decided on their own policy.
+        if claims_and_roles.get(CLAIMS_CHECK_FAILED):
+            self.service_object = CasbinEnforcerService(user_id, mfaEnabled, policy_text=POLICY_TEXT_DENY_ALL)
+            return
         
         if user_id in casbin_user_enforcer_map:
             # Previously cached user-specific enforcers - validate cache freshness
@@ -430,11 +452,38 @@ class CasbinEnforcer:
         
         return result
 
+    def policy_object_fields(self, fields):
+        """Which of `fields` of the checked object any of the caller's policy lines reads
+        (`CasbinEnforcerService.policy_object_fields`); all of them (the conservative answer) when
+        it cannot be told."""
+        service = self.service_object
+        if service is None:
+            return frozenset(fields)
+        return service.policy_object_fields(fields)
+
+    def policy_has_object_type(self, object_type):
+        """Whether any of the caller's policy lines, allow or deny, can apply to an object of
+        `object_type` (`CasbinEnforcerService.policy_has_object_type`); True (the conservative
+        answer) when it cannot be told."""
+        service = self.service_object
+        if service is None:
+            return True
+        return service.policy_has_object_type(object_type)
+
     def effective_object_policies(self, object_type, action):
         """The caller's policy lines for ``action`` on ``object_type`` as data, or None
         (CasbinEnforcerService.effective_object_policies). Search turns them into index filters; the
         per-object enforce() check stays authoritative."""
         return self.service_object.effective_object_policies(object_type, action)
+
+    def policy_unavailable(self):
+        """Whether the caller's checks are denied because their policy could not be read or built
+        (CasbinEnforcerService.policy_unavailable), rather than by the policy itself. A caller that
+        acts on a denial beyond refusing the request asks it first; True when it cannot be told."""
+        service = self.service_object
+        if service is None:
+            return True
+        return service.policy_unavailable()
 
     def enforceAPI(self, lambdaEvent, apiMethodOverrideValue = ''):
         """Enforce API authorization with audit logging"""
@@ -463,7 +512,10 @@ class CasbinEnforcer:
                 "route__path": lambdaEvent['requestContext']['http']['path'] #"/" + event['requestContext']['http']['path'].split("/")[1]
             }
 
-            result = self.service_object.enforce(request_object, http_method)
+            # A failed custom claims check on this event's claims denies the route too, whichever
+            # claims the enforcer was built from.
+            result = (self.service_object.enforce(request_object, http_method)
+                      and not claims_and_roles.get(CLAIMS_CHECK_FAILED))
             
             # AUDIT LOG: Log API authorization result with full request_object
             try:
@@ -481,8 +533,10 @@ class CasbinEnforcer:
             return False
 
 class CasbinEnforcerService:
-    def __init__(self, user_id, mfa_enabled):
-        # Handle user policy-specific caching and updates (globally)
+    def __init__(self, user_id, mfa_enabled, policy_text=None):
+        # Handle user policy-specific caching and updates (globally). A caller that passes
+        # policy_text (the deny-all text for a failed claims check) gets an enforcer built from it,
+        # with no read of the user's roles and nothing written to the policy cache.
         #
         global casbin_user_policy_map
 
@@ -497,6 +551,9 @@ class CasbinEnforcerService:
         self._pending_structured_policy = None
         self._structured_policy = None
         self._enforcer_policy_text = None
+        # Set when the user's policy could not be read or built and every check is denied in its
+        # place (see policy_unavailable).
+        self._policy_unavailable = False
 
         try:
             self._user_roles_table_name = get_table_name(ResourceKeys.USER_ROLES_STORAGE_TABLE)
@@ -509,13 +566,13 @@ class CasbinEnforcerService:
         self._model_text = PERMISSION_CONSTRAINT_POLICY
         # Routines below have exception handling already covered
         #
-        policy_text = None
-        if self._user_id in casbin_user_policy_map:
-            # Use previously cached user-specific policies?
-            #
-            policy_text = casbin_user_policy_map[self._user_id]
-        else:
-            policy_text = self._create_policy_text()
+        if policy_text is None:
+            if self._user_id in casbin_user_policy_map:
+                # Use previously cached user-specific policies?
+                #
+                policy_text = casbin_user_policy_map[self._user_id]
+            else:
+                policy_text = self._create_policy_text()
         self._create_casbin_enforcer(policy_text)
 
     def _read_policies_batch_optimized(self, role_names):
@@ -927,6 +984,7 @@ class CasbinEnforcerService:
             # can be retrieved normally.
             #
             policy_text = POLICY_TEXT_DENY_ALL
+            self._policy_unavailable = True
             logger.info("Failed to determine policy_text after multiple attempts. Denying all access.")
         else:
             structured = getattr(self, "_pending_structured_policy", None)
@@ -1149,6 +1207,13 @@ class CasbinEnforcerService:
     # deny-all policy. If Casbin fails to initialize, then this method will 'skip' the internal Casbin enforcer
     # (None) and automatically deny all requests.
     #
+    def policy_unavailable(self):
+        """Whether every check is denied because this user's policy could not be read (the retries
+        of _create_policy_text ran out) or the enforcer could not be built from it. A user with no
+        effective role assignments, and the deny-all service of a failed claims check, are decided
+        by policy, so this is False for them."""
+        return self._policy_unavailable or self._enforcer is None
+
     def _create_casbin_enforcer(self, policy_text):
         self._enforcer_policy_text = None
         try:
@@ -1157,6 +1222,7 @@ class CasbinEnforcerService:
         except Exception as e:
             logger.info("Casbin Enforcer policy_text is invalid. Denying all access.")
             logger.exception(e)
+            self._policy_unavailable = True
             try:
                 self._enforcer = self._create_casbin_enforcer_helper(POLICY_TEXT_DENY_ALL)
             except Exception as inner_exception:
@@ -1181,6 +1247,56 @@ class CasbinEnforcerService:
         # MFA invalidation.
         _enforcer = ObjectTypeRoutingEnforcer(model=new_model, adapter=new_string_adapter, enable_log=False)
         return _enforcer
+
+    def policy_object_fields(self, fields):
+        """Which of `fields` of the checked object any of this user's policy lines reads: a rule
+        criterion on field F is written as `r.obj.F` in the line (`_generate_criteria_object_
+        rules`), whatever its object type. A caller deciding many objects of one type asks it: a
+        decision depends on no field outside the answer, so objects that agree on those fields
+        (and on the ones every decision reads, such as the database id) get the same answer.
+
+        Conservative: all of `fields` when there is no enforcer or its lines cannot be read, and a
+        value that happens to contain `r.obj.F` counts as reading F."""
+        names = [field for field in fields if isinstance(field, str) and field]
+        if not names:
+            return frozenset()
+        if self._enforcer is None:
+            return frozenset(names)
+        try:
+            rules = self._enforcer.get_policy()
+        except Exception as e:
+            logger.exception(f"Failed reading the policy lines: {e}")
+            return frozenset(names)
+        text = "\n".join(str(part) for rule in rules for part in rule)
+        return frozenset(name for name in names
+                         if re.search(r"r\.obj\." + re.escape(name) + r"\b", text))
+
+    def policy_has_object_type(self, object_type):
+        """Whether any of this user's policy lines, allow or deny, can apply to an object of
+        `object_type`: a line gated on that type, or a line shared by every type (one whose type
+        name is a pattern, or that cannot be read), as the routing enforcer walks them
+        (`ObjectTypeRoutingEnforcer.object_type_has_lines`). A caller deciding objects of one type
+        asks it once per request; it decides nothing itself.
+
+        Conservative: True when there is no enforcer or the routes cannot be read and the policy
+        has any line at all; False only for a policy with no line."""
+        if self._enforcer is None:
+            return True
+        answer = None
+        has_lines = getattr(self._enforcer, "object_type_has_lines", None)
+        if callable(has_lines):
+            try:
+                answer = has_lines(object_type)
+            except Exception as e:
+                logger.exception(f"Failed reading the policy routes: {e}")
+                answer = None
+        if isinstance(answer, bool):
+            return answer
+        try:
+            return bool(self._enforcer.get_policy())
+        except Exception as e:
+            logger.exception(f"Failed reading the policy lines: {e}")
+            return True
 
     def _scrub_object_fields(self, obj):
         """Keep only the fields valid for the object's object__type (no-op for unknown types)."""

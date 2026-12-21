@@ -1,0 +1,28 @@
+{
+    "description": "What POST /ingest-asset does with the relativeKey the asset ingestion page sends, per asset location: whether the route's request model accepts it, and the S3 key the file is stored at (the route's path in the asset, resolved by the upload step). backend/tests/handlers/assets/test_web_ingestion_relative_key_testdata.py runs every row through IngestAssetInitializeRequestModel, ingestAsset.path_in_asset_of_ingest_key and the upload step's resolution, so AssetIngestion.test.tsx asserts what the server does (#2087).",
+    "assetId": "iasset-1",
+    "fileName": "model.glb",
+    "cases": [
+        {
+            "location": "iasset-1/",
+            "relativeKey": "iasset-1/model.glb",
+            "accepted": true,
+            "key": "iasset-1/model.glb"
+        },
+        { "location": "iasset-1/", "relativeKey": "/model.glb", "accepted": false },
+        {
+            "location": "team1/iasset-1/",
+            "relativeKey": "iasset-1/model.glb",
+            "accepted": true,
+            "key": "team1/iasset-1/model.glb"
+        },
+        { "location": "team1/iasset-1/", "relativeKey": "/model.glb", "accepted": false },
+        {
+            "location": "db-1/iasset-1/",
+            "relativeKey": "iasset-1/model.glb",
+            "accepted": true,
+            "key": "db-1/iasset-1/model.glb"
+        },
+        { "location": "db-1/iasset-1/", "relativeKey": "/model.glb", "accepted": false }
+    ]
+}

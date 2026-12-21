@@ -292,17 +292,6 @@ describe("EdhAdminPage", () => {
         (appCache.getItem as jest.Mock).mockReturnValue({ featuresEnabled: ["EDH_WORKSTATIONS"] });
     });
 
-    it("renders the not-enabled panel and no tabs when the flag is absent", () => {
-        (appCache.getItem as jest.Mock).mockReturnValue({ featuresEnabled: [] });
-        allow();
-        render(<EdhAdminPage />);
-        const panel = screen.getByRole("status");
-        expect(panel).toHaveTextContent("EDH Workstations is not enabled in this deployment.");
-        expect(panel).toHaveTextContent("Ask a VAMS administrator to enable the add-on.");
-        expect(panel).toHaveClass("bg-surface-container");
-        expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
-    });
-
     it("colours the Kind chip per kind, names the OS by its base OS, and searches the images from the toolbar", async () => {
         allow();
         render(<EdhAdminPage />);
@@ -1121,7 +1110,8 @@ describe("EdhAdminPage", () => {
         const user = userEvent.setup();
         await user.click(screen.getByRole("tab", { name: "Sessions" }));
         await user.selectOptions(screen.getByLabelText("Session view"), "stale");
-        const minutes = screen.getByLabelText("Stopped minutes");
+        // Its accessible name is its visible label (WCAG 2.5.3, label in name).
+        const minutes = screen.getByRole("spinbutton", { name: "Stopped for at least (minutes)" });
         expect(minutes).toHaveValue(120);
         expect(adminQueries.useEdhStaleInstances).toHaveBeenLastCalledWith(120, true);
         // The threshold reaches the query once the field is left or Enter is pressed, not per keystroke.
@@ -1341,7 +1331,7 @@ describe("EdhAdminPage", () => {
 
         // The search still reads the whole ids.
         const search = screen.getByRole("textbox", { name: "Search sessions" });
-        await user.type(search, "c1d2e3f4a5b6");
+        await user.type(search, "c1d2e3f4a5b6"); // pragma: allowlist secret - test fixture, a hash or id, not a secret
         expect(screen.getByText("cad-1")).toBeInTheDocument();
         expect(screen.queryByText("cad-2")).not.toBeInTheDocument();
         await user.clear(search);

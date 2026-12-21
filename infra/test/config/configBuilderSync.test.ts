@@ -30,11 +30,12 @@
  * Where getConfig() rejects a feature combination rather than adjusting the config,
  * the ConfigBuilder mirrors the rejection as a validation.ts error rule. The VPC
  * requirement is the worked example: getConfig() collects the VPC-requiring
- * features (17 core ones plus those of the add-on lane) and throws when
+ * features (22 core ones plus those of the add-on lane) and throws when
  * app.useGlobalVpc.enabled is false, and validation.ts carries one error rule per
- * feature. Where getConfig() does normalize a field, derived.ts carries that
- * assignment. Neither file is checked here — a feature added to the getConfig()
- * collection needs adding to validation.ts, which no test enforces.
+ * feature; configBuilderVpcRequiringFeatures.test.ts checks that the two core lists
+ * match. getConfig() also rewrites a few operator values (infra/CLAUDE.md, rule 9
+ * of the ConfigBuilder section, lists them); validation.ts warns about the two the
+ * builder can see, and derived.ts mirrors none. Neither file is checked here.
  */
 
 import * as fs from "fs";
@@ -60,7 +61,7 @@ const TEMPLATE_EUSOVEREIGN = path.join(CONFIG_DIR, "config.template.eusovereign.
 
 // The hand-maintained mirror (docs site). These modules import only pure-TS
 // local helpers (types.ts, pathUtils.ts) — safe to import in a Node test.
-// eslint-disable-next-line @typescript-eslint/no-var-requires -- resolved relative to this test file
+
 import { makeDefaultConfig } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/defaults";
 import { FIELDS } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/schema";
 import { ADDON_JSON_ONLY_PATHS } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/addon";
@@ -88,6 +89,11 @@ const CORE_NON_FORM_PATHS: readonly string[] = [
     "app.assetBuckets.externalAssetBuckets.bucketAccountId",
     "app.assetBuckets.externalAssetBuckets.bucketRegion",
     "app.assetBuckets.externalAssetBuckets.bucketKmsKeyArn",
+    "app.assetBuckets.externalAssetBuckets.useS3TransferAcceleration",
+    "app.assetBuckets.externalAssetBuckets.tagSyncedObjects",
+    "app.assetBuckets.externalAssetBuckets.assetLayout",
+    "app.assetBuckets.externalAssetBuckets.autoCreateAssets",
+    "app.assetBuckets.externalAssetBuckets.autoCreateDatabases",
     // Component: fields/ExternalBridgesField.tsx
     "app.pipelines.externalPipelineBridges.accountId",
     "app.pipelines.externalPipelineBridges.roleArnPattern",
