@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """VAMS data migrations: discover ``infra/deploymentDataMigration/v<A>_to_v<B>`` in the checked-out ref
 (or a build bundle), chain them by version, and run each script through its own CLI
-(``--config <json> [--dry-run] [--confirm-account ID --yes]``), annotated by ``data/upgrade-matrix.yaml``.
+(``--config <json> [--dry-run | --execute] [--confirm-account ID [--yes]]``, each flag only where the script
+takes it), annotated by ``data/upgrade-matrix.yaml``.
 """
 
 from __future__ import annotations
@@ -53,6 +54,10 @@ def discover(root: Path) -> list[dict]:
                     "configTemplate": str(cfg) if cfg.exists() else None,
                     "interface": {"confirmAccount": "--confirm-account" in text, "yes": "'--yes'" in text or
                                   '"--yes"' in text, "steps": "--steps" in text, "region": "--region" in text,
+                                  # v2.5_to_v2.6 and older take --dry-run; v2.6_to_v2.7 is a dry run unless given
+                                  # --execute and refuses --dry-run
+                                  "dryRun": "'--dry-run'" in text or '"--dry-run"' in text,
+                                  "execute": "'--execute'" in text or '"--execute"' in text,
                                   "ssmPrefix": "resource_names_ssm_param_prefix" in (cfg.read_text() if cfg.exists()
                                                                                        else text)},
                     "requiresAB": bool(notes.get("requiresAB")), "manualSteps": notes.get("manualSteps", []),
@@ -206,15 +211,23 @@ def run_step(ctx, run, env: str, step: dict, mode: str, ssm_prefix: str | None, 
     cfg = build_config(ctx, env, step, run.dir / "migrations" / f"{step['id']}.config.json", ssm_prefix)
     e = ctx.ledger.env(env)
     py = os.environ.get("VRA_MIGRATION_PYTHON", sys.executable)
+    iface = step["interface"]
+    if not iface.get("dryRun") and not iface.get("execute"):
+        raise NeedsHuman(f"migration {step['id']} takes neither --dry-run nor --execute, so a dry run cannot be told "
+                         "from a real one; follow its README manually")
     argv = [py, step["script"], "--config", str(cfg)]
-    if step["interface"].get("region"):
+    if iface.get("region"):
         argv += ["--region", e["region"]]
     if mode == "dry-run":
-        argv.append("--dry-run")
-    elif step["interface"].get("confirmAccount"):
-        argv += ["--confirm-account", e["account"]]
-        if step["interface"].get("yes", True):
-            argv.append("--yes")
+        if iface.get("dryRun"):
+            argv.append("--dry-run")
+    else:
+        if iface.get("execute"):
+            argv.append("--execute")
+        if iface.get("confirmAccount"):
+            argv += ["--confirm-account", e["account"]]
+            if iface.get("yes", True):
+                argv.append("--yes")
     argv += extra_args or []
     child_env = {}
     try:

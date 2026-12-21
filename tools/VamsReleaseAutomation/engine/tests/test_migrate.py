@@ -71,6 +71,72 @@ def test_migrate_runs_chain_with_real_scripts(ctx, mig_root, ledger, tmp_path, m
     assert ledger.history("dev")[-1]["applied"] == ["v2.4_to_v2.5", "v2.5_to_v2.6"]
 
 
+# The argument interface of VAMS v2.6_to_v2.7_migration.py: a dry run unless given --execute, no --dry-run, no --yes
+EXECUTE_STYLE_SCRIPT = """\
+import argparse, json, os, sys
+p = argparse.ArgumentParser()
+p.add_argument('--config', required=True)
+p.add_argument('--execute', dest='dry_run', action='store_false')
+p.add_argument('--region')
+p.add_argument('--confirm-account', dest='confirm_account')
+a = p.parse_args()
+with open(os.environ["MIGRATION_LOG"], "a") as fh:
+    fh.write(json.dumps({"script": os.path.basename(__file__), "argv": sys.argv[1:], "dryRun": a.dry_run}) + "\\n")
+"""
+
+
+def _v2_7_migration(mig_root, script=EXECUTE_STYLE_SCRIPT):
+    up = mig_root / "v2.6_to_v2.7" / "upgrade"
+    up.mkdir(parents=True)
+    (up / "v2.6_to_v2.7_migration.py").write_text(script)
+
+
+def _migrate_2_6_to_2_7(ctx, mig_root):
+    return runner.start(ctx, "migrate", {"env": "dev", "from": "2.6.6", "to": "2.7.0", "source": str(mig_root)},
+                        env="dev")
+
+
+def test_migrate_passes_execute_for_a_real_run_and_no_flag_for_a_dry_run(ctx, mig_root, tmp_path, monkeypatch):
+    """With --dry-run the v2.7 script refused the dry run; without --execute its real run changed nothing and
+    still exited 0, so the migration reported success."""
+    stub_inventory(monkeypatch)
+    log = tmp_path / "mig.log"
+    monkeypatch.setenv("MIGRATION_LOG", str(log))
+    _v2_7_migration(mig_root)
+    iface = migrate.discover(mig_root)[-1]["interface"]
+    assert {"dryRun": False, "execute": True, "yes": False}.items() <= iface.items()
+    out = _migrate_2_6_to_2_7(ctx, mig_root)
+    assert out.exit_code == 0, out.message
+    runs = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [r["dryRun"] for r in runs] == [True, False]
+    dry, apply_ = runs[0]["argv"], runs[1]["argv"]
+    assert "--dry-run" not in dry and "--execute" not in dry and "--confirm-account" not in dry
+    assert "--execute" in apply_ and "--yes" not in apply_
+    assert apply_[apply_.index("--confirm-account") + 1] == "111111111111"
+
+
+def test_migrate_fails_when_the_script_rejects_its_arguments(ctx, mig_root, tmp_path, monkeypatch):
+    stub_inventory(monkeypatch)
+    log = tmp_path / "mig.log"
+    monkeypatch.setenv("MIGRATION_LOG", str(log))
+    # the text names --region (so the runner passes it) but the parser has no such flag: argparse exits 2
+    _v2_7_migration(mig_root, EXECUTE_STYLE_SCRIPT.replace(
+        "p.add_argument('--region')", "# the region comes from the config; there is no --region flag"))
+    out = _migrate_2_6_to_2_7(ctx, mig_root)
+    assert out.exit_code != 0 and "failed with exit 2" in out.message, out.message
+    assert not log.exists()
+
+
+def test_migrate_without_a_dry_run_or_execute_flag_needs_a_human(ctx, mig_root, tmp_path, monkeypatch):
+    stub_inventory(monkeypatch)
+    monkeypatch.setenv("MIGRATION_LOG", str(tmp_path / "mig.log"))
+    _v2_7_migration(mig_root, EXECUTE_STYLE_SCRIPT.replace(
+        "p.add_argument('--execute', dest='dry_run', action='store_false')", "p.set_defaults(dry_run=False)"))
+    out = _migrate_2_6_to_2_7(ctx, mig_root)
+    assert out.exit_code == 20 and "neither --dry-run nor --execute" in out.message, out.message
+    assert not (tmp_path / "mig.log").exists()
+
+
 def test_migrate_dry_run_only(ctx, mig_root, tmp_path, monkeypatch):
     stub_inventory(monkeypatch)
     log = tmp_path / "mig.log"

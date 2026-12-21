@@ -123,10 +123,14 @@ run stops with exit `20` and names the flag to pass. Reading the core stack need
    with `migrations.skip: [<id>]`.
 4. **Manual steps**: a transition with `manualSteps` stops before it with exit `20` and lists them. Do
    the work, then run `vra resume <run-id> --confirm`.
-5. **Dry run**: each script first runs in its own dry-run mode. With `--dry-run`, only the plan and the
-   dry runs happen.
-6. **Apply**: only after the deploy's checkpoint exists, each script runs with
-   `--confirm-account <account-id> --yes`, so it can never run against another account.
+5. **Dry run**: each script first runs in its own dry-run mode: with `--dry-run` for `v2.5_to_v2.6` and
+   older, and without `--execute` for `v2.6_to_v2.7`, which is a dry run unless given that flag. With
+   `vra migrate --dry-run`, only the plan and the dry runs happen. A script that takes neither flag stops
+   with exit `20`, because its dry run cannot be told from a real run.
+6. **Apply**: only after the deploy's checkpoint exists, each script runs for real (`--execute` for
+   `v2.6_to_v2.7`) with `--confirm-account <account-id>`, and `--yes` where the script takes it, so it can
+   never run against another account. A script that rejects its arguments or exits non-zero fails the
+   migration.
 
 ### Downgrades
 

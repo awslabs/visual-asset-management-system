@@ -59,6 +59,26 @@ def test_setup_from_answers_govcloud(tmp_path):
     assert "arn:aws:" not in text
 
 
+def test_setup_dry_run_preview_shows_secret_names_as_a_label(tmp_path):
+    """The names of Secrets Manager secrets reach vra.yaml, never the printed dry-run preview."""
+    answers = json.loads(json.dumps(ANSWERS))
+    answers["githost"] = {"type": "bitbucket", "tokenSecret": "vra/bitbucket-token"}
+    ans = tmp_path / "answers.yaml"
+    util.write_yaml(ans, answers)
+    ctx = _ctx(tmp_path)
+    ctx.dry_run = True
+    preview = setup_mod.run_setup(ctx, str(ans), skip_preflight=True)["ledgerPreview"]["project"]
+    assert preview["githost"]["tokenSecret"] == setup_mod.SECRET_NAME_LABEL
+    assert preview["notifications"]["target"] == setup_mod.SECRET_NAME_LABEL
+    assert not (tmp_path / "ledger" / "vra.yaml").exists()
+    res = setup_mod.run_setup(_ctx(tmp_path), str(ans), skip_preflight=True)
+    assert res["validation"]["ok"], res["validation"]["errors"]
+    assert "ledgerPreview" not in res
+    project = Ledger(tmp_path / "ledger").project
+    assert project["githost"]["tokenSecret"] == "vra/bitbucket-token"
+    assert project["notifications"]["target"] == "vra/teams-webhook"
+
+
 def test_setup_missing_required(tmp_path):
     ans = tmp_path / "a.yaml"
     util.write_yaml(ans, {"fork": "https://git.example.com/a/b.git", "envs": {"dev": {}}})

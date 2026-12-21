@@ -93,7 +93,8 @@ def test_gitlab_roles_trust_only_their_own_audience():
     assert build["StringEquals"]["gitlab.com:aud"] == "vra-build"
     assert prod["StringEquals"]["gitlab.com:aud"] != build["StringEquals"]["gitlab.com:aud"]
     rules = OIDC["Rules"]["GitLabAudiencePerEnv"]
-    assert "sts.amazonaws.com" in json.dumps(rules)
+    assert [a["Assert"] for a in rules["Assertions"]] == [
+        {"Fn::Not": [{"Fn::Equals": [{"Ref": "Audience"}, "sts.amazonaws.com"]}]}]
 
 
 def test_gitlab_jobs_request_the_audience_of_their_environment():

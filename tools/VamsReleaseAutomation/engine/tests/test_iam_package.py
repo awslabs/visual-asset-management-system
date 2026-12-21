@@ -223,7 +223,11 @@ def test_govcloud_package_is_partition_clean(tmp_path):
     for f in ["it-roles.yaml", "roles.json", *[p.relative_to(d).as_posix() for p in (d / "policies").glob("*.json")
                                                 if not p.name.startswith("vra-")]]:
         assert "arn:aws:" not in (d / f).read_text(), f
-    assert "cognito-identity-us-gov.amazonaws.com" in (d / "it-roles.yaml").read_text()
+    roles = iam.load_cfn_yaml((d / "it-roles.yaml").read_text())["Resources"].values()
+    federated = {st["Principal"]["Federated"] for r in roles
+                 for st in ((r.get("Properties") or {}).get("AssumeRolePolicyDocument") or {}).get("Statement", [])
+                 if "Federated" in st.get("Principal", {})}
+    assert federated == {"cognito-identity-us-gov.amazonaws.com"}
 
 
 def test_precreated_mode_without_a_role_prefix_stops_plan_and_validate(tmp_path):
