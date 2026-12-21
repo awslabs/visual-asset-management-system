@@ -19,8 +19,14 @@ from ..utils.exceptions import (
     UploadSequenceError, FileUploadError, FileNotFoundError, FileOperationError,
     InvalidPathError, FilePermissionError, FileAlreadyExistsError, 
     FileArchivedError, InvalidVersionError, AssetNotFoundError, InvalidAssetDataError,
-    DatabaseNotFoundError, APIError, UploadStatusNotFoundError, GlobalInfrastructureError
+    DatabaseNotFoundError, APIError, UploadStatusNotFoundError, GlobalInfrastructureError,
+    UploadSessionError
 )
+from ..utils.upload_session_cli import (
+    build_options as build_session_options, common_local_root, find_journal, format_resume_lines,
+    resume_hint, run_session_new, run_session_resume,
+)
+from ..utils.upload_session_manager import session_uploads_available
 from ..utils.file_processor import (
     FileInfo, collect_files_from_directory, collect_files_from_list,
     create_upload_sequences, validate_file_for_upload, 
@@ -390,12 +396,30 @@ def upload_status(ctx: click.Context, database_id: str, asset_id: str, upload_id
 @click.option('--wait-async', is_flag=True,
               help='Wait until files over 1 GiB, which are ingested asynchronously, have landed or failed')
 @click.option('--async-timeout', type=int, default=DEFAULT_ASYNC_INGESTION_TIMEOUT_SECONDS,
-              help=f'Seconds --wait-async waits (default: {DEFAULT_ASYNC_INGESTION_TIMEOUT_SECONDS})')
+              help=f'Seconds --wait-async waits (default: {DEFAULT_ASYNC_INGESTION_TIMEOUT_SECONDS}). With upload '
+                   f'sessions it bounds the wait for the session to finish.')
+@click.option('--resume', is_flag=True,
+              help='Resume the unfinished upload session of this asset instead of starting a new upload. '
+                   'Only the parts the server lacks are sent. Files and --directory are optional: the saved '
+                   'local state names them.')
+@click.option('--session-id', 'session_id', help='Upload session to resume (implies --resume)')
+@click.option('--part-size', 'part_size',
+              help='Part size for a new upload session, for example 64MiB (5 MiB to 5 GiB; the server raises it '
+                   'for very large files)')
+@click.option('--slow-network', is_flag=True,
+              help='Use smaller parts, fewer parallel parts, more retries and longer timeouts')
+@click.option('--restart-changed', is_flag=True,
+              help='With --resume: upload files that changed since the session started in a new session, '
+                   'instead of failing them')
+@click.option('--verify', is_flag=True,
+              help='Verify every part with a SHA-256 checksum (a new upload session only)')
 @click.pass_context
 @requires_setup_and_auth
 def upload(ctx: click.Context, files_or_directory, database_id, asset_id, directory, asset_preview,
            asset_location, recursive, parallel_uploads, retry_attempts, force_skip,
-           json_input, json_output, hide_progress, wait_async, async_timeout):
+           json_input, json_output, hide_progress, wait_async, async_timeout,
+           resume=False, session_id=None, part_size=None, slow_network=False, restart_changed=False,
+           verify=False):
     """Upload files to an asset.
 
     Exits non-zero when any file failed to upload, so a partial transfer is distinguishable from a
@@ -425,7 +449,13 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
         hide_progress = json_data.get('hide_progress', hide_progress)
         wait_async = json_data.get('wait_async', wait_async)
         async_timeout = json_data.get('async_timeout', async_timeout)
-        
+        resume = json_data.get('resume', resume)
+        session_id = json_data.get('session_id', session_id)
+        part_size = json_data.get('part_size', part_size)
+        slow_network = json_data.get('slow_network', slow_network)
+        restart_changed = json_data.get('restart_changed', restart_changed)
+        verify = json_data.get('verify', verify)
+
         # Handle files from JSON
         if 'files' in json_data:
             if files_or_directory or directory:
@@ -442,149 +472,195 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
         if json_output:
             hide_progress = True
         
-        # Validate arguments
-        log_debug(f"Validating upload arguments: database_id={database_id}, asset_id={asset_id}, asset_preview={asset_preview}")
-        file_source = validate_upload_args(
-            database_id, asset_id, files_or_directory, directory, 
-            asset_preview, recursive
-        )
-        log_debug(f"File source validated: type={file_source[0]}, source={file_source[1] if file_source[0] == 'directory' else f'{len(file_source[1])} files'}")
-        
-        # Collect files
-        output_status("Collecting files...", json_output or hide_progress)
-        log_debug(f"Collecting files from {file_source[0]}: {file_source[1] if file_source[0] == 'directory' else 'file list'}")
-            
-        if file_source[0] == "directory":
-            files = collect_files_from_directory(
-                Path(file_source[1]), recursive, asset_location
-            )
-            log_debug(f"Collected {len(files)} files from directory (recursive={recursive})")
-        else:
-            files = collect_files_from_list(file_source[1], asset_location)
-            log_debug(f"Collected {len(files)} files from file list")
-        
-        # Validate files
-        upload_type = "assetPreview" if asset_preview else "assetFile"
-        log_debug(f"Validating {len(files)} files for upload type: {upload_type}")
-        
-        for file_info in files:
-            validate_file_for_upload(file_info.local_path, upload_type, file_info.relative_key)
-        
-        log_debug(f"All {len(files)} files validated successfully")
-        
         # Setup/auth already validated by decorator
         profile_manager = get_profile_manager_from_context(ctx)
         config = profile_manager.load_config()
         api_gateway_url = config['api_gateway_url']
         log_debug(f"Initializing API client with gateway: {api_gateway_url}")
         api_client = APIClient(api_gateway_url, profile_manager)
-        
-        # NEW: Fetch database configuration for extension restrictions
-        output_status("Checking database upload restrictions...", json_output or hide_progress)
-        log_debug(f"Fetching database configuration for: {database_id}")
-        
-        try:
-            database_config = api_client.get_database(database_id)
-            log_debug(f"Database config retrieved: {database_config.get('databaseId')}")
-            
-            # Check for file extension restrictions
-            restricted_extensions = database_config.get('restrictFileUploadsToExtensions', '')
-            
-            if restricted_extensions and restricted_extensions.strip():
-                log_debug(f"Database has file extension restrictions: {restricted_extensions}")
-                output_status(f"Validating file extensions against database restrictions...", json_output or hide_progress)
-                
-                # Validate file extensions
-                from ..utils.file_processor import validate_file_extensions
-                validate_file_extensions(files, restricted_extensions, upload_type)
-                
-                log_debug(f"All {len(files)} files passed extension validation")
-            else:
-                log_debug("No file extension restrictions configured for this database")
-                
-        except DatabaseNotFoundError as e:
-            output_error(e, json_output, error_type="Database Not Found")
-            raise click.ClickException(str(e))
-        except InvalidFileError as e:
-            # Extension validation failed
-            output_error(
-                e,
-                json_output,
-                error_type="File Extension Validation Error",
-                helpful_message=f"The database '{database_id}' restricts uploads to specific file types. "
-                               f"Please check the allowed extensions and try again."
+
+        # Resumable upload sessions (#1528). A fresh upload uses a session when the deployment has them and
+        # falls back to the one-shot flow otherwise; --resume and --session-id always need a session.
+        resuming = bool(resume or session_id)
+        session_options_used = bool(resuming or part_size or slow_network or restart_changed or verify)
+        if session_options_used and asset_preview:
+            raise click.UsageError("Upload sessions do not apply to --asset-preview uploads.")
+        if restart_changed and not resuming:
+            raise click.UsageError("--restart-changed needs --resume or --session-id.")
+        session_result = None
+        progress_display = None
+        session_options = None
+        if session_options_used and not session_uploads_available(profile_manager):
+            raise UploadSessionError(
+                "Resumable upload sessions are not available for this deployment, so --resume, --session-id, "
+                "--part-size, --slow-network, --restart-changed and --verify cannot be used. If it was enabled "
+                "after you signed in, run 'vamscli auth login'.")
+        if session_options_used or (not asset_preview and session_uploads_available(profile_manager)):
+            session_options = build_session_options(
+                parallel_uploads, retry_attempts, part_size, slow_network, verify, restart_changed,
+                force_skip, async_timeout, json_output, hide_progress)
+        if resuming:
+            root_arg = directory or (files_or_directory[0] if len(files_or_directory) == 1
+                                     and Path(files_or_directory[0]).is_dir() else None)
+            journal_state = find_journal(profile_manager, database_id, asset_id, session_id, root_arg)
+            output_status(f"Resuming upload session {journal_state.session_id}...", json_output or hide_progress)
+            session_result = run_session_resume(api_client, profile_manager, journal_state, session_options,
+                                                root_arg)
+
+        if session_result is None:
+            # Validate arguments
+            log_debug(f"Validating upload arguments: database_id={database_id}, asset_id={asset_id}, asset_preview={asset_preview}")
+            file_source = validate_upload_args(
+                database_id, asset_id, files_or_directory, directory, 
+                asset_preview, recursive
             )
-            raise click.ClickException(str(e))
+            log_debug(f"File source validated: type={file_source[0]}, source={file_source[1] if file_source[0] == 'directory' else f'{len(file_source[1])} files'}")
         
-        # Create upload sequences with enhanced validation
-        log_debug(f"Creating upload sequences from {len(files)} files")
-        try:
-            sequences = create_upload_sequences(files)
-            summary = get_upload_summary(sequences)
-            log_debug(f"Created {len(sequences)} upload sequences with {summary['total_parts']} total parts, {summary['total_size_formatted']} total size")
-        except UploadSequenceError as e:
-            # Provide helpful guidance for constraint violations
-            error_msg = str(e)
-            helpful_message = None
+            # Collect files
+            output_status("Collecting files...", json_output or hide_progress)
+            log_debug(f"Collecting files from {file_source[0]}: {file_source[1] if file_source[0] == 'directory' else 'file list'}")
             
-            # Only individual file part limit errors should occur now
-            # (per-sequence limits are handled automatically by creating multiple sequences)
-            if "requires" in error_msg and "parts" in error_msg:
-                from ..constants import MAX_PARTS_PER_FILE
-                helpful_message = f"Individual files cannot exceed {MAX_PARTS_PER_FILE} parts. Consider compressing very large files before upload."
-            
-            output_error(
-                e,
-                json_output,
-                error_type="Upload Validation Error",
-                helpful_message=helpful_message
-            )
-            raise click.ClickException(str(e))
-        
-        if not json_output and not hide_progress:
-            click.echo(f"\nUpload Summary:")
-            click.echo(f"  Files: {summary['total_files']} ({summary['regular_files']} regular, {summary['preview_files']} preview)")
-            click.echo(f"  Total Size: {summary['total_size_formatted']}")
-            click.echo(f"  Sequences: {summary['total_sequences']}")
-            click.echo(f"  Parts: {summary['total_parts']}")
-            click.echo(f"  Upload Type: {upload_type}")
-            
-            # Show helpful info for multi-sequence uploads
-            if summary['total_sequences'] > 1:
-                click.echo(f"\n📋 Multi-sequence upload: Your files will be uploaded in {summary['total_sequences']} separate requests")
-                click.echo(f"   This is handled automatically.")
-            
-            # Show zero-byte file info if any
-            zero_byte_files = [f for f in files if f.size == 0]
-            if zero_byte_files:
-                click.echo(f"\n📄 Zero-byte files detected: {len(zero_byte_files)} files")
-                click.echo(f"   These will be created during upload completion.")
-            
-            click.echo()
-        
-        # Run upload
-        log_debug(f"Starting upload manager with {parallel_uploads} parallel uploads, {retry_attempts} retry attempts, force_skip={force_skip}")
-        progress_display = ProgressDisplay(hide_progress, json_output, total_sequences=len(sequences))
-        async def run_upload():
-            
-            async with UploadManager(
-                api_client=api_client,
-                max_parallel=parallel_uploads,
-                max_retries=retry_attempts,
-                force_skip=force_skip,
-                progress_callback=progress_display.update
-            ) as upload_manager:
-                
-                return await upload_manager.upload_all_sequences(
-                    sequences, database_id, asset_id, upload_type
+            if file_source[0] == "directory":
+                files = collect_files_from_directory(
+                    Path(file_source[1]), recursive, asset_location
                 )
+                log_debug(f"Collected {len(files)} files from directory (recursive={recursive})")
+            else:
+                files = collect_files_from_list(file_source[1], asset_location)
+                log_debug(f"Collected {len(files)} files from file list")
         
-        # Execute upload
-        output_status("Starting upload...", json_output or hide_progress)
-        log_debug("Executing async upload operation")
+            # Validate files
+            upload_type = "assetPreview" if asset_preview else "assetFile"
+            log_debug(f"Validating {len(files)} files for upload type: {upload_type}")
+        
+            for file_info in files:
+                validate_file_for_upload(file_info.local_path, upload_type, file_info.relative_key)
+        
+            log_debug(f"All {len(files)} files validated successfully")
+        
+            # NEW: Fetch database configuration for extension restrictions
+            output_status("Checking database upload restrictions...", json_output or hide_progress)
+            log_debug(f"Fetching database configuration for: {database_id}")
+        
+            try:
+                database_config = api_client.get_database(database_id)
+                log_debug(f"Database config retrieved: {database_config.get('databaseId')}")
             
-        result = asyncio.run(run_upload())
+                # Check for file extension restrictions
+                restricted_extensions = database_config.get('restrictFileUploadsToExtensions', '')
+            
+                if restricted_extensions and restricted_extensions.strip():
+                    log_debug(f"Database has file extension restrictions: {restricted_extensions}")
+                    output_status(f"Validating file extensions against database restrictions...", json_output or hide_progress)
+                
+                    # Validate file extensions
+                    from ..utils.file_processor import validate_file_extensions
+                    validate_file_extensions(files, restricted_extensions, upload_type)
+                
+                    log_debug(f"All {len(files)} files passed extension validation")
+                else:
+                    log_debug("No file extension restrictions configured for this database")
+                
+            except DatabaseNotFoundError as e:
+                output_error(e, json_output, error_type="Database Not Found")
+                raise click.ClickException(str(e))
+            except InvalidFileError as e:
+                # Extension validation failed
+                output_error(
+                    e,
+                    json_output,
+                    error_type="File Extension Validation Error",
+                    helpful_message=f"The database '{database_id}' restricts uploads to specific file types. "
+                                   f"Please check the allowed extensions and try again."
+                )
+                raise click.ClickException(str(e))
         
+
+            # A fresh upload through a session, when this deployment has them (never for a preview)
+            if session_options is not None and not asset_preview:
+                if not json_output and not hide_progress:
+                    hint = resume_hint(profile_manager, database_id, asset_id)
+                    if hint:
+                        click.echo(hint, err=True)
+                upload_root = (Path(file_source[1]) if file_source[0] == "directory"
+                               else common_local_root(files))
+                output_status("Starting upload session...", json_output or hide_progress)
+                session_result = run_session_new(api_client, profile_manager, files, database_id, asset_id,
+                                                 session_options, upload_root)
+
+        if session_result is None:
+            # Create upload sequences with enhanced validation
+            log_debug(f"Creating upload sequences from {len(files)} files")
+            try:
+                sequences = create_upload_sequences(files)
+                summary = get_upload_summary(sequences)
+                log_debug(f"Created {len(sequences)} upload sequences with {summary['total_parts']} total parts, {summary['total_size_formatted']} total size")
+            except UploadSequenceError as e:
+                # Provide helpful guidance for constraint violations
+                error_msg = str(e)
+                helpful_message = None
+            
+                # Only individual file part limit errors should occur now
+                # (per-sequence limits are handled automatically by creating multiple sequences)
+                if "requires" in error_msg and "parts" in error_msg:
+                    from ..constants import MAX_PARTS_PER_FILE
+                    helpful_message = f"Individual files cannot exceed {MAX_PARTS_PER_FILE} parts. Consider compressing very large files before upload."
+            
+                output_error(
+                    e,
+                    json_output,
+                    error_type="Upload Validation Error",
+                    helpful_message=helpful_message
+                )
+                raise click.ClickException(str(e))
+        
+            if not json_output and not hide_progress:
+                click.echo(f"\nUpload Summary:")
+                click.echo(f"  Files: {summary['total_files']} ({summary['regular_files']} regular, {summary['preview_files']} preview)")
+                click.echo(f"  Total Size: {summary['total_size_formatted']}")
+                click.echo(f"  Sequences: {summary['total_sequences']}")
+                click.echo(f"  Parts: {summary['total_parts']}")
+                click.echo(f"  Upload Type: {upload_type}")
+            
+                # Show helpful info for multi-sequence uploads
+                if summary['total_sequences'] > 1:
+                    click.echo(f"\n📋 Multi-sequence upload: Your files will be uploaded in {summary['total_sequences']} separate requests")
+                    click.echo(f"   This is handled automatically.")
+            
+                # Show zero-byte file info if any
+                zero_byte_files = [f for f in files if f.size == 0]
+                if zero_byte_files:
+                    click.echo(f"\n📄 Zero-byte files detected: {len(zero_byte_files)} files")
+                    click.echo(f"   These will be created during upload completion.")
+            
+                click.echo()
+        
+            # Run upload
+            log_debug(f"Starting upload manager with {parallel_uploads} parallel uploads, {retry_attempts} retry attempts, force_skip={force_skip}")
+            progress_display = ProgressDisplay(hide_progress, json_output, total_sequences=len(sequences))
+            async def run_upload():
+            
+                async with UploadManager(
+                    api_client=api_client,
+                    max_parallel=parallel_uploads,
+                    max_retries=retry_attempts,
+                    force_skip=force_skip,
+                    progress_callback=progress_display.update
+                ) as upload_manager:
+                
+                    return await upload_manager.upload_all_sequences(
+                        sequences, database_id, asset_id, upload_type
+                    )
+        
+            # Execute upload
+            output_status("Starting upload...", json_output or hide_progress)
+            log_debug("Executing async upload operation")
+            
+            result = asyncio.run(run_upload())
+        
+        else:
+            result = session_result
+
         log_debug(f"Upload completed: {result['successful_files']}/{result['total_files']} files successful, duration={result.get('upload_duration', 0):.2f}s")
         
         # Create a clean, JSON-serializable result when json_output is enabled
@@ -602,6 +678,12 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
                 'average_speed_formatted': result.get('average_speed_formatted', '0 B/s')
             }
             
+            # Upload session fields (additive)
+            for extra_key in ('upload_session_id', 'session_status', 'resumable', 'resume_command',
+                              'failure_class', 'restarted_upload_session_id', 'session_note'):
+                if extra_key in result:
+                    clean_result[extra_key] = result[extra_key]
+
             # Add sequence results without progress objects
             if 'sequence_results' in result:
                 clean_sequence_results = []
@@ -640,7 +722,8 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
             apply_async_outcome(result, wait_async)
 
         # Clear progress display (only in CLI mode)
-        if not json_output and not hide_progress and progress_display._lines_printed > 0:
+        if (progress_display is not None and not json_output and not hide_progress
+                and progress_display._lines_printed > 0):
             click.echo('\033[2K\033[1A' * progress_display._lines_printed, nl=False)
             click.echo('\033[2K', nl=False)
         
@@ -696,6 +779,7 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
                     lines.append(f"  - {failed_file['relative_key']}: {failed_file['error']}")
 
             lines.extend(format_async_ingestion_lines(data.get("async_ingestion") or []))
+            lines.extend(format_resume_lines(data))
             
             return '\n'.join(lines)
         
@@ -729,6 +813,10 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
         log_debug("Upload command completed successfully")
         return result
             
+    except UploadSessionError as e:
+        log_debug(f"Upload session error caught: {type(e).__name__}: {str(e)}")
+        output_error(e, json_output, error_type="Upload Session Error")
+        raise click.ClickException(str(e))
     except (InvalidFileError, FileTooLargeError, PreviewFileError, 
             UploadSequenceError, FileUploadError) as e:
         # Only handle file-specific business logic errors

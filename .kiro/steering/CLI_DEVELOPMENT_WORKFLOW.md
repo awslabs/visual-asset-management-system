@@ -52,7 +52,7 @@ tools/VamsCLI/
 └── README.md               # User documentation
 ```
 
-### **Command Groups (`setup` plus 26 core groups, and add-on groups)**
+### **Command Groups (`setup` plus 27 core groups, and add-on groups)**
 
 The core groups are registered in `main.py` via `cli.add_command()`:
 
@@ -60,7 +60,7 @@ The core groups are registered in `main.py` via `cli.add_command()`:
 setup, auth, assets, asset-version, asset-links, file, profile, database,
 tag, tag-type, metadata, metadata-schema, comment, subscription, features,
 search, sync, workflow, pipeline, execution, industry, user, role, api-key,
-zip-download, compliance, audit
+zip-download, compliance, audit, upload-session
 ```
 
 `zip-download` (`create`, `list`, `get`, `download`, `cancel`, `delete`) drives the Download as Zip API. It is
@@ -70,6 +70,8 @@ archive from the URL route and never prints the URL (the `--verbose` echo shows 
 (`all_users=True` for the all-users route) and `get_zip_download` (read), `create_zip_download` and `get_zip_download_url` (write tier, not in `autoApprove`), and
 `cancel_zip_download` and `delete_zip_download` (destructive tier). Command file
 `vamscli/commands/zip_download.py`, helpers `vamscli/utils/zip_downloads.py`.
+
+`upload-session` (`list`, `get`, `resume`, `cancel`) and the `--resume`, `--session-id`, `--part-size`, `--slow-network`, `--restart-changed` and `--verify` options of `file upload` (and `--resume`, `--session-id` of `sync file push`) drive resumable upload sessions (#1528). A profile with the `UPLOADSESSIONS` switch uploads through `SessionUploader` (`vamscli/utils/upload_session_manager.py`) with an append-only local journal (`vamscli/utils/upload_journal.py`: no URLs or tokens, bound to profile, user and API); a profile without it keeps the one-shot `UploadManager`. A fresh upload is the default and never prompts. `--json-output` only gains `upload_session_id`, `session_status`, `resumable`, `resume_command` and `failure_class` (`auth`, `network`, `expired`, `changed_file`); `tests/test_upload_session_commands.py` snapshots the earlier keys the Isaac Sim connector reads. Cancel and skip-file are POST routes, and resume and cancel follow the API's `canResume` and `canAbort`. See `tools/VamsCLI/CLAUDE.md`.
 
 The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations). See [Add-on Commands and MCP Tools](#add-on-commands-and-mcp-tools).
 

@@ -31,6 +31,7 @@ from .commands.user import user
 from .commands.roleUserConstraints import role
 from .commands.apiKey import api_key
 from .commands.zip_download import zip_download
+from .commands.upload_session import upload_session
 from .commands.compliance import compliance
 from .commands.audit import audit
 from .commands.addon import ADDON_COMMANDS
@@ -225,6 +226,7 @@ cli.add_command(user)
 cli.add_command(role)
 cli.add_command(api_key)
 cli.add_command(zip_download)
+cli.add_command(upload_session)
 cli.add_command(compliance)
 cli.add_command(audit)
 

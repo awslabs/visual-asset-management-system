@@ -43,8 +43,16 @@ vamscli file upload [FILES_OR_DIRECTORY] [OPTIONS]
 | `--hide-progress`    | FLAG    | No          | Hide the upload progress display                                                                                                                      |
 | `--wait-async`       | FLAG    | No          | Wait until files over 1 GiB, which are processed asynchronously, have landed or failed                                                                |
 | `--async-timeout`    | INTEGER | No          | Seconds `--wait-async` waits (default: 3600)                                                                                                          |
+| `--resume`           | FLAG    | No          | Resume the unfinished upload session of this asset (see [Upload Sessions](upload-sessions.md)); files and `--directory` are then optional             |
+| `--session-id`       | TEXT    | No          | Upload session to resume (implies `--resume`)                                                                                                         |
+| `--part-size`        | TEXT    | No          | Part size of a new upload session, for example `64MiB` (5 MiB to 5 GiB)                                                                               |
+| `--slow-network`     | FLAG    | No          | Use smaller parts, fewer parallel parts, more retries and longer timeouts                                                                             |
+| `--restart-changed`  | FLAG    | No          | With `--resume`: upload files that changed since the session started in a new session                                                                 |
+| `--verify`           | FLAG    | No          | Verify every part with a SHA-256 checksum (new upload sessions only)                                                                                  |
 | `--json-input`       | TEXT    | No          | JSON parameters as a string or `@file` path; overrides matching command-line options                                                                  |
 | `--json-output`      | FLAG    | No          | Output raw JSON response (implies `--hide-progress`)                                                                                                  |
+
+On a deployment with upload sessions (`UPLOADSESSIONS`), the upload runs in a resumable session: each part is sent with the exact size the server signed, and an upload that stops can be resumed with `--resume` or `vamscli upload-session resume`. The default is always a fresh upload and never prompts. `--wait-async` is not needed with a session: the command waits for the session to finish, up to `--async-timeout` seconds. With `--json-output` the result gains `upload_session_id`, `session_status`, `resumable`, `resume_command` and `failure_class`; every earlier key is unchanged. See [Upload Session Commands](upload-sessions.md).
 
 ```bash
 # Single file
@@ -448,6 +456,7 @@ vamscli file delete-auxiliary -d my-db -a my-asset -p "/file.gltf"
 
 ## Related Pages
 
+-   [Upload Session Commands](upload-sessions.md)
 -   [Asset Commands](assets.md)
 -   [Metadata Commands](metadata.md)
 -   [Automation and Scripting](../automation.md)

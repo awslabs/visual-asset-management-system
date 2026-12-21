@@ -485,6 +485,16 @@ from .exceptions import (
     AuditSearchError, AuditSearchNotSupportedError, InvalidAuditRequestError, AuditQueryNotFoundError
 )
 from .exceptions import GlobalInfrastructureError, InvalidRequestPathError
+from .exceptions import (
+    UploadSessionError, UploadSessionsUnavailableError, UploadSessionNotFoundError,
+    UploadSessionExpiredError, UploadSessionConflictError, UploadSessionNetworkError,
+)
+from ..constants import (
+    API_UPLOAD_SESSIONS, API_UPLOAD_SESSION, API_UPLOAD_SESSION_FILES, API_UPLOAD_SESSION_FILE_PART_URLS,
+    API_UPLOAD_SESSION_FILE_COMPLETE, API_UPLOAD_SESSION_FILE_SKIP, API_UPLOAD_SESSION_COMPLETE,
+    API_UPLOAD_SESSION_CANCEL, API_UPLOAD_SESSION_PART_URLS, API_UPLOAD_SESSION_FILES_COMPLETE,
+    FEATURE_UPLOADSESSIONS, UPLOAD_SESSIONS_UNAVAILABLE_MESSAGE,
+)
 from .profile import ProfileManager, read_active_profile_name
 from .retry_config import get_retry_config
 from .addon_api_client import AddonAPIClientMixin
@@ -1610,6 +1620,185 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except Exception as e:
             raise APIError(f"Failed to get upload status: {e}")
+
+    # ------------------------------------------------------------------
+    # Resumable upload sessions (/uploads/sessions, #1528). Every method refuses before a request when
+    # the profile's feature list was read and has no UPLOADSESSIONS, and maps the API's statuses onto
+    # the UploadSessionError family: 404 not found, 410 expired, 409 conflict (`code` RETRY asks the
+    # caller to repeat the call), 503 unavailable, a connection failure to a network error. A 429 is
+    # retried by `_make_request` (it honours Retry-After). A part URL is a bearer credential: no method
+    # here returns one into a log, and the error bodies never carry one.
+    # ------------------------------------------------------------------
+
+    def _upload_sessions_precheck(self) -> None:
+        """Refuse before any request when the profile's feature switches were read and omit UPLOADSESSIONS."""
+        profile_manager = self.profile_manager
+        if profile_manager is None:
+            return
+        try:
+            info = profile_manager.get_feature_switches_info()
+        except Exception:
+            return
+        if not isinstance(info, dict) or not info.get('has_feature_switches'):
+            return
+        enabled = info.get('enabled')
+        if not isinstance(enabled, (list, tuple, set)) or not enabled:
+            return
+        if FEATURE_UPLOADSESSIONS not in enabled:
+            raise UploadSessionsUnavailableError(UPLOAD_SESSIONS_UNAVAILABLE_MESSAGE)
+
+    @staticmethod
+    def _retry_after_seconds(response) -> Optional[int]:
+        try:
+            value = response.headers.get('Retry-After')
+            return max(0, int(value)) if value is not None else None
+        except Exception:
+            return None
+
+    def _upload_session_request(self, method: str, endpoint: str, action: str, **kwargs) -> Dict[str, Any]:
+        """One upload session call: the precheck, the request, and the mapping of its errors."""
+        self._upload_sessions_precheck()
+        try:
+            response = self._make_request(method, endpoint, include_auth=True, raise_http_errors=True, **kwargs)
+            return response.json() if response.content else {}
+        except requests.exceptions.HTTPError as e:
+            raise self._upload_session_http_error(e, action)
+        except GlobalInfrastructureError:
+            raise
+        except UploadSessionError:
+            raise
+        except RouteNotDeployedError as e:
+            raise UploadSessionsUnavailableError(UPLOAD_SESSIONS_UNAVAILABLE_MESSAGE) from e
+        except APIError as e:
+            text = str(e)
+            if text.startswith(('Connection error', 'Request timeout', 'Request failed')):
+                raise UploadSessionNetworkError(f"Failed to {action}: {text}") from e
+            raise
+        except Exception as e:
+            raise APIError(f"Failed to {action}: {scrub_text(str(e))}")
+
+    @staticmethod
+    def _upload_session_http_error(e: "requests.exceptions.HTTPError", action: str) -> Exception:
+        response = e.response
+        status = response.status_code
+        message = _api_error_message(response, scrub_text(str(e)))
+        code = _api_error_code(response)
+        try:
+            body = response.json() if response.content else {}
+        except Exception:
+            body = {}
+        retry_after = APIClient._retry_after_seconds(response)
+        args = dict(status_code=status, code=code, body=body, retry_after=retry_after)
+        if status == 404:
+            return UploadSessionNotFoundError(f"Failed to {action}: {message}", **args)
+        if status == 410:
+            return UploadSessionExpiredError(
+                "The upload session has expired and its uploaded parts were removed. Upload the files again.",
+                **args)
+        if status == 409:
+            return UploadSessionConflictError(f"Failed to {action}: {message}", **args)
+        if status == 400:
+            return UploadSessionError(f"Invalid request to {action} (400): {message}", **args)
+        if status in (422, 503):
+            return UploadSessionError(f"Failed to {action} ({status}): {message}", **args)
+        if status >= 500:
+            return UploadSessionError(
+                f"Server error ({status}) while trying to {action}: {message}", **args)
+        if status == 429:
+            return UploadSessionError(f"Failed to {action} (429): {message}", **args)
+        return UploadSessionError(f"Failed to {action} ({status}): {message}", **args)
+
+    def create_upload_session(self, database_id: str, asset_id: str, completion_mode: Optional[str] = None,
+                              part_size_bytes: Optional[int] = None, checksum_algorithm: Optional[str] = None,
+                              group_id: Optional[str] = None,
+                              client_request_id: Optional[str] = None) -> Dict[str, Any]:
+        """POST /uploads/sessions. Returns `sessionId`, `expiresAt`, `partSizeBytes`, `completionMode`,
+        `checksumAlgorithm`, `limits`, `canResume` and `canAbort`. A repeated `client_request_id` returns
+        the same session."""
+        body: Dict[str, Any] = {'databaseId': database_id, 'assetId': asset_id}
+        for key, value in (('completionMode', completion_mode), ('partSizeBytes', part_size_bytes),
+                           ('checksumAlgorithm', checksum_algorithm), ('groupId', group_id),
+                           ('clientRequestId', client_request_id)):
+            if value is not None:
+                body[key] = value
+        return self._upload_session_request('POST', API_UPLOAD_SESSIONS, 'create the upload session', json=body)
+
+    def list_upload_sessions(self, status: Optional[str] = None, database_id: Optional[str] = None,
+                             asset_id: Optional[str] = None, page_size: Optional[int] = None,
+                             next_token: Optional[str] = None) -> Dict[str, Any]:
+        """GET /uploads/sessions: the caller's sessions, newest first, each with `canResume` and
+        `canAbort`. Returns `{"sessions": [...], "nextToken"?}`."""
+        params = {k: v for k, v in (('status', status), ('databaseId', database_id), ('assetId', asset_id),
+                                    ('pageSize', page_size), ('nextToken', next_token)) if v not in (None, '')}
+        return self._upload_session_request('GET', API_UPLOAD_SESSIONS, 'list the upload sessions', params=params)
+
+    def get_upload_session(self, session_id: str) -> Dict[str, Any]:
+        """GET /uploads/sessions/{uploadId}: the head, its counters, `canResume` and `canAbort`."""
+        endpoint = route_path(API_UPLOAD_SESSION, uploadId=session_id)
+        return self._upload_session_request('GET', endpoint, 'get the upload session')
+
+    def list_upload_session_files(self, session_id: str, state: Optional[str] = None,
+                                  page_size: Optional[int] = None, next_token: Optional[str] = None) -> Dict[str, Any]:
+        """GET /uploads/sessions/{uploadId}/files: one page of the session's files and `nextToken`."""
+        endpoint = route_path(API_UPLOAD_SESSION_FILES, uploadId=session_id)
+        params = {k: v for k, v in (('state', state), ('pageSize', page_size), ('nextToken', next_token))
+                  if v not in (None, '')}
+        return self._upload_session_request('GET', endpoint, 'list the upload session files', params=params)
+
+    def register_upload_session_files(self, session_id: str, files: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """POST /uploads/sessions/{uploadId}/files: register up to `maxFilesPerRegisterCall` files
+        (`relativeKey`, `sizeBytes`, `contentType`, `clientFileId`). Each result carries `status`:
+        registered, exists, conflict, rejected, limit, notAttempted or error."""
+        endpoint = route_path(API_UPLOAD_SESSION_FILES, uploadId=session_id)
+        return self._upload_session_request('POST', endpoint, 'register the upload session files',
+                                            json={'files': files})
+
+    def get_upload_session_part_urls(self, session_id: str, file_id: str,
+                                     selection: Dict[str, Any]) -> Dict[str, Any]:
+        """POST .../files/{fileId}/parts/urls with one selection: `partNumbers`, `fromPart` and `count`,
+        or `missing: true` (with `nextToken` to continue). Returns `urls` (`partNumber`, `url`,
+        `contentLength`), `nextToken`, `truncated`. The URLs are credentials: never log them."""
+        endpoint = route_path(API_UPLOAD_SESSION_FILE_PART_URLS, uploadId=session_id, fileId=file_id)
+        return self._upload_session_request('POST', endpoint, 'get the part upload URLs', json=selection)
+
+    def complete_upload_session_file(self, session_id: str, file_id: str) -> Dict[str, Any]:
+        """POST .../files/{fileId}/complete. 200 `completed`; 202 `queued` or `pending`; an
+        `UploadSessionConflictError` whose body `status` is `incomplete` (with `missingParts`) or `reupload`;
+        an `UploadSessionError` with status_code 422 when the stored parts do not match the file."""
+        endpoint = route_path(API_UPLOAD_SESSION_FILE_COMPLETE, uploadId=session_id, fileId=file_id)
+        return self._upload_session_request('POST', endpoint, 'complete the file', json={})
+
+    def get_upload_session_files_part_urls(self, session_id: str,
+                                            files: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """POST /uploads/sessions/{uploadId}/parts/urls for many small files: `files` is a list of
+        `{fileId, partNumbers}`. Returns `files` (`fileId`, `urls`, `partSizeBytes`, or an `error`) and
+        `pending` (files to ask for again)."""
+        endpoint = route_path(API_UPLOAD_SESSION_PART_URLS, uploadId=session_id)
+        return self._upload_session_request('POST', endpoint, 'get the part upload URLs', json={'files': files})
+
+    def complete_upload_session_files(self, session_id: str, file_ids: List[str]) -> Dict[str, Any]:
+        """POST /uploads/sessions/{uploadId}/files/complete: complete up to `maxFilesPerBatchComplete`
+        files. Returns `files`, one result each (`fileId`, `status`, `state`, `httpStatus`)."""
+        endpoint = route_path(API_UPLOAD_SESSION_FILES_COMPLETE, uploadId=session_id)
+        return self._upload_session_request('POST', endpoint, 'complete the files', json={'fileIds': file_ids})
+
+    def complete_upload_session(self, session_id: str, skip_failed: bool = False) -> Dict[str, Any]:
+        """POST /uploads/sessions/{uploadId}/complete: 202 `COMPLETING`, or a 409 (`FILES_NOT_READY`
+        with counts, `NO_FILES`, `RETRY`)."""
+        endpoint = route_path(API_UPLOAD_SESSION_COMPLETE, uploadId=session_id)
+        return self._upload_session_request('POST', endpoint, 'complete the upload session',
+                                            json={'skipFailed': bool(skip_failed)})
+
+    def cancel_upload_session(self, session_id: str) -> Dict[str, Any]:
+        """POST /uploads/sessions/{uploadId}/cancel: 202 and `CANCELLED` (or the final state it already
+        had). A 403 means the role lacks the grant for this route."""
+        endpoint = route_path(API_UPLOAD_SESSION_CANCEL, uploadId=session_id)
+        return self._upload_session_request('POST', endpoint, 'cancel the upload session', json={})
+
+    def skip_upload_session_file(self, session_id: str, file_id: str) -> Dict[str, Any]:
+        """POST .../files/{fileId}/skip: the file is skipped and its staged parts removed."""
+        endpoint = route_path(API_UPLOAD_SESSION_FILE_SKIP, uploadId=session_id, fileId=file_id)
+        return self._upload_session_request('POST', endpoint, 'skip the file', json={})
 
     def get_file_info(self, database_id: str, asset_id: str, params: Dict[str, Any]) -> Dict[str, Any]:
         """Get detailed information about a specific file."""

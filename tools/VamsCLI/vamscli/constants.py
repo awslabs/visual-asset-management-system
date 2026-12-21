@@ -18,6 +18,18 @@ API_DATABASE_ASSET = "/database/{databaseId}/assets/{assetId}"
 API_UPLOADS = "/uploads"
 API_UPLOADS_COMPLETE = "/uploads/{uploadId}/complete"
 API_UPLOAD_STATUS = "/uploads/{uploadId}"
+# Resumable upload sessions (backend/backend/handlers/assets/uploadSessionService.py, #1528). Cancel
+# and skip-file are POST actions: there is no DELETE under /uploads/sessions.
+API_UPLOAD_SESSIONS = "/uploads/sessions"
+API_UPLOAD_SESSION = "/uploads/sessions/{uploadId}"
+API_UPLOAD_SESSION_FILES = "/uploads/sessions/{uploadId}/files"
+API_UPLOAD_SESSION_FILES_COMPLETE = "/uploads/sessions/{uploadId}/files/complete"
+API_UPLOAD_SESSION_FILE_PART_URLS = "/uploads/sessions/{uploadId}/files/{fileId}/parts/urls"
+API_UPLOAD_SESSION_FILE_COMPLETE = "/uploads/sessions/{uploadId}/files/{fileId}/complete"
+API_UPLOAD_SESSION_FILE_SKIP = "/uploads/sessions/{uploadId}/files/{fileId}/skip"
+API_UPLOAD_SESSION_PART_URLS = "/uploads/sessions/{uploadId}/parts/urls"
+API_UPLOAD_SESSION_COMPLETE = "/uploads/sessions/{uploadId}/complete"
+API_UPLOAD_SESSION_CANCEL = "/uploads/sessions/{uploadId}/cancel"
 
 # File Management API Endpoints
 API_CREATE_FOLDER = "/database/{databaseId}/assets/{assetId}/createFolder"
@@ -321,6 +333,43 @@ MAX_SEQUENCE_SIZE = 3 * 1024 * 1024 * 1024  # 3GB
 MAX_PREVIEW_FILE_SIZE = 5 * 1024 * 1024  # 5 MiB; a preview of exactly this size is accepted, as the API does
 DEFAULT_PARALLEL_UPLOADS = 10
 DEFAULT_RETRY_ATTEMPTS = 3
+# Resumable upload sessions, client side. The server's limits (`uploadSessionLimits` in /secure-config,
+# `limits` in the create-session response) replace these at run time; these are the answers when a
+# deployment advertises none.
+UPLOAD_SESSION_DEFAULT_LIMITS = {
+    "maxFilesPerRegisterCall": 100,
+    "maxUrlsPerCall": 500,
+    "maxFilesPerBatchComplete": 100,
+    "fileListMaxPageSize": 500,
+    "clientRequestsPerSecond": 5,
+    "minPartSizeBytes": 5 * 1024 * 1024,
+    "maxPartsPerFile": 10000,
+}
+UPLOAD_SESSION_MAX_PART_SIZE_BYTES = 5 * 1024 * 1024 * 1024
+UPLOAD_SESSION_SLOW_NETWORK_PART_SIZE_BYTES = 16 * 1024 * 1024
+UPLOAD_SESSION_SLOW_NETWORK_PARALLEL = 3
+UPLOAD_SESSION_SLOW_NETWORK_EXTRA_RETRIES = 3
+UPLOAD_SESSION_PART_TIMEOUT_SECONDS = 900
+UPLOAD_SESSION_SLOW_PART_TIMEOUT_SECONDS = 3600
+UPLOAD_SESSION_CHECKSUM_VERIFY = "SHA-256"
+UPLOAD_SESSION_API_RETRIES = 8
+UPLOAD_SESSION_DEFAULT_RETRY_AFTER_SECONDS = 2
+UPLOAD_SESSION_JOURNAL_DIR_NAME = "upload-sessions"
+UPLOAD_SESSION_JOURNAL_VERSION = 1
+# `failure_class` of an upload that stopped but can be resumed (`--json-output` field, additive).
+FAILURE_CLASS_AUTH = "auth"
+FAILURE_CLASS_NETWORK = "network"
+FAILURE_CLASS_EXPIRED = "expired"
+FAILURE_CLASS_CHANGED_FILE = "changed_file"
+UPLOAD_FAILURE_CLASSES = (FAILURE_CLASS_AUTH, FAILURE_CLASS_NETWORK, FAILURE_CLASS_EXPIRED,
+                          FAILURE_CLASS_CHANGED_FILE)
+# Session states (mirror backend/backend/common/uploadSessions.py).
+UPLOAD_SESSION_STATES = ("OPEN", "COMPLETING", "COMPLETED", "COMPLETED_WITH_ERRORS", "FAILED",
+                         "CANCELLED", "EXPIRING", "EXPIRED")
+UPLOAD_SESSION_FINAL_STATES = ("COMPLETED", "COMPLETED_WITH_ERRORS", "FAILED", "CANCELLED", "EXPIRED")
+# Where a session id and a file id must match before they reach a path or a URL.
+UPLOAD_SESSION_ID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
 # How long `file upload --wait-async` waits for files over 1 GiB to be ingested.
 DEFAULT_ASYNC_INGESTION_TIMEOUT_SECONDS = 3600
 
@@ -429,6 +478,9 @@ FEATURE_AUDITLOGSEARCH = "AUDITLOGSEARCH"
 # Resumable, session-tracked uploads (the /uploads/sessions routes of a later release); present
 # unless app.uploadSessions.enabled is false. A client that does not find it uses the one-shot upload flow.
 FEATURE_UPLOADSESSIONS = "UPLOADSESSIONS"
+UPLOAD_SESSIONS_UNAVAILABLE_MESSAGE = (
+    "Resumable upload sessions are not available for this deployment (the UPLOADSESSIONS feature switch is off). "
+    "Uploads use the one-shot flow, which cannot be resumed.")
 AUDIT_SEARCH_DISABLED_MESSAGE = "Audit Log Search is not enabled on this deployment"
 # The deployment answered an /audit path as an unrouted one: the search is not available there, for
 # example because the switch was turned off after this profile read its feature list.

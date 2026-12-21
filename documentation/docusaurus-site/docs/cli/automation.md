@@ -524,6 +524,22 @@ vamscli auth refresh --json-output 2>/dev/null || \
     printenv VAMS_PASSWORD | vamscli auth login -u "$VAMS_USER" --password-stdin --json-output
 ```
 
+### Resumable Uploads
+
+On a deployment with upload sessions, `file upload` and `sync file push` run in a session that can be resumed. A script reads three additive fields of the `--json-output` result (or error document) when an upload stops: `failure_class` (`auth`, `network`, `expired` or `changed_file`), `resumable`, and `resume_command`. Every earlier key is unchanged.
+
+```bash
+RESULT=$(vamscli file upload ./data/ -d my-db -a my-asset --recursive --json-output) || {
+    if [ "$(echo "$RESULT" | jq -r '.resumable')" = "true" ]; then
+        SESSION=$(echo "$RESULT" | jq -r '.upload_session_id')
+        # An expired sign-in needs `vamscli auth login` first; a network failure can be resumed as it is.
+        vamscli upload-session resume "$SESSION" --json-output
+    fi
+}
+```
+
+An expired sign-in saves the session state and exits 1 with `failure_class` `auth`. The default for `file upload` is always a new upload and it never prompts; resuming is explicit. A connector or CI job that stops a command on a timeout leaves the session open, so the next run can resume it. See [Upload Session Commands](commands/upload-sessions.md).
+
 ## Verbose Mode
 
 Enable `--verbose` for debugging scripts and troubleshooting API issues. Verbose mode outputs detailed information including:

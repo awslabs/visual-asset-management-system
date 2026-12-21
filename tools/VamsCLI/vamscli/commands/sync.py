@@ -24,13 +24,17 @@ from ..utils.exceptions import (
     SyncConfirmationRequiredError, InvalidSyncIgnoreFileError,
     InvalidFileError, FileTooLargeError, UploadSequenceError, FileUploadError,
     AssetNotFoundError, DatabaseNotFoundError, AssetVersionError, APIError, InvalidAssetDataError,
-    FileDownloadError
+    FileDownloadError, UploadSessionError
 )
 from ..utils.file_processor import (
     FileInfo, create_upload_sequences, validate_file_for_upload,
     validate_file_extensions, format_file_size
 )
 from ..utils.upload_manager import UploadManager, failed_file_reasons, format_duration
+from ..utils.upload_session_cli import (
+    build_options as build_session_options, find_journal, run_session_new, run_session_resume,
+)
+from ..utils.upload_session_manager import session_uploads_available
 from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, StreamingDownloadProgress, parse_remote_timestamp,
     generate_presigned_urls, check_no_file_folder_collision, hint_lines, shell_quote, path_argument
@@ -257,6 +261,10 @@ def _format_plan_lines(plan_data: Dict[str, Any], direction: str) -> List[str]:
               help=f'Max parallel uploads (default: {DEFAULT_PARALLEL_UPLOADS})')
 @click.option('--retry-attempts', type=int, default=DEFAULT_RETRY_ATTEMPTS,
               help=f'Retry attempts per part (default: {DEFAULT_RETRY_ATTEMPTS})')
+@click.option('--resume', is_flag=True,
+              help='Resume the unfinished upload session of this directory and asset: the files not yet '
+                   'uploaded are sent and the plan is not recomputed')
+@click.option('--session-id', 'session_id', help='Upload session to resume (implies --resume)')
 @click.option('--json-input',
               help='JSON input with all parameters (file path with @ prefix or JSON string)')
 @click.option('--json-output', is_flag=True,
@@ -268,7 +276,7 @@ def _format_plan_lines(plan_data: Dict[str, Any], direction: str) -> List[str]:
 def push(ctx: click.Context, local_directory, database_id, asset_id, asset_location,
          dryrun, allow_modify, allow_delete, permanent_delete, confirm, size_only,
          conflict_check, ignore_file, no_ignore, version_comment, parallel_uploads,
-         retry_attempts, json_input, json_output, hide_progress):
+         retry_attempts, resume, session_id, json_input, json_output, hide_progress):
     """
     Push local file changes up to an asset.
 
@@ -392,6 +400,31 @@ def push(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
             if restricted_extensions and restricted_extensions.strip():
                 validate_file_extensions(upload_files, restricted_extensions, 'assetFile')
 
+            resuming = bool(resume or session_id)
+            if resuming and not session_uploads_available(profile_manager):
+                raise UploadSessionError(
+                    "Resumable upload sessions are not available for this deployment, so --resume and "
+                    "--session-id cannot be used. If it was enabled after you signed in, run "
+                    "'vamscli auth login'.")
+            if resuming or session_uploads_available(profile_manager):
+                session_options = build_session_options(
+                    parallel_uploads, retry_attempts, None, False, False, False, False, None,
+                    json_output, hide_progress)
+                if resuming:
+                    journal_state = find_journal(profile_manager, database_id, asset_id, session_id,
+                                                 str(directory))
+                    output_status(f"Resuming upload session {journal_state.session_id}...", json_output)
+                    upload_result = run_session_resume(api_client, profile_manager, journal_state,
+                                                       session_options, str(directory))
+                else:
+                    output_status(f"Uploading {len(upload_files)} file(s) in an upload session...", json_output)
+                    upload_result = run_session_new(api_client, profile_manager, upload_files, database_id,
+                                                    asset_id, session_options, Path(directory),
+                                                    "sync file push")
+                execution['uploads'] = _clean_upload_result(upload_result)
+                upload_files = []
+
+        if plan.transfers and upload_files:
             sequences = create_upload_sequences(upload_files)
             output_status(f"Uploading {len(upload_files)} file(s) in {len(sequences)} sequence(s)...",
                           json_output)
