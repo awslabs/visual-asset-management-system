@@ -593,6 +593,17 @@ A request accepts at most 1,000 files and 1,500 total parts across all files, an
 
 A file's key, which is its asset's location followed by its `relativeKey`, may be at most 998 bytes of UTF-8 in a bucket registered at its root, and the length of the bucket's base prefix less than that otherwise. The upload is staged under a longer key that must fit the 1,024-byte Amazon S3 limit. A longer key is refused with `400` (`VAMS General Error: File key is too long to upload: a file key, including its asset location, may be at most N bytes`, where N is the bound for the asset's bucket), and no multipart upload is created for any file in the request. See [Amazon S3 quotas](../additional/quotas.md#amazon-s3).
 
+A request with any file whose extension is blocked (see Blocked File Types below) is refused with `400`, and no multipart upload is created for any file in it. Every file is checked, so one response covers all of them. The `message` names the blocked extensions and how many files use them, never a file name, and the body adds `refusedFileIndexes`, the zero-based positions of the refused files in the request's `files` list:
+
+```json
+{
+    "message": "VAMS General Error: Files contain an unsupported file extension: 2 files use .bat, .exe, which uploads do not accept. Remove these files from the upload, or rename a file whose extension is wrong, then start the upload again.",
+    "refusedFileIndexes": [1, 3]
+}
+```
+
+Every other `400` from this route carries `message` only.
+
 **Response:**
 
 ```json
