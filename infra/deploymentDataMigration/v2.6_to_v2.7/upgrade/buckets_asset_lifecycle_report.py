@@ -32,7 +32,13 @@ Findings, one JSON line each in ``bucketsAndAssetLifecycleReport-report-<UTC tim
    and version under ``temp-uploads/``, so move the asset's files out before deploying 2.8.0. Rows on an external
    bucket are not listed: it is imported and gets no lifecycle rule. Only when such a location exists on some
    registration does the step read AWS CloudFormation, to find the bucket the deployment's storage stack created;
-   when that read fails, the step reports an error and lists every such row with ``createdBucket`` null.
+   when that read fails, the step reports an error and lists every such row with ``createdBucket`` null. A row
+   whose ``bucketId`` has no registration (an asset the v2.1 to v2.2 migration left without one) may be in that
+   bucket, so it is listed with ``bucketName`` and ``createdBucket`` null when its stored location, or
+   ``{assetId}/`` when it stores none, is under ``temp-uploads/``.
+
+Exit code: 1 when a read failed; otherwise 2 when at least one ``stagingPrefixAsset`` is listed
+(``EXIT_STAGING_PREFIX_ASSET``); otherwise 0. The other findings do not change it.
 
 Standard library and botocore only; it imports no backend code.
 """
@@ -41,7 +47,7 @@ import json
 import os
 import re
 from datetime import datetime, timezone
-from typing import Callable, Dict, Iterator, List, Optional, Set
+from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from botocore.exceptions import ClientError
 
@@ -55,6 +61,9 @@ UPLOAD_STAGING_PREFIX = 'temp-uploads/'
 # The logical id CDK gives the bucket the storage stack creates (construct id AssetBucket). The auxiliary,
 # artefacts and access log buckets of the same stack carry no staging rule.
 CREATED_ASSET_BUCKET_LOGICAL_ID = re.compile(r'AssetBucket[0-9A-F]{8}')
+# The step's exit code when no read failed and it lists at least one stagingPrefixAsset: those files are deleted
+# once 2.8.0 is deployed, so the run must not read as clean.
+EXIT_STAGING_PREFIX_ASSET = 2
 
 KIND_DISCONNECTED = 'disconnectedRegistration'
 KIND_PIPELINE_FUNCTION = 'pipelineFunction'
@@ -133,25 +142,35 @@ def derived_location(registration: Dict, database_id: str, asset_id: str) -> str
     return f"{registration['prefix']}{database_id}/{asset_id}/"
 
 
-def created_asset_bucket_names(cloudformation_client, buckets_table: str) -> Set[str]:
-    """The names of the asset buckets the deployment's storage stack created: the ``AWS::S3::Bucket`` resources
-    with the ``AssetBucket`` logical id in the stack that holds the S3 asset buckets table. Raises when the table
-    is in no stack."""
+def storage_stack_buckets(cloudformation_client, buckets_table: str) -> Dict[str, str]:
+    """Every ``AWS::S3::Bucket`` resource in the stack that holds the S3 asset buckets table, as logical id to
+    bucket name. Raises when the table is in no stack."""
     resources = cloudformation_client.describe_stack_resources(
         PhysicalResourceId=buckets_table).get('StackResources') or []
     if not resources:
         raise LookupError(f"no AWS CloudFormation stack holds the table {buckets_table}")
     kwargs = {'StackName': resources[0]['StackId']}
-    names: Set[str] = set()
+    buckets: Dict[str, str] = {}
     while True:
         response = cloudformation_client.list_stack_resources(**kwargs)
         for resource in response.get('StackResourceSummaries', []):
-            if (resource.get('ResourceType') == 'AWS::S3::Bucket' and resource.get('PhysicalResourceId')
-                    and CREATED_ASSET_BUCKET_LOGICAL_ID.fullmatch(resource.get('LogicalResourceId', ''))):
-                names.add(resource['PhysicalResourceId'])
+            if resource.get('ResourceType') == 'AWS::S3::Bucket' and resource.get('PhysicalResourceId'):
+                buckets[resource.get('LogicalResourceId', '')] = resource['PhysicalResourceId']
         if not response.get('NextToken'):
-            return names
+            return buckets
         kwargs['NextToken'] = response['NextToken']
+
+
+def created_bucket_names(buckets: Dict[str, str]) -> Set[str]:
+    """The bucket names among `buckets` (``storage_stack_buckets``) with the ``AssetBucket`` logical id."""
+    return {name for logical_id, name in buckets.items() if CREATED_ASSET_BUCKET_LOGICAL_ID.fullmatch(logical_id)}
+
+
+def created_asset_bucket_names(cloudformation_client, buckets_table: str) -> Set[str]:
+    """The names of the asset buckets the deployment's storage stack created: the ``AWS::S3::Bucket`` resources
+    with the ``AssetBucket`` logical id in the stack that holds the S3 asset buckets table. Raises when the table
+    is in no stack."""
+    return created_bucket_names(storage_stack_buckets(cloudformation_client, buckets_table))
 
 
 def _marker_only(s3_client, bucket: str, folder_key: str) -> bool:
@@ -227,7 +246,7 @@ def run_report(dynamodb_client, s3_client_for: Callable[[str], object], lambda_c
         asset_ids_by_bucket: Dict[str, Set[str]] = {}
         heads_left = max_heads
         truncated_heads = False
-        staged_candidates: List[Dict] = []
+        staged_candidates: List[Tuple[bool, Dict]] = []
         for row in _scan(dynamodb_client, tables['assets'],
                          'databaseId, assetId, bucketId, assetLocation'):
             database_id, asset_id, bucket_id = _s(row, 'databaseId'), _s(row, 'assetId'), _s(row, 'bucketId')
@@ -238,14 +257,17 @@ def run_report(dynamodb_client, s3_client_for: Callable[[str], object], lambda_c
                 report.add(KIND_NON_PRINTABLE, databaseId=database_id, assetId=ascii(asset_id), bucketId=bucket_id)
             registration = registrations.get(bucket_id)
             location = ((row.get('assetLocation') or {}).get('M') or {}).get('Key', {}).get('S', '')
-            if registration:
-                effective = location or derived_location(
-                    registration, database_id[:-len(ARCHIVED_SUFFIX)] if is_archived else database_id, asset_id)
-                if under_staging_prefix(effective):
-                    staged_candidates.append({
-                        'databaseId': database_id, 'assetId': ascii(asset_id), 'bucketId': bucket_id,
-                        'bucketName': registration['bucketName'], 'location': normalize_location(effective),
-                        'storedLocation': bool(location), 'archived': is_archived})
+            # A row with no registration has no layout to derive from: {assetId}/ at the bucket root is where
+            # releases before 2.2 kept every asset, so it is the folder checked when the row stores none.
+            effective = location or (derived_location(
+                registration, database_id[:-len(ARCHIVED_SUFFIX)] if is_archived else database_id, asset_id)
+                if registration else f"{asset_id}/")
+            if under_staging_prefix(effective):
+                staged_candidates.append((bool(registration), {
+                    'databaseId': database_id, 'assetId': ascii(asset_id), 'bucketId': bucket_id,
+                    'bucketName': registration['bucketName'] if registration else None,
+                    'location': normalize_location(effective), 'storedLocation': bool(location),
+                    'archived': is_archived}))
             if is_archived or not registration or registration['disconnected'] or not location.endswith('/'):
                 continue
             if heads_left <= 0:
@@ -311,22 +333,32 @@ def run_report(dynamodb_client, s3_client_for: Callable[[str], object], lambda_c
 
 
 def _staging_prefix_assets(report: Report, cloudformation_client, buckets_table: str,
-                           candidates: List[Dict]) -> None:
-    """Report the candidates on the bucket the deployment created. When that bucket cannot be found, every
-    candidate is reported with ``createdBucket`` null, beside an error, rather than none."""
-    try:
-        if cloudformation_client is None:
-            raise LookupError("no AWS CloudFormation client")
-        created: Optional[Set[str]] = created_asset_bucket_names(cloudformation_client, buckets_table)
-    except Exception as error:  # any failed read: list every candidate rather than lose the report
-        created = None
-        detail = (error.response.get('Error', {}).get('Code', 'error') if isinstance(error, ClientError)
-                  else str(error) if isinstance(error, LookupError) else type(error).__name__)
-        report.error(f"Could not find the asset bucket the deployment created ({detail}); every asset whose "
-                     f"location is under {UPLOAD_STAGING_PREFIX} is listed with createdBucket null, on whichever "
-                     "bucket it is.")
-    for candidate in candidates:
-        if created is None:
+                           candidates: List[Tuple[bool, Dict]]) -> None:
+    """Report the candidates, ``(registered, fields)``, on the bucket the deployment created. A candidate with no
+    registration may be in that bucket, so it is reported with ``createdBucket`` null. When that bucket cannot be
+    found, every candidate is reported with ``createdBucket`` null, beside an error, rather than none. AWS
+    CloudFormation is read only when a registered candidate exists."""
+    created: Optional[Set[str]] = set()
+    if any(registered for registered, _ in candidates):
+        try:
+            if cloudformation_client is None:
+                raise LookupError("no AWS CloudFormation client")
+            buckets = storage_stack_buckets(cloudformation_client, buckets_table)
+            created = created_bucket_names(buckets)
+            if not created:
+                found = ', '.join(f"{logical_id} ({name})" for logical_id, name in sorted(buckets.items()))
+                report.log(f"Info: the AWS CloudFormation stack that holds {buckets_table} has no bucket with an "
+                           f"AssetBucket logical id, so no registered asset is listed as in the bucket the "
+                           f"deployment created. Buckets in that stack: {found or 'none'}.")
+        except Exception as error:  # any failed read: list every candidate rather than lose the report
+            created = None
+            detail = (error.response.get('Error', {}).get('Code', 'error') if isinstance(error, ClientError)
+                      else str(error) if isinstance(error, LookupError) else type(error).__name__)
+            report.error(f"Could not find the asset bucket the deployment created ({detail}); every asset whose "
+                         f"location is under {UPLOAD_STAGING_PREFIX} is listed with createdBucket null, on "
+                         "whichever bucket it is.")
+    for registered, candidate in candidates:
+        if not registered or created is None:
             report.add(KIND_STAGING_PREFIX_ASSET, createdBucket=None, **candidate)
         elif candidate['bucketName'] in created:
             report.add(KIND_STAGING_PREFIX_ASSET, createdBucket=True, **candidate)
@@ -380,10 +412,17 @@ def summary_lines(result: Dict) -> List[str]:
         lines.append(f"WARNING: {counts[KIND_STAGING_PREFIX_ASSET]} asset(s) have a location under "
                      f"{UPLOAD_STAGING_PREFIX} ({KIND_STAGING_PREFIX_ASSET}). From 2.8.0 a lifecycle rule expires "
                      f"every object and version under {UPLOAD_STAGING_PREFIX} in the asset bucket the deployment "
-                     "created: move their files out before deploying 2.8.0.")
+                     "created: move their files out before deploying 2.8.0. The step exits "
+                     f"{EXIT_STAGING_PREFIX_ASSET} when it lists such an asset and no read failed (exit 1 means a "
+                     "read failed).")
     return lines
 
 
 def exit_status(result: Dict) -> int:
-    """0 unless a read failed; a finding is not a failure."""
-    return 1 if result['errors'] else 0
+    """1 when a read failed; otherwise 2 when a stagingPrefixAsset is listed, whose files are deleted once 2.8.0 is
+    deployed; otherwise 0. The other findings are not failures."""
+    if result['errors']:
+        return 1
+    if result['counts'][KIND_STAGING_PREFIX_ASSET]:
+        return EXIT_STAGING_PREFIX_ASSET
+    return 0

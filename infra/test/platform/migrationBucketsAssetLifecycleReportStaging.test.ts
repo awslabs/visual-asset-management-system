@@ -34,6 +34,7 @@ interface Run {
     exit: number;
     summary: string[];
     calls: string[];
+    messages: string[];
 }
 let results: {
     found: Run;
@@ -41,6 +42,9 @@ let results: {
     lookupFails: Run;
     noClient: Run;
     databaseLayout: Run;
+    clean: Run;
+    unregisteredOnly: Run;
+    noCreatedBucket: Run;
     predicate: Record<string, boolean>;
 };
 
@@ -56,26 +60,63 @@ beforeAll(() => {
 
 const staged = (run: Run) => run.lines.filter((l) => l.kind === "stagingPrefixAsset");
 const ids = (run: Run) => staged(run).map((l) => `${l.databaseId}/${l.assetId}`);
+const CREATED_BUCKET_IDS = [
+    "db1/'temp-uploads'",
+    "db1/'legacy-x'",
+    "db1#deleted/'gone'",
+    "db1/'lead'",
+    "db1/'lead2'",
+    "db2/'temp-uploads'",
+    "db2#deleted/'temp-uploads'",
+];
+const UNREGISTERED_IDS = ["db3/'lost'", "db4/'temp-uploads'"];
 
 describe("bucketsAndAssetLifecycleReport stagingPrefixAsset", () => {
     test("lists every asset in the created bucket whose files sit under temp-uploads/, live or archived", () => {
-        expect(ids(results.found)).toEqual([
-            "db1/'temp-uploads'",
-            "db1/'legacy-x'",
-            "db1#deleted/'gone'",
-            "db1/'lead'",
-            "db1/'lead2'",
-            "db2/'temp-uploads'",
-            "db2#deleted/'temp-uploads'",
-        ]);
-        expect(results.found.counts.stagingPrefixAsset).toBe(7);
-        for (const line of staged(results.found)) {
+        expect(ids(results.found)).toEqual([...CREATED_BUCKET_IDS, ...UNREGISTERED_IDS]);
+        expect(results.found.counts.stagingPrefixAsset).toBe(9);
+        for (const line of staged(results.found).slice(0, CREATED_BUCKET_IDS.length)) {
             expect(line).toMatchObject({
                 bucketId: "id-created",
                 bucketName: "vams-assets",
                 createdBucket: true,
             });
         }
+    });
+
+    test("lists a row whose bucketId has no registration, with bucketName and createdBucket null", () => {
+        // It may be in the created bucket (an asset the v2.1 to v2.2 migration left without a bucketId)
+        const byId = Object.fromEntries(
+            staged(results.found).map((l) => [`${l.databaseId}/${l.assetId}`, l])
+        );
+        expect(byId["db3/'lost'"]).toEqual({
+            kind: "stagingPrefixAsset",
+            databaseId: "db3",
+            assetId: "'lost'",
+            bucketId: "id-missing",
+            bucketName: null,
+            createdBucket: null,
+            location: "temp-uploads/lost/",
+            storedLocation: true,
+            archived: false,
+        });
+        // No bucketId and no stored location: the folder {assetId}/ at the bucket root
+        expect(byId["db4/'temp-uploads'"]).toMatchObject({
+            bucketId: "",
+            bucketName: null,
+            createdBucket: null,
+            location: "temp-uploads/",
+            storedLocation: false,
+        });
+        for (const id of ["db4/'elsewhere'", "db4/'no-location'"]) {
+            expect(ids(results.found)).not.toContain(id);
+        }
+        // Rows with no registration need no CloudFormation read
+        expect(ids(results.unregisteredOnly)).toEqual(["db3/'lost'"]);
+        expect(
+            results.unregisteredOnly.calls.filter((c) => c.startsWith("cloudformation"))
+        ).toEqual([]);
+        expect(results.unregisteredOnly.exit).toBe(2);
     });
 
     test("reports the key as Amazon S3 holds it, and marks archived rows and derived locations", () => {
@@ -133,11 +174,10 @@ describe("bucketsAndAssetLifecycleReport stagingPrefixAsset", () => {
         });
     });
 
-    test("does not list an asset in an external bucket, in the auxiliary bucket, or with no registration", () => {
+    test("does not list an asset in an external bucket or in the auxiliary bucket", () => {
         const buckets = staged(results.found).map((l) => l.bucketName);
         expect(buckets).not.toContain("ext-bucket");
         expect(buckets).not.toContain("vams-aux");
-        expect(ids(results.found)).not.toContain("db3/'lost'");
     });
 
     test("derives a {databaseId}/{assetId} row's folder under its database, and still lists a stored location", () => {
@@ -152,10 +192,47 @@ describe("bucketsAndAssetLifecycleReport stagingPrefixAsset", () => {
             ])
         );
         expect(results.found.errors).toBe(0);
-        expect(results.found.exit).toBe(0);
         expect(results.found.summary.join("\n")).toContain(
             "move their files out before deploying 2.8.0"
         );
+    });
+
+    test("exits 2 when it lists such an asset and no read failed, 1 when a read failed, 0 when it lists none", () => {
+        expect(results.found.exit).toBe(2);
+        expect(results.databaseLayout.exit).toBe(2);
+        expect(results.found.summary.join("\n")).toContain(
+            "The step exits 2 when it lists such an asset and no read failed (exit 1 means a read failed)."
+        );
+        // A failed read wins over the listing
+        expect(results.lookupFails.exit).toBe(1);
+        expect(results.lookupFails.counts.stagingPrefixAsset).toBeGreaterThan(0);
+        // Nothing under temp-uploads/: no listing, no warning, no CloudFormation read
+        expect(results.clean.exit).toBe(0);
+        expect(results.clean.errors).toBe(0);
+        expect(staged(results.clean)).toEqual([]);
+        expect(results.clean.summary.join("\n")).not.toContain("WARNING");
+        expect(results.clean.calls.filter((c) => c.startsWith("cloudformation"))).toEqual([]);
+    });
+
+    test("says which buckets it found when the stack has no AssetBucket bucket", () => {
+        const run = results.noCreatedBucket;
+        expect(run.calls).toEqual(
+            expect.arrayContaining([
+                "cloudformation.describe_stack_resources",
+                "cloudformation.list_stack_resources",
+            ])
+        );
+        expect(run.errors).toBe(0);
+        expect(run.exit).toBe(0);
+        expect(staged(run)).toEqual([]);
+        expect(run.messages).toEqual([
+            "Info: the AWS CloudFormation stack that holds b has no bucket with an AssetBucket logical id, so " +
+                "no registered asset is listed as in the bucket the deployment created. Buckets in that stack: " +
+                "AccessLogsBucket83982689 (vams-logs), AssetAuxiliaryBucket81B76230 (vams-aux), " +
+                "AssetsBucketA1B2C3D4 (vams-assets).",
+        ]);
+        // The info line is not printed when the created bucket is found
+        expect(results.found.messages).toEqual([]);
     });
 
     test("when the created bucket cannot be found, lists every such asset with createdBucket null and fails", () => {
@@ -166,10 +243,11 @@ describe("bucketsAndAssetLifecycleReport stagingPrefixAsset", () => {
                 "Could not find the asset bucket the deployment created"
             );
             expect(ids(run)).toEqual([
-                ...ids(results.found),
+                ...CREATED_BUCKET_IDS,
                 "db3/'ext-a'",
                 "db3/'temp-uploads'",
                 "db3/'aux-a'",
+                ...UNREGISTERED_IDS,
             ]);
             for (const line of staged(run)) {
                 expect(line.createdBucket).toBeNull();
@@ -191,6 +269,9 @@ describe("bucketsAndAssetLifecycleReport stagingPrefixAsset", () => {
             results.lookupFails,
             results.noClient,
             results.databaseLayout,
+            results.clean,
+            results.unregisteredOnly,
+            results.noCreatedBucket,
         ]) {
             expect(run.calls.length).toBeGreaterThan(0); // control: the fakes log what the step reads
             expect(run.calls.filter((call) => !reads.includes(call))).toEqual([]);

@@ -186,6 +186,39 @@ describe(`${CURRENT.dir} run_migration.sh footer follows the run mode`, () => {
         );
     });
 
+    it("reports an exit 2 from the asset report's temp-uploads/ listing as that, not as a failure", () => {
+        // The closing summary line the migration prints when bucketsAndAssetLifecycleReport lists an asset
+        // located under temp-uploads/ and no step failed.
+        const marker =
+            "bucketsAndAssetLifecycleReport: completed; it lists assets located under temp-uploads/";
+        expect(readMigrationFile(CURRENT, CURRENT.script)).toContain(
+            "'completed; it lists assets located under temp-uploads/ (stagingPrefixAsset), '"
+        );
+        const listed = runWrapper(
+            CURRENT,
+            2,
+            ["--execute"],
+            "{}",
+            `  ${marker} (stagingPrefixAsset)`
+        );
+        expect(listed.status).toBe(2);
+        expect(listed.stdout).toContain(
+            "Migration completed, and the bucketsAndAssetLifecycleReport step lists assets located under temp-uploads/"
+        );
+        expect(listed.stdout).toContain("Watch the vector backfill");
+        expect(listed.stdout).not.toContain("Migration failed");
+        expect(listed.stdout).not.toContain("completed successfully");
+        // Any other exit 2 (an invalid limit stops the run before it reads anything) is a failure
+        const other = runWrapper(CURRENT, 2, ["--execute"]);
+        expect(other.status).toBe(2);
+        expect(other.stdout).toContain("Migration failed");
+        const ps1 = readMigrationFile(CURRENT, "run_migration.ps1");
+        expect(ps1).toContain(
+            `($MigrationStatus -eq 2) -and (Select-String -Path $LogFile -SimpleMatch -Quiet -Pattern "${marker}")`
+        );
+        expect(ps1).toContain("if ($StagingListed) { exit $MigrationStatus }");
+    });
+
     it("passes --generate-metadata-for-existing-files through in both wrappers", () => {
         const { status, stdout } = runWrapper(CURRENT, 0, [
             "--generate-metadata-for-existing-files",

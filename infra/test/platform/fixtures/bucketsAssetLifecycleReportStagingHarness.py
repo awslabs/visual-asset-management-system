@@ -50,7 +50,9 @@ def bucket_row(bucket_id, name, prefix, **extra):
 
 
 def asset_row(database_id, asset_id, bucket_id, location):
-    row = {"databaseId": s(database_id), "assetId": s(asset_id), "bucketId": s(bucket_id)}
+    row = {"databaseId": s(database_id), "assetId": s(asset_id)}
+    if bucket_id is not None:
+        row["bucketId"] = s(bucket_id)
     if location is not None:
         row["assetLocation"] = {"M": {"Key": s(location)}}
     return row
@@ -85,9 +87,22 @@ ASSETS = [
     asset_row("db3", "ext-a", "id-ext", "temp-uploads/ext-a/"),
     asset_row("db3", "temp-uploads", "id-ext", None),
     asset_row("db3", "aux-a", "id-aux", "temp-uploads/aux-a/"),
-    # Not listed: no registration
+    # Listed with bucketName and createdBucket null: no registration, so it may be in the created bucket. A
+    # bucketId that names no registration, and a row the v2.1 to v2.2 migration left without one (its asset ID
+    # temp-uploads and no stored location is the folder temp-uploads/ at the bucket root)
     asset_row("db3", "lost", "id-missing", "temp-uploads/lost/"),
+    asset_row("db4", "temp-uploads", None, None),
+    # Not listed: no registration, and the location is elsewhere
+    asset_row("db4", "elsewhere", "id-missing", "projects/x/"),
+    asset_row("db4", "no-location", None, None),
 ]
+REGISTERED = {"id-created", "id-ext", "id-aux"}
+REGISTERED_ASSETS = [row for row in ASSETS if row.get("bucketId", {}).get("S") in REGISTERED]
+# No asset under temp-uploads/ anywhere: the step lists none, reads no CloudFormation and exits 0
+CLEAN_ASSETS = [asset_row("db1", "plain", "id-created", "plain/"), asset_row("db4", "no-location", None, None)]
+# Only a row with no registration under temp-uploads/: listed, and no CloudFormation read is needed for it
+UNREGISTERED_ONLY_ASSETS = [asset_row("db1", "plain", "id-created", "plain/"),
+                            asset_row("db3", "lost", "id-missing", "temp-uploads/lost/")]
 
 # A {databaseId}/{assetId} registration on the created bucket (the 2.7.0 default for a new deployment): a row
 # with no stored location derives db/asset, outside temp-uploads/; a stored location there is still listed.
@@ -155,8 +170,9 @@ class FakeLambda:
 
 
 class FakeCloudFormation:
-    def __init__(self, fail=None):
+    def __init__(self, fail=None, pages=None):
         self.fail = fail
+        self.pages = pages or STACK_PAGES
 
     def describe_stack_resources(self, PhysicalResourceId):
         if self.fail:
@@ -168,25 +184,33 @@ class FakeCloudFormation:
     def list_stack_resources(self, StackName, NextToken=None):
         assert StackName == STORAGE_STACK, StackName
         page = int(NextToken or 0)
-        response = {"StackResourceSummaries": STACK_PAGES[page]}
-        if page + 1 < len(STACK_PAGES):
+        response = {"StackResourceSummaries": self.pages[page]}
+        if page + 1 < len(self.pages):
             response["NextToken"] = str(page + 1)
         return response
+
+
+# The storage stack of a variant whose created bucket has another logical id: the lookup works and finds no
+# AssetBucket<8 hex> bucket
+NO_CREATED_BUCKET_PAGES = [STACK_PAGES[0], [{"LogicalResourceId": "AssetsBucketA1B2C3D4", "ResourceType":
+                                             "AWS::S3::Bucket", "PhysicalResourceId": CREATED}]]
 
 
 def run(name, registrations, assets, cloudformation):
     out = os.path.join(scratch, name)
     log = []
+    messages = []
     rows = {"b": registrations, "d": [], "a": assets, "p": []}
     result = step.run_report(
         Recorded("dynamodb", FakeDynamo(rows), log), lambda region: Recorded("s3", FakeS3(), log),
-        Recorded("lambda", FakeLambda(), log), TABLES, out, log=lambda m: None,
+        Recorded("lambda", FakeLambda(), log), TABLES, out, log=messages.append,
         now=datetime(2026, 12, 20, tzinfo=timezone.utc),
         cloudformation_client=Recorded("cloudformation", cloudformation, log) if cloudformation else None)
     with open(result["report"]) as f:
         lines = [json.loads(line) for line in f]
     return {"counts": result["counts"], "errors": result["errors"], "lines": lines,
-            "exit": step.exit_status(result), "summary": step.summary_lines(result), "calls": sorted(set(log))}
+            "exit": step.exit_status(result), "summary": step.summary_lines(result), "calls": sorted(set(log)),
+            "messages": messages}
 
 
 print(json.dumps({
@@ -196,6 +220,10 @@ print(json.dumps({
     "noClient": run("no-client", REGISTRATIONS, ASSETS, None),
     "databaseLayout": run("database-layout", DATABASE_LAYOUT_REGISTRATIONS, DATABASE_LAYOUT_ASSETS,
                           FakeCloudFormation()),
+    "clean": run("clean", REGISTRATIONS, CLEAN_ASSETS, FakeCloudFormation()),
+    "unregisteredOnly": run("unregistered-only", REGISTRATIONS, UNREGISTERED_ONLY_ASSETS, FakeCloudFormation()),
+    "noCreatedBucket": run("no-created-bucket", REGISTRATIONS, REGISTERED_ASSETS,
+                           FakeCloudFormation(pages=NO_CREATED_BUCKET_PAGES)),
     "predicate": {key: step.under_staging_prefix(key) for key in (
         "temp-uploads", "temp-uploads/", "temp-uploads/x", "/temp-uploads/x", "temp-uploadsX", "temp-uploads.glb",
         "Temp-Uploads/x", "TEMP-UPLOADS/x", "a/temp-uploads/x", "", "/", " temp-uploads/x", "temp-uploads\\x")},

@@ -1438,7 +1438,8 @@ def run_buckets_asset_lifecycle_report_step(config: dict, args, base_param_prefi
     functions VAMS created for pipelines, empty assets bucket sync made for root files, asset IDs with control
     characters, assets located under temp-uploads/ in the asset bucket the deployment created, and with
     report_orphan_folders the folders left by failed asset creates). Report only: it writes
-    no row and no object, in a dry run and in a real run alike. Returns 0 unless a read failed."""
+    no row and no object, in a dry run and in a real run alike. Returns 1 when a read failed, otherwise 2 when it
+    lists an asset located under temp-uploads/, otherwise 0."""
     step = buckets_asset_lifecycle_report.STEP
     try:
         resolve = make_resolver(config, base_param_prefix, profile, region)
@@ -1484,6 +1485,12 @@ def run_buckets_asset_lifecycle_report_step(config: dict, args, base_param_prefi
         logger.info(f"  {line}")
     logger.info("=" * 80)
     return buckets_asset_lifecycle_report.exit_status(result)
+
+
+# The closing summary's line for a lifecycle report that lists an asset located under temp-uploads/ (its exit 2).
+# The wrappers match it, so keep the text in step with run_migration.sh and run_migration.ps1.
+STAGING_PREFIX_ASSET_OUTCOME = ('completed; it lists assets located under temp-uploads/ (stagingPrefixAsset), '
+                                'so the run exits 2: move their files out before deploying 2.8.0')
 
 
 #######################
@@ -4436,6 +4443,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
 
     exit_code = 0
+    staging_prefix_assets_listed = False
     outcomes: List[Tuple[str, str]] = []
     # A real run whose folder-keys step did not finish holds the steps that read every asset's location after
     # it: the two backfills bill Bedrock per file, so a re-run of that step would bill them again, and the
@@ -4580,15 +4588,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         if rc != 0:
             exit_code = rc
 
-    # Reads only (the S3 asset buckets, database, asset and pipeline tables, Amazon S3 and AWS Lambda), so it needs
-    # no confirmation and nothing holds it back.
+    # Reads only (the S3 asset buckets, database, asset and pipeline tables, Amazon S3, AWS Lambda and AWS
+    # CloudFormation), so it needs no confirmation and nothing holds it back. Its exit 2 (an asset located under
+    # temp-uploads/ is listed) is not a failure: the run ends 2 when no step failed.
     if run_lifecycle_report:
         logger.info("")
         logger.info("##### STEP: Buckets and asset lifecycle report #####")
         rc = run_buckets_asset_lifecycle_report_step(config, args, base_param_prefix, profile, region, dry_run)
-        _record('bucketsAndAssetLifecycleReport', rc)
-        if rc != 0:
-            exit_code = rc
+        if rc == buckets_asset_lifecycle_report.EXIT_STAGING_PREFIX_ASSET:
+            outcomes.append(('bucketsAndAssetLifecycleReport', STAGING_PREFIX_ASSET_OUTCOME))
+            staging_prefix_assets_listed = True
+        else:
+            _record('bucketsAndAssetLifecycleReport', rc)
+            if rc != 0:
+                exit_code = rc
 
     # Reads only (the S3 asset buckets and asset tables), so it needs no confirmation and nothing holds it back.
     if run_aux_collisions_report:
@@ -4694,6 +4707,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             exit_code = rc
 
     print_run_summary(outcomes, dry_run)
+    if exit_code == 0 and staging_prefix_assets_listed:
+        return buckets_asset_lifecycle_report.EXIT_STAGING_PREFIX_ASSET
     return exit_code
 
 
