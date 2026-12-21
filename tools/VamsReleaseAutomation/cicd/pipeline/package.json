@@ -20,7 +20,7 @@
         "deploy": "cdk deploy --all"
     },
     "dependencies": {
-        "aws-cdk-lib": "2.275.0",
+        "aws-cdk-lib": "2.279.0",
         "cdk-nag": "2.38.2",
         "constructs": "10.8.1",
         "yaml": "2.9.1"
