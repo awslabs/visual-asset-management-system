@@ -23,6 +23,11 @@
             "path": "backendPipelines/3dRecon/splatToolbox/container/requirements.txt",
             "reason": "Upstream-owned: the Splat Toolbox sync copies upstream's container/requirements.txt over this file on every cdk synth, so it cannot be a uv export. The image is upstream's Dockerfile, which does not install it; only the pipeline test runner does.",
             "plannedIn": "not planned: upstream-owned file (#1741 / #1808)"
+        },
+        {
+            "path": "tools/VamsReleaseAutomation/pyproject.toml",
+            "reason": "The release automation tool pins every runtime, MCP and development dependency to an exact version in pyproject.toml, and its CI job installs those pins; it has no uv.lock yet, so the python-dependency-audit job does not audit it.",
+            "plannedIn": "#1244, before the release automation pull request leaves draft"
         }
     ]
 }

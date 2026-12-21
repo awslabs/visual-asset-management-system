@@ -1,3 +1,14 @@
+---
+inclusion: fileMatch
+fileMatchPattern:
+    [
+        "tools/VamsReleaseAutomation/**",
+        "documentation/docusaurus-site/docs/deployment/release-automation/**",
+        "documentation/docusaurus-site/docs/deployment/productionizing/**",
+        ".claude/commands/release-automation.md",
+    ]
+---
+
 # VAMS Release Automation Development Workflow & Rules
 
 This document provides the guidelines for developing and extending the VAMS release automation tool in
