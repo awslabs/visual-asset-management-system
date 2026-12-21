@@ -19,6 +19,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
+-   **Documentation** New Support Policy and Release and Support Process pages: the branches, the release flow, the LTS and Maintenance stages of a release line, when each stage ends, how fixes reach older lines on `support/X.Y` branches, and what a fix for an older line contains; CONTRIBUTING describes the `support/*` branches (#2806)
+
 ### Bug Fixes
 
 -   **Backend** File keys and paths (`key`, `keys`, relative file paths, asset and auxiliary preview paths, `bucketExistingKey`, execution input `relativeFileKey`) refuse `..` only as a whole path segment, including backslash-separated and percent-encoded forms. Two dots inside a name (`a..b.txt`, `..hidden`, `dir..x/file.txt`), which bucket sync registers as they are, can now be downloaded, copied, moved, archived and deleted through the file routes. ([PR #2685](https://github.com/awslabs/visual-asset-management-system/pull/2685))

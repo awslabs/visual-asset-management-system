@@ -54,6 +54,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Added:**
 
+-   **Support policy and release process** — New pages describing the branches, the release flow, the LTS and Maintenance stages of a release line, how each stage is timed, how fixes reach older lines on `support/X.Y` branches, and what a fix for an older line contains (#2806)
+
 **Key fixes:**
 
 -   **File names with two dots work in the file routes** — File keys and paths refuse `..` only as a whole path segment, including backslash-separated and percent-encoded forms; names such as `a..b.txt`, `..hidden` and `dir..x/file.txt` are accepted by the download, file information, copy, move, archive and delete routes. (PR #2685)
