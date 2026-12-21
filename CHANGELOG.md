@@ -31,6 +31,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Pipeline** Newly provisioned sample Lambda functions copy the first input from the workflow manifest to the run's output files prefix (issue #2913).
 -   **Tools** `vams-iam-roles` refuses `iam:PassRole` and `sts:AssumeRole` on every pattern that matches a role outside the plan (`arn:aws:iam::<account>:*`, `role*`, `r*`, `role/?*`, `arn:aws:*`, or a list holding one), and gates a sensitive action on any scope that names no resource of its own (`key/???`, `domain/*/*`, a Region or account wildcard, `Action *`) and Secrets Manager or Amazon S3 actions on `secret:*` and `arn:aws:s3:::*`: `validate --approve` and `apply` refuse them until `--accept-type-wide` records them.
 -   **Web** Clicking the title of an annotation placed with the Potree annotation tool no longer throws an error when the annotation has no saved camera view (issue #2699).
 -   **Tools** `vams-iam-roles` refuses `iam:PassRole` and `sts:AssumeRole` on a role pattern that is not a literal name or a literal prefix with one trailing `*` (`role/*Admin`, `role/?dmin`, `role/*/vams`, `role/a*b`), and refuses a policy variable (`${aws:username}`) in the Resource of any Allow statement, for every service; `--accept-type-wide` does not accept either.
