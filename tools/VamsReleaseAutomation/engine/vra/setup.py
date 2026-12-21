@@ -102,13 +102,13 @@ def _default_prompt(question: str, default: str | None) -> str:
     return sys.stdin.readline().strip()
 
 
-SECRET_NAME_LABEL = "(Secrets Manager secret name, not printed)"
+HIDDEN_NAME_LABEL = "(Secrets Manager secret name, not printed)"
 
 
-def with_secret_names(data: dict, secret_names: dict) -> dict:
+def with_hidden_names(data: dict, hidden_names: dict) -> dict:
     """A copy of ``data`` with each name ``collect`` kept aside back in place of its label."""
     full = json.loads(json.dumps(data))
-    for path, value in secret_names.items():
+    for path, value in hidden_names.items():
         node = full["project"]
         for key in path[:-1]:
             node = node[key]
@@ -123,11 +123,11 @@ def repo_from_url(url: str | None) -> str | None:
     return m.group(1) if m else None
 
 
-def collect(ctx, answers: dict, interactive: bool, secret_names: dict | None = None) -> dict:
-    """The ledger's project and envs. The names of Secrets Manager secrets go into ``secret_names``, keyed by
-    their path under ``project``; the returned data carries ``SECRET_NAME_LABEL`` in their place, so the dry-run
-    preview never prints them. ``with_secret_names`` puts them back for writing."""
-    names = secret_names if secret_names is not None else {}
+def collect(ctx, answers: dict, interactive: bool, hidden_names: dict | None = None) -> dict:
+    """The ledger's project and envs. The names of Secrets Manager secrets go into ``hidden_names``, keyed by
+    their path under ``project``; the returned data carries ``HIDDEN_NAME_LABEL`` in their place, so the dry-run
+    preview never prints them. ``with_hidden_names`` puts them back for writing."""
+    names = hidden_names if hidden_names is not None else {}
     a = Asker(answers, interactive, ctx.prompt)
     proj: dict[str, Any] = {"schemaVersion": 1}
     proj["project"] = {"name": a.get("project.name", "Project name", answers.get("project") if isinstance(
@@ -145,7 +145,7 @@ def collect(ctx, answers: dict, interactive: bool, secret_names: dict | None = N
     if gtype == "bitbucket":
         names[("githost", "tokenSecret")] = a.get("githost.tokenSecret",
                                                   "Secrets Manager secret NAME holding the Bitbucket token", None, True)
-        gh["tokenSecret"] = SECRET_NAME_LABEL
+        gh["tokenSecret"] = HIDDEN_NAME_LABEL
     if gtype == "codecommit":
         gh["repositoryName"] = a.get("githost.repositoryName", "CodeCommit repository name",
                                      (repo_from_url(fork_url) or "").split("/")[-1] or None, True)
@@ -165,7 +165,7 @@ def collect(ctx, answers: dict, interactive: bool, secret_names: dict | None = N
     if nt != "none":
         names[("notifications", "target")] = a.get("notifications.target", "Secrets Manager secret NAME holding "
                                                    "the topic ARN / addresses / webhook URL", None, True)
-        proj["notifications"]["target"] = SECRET_NAME_LABEL
+        proj["notifications"]["target"] = HIDDEN_NAME_LABEL
         proj["notifications"]["region"] = a.get("notifications.region", "Region of that secret", None)
     if nt == "email":
         proj["notifications"]["from"] = a.get("notifications.from", "SES verified sender address", None, True)
@@ -461,9 +461,9 @@ def run_setup(ctx, answers_path: str | None, force: bool = False, skip_preflight
     if legacy is None:
         legacy = home_arg is None
     home_info = None if legacy else _make_home(ctx, answers or {}, interactive, home_arg)
-    secret_names: dict[tuple[str, ...], Any] = {}
-    data = collect(ctx, answers or {}, interactive, secret_names)
-    written = write_ledger(ctx, with_secret_names(data, secret_names), force)
+    hidden_names: dict[tuple[str, ...], Any] = {}
+    data = collect(ctx, answers or {}, interactive, hidden_names)
+    written = write_ledger(ctx, with_hidden_names(data, hidden_names), force)
     out: dict[str, Any] = {"ledger": str(ctx.ledger.root), "written": written, "dryRun": ctx.dry_run}
     if home_info:
         out["home"] = home_info

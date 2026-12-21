@@ -68,8 +68,8 @@ def test_setup_dry_run_preview_shows_secret_names_as_a_label(tmp_path):
     ctx = _ctx(tmp_path)
     ctx.dry_run = True
     preview = setup_mod.run_setup(ctx, str(ans), skip_preflight=True)["ledgerPreview"]["project"]
-    assert preview["githost"]["tokenSecret"] == setup_mod.SECRET_NAME_LABEL
-    assert preview["notifications"]["target"] == setup_mod.SECRET_NAME_LABEL
+    assert preview["githost"]["tokenSecret"] == setup_mod.HIDDEN_NAME_LABEL
+    assert preview["notifications"]["target"] == setup_mod.HIDDEN_NAME_LABEL
     assert not (tmp_path / "ledger" / "vra.yaml").exists()
     res = setup_mod.run_setup(_ctx(tmp_path), str(ans), skip_preflight=True)
     assert res["validation"]["ok"], res["validation"]["errors"]
