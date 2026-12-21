@@ -1582,10 +1582,10 @@ def cancel_upload_sessions_for_asset(database_id, asset_id):
         import time as _time
         from common import uploadSessions
         files_table = dynamodb.Table(get_table_name(ResourceKeys.UPLOAD_SESSION_FILES_STORAGE_TABLE))
-        result = uploadSessions.cancel_sessions_for_asset(asset_upload_table, files_table, s3, database_id,
+        counts = uploadSessions.cancel_sessions_for_asset(asset_upload_table, files_table, s3, database_id,
                                                           asset_id, _time.monotonic() + 15)
-        if result.get('sessions'):
-            logger.info(f"Upload sessions of asset {asset_id} cancelled: {result}")
+        if counts.get('sessions'):
+            logger.info(f"Upload sessions of asset {asset_id} cancelled: {counts.get('cancelled')} of {counts.get('sessions')}")
     except Exception as e:
         logger.warning(f"Upload sessions of asset {asset_id} were not fully cancelled: {type(e).__name__}")
 

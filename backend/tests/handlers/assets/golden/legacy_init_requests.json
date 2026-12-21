@@ -1,0 +1,696 @@
+[
+ {
+  "body": {
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "a/file.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-absent-assetId",
+  "message": "assetId: field required",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "a/file.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-absent-databaseId",
+  "message": "databaseId: field required",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "uploadType": "assetFile"
+  },
+  "id": "init-absent-files",
+  "message": "files: field required",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 10,
+     "num_parts": 1
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-absent-relativeKey",
+  "message": "files.0.relativeKey: field required",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "relativeKey": "a.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-absent-size-and-parts",
+  "message": "files.0: Either file_size or num_parts must be provided",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "a/file.bin"
+    }
+   ]
+  },
+  "id": "init-absent-uploadType",
+  "message": "uploadType: field required",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 2147483648,
+     "num_parts": 64,
+     "relativeKey": "big/two-gib.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-async-over-1gib",
+  "message": "",
+  "status": 200
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "a/file.bin"
+    }
+   ],
+   "uploadType": "bogus"
+  },
+  "id": "init-bad-uploadType",
+  "message": "uploadType: unexpected value; permitted: 'assetFile', 'assetPreview'",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "a/file.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-empty-assetId",
+  "message": "assetId: ensure this value has at least 1 characters",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [],
+   "uploadType": "assetFile"
+  },
+  "id": "init-empty-files",
+  "message": "At least one file must be provided for asset file uploads",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "a/file.bin",
+     "zzz": 1
+    }
+   ],
+   "uploadType": "assetFile",
+   "zzzTop": "x"
+  },
+  "id": "init-extra-fields",
+  "message": "",
+  "status": 200
+ },
+ {
+  "id": "init-files-1000",
+  "note": "504 at API Gateway on the recorded stack",
+  "status": 504
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": {
+    "file": {
+     "file_size": 1000,
+     "keyPattern": "m/{index:04d}.bin",
+     "num_parts": 1
+    },
+    "generate": 1001
+   },
+   "uploadType": "assetFile"
+  },
+  "id": "init-files-1001",
+  "message": "files: ensure this value has at most 1000 items",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "dir/a.bin"
+    },
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "dir/sub/b.bin"
+    },
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "dir/sub/deeper/c.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-folder",
+  "message": "",
+  "status": 200
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-key-1024",
+  "message": "VAMS General Error: File key is too long to upload: a file key, including its asset location, may be at most 998 bytes",
+  "note": "decided after the model: the key plus the asset prefix is over the upload bound",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-key-1025",
+  "message": "files.0.relativeKey: ensure this value has at most 1024 characters",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "/lead.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-leading-slash",
+  "message": "",
+  "status": 200
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 31457280,
+     "num_parts": 6,
+     "relativeKey": "big/six.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-multipart",
+  "message": "",
+  "status": 200
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": -1,
+     "num_parts": 1,
+     "relativeKey": "a/file.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-negative-size",
+  "message": "files.0.file_size: ensure this value is greater than or equal to 0",
+  "status": 400
+ },
+ {
+  "body": "__RAW__:[1, 2]",
+  "id": "init-not-json",
+  "message": "InitializeUploadRequestModel expected dict not list",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 52428800000,
+     "num_parts": 10000,
+     "relativeKey": "p/10000.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-parts-10000",
+  "message": "Total parts across all files exceeds maximum allowed (1500)",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 52434042880,
+     "num_parts": 10001,
+     "relativeKey": "p/10001.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-parts-10001",
+  "message": "files.0.num_parts: ensure this value is less than or equal to 10000",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "num_parts": 2,
+     "relativeKey": "a/file.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-parts-only",
+  "message": "",
+  "status": 200
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 10,
+     "num_parts": 0,
+     "relativeKey": "z/e.txt"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-parts-with-zero",
+  "message": "files.0: Files with 0 parts must have 0 file size",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "p1.png"
+    },
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "p2.png"
+    }
+   ],
+   "uploadType": "assetPreview"
+  },
+  "id": "init-preview-two-files",
+  "message": "Exactly one file must be provided for asset preview uploads",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 1000,
+     "num_parts": 1,
+     "relativeKey": "preview.png"
+    }
+   ],
+   "uploadType": "assetPreview"
+  },
+  "id": "init-preview",
+  "message": "",
+  "status": 200
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "a/../b.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-reserved-segment",
+  "message": "files.0.relativeKey: relativeKey is invalid. Cannot contain a '..' path segment.",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "abc",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "a/file.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-short-databaseId",
+  "message": "databaseId: ensure this value has at least 4 characters",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "a/file.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-single",
+  "message": "",
+  "status": 200
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "relativeKey": "a/file.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-size-only",
+  "message": "",
+  "status": 200
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 11811160064,
+     "num_parts": 2,
+     "relativeKey": "h/huge.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-size-over-5gib-part",
+  "message": "files.0: Part size too large. Maximum part size is 5GB",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/0.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/1.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/2.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/3.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/4.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/5.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/6.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/7.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/8.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/9.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-total-parts-1500",
+  "message": "",
+  "status": 200
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/0.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/1.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/2.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/3.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/4.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/5.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/6.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/7.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/8.bin"
+    },
+    {
+     "file_size": 157286400,
+     "num_parts": 150,
+     "relativeKey": "c/9.bin"
+    },
+    {
+     "file_size": 5242880,
+     "num_parts": 1,
+     "relativeKey": "c/x.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-total-parts-1501",
+  "message": "Total parts across all files exceeds maximum allowed (1500)",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 3145728,
+     "num_parts": 1,
+     "relativeKey": "\u00fcn\u00ef/\u6587\u4ef6 name.bin"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-unicode-key",
+  "message": "",
+  "status": 200
+ },
+ {
+  "id": "init-unknown-asset",
+  "message": "Asset not found",
+  "note": "decided after the model",
+  "status": 400
+ },
+ {
+  "id": "init-unknown-database",
+  "message": "Asset not found",
+  "note": "decided after the model",
+  "status": 400
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 0,
+     "num_parts": 0,
+     "relativeKey": "z/empty.txt"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-zero-byte",
+  "message": "",
+  "status": 200
+ },
+ {
+  "body": {
+   "assetId": "asset-1",
+   "databaseId": "db-one",
+   "files": [
+    {
+     "file_size": 0,
+     "num_parts": 3,
+     "relativeKey": "z/e.txt"
+    }
+   ],
+   "uploadType": "assetFile"
+  },
+  "id": "init-zero-with-parts",
+  "message": "files.0: Zero-byte files must have 0 parts",
+  "status": 400
+ }
+]
