@@ -1125,6 +1125,22 @@ test.describe("viewer render proof (seeded samples)", () => {
                     menuBlocked.every(Boolean),
                     `${fileName}: an annotation label lets the browser context menu open`
                 ).toBe(true);
+                // AnnotationTool supplies a position but no camera view. A title click must
+                // still dispatch the annotation event without trying to move the camera.
+                const titleClicked = await page.evaluate(() => {
+                    const annotation = new (window as any).Potree.Annotation({
+                        position: [1, 2, 3],
+                        title: "Annotation Title",
+                        description: "Annotation Description",
+                    });
+                    let clicked = false;
+                    annotation.addEventListener("click", () => {
+                        clicked = true;
+                    });
+                    annotation.elTitle.trigger("click");
+                    return clicked;
+                });
+                expect(titleClicked).toBe(true);
             } else if (c.kind === "supersplat") {
                 // The editor mounts as one iframe on the self-hosted build, handed this file.
                 const editor = page.locator('iframe[title="SuperSplat Editor"]');
