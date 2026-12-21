@@ -31,6 +31,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Web** The Three.js viewer opens binary USD (`.usdc`) files that store a small double-precision vector inline, such as a `xformOp:translate` of `(0, 0, 5)`, which failed with "Cannot read properties of undefined (reading 'isVector3')" (#2901). The viewer bundle patches three.js 0.187.0 at build time and the build fails if three.js is upgraded without reviewing the patch.
 -   **Tools** `vams-iam-roles` refuses `iam:PassRole` and `sts:AssumeRole` on every pattern that matches a role outside the plan (`arn:aws:iam::<account>:*`, `role*`, `r*`, `role/?*`, `arn:aws:*`, or a list holding one), and gates a sensitive action on any scope that names no resource of its own (`key/???`, `domain/*/*`, a Region or account wildcard, `Action *`) and Secrets Manager or Amazon S3 actions on `secret:*` and `arn:aws:s3:::*`: `validate --approve` and `apply` refuse them until `--accept-type-wide` records them.
 -   **Web** Clicking the title of an annotation placed with the Potree annotation tool no longer throws an error when the annotation has no saved camera view (issue #2699).
 -   **Tools** `vams-iam-roles` refuses `iam:PassRole` and `sts:AssumeRole` on a role pattern that is not a literal name or a literal prefix with one trailing `*` (`role/*Admin`, `role/?dmin`, `role/*/vams`, `role/a*b`), and refuses a policy variable (`${aws:username}`) in the Resource of any Allow statement, for every service; `--accept-type-wide` does not accept either.

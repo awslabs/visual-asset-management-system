@@ -17,6 +17,8 @@ The ThreeJS viewer provides support for viewing 3D models in various formats inc
 -   USD (.usd, .usda, .usdc, .usdz), ASCII or binary, with three.js's `USDLoader`; no `unsafe-eval` needed
 -   **CAD Formats** (optional, requires OCCT): STEP (.stp, .step), IGES (.iges), BREP (.brep)
 
+Binary USD files with inlined double vectors load through a build-time patch of three's USD parser (`usdPatches.js`). The build fails if three is upgraded without reviewing it.
+
 The viewer loads the files a model references (textures, `.mtl` libraries, USD layers) from the same asset; see "Three.js Referenced Files" in `web/src/visualizerPlugin/CLAUDE.md`.
 
 ## Version and install
