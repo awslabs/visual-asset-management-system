@@ -53,6 +53,7 @@ describe("CodeBuild build triggers", () => {
             "gr00tCodeBuild-construct.ts",
             "imageTo3dCodeBuild-construct.ts",
             "isaacLabCodeBuild-construct.ts",
+            "pointCloudLabelingCodeBuild-construct.ts",
             "splatToolboxCodeBuild-construct.ts",
             "videoSopBomCodeBuild-construct.ts",
             "zipArchiveCodeBuild-construct.ts",

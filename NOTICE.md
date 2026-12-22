@@ -111,6 +111,8 @@ The GeoTIFF Map Viewer's raster libraries bring these transitive dependencies: `
 
 `jodit` is not declared directly — it arrives with `jodit-react` and the version shown is the one resolved in the lockfile. `fast-xml-parser` is carried transitively and pinned by the `overrides` block in `web/package.json`.
 
+**Point Cloud Labels Viewer (ported code).** The viewer under `web/src/visualizerPlugin/viewers/PointCloudLabelsViewerPlugin/` ports parts of the browser viewer of [sample-point-cloud-object-detection-on-aws](https://github.com/aws-samples/sample-point-cloud-object-detection-on-aws) (commit `7bb113336d5d25931524100ef669dade11f99f53`, license MIT-0): the colour modes and tile layout of `viewer/pointCloud.ts`, the label hash of `viewer/classColors.ts`, the oriented-box drawing of `viewer/annotation/AnnotationBox3D.tsx` and `AnnotationLayer.tsx`, and the controls of `pages/Viewer.tsx`. The code is rewritten for plain three.js, which the viewer takes from the Three.js viewer's bundle, and adds no npm dependency. MIT-0 requires no attribution; VAMS records the source here.
+
 ---
 
 ## THIRD PARTY COMPONENTS - WEB CUSTOM INSTALLS (3D VIEWERS)
@@ -819,6 +821,112 @@ These are built or installed into the Image to 3D container images in addition t
 | FlexGEMM               | 6dd94a8 | MIT                                                         | Sparse convolution extension built from source into the TRELLIS.2 image   |
 | opencv-python-headless | latest  | MIT (packaging); OpenCV Apache-2.0; bundled FFmpeg LGPL-2.1 | Image I/O in the TRELLIS.2 and Blender agent (`blenderagent`) images      |
 | xformers               | 0.0.34  | BSD-3-Clause                                                | Attention backend of the Stable3DGen image                                |
+
+### Point Cloud Labeling Pipeline
+
+The pipeline builds the [sample-point-cloud-object-detection-on-aws](https://github.com/aws-samples/sample-point-cloud-object-detection-on-aws) project (MIT-0) into its container image from a pinned commit, and adds a VAMS entry-point package that imports the project as a library. VAMS ships no model weights and no dataset. The labels below are the ones the upstream project lists, and are not a legal reading.
+
+**Point Cloud Labeling Pipeline Container Components**
+
+| Name                                                                                                                                | Version                                           | License                                                                                                | Notes                                                                                                             |
+| :---------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------ | :----------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| Point Cloud Object Detection on AWS (`pointcloud_detect`)                                                                           | commit `7bb113336d5d25931524100ef669dade11f99f53` | MIT-0                                                                                                  | Detector sources, copied into the image from the pinned commit. VAMS adds its own entry-point package beside them |
+| AWS Deep Learning Containers `base:12.9.1-gpu-py312-cu129-ubuntu22.04-ec2`                                                          | 12.9.1                                            | NVIDIA Deep Learning Container License and CUDA Toolkit EULA; Ubuntu packages under their own licenses | Build stage only, not shipped in the final image                                                                  |
+| `ubuntu` (Amazon ECR Public copy of the official image)                                                                             | 26.04                                             | Ubuntu packages under their own licenses                                                               | Runtime base layer                                                                                                |
+| apt runtime packages (`libgl1`, `libglib2.0-0`, `libsm6`, `libxext6`, `libxrender1`, `libopenblas0`, `libgomp1`, `ca-certificates`) | Ubuntu archive                                    | Each package under its own license                                                                     | Runtime                                                                                                           |
+| uv                                                                                                                                  | 0.12.19                                           | Apache-2.0 OR MIT                                                                                      | Build only, not shipped                                                                                           |
+| CPython (python-build-standalone, installed through uv)                                                                             | 3.11.16                                           | not itemised in the upstream listing                                                                   | Runtime                                                                                                           |
+| torch, torchvision                                                                                                                  | 2.13.0, 0.28.0                                    | BSD-3-Clause                                                                                           | CUDA 12.9 builds                                                                                                  |
+| NVIDIA CUDA runtime wheels installed with torch (`nvidia-*`, `cuda-*`)                                                              | as resolved with torch                            | NVIDIA Software License Agreement (not an open source license)                                         | Runtime                                                                                                           |
+| mmcv, mmengine, mmdet, mmdet3d                                                                                                      | 2.1.0, 0.10.7, 3.2.0, 1.4.0                       | Apache-2.0                                                                                             | Detector stack; mmcv is built from its source distribution                                                        |
+| MinkowskiEngine                                                                                                                     | commit `02fc608bea4c0549b0a7b00ca1bf15dee4a0b228` | MIT (the label upstream lists)                                                                         | Sparse convolution, built from source with the upstream project's patches                                         |
+| nuscenes-devkit                                                                                                                     | 1.1.9                                             | Apache-2.0 by its license file; its package metadata names CC BY-NC-SA 4.0 for the nuScenes dataset    | Required by mmdet3d. A metadata scanner can flag it                                                               |
+| pye57 (bundles libE57Format and Apache Xerces-C)                                                                                    | 0.4.19                                            | MIT; Boost Software License 1.0 (libE57Format); Apache-2.0 (Xerces-C)                                  | E57 reading, in the runtime image                                                                                 |
+| orjson                                                                                                                              | 3.13.0                                            | MPL-2.0 AND (Apache-2.0 OR MIT)                                                                        | Weak copyleft, used unmodified as an installed package                                                            |
+| certifi                                                                                                                             | resolved at build time                            | MPL-2.0                                                                                                | Weak copyleft, used unmodified. Present as a dependency of `requests`                                             |
+
+**Point Cloud Labeling Pipeline Python Packages** (the packages of the upstream project's `uv.lock` for its `io` and `api` extras, which `Dockerfile.gpu` installs with `uv sync --frozen`, and the packages it pins on top; licenses as the upstream project's `THIRD-PARTY-LICENSES` lists them)
+
+| Name              | Version                                        | License                                            |
+| :---------------- | :--------------------------------------------- | :------------------------------------------------- |
+| annotated-doc     | 0.0.4                                          | MIT                                                |
+| annotated-types   | 0.7.0                                          | MIT                                                |
+| anyio             | 4.16.0                                         | MIT                                                |
+| boto3             | 1.44.3                                         | Apache-2.0                                         |
+| botocore          | 1.44.5                                         | Apache-2.0                                         |
+| certifi           | resolved at build time (a requests dependency) | MPL-2.0                                            |
+| cffi              | 2.1.1                                          | MIT-0                                              |
+| click             | 8.4.1                                          | BSD-3-Clause                                       |
+| colorama          | 0.4.6                                          | BSD-3-Clause                                       |
+| cryptography      | 50.0.2                                         | Apache-2.0 OR BSD-3-Clause                         |
+| fastapi           | 0.163.0                                        | MIT                                                |
+| filelock          | 4.2.4                                          | MIT                                                |
+| h11               | 0.16.0                                         | MIT                                                |
+| httptools         | 0.8.0                                          | MIT                                                |
+| idna              | 3.16                                           | BSD-3-Clause                                       |
+| jmespath          | 1.1.0                                          | MIT                                                |
+| laspy             | 2.7.0                                          | BSD-2-Clause                                       |
+| lazrs             | 0.8.1                                          | MIT                                                |
+| markdown-it-py    | 4.2.0                                          | MIT                                                |
+| mdurl             | 0.1.2                                          | MIT                                                |
+| numpy             | 1.26.4                                         | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
+| opentelemetry-api | 1.45.2                                         | not itemised in the upstream listing               |
+| orjson            | 3.13.0                                         | MPL-2.0 AND (Apache-2.0 OR MIT)                    |
+| pillow            | 13.0.0                                         | MIT-CMU                                            |
+| pycparser         | 3.12                                           | BSD-3-Clause                                       |
+| pydantic          | 2.14.3                                         | MIT                                                |
+| pydantic-core     | 2.50.4                                         | MIT                                                |
+| pydantic-settings | 2.16.3                                         | MIT                                                |
+| pye57             | 0.4.19                                         | MIT                                                |
+| pygments          | 2.20.0                                         | BSD-2-Clause                                       |
+| pyjwt             | 2.15.1                                         | MIT                                                |
+| pyquaternion      | 0.9.9                                          | MIT                                                |
+| python-dateutil   | 2.9.0.post0                                    | Apache-2.0; BSD (as declared in package metadata)  |
+| python-dotenv     | 1.2.2                                          | BSD-3-Clause                                       |
+| python-multipart  | 0.0.33                                         | Apache-2.0                                         |
+| pyyaml            | 6.0.3                                          | MIT                                                |
+| requests          | 2.34.2                                         | not itemised in the upstream listing               |
+| rich              | 15.0.0                                         | MIT                                                |
+| s3transfer        | 0.19.2                                         | Apache-2.0                                         |
+| setuptools        | 84.2.1                                         | MIT                                                |
+| shellingham       | 1.5.4                                          | ISC                                                |
+| six               | 1.17.0                                         | MIT                                                |
+| starlette         | 1.3.1                                          | BSD-3-Clause                                       |
+| torch             | 2.13.0                                         | BSD-3-Clause                                       |
+| torchvision       | 0.28.0                                         | BSD-3-Clause                                       |
+| trimesh           | 5.2.1                                          | MIT                                                |
+| typer             | 0.29.1                                         | MIT                                                |
+| typing-extensions | 4.16.0                                         | PSF-2.0                                            |
+| typing-inspection | 0.4.5                                          | MIT                                                |
+| urllib3           | 2.8.0                                          | MIT                                                |
+| uvicorn           | 0.51.0                                         | BSD-3-Clause                                       |
+| uvloop            | 0.22.1                                         | Apache-2.0; MIT                                    |
+| watchfiles        | 1.2.0                                          | MIT                                                |
+| websockets        | 16.1.1                                         | BSD-3-Clause                                       |
+
+The packages of mmcv, mmengine, mmdet and mmdet3d are installed with their own dependencies (for example open3d, opencv-python, scipy, numba, shapely and matplotlib), which resolve when the image builds. This list names the ones the upstream lock file and `Dockerfile.gpu` name, not every transitive package. List the full set from a built image before you distribute that image.
+
+**Point Cloud Labeling Pipeline Packages Removed From the Image**
+
+| Name                          | Version    | License                              | Notes                                                                                     |
+| :---------------------------- | :--------- | :----------------------------------- | :---------------------------------------------------------------------------------------- |
+| plyfile                       | 1.1.5      | GPL-3.0-or-later                     | Installed by mmdet3d, then removed from the image                                         |
+| lyft-dataset-sdk              | 0.0.8      | CC BY-NC-SA 4.0                      | Installed by mmdet3d, then removed from the image after a patch makes its metric optional |
+| pandas, pytest, black, flake8 | not pinned | not itemised in the upstream listing | Installed with the packages above and removed in the same build step                      |
+
+**Point Cloud Labeling Pipeline Datasets and Pretrained Weights** (none ships with VAMS)
+
+| Name                                                                   | Role                                                                                         | License                                                                                         |
+| :--------------------------------------------------------------------- | :------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
+| OpenMMLab pretrained checkpoints (only with the non-commercial opt-in) | Fetched at run time by the upstream project                                                  | Code Apache-2.0; the weights carry the terms of the data they were trained on                   |
+| ScanNet, S3DIS                                                         | Training data of the pretrained indoor checkpoints                                           | Restricted to non-commercial use per the upstream project's notice; no more specific label read |
+| nuScenes (mini)                                                        | Training data of the pretrained outdoor checkpoints                                          | CC BY-NC-SA 4.0                                                                                 |
+| KITTI 3D                                                               | Training data of the pretrained PointPillars checkpoint                                      | CC BY-NC-SA 3.0                                                                                 |
+| CRAS-lab indoor point cloud dataset (doi 10.5281/zenodo.7948116)       | Training data of the weights in the training recipe; downloaded by the operator, not shipped | CC BY 4.0. Attribution is required, also for weights derived from it                            |
+
+The OpenMMLab checkpoints load only when the deployer sets `app.pipelines.usePointCloudLabeling.pretrainedCheckpoints.allowNonCommercial` and `acceptNonCommercialLicenseTerms`. Weights an operator trains with the training recipe carry the terms of the CC BY 4.0 dataset, whose attribution is:
+
+> Abreu, N., Souza, R., Pinto, A., Matos, A., & Pires, M. (2023). _Indoor point cloud dataset for BIM related applications_. Zenodo. https://doi.org/10.5281/zenodo.7948116 (CC BY 4.0)
 
 ### EDH Workstations Add-on
 

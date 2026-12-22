@@ -102,6 +102,8 @@ function everyPipeline(c: any): void {
         if (value && typeof value === "object" && "enabled" in value) value.enabled = true;
     }
     if (c.app.pipelines.useSplatToolbox) c.app.pipelines.useSplatToolbox.useCodeBuild = true;
+    if (c.app.pipelines.usePointCloudLabeling)
+        c.app.pipelines.usePointCloudLabeling.useCodeBuild = true;
 }
 
 interface Cell {

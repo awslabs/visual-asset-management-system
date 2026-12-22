@@ -25,7 +25,7 @@ VAMS frontend is a **React 18.3 + TypeScript ^5.0.0** single-page application bu
 -   React Context API + useReducer for shared state
 -   Custom apiClient (fetch-based) for API calls, AWS Amplify v6 for authentication
 -   HashRouter (`#/` URLs) for all routing
--   Plugin-based 3D viewer architecture (24 viewer plugin directories, 26 registered viewers)
+-   Plugin-based 3D viewer architecture (25 viewer plugin directories, 27 registered viewers)
 -   `lazyWithRetry` (React.lazy plus chunk-download retry) + Suspense for route-level code splitting
 -   Every `React.lazy` uses `lazyWithRetry` and an inline error boundary with a retry, so a failed chunk or editor download does not replace the page (#1115)
 -   `layout/HashLocationSync.tsx` (inside the `HashRouter`) re-reads the address bar hash after mount, so a route set during start-up renders (#1640)
@@ -290,6 +290,7 @@ web/
         PDFViewerPlugin/
         PhysnaViewerPlugin/
         PlayCanvasGaussianSplatViewerPlugin/
+        PointCloudLabelsViewerPlugin/   # point cloud with the labeling pipeline's 3D boxes (plain three.js from the Three.js bundle)
         PotreeViewerPlugin/
         RasterImageViewerPlugin/
         RoboticsDataViewerPlugin/    # MCAP / ROS bag / PX4 ULog viewer (framed Lichtblick app)
@@ -1107,6 +1108,7 @@ The 3D/media viewer system uses a plugin-based architecture:
 | `online3d-viewer`                  | Online 3D Viewer                   | 3d       | .amf, .bim, .off, .wrl                                                                                                                   | enabled                                             |
 | `online3d-viewer-rhino`            | Online 3D Viewer (Rhinoceros 3D)   | 3d       | .3dm                                                                                                                                     | enabled (requires ALLOWUNSAFEEVAL)                  |
 | `potree-viewer`                    | Potree Viewer                      | 3d       | .e57, .las, .laz, .ply                                                                                                                   | enabled                                             |
+| `point-cloud-labels-viewer`        | Point Cloud Labels Viewer          | 3d       | .e57, .las, .laz, .ply                                                                                                                   | enabled (requires POINTCLOUDLABELING)               |
 | `image-viewer`                     | Image Viewer                       | media    | .png, .jpg, .jpeg, .svg, .gif, .webp, .bmp                                                                                               | enabled                                             |
 | `tiff-tga-viewer`                  | TIFF/TGA Image Viewer              | media    | .tga, .tif, .tiff                                                                                                                        | enabled                                             |
 | `html-viewer`                      | HTML Viewer                        | document | .html                                                                                                                                    | enabled                                             |
@@ -1226,7 +1228,7 @@ A fixed panel's `bottom` is `PANEL_BOTTOM` from the same file (never a literal `
 -   **Local to the viewer.** `DynamicViewer` mounts every viewer inside `.visualizer-container-canvases`, whose `transform` (`web/src/styles/index.scss`) makes it a stacking context and the containing block of a panel's `position: fixed`. The values order one viewer's elements only: they cannot rise above the application header (1002), toasts (4000) or Cloudscape modals, and the host's wide and fullscreen controls (`.visualizer-footer`, painted after that container) stay above the whole viewer. Do not raise a viewer value to win against something outside the viewer.
 -   **Inside a panel.** The panel is a stacking context of its own, so a menu opened in it (the material dropdown in `ObjectMaterialAssignment.tsx` / `NeedleUSDObjectMaterialAssignment.tsx`) is ordered within the panel and keeps its own value.
 -   **The info box beside the open panel.** On a narrow container the open panel covers the info box, whose text would show through the panel's translucent background. `useInfoBoxClearOfPanel()` (`core/useOverlap.ts`) measures the two elements' rectangles (after every render of the viewer, when either element or its container changes size, and when the window does) and gives the info box `visibility: hidden` while they overlap: it keeps its place in the layout, so it is still measured, and takes no clicks. It shows when there is room beside the panel (a wide window, wide or fullscreen mode) and while the panel is hidden. A viewer passes `panelRef` to its panel's root element, and `infoBoxRef` and `infoBoxVisibility` to its info box. `useOverlap(a, b)` is the measurement on its own.
--   **Who uses it.** The Three.js, Needle USD, BabylonJS and PlayCanvas Gaussian splat, ThatOpen IFC and VEERUM viewers, and `LoadingSpinner`. `core/viewerLayers.test.ts` fails when one of those files writes a z-index number; each of the six viewers' `*ViewerComponent.stacking.test.tsx` renders it with its real panel and checks the rendered order and the info box beside the open panel. A new viewer with a side panel uses the scale and `useInfoBoxClearOfPanel()`, gets a stacking test, and joins that list. The Cesium viewer still writes its own values: its controls hint and measurement instructions sit over the bottom of its panel at every width, and its picked-feature box, which has a Close button, overlaps the panel on a narrow window, so it needs a layout decision rather than a z-index. The Potree, VNTANA and Online 3D viewers have no side panel and info box pair.
+-   **Who uses it.** The Three.js, Needle USD, BabylonJS and PlayCanvas Gaussian splat, ThatOpen IFC, VEERUM and Point Cloud Labels viewers, and `LoadingSpinner`. `core/viewerLayers.test.ts` fails when one of those files writes a z-index number; each of the seven viewers' `*ViewerComponent.stacking.test.tsx` renders it with its real panel and checks the rendered order and the info box beside the open panel. A new viewer with a side panel uses the scale and `useInfoBoxClearOfPanel()`, gets a stacking test, and joins that list. The Cesium viewer still writes its own values: its controls hint and measurement instructions sit over the bottom of its panel at every width, and its picked-feature box, which has a Close button, overlaps the panel on a narrow window, so it needs a layout decision rather than a z-index. The Potree, VNTANA and Online 3D viewers have no side panel and info box pair.
 -   **Prove it with a click.** A z-index alone does not prove an element is clickable (`web/e2e/CLAUDE.md` Rule 4): hit-test the target with `document.elementFromPoint` at a narrow width (414 px) as well as a wide one.
 -   **The error panel of a viewer that appends its canvas outside React.** The Three.js (#832) and Needle USD (D176) viewers append the renderer's canvas to their scene container themselves. Their error root carries a `key` apart from the viewer root's (`threejs-viewer-error` / `threejs-viewer`, `usd-viewer-error` / `usd-viewer`), so React unmounts the scene container, and the canvas with it, instead of reusing that node for the message, where the canvas pushed the text out of the panel. The message is centred with flex and scrolls (`maxHeight: 100%`, `overflowY: auto`), so a narrow panel never clips it. A new viewer that appends a canvas follows the same pattern and pins it with a test that the canvas is outside the panel and detached (`ThreeJSViewerComponent.test.tsx`, `NeedleUSDViewerComponent.errorPanel.test.tsx`).
 
@@ -1525,6 +1527,16 @@ would turn them upside down in SuperSplat and in the VAMS 3D thumbnails (`splat_
 
 ---
 
+### 8.12 Point Cloud Labels Viewer (`PointCloudLabelsViewerPlugin/`)
+
+Mirrors `web/src/visualizerPlugin/CLAUDE.md` "Point Cloud Labels Viewer". `point-cloud-labels-viewer` (`.e57`, `.las`, `.laz`, `.ply`, priority 2, no `autoSelect`, gated on `POINTCLOUDLABELING`) draws a point cloud with the boxes of the Point Cloud Labeling pipeline's `<file>.detections.json` sidecar, in plain three.js taken from the Three.js viewer's bundle (`window.THREEBundle`: `THREE`, `OrbitControls`; `customInstalls/threejs/install.js` builds it when either viewer is enabled). The Potree viewer carries `autoSelect: true` so `.las`, `.laz` and `.e57` still open in it by default.
+
+-   Boxes are read with `fetchPresignedFile` (asset version passed, file version not), points from the `PointCloudLabels/` tile set with `auxiliaryPreviewStreamUrl` and the authorization header. A tile's xyz is local to the index's float64 origin; boxes are world coordinates and `boxCorners()` subtracts the origin before the float32 cast. At most 5,000,000 points are held (`POINT_BUDGET`, the pipeline's `MAX_TILED_POINTS`, about 140 to 200 MB of heap; the overview and detail levels are disjoint). The tiles are not versioned: the viewer says so when an asset version is open, or when the file version the host opened is not the index's `sourceVersionId`. The Intensity mode is not offered when the overview tile's intensity is 0 throughout (`usableColorModes`).
+-   The states are all plain messages, never a blank canvas: not labeled (names the Point Cloud Labeling workflow), refused (the shared `downloadFailureMessage` sentence), no tiles (boxes alone, fitted to their bounds, with a notice), tiles, and a run with no boxes.
+-   Parsing and math live in pure modules with Jest tests; `PointCloudScene.ts` alone touches three.js. No `@react-three/*` or other new dependency, no editing, region select or training.
+
+---
+
 ## 9. Configuration System
 
 ### 9.1 Static Configuration
@@ -1590,6 +1602,7 @@ Known feature flags:
 -   Add-on flags (`addons/addonFeatures.ts`) are described in each add-on's own steering
 -   `ZIPDOWNLOADS` -- Download as Zip (`app.pipelines.useZipDownloads.enabled`). Read through `isZipDownloadsEnabled()` (`components/zipDownloads/zipDownloads.ts`). Without it the Export menus have no **Download as Zip**, the asset page has no **Download Queue** tab and the profile menu no **My Download Queue** link
 -   `AUDITLOGSEARCH` -- Audit Log Search (`app.auditLogging.search.enabled`, default on, off in the EU Sovereign template). Read through `isAuditLogSearchEnabled()` (`components/auditLogs/auditSearchEnabled.ts`); without it the nav entry and the Compliance cross-link are hidden and a direct URL shows a short 'not enabled' state. See the Audit Log Search section
+-   `POINTCLOUDLABELING` -- Point Cloud Labeling (`app.pipelines.usePointCloudLabeling.enabled`). Gates the Point Cloud Labels Viewer: its entry in `viewerConfig.json` carries `featuresEnabledRestriction: ["POINTCLOUDLABELING"]`, so a deployment without the pipeline does not list the viewer
 -   Additional flags may exist in deployed configurations
 
 ### 9.4 Synonyms (Display Name Customization)

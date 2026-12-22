@@ -65,6 +65,7 @@ const EXPECTED_REPOSITORIES = [
     "ImageTo3dCodeBuildEcrRepostable3dgen",
     "ZipArchivePipelineZipArchiveCodeBuildEcrRepoZipArchive",
     "CogConvertPipelineCogConvertCodeBuildEcrRepoCogConvert",
+    "PointCloudLabelingCodeBuildEcrRepoPointCloudLabeling",
 ];
 
 /** The repositories with an explicit `repositoryName`, each with the name it ends in without the key. */
@@ -74,6 +75,7 @@ const EXPLICITLY_NAMED: Record<string, string> = {
     [EXPECTED_REPOSITORIES[9]]: "-cadstepagent",
     [EXPECTED_REPOSITORIES[11]]: "-ziparchive",
     [EXPECTED_REPOSITORIES[12]]: "-cogconvert",
+    [EXPECTED_REPOSITORIES[13]]: "-pcl",
 };
 
 /**
@@ -94,6 +96,7 @@ const EXPECTED_CODEBUILD_PIPELINES = [
     "useGenAiVideoSopBom",
     "useGenAiCadStepAgent",
     "useImageTo3d",
+    "usePointCloudLabeling",
     // The zipArchive system pipeline of Download as Zip.
     "useZipDownloads",
 ];

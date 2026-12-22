@@ -97,6 +97,7 @@ export function vpcHasPrivateAndPublicSubnets(config: Config): boolean {
         config.app.pipelines.useModelOps.enabled ||
         config.app.pipelines.useSplatToolbox.enabled ||
         config.app.pipelines.useIsaacLabTraining.enabled ||
+        config.app.pipelines.usePointCloudLabeling?.enabled ||
         config.app.pipelines.useNvidiaCosmos.enabled ||
         config.app.pipelines.useNvidiaCosmos3?.enabled ||
         config.app.pipelines.useNvidiaGr00t.enabled ||

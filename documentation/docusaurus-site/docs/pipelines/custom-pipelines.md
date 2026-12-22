@@ -383,7 +383,7 @@ written to `/x.glb`. The same rule applies to `.metadata.json` and `.attribute.j
 :::note[Built-in pipelines and a `//x` input]
 The built-in pipelines follow this rule: for a `//x.glb` input they stage their outputs, metadata and
 previews at `/x.glb` or a name derived from it below each output folder, so they are written beside
-`//x.glb` (`//x.obj`, for example). A pipeline that writes its result at the input's own name, such as
+`//x.glb` (`//x.obj`, for example). The Point Cloud Labeling pipeline appends `.detections.json` to the input's name in the same way, so a `//x.laz` input gets `//x.laz.detections.json`. A pipeline that writes its result at the input's own name, such as
 the CAD STEP agent in modify mode, adds a version to `//x.glb`. The process-output step writes every
 output at its staged path, so a custom pipeline that removes every leading `/` writes to `/x.glb`.
 :::

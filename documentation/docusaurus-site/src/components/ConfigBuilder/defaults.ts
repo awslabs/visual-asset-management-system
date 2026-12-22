@@ -461,6 +461,33 @@ const COMMERCIAL: ConfigShape = {
                     "g5.16xlarge",
                 ],
             },
+            usePointCloudLabeling: {
+                enabled: false,
+                useCodeBuild: true,
+                autoRegisterWithVAMS: true,
+                autoRegisterAutoTriggerOnFileUpload: false,
+                instanceTypes: [
+                    "g6e.xlarge",
+                    "g6e.2xlarge",
+                    "g6e.4xlarge",
+                    "g5.2xlarge",
+                    "g5.4xlarge",
+                    "g6.2xlarge",
+                    "g6.4xlarge",
+                ],
+                maxVCpus: 192,
+                maxInputFileBytes: 17179869184,
+                weights: {
+                    existingBucketName: "",
+                    models: {
+                        fcaf3d_scannet: { key: "", sha256: "", versionId: "" },
+                    },
+                },
+                pretrainedCheckpoints: {
+                    allowNonCommercial: false,
+                    acceptNonCommercialLicenseTerms: false,
+                },
+            },
             useNvidiaCosmos: cloneConfig(COSMOS_DEFAULT),
             useNvidiaCosmos3: cloneConfig(COSMOS3_DEFAULT),
             useNvidiaGr00t: cloneConfig(GR00T_DEFAULT),
@@ -675,6 +702,7 @@ function buildEuSovereign(): ConfigShape {
     cfg.app.pipelines.useGenAiCadStepAgent.useCodeBuild = false;
     // The in-account CodeBuild container build is supported in the aws and aws-us-gov partitions.
     cfg.app.pipelines.useImageTo3d.useCodeBuild = false;
+    cfg.app.pipelines.usePointCloudLabeling.useCodeBuild = false;
     // Audit log search needs Amazon CloudWatch Logs Insights, which the EU Sovereign Cloud lacks.
     // The recording of audit events is not affected.
     cfg.app.auditLogging.search.enabled = false;

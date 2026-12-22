@@ -268,7 +268,8 @@ export function buildTemplateConfig(name: TemplateName, mutate?: (c: any) => voi
  *
  * `backendPipelines/3dRecon/splatToolbox/container/.gitignore` ignores `Dockerfile` under the heading
  * "Pipeline Source Download Ignore": the file arrives from an upstream sync and is absent from a fresh
- * checkout. Splat is the only one of the fifteen pipeline Dockerfiles that is untracked.
+ * checkout. The point cloud labeling pipeline syncs its `Dockerfile.gpu` the same way. Splat and point
+ * cloud labeling are the pipelines whose Dockerfile is untracked.
  *
  * That makes the failure CI-only, which is the worst shape it could have. `AssetImage.fromAsset` resolves
  * the path when the construct is built — before any bundling-skip logic runs, so stubbing Docker does not
@@ -285,6 +286,11 @@ const UNTRACKED_DOCKER_ASSET_PIPELINES: Array<{
         flag: "useSplatToolbox",
         codeBuildFlag: "useCodeBuild",
         dockerfile: "backendPipelines/3dRecon/splatToolbox/container/Dockerfile",
+    },
+    {
+        flag: "usePointCloudLabeling",
+        codeBuildFlag: "useCodeBuild",
+        dockerfile: "backendPipelines/analysis/pointCloudLabeling/container/Dockerfile.gpu",
     },
 ];
 

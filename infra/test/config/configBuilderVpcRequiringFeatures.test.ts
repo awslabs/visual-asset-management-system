@@ -61,6 +61,18 @@ describe("ConfigBuilder VPC-requiring features match getConfig()", () => {
         expect(rule?.message).toContain("pipelines.useImageTo3d");
     });
 
+    test("enabling Point Cloud Labeling without a VPC is refused under the label getConfig() uses", () => {
+        const config = makeDefaultConfig("commercial");
+        config.app.useGlobalVpc.enabled = false;
+        config.app.pipelines.usePointCloudLabeling.enabled = true;
+        const rule = evaluateRules(config).find(
+            (r) => r.id === "vpc-required-point-cloud-labeling"
+        );
+        expect(rule).toBeDefined();
+        expect(rule?.severity).toBe("error");
+        expect(rule?.message).toContain("pipelines.usePointCloudLabeling");
+    });
+
     test("with a VPC, Image to 3D raises no VPC rule", () => {
         const config = makeDefaultConfig("commercial");
         config.app.useGlobalVpc.enabled = true;
