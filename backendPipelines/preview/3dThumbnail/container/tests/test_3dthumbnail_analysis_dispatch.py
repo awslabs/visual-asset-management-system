@@ -277,6 +277,27 @@ class TestRenderableRoutes:
         assert logged.startswith("The input could not be read as a .obj file (ValueError): unexpected token: AAA")
         assert len(logged) < 300 and logged.endswith("... (a.obj)")
 
+    def test_a_gaussian_splat_in_usd_is_a_skipped_render_that_says_so(self, tmp_path, render_stack):
+        # A readable file refused for what it holds keeps its own reason, not "could not be read".
+        refused = analysis.usd_handler.GaussianSplatInUsd(analysis.usd_handler.GAUSSIAN_SPLAT_IN_USD_MESSAGE)
+        with patch.object(analysis.usd_handler, "load", side_effect=refused):
+            result = analysis.analyze_local_file(_write(tmp_path, "a.usd"), ".usd")
+        render_stack.ensure.assert_not_called()
+        reason = "The .usd file is a Gaussian splat stored in USD, which the 3D render step does not draw"
+        assert result.render_skipped == analysis.RENDER_SKIPPED_ERROR
+        assert result.warnings == [reason] and result.render_error == reason
+
+    def test_a_collada_file_over_the_size_limit_is_a_skipped_render_that_names_the_limit(self, tmp_path,
+                                                                                         render_stack):
+        path = _write(tmp_path, "big.dae", b"<COLLADA/>")
+        with patch.object(analysis.xml_mesh_handler, "MAX_XML_BYTES", 4):
+            result = analysis.analyze_local_file(path, ".dae")
+        render_stack.ensure.assert_not_called()
+        assert result.render_skipped == analysis.RENDER_SKIPPED_ERROR
+        (reason,) = result.warnings
+        assert reason.startswith("The .dae file was not rendered: COLLADA file is ")
+        assert reason.endswith(" GiB limit") and result.render_error == reason
+
     def test_a_text_file_named_ply_is_a_skipped_render(self, tmp_path, render_stack):
         result = analysis.analyze_local_file(_write(tmp_path, "a.ply", b"x y z\n1 2 3\n"), ".ply")
         render_stack.ensure.assert_not_called()
