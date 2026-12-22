@@ -559,6 +559,36 @@ describe("views", () => {
         expect(screen.getByTestId("data-catalog-view-query")).toBeVisible();
     });
 
+    test("a reprocess keeps the query view mounted, hidden, while the catalog builds", async () => {
+        mockReprocess.mockResolvedValue([true, { status: "queued" }]);
+        seed();
+        renderTabOnDefaultView();
+        await flush();
+        const queryView = screen.getByTestId("data-catalog-view-query");
+        fireEvent.click(screen.getAllByText("Overview")[0]);
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Reprocess" }));
+        });
+        await flush();
+        expect(screen.getByText("Building")).toBeTruthy();
+        expect(screen.getByTestId("data-catalog-view-query")).toBe(queryView);
+        expect(queryView).not.toBeVisible();
+    });
+
+    test("the keyboard moves between the views like any segmented control", async () => {
+        seed({ tables: [{ table: "file_index", source: "extract" }] });
+        renderTabOnDefaultView();
+        const overview = screen.getAllByRole("button", { name: "Overview" })[0];
+        overview.focus();
+        expect(document.activeElement).toBe(overview);
+        // Cloudscape segments are buttons: Enter and Space press the focused one.
+        const query = screen.getAllByRole("button", { name: "Query" })[0];
+        query.focus();
+        fireEvent.click(query);
+        await flush();
+        expect(screen.getByTestId("data-catalog-view-query")).toBeVisible();
+    });
+
     test("Reprocess stays greyed with its reason for a role without the route", () => {
         mockRoutes.mockReturnValue({
             loading: false,

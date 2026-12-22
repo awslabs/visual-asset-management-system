@@ -445,7 +445,8 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                         </Box>
                     )}
                     {view === "overview" && overview}
-                    {panelOpened.current && queryable && (
+                    {/* Once opened the panel stays mounted (hidden while the catalog is not ready), so a reprocess does not drop the query form and results. */}
+                    {panelOpened.current && (
                         <div hidden={view === "overview"}>
                             <DataCatalogPanel
                                 scope={{
