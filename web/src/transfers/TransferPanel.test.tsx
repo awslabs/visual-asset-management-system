@@ -14,6 +14,11 @@ import { buildSnapshot } from "./store";
 import { TransferPanel, transferUtility } from "./TransferPanel";
 import type { TransferItem, TransferState } from "./types";
 
+let mockWebRouteAllowed = false;
+jest.mock("../hooks/useWebRouteAllowed", () => ({
+    useWebRouteAllowed: () => mockWebRouteAllowed,
+}));
+
 const mockEngine = {
     pause: jest.fn(),
     resume: jest.fn(),
@@ -312,5 +317,36 @@ describe("TransferPanel saved file access (#2932)", () => {
         expect(mockHandleStore.remove).toHaveBeenCalledWith("i-needsFiles");
         expect(screen.queryByRole("button", { name: /Allow access/ })).toBeNull();
         expect(screen.getByRole("button", { name: "Choose files" })).toBeTruthy();
+    });
+});
+
+describe("TransferPanel Open Transfers page link", () => {
+    afterEach(() => {
+        mockWebRouteAllowed = false;
+    });
+
+    it("shows the link only when the API's web-route answer allows /transfers", () => {
+        mockSnapshot = buildSnapshot([item("active")]);
+        mockWebRouteAllowed = true;
+        const { unmount } = render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByRole("link", { name: "Open Transfers page" })).toHaveAttribute(
+            "href",
+            "#/transfers/"
+        );
+        unmount();
+
+        mockWebRouteAllowed = false;
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.queryByRole("link", { name: "Open Transfers page" })).toBeNull();
+    });
+
+    it("keeps the panel and its rows working when the web route is not allowed", () => {
+        mockWebRouteAllowed = false;
+        mockSnapshot = buildSnapshot([item("paused")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByTestId("transfer-panel")).toBeInTheDocument();
+        expect(screen.getByTestId("transfer-row")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+        expect(mockEngine.resume).toHaveBeenCalled();
     });
 });

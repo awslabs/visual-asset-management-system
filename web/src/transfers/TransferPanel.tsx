@@ -13,11 +13,13 @@ import {
 } from "@cloudscape-design/design-tokens";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
+import Link from "@cloudscape-design/components/link";
 import LiveRegion from "@cloudscape-design/components/live-region";
 import ProgressBar from "@cloudscape-design/components/progress-bar";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
-import { HANDLE_COPY, STATE_COPY, detailFor, displayPath } from "./copy";
+import { useWebRouteAllowed } from "../hooks/useWebRouteAllowed";
+import { HANDLE_COPY, STATE_COPY, TRANSFERS_PAGE_TITLE, detailFor, displayPath } from "./copy";
 import { sourcesForItem } from "./handover";
 import { reopenFiles, type HandleRecord } from "./handleStore";
 import { getHandleStore, getTransferEngine, useTransferSnapshot } from "./index";
@@ -109,7 +111,7 @@ function actionRow(item: TransferItem, pickFiles: () => void) {
     );
 }
 
-function TransferRow({ item }: { item: TransferItem }) {
+export function TransferRow({ item }: { item: TransferItem }) {
     const input = useRef<HTMLInputElement>(null);
     const folderInput = useRef<HTMLInputElement>(null);
     const copy = STATE_COPY[item.state];
@@ -263,6 +265,20 @@ function TransferRow({ item }: { item: TransferItem }) {
     );
 }
 
+/**
+ * A link to the Transfers page, shown only after the API's web-route decision allows `/transfers`.
+ * The panel itself does not depend on that route: a role without it keeps the panel and no link.
+ */
+function OpenTransfersPageLink({ onFollow }: { onFollow: () => void }) {
+    const allowed = useWebRouteAllowed("/transfers");
+    if (!allowed) return null;
+    return (
+        <Link href="#/transfers/" onFollow={onFollow}>
+            Open {TRANSFERS_PAGE_TITLE} page
+        </Link>
+    );
+}
+
 function formatBytes(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
     const units = ["KB", "MB", "GB", "TB"];
@@ -357,6 +373,7 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                                 onClick={onClose}
                             />
                         </SpaceBetween>
+                        <OpenTransfersPageLink onFollow={onClose} />
                         {snapshot.items.length === 0 ? (
                             <Box color="text-body-secondary">No transfers.</Box>
                         ) : (

@@ -211,7 +211,7 @@ If you close the browser tab during upload, in-progress file uploads will be int
 
 On a deployment with resumable upload sessions, the wizard creates the asset and then hands the files to the transfer queue. The page shows **Upload continues in the transfer queue**, and a **Transfers** button with the overall percentage appears in the top bar. The upload does not stop when you leave the page or open another one. Keep the browser tab open until it finishes.
 
-Select **Transfers** to open the panel. Each upload shows its status, a progress bar and what to do next:
+Select **Transfers** to open the panel. The **Transfers** page in the profile menu shows the same uploads on a full page (see [Transfers Page](web-interface.md#transfers-page)). Each upload shows its status, a progress bar and what to do next:
 
 | Status               | What it means and what you can do                                                                                                                                                                                                                                                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
