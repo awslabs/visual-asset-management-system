@@ -263,7 +263,7 @@ Self-unsubscribe path (DELETE, needed by every role including read-only): `/unsu
 
 Non-mutating POST paths (needed by all roles including read-only): `/auth/routes`, `/search`, `/check-subscription`, the file download (`equals /database/[^/]+/assets/[^/]+/download`, one constraint), and the asset export (`equals /database/[^/]+/assets/[^/]+/export`, its own constraint)
 
-Download as Zip paths (every template whose role downloads files): GET, POST and DELETE on `starts_with /database/` + `contains /download/zip` (one constraint's `criteriaAnd`; the admin template's broad `/database` grant already covers it), GET on `starts_with /download/zip` (the caller's jobs across assets), and the `/zipdownloads` web route. A user reaches only their own jobs, and each call also requires asset GET
+Download as Zip paths (every template whose role downloads files): GET, POST and DELETE on `starts_with /database/` + `contains /download/zip` (one constraint's `criteriaAnd`; the admin template's broad `/database` grant already covers it), GET on `starts_with /download/zip` (the caller's jobs across assets), and the `/zipdownloads` and `/transfers` web routes. A user reaches only their own jobs, and each call also requires asset GET
 
 Add-on paths (GET; each is deployed only when its add-on is enabled, and a criterion for an undeployed route matches nothing): `/addon/physna/viewer` (the Physna viewer plugin; granted by every shipped template whose role views files)
 

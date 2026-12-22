@@ -39,7 +39,8 @@
                 { "field": "route__path", "operator": "starts_with", "value": "/workflows" },
                 { "field": "route__path", "operator": "starts_with", "value": "/executions" },
                 { "field": "route__path", "operator": "starts_with", "value": "/auth/api-keys" },
-                { "field": "route__path", "operator": "starts_with", "value": "/zipdownloads" }
+                { "field": "route__path", "operator": "starts_with", "value": "/zipdownloads" },
+                { "field": "route__path", "operator": "starts_with", "value": "/transfers" }
             ],
             "groupPermissions": [{ "action": "GET", "type": "allow" }]
         },

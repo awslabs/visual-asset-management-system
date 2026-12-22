@@ -108,7 +108,7 @@ function actionRow(item: TransferItem, pickFiles: () => void) {
     );
 }
 
-function TransferRow({ item }: { item: TransferItem }) {
+export function TransferRow({ item }: { item: TransferItem }) {
     const input = useRef<HTMLInputElement>(null);
     const folderInput = useRef<HTMLInputElement>(null);
     const copy = STATE_COPY[item.state];

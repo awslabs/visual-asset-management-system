@@ -99,3 +99,17 @@ export function displayPath(relativeKey: string): string {
 export function detailFor(item: TransferItem): string {
     return item.message || STATE_COPY[item.state].detail;
 }
+
+/** Title of the Transfers page (#/transfers) and its profile-menu entry. */
+export const TRANSFERS_PAGE_TITLE = "Transfers";
+
+/** Text of the Transfers page's three segments. */
+export const TRANSFERS_PAGE_COPY = {
+    disabled: "Resumable uploads are not enabled for this deployment.",
+    uploadsEmpty:
+        "No uploads. Files you upload to an asset appear here while they send and after they finish, until you dismiss them.",
+    downloadsEmpty:
+        "No downloads to show. Files downloaded straight from the browser are handled by the browser's own download list. Prepared archives are under Archive.",
+    downloadsLimited:
+        "This list shows only downloads this tab started and tracks. Large streaming downloads are not tracked here yet.",
+} as const;

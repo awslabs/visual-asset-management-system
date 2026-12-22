@@ -298,6 +298,31 @@ describe("featuresEnabledRestriction", () => {
     });
 });
 
+describe("Transfers (upload sessions)", () => {
+    it("is a profile page that exists only while the UPLOADSESSIONS switch is on", () => {
+        expect(hrefsIn(entriesFor("profile"))).not.toContain("#/transfers/");
+        expect(hrefsIn(entriesFor("side", ["UPLOADSESSIONS"]))).not.toContain("#/transfers/");
+        expect(hrefsIn(entriesFor("profile", ["UPLOADSESSIONS"]))).toContain("#/transfers/");
+        expect(webRouteChecksFor(["side", "profile"]).map((r) => r.route__path)).not.toContain(
+            "/transfers"
+        );
+        expect(
+            webRouteChecksFor(["side", "profile"], ["UPLOADSESSIONS"]).map((r) => r.route__path)
+        ).toContain("/transfers");
+    });
+
+    it("sits beside My Download Queue, ahead of API Key Management", () => {
+        const yourPages = entriesFor("profile", ["ZIPDOWNLOADS", "UPLOADSESSIONS"]).find(
+            (entry) => entry.text === "Your pages"
+        );
+        expect(texts(yourPages?.items ?? [])).toEqual([
+            "My Download Queue",
+            "Transfers",
+            "API Key Management",
+        ]);
+    });
+});
+
 describe("My Download Queue (Download as Zip)", () => {
     it("is a profile page, never a side-navigation link", () => {
         expect(hrefsIn(entriesFor("side", ["ZIPDOWNLOADS"]))).not.toContain("#/zipdownloads/");
