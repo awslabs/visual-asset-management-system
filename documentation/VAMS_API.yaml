@@ -9150,7 +9150,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /uploads/sessions/{uploadId}/parts/urls:
         post:
             summary: "Get part upload URLs for several small files."
-            description: "The same URLs for many files in one call, within the same URL and size budget; files the call could not prepare in time are listed in pending."
+            description: "The same URLs for many files in one call, within the same URL and size budget; files the call could not prepare in time are listed in pending. Each file names partNumbers or missing: true (the first 25 parts S3 lacks or holds at the wrong size). A call with any missing entry counts as one ListParts-bearing call for the caller and the session, however many files it names."
             parameters:
                 - name: "uploadId"
                   in: path
@@ -20297,10 +20297,13 @@ components:
                     maxItems: 200
                     items:
                         type: object
-                        required: [fileId, partNumbers]
+                        required: [fileId]
+                        description: "Exactly one of partNumbers or missing."
                         properties:
                             fileId: {type: string}
                             partNumbers: {type: array, maxItems: 1000, items: {type: integer}}
+                            missing: {type: boolean, description: "List the parts S3 lacks (up to 25). The entry in the answer carries partsPresent, checksumNeeded (checksum sessions) and nextToken when more parts are missing."}
+                            nextToken: {type: string, description: "missing mode: the nextToken an earlier answer returned for this file."}
                             partChecksums:
                                 type: object
                                 description: "Required for every listed part in a checksum session. Part number to base64 checksum."
