@@ -189,9 +189,14 @@ describe("AssetIngestion", () => {
     });
 
     it("reports a refused initialize with the server's message", async () => {
+        // The refusal names the blocked extension and the count, never the file (#1386).
+        const reason =
+            "Files contain an unsupported file extension: 1 file uses .exe, which uploads do not " +
+            "accept. Remove these files from the upload, or rename a file whose extension is " +
+            "wrong, then start the upload again.";
         ingestAsset.mockResolvedValueOnce([
             false,
-            "VAMS General Error: Error initializing upload: VAMS General Error: Files contain an unsupported file extension",
+            `VAMS General Error: Error initializing upload: VAMS General Error: ${reason}`,
         ]);
 
         submit(new File(["x"], "model.glb"));
@@ -199,7 +204,7 @@ describe("AssetIngestion", () => {
         expect(await screen.findByText("Upload failed")).toBeInTheDocument();
         expect(
             screen.getByText(
-                "The upload could not be started: Error initializing upload: Files contain an unsupported file extension"
+                `The upload could not be started: Error initializing upload: ${reason}`
             )
         ).toBeInTheDocument();
         expect(AssetUploadService.uploadPart).not.toHaveBeenCalled();
