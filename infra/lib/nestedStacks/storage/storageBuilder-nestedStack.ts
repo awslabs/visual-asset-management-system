@@ -216,6 +216,10 @@ export interface storageResources {
         filesStorageTableNodeId: string;
         // Work ranges for the move of staged files into their assets, and its dead-letter queue.
         finaliserQueue: sqs.IQueue;
+        // The unique id of the finaliser queue's own construct node. The finaliser's SQS event source mapping is
+        // named from it (`SqsEventSource:<id>`), so building the mapping from this string keeps its CloudFormation
+        // logical id what it was before the queue became a handle (see `filesStorageTableNodeId`).
+        finaliserQueueNodeId: string;
         finaliserDlq: sqs.Queue;
         // Dead-letter target of the files table stream's cleanup function (an on-failure destination).
         streamCleanupDlq: sqs.Queue;
@@ -2159,6 +2163,7 @@ export function storageResourcesBuilder(
                 }
             ),
             filesStorageTableNodeId: Names.nodeUniqueId(uploadSessionFilesStorageTable.node),
+            finaliserQueueNodeId: Names.nodeUniqueId(uploadSessionFinaliserQueue.node),
             finaliserDlq: uploadSessionFinaliserDlq,
             streamCleanupDlq: uploadSessionStreamCleanupDlq,
         };

@@ -75,6 +75,8 @@ export const UPLOAD_SESSION_CLEANUP_BATCH_SIZE = 10;
 export const UPLOAD_SESSION_CLEANUP_RETRY_ATTEMPTS = 3;
 /** The construct id prefix DynamoEventSource gives its mapping; the logical id of the stream mapping is pinned by it (S1-D1). */
 export const UPLOAD_SESSION_CLEANUP_MAPPING_ID_PREFIX = "DynamoDBEventSource:";
+/** The construct id prefix SqsEventSource gives its mapping; the logical id of the finaliser's mapping is pinned by it (S1-D1). */
+export const UPLOAD_SESSION_FINALISER_MAPPING_ID_PREFIX = "SqsEventSource:";
 
 /**
  * The finaliser consumer: messages per invocation, and its timeout. The queue's visibility timeout is six
@@ -567,12 +569,19 @@ export function buildUploadSessionFinaliser(
         });
         (esm.node.defaultChild as lambda.CfnEventSourceMapping).addPropertyDeletionOverride("Tags");
     } else {
-        fun.addEventSource(
-            new eventsources.SqsEventSource(sessions.finaliserQueue, {
+        // The mapping SqsEventSource builds, under the construct id it built it with (S1-D1):
+        // `SqsEventSource:<unique id of the queue's own node>`. The queue reaches this stack as a handle with
+        // another node id, and an event source on the handle would get a new logical id, which an upgrade over a
+        // deployed stack cannot create (Lambda allows one mapping per function and queue).
+        sessions.finaliserQueue.grantConsumeMessages(fun);
+        fun.addEventSourceMapping(
+            `${UPLOAD_SESSION_FINALISER_MAPPING_ID_PREFIX}${sessions.finaliserQueueNodeId}`,
+            {
+                eventSourceArn: sessions.finaliserQueue.queueArn,
                 batchSize: UPLOAD_SESSION_FINALISER_BATCH_SIZE,
                 reportBatchItemFailures: true,
                 maxConcurrency: block.moveMaxConcurrency,
-            })
+            }
         );
     }
 
