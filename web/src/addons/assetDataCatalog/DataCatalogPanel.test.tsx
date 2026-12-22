@@ -27,14 +27,22 @@ jest.mock("./useDataCatalogQuery", () => ({
 jest.mock("./QueryBuilder", () => ({
     __esModule: true,
     default: (props: any) => (
-        <button onClick={() => props.onSubmit({ table: "t" })}>
-            {`builder running=${props.running ? "yes" : "no"} restore=${
-                props.restore?.request?.table ?? "-"
-            }`}
-        </button>
+        <div>
+            <button onClick={() => props.onSubmit({ table: "t" })}>
+                {`builder running=${props.running ? "yes" : "no"} restore=${
+                    props.restore?.request?.table ?? "-"
+                }`}
+            </button>
+            {props.headerActions}
+        </div>
     ),
 }));
-jest.mock("./SchemaExplorer", () => ({ __esModule: true, default: () => <div>explorer</div> }));
+jest.mock("./SchemaExplorer", () => ({
+    __esModule: true,
+    default: (props: any) => (
+        <button onClick={() => props.onSelectTable("sensor")}>explorer</button>
+    ),
+}));
 jest.mock("./QueryResultsTable", () => ({
     __esModule: true,
     default: (props: any) => <div data-testid="results">{`${props.queryId} ${props.mode}`}</div>,
@@ -216,8 +224,53 @@ describe("DataCatalogPanel run state", () => {
         await view({});
         fireEvent.click(screen.getByText("Recent queries (this session)"));
         expect(screen.queryByText(/elsewhere/)).toBeNull();
-        fireEvent.click(screen.getByRole("button", { name: /readings/ }));
+        fireEvent.click(screen.getByRole("menuitem", { name: /readings/ }));
         expect(screen.getByText(/restore=readings/)).toBeTruthy();
+    });
+
+    describe("as the asset tab's views", () => {
+        const viewOf = async (shown: "tables" | "query", onViewChange = jest.fn()) => {
+            mockHook.mockReturnValue({ state: stateOf({}), start, cancel, retry, refresh });
+            const utils = render(
+                <DataCatalogPanel
+                    scope={scope}
+                    tables={[]}
+                    view={shown}
+                    onViewChange={onViewChange}
+                />
+            );
+            await act(async () => {
+                await Promise.resolve();
+            });
+            return { ...utils, onViewChange };
+        };
+
+        test("the tables view does not mount the query builder until it is opened", async () => {
+            await viewOf("tables");
+            expect(screen.getByTestId("data-catalog-view-tables")).toBeVisible();
+            expect(screen.queryByTestId("data-catalog-view-query")).toBeNull();
+        });
+
+        test("choosing Query this table asks for the query view", async () => {
+            const { onViewChange } = await viewOf("tables");
+            fireEvent.click(screen.getByRole("button", { name: "explorer" }));
+            expect(onViewChange).toHaveBeenCalledWith("query");
+        });
+
+        test("the query view stays mounted, hidden, after the user switches to tables", async () => {
+            const { rerender, onViewChange } = await viewOf("query");
+            expect(screen.getByTestId("data-catalog-view-query")).toBeVisible();
+            rerender(
+                <DataCatalogPanel
+                    scope={scope}
+                    tables={[]}
+                    view="tables"
+                    onViewChange={onViewChange}
+                />
+            );
+            expect(screen.getByTestId("data-catalog-view-query")).not.toBeVisible();
+            expect(screen.getByTestId("data-catalog-view-tables")).toBeVisible();
+        });
     });
 
     test("an unused message constant stays distinct from the reprocess one", () => {

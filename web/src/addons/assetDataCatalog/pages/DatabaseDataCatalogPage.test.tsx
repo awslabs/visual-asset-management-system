@@ -88,7 +88,7 @@ test("opens with the page shell and sets the title", async () => {
     const { container } = renderPage();
     await settle();
     expect(container.querySelector("h1")).toBeTruthy();
-    expect(document.title).toBe("VAMS - db1 - Data");
+    expect(document.title).toBe("VAMS - db1 - Data Catalog");
 });
 
 test("a 403 shows the permission sentence", async () => {
@@ -118,4 +118,34 @@ test("an unanswered read offers Retry", async () => {
     renderPage();
     await settle();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+test("shows the breadcrumb, the title and what the page searches", async () => {
+    renderPage();
+    await settle();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Data Catalog");
+    const crumbs = screen.getAllByRole("navigation")[0];
+    expect(crumbs).toHaveTextContent("Databases");
+    expect(crumbs).toHaveTextContent("db1");
+    expect(crumbs).toHaveTextContent("Data Catalog");
+    expect(screen.getByText(/Search the files of every asset in this database/)).toBeTruthy();
+});
+
+test("the database crumb links to the assets page only when the role may open it", async () => {
+    renderPage();
+    await settle();
+    expect(screen.getByRole("link", { name: "db1" }).getAttribute("href")).toBe(
+        "#/databases/db1/assets/"
+    );
+});
+
+test("the database crumb is plain text for a role that may not open the assets page", async () => {
+    mockRoutes.mockReturnValue({
+        loading: false,
+        failed: false,
+        can: (_method: string, path: string) => path.includes("data-catalog"),
+    });
+    renderPage();
+    await settle();
+    expect(screen.queryByRole("link", { name: "db1" })).toBeNull();
 });

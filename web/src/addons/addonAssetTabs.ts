@@ -42,7 +42,7 @@ export interface AssetTabEntry {
 export const addonAssetTabs: AssetTabEntry[] = [
     {
         id: "assetDataCatalog",
-        label: "Data",
+        label: "Data Catalog",
         // A tab is part of the asset page: no page-reload fallback for a failed chunk.
         Tab: lazyWithRetry(() => import("./assetDataCatalog/DataCatalogTab"), { storage: null }),
         isVisible: isDataCatalogTabVisible,

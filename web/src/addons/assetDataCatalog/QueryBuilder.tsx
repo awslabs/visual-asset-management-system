@@ -9,6 +9,7 @@ import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import Checkbox from "@cloudscape-design/components/checkbox";
+import DateRangePicker from "@cloudscape-design/components/date-range-picker";
 import ExpandableSection from "@cloudscape-design/components/expandable-section";
 import FormField from "@cloudscape-design/components/form-field";
 import Input from "@cloudscape-design/components/input";
@@ -27,6 +28,13 @@ import {
 } from "./constants";
 import type { DataCatalogScope } from "./DataCatalogPanel";
 import { renderDslPreview } from "./dslPreview";
+import {
+    TIME_RANGE_PICKER_STRINGS,
+    TIME_RANGE_RELATIVE_OPTIONS,
+    defaultTimeColumnPath,
+    timeColumnsOf,
+    timeRangeBounds,
+} from "./timeRange";
 import {
     DSL_BOUNDS,
     DslSerializationError,
@@ -100,7 +108,7 @@ export const BUILDING_NOTICE = "The catalog is building, so results may be incom
 
 const MODE_OPTIONS = [
     { value: "rows", label: "Rows" },
-    { value: "aggregate", label: "Aggregate" },
+    { value: "aggregate", label: "Summary" },
     { value: "files", label: "Files" },
 ];
 const GROUP_OPTIONS = [
@@ -161,6 +169,8 @@ interface BuilderProps {
     running?: boolean;
     /** Set to load a request into the form (a history entry); a new `key` loads again. */
     restore?: { key: number; request: DataCatalogQueryRequest };
+    /** A control shown beside the table select (the panel's recent-queries menu). */
+    headerActions?: React.ReactNode;
 }
 
 export default function QueryBuilder({
@@ -172,6 +182,7 @@ export default function QueryBuilder({
     catalogStatus,
     running,
     restore,
+    headerActions,
 }: BuilderProps): JSX.Element {
     const tables = useMemo(() => withFileIndex(tablesProp), [tablesProp]);
     const { loading, failed, can } = useAllowedRoutes({
@@ -182,6 +193,7 @@ export default function QueryBuilder({
     const [touched, setTouched] = useState(false);
     const [jsonOverride, setJsonOverride] = useState<string | null>(null);
     const [jsonIssues, setJsonIssues] = useState<DslIssue[]>([]);
+    const [advancedOpen, setAdvancedOpen] = useState(false);
 
     const update = (next: FormState) => {
         setJsonOverride(null);
@@ -207,6 +219,7 @@ export default function QueryBuilder({
         restoredKey.current = restore.key;
         setForm(requestToForm(restore.request, tables));
         setTouched(true);
+        if (restore.request.mode && restore.request.mode !== "rows") setAdvancedOpen(true);
         setJsonOverride(null);
         setJsonIssues([]);
         onTableChange(restore.request.table);
@@ -216,6 +229,8 @@ export default function QueryBuilder({
     const currentTable = tables.find((t) => t.table === form.table);
     const columns = useMemo(() => columnMap(currentTable), [currentTable]);
     const columnList = useMemo(() => columnPaths(currentTable), [currentTable]);
+    const timeColumns = useMemo(() => timeColumnsOf(currentTable), [currentTable]);
+    const timeColumn = form.timeColumn || defaultTimeColumnPath(timeColumns);
     const { request, issues } = useMemo(() => formToRequest(form, tables), [form, tables]);
 
     let formJson = "";
@@ -233,6 +248,7 @@ export default function QueryBuilder({
         ...jsonIssues,
     ];
 
+    const timeRangeError = issues.find((issue) => issue.path === "where")?.message;
     const isAsset = scope.kind === "asset";
     const permissionReason = routeDisabledReason(
         loading,
@@ -332,28 +348,56 @@ export default function QueryBuilder({
                         }}
                     />
                 </FormField>
-                <FormField label="Mode">
-                    <Select
-                        selectedOption={MODE_OPTIONS.find((o) => o.value === form.mode) ?? null}
-                        options={MODE_OPTIONS}
-                        onChange={({ detail }) => setMode(detail.selectedOption.value as FormMode)}
-                    />
-                </FormField>
-                <FormField
-                    label="Limit"
-                    description={`Up to ${
-                        form.mode === "files"
-                            ? DSL_BOUNDS.maxFilesLimit.toLocaleString("en-US")
-                            : DSL_BOUNDS.maxLimit.toLocaleString("en-US")
-                    } rows.`}
-                >
-                    <Input
-                        value={form.limit}
-                        inputMode="numeric"
-                        onChange={({ detail }) => update({ ...form, limit: detail.value })}
-                    />
-                </FormField>
+                {headerActions && <div style={{ alignSelf: "flex-end" }}>{headerActions}</div>}
             </SpaceBetween>
+
+            {timeColumns.length > 0 && (
+                <SpaceBetween size="s" direction="horizontal">
+                    <FormField
+                        label="Time range"
+                        description="Dates are in UTC. The end of the range is not included."
+                        errorText={timeRangeError}
+                    >
+                        <DateRangePicker
+                            value={form.timeRange ?? null}
+                            onChange={({ detail }) => update({ ...form, timeRange: detail.value })}
+                            relativeOptions={TIME_RANGE_RELATIVE_OPTIONS}
+                            isValidRange={(value) => {
+                                if (!value) return { valid: true };
+                                const bounds = timeRangeBounds(value, Date.now());
+                                return bounds && bounds.start < bounds.end
+                                    ? { valid: true }
+                                    : {
+                                          valid: false,
+                                          errorMessage: "The start must be before the end.",
+                                      };
+                            }}
+                            getTimeOffset={() => 0}
+                            rangeSelectorMode="default"
+                            i18nStrings={TIME_RANGE_PICKER_STRINGS}
+                            ariaLabel="Time range of the query"
+                            placeholder="All time"
+                            data-testid="data-catalog-time-range"
+                        />
+                    </FormField>
+                    {timeColumns.length > 1 && (
+                        <FormField label="Time column">
+                            <Select
+                                selectedOption={opt(timeColumn, timeColumn)}
+                                options={timeColumns.map((c) => opt(c.path, c.path))}
+                                onChange={({ detail }) =>
+                                    update({
+                                        ...form,
+                                        timeColumn: detail.selectedOption.value as string,
+                                    })
+                                }
+                                ariaLabel="Column the time range filters on"
+                                data-testid="data-catalog-time-column"
+                            />
+                        </FormField>
+                    )}
+                </SpaceBetween>
+            )}
 
             {form.mode === "rows" && (
                 <FormField label="Columns">
@@ -514,141 +558,185 @@ export default function QueryBuilder({
                 />
             </SpaceBetween>
 
-            {form.mode === "aggregate" && (
-                <FormField label="Group by">
-                    <Multiselect
-                        selectedOptions={columnOptions.filter((o) =>
-                            form.groupBy.some((g) => g.path === o.value)
-                        )}
-                        options={columnOptions}
-                        placeholder="Choose columns to group by"
-                        keepOpen
-                        onChange={({ detail }) => {
-                            const chosen = detail.selectedOptions.map((o) => o.value as string);
-                            update({
-                                ...form,
-                                groupBy: [
-                                    ...form.groupBy.filter((g) => chosen.includes(g.path)),
-                                    ...chosen
-                                        .filter(
-                                            (path) => !form.groupBy.some((g) => g.path === path)
-                                        )
-                                        .map((path) => ({ id: newId(), path })),
-                                ],
-                            });
-                        }}
-                    />
-                </FormField>
-            )}
+            <ExpandableSection
+                headerText="Advanced"
+                headerDescription="Result type, limit, group by, order, request preview and JSON"
+                expanded={advancedOpen}
+                onChange={({ detail }) => setAdvancedOpen(detail.expanded)}
+                data-testid="data-catalog-advanced"
+            >
+                <SpaceBetween size="m">
+                    <SpaceBetween size="s" direction="horizontal">
+                        <FormField label="Result type">
+                            <Select
+                                selectedOption={
+                                    MODE_OPTIONS.find((o) => o.value === form.mode) ?? null
+                                }
+                                options={MODE_OPTIONS}
+                                onChange={({ detail }) =>
+                                    setMode(detail.selectedOption.value as FormMode)
+                                }
+                            />
+                        </FormField>
+                        <FormField
+                            label="Limit"
+                            description={`Up to ${
+                                form.mode === "files"
+                                    ? DSL_BOUNDS.maxFilesLimit.toLocaleString("en-US")
+                                    : DSL_BOUNDS.maxLimit.toLocaleString("en-US")
+                            } rows.`}
+                        >
+                            <Input
+                                value={form.limit}
+                                inputMode="numeric"
+                                onChange={({ detail }) => update({ ...form, limit: detail.value })}
+                            />
+                        </FormField>
+                    </SpaceBetween>
+                    {form.mode === "aggregate" && (
+                        <FormField label="Group by">
+                            <Multiselect
+                                selectedOptions={columnOptions.filter((o) =>
+                                    form.groupBy.some((g) => g.path === o.value)
+                                )}
+                                options={columnOptions}
+                                placeholder="Choose columns to group by"
+                                keepOpen
+                                onChange={({ detail }) => {
+                                    const chosen = detail.selectedOptions.map(
+                                        (o) => o.value as string
+                                    );
+                                    update({
+                                        ...form,
+                                        groupBy: [
+                                            ...form.groupBy.filter((g) => chosen.includes(g.path)),
+                                            ...chosen
+                                                .filter(
+                                                    (path) =>
+                                                        !form.groupBy.some((g) => g.path === path)
+                                                )
+                                                .map((path) => ({ id: newId(), path })),
+                                        ],
+                                    });
+                                }}
+                            />
+                        </FormField>
+                    )}
 
-            <SpaceBetween size="xs">
-                <Box variant="awsui-key-label">Order</Box>
-                {form.orderBy.map((item) => (
-                    <SpaceBetween key={item.id} size="xs" direction="horizontal">
-                        <Select
-                            ariaLabel="Order by"
-                            selectedOption={
-                                orderTargets.find((o) => o.value === item.target) ??
-                                opt(item.target, item.target.split(":").slice(1).join(":"))
-                            }
-                            options={orderTargets}
-                            onChange={({ detail }) =>
-                                update({
-                                    ...form,
-                                    orderBy: form.orderBy.map((o) =>
-                                        o.id === item.id
-                                            ? {
-                                                  ...o,
-                                                  target: detail.selectedOption.value as string,
-                                              }
-                                            : o
-                                    ),
-                                })
-                            }
-                        />
-                        <Select
-                            ariaLabel="Direction"
-                            selectedOption={opt(
-                                item.direction,
-                                item.direction === "asc" ? "Ascending" : "Descending"
-                            )}
-                            options={[opt("asc", "Ascending"), opt("desc", "Descending")]}
-                            onChange={({ detail }) =>
-                                update({
-                                    ...form,
-                                    orderBy: form.orderBy.map((o) =>
-                                        o.id === item.id
-                                            ? {
-                                                  ...o,
-                                                  direction: detail.selectedOption.value as
-                                                      | "asc"
-                                                      | "desc",
-                                              }
-                                            : o
-                                    ),
-                                })
-                            }
-                        />
+                    <SpaceBetween size="xs">
+                        <Box variant="awsui-key-label">Order</Box>
+                        {form.orderBy.map((item) => (
+                            <SpaceBetween key={item.id} size="xs" direction="horizontal">
+                                <Select
+                                    ariaLabel="Order by"
+                                    selectedOption={
+                                        orderTargets.find((o) => o.value === item.target) ??
+                                        opt(item.target, item.target.split(":").slice(1).join(":"))
+                                    }
+                                    options={orderTargets}
+                                    onChange={({ detail }) =>
+                                        update({
+                                            ...form,
+                                            orderBy: form.orderBy.map((o) =>
+                                                o.id === item.id
+                                                    ? {
+                                                          ...o,
+                                                          target: detail.selectedOption
+                                                              .value as string,
+                                                      }
+                                                    : o
+                                            ),
+                                        })
+                                    }
+                                />
+                                <Select
+                                    ariaLabel="Direction"
+                                    selectedOption={opt(
+                                        item.direction,
+                                        item.direction === "asc" ? "Ascending" : "Descending"
+                                    )}
+                                    options={[opt("asc", "Ascending"), opt("desc", "Descending")]}
+                                    onChange={({ detail }) =>
+                                        update({
+                                            ...form,
+                                            orderBy: form.orderBy.map((o) =>
+                                                o.id === item.id
+                                                    ? {
+                                                          ...o,
+                                                          direction: detail.selectedOption.value as
+                                                              | "asc"
+                                                              | "desc",
+                                                      }
+                                                    : o
+                                            ),
+                                        })
+                                    }
+                                />
+                                <Button
+                                    iconName="close"
+                                    variant="icon"
+                                    ariaLabel="Remove order"
+                                    onClick={() =>
+                                        update({
+                                            ...form,
+                                            orderBy: form.orderBy.filter((o) => o.id !== item.id),
+                                        })
+                                    }
+                                />
+                            </SpaceBetween>
+                        ))}
                         <Button
-                            iconName="close"
-                            variant="icon"
-                            ariaLabel="Remove order"
                             onClick={() =>
                                 update({
                                     ...form,
-                                    orderBy: form.orderBy.filter((o) => o.id !== item.id),
+                                    orderBy: [
+                                        ...form.orderBy,
+                                        {
+                                            id: newId(),
+                                            target: orderTargets[0]?.value ?? "",
+                                            direction: "asc",
+                                            nulls: "",
+                                        },
+                                    ],
                                 })
                             }
-                        />
+                            disabled={
+                                form.orderBy.length >= DSL_BOUNDS.maxOrderBy ||
+                                orderTargets.length === 0
+                            }
+                        >
+                            Add order
+                        </Button>
                     </SpaceBetween>
-                ))}
-                <Button
-                    onClick={() =>
-                        update({
-                            ...form,
-                            orderBy: [
-                                ...form.orderBy,
-                                {
-                                    id: newId(),
-                                    target: orderTargets[0]?.value ?? "",
-                                    direction: "asc",
-                                    nulls: "",
-                                },
-                            ],
-                        })
-                    }
-                    disabled={
-                        form.orderBy.length >= DSL_BOUNDS.maxOrderBy || orderTargets.length === 0
-                    }
-                >
-                    Add order
-                </Button>
-            </SpaceBetween>
 
-            <ExpandableSection headerText="Request preview" defaultExpanded>
-                <pre
-                    data-testid="data-catalog-dsl-preview"
-                    style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0 }}
-                >
-                    {renderDslPreview(request)}
-                </pre>
-            </ExpandableSection>
+                    <ExpandableSection headerText="Request preview">
+                        <pre
+                            data-testid="data-catalog-dsl-preview"
+                            style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0 }}
+                        >
+                            {renderDslPreview(request)}
+                        </pre>
+                    </ExpandableSection>
 
-            <ExpandableSection headerText="Advanced (JSON)">
-                <FormField
-                    label="Request"
-                    description="The request the builder sends. Edit it here, and the form follows."
-                    errorText={
-                        jsonIssues.length ? jsonIssues.map((i) => i.message).join(" ") : undefined
-                    }
-                >
-                    <Textarea
-                        rows={12}
-                        value={jsonOverride ?? formJson}
-                        spellcheck={false}
-                        onChange={({ detail }) => onJsonChange(detail.value)}
-                    />
-                </FormField>
+                    <ExpandableSection headerText="Advanced (JSON)">
+                        <FormField
+                            label="Request"
+                            description="The request the builder sends. Edit it here, and the form follows."
+                            errorText={
+                                jsonIssues.length
+                                    ? jsonIssues.map((i) => i.message).join(" ")
+                                    : undefined
+                            }
+                        >
+                            <Textarea
+                                rows={12}
+                                value={jsonOverride ?? formJson}
+                                spellcheck={false}
+                                onChange={({ detail }) => onJsonChange(detail.value)}
+                            />
+                        </FormField>
+                    </ExpandableSection>
+                </SpaceBetween>
             </ExpandableSection>
 
             {touched && allIssues.length > 0 && (
@@ -664,7 +752,7 @@ export default function QueryBuilder({
             <div>
                 <Button
                     variant="primary"
-                    onClick={() => onSubmit(request)}
+                    onClick={() => onSubmit(formToRequest(form, tables, Date.now()).request)}
                     disabled={runReason !== undefined}
                     disabledReason={runReason}
                 >

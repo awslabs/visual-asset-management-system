@@ -10,9 +10,9 @@ import { isDataCatalogTabVisible } from "./dataCatalogStatusCache";
 
 jest.mock("../../services/APIService", () => ({ fetchAllowedApiRoutes: jest.fn() }));
 
-test("the asset tab lane holds exactly the Data tab", () => {
+test("the asset tab lane holds exactly the Data Catalog tab", () => {
     expect(addonAssetTabs).toHaveLength(1);
-    expect(addonAssetTabs[0]).toMatchObject({ id: "assetDataCatalog", label: "Data" });
+    expect(addonAssetTabs[0]).toMatchObject({ id: "assetDataCatalog", label: "Data Catalog" });
     expect(addonAssetTabs[0].isVisible).toBe(isDataCatalogTabVisible);
 });
 
