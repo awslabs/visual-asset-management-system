@@ -112,6 +112,7 @@ SHIPPED_CRITERION_VALUES = [
     '/workflows/executions',
     '/workflows/executions/',
     '/zipdownloads',
+    '/transfers',
     '{{DATABASE_ID}}#deleted',
     '/database/{{DATABASE_ID}}/',
     '/database/{{DATABASE_ID}}/metadata',
