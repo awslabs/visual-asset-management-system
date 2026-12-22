@@ -194,8 +194,13 @@ test.describe("Databases list", () => {
         const row = page.getByRole("row").filter({ hasText: scratch.databaseId });
         await expect(row).toBeVisible({ timeout: 60_000 });
         const link = row.getByRole("link", { name: "Data Catalog" });
-        // The link follows the role's route listing: a role without the schema route has none.
-        test.skip((await link.count()) === 0, "This role has no Data Catalog schema route");
+        // The link follows the role's route listing, which loads a moment after the row shows. Wait
+        // for it before deciding: only a role that still has none after the wait is skipped.
+        const shown = await expect(link)
+            .toBeVisible({ timeout: 15_000 })
+            .then(() => true)
+            .catch(() => false);
+        test.skip(!shown, "This role has no Data Catalog schema route");
         await expect(link).toHaveAttribute("href", /#\/databases\/.+\/data-catalog$/);
         await link.click();
         await expect(page.getByRole("heading", { level: 1, name: "Data Catalog" })).toBeVisible({
