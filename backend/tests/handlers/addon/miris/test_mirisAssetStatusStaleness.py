@@ -297,25 +297,27 @@ class TestDeadline:
         buckets.query.assert_not_called()
 
     def test_the_listing_stops_between_pages_at_the_deadline(self, miris_api, monkeypatch):
-        left = getAssetStatus._STALENESS_MIN_SECONDS + 0.6
+        # Advance only the handler's clock so scheduling delays cannot change the page count.
+        pages_read = 0
+        clock = MagicMock()
+        clock.monotonic.side_effect = lambda: pages_read * 0.2
+        monkeypatch.setattr(getAssetStatus, "time", clock)
+        deadline = getAssetStatus._STALENESS_MIN_SECONDS + 0.5
         monkeypatch.setattr(mirisIntegration, "request_deadline",
-                            lambda context, event=None: time.monotonic() + left)
+                            lambda context, event=None: deadline)
         # The Miris read needs more time than this leaves; its outcome is covered elsewhere.
         monkeypatch.setattr(getAssetStatus, "_stream_state", lambda *args: "streamable")
         [page] = _listing()
-        pages_read = []
 
         def slow_pages(**_kwargs):
-            for _ in range(1000):
-                time.sleep(0.2)
-                pages_read.append(1)
+            nonlocal pages_read
+            for _ in range(4):
+                pages_read += 1
                 yield page
 
         s3 = FakeS3(objects=_stored_manifest(), paginate=slow_pages)
-        started = time.monotonic()
         body = _invoke(miris_api, s3)
         assert body["stale"] is None
-        # The manifest was read and the listing begun, then stopped after a few pages.
         assert len(s3.get_calls) == 1 and len(s3.list_calls) == 1
-        assert 1 <= len(pages_read) <= 5
-        assert time.monotonic() - started < 2
+        # The third page exhausts the 0.5 s of slack. A fourth must never be fetched.
+        assert pages_read == 3

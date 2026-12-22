@@ -294,6 +294,18 @@ class AssetLocationInUseError(VAMSGeneralErrorResponse):
         self.reason = reason
 
 
+class UnsupportedFileExtensionError(VAMSGeneralErrorResponse):
+    """An upload refused because some of its files carry an extension VAMS does not accept. The
+    message names only the matched blocklist entries and how many files were refused (Critical Rule
+    11); `refused_file_indexes` are those files' positions in the request's `files` list, which the
+    upload route returns as `refusedFileIndexes` beside the message so a client can name its own
+    files."""
+
+    def __init__(self, message, refused_file_indexes):
+        super().__init__(message)
+        self.refused_file_indexes = list(refused_file_indexes)
+
+
 class BucketNotConnectedError(VAMSGeneralErrorResponse):
     """The storage bucket registration of an asset or database is not connected to this deployment
     (`common.bucketRegistrations.require_connected`). Raised after Tier 1 and Tier 2 authorization, never
