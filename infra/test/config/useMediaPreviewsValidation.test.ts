@@ -61,10 +61,13 @@ afterEach(() => {
     (fs.readFileSync as unknown as jest.Mock).mockImplementation(realReadFileSync);
 });
 
+const UNLIMITED = { perAssetPerMinute: 0, perWorkflowPerMinute: 0 };
+
 describe("media previews defaults", () => {
     test("the shipped template has media previews off (they need the Global VPC the template leaves off)", () => {
         const c = config((x) => (x.app.useGlobalVpc.enabled = false));
         expect(media(c)).toEqual({
+            launchRate: UNLIMITED,
             enabled: false,
             autoRegisterAutoTriggerOnFileUpload: false,
             downscaleSelfPreviewableImages: false,
@@ -81,13 +84,17 @@ describe("media previews defaults", () => {
 
     test("a missing block means off", () => {
         const c = config((x) => delete pipelines(x).useMediaPreviews);
-        expect(media(c)).toEqual(Config.PREVIEW_MEDIA_PREVIEWS_DEFAULTS);
+        expect(media(c)).toEqual({
+            ...Config.PREVIEW_MEDIA_PREVIEWS_DEFAULTS,
+            launchRate: UNLIMITED,
+        });
         expect(builderViolations(c)).toEqual([]);
     });
 
     test("a block that names only enabled keeps the other keys off", () => {
         const c = config((x) => (pipelines(x).useMediaPreviews = { enabled: true }));
         expect(media(c)).toEqual({
+            launchRate: UNLIMITED,
             enabled: true,
             autoRegisterAutoTriggerOnFileUpload: false,
             downscaleSelfPreviewableImages: false,
@@ -96,7 +103,10 @@ describe("media previews defaults", () => {
 
     test("an empty block means off", () => {
         const c = config((x) => (pipelines(x).useMediaPreviews = {}));
-        expect(media(c)).toEqual(Config.PREVIEW_MEDIA_PREVIEWS_DEFAULTS);
+        expect(media(c)).toEqual({
+            ...Config.PREVIEW_MEDIA_PREVIEWS_DEFAULTS,
+            launchRate: UNLIMITED,
+        });
     });
 
     test("a missing 3D pipeline block takes its defaults and media still validates", () => {

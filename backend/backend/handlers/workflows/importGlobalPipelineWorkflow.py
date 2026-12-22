@@ -300,10 +300,15 @@ def register_bundle(resource_properties):
     trigger_exclusion_overrides = _parse_trigger_exclusions_prop(
         resource_properties.get("triggerExclusionOverrides"))
 
+    # Optional deploy-time launch limits for the bundle's workflow ({"perAssetPerMinute", "perWorkflowPerMinute"}).
+    launch_rate_override = _parse_overrides_prop(
+        resource_properties.get("launchRateOverride"), "launchRateOverride")
+
     requests = vsi.build_import_requests(
         bundle, resource_overrides, id_overrides, trigger_enabled_override=trigger_enabled_override,
         execution_config_overrides=execution_config_overrides,
-        trigger_exclusion_overrides=trigger_exclusion_overrides)
+        trigger_exclusion_overrides=trigger_exclusion_overrides,
+        launch_rate_override=launch_rate_override)
     ids = vsi.collect_ids(bundle, id_overrides)
 
     applied = []

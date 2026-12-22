@@ -1891,6 +1891,37 @@ const CORE_RULES: Rule[] = [
         message: "usePreview3dThumbnail.largeTierThresholdGiB must be a positive number of GiB.",
     },
 
+    // Launch limits of the shipped workflows (config.ts normalizeLaunchRate): a whole number from 0 to 6000.
+    ...(
+        [
+            "app.pipelines.usePreview3dThumbnail.launchRate",
+            "app.pipelines.useMediaPreviews.launchRate",
+            "app.pipelines.useSystemGenAiMetadata.launchRate",
+        ] as const
+    ).flatMap((block) =>
+        (["perAssetPerMinute", "perWorkflowPerMinute"] as const).map(
+            (field): Rule => ({
+                id: `launch-rate-${block.split(".")[2]}-${field}`,
+                severity: "error",
+                fieldPaths: [`${block}.${field}`],
+                appliesWhen: (c) => {
+                    const value = g(c, `${block}.${field}`);
+                    if (isAbsent(value)) return false;
+                    return (
+                        typeof value !== "number" ||
+                        !Number.isInteger(value) ||
+                        value < 0 ||
+                        value > 6000
+                    );
+                },
+                message: `${block.replace(
+                    "app.",
+                    ""
+                )}.${field} must be a whole number from 0 (unlimited) to 6000.`,
+            })
+        )
+    ),
+
     // ----- Media previews
     // (config.ts: "Media previews (images, TGA/TIFF and video) share the 3D preview thumbnail container") -----
     {

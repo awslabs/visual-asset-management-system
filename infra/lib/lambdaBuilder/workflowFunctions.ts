@@ -1574,6 +1574,10 @@ export function buildWorkflowTriggerDispatchFunction(
         environment: {
             EXECUTE_WORKFLOW_V2_LAMBDA_FUNCTION_NAME: executeWorkflowV2Function.functionName,
             ORCHESTRATION_EVENT_SOURCE_PREFIX: storageResources.eventBridge.eventSourcePrefix,
+            // A launch over its workflow's `systemConfig.launchRate` is sent back to the queue with a
+            // delay, and to the dead-letter queue after its last deferral.
+            WORKFLOW_TRIGGER_DISPATCH_QUEUE_URL: dispatchQueue.queueUrl,
+            WORKFLOW_TRIGGER_DISPATCH_DLQ_URL: dispatchDlq.queueUrl,
         },
     });
     storageResources.dynamo.workflowTriggersStorageTable.grantReadData(fun);
@@ -1597,6 +1601,21 @@ export function buildWorkflowTriggerDispatchFunction(
         },
     });
     uploadRule.addTarget(new RuleScopedSqsTarget(dispatchQueue));
+
+    // Launch rate limits: the per-minute counters are rows of the concurrency lock table (a TTL'd key-value
+    // table with conditional writes), raised with UpdateItem on the table itself. Nothing else is granted
+    // on it: the dispatcher takes no lock and reads no holder index. The statement sits in the function's
+    // own ExecutionLockPolicy like every lock handler's. A deferred launch is sent back to the queue it
+    // came from and, past its last deferral, to the dead-letter queue.
+    attachExecutionLockPolicy(fun, [
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:UpdateItem"],
+            resources: [storageResources.dynamo.workflowExecutionLocksStorageTable.tableArn],
+        }),
+    ]);
+    dispatchQueue.grantSendMessages(fun);
+    dispatchDlq.grantSendMessages(fun);
 
     // Setup event source mapping for the dispatch buffer with GovCloud support
     dispatchQueue.grantConsumeMessages(fun);

@@ -18008,6 +18008,21 @@ components:
                     type: boolean
                     default: false
                     description: "Whether a file written by ANOTHER workflow's execution may fire this workflow's triggers, for example generating a preview or metadata from a conversion pipeline's output. A file whose recorded provenance names this workflow never re-triggers it, whatever this is set to, so a workflow does not loop directly on output attributed to itself. That check is narrower than it reads: it compares a file only against the workflow recorded as writing it, never against the chain of runs that led to it, and there is no depth limit and no cycle detection - two workflows that each enable chaining and each write a file the other accepts trigger one another indefinitely. It also depends on what the file records: a workflow-written file whose provenance does not name the workflow that produced it counts as another workflow's output, so a workflow with chaining enabled can fire on a file it wrote itself. Keeping a chain finite is an authoring responsibility. A chained file must still match the trigger's input-file filters. Defaults to false."
+                launchRate:
+                    type: object
+                    description: "Caps on how many runs a fileUpload trigger starts for this workflow each (UTC) minute. A launch over a cap is deferred with a growing, jittered delay (15 s doubling to 900 s) at most 10 times and then moved to the file-upload dispatch dead-letter queue with the reason launchRateDeferLimit; a redrive gives each such launch a fresh budget of deferrals, so one redrive launches the backlog subject only to the caps. Absent, null or a 0 field is unlimited. Manual executions are not limited. A cap counts launches per calendar minute, so a rolling 60 seconds around a minute boundary can see up to twice the cap."
+                    properties:
+                        perAssetPerMinute:
+                            type: integer
+                            minimum: 0
+                            maximum: 6000
+                            description: "Most launches per minute for one asset (0 or absent: unlimited)."
+                        perWorkflowPerMinute:
+                            type: integer
+                            minimum: 0
+                            maximum: 6000
+                            description: "Most launches per minute for the whole workflow (0 or absent: unlimited)."
+                    additionalProperties: false
                 defaultOutputFileBaseExecutionPathExtension:
                     type: string
                     maxLength: 1024

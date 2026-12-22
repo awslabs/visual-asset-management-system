@@ -574,6 +574,7 @@ export class Preview3dThumbnailConstruct extends NestedStack {
                 triggerEnabled:
                     props.config.app.pipelines.usePreview3dThumbnail
                         .autoRegisterAutoTriggerOnFileUpload === true,
+                launchRate: props.config.app.pipelines.usePreview3dThumbnail.launchRate,
             });
         }
 
@@ -605,6 +606,7 @@ export class Preview3dThumbnailConstruct extends NestedStack {
                     workflowId: "preview-media-thumbnail",
                 },
                 triggerEnabled: mediaPreviews.autoRegisterAutoTriggerOnFileUpload === true,
+                launchRate: mediaPreviews.launchRate,
             });
         }
 

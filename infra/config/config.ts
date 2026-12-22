@@ -676,6 +676,14 @@ export const PREVIEW_MEDIA_PREVIEWS_DEFAULTS = {
     downscaleSelfPreviewableImages: false,
 } as const;
 
+// Launch limits a deployment sets for a shipped (system) workflow, in `launchRate` of the pipeline's config
+// block (usePreview3dThumbnail, useMediaPreviews, useSystemGenAiMetadata). Each field is the most runs a
+// file-upload trigger starts per minute, for one asset and for the whole workflow; 0 (or a missing key or
+// block) is unlimited, which is the behaviour without the setting. A system workflow is read-only through
+// the API, so this is the only way to limit one: the registration sends it to the import on every deploy.
+// MAX_LAUNCH_RATE equals the backend's `launchThrottle.MAX_LAUNCH_RATE`.
+export const MAX_LAUNCH_RATE = 6000;
+
 /** `minGiB`..`maxGiB` in `stepGiB` increments, as MiB. */
 const mibRange = (minGiB: number, maxGiB: number, stepGiB: number): number[] => {
     const values: number[] = [];
@@ -1958,6 +1966,48 @@ export function validateHuggingFaceTokenSource(
     }
 }
 
+/**
+ * Fills a pipeline block's `launchRate` (each field 0 when missing) and refuses a value that is not a whole
+ * number from 0 to MAX_LAUNCH_RATE, or a key other than the two limits.
+ */
+export function normalizeLaunchRate(block: Record<string, unknown>, path: string): void {
+    if (block.launchRate == undefined) {
+        block.launchRate = { perAssetPerMinute: 0, perWorkflowPerMinute: 0 };
+    }
+    const rate = block.launchRate as Record<string, unknown>;
+    if (typeof rate !== "object" || rate === null || Array.isArray(rate)) {
+        throw new Error(
+            `Configuration Error: ${path}.launchRate must be an object with perAssetPerMinute and ` +
+                `perWorkflowPerMinute. Received: ${JSON.stringify(rate)}`
+        );
+    }
+    for (const key of Object.keys(rate)) {
+        if (key !== "perAssetPerMinute" && key !== "perWorkflowPerMinute") {
+            throw new Error(
+                `Configuration Error: ${path}.launchRate.${key} is not a launch limit. Use ` +
+                    "perAssetPerMinute and perWorkflowPerMinute."
+            );
+        }
+    }
+    for (const key of ["perAssetPerMinute", "perWorkflowPerMinute"]) {
+        if (rate[key] == undefined) {
+            rate[key] = 0;
+        }
+        const value = rate[key];
+        if (
+            typeof value !== "number" ||
+            !Number.isInteger(value) ||
+            value < 0 ||
+            value > MAX_LAUNCH_RATE
+        ) {
+            throw new Error(
+                `Configuration Error: ${path}.launchRate.${key} must be a whole number from 0 ` +
+                    `(unlimited) to ${MAX_LAUNCH_RATE}. Received: ${JSON.stringify(value)}`
+            );
+        }
+    }
+}
+
 export function getConfig(app: cdk.App): Config {
     // CDK context `configFile` names the file (`-c configFile=config.staging.json`); default config.json.
     const configFilePath = resolveConfigFilePath(app.node.tryGetContext(CONFIG_FILE_CONTEXT_KEY));
@@ -2448,6 +2498,20 @@ export function getConfig(app: cdk.App): Config {
     if (config.app.pipelines.useSystemGenAiMetadata.enabled == undefined) {
         config.app.pipelines.useSystemGenAiMetadata.enabled = false;
     }
+    // Launch limits of the shipped workflows these three blocks register (3D preview, media preview and
+    // GenAI metadata): unlimited unless a block sets them.
+    normalizeLaunchRate(
+        config.app.pipelines.usePreview3dThumbnail as unknown as Record<string, unknown>,
+        "pipelines.usePreview3dThumbnail"
+    );
+    normalizeLaunchRate(
+        config.app.pipelines.useMediaPreviews as unknown as Record<string, unknown>,
+        "pipelines.useMediaPreviews"
+    );
+    normalizeLaunchRate(
+        config.app.pipelines.useSystemGenAiMetadata as unknown as Record<string, unknown>,
+        "pipelines.useSystemGenAiMetadata"
+    );
     if (config.app.pipelines.useSystemGenAiMetadata.useFargateRenderer == undefined) {
         config.app.pipelines.useSystemGenAiMetadata.useFargateRenderer = false;
     }
@@ -7356,6 +7420,8 @@ export interface ConfigPublic {
                     };
                 };
                 largeTierThresholdGiB: number;
+                /** Most trigger launches per minute of the 3D Preview Thumbnail workflow (0 is unlimited). */
+                launchRate?: { perAssetPerMinute: number; perWorkflowPerMinute: number };
             };
             /**
              * Media previews (images, TGA/TIFF and video): a Media Preview Thumbnail workflow on the 3D
@@ -7370,9 +7436,13 @@ export interface ConfigPublic {
                  * (under 5 MiB), when the JPEG is meaningfully smaller. Off by default.
                  */
                 downscaleSelfPreviewableImages: boolean;
+                /** Most trigger launches per minute of the Media Preview Thumbnail workflow (0 is unlimited). */
+                launchRate?: { perAssetPerMinute: number; perWorkflowPerMinute: number };
             };
             useSystemGenAiMetadata: {
                 enabled: boolean;
+                /** Most trigger launches per minute of the system GenAI metadata workflow (0 is unlimited). */
+                launchRate?: { perAssetPerMinute: number; perWorkflowPerMinute: number };
                 autoRegisterWithVAMS: boolean;
                 autoRegisterAutoTriggerOnFileUpload: boolean;
                 useFargateRenderer: boolean;
