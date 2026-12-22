@@ -492,3 +492,61 @@ describe("TransferEngine batch file complete (S6-D11)", () => {
         expect(server.calls).not.toContain("completeSession");
     });
 });
+
+describe("TransferEngine resume of many files (S6-D12)", () => {
+    const multi = (count: number) =>
+        Array.from({ length: count }, (_v, i) => fileSource(`m/${i}.bin`, PART + 10));
+
+    async function failedThenResumed(server: ReturnType<typeof fakeServer>, count: number) {
+        let failing = true;
+        const { engine, store } = buildEngine(server, {
+            putPart: async (url, body) => {
+                if (failing) throw new PartUploadError("fatal", 400);
+                server.sent.push({ url, size: body.size });
+            },
+        });
+        await engine.enqueue({ ...target, files: multi(count) });
+        await until(() => itemOf(store).state === "failed", "failed");
+        server.calls.length = 0;
+        server.multiRequests.length = 0;
+        failing = false;
+        await engine.resume("item-1");
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        return { store };
+    }
+
+    it("asks for the missing parts of many files in one call, not one call per file", async () => {
+        const server = fakeServer();
+        await failedThenResumed(server, 50);
+        const calls = (name: string) => server.calls.filter((c) => c === name).length;
+        expect(calls("partUrls")).toBe(0);
+        expect(calls("partUrlsForFiles")).toBe(1);
+        expect(server.multiRequests[0]).toHaveLength(50);
+        expect(server.multiRequests[0].every((entry) => entry.missing === true)).toBe(true);
+        expect(server.sent).toHaveLength(100);
+    });
+
+    it("goes back to one call per file when the server does not know the missing shape", async () => {
+        const server = fakeServer();
+        server.rejectMissingMulti = true;
+        await failedThenResumed(server, 3);
+        expect(server.calls.filter((c) => c === "partUrls").length).toBe(3);
+        expect(server.sent).toHaveLength(6);
+    });
+});
+
+describe("TransferEngine after the server keeps failing (S6-D12)", () => {
+    it("ends Failed and resumable with a message that names the cause", async () => {
+        const server = fakeServer();
+        server.failNext.registerFiles = [
+            Object.assign(new Error("Internal server error"), { status: 500 }),
+        ];
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 10)] });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(itemOf(store).message).toMatch(/did not answer properly/);
+        expect(itemOf(store).canResume).toBe(true);
+        await engine.resume("item-1");
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+    });
+});

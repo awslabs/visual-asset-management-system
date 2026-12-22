@@ -68,6 +68,8 @@ export interface PartUrlsForFilesResponse {
         urls?: PartUrl[];
         partSizeBytes?: number;
         truncated?: boolean;
+        nextToken?: string;
+        partsPresent?: number;
         error?: string;
     }[];
     pending?: { fileId: string; reason: string }[];
@@ -157,7 +159,7 @@ export const sessionApi = {
     /** Part URLs for several files in one call: `files` are `{ fileId, partNumbers }`. */
     partUrlsForFiles(
         sessionId: string,
-        files: { fileId: string; partNumbers: number[] }[],
+        files: { fileId: string; partNumbers?: number[]; missing?: boolean }[],
         signal?: AbortSignal
     ): Promise<PartUrlsForFilesResponse> {
         return paced(() =>

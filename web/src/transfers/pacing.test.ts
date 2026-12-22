@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { ApiPacer, MAX_API_RETRIES, RATE_SAFETY, pacedCall } from "./pacing";
+import { ApiPacer, MAX_API_RETRIES, MAX_TRANSIENT_RETRIES, RATE_SAFETY, pacedCall } from "./pacing";
 
 function clock() {
     let now = 0;
@@ -120,5 +120,57 @@ describe("pacedCall", () => {
             status: 403,
         });
         expect(call).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("pacedCall transient errors (S6-D12)", () => {
+    const failure = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status });
+
+    it.each([500, 502, 504])(
+        "asks again after a transient %i with a jittered backoff",
+        async (status) => {
+            const c = clock();
+            const pacer = new ApiPacer({ now: c.now, sleep: c.sleep });
+            const call = jest
+                .fn()
+                .mockRejectedValueOnce(failure(status))
+                .mockResolvedValueOnce("ok");
+            expect(await pacedCall(pacer, call, { sleep: c.sleep, random: () => 0.5 })).toBe("ok");
+            expect(call).toHaveBeenCalledTimes(2);
+            expect(c.slept.some((ms) => ms >= 1000 && ms <= 30000)).toBe(true);
+        }
+    );
+
+    it("asks again after a dropped connection", async () => {
+        const c = clock();
+        const pacer = new ApiPacer({ now: c.now, sleep: c.sleep });
+        const call = jest
+            .fn()
+            .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+            .mockResolvedValueOnce("ok");
+        expect(await pacedCall(pacer, call, { sleep: c.sleep, random: () => 0 })).toBe("ok");
+    });
+
+    it.each([400, 401, 403, 404, 409, 410, 422])(
+        "does not retry a final %i answer",
+        async (status) => {
+            const c = clock();
+            const pacer = new ApiPacer({ now: c.now, sleep: c.sleep });
+            const call = jest.fn().mockRejectedValue(failure(status));
+            await expect(pacedCall(pacer, call, { sleep: c.sleep })).rejects.toMatchObject({
+                status,
+            });
+            expect(call).toHaveBeenCalledTimes(1);
+        }
+    );
+
+    it("gives up after a bounded number of tries and passes the error on, so the item can end resumable", async () => {
+        const c = clock();
+        const pacer = new ApiPacer({ now: c.now, sleep: c.sleep });
+        const call = jest.fn().mockRejectedValue(failure(500));
+        await expect(
+            pacedCall(pacer, call, { sleep: c.sleep, random: () => 0 })
+        ).rejects.toMatchObject({ status: 500 });
+        expect(call).toHaveBeenCalledTimes(MAX_TRANSIENT_RETRIES + 1);
     });
 });

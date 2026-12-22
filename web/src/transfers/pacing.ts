@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { isNetworkFailure } from "../services/networkFailure";
 import { fullJitterDelay } from "./retry";
 
 /** The server's advertised client rate is used at this share, to leave room for other callers. */
@@ -10,6 +11,8 @@ export const RATE_SAFETY = 0.8;
 export const DEFAULT_REQUESTS_PER_SECOND = 5;
 /** API attempts after the first one when the server answers 429 or 503. */
 export const MAX_API_RETRIES = 10;
+/** Attempts after the first one for a transient 500, 502, 504 or network error. */
+export const MAX_TRANSIENT_RETRIES = 4;
 const MAX_SLOWDOWN = 8;
 
 export interface PacerOptions {
@@ -89,12 +92,16 @@ function statusOf(error: unknown): number {
  * Run an API call at the pacer's pace. A 429 or 503 waits for the server's Retry-After (at least a
  * jittered backoff) and asks again, up to MAX_API_RETRIES times; any other error passes through.
  */
+/** Answers that are worth asking again for a call that is safe to repeat. Other 4xx answers are final. */
+const TRANSIENT_STATUSES = [500, 502, 504];
+
 export async function pacedCall<T>(
     pacer: ApiPacer,
     call: () => Promise<T>,
     options: { sleep?: (ms: number) => Promise<void>; random?: () => number } = {}
 ): Promise<T> {
     const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    let transient = 0;
     for (let attempt = 1; ; attempt++) {
         await pacer.take();
         try {
@@ -103,6 +110,15 @@ export async function pacedCall<T>(
             return result;
         } catch (error) {
             const status = statusOf(error);
+            // A transient server error or a dropped connection: every call of the queue can be repeated
+            // (creates carry a client request id, registers and completes are idempotent). A few tries
+            // with a jittered backoff, then the item ends Failed and resumable.
+            if (TRANSIENT_STATUSES.includes(status) || (status === 0 && isNetworkFailure(error))) {
+                transient += 1;
+                if (transient > MAX_TRANSIENT_RETRIES) throw error;
+                await sleep(fullJitterDelay(transient, options.random));
+                continue;
+            }
             if ((status !== 429 && status !== 503) || attempt > MAX_API_RETRIES) throw error;
             const retryAfter = Number((error as any)?.retryAfterMs) || 0;
             const wait = Math.max(retryAfter, fullJitterDelay(attempt, options.random));

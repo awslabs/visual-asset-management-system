@@ -47,6 +47,8 @@ interface CompletionSets {
 const MULTI_FILE_MAX_PARTS = 8;
 /** Files per multi-file URL call (the server accepts 200). */
 const MULTI_FILE_CAP = 100;
+/** The most files the server takes in one several-files URL call. */
+const MULTI_FILE_SERVER_CAP = 200;
 const REGISTER_PASSES = 5;
 const UPLOAD_PASSES = 3;
 const FINALIZE_RETRIES = 24;
@@ -493,6 +495,13 @@ export class TransferEngine {
             // resumed; the files already stored are kept.
             item.message =
                 "The server is limiting requests right now. Choose Resume to continue; the files already sent are kept.";
+            this.setState(item, "failed");
+            return;
+        }
+        if (status >= 500 || (status === 0 && error instanceof TypeError)) {
+            // A transient server or network error that kept coming after the paced retries.
+            item.message =
+                "The server did not answer properly after several tries. Choose Resume to continue; the files already sent are kept.";
             this.setState(item, "failed");
             return;
         }
@@ -1081,6 +1090,9 @@ class PartFeed {
         private onFileExhausted: (file: TransferFile) => void
     ) {}
 
+    /** Set when the server refused the several-files route in missing mode; each file then asks alone. */
+    private missingBatchUnsupported = false;
+
     /** URLs fetched ahead for several small files in one call. */
     private prefetched = new Map<TransferFile, PartUrl[]>();
 
@@ -1171,9 +1183,67 @@ class PartFeed {
         }
     }
 
+    /** A resumed multi-part file whose missing parts can be asked for together with other files'. */
+    private missingBatchable(file: TransferFile): boolean {
+        return (
+            this.missingMode &&
+            !this.missingBatchUnsupported &&
+            file.state !== "changed" &&
+            !!file.fileId &&
+            (file.partCount ?? 0) > 1
+        );
+    }
+
+    /**
+     * Resume of many files: ask for the missing parts of up to `perCall` files (the server caps a call at
+     * 200) in one call, `{ fileId, missing: true }` each, instead of one call per file. A file the server
+     * answers only in part (a next token, or cut by the response budget) asks alone. A server that does not
+     * know the shape answers 400 or 422, and the feed goes back to one call per file.
+     */
+    private async prefetchMissingGroup(from: number): Promise<void> {
+        const group: TransferFile[] = [];
+        for (
+            let i = from;
+            i < this.files.length && group.length < Math.min(this.perCall, MULTI_FILE_SERVER_CAP);
+            i++
+        ) {
+            if (!this.missingBatchable(this.files[i])) break;
+            group.push(this.files[i]);
+        }
+        if (group.length < 2) return;
+        let response;
+        try {
+            response = await this.api.partUrlsForFiles(
+                this.sessionId,
+                group.map((file) => ({ fileId: file.fileId!, missing: true })),
+                this.signal
+            );
+        } catch (error) {
+            const status = (error as { status?: number })?.status;
+            if (status === 400 || status === 422) {
+                this.missingBatchUnsupported = true;
+                return;
+            }
+            throw error;
+        }
+        for (const answer of response.files ?? []) {
+            const file = group.find((candidate) => candidate.fileId === answer.fileId);
+            if (!file || answer.truncated || answer.nextToken || !answer.urls) continue;
+            if (answer.partsPresent !== undefined && file.partSizeBytes) {
+                file.partsDone = Math.max(file.partsDone, answer.partsPresent);
+                file.bytesDone = Math.max(
+                    file.bytesDone,
+                    Math.min(file.sizeBytes, answer.partsPresent * file.partSizeBytes)
+                );
+            }
+            this.prefetched.set(file, answer.urls);
+        }
+    }
+
     private async fetchWindow(file: TransferFile): Promise<void> {
-        if (!this.prefetched.has(file) && this.batchable(file)) {
-            await this.prefetchGroup(this.index);
+        if (!this.prefetched.has(file)) {
+            if (this.batchable(file)) await this.prefetchGroup(this.index);
+            else if (this.missingBatchable(file)) await this.prefetchMissingGroup(this.index);
         }
         const ready = this.prefetched.get(file);
         if (ready) {

@@ -35,6 +35,10 @@ export interface FakeServer {
     completeScript?: (ids: string[], call: number) => any[];
     /** The state the file list reports for a file (default UPLOADED). */
     fileStates: Record<string, string>;
+    /** The bodies of every several-files part URL call. */
+    multiRequests: { fileId: string; partNumbers?: number[]; missing?: boolean }[][];
+    /** Answer 400 to a several-files call that asks in missing mode, as a server that lacks it would. */
+    rejectMissingMulti?: boolean;
 }
 
 /** An in-memory server that follows the routes' response shapes. */
@@ -46,6 +50,7 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
         status: "OPEN",
         failNext: {},
         fileStates: {},
+        multiRequests: [],
         api: undefined as unknown as SessionApi,
     };
     const hit = async (name: string) => {
@@ -136,14 +141,22 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
         },
         partUrlsForFiles: async (
             _id: string,
-            list: { fileId: string; partNumbers: number[] }[]
+            list: { fileId: string; partNumbers?: number[]; missing?: boolean }[]
         ) => {
             await hit("partUrlsForFiles");
+            server.multiRequests.push(list);
+            if (server.rejectMissingMulti && list.some((entry) => entry.missing)) {
+                throw Object.assign(new Error("Validation error"), { status: 400 });
+            }
             return {
                 files: list.map((entry) => ({
                     fileId: entry.fileId,
                     partSizeBytes: PART,
-                    urls: entry.partNumbers.map((n) => ({
+                    ...(entry.missing ? { partsPresent: 0 } : {}),
+                    urls: (
+                        entry.partNumbers ??
+                        Array.from({ length: files.get(entry.fileId)!.parts }, (_v, i) => i + 1)
+                    ).map((n) => ({
                         partNumber: n,
                         url: `https://bucket.example/obj?X-Amz-Signature=secret${entry.fileId}${n}`,
                         contentLength: Math.min(
