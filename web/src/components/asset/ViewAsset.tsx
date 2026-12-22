@@ -39,6 +39,7 @@ import { useAllowedRoutes } from "../../features/orchestration/permissions/useAl
 import { routeDisabledReason } from "../../features/orchestration/permissions/routeDisabledReason";
 import { ASSET_TAB_QUERY_PARAM } from "../zipDownloads/zipDownloads";
 
+const DEFAULT_ASSET_TAB_ID = "file-manager";
 const ASSET_METADATA_ROUTE = "/database/{databaseId}/assets/{assetId}/metadata";
 const ASSET_UNARCHIVE_ROUTE = "/database/{databaseId}/assets/{assetId}/unarchiveAsset";
 const ASSET_PERMANENT_DELETE_ROUTE = "/database/{databaseId}/assets/{assetId}/deleteAsset";
@@ -93,6 +94,17 @@ export default function ViewAsset() {
         },
         [location.search, location.state, navigate]
     );
+
+    // The tab that is showing. Asset Metadata belongs to the File Manager tab and is hidden (not
+    // unmounted, so unsaved edits survive a tab switch) while another tab is active.
+    const [activeTabId, setActiveTabId] = useState<string>(
+        () => requestedTabId || DEFAULT_ASSET_TAB_ID
+    );
+    useEffect(() => {
+        setActiveTabId(requestedTabId || DEFAULT_ASSET_TAB_ID);
+        // A different asset opens on its File Manager unless the URL names a tab.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [assetId]);
 
     // State
     const [state, dispatch] = useReducer(assetDetailReducer, {
@@ -490,6 +502,7 @@ export default function ViewAsset() {
                                             onSelectedPathChange={handleSelectedPathChange}
                                             requestedTabId={requestedTabId}
                                             onTabChange={handleTabChange}
+                                            onActiveTabChange={setActiveTabId}
                                             onVersionsChanged={handleVersionsChanged}
                                             isDistributable={
                                                 assetLoaded
@@ -499,25 +512,32 @@ export default function ViewAsset() {
                                         />
 
                                         {/* Metadata - New MetadataV2 Component */}
-                                        <ErrorBoundary componentName="Metadata">
-                                            {databaseId && assetId && (
-                                                <MetadataContainer
-                                                    entityType="asset"
-                                                    entityId={assetId}
-                                                    databaseId={databaseId}
-                                                    mode="online"
-                                                    assetVersionId={selectedVersionId || undefined}
-                                                    readOnly={
-                                                        !!selectedVersionId ||
-                                                        !canWriteMetadata ||
-                                                        isArchived
-                                                    }
-                                                    canDelete={canDeleteMetadata}
-                                                    canAdd={canAddMetadata}
-                                                    canEdit={canEditMetadata}
-                                                />
-                                            )}
-                                        </ErrorBoundary>
+                                        <div
+                                            hidden={activeTabId !== DEFAULT_ASSET_TAB_ID}
+                                            data-testid="asset-metadata-section"
+                                        >
+                                            <ErrorBoundary componentName="Metadata">
+                                                {databaseId && assetId && (
+                                                    <MetadataContainer
+                                                        entityType="asset"
+                                                        entityId={assetId}
+                                                        databaseId={databaseId}
+                                                        mode="online"
+                                                        assetVersionId={
+                                                            selectedVersionId || undefined
+                                                        }
+                                                        readOnly={
+                                                            !!selectedVersionId ||
+                                                            !canWriteMetadata ||
+                                                            isArchived
+                                                        }
+                                                        canDelete={canDeleteMetadata}
+                                                        canAdd={canAddMetadata}
+                                                        canEdit={canEditMetadata}
+                                                    />
+                                                )}
+                                            </ErrorBoundary>
+                                        </div>
                                     </>
                                 )}
                             </SpaceBetween>

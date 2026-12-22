@@ -8,7 +8,7 @@ VAMS ships **29 built-in viewer plugins** across five categories: 14 in 3D, 5 in
 -   **Five viewers require `app.webUi.allowUnsafeEvalFeatures`** — Needle USD, the SuperSplat Editor, ThatOpen IFC BIM, the Robotics Data Viewer and the Online 3D Viewer for Rhinoceros 3D (`.3dm`). Their loaders use `eval`, so VAMS does not offer them at all when a deployment has not enabled that setting.
 -   **Two add-on viewers** appear only when their add-on is enabled, and one of them also requires `app.webUi.allowUnsafeEvalFeatures`; [Add-on viewers](#add-on-viewers) names them.
 -   **The GeoTIFF Map Viewer** appears only when the deployment enables location services (`LOCATIONSERVICES`).
--   **Three viewers** — the Parquet Table Viewer, the Time-Series Chart Viewer and the Image Set Viewer — appear only when the Asset Data Catalog add-on is enabled.
+-   **Three viewers** (the Time-Series Chart Viewer says above its chart that it reads the file itself, without the Data Catalog or a date filter) — the Parquet Table Viewer, the Time-Series Chart Viewer and the Image Set Viewer — appear only when the Asset Data Catalog add-on is enabled.
 
 The [master viewer table](#master-viewer-table) lists all 29; any other page quoting a viewer count is checked against this one. The count is the number of entries in `viewerConfig.json` (22) and `addonViewerConfig.json` (7); the Online 3D Viewer appears twice, once for the formats that need no `eval` and once for `.3dm`.
 

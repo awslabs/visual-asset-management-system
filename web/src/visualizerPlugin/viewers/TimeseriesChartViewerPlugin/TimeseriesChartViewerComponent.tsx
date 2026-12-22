@@ -18,6 +18,7 @@ import { createRangeReadBuffer } from "../ParquetTableViewerPlugin/rangeReadBuff
 import { ChartColumn, defaultSeriesColumn, defaultTimeColumn, isNumeric } from "./chartColumns";
 import { CHART_CONTROLS_STYLE, CHART_SELECT_STYLE, CHART_SURFACE_STYLE } from "./chartTheme";
 import TimeseriesChart from "./TimeseriesChart";
+import { isDataCatalogTabVisible } from "../../../addons/assetDataCatalog/dataCatalogStatusCache";
 
 /** The most rows read from a Parquet file for the chart. */
 export const MAX_CHART_ROWS = 200_000;
@@ -32,6 +33,59 @@ export const csvBytesNotice = (): string =>
     } MB, so the chart shows only the rows in the first ${MAX_CSV_BYTES / (1024 * 1024)} MB.`;
 export const rowsNotice = (): string =>
     `The chart shows only the first ${MAX_CHART_ROWS.toLocaleString()} rows.`;
+
+/** What the chart reads, so nobody mistakes it for a Data Catalog query. */
+export const SOURCE_LINE_FILE = (name: string): string =>
+    `File data: ${name}. This chart reads the file itself; the Data Catalog is not used and no date filter applies.`;
+export const SOURCE_LINE_DATASET =
+    "Files from a Data Catalog query. This chart reads each file itself; no date filter applies here.";
+export const QUERY_IN_CATALOG_LABEL = "Query this in the Data Catalog";
+
+/**
+ * The line above the chart naming its source. When the asset is catalogued, a link opens the
+ * asset's Data Catalog tab; the link comes from the add-on's own tab predicate (the API decides).
+ */
+const SourceLine: React.FC<{
+    text: string;
+    databaseId?: string;
+    assetId?: string;
+}> = ({ text, databaseId, assetId }) => {
+    const [catalogued, setCatalogued] = useState(false);
+    useEffect(() => {
+        let cancelled = false;
+        setCatalogued(false);
+        if (!databaseId || !assetId) return;
+        isDataCatalogTabVisible({ databaseId, assetId })
+            .then((visible) => {
+                if (!cancelled) setCatalogued(visible === true);
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [databaseId, assetId]);
+    return (
+        <div
+            data-testid="chart-source-line"
+            style={{ ...CHART_CONTROLS_STYLE, padding: "4px 8px", fontSize: "0.9em" }}
+        >
+            {text}
+            {catalogued && databaseId && assetId && (
+                <>
+                    {" "}
+                    <a
+                        href={`#/databases/${encodeURIComponent(
+                            databaseId
+                        )}/assets/${encodeURIComponent(assetId)}?tab=assetDataCatalog`}
+                        style={{ color: "inherit" }}
+                    >
+                        {QUERY_IN_CATALOG_LABEL}
+                    </a>
+                </>
+            )}
+        </div>
+    );
+};
 
 interface ChartData {
     columns: ChartColumn[];
@@ -396,6 +450,7 @@ const DatasetChartViewer: React.FC<ViewerPluginProps> = ({ datasetFiles }) => {
     if (!current || !source) return <div style={{ padding: "12px 16px" }}>No files</div>;
     return (
         <div style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%" }}>
+            <SourceLine text={SOURCE_LINE_DATASET} />
             {files.length > 1 && (
                 <div style={{ padding: "4px 8px" }}>
                     <label>
@@ -461,7 +516,18 @@ const SingleChartViewer: React.FC<ViewerPluginProps> = ({
     }, [sourceKey]);
 
     if (!source) return <div style={{ padding: "12px 16px" }}>No file selected</div>;
-    return <ChartFile source={source} sourceKey={sourceKey} />;
+    return (
+        <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>
+            <SourceLine
+                text={SOURCE_LINE_FILE(assetKey?.split("/").pop() ?? "this file")}
+                databaseId={databaseId}
+                assetId={assetId}
+            />
+            <div style={{ flex: 1, minHeight: 0 }}>
+                <ChartFile source={source} sourceKey={sourceKey} />
+            </div>
+        </div>
+    );
 };
 
 const TimeseriesChartViewerComponent: React.FC<ViewerPluginProps> = (props) =>

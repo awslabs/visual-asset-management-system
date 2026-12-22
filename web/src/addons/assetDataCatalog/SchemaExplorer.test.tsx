@@ -150,4 +150,21 @@ describe("SchemaExplorer", () => {
         fireEvent.click(buttons[0]);
         expect(onSelectTable).toHaveBeenCalledWith("readings");
     });
+
+    test("the button of the selected table is not disabled, so it can still switch views", () => {
+        const onSelectTable = jest.fn();
+        render(
+            <SchemaExplorer
+                tables={[readings]}
+                onSelectTable={onSelectTable}
+                selectedTable="file_index"
+            />
+        );
+        expandAll();
+        for (const button of screen.getAllByRole("button", { name: "Query this table" })) {
+            expect(button).not.toBeDisabled();
+        }
+        fireEvent.click(screen.getAllByRole("button", { name: "Query this table" })[1]);
+        expect(onSelectTable).toHaveBeenCalledWith("file_index");
+    });
 });

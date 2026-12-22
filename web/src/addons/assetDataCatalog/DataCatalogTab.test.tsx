@@ -61,7 +61,20 @@ const status = (over: Record<string, unknown> = {}) => ({
     ...over,
 });
 
-const renderTab = (disconnected = false) =>
+/** Opens the Overview view, where the status fields and Reprocess are, when it is not showing. */
+const openOverview = () => {
+    const overview = screen.queryAllByText("Overview")[0];
+    if (overview) fireEvent.click(overview);
+};
+
+/** Renders the tab and opens Overview (a ready catalog with data tables opens on Query). */
+const renderTab = (disconnected = false) => {
+    const result = renderTabOnDefaultView(disconnected);
+    openOverview();
+    return result;
+};
+
+const renderTabOnDefaultView = (disconnected = false) =>
     render(
         <BucketDisconnectedContext.Provider value={disconnected}>
             <DataCatalogTab databaseId="db1" assetId="a1" assetName="asset" isActive={true} />
@@ -160,9 +173,10 @@ describe("empty state", () => {
         expect(screen.getByText("No data tables")).toBeTruthy();
         expect(
             screen.getByText(
-                "This asset has no file that Asset Data Catalog reads as a table. The file_index table below lists its files and can be queried."
+                "This asset has no file that Asset Data Catalog reads as a table. The file_index table lists its files and can be queried."
             )
         ).toBeTruthy();
+        fireEvent.click(screen.getAllByText("Tables")[0]);
         expect((await screen.findAllByText("file_index")).length).toBeGreaterThan(0);
         expect(document.querySelector('[class*="awsui_type-error"]')).toBeNull();
         expect(screen.queryByText(/directly at the root/)).toBeNull();
@@ -180,6 +194,7 @@ describe("empty state", () => {
                 "2 data files sit directly at the root of this asset, and a file at the root never forms a table. Put the data files in a sub-folder of the asset, then reprocess."
             )
         ).toBeTruthy();
+        fireEvent.click(screen.getAllByText("Tables")[0]);
         expect((await screen.findAllByText("file_index")).length).toBeGreaterThan(0);
     });
 
@@ -199,15 +214,17 @@ describe("links and controls", () => {
         seed();
         renderTab();
         expect(screen.getByRole("button", { name: "Reprocess" })).toBeTruthy();
-        const link = screen.getByRole("link", { name: "Query this database" });
+        const link = screen.getByRole("link", { name: "Search files across this database" });
         expect(link.getAttribute("href")).toBe("#/databases/db1/data-catalog");
     });
 
-    test("Query this database shows only when the web route is allowed", () => {
+    test("Search files across this database shows only when the web route is allowed", () => {
         seed();
         mockWebRoute.mockReturnValue(false);
         renderTab();
-        expect(screen.queryByRole("link", { name: "Query this database" })).toBeNull();
+        expect(
+            screen.queryByRole("link", { name: "Search files across this database" })
+        ).toBeNull();
         expect(mockWebRoute).toHaveBeenCalledWith(DATABASE_DATA_CATALOG_WEB_ROUTE);
     });
 });
@@ -494,5 +511,144 @@ describe("a non-distributable asset", () => {
         ).toBe(true);
         fireEvent.focus(button);
         expect(document.body.textContent).toContain("not distributable");
+    });
+});
+
+describe("views", () => {
+    test("a ready catalog with data tables opens on Query", async () => {
+        seed();
+        renderTabOnDefaultView();
+        await flush();
+        expect(screen.getByTestId("data-catalog-view-query")).toBeVisible();
+        expect(screen.queryByTestId("data-catalog-view-overview")).toBeNull();
+        expect(screen.getByText("Ready")).toBeTruthy();
+    });
+
+    test("a ready catalog with no data tables opens on Overview and offers Go to Query", async () => {
+        seed({ tables: [{ table: "file_index", source: "extract" }] });
+        renderTabOnDefaultView();
+        expect(screen.getByTestId("data-catalog-view-overview")).toBeTruthy();
+        expect(screen.queryByTestId("data-catalog-view-query")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Go to Query" }));
+        await flush();
+        expect(screen.getByTestId("data-catalog-view-query")).toBeVisible();
+    });
+
+    test.each(["building", "failed", "notEnabled", "deregistered"])(
+        "a %s catalog opens on Overview and its Tables and Query views are closed",
+        (catalogStatus) => {
+            seed({ catalogStatus });
+            renderTabOnDefaultView();
+            expect(screen.getByTestId("data-catalog-view-overview")).toBeTruthy();
+            expect(screen.queryByTestId("data-catalog-view-query")).toBeNull();
+            expect(screen.getByText(/Tables and Query/)).toBeTruthy();
+        }
+    );
+
+    test("switching views keeps the query view mounted", async () => {
+        seed();
+        renderTabOnDefaultView();
+        await flush();
+        fireEvent.click(screen.getAllByText("Tables")[0]);
+        await flush();
+        expect(screen.getByTestId("data-catalog-view-query")).not.toBeVisible();
+        expect(screen.getByTestId("data-catalog-view-tables")).toBeVisible();
+        fireEvent.click(screen.getAllByText("Overview")[0]);
+        expect(screen.getByTestId("data-catalog-view-overview")).toBeTruthy();
+        fireEvent.click(screen.getAllByText("Query")[0]);
+        expect(screen.getByTestId("data-catalog-view-query")).toBeVisible();
+    });
+
+    test("a reprocess keeps the query view mounted, hidden, while the catalog builds", async () => {
+        mockReprocess.mockResolvedValue([true, { status: "queued" }]);
+        seed();
+        renderTabOnDefaultView();
+        await flush();
+        const queryView = screen.getByTestId("data-catalog-view-query");
+        fireEvent.click(screen.getAllByText("Overview")[0]);
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Reprocess" }));
+        });
+        await flush();
+        expect(screen.getByText("Building")).toBeTruthy();
+        expect(screen.getByTestId("data-catalog-view-query")).toBe(queryView);
+        expect(queryView).not.toBeVisible();
+    });
+
+    test("the keyboard moves between the views like any segmented control", async () => {
+        seed({ tables: [{ table: "file_index", source: "extract" }] });
+        renderTabOnDefaultView();
+        const overview = screen.getAllByRole("button", { name: "Overview" })[0];
+        overview.focus();
+        expect(document.activeElement).toBe(overview);
+        // Cloudscape segments are buttons: Enter and Space press the focused one.
+        const query = screen.getAllByRole("button", { name: "Query" })[0];
+        query.focus();
+        fireEvent.click(query);
+        await flush();
+        expect(screen.getByTestId("data-catalog-view-query")).toBeVisible();
+    });
+
+    test("Reprocess stays greyed with its reason for a role without the route", () => {
+        mockRoutes.mockReturnValue({
+            loading: false,
+            failed: false,
+            can: (_m: string, path: string) => path !== DATA_CATALOG_API_ROUTES.reprocess,
+        });
+        seed();
+        renderTab();
+        const button = screen.getByRole("button", { name: "Reprocess" });
+        expect(
+            button.hasAttribute("disabled") || button.getAttribute("aria-disabled") === "true"
+        ).toBe(true);
+    });
+});
+
+describe("schema reads", () => {
+    const { getAssetDataCatalogSchema } = jest.requireMock("./api/assetDataCatalogAPIService");
+
+    test("the schema is read once, however often the tab re-renders or the view changes", async () => {
+        seed();
+        const { rerender } = renderTabOnDefaultView();
+        await flush();
+        expect(getAssetDataCatalogSchema).toHaveBeenCalledTimes(1);
+
+        const again = (
+            <BucketDisconnectedContext.Provider value={false}>
+                <DataCatalogTab databaseId="db1" assetId="a1" assetName="asset" isActive={true} />
+            </BucketDisconnectedContext.Provider>
+        );
+        rerender(again);
+        rerender(again);
+        for (const name of ["Tables", "Overview", "Query", "Tables", "Query"]) {
+            fireEvent.click(screen.getAllByText(name)[0]);
+            await flush();
+        }
+        expect(getAssetDataCatalogSchema).toHaveBeenCalledTimes(1);
+    });
+
+    test("a status read that answers with the same generation reads no schema", async () => {
+        seed();
+        renderTabOnDefaultView();
+        await flush();
+        mockStatus.mockResolvedValue([true, status()]);
+        for (let i = 0; i < 3; i++) {
+            fireEvent.click(
+                screen.getByRole("button", { name: "Refresh the Data Catalog status" })
+            );
+            await flush();
+        }
+        expect(getAssetDataCatalogSchema).toHaveBeenCalledTimes(1);
+    });
+
+    test("a rebuild, which raises the generation, reads the schema once more", async () => {
+        seed();
+        renderTabOnDefaultView();
+        await flush();
+        mockStatus.mockResolvedValue([true, status({ generation: 4 })]);
+        fireEvent.click(screen.getByRole("button", { name: "Refresh the Data Catalog status" }));
+        await flush();
+        await flush();
+        expect(getAssetDataCatalogSchema).toHaveBeenCalledTimes(2);
     });
 });
