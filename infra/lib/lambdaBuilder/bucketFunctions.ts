@@ -8,6 +8,7 @@ import * as apigateway from "aws-cdk-lib/aws-apigatewayv2";
 import * as path from "path";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import { Construct } from "constructs";
+import * as iam from "aws-cdk-lib/aws-iam";
 import { Duration, Stack } from "aws-cdk-lib";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
@@ -104,6 +105,84 @@ export function buildBucketService(
         ...BUCKET_REGISTRATION_TABLE_ACTIONS
     );
     storageResources.dynamo.databaseStorageTable.grant(fun, "dynamodb:GetItem");
+
+    // A status change asks the rules reconcile (storage stack) to rebuild the run-time ingest's event
+    // patterns: an asynchronous invoke of that one function. Its ARN serves as the function name
+    // (Lambda accepts either), so the API stack takes one value from storage for both.
+    const rulesFunction = storageResources.runtimeBucketIngest?.rulesFunction;
+    if (rulesFunction) {
+        fun.addEnvironment(RUNTIME_BUCKET_RULES_FUNCTION_ENV, rulesFunction.functionArn);
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                actions: ["lambda:InvokeFunction"],
+                resources: [rulesFunction.functionArn],
+            })
+        );
+    }
+
+    kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
+    setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    globalLambdaEnvironmentsAndPermissions(fun, config);
+    suppressCdkNagLambda(fun);
+    return fun;
+}
+
+/** The variable that names the rules reconcile function to its callers (backend
+ * common/runtimeBucketEvents.ENV_RULES_FUNCTION_NAME). */
+export const RUNTIME_BUCKET_RULES_FUNCTION_ENV = "RUNTIME_BUCKET_RULES_FUNCTION_NAME";
+
+/**
+ * The rules reconcile of the run-time ingest (`handlers/buckets/runtimeBucketRules.py`, storage stack;
+ * built only when app.assetBuckets.runtimeRegistration.enabled is true). It rewrites the pattern of every
+ * run-time ingest rule from the bucket table and, hourly, reports active run-time buckets whose EventBridge
+ * setting is off.
+ *
+ * - Reserved concurrency 1: runs are serialized, so two rebuilds never interleave (each reads the table
+ *   again, so the last one wins), and an invoke storm cannot take the account's concurrency.
+ * - `events:DescribeRule` and `events:PutRule` on the fixed rule ARNs of every Region only; `dynamodb:Scan`
+ *   on the bucket table only. No grant on any bucket: it reads a bucket's notification configuration
+ *   through the bucket policy that admits the deployment's read tag (the caller tags the role).
+ * - Outside the VPC, as the bucket table populator: it calls EventBridge and Amazon S3 in every Region of
+ *   app.assetBuckets.runtimeRegistration.regions.
+ * - The bucket table's name is given in its environment: the populator requests a run at the end of the
+ *   storage deploy, before the resource-name parameters are published.
+ */
+export function buildRuntimeBucketRulesFunction(
+    scope: Construct,
+    lambdaCommonBaseLayer: LayerVersion,
+    storageResources: storageResources,
+    config: Config.Config,
+    rulesEnvironment: string,
+    ruleArns: string[]
+): lambda.Function {
+    const fun = new lambda.Function(scope, "runtimeBucketRules", {
+        code: lambda.Code.fromAsset(path.join(__dirname, `../../../backend/backend`)),
+        handler: "handlers.buckets.runtimeBucketRules.lambda_handler",
+        runtime: LAMBDA_PYTHON_RUNTIME,
+        layers: [lambdaCommonBaseLayer],
+        timeout: Duration.minutes(5),
+        memorySize: Config.LAMBDA_MEMORY_SIZE,
+        reservedConcurrentExecutions: 1,
+        environment: {
+            RUNTIME_BUCKET_RULES: rulesEnvironment,
+            DEPLOYMENT_ACCOUNT_ID: Stack.of(scope).account,
+            S3_ASSET_BUCKETS_STORAGE_TABLE_NAME:
+                storageResources.dynamo.s3AssetBucketsStorageTable.tableName,
+        },
+    });
+
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            actions: ["dynamodb:Scan"],
+            resources: [storageResources.dynamo.s3AssetBucketsStorageTable.tableArn],
+        })
+    );
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            actions: ["events:DescribeRule", "events:PutRule"],
+            resources: ruleArns,
+        })
+    );
 
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);

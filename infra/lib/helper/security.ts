@@ -13,7 +13,7 @@ import * as Config from "../../config/config";
 import { Construct, IConstruct } from "constructs";
 import { Service, IAMArn } from "../helper/service-helper";
 import { NagPackSuppression, NagSuppressions } from "cdk-nag";
-import { CfnResource, Stack, Token } from "aws-cdk-lib";
+import { CfnResource, Stack, Tags, Token } from "aws-cdk-lib";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import * as s3AssetBuckets from "./s3AssetBuckets";
 import { readFileSync, rmSync } from "fs";
@@ -1345,6 +1345,36 @@ export function grantReadWritePermissionsToAllAssetBuckets(lambdaFunction: lambd
 
     // Add CDK Nag suppressions
     //suppressCdkNagErrorsByGrantReadWrite(lambdaFunction);
+}
+
+/** Principal tag a role carries to read the buckets registered at run time (the bucket policy admits it). */
+export const RUNTIME_BUCKET_READ_TAG_KEY = "vams:assetBucketsRead";
+/** Principal tag a role carries to write the buckets registered at run time (the bucket policy admits it). */
+export const RUNTIME_BUCKET_WRITE_TAG_KEY = "vams:assetBucketsWrite";
+/** The value of both access tags. */
+export const RUNTIME_BUCKET_ACCESS_TAG_VALUE = "true";
+
+/**
+ * Tags a role with the access tags of the buckets registered at run time (#1735): `vams:assetBucketsRead`,
+ * and `vams:assetBucketsWrite` as well for "readWrite". VAMS writes no IAM at run time: the bucket policy
+ * an administrator applies to a run-time bucket admits the deployment's roles by these tags together with
+ * `vams:stackname` (the core stack tags every resource of its nested stacks with it) and the account, so
+ * the role needs no identity grant on the bucket. A no-op when app.assetBuckets.runtimeRegistration is off,
+ * so a deployment without the switch synthesizes no new tag. With app.iamRoleConfig.useCustomVamsStackRoles
+ * VAMS creates no role and the tags must be on the pre-created roles (getConfig() warns).
+ */
+export function tagRuntimeBucketAccess(
+    role: iam.IRole | undefined,
+    access: "read" | "readWrite",
+    config: Config.Config
+): void {
+    if (!role || !Config.isRuntimeBucketsEnabled(config)) {
+        return;
+    }
+    Tags.of(role).add(RUNTIME_BUCKET_READ_TAG_KEY, RUNTIME_BUCKET_ACCESS_TAG_VALUE);
+    if (access === "readWrite") {
+        Tags.of(role).add(RUNTIME_BUCKET_WRITE_TAG_KEY, RUNTIME_BUCKET_ACCESS_TAG_VALUE);
+    }
 }
 
 /**

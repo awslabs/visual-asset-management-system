@@ -123,6 +123,27 @@ export function buildCreateAssetFunction(
         );
     }
 
+    // An asset of a bucket registered at run time (#1735) asks the shared run-time created queue to import
+    // its files (createAsset.sync_created_queue_url). The URL is the one value taken from the storage stack;
+    // the send grant names that one queue by its fixed name.
+    const runtimeIngest = storageResources.runtimeBucketIngest;
+    if (runtimeIngest) {
+        fun.addEnvironment(
+            "RUNTIME_BUCKET_SYNC_CREATED_QUEUE_URL",
+            runtimeIngest.createdQueue.queueUrl
+        );
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                actions: ["sqs:SendMessage"],
+                resources: [
+                    `arn:${Service.Partition()}:sqs:${config.env.region}:${config.env.account}:${
+                        runtimeIngest.createdQueueName
+                    }`,
+                ],
+            })
+        );
+    }
+
     suppressCdkNagErrorsByGrantReadWrite(scope);
 
     return fun;

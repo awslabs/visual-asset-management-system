@@ -10,7 +10,7 @@ import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as iam from "aws-cdk-lib/aws-iam";
 import { Duration } from "aws-cdk-lib";
-import { Construct } from "constructs";
+import { Construct, IConstruct } from "constructs";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as path from "path";
 import { LAMBDA_MEMORY_SIZE, LAMBDA_PYTHON_RUNTIME } from "../../../../config/config";
@@ -278,4 +278,36 @@ export function createPopulateS3AssetBucketsTableCustomResource(
     }
 
     return customResource;
+}
+
+/**
+ * With run-time bucket registration on (#1735): the populator asks the rules reconcile to rebuild the
+ * run-time ingest's event patterns at the end of every deploy (backend
+ * crPopulateS3AssetBucketsTable.request_rules_reconcile_after_deploy). A deploy that changes a rule's
+ * definition makes AWS CloudFormation write the rule with its template pattern, the sentinel, so the
+ * bucket names the reconcile wrote are gone until it runs again; the request restores them in the same
+ * deploy, and it also takes an adopted bucket out of the patterns. The custom resource depends on the
+ * deployment Region's rules, so it runs after CloudFormation has written them (the other Regions' rules are
+ * in the cross-Region stacks, which deploy before this one). The function name comes from the
+ * populator's environment (same stack); the invoke grant names that one function.
+ */
+export function connectPopulatorToRulesReconcile(
+    scope: Construct,
+    id: string,
+    rulesFunction: lambda.IFunction,
+    rules: IConstruct[]
+): void {
+    const populator = scope.node.findChild(`${id}Lambda`) as lambda.Function;
+    const customResource = scope.node.findChild(id);
+    populator.addEnvironment("RUNTIME_BUCKET_RULES_FUNCTION_NAME", rulesFunction.functionName);
+    populator.addToRolePolicy(
+        new iam.PolicyStatement({
+            actions: ["lambda:InvokeFunction"],
+            resources: [rulesFunction.functionArn],
+            effect: iam.Effect.ALLOW,
+        })
+    );
+    for (const rule of rules) {
+        customResource.node.addDependency(rule);
+    }
 }

@@ -360,7 +360,9 @@ backend/
 │   │   ├── buckets/crPopulateS3AssetBucketsTable.py # deploy-time custom resource (storage stack): writes the
 │   │   │                                           #   configured registration rows (matching, merge write, retire,
 │   │   │                                           #   overlap and non-empty guards); was inline Python in the construct;
-│   │   │                                           #   requests a rules rebuild after an adoption (switch on)
+│   │   │                                           #   requests a rules rebuild at the end of every Create/Update
+│   │   │                                           #   (switch on): restores patterns a rule update reset
+│   │   │                                           #   and drops adopted buckets
 │   │   ├── buckets/runtimeBucketRules.py           # rules reconcile of the run-time ingest (storage stack, reserved
 │   │   │                                           #   concurrency 1): rebuilds the fixed EventBridge rules' bucket lists
 │   │   │                                           #   from the table (pending/active run-time rows, 25 a rule, sentinel

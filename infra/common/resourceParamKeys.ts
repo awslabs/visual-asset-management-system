@@ -108,6 +108,11 @@ export const RESOURCE_PARAM_KEYS = {
         // resource-name resolver (it cannot take the name as an environment variable: the engine
         // references it).
         largeObjectCopyEngine: "lambdaFunctions/largeObjectCopyEngine",
+        // The rules reconcile of the run-time bucket ingest (#1735), published by the storage stack
+        // only when app.assetBuckets.runtimeRegistration.enabled is true; resolved by the bucket
+        // routes through the backend resource-name resolver (backend common/runtimeBucketEvents.py
+        // RULES_FUNCTION_RESOURCE_KEY), whose callers also get it as an environment variable.
+        runtimeBucketRules: "lambdaFunctions/runtimeBucketRules",
     },
     // Integration surface an externally owned pipeline bridge stack resolves at deploy time
     integration: {

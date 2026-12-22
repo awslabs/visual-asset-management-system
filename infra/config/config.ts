@@ -7128,7 +7128,8 @@ export function crossRegionExternalBucketRegions(
  * on, addVpcEndpoints and addCrossRegionS3Endpoints on, not a context-only synth), otherwise none.
  * The VPC builder creates one endpoint per Region returned, and the isolated-subnet pipelines set
  * the same list on their vamsExecute Lambdas as the Regions an input may come from, so the two
- * cannot drift apart.
+ * cannot drift apart. With app.assetBuckets.runtimeRegistration on, the Regions a bucket may be
+ * registered in at run time (`regions`) follow the external buckets' Regions, each once (#1735).
  */
 export function crossRegionS3EndpointRegions(config: ConfigPublic): string[] {
     const vpcConfig = config.app.useGlobalVpc;
@@ -7140,9 +7141,17 @@ export function crossRegionS3EndpointRegions(config: ConfigPublic): string[] {
     ) {
         return [];
     }
-    return crossRegionExternalBucketRegions(
-        config.app.assetBuckets.externalAssetBuckets,
-        config.env.region
+    const runtimeRegions = isRuntimeBucketsEnabled(config)
+        ? config.app.assetBuckets.runtimeRegistration?.regions ?? []
+        : [];
+    return Array.from(
+        new Set([
+            ...crossRegionExternalBucketRegions(
+                config.app.assetBuckets.externalAssetBuckets,
+                config.env.region
+            ),
+            ...runtimeRegions.filter((region) => region !== config.env.region),
+        ])
     );
 }
 

@@ -131,6 +131,8 @@ class ResourceParamKeys:
     VECTOR_REINDEXER_FUNCTION = "lambdaFunctions/vectorReindexer"
     IMPORT_GLOBAL_PIPELINE_WORKFLOW_FUNCTION = "lambdaFunctions/importGlobalPipelineWorkflow"
     LARGE_OBJECT_COPY_ENGINE_FUNCTION = "lambdaFunctions/largeObjectCopyEngine"
+    # Published only when app.assetBuckets.runtimeRegistration.enabled is true
+    RUNTIME_BUCKET_RULES_FUNCTION = "lambdaFunctions/runtimeBucketRules"
 
     # Integration surface resolved by externally owned pipeline bridge stacks
     INTEGRATION_ORCHESTRATION_BUS_ARN = "integration/orchestrationBusArn"

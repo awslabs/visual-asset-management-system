@@ -37,20 +37,34 @@ import { searchLambdasInVpc } from "../helper/searchPlacement";
 const FILE_UPLOAD_EVENT_SOURCE_SUFFIX = ".trigger.fileUpload";
 const FILE_UPLOAD_EVENT_DETAIL_TYPE = "asset.file.uploaded";
 
+/**
+ * A bucket sync function (`handlers/indexing/sqsBucketSync.py`, created or deleted events).
+ *
+ * With a bucket name it is the static path of one registration of the deployment configuration: it
+ * serves that bucket and prefix (`ASSET_BUCKET_NAME`, `ASSET_BUCKET_PREFIX`, `DEFAULT_DATABASE_ID`) and
+ * holds the grants on every configured asset bucket. Without one (`bucketName` undefined) it is one of
+ * the two shared functions of the buckets registered at run time (#1735): the three variables are left
+ * out, so the handler serves any active run-time registration, and no configured-bucket grant is added;
+ * the caller tags its role so the run-time buckets' policies admit it. With
+ * app.assetBuckets.runtimeRegistration on, every bucket sync function gets
+ * `RUNTIME_BUCKET_REGISTRATION_ENABLED=true` (the static path then drops the records of run-time rows
+ * and guards the sync ledger against a version the other path wrote); with it off, nothing changes.
+ */
 export function buildSqsBucketSyncFunction(
     scope: Construct,
     lambdaCommonBaseLayer: LayerVersion,
     storageResources: storageResources,
-    bucketName: string,
-    bucketPrefix: string,
-    defaultDatabaseId: string,
+    bucketName: string | undefined,
+    bucketPrefix: string | undefined,
+    defaultDatabaseId: string | undefined,
     handlerType: "created" | "deleted",
-    index: number,
+    index: number | string,
     config: Config.Config,
     vpc: ec2.IVpc,
     subnets: ec2.ISubnet[],
     rejectedQueue?: sqs.IQueue
 ): lambda.Function {
+    const staticPath = bucketName !== undefined;
     // Lambda's recursive-loop detection stays on (the default) for both directions: bucket sync writes
     // no object back to its bucket. The VAMS object tags it writes raise only s3:ObjectTagging events,
     // which no bucket notification subscribes to.
@@ -72,13 +86,20 @@ export function buildSqsBucketSyncFunction(
 
         environment: {
             FILE_INDEXER_SNS_TOPIC_ARN: storageResources.sns.fileIndexerSnsTopic.topicArn,
-            ASSET_BUCKET_NAME: bucketName,
-            ASSET_BUCKET_PREFIX: bucketPrefix,
-            DEFAULT_DATABASE_ID: defaultDatabaseId,
+            ...(staticPath
+                ? {
+                      ASSET_BUCKET_NAME: bucketName,
+                      ASSET_BUCKET_PREFIX: bucketPrefix ?? "",
+                      DEFAULT_DATABASE_ID: defaultDatabaseId ?? "",
+                  }
+                : {}),
             ORCHESTRATION_BUS_NAME: storageResources.eventBridge.orchestrationBus.eventBusName,
             ORCHESTRATION_EVENT_SOURCE_PREFIX: storageResources.eventBridge.eventSourcePrefix,
         },
     });
+    if (Config.isRuntimeBucketsEnabled(config)) {
+        fun.addEnvironment("RUNTIME_BUCKET_REGISTRATION_ENABLED", "true");
+    }
 
     storageResources.dynamo.assetFileMetadataStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.assetFileVersionHistoryStorageTable.grantReadWriteData(fun);
@@ -118,7 +139,9 @@ export function buildSqsBucketSyncFunction(
         })
     );
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    if (staticPath) {
+        grantReadWritePermissionsToAllAssetBuckets(fun);
+    }
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);

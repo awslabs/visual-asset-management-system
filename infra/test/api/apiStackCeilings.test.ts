@@ -623,6 +623,36 @@ describe("nested-stack CloudFormation Outputs ceiling", () => {
         ).toEqual([]);
     });
 
+    test.each(WORST_CASE_CELLS)(
+        "$name with run-time bucket registration on: no nested template is within 30 Outputs of the limit",
+        (cell) => {
+            // The run-time ingest (#1735) adds storage Outputs that only exist with the switch on (the
+            // rules reconcile's ARN for the bucket service, the run-time created queue's URL for
+            // createAsset). Same synth as the ApiBuilder3 budget test above.
+            const s = synthTemplate(cell.template, {
+                mutate: (c: any) => {
+                    cell.mutate(c);
+                    c.app.assetBuckets.runtimeRegistration = {
+                        enabled: true,
+                        regions: [],
+                        maxBuckets: 25,
+                    };
+                },
+                mutateKey: `${cell.name}-runtime-buckets-deployed-metadata`,
+                context: DEPLOYED_METADATA_CONTEXT,
+            });
+            const over = Object.entries(s.templates)
+                .map(([name, template]) => ({
+                    name,
+                    outputs: Object.keys((template as { Outputs?: object }).Outputs ?? {}).length,
+                }))
+                .filter((c) => c.outputs > OUTPUTS_THRESHOLD);
+            expect(
+                over.map((c) => `${c.name}: ${c.outputs} Outputs (threshold ${OUTPUTS_THRESHOLD})`)
+            ).toEqual([]);
+        }
+    );
+
     test("the storage stack is the one that governs this ceiling", () => {
         // Recorded so a future reader knows where the headroom actually is: if some other stack ever
         // overtakes it, the split reasoning above needs revisiting rather than the threshold raising.

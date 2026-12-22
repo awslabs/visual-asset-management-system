@@ -38,6 +38,10 @@ const LEGACY = size(RESOURCE_PARAM_KEYS.dynamoTablesLegacy);
 const S3 = size(RESOURCE_PARAM_KEYS.s3Buckets);
 const LOGS = size(RESOURCE_PARAM_KEYS.cloudwatchLogGroups);
 const LAMBDAS = size(RESOURCE_PARAM_KEYS.lambdaFunctions);
+// Published only with a switch the shipped configuration leaves off, so not in its total: the rules
+// reconcile of buckets registered at run time (app.assetBuckets.runtimeRegistration.enabled, #1735).
+const LAMBDAS_SWITCH_GATED = [RESOURCE_PARAM_KEYS.lambdaFunctions.runtimeBucketRules].length;
+const LAMBDAS_SHIPPED = LAMBDAS - LAMBDAS_SWITCH_GATED;
 const INTEGRATION = size(RESOURCE_PARAM_KEYS.integration);
 // `integration/workflowExecutionRoleArn` is published by ApiBuilder2, not through the registry.
 const INTEGRATION_LATE_BOUND = 1;
@@ -46,7 +50,7 @@ const WEB = size(RESOURCE_PARAM_KEYS.web);
 const LOCATION = size(RESOURCE_PARAM_KEYS.location);
 const DEPLOY_TIME = OPENSEARCH + WEB + LOCATION;
 const PUBLISHED_BY_REGISTRY = DYNAMO + LEGACY + S3 + LOGS + INTEGRATION - INTEGRATION_LATE_BOUND;
-const GRAND_TOTAL = PUBLISHED_BY_REGISTRY + INTEGRATION_LATE_BOUND + LAMBDAS + DEPLOY_TIME;
+const GRAND_TOTAL = PUBLISHED_BY_REGISTRY + INTEGRATION_LATE_BOUND + LAMBDAS_SHIPPED + DEPLOY_TIME;
 
 const AWS_RESOURCES = "documentation/docusaurus-site/docs/architecture/aws-resources.md";
 const DETAILS = "documentation/docusaurus-site/docs/architecture/details.md";
@@ -129,7 +133,9 @@ describe("architecture/details.md states the resource-name parameter counts", ()
                 DETAILS
             )
         ).toBe(INTEGRATION);
-        expect(documentedFigure(md, /(\d+) Lambda function names?;/, DETAILS)).toBe(LAMBDAS);
+        expect(documentedFigure(md, /(\d+) Lambda function names?;/, DETAILS)).toBe(
+            LAMBDAS_SHIPPED
+        );
         expect(documentedFigure(md, /(\d+) deploy-time values under/, DETAILS)).toBe(DEPLOY_TIME);
         expect(documentedFigure(md, /materializes (\d+) of them/, DETAILS)).toBe(
             PUBLISHED_BY_REGISTRY
