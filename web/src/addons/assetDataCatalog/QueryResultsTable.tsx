@@ -35,6 +35,10 @@ const TimeseriesChart = lazyWithRetry(
 );
 
 const PAGE_SIZE = 200;
+/** The page size the chart read asks for: the most the results route returns in one page. */
+export const CHART_PAGE_SIZE = 1000;
+/** The most rows a query can return, which bounds the chart read (10 pages of 1,000). */
+const CHART_ROW_CEILING = 10_000;
 export const OPEN_FILES_DENIED_MESSAGE =
     "You do not have permission to open the files of this query.";
 
@@ -70,6 +74,22 @@ const formatBytes = (bytes: number): string => {
     return `${value.toFixed(1)} ${units[unit]}`;
 };
 
+/** What the chart shows, and why it may be less than everything the data holds. */
+export function chartCaption(shown: number, limit: number | undefined, warnings: string[]): string {
+    const parts = [`Showing ${shown.toLocaleString("en-US")} rows of the query result.`];
+    if (limit !== undefined && shown >= limit) {
+        parts.push(
+            `The result is cut at the limit (${limit.toLocaleString(
+                "en-US"
+            )} rows). Narrow the time range to see more.`
+        );
+    }
+    if (warnings.includes("truncated:rows")) {
+        parts.push("Some rows were left out because the result was too large.");
+    }
+    return parts.join(" ");
+}
+
 interface Props {
     queryId: string;
     mode: string;
@@ -100,6 +120,12 @@ export default function QueryResultsTable({
     const [reading, setReading] = useState(false);
     const [openFiles, setOpenFiles] = useState(false);
     const [charting, setCharting] = useState(false);
+    // The rows the chart plots: the whole result, read page by page when it has more than one page.
+    const [chartRows, setChartRows] = useState<unknown[][]>([]);
+    const [chartLoading, setChartLoading] = useState(false);
+    const [chartStopped, setChartStopped] = useState<"cancelled" | "failed" | null>(null);
+    const [chartFailure, setChartFailure] = useState<string | undefined>();
+    const chartController = useRef<AbortController | null>(null);
     const controller = useRef<AbortController | null>(null);
     const [readAttempt, setReadAttempt] = useState(0);
 
@@ -109,7 +135,15 @@ export default function QueryResultsTable({
         setTokens([undefined]);
         setFailure(undefined);
         setCharting(false);
+        chartController.current?.abort();
+        setChartRows([]);
+        setChartLoading(false);
+        setChartStopped(null);
+        setChartFailure(undefined);
     }, [queryId]);
+
+    // Stop a chart read in flight when the table goes away.
+    useEffect(() => () => chartController.current?.abort(), []);
 
     useEffect(() => {
         if (pages[pageIndex]) return;
@@ -151,6 +185,65 @@ export default function QueryResultsTable({
     const warningCodes = Array.from(new Set([...(startWarnings ?? []), ...(page?.warnings ?? [])]));
     const hasNext = Boolean(page?.NextToken);
 
+    /**
+     * Reads the whole result for the chart. A one-page result is already loaded. Otherwise the
+     * pages come one at a time (1,000 rows each, from the start) until the rows run out, the user
+     * cancels, or a read fails; what was read so far is plotted.
+     */
+    const loadChartRows = async () => {
+        chartController.current?.abort();
+        const own = new AbortController();
+        chartController.current = own;
+        setChartStopped(null);
+        setChartFailure(undefined);
+        const first = pages[0];
+        if (first && !first.NextToken) {
+            setChartRows(first.rows);
+            return;
+        }
+        setChartLoading(true);
+        setChartRows([]);
+        let token: string | undefined;
+        let collected: unknown[][] = [];
+        for (let guard = 0; guard < CHART_ROW_CEILING / CHART_PAGE_SIZE + 2; guard++) {
+            const [ok, result] = await getDataCatalogQueryResults(
+                queryId,
+                { startingToken: token, pageSize: CHART_PAGE_SIZE },
+                { signal: own.signal }
+            );
+            if (own.signal.aborted) return;
+            if (!ok) {
+                // A refusal (403), a missing query (404) and a WAF block all stop the read.
+                setChartFailure((result as DataCatalogApiFailure).message);
+                setChartStopped("failed");
+                break;
+            }
+            const next = result as DataCatalogResultsPage;
+            collected = collected.concat(next.rows);
+            setChartRows(collected);
+            if (!next.NextToken) break;
+            token = next.NextToken;
+        }
+        setChartLoading(false);
+    };
+
+    const toggleChart = () => {
+        if (charting) {
+            chartController.current?.abort();
+            setChartLoading(false);
+            setCharting(false);
+            return;
+        }
+        setCharting(true);
+        void loadChartRows();
+    };
+
+    const cancelChartRead = () => {
+        chartController.current?.abort();
+        setChartLoading(false);
+        setChartStopped("cancelled");
+    };
+
     const download = () => {
         if (!page) return;
         const blob = new Blob([toCsv(columns, rows)], { type: "text/csv;charset=utf-8" });
@@ -178,12 +271,12 @@ export default function QueryResultsTable({
                     Download page as CSV
                 </Button>
                 <Button
-                    onClick={() => setCharting((shown) => !shown)}
+                    onClick={toggleChart}
                     disabled={!page || Boolean(failure) || columns.length < 2}
                     iconName="view-vertical"
                     ariaExpanded={charting}
                 >
-                    Chart
+                    Chart results
                 </Button>
                 {mode === "files" &&
                     (scope.assetId && bucketDisconnected ? (
@@ -223,11 +316,55 @@ export default function QueryResultsTable({
                 )}`}</Box>
             )}
             {charting && page && (
-                <div data-testid="data-catalog-results-chart" style={{ height: "360px" }}>
-                    <Suspense fallback={<StatusIndicator type="loading">Loading</StatusIndicator>}>
-                        <TimeseriesChart columns={columns} rows={rows} />
-                    </Suspense>
-                </div>
+                <SpaceBetween size="xs">
+                    <Box color="text-body-secondary" data-testid="data-catalog-chart-source">
+                        {scope.assetId
+                            ? `Source: Data Catalog table ${request.table} of this asset.`
+                            : `Source: the ${request.table} table of this database's Data Catalog.`}
+                    </Box>
+                    {chartLoading && (
+                        <SpaceBetween size="xs" direction="horizontal" alignItems="center">
+                            <StatusIndicator
+                                type="loading"
+                                data-testid="data-catalog-chart-progress"
+                            >
+                                {`Loading rows ${chartRows.length.toLocaleString(
+                                    "en-US"
+                                )} of up to ${(request.limit ?? CHART_ROW_CEILING).toLocaleString(
+                                    "en-US"
+                                )}`}
+                            </StatusIndicator>
+                            <Button onClick={cancelChartRead}>Cancel</Button>
+                        </SpaceBetween>
+                    )}
+                    {!chartLoading && (
+                        <Box color="text-body-secondary" data-testid="data-catalog-chart-caption">
+                            {chartCaption(chartRows.length, request.limit, warningCodes)}
+                        </Box>
+                    )}
+                    {chartStopped === "cancelled" && (
+                        <StatusIndicator type="warning">
+                            The read was stopped, so the chart shows only the rows read so far.
+                        </StatusIndicator>
+                    )}
+                    {chartStopped === "failed" && (
+                        <StatusIndicator type="error">
+                            {`The read stopped (${
+                                chartFailure ?? "the rows could not be read"
+                            }), so the chart shows only the rows read so far.`}
+                        </StatusIndicator>
+                    )}
+                    <div data-testid="data-catalog-results-chart" style={{ height: "360px" }}>
+                        <Suspense
+                            fallback={<StatusIndicator type="loading">Loading</StatusIndicator>}
+                        >
+                            <TimeseriesChart
+                                columns={columns}
+                                rows={chartRows.length > 0 ? chartRows : chartLoading ? [] : rows}
+                            />
+                        </Suspense>
+                    </div>
+                </SpaceBetween>
             )}
             <Table
                 variant="embedded"

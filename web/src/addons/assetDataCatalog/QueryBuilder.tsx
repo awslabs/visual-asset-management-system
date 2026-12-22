@@ -9,6 +9,7 @@ import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import Checkbox from "@cloudscape-design/components/checkbox";
+import DateRangePicker from "@cloudscape-design/components/date-range-picker";
 import ExpandableSection from "@cloudscape-design/components/expandable-section";
 import FormField from "@cloudscape-design/components/form-field";
 import Input from "@cloudscape-design/components/input";
@@ -27,6 +28,13 @@ import {
 } from "./constants";
 import type { DataCatalogScope } from "./DataCatalogPanel";
 import { renderDslPreview } from "./dslPreview";
+import {
+    TIME_RANGE_PICKER_STRINGS,
+    TIME_RANGE_RELATIVE_OPTIONS,
+    defaultTimeColumnPath,
+    timeColumnsOf,
+    timeRangeBounds,
+} from "./timeRange";
 import {
     DSL_BOUNDS,
     DslSerializationError,
@@ -221,6 +229,8 @@ export default function QueryBuilder({
     const currentTable = tables.find((t) => t.table === form.table);
     const columns = useMemo(() => columnMap(currentTable), [currentTable]);
     const columnList = useMemo(() => columnPaths(currentTable), [currentTable]);
+    const timeColumns = useMemo(() => timeColumnsOf(currentTable), [currentTable]);
+    const timeColumn = form.timeColumn || defaultTimeColumnPath(timeColumns);
     const { request, issues } = useMemo(() => formToRequest(form, tables), [form, tables]);
 
     let formJson = "";
@@ -238,6 +248,7 @@ export default function QueryBuilder({
         ...jsonIssues,
     ];
 
+    const timeRangeError = issues.find((issue) => issue.path === "where")?.message;
     const isAsset = scope.kind === "asset";
     const permissionReason = routeDisabledReason(
         loading,
@@ -339,6 +350,54 @@ export default function QueryBuilder({
                 </FormField>
                 {headerActions && <div style={{ alignSelf: "flex-end" }}>{headerActions}</div>}
             </SpaceBetween>
+
+            {timeColumns.length > 0 && (
+                <SpaceBetween size="s" direction="horizontal">
+                    <FormField
+                        label="Time range"
+                        description="Dates are in UTC. The end of the range is not included."
+                        errorText={timeRangeError}
+                    >
+                        <DateRangePicker
+                            value={form.timeRange ?? null}
+                            onChange={({ detail }) => update({ ...form, timeRange: detail.value })}
+                            relativeOptions={TIME_RANGE_RELATIVE_OPTIONS}
+                            isValidRange={(value) => {
+                                if (!value) return { valid: true };
+                                const bounds = timeRangeBounds(value, Date.now());
+                                return bounds && bounds.start < bounds.end
+                                    ? { valid: true }
+                                    : {
+                                          valid: false,
+                                          errorMessage: "The start must be before the end.",
+                                      };
+                            }}
+                            getTimeOffset={() => 0}
+                            rangeSelectorMode="default"
+                            i18nStrings={TIME_RANGE_PICKER_STRINGS}
+                            ariaLabel="Time range of the query"
+                            placeholder="All time"
+                            data-testid="data-catalog-time-range"
+                        />
+                    </FormField>
+                    {timeColumns.length > 1 && (
+                        <FormField label="Time column">
+                            <Select
+                                selectedOption={opt(timeColumn, timeColumn)}
+                                options={timeColumns.map((c) => opt(c.path, c.path))}
+                                onChange={({ detail }) =>
+                                    update({
+                                        ...form,
+                                        timeColumn: detail.selectedOption.value as string,
+                                    })
+                                }
+                                ariaLabel="Column the time range filters on"
+                                data-testid="data-catalog-time-column"
+                            />
+                        </FormField>
+                    )}
+                </SpaceBetween>
+            )}
 
             {form.mode === "rows" && (
                 <FormField label="Columns">
@@ -693,7 +752,7 @@ export default function QueryBuilder({
             <div>
                 <Button
                     variant="primary"
-                    onClick={() => onSubmit(request)}
+                    onClick={() => onSubmit(formToRequest(form, tables, Date.now()).request)}
                     disabled={runReason !== undefined}
                     disabledReason={runReason}
                 >

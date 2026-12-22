@@ -86,6 +86,47 @@ test.describe("Asset Data Catalog database page", () => {
         await expect(page.getByText("Advanced", { exact: true }).first()).toBeVisible();
     });
 
+    test("a time range is sent as one timeRange condition on the file index", async ({ page }) => {
+        const routes = await allowedApiRoutes(page);
+        test.skip(!routes, "The role's allowed API routes could not be read (no API context)");
+        test.skip(
+            !routeAllowed(routes!, "GET", SCHEMA_ROUTE),
+            "This role has no Data Catalog schema route"
+        );
+        test.skip(
+            !routeAllowed(routes!, "POST", "/addon/data-catalog/database/{databaseId}/queries"),
+            "This role may not start a database query"
+        );
+        const id = await firstDatabaseId(page);
+        test.skip(!id, "No database is listed for this role");
+
+        await gotoFresh(page, `/#/databases/${encodeURIComponent(id!)}/data-catalog`);
+        test.skip(!(await pageAllowed(page, /data catalog/i)), "This role may not open the page");
+        const picker = page.getByTestId("data-catalog-time-range");
+        await expect(picker).toBeVisible({ timeout: 30_000 });
+        await picker.click();
+        await page.getByRole("radio", { name: "Last 24 hours" }).check({ force: true });
+        await page.getByRole("button", { name: "Apply" }).click();
+
+        // Files mode needs no column choice, so Run is valid with the range alone.
+        await page.getByText("Advanced", { exact: true }).first().click();
+        await page.getByRole("button", { name: /Result type/ }).click();
+        await page.getByRole("option", { name: "Files" }).click();
+
+        // Whatever the query then does, the request carries the range; no result is asserted.
+        const sent = page.waitForRequest(
+            (request) =>
+                request.method() === "POST" &&
+                /\/data-catalog\/database\/[^/]+\/queries$/.test(request.url())
+        );
+        const run = page.getByRole("button", { name: "Run" });
+        await expect(run).toBeEnabled({ timeout: 30_000 });
+        await run.click();
+        const body = JSON.parse((await sent).postData() ?? "{}");
+        const where = body.where ?? body.query?.where;
+        expect(JSON.stringify(where)).toContain('"timeRange"');
+    });
+
     test("a role without the schema route gets the no-access panel", async ({ page }) => {
         const id = await firstDatabaseId(page);
         test.skip(!id, "No database is listed for this role");

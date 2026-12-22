@@ -89,9 +89,90 @@ describe("QueryResultsTable", () => {
         await view();
         expect(screen.queryByTestId("timeseries-chart")).toBeNull();
         await act(async () => {
-            fireEvent.click(screen.getByRole("button", { name: "Chart" }));
+            fireEvent.click(screen.getByRole("button", { name: "Chart results" }));
         });
         expect(await screen.findByTestId("timeseries-chart")).toHaveTextContent("ts,label:1");
+    });
+
+    test("Chart results reads every page of a result with more than one, 1,000 rows at a time", async () => {
+        mockResults.mockResolvedValueOnce(page({ NextToken: "t1" }));
+        await view({ request: { table: "t", mode: "rows", limit: 5000 } });
+        mockResults
+            .mockResolvedValueOnce(
+                page({
+                    rows: [
+                        ["1", "a"],
+                        ["2", "b"],
+                    ],
+                    NextToken: "t2",
+                })
+            )
+            .mockResolvedValueOnce(page({ rows: [["3", "c"]], NextToken: null }));
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Chart results" }));
+        });
+        expect(await screen.findByTestId("timeseries-chart")).toHaveTextContent("ts,label:3");
+        expect(mockResults).toHaveBeenCalledWith(
+            "q1",
+            { startingToken: undefined, pageSize: 1000 },
+            expect.anything()
+        );
+        expect(mockResults).toHaveBeenCalledWith(
+            "q1",
+            { startingToken: "t2", pageSize: 1000 },
+            expect.anything()
+        );
+        expect(screen.getByTestId("data-catalog-chart-caption")).toHaveTextContent(
+            "Showing 3 rows of the query result."
+        );
+        expect(screen.getByTestId("data-catalog-chart-source")).toHaveTextContent(
+            "Source: Data Catalog table t of this asset."
+        );
+    });
+
+    test("the chart caption says when the result was cut at the limit", async () => {
+        mockResults.mockResolvedValue(
+            page({
+                rows: [
+                    ["1", "a"],
+                    ["2", "b"],
+                ],
+            })
+        );
+        await view({ request: { table: "t", mode: "rows", limit: 2 } });
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Chart results" }));
+        });
+        expect(screen.getByTestId("data-catalog-chart-caption")).toHaveTextContent(
+            "The result is cut at the limit (2 rows). Narrow the time range to see more."
+        );
+    });
+
+    test("a failed chart read stops, says so and plots the rows read so far", async () => {
+        mockResults.mockResolvedValueOnce(page({ NextToken: "t1" }));
+        await view();
+        mockResults
+            .mockResolvedValueOnce(page({ rows: [["1", "a"]], NextToken: "t2" }))
+            .mockResolvedValueOnce([false, { status: 403, message: "Forbidden", blocked: false }]);
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Chart results" }));
+        });
+        expect(await screen.findByText(/The read stopped \(Forbidden\)/)).toBeInTheDocument();
+        expect(screen.getByTestId("timeseries-chart")).toHaveTextContent("ts,label:1");
+        // No further page is asked for after the refusal.
+        expect(mockResults).toHaveBeenCalledTimes(3);
+    });
+
+    test("Cancel stops the chart read", async () => {
+        mockResults.mockResolvedValueOnce(page({ NextToken: "t1" }));
+        await view();
+        mockResults.mockImplementation(() => new Promise(() => undefined));
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Chart results" }));
+        });
+        expect(screen.getByTestId("data-catalog-chart-progress")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(await screen.findByText(/The read was stopped/)).toBeInTheDocument();
     });
 
     test("an integer above 2^53 and a nanosecond timestamp keep every digit in the grid", async () => {
@@ -233,14 +314,14 @@ describe("QueryResultsTable", () => {
             { status: 503, message: "Service unavailable", blocked: false },
         ]);
         await view();
-        expect(screen.getByRole("button", { name: "Chart" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Chart results" })).toBeDisabled();
         fireEvent.click(screen.getByRole("button", { name: "Retry" }));
         await act(async () => {
             await Promise.resolve();
         });
-        expect(screen.getByRole("button", { name: "Chart" })).not.toBeDisabled();
+        expect(screen.getByRole("button", { name: "Chart results" })).not.toBeDisabled();
         await act(async () => {
-            fireEvent.click(screen.getByRole("button", { name: "Chart" }));
+            fireEvent.click(screen.getByRole("button", { name: "Chart results" }));
         });
         expect(await screen.findByTestId("timeseries-chart")).toBeInTheDocument();
     });

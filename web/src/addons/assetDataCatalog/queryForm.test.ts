@@ -94,3 +94,139 @@ describe("form and request", () => {
         expect(formToRequest(form, tables).issues[0].message).toBe("Enter a whole number.");
     });
 });
+
+describe("time range", () => {
+    const timed = [
+        {
+            table: "t",
+            columns: [
+                { name: "ts", type: "timestamp" },
+                { name: "other", type: "timestamp" },
+                { name: "day", type: "date" },
+                { name: "name", type: "string" },
+            ],
+        },
+    ];
+    const NOW = Date.parse("2026-12-22T12:00:00.000Z");
+    const withRange = (timeRange: any, timeColumn = "") => ({
+        ...emptyForm("t"),
+        timeRange,
+        timeColumn,
+    });
+
+    it("adds no predicate for all time", () => {
+        expect(formToRequest(emptyForm("t"), timed, NOW).request.where).toBeUndefined();
+    });
+
+    it("turns the last 24 hours into one timeRange on the first time column, counted from now", () => {
+        const form = withRange({ type: "relative", amount: 24, unit: "hour", key: "k" });
+        const { request } = formToRequest(form, timed, NOW);
+        expect(request.where).toEqual({
+            kind: "timeRange",
+            ref: { column: "ts" },
+            from: { kind: "timestamp", value: "2026-12-21T12:00:00.000Z" },
+            to: { kind: "timestamp", value: "2026-12-22T12:00:00.000Z" },
+        });
+    });
+
+    it("uses the chosen column and converts an absolute range to UTC", () => {
+        const form = withRange(
+            {
+                type: "absolute",
+                startDate: "2026-12-01T00:00:00+01:00",
+                endDate: "2026-12-02T00:00:00+01:00",
+            },
+            "other"
+        );
+        const where: any = formToRequest(form, timed, NOW).request.where;
+        expect(where.ref).toEqual({ column: "other" });
+        expect(where.from.value).toBe("2026-11-30T23:00:00.000Z");
+        expect(where.to.value).toBe("2026-12-01T23:00:00.000Z");
+    });
+
+    it("writes dates for a date column, and includes the whole end day", () => {
+        const form = withRange(
+            {
+                type: "absolute",
+                startDate: "2026-12-01T00:00:00+00:00",
+                endDate: "2026-12-03T10:00:00+00:00",
+            },
+            "day"
+        );
+        const where: any = formToRequest(form, timed, NOW).request.where;
+        expect(where.from).toEqual({ kind: "date", value: "2026-12-01" });
+        expect(where.to).toEqual({ kind: "date", value: "2026-12-04" });
+    });
+
+    it("is ANDed with the conditions, ahead of them", () => {
+        const form = withRange({ type: "relative", amount: 1, unit: "hour", key: "k" });
+        form.where.children.push({
+            id: "x",
+            type: "leaf",
+            kind: "null",
+            path: "name",
+            mapKey: "",
+            op: "eq",
+            text: "",
+            text2: "",
+            negate: false,
+        });
+        const where: any = formToRequest(form, timed, NOW).request.where;
+        expect(where.kind).toBe("and");
+        expect(where.args.map((a: any) => a.kind)).toEqual(["timeRange", "null"]);
+    });
+
+    it("says so when the table has no time column", () => {
+        const form = withRange({ type: "relative", amount: 1, unit: "hour", key: "k" });
+        expect(
+            formToRequest(form, [{ table: "t", columns: [{ name: "name", type: "string" }] }], NOW)
+                .issues.map((i) => i.message)
+                .join(" ")
+        ).toMatch(/no time column/);
+    });
+
+    it("refuses a range that ends before it starts", () => {
+        const form = withRange({
+            type: "absolute",
+            startDate: "2026-12-02T00:00:00+00:00",
+            endDate: "2026-12-01T00:00:00+00:00",
+        });
+        expect(
+            formToRequest(form, timed, NOW)
+                .issues.map((i) => i.message)
+                .join(" ")
+        ).toMatch(/start before/);
+    });
+
+    it("round-trips through the request, leaving the other conditions in the tree", () => {
+        const form = withRange(
+            {
+                type: "absolute",
+                startDate: "2026-12-01T00:00:00+00:00",
+                endDate: "2026-12-02T00:00:00+00:00",
+            },
+            "other"
+        );
+        form.where.children.push({
+            id: "y",
+            type: "leaf",
+            kind: "null",
+            path: "name",
+            mapKey: "",
+            op: "eq",
+            text: "",
+            text2: "",
+            negate: false,
+        });
+        const { request } = formToRequest(form, timed, NOW);
+        const back = requestToForm(request, timed);
+        expect(back.timeColumn).toBe("other");
+        expect(back.timeRange).toEqual({
+            type: "absolute",
+            startDate: "2026-12-01T00:00:00.000+00:00",
+            endDate: "2026-12-02T00:00:00.000+00:00",
+        });
+        expect(back.where.children).toHaveLength(1);
+        expect(formToRequest(back, timed, NOW).request.where).toEqual(request.where);
+    });
+});

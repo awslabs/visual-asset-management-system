@@ -370,3 +370,45 @@ describe("QueryBuilder", () => {
         expect(text).toContain("Limit: 7");
     });
 });
+
+describe("time range control", () => {
+    const timedTables = [
+        {
+            table: "readings",
+            source: "csv",
+            columns: [
+                { name: "ts", type: "timestamp" },
+                { name: "recorded", type: "timestamp" },
+                { name: "v", type: "double" },
+            ],
+        },
+    ];
+
+    it("is offered, closed to all time, for a table with a timestamp column", () => {
+        allow();
+        const { wrapper } = setup({ tables: timedTables, table: "readings" });
+        const picker = wrapper.findDateRangePicker();
+        expect(picker).toBeTruthy();
+        expect(screen.getByText("Time range")).toBeTruthy();
+    });
+
+    it("offers a choice of time column when the table has more than one", () => {
+        allow();
+        const { wrapper } = setup({ tables: timedTables, table: "readings" });
+        expect(optionLabels(wrapper, "Time column")).toEqual(["ts", "recorded"]);
+    });
+
+    it("is absent for a table with no timestamp or date column", () => {
+        allow();
+        const { wrapper } = setup();
+        expect(wrapper.findDateRangePicker()).toBeNull();
+        expect(screen.queryByText("Time range")).toBeNull();
+    });
+
+    it("keeps the result type, limit and request preview inside the closed Advanced section", () => {
+        allow();
+        setup();
+        expect(screen.getByText("Advanced")).toBeTruthy();
+        expect(screen.queryByText("Mode")).toBeNull();
+    });
+});
