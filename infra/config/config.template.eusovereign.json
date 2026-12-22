@@ -115,6 +115,20 @@
                 "batchTier": {
                     "enabled": false,
                     "maxMemoryGiB": 120
+                },
+                "nvidiaCadConverter": {
+                    "enabled": false,
+                    "enableAutoCadRevitInput": false,
+                    "cpuOnlyWithLicense": false,
+                    "useCodeBuild": false,
+                    "instanceTypes": [
+                        "g5.4xlarge",
+                        "g5.8xlarge",
+                        "g5.16xlarge",
+                        "g6.4xlarge",
+                        "g6.8xlarge",
+                        "g6.16xlarge"
+                    ]
                 }
             },
             "usePreview3dThumbnail": {

@@ -15,6 +15,11 @@ Understanding the branch model before you start saves a round of review comments
     including a fix you believe should ship as a hotfix.
 -   **`main`** holds the released, tagged versions. It is protected. **Nothing targets `main` directly** — not a feature,
     not a fix, not documentation.
+-   **`support/X.Y`** branches carry fixes for an older release line that is still supported (see the
+    [Support Policy](documentation/docusaurus-site/docs/additional/support-policy.md) and
+    [Release and Support Process](documentation/docusaurus-site/docs/developer/release-and-support-process.md)). Maintainers create them from the
+    last release of that line and port fixes to them from `development`. You do not open a pull request against a
+    `support/*` branch; open it against `development` and name the older line on the issue.
 -   **`release/X.Y.Z`** branches are release staging branches. They are created by the maintainers for major, minor, and
     hotfix releases, and they promote the candidate commits from `development`. You do not open a pull request against a
     `release/*` branch; the maintainers cherry-pick a merged `development` commit onto a release branch when a change is
@@ -29,7 +34,7 @@ your fork (feature/* or fix/*)  ->  pull request into `development`  ->  review 
                      then release to `main` (tagged) — you do not open PRs for these steps
 ```
 
-If you open a pull request against `main` or a `release/*` branch, a maintainer will ask you to change the base to
+If you open a pull request against `main`, a `release/*` branch or a `support/*` branch, a maintainer will ask you to change the base to
 `development`.
 
 ## Reporting Bugs/Feature Requests

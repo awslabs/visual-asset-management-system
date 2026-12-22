@@ -49,6 +49,18 @@ function positionOf(text: string | RegExp): number {
 }
 
 describe("WorkflowSystemConfigFields ordering", () => {
+    it("shows folder wildcards in the allow and exclude filter examples", () => {
+        render(<WorkflowSystemConfigFields {...(baseProps as any)} />);
+        expect(screen.getByLabelText("Add allow filter")).toHaveAttribute(
+            "placeholder",
+            expect.stringContaining("/models/*")
+        );
+        expect(screen.getByLabelText("Add exclude filter")).toHaveAttribute(
+            "placeholder",
+            expect.stringContaining("/drafts/*")
+        );
+    });
+
     it("renders the metadata toggles ABOVE the output destination", () => {
         render(<WorkflowSystemConfigFields {...(baseProps as any)} />);
         expect(positionOf("Metadata provided to pipelines")).toBeLessThan(

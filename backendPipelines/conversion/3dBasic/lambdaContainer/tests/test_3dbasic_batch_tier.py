@@ -48,6 +48,10 @@ def _load():
     module = importlib.util.module_from_spec(spec)
     with patch("boto3.client", MagicMock()), patch("boto3.resource", MagicMock()):
         spec.loader.exec_module(module)
+    # With VAMS_TASK_MEMORY_MIB set, convert_input_output's reaper kills every process of this user
+    # that started after the test run: the other commands of a shell pipeline (`pytest | tail`) and
+    # sibling test workers. These tests start no worker, so the reaper is given no process to reach.
+    module._STRAY_PROCESS_FILTER = lambda pid: False
     return module
 
 
@@ -523,6 +527,29 @@ class TestTheWorkerEnvironmentOnABatchTask:
         with patch.dict(os.environ, {"VAMS_TASK_MEMORY_MIB": "30720"}, clear=False):
             assert mod._in_lambda_environment() is True
 
+    @pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="the reaper reads /proc")
+    def test_a_loaded_module_reaps_no_process_the_test_did_not_start(self):
+        # The process a test run shares its user with and that started after it: the other end of
+        # `pytest | tail`, or a sibling test worker. The reaper must leave it running.
+        import subprocess
+        bystander = subprocess.Popen(["sleep", "30"])
+        try:
+            mod = _load()
+            reap = mod.reap_other_processes
+
+            def bounded(only=None, **kwargs):
+                # The real reaper, held to the bystander: if the module filter is lost, this test fails
+                # by stopping its own `sleep`, not by killing the other processes of the user.
+                return reap(only=lambda pid: pid == bystander.pid and (only is None or only(pid)), **kwargs)
+
+            with patch.object(mod, "reap_other_processes", bounded):
+                with patch.dict(os.environ, {"VAMS_TASK_MEMORY_MIB": "30720"}, clear=False):
+                    assert mod.reap_stray_processes() == []
+            assert bystander.poll() is None
+        finally:
+            bystander.kill()
+            bystander.wait()
+
 
 @pytest.mark.unit
 class TestFormatLimitsOfTheUsdWriter:
@@ -793,7 +820,7 @@ class TestDockerfileTargets:
 
     def test_the_stages(self):
         stages = self._stages()
-        assert list(stages) == ["assimp-builder", "base-with-code", "batch", "lambda"]
+        assert list(stages) == ["assimp-builder", "base-with-code", "batch", "batch-cad", "lambda"]
 
     def test_both_targets_descend_from_the_same_stage(self):
         stages = self._stages()

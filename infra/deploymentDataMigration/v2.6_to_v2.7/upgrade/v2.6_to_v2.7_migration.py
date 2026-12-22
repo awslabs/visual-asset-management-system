@@ -102,7 +102,8 @@ The v2.7 release introduces:
 
   9. The ``bucketsAndAssetLifecycleReport`` step (module ``buckets_asset_lifecycle_report.py``) reports, and
      changes nothing: disconnected bucket registrations, pipeline Lambda functions, assets bucket sync created
-     for files at a registration's root, asset ids with control characters and, on request, orphan folders.
+     for files at a registration's root, asset ids with control characters, assets located under temp-uploads/
+     in the asset bucket the deployment created and, on request, orphan folders.
 
   10. The ``auxBaseCollisionsReport`` step (module ``aux_base_collisions_report.py``, #2355) reports, and changes
      nothing: pairs of assets of one database in different buckets whose locations overlap, so they share
@@ -1435,8 +1436,10 @@ def run_bucket_registration_layouts_step(config: dict, args, base_param_prefix, 
 def run_buckets_asset_lifecycle_report_step(config: dict, args, base_param_prefix, profile, region, dry_run) -> int:
     """List the records that need a decision after the upgrade (disconnected bucket registrations, Lambda
     functions VAMS created for pipelines, empty assets bucket sync made for root files, asset IDs with control
-    characters, and with report_orphan_folders the folders left by failed asset creates). Report only: it writes
-    no row and no object, in a dry run and in a real run alike. Returns 0 unless a read failed."""
+    characters, assets located under temp-uploads/ in the asset bucket the deployment created, and with
+    report_orphan_folders the folders left by failed asset creates). Report only: it writes
+    no row and no object, in a dry run and in a real run alike. Returns 1 when a read failed, otherwise 2 when it
+    lists an asset located under temp-uploads/, otherwise 0."""
     step = buckets_asset_lifecycle_report.STEP
     try:
         resolve = make_resolver(config, base_param_prefix, profile, region)
@@ -1456,6 +1459,7 @@ def run_buckets_asset_lifecycle_report_step(config: dict, args, base_param_prefi
     session = _session(profile, region)
     dynamodb_client = session.client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
     lambda_client = session.client('lambda')
+    cloudformation_client = session.client('cloudformation')
     s3_client_for = buckets_asset_lifecycle_report.s3_client_factory(session, region)
 
     logger.info("=" * 80)
@@ -1470,7 +1474,8 @@ def run_buckets_asset_lifecycle_report_step(config: dict, args, base_param_prefi
     try:
         result = buckets_asset_lifecycle_report.run_report(
             dynamodb_client, s3_client_for, lambda_client, tables, output_dir,
-            report_orphan_folders=report_orphans, max_keys=max_keys, log=logger.info, now=start)
+            report_orphan_folders=report_orphans, max_keys=max_keys, log=logger.info, now=start,
+            cloudformation_client=cloudformation_client)
     except Exception as e:
         logger.error(f"{step} step failed: {e}. It changes nothing; run it again.")
         return 1
@@ -1480,6 +1485,12 @@ def run_buckets_asset_lifecycle_report_step(config: dict, args, base_param_prefi
         logger.info(f"  {line}")
     logger.info("=" * 80)
     return buckets_asset_lifecycle_report.exit_status(result)
+
+
+# The closing summary's line for a lifecycle report that lists an asset located under temp-uploads/ (its exit 2).
+# The wrappers match it, so keep the text in step with run_migration.sh and run_migration.ps1.
+STAGING_PREFIX_ASSET_OUTCOME = ('completed; it lists assets located under temp-uploads/ (stagingPrefixAsset), '
+                                'so the run exits 2: move their files out before deploying 2.8.0')
 
 
 #######################
@@ -4171,11 +4182,13 @@ Notes:
     workflow goes to workflowStateMachineLogging-<mode>-report-<UTC time>.jsonl in
     workflow_state_machine_logging_output_dir. It runs after archiveRouteConstraints under --steps all.
   - bucketsAndAssetLifecycleReport only reads (the S3 asset buckets, database, asset and pipeline tables, Amazon
-    S3 and AWS Lambda) and writes one report, bucketsAndAssetLifecycleReport-report-<UTC time>.jsonl in
-    buckets_asset_lifecycle_report_output_dir, so it needs no --execute and no confirmation, and a repeat gives
-    the same report. It lists the bucket registrations that left the configuration (with their databases and
-    asset counts), the Lambda functions VAMS created for pipelines, the empty assets bucket sync created for
-    files placed directly under a base prefix, asset IDs with control characters and, with
+    S3, AWS Lambda and AWS CloudFormation) and writes one report, bucketsAndAssetLifecycleReport-report-<UTC
+    time>.jsonl in buckets_asset_lifecycle_report_output_dir, so it needs no --execute and no confirmation, and
+    a repeat gives the same report. It lists the bucket registrations that left the configuration (with their
+    databases and asset counts), the Lambda functions VAMS created for pipelines, the empty assets bucket sync
+    created for files placed directly under a base prefix, asset IDs with control characters, the assets located
+    under temp-uploads/ in the asset bucket the deployment created (from 2.8.0 a lifecycle rule expires
+    everything there; run this step before deploying 2.8.0) and, with
     --report-orphan-folders, empty folders left by failed asset creates. It runs last of the bucket and workflow steps, after workflowStateMachineLogging, under
     --steps all and does not wait for the location steps.
   - auxBaseCollisionsReport only reads (the S3 asset buckets and asset tables) and writes one report,
@@ -4430,6 +4443,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
 
     exit_code = 0
+    staging_prefix_assets_listed = False
     outcomes: List[Tuple[str, str]] = []
     # A real run whose folder-keys step did not finish holds the steps that read every asset's location after
     # it: the two backfills bill Bedrock per file, so a re-run of that step would bill them again, and the
@@ -4574,15 +4588,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         if rc != 0:
             exit_code = rc
 
-    # Reads only (the S3 asset buckets, database, asset and pipeline tables, Amazon S3 and AWS Lambda), so it needs
-    # no confirmation and nothing holds it back.
+    # Reads only (the S3 asset buckets, database, asset and pipeline tables, Amazon S3, AWS Lambda and AWS
+    # CloudFormation), so it needs no confirmation and nothing holds it back. Its exit 2 (an asset located under
+    # temp-uploads/ is listed) is not a failure: the run ends 2 when no step failed.
     if run_lifecycle_report:
         logger.info("")
         logger.info("##### STEP: Buckets and asset lifecycle report #####")
         rc = run_buckets_asset_lifecycle_report_step(config, args, base_param_prefix, profile, region, dry_run)
-        _record('bucketsAndAssetLifecycleReport', rc)
-        if rc != 0:
-            exit_code = rc
+        if rc == buckets_asset_lifecycle_report.EXIT_STAGING_PREFIX_ASSET:
+            outcomes.append(('bucketsAndAssetLifecycleReport', STAGING_PREFIX_ASSET_OUTCOME))
+            staging_prefix_assets_listed = True
+        else:
+            _record('bucketsAndAssetLifecycleReport', rc)
+            if rc != 0:
+                exit_code = rc
 
     # Reads only (the S3 asset buckets and asset tables), so it needs no confirmation and nothing holds it back.
     if run_aux_collisions_report:
@@ -4688,6 +4707,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             exit_code = rc
 
     print_run_summary(outcomes, dry_run)
+    if exit_code == 0 and staging_prefix_assets_listed:
+        return buckets_asset_lifecycle_report.EXIT_STAGING_PREFIX_ASSET
     return exit_code
 
 

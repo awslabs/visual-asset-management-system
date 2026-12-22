@@ -34,6 +34,7 @@ interface Run {
     summary: string[];
     s3Writes: unknown[];
     scans: string[];
+    cloudFormationCalls: string[];
 }
 let results: { first: Run; second: Run; withOrphans: Run };
 
@@ -108,5 +109,11 @@ describe("bucketsAndAssetLifecycleReport", () => {
         expect(results.first.scans.sort()).toEqual(["a", "a", "a", "b", "b", "d", "p", "p"]);
         expect(results.second.lines).toEqual(results.first.lines);
         expect(results.first.exit).toBe(0);
+    });
+
+    test("reads AWS CloudFormation only when some asset's location is under temp-uploads/", () => {
+        expect(results.first.counts.stagingPrefixAsset).toBe(0);
+        expect(results.first.cloudFormationCalls).toEqual([]);
+        expect(results.withOrphans.cloudFormationCalls).toEqual([]);
     });
 });
