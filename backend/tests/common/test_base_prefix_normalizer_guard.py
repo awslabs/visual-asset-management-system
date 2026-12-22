@@ -41,6 +41,9 @@ REVIEWED: Dict[str, tuple] = {
     "handlers/assets/createAsset.py": (1, "passed to prefix_roots_overlap, which normalizes both prefixes"),
     "handlers/assets/uploadFile.py": (3, _OWN_DETAILS),
     "handlers/databases/databaseService.py": (2, "returned in bucket listings and responses as stored"),
+    "handlers/buckets/crPopulateS3AssetBucketsTable.py": (
+        2, "registration_pair passes it to canonical_prefix, the deploy's own pair form (a leading '/' kept, "
+           "#1735 parity test), and the adoption log line names the stored value; no key is built from it"),
     "handlers/indexing/crReindexer.py": (1, "passed to _process_bucket, which normalizes it before listing"),
     "handlers/osSemanticSearch/osAssetIndexer.py": (1, "stored on the search document as the bucket details hold it"),
     "handlers/osSemanticSearch/osFileIndexer.py": (1, "stored on the search document as the bucket details hold it"),

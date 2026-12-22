@@ -47,8 +47,9 @@ from customLogging.logger import safeLogger
 
 logger = safeLogger(service_name="PopulateS3AssetBucketsTable")
 
-# Initialize clients
-dynamodb = boto3.resource('dynamodb')
+# Initialize clients (Rule 6 retries; the CloudFormation status read below departs deliberately)
+retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
+dynamodb = boto3.resource('dynamodb', config=retry_config)
 s3_clients_by_region = {}
 
 SORT_KEY = 'bucketName:baseAssetsPrefix'
@@ -104,7 +105,7 @@ def s3_client_for_region(region):
     only on that Region's endpoint, so the client is built per Region and cached."""
     client = s3_clients_by_region.get(region)
     if client is None:
-        client = boto3.client('s3', region_name=region)
+        client = boto3.client('s3', region_name=region, config=retry_config)
         s3_clients_by_region[region] = client
     return client
 
