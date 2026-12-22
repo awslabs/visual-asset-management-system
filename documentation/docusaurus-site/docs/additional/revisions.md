@@ -49,6 +49,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Added:**
 
+-   **CLI trigger capability exclusions** — `vamscli workflow trigger set` takes `--exclude-asset-capability` (repeatable) and `--clear-exclude-asset-capabilities`; `trigger get` and `trigger list` show the list, and `--json-output` carries it. A set without either option keeps the stored list. (issue #2845)
 -   **Skip assets by capability on a trigger** — A `fileUpload` trigger accepts `excludeAssetCapabilities` (up to 16 capability ids). An upload to an asset that holds any of them does not fire the trigger and writes no skipped-execution record; the dispatcher counts it as `LaunchesExcludedByCapability`. A manual run is not affected, and no field behaves as before. The web trigger editor, the API documentation and the MCP trigger tool cover it. (issue #2844)
 -   **Add-on exclusions for system triggers** — Optional add-ons can contribute capability exclusions to named system workflows; each deploy re-asserts them while the add-on's feature is on and removes them when it is off. The field is read-only on system triggers through the API. (issue #2844)
 -   **Trigger dispatch metrics** — The file-upload trigger dispatcher reports files seen and resolved and launches started, refused by a concurrency lock, not dispatchable, excluded by capability and failed as Amazon CloudWatch metrics (namespace `VAMS/WorkflowTriggerDispatch`). Launch behaviour is unchanged. (issue #2843)
