@@ -4171,6 +4171,174 @@
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
             "reason": "transformers is held at 4.57.6 in the Hunyuan3D-2 image because the tencent/Hunyuan3D-2 checkpoint stores its Dinov2 image encoder under the transformers 4 key layout (attention.attention.query/key/value); transformers 5 renames those layers (attention.q_proj/k_proj/v_proj) and the checkpoint no longer loads. The fixed releases are 5.x only. Hunyuan3D-2 is off by default. Tracked in #1129; the entry is removed when the image can load the checkpoint on transformers 5.",
             "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/ci"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/conversion/3dBasic/lambdaContainer"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/conversion/coordinateTransform/container"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/cadStepAgent/container"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
+            "reason": "pillow 11.3.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/stable3dgen"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/step1x3d"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "pillow 12.3.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/triposr"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "pillow 12.3.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/genAi/videoSopBom/container"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/preview/3dThumbnail/container"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/preview/3dThumbnail/container/lambdaImage"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/simulation/isaacLabTraining/container"],
+            "reason": "pillow 12.3.0 is the version the digest-pinned Isaac Lab base image ships, which this project's lock keeps. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-137940",
+            "package": "pillow",
+            "projects": ["backendPipelines/system/genAiMetadata/containers/media"],
+            "reason": "pillow 13.0.0 is locked in this project. The advisory (GHSA-rr9w-vmjp-9cg9: ImageMath integer division and modulo can crash the process) affects every release up to and including 13.0.0, and no release fixes it yet. No VAMS code uses PIL.ImageMath; VAMS opens, converts and resizes images, so the worst case is a failed pipeline job. The entry is removed when a fixed Pillow release can be locked.",
+            "reviewBy": "2027-01-31"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
+            "reason": "transformers is held at 4.57.6 in the Hunyuan3D-2 image because the tencent/Hunyuan3D-2 checkpoint needs the transformers 4 key layout. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. Hunyuan3D-2 is off by default. #1874 tracks the dependency moves for the Hunyuan3D-2 image; this entry is removed with the move to transformers 5.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
+            "reason": "transformers 4.39.3 is the version the SAM 3D image installs today. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. SAM 3D is off by default. #1909 tracks the version bumps for the SAM 3D image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/stable3dgen"],
+            "reason": "transformers 4.46.3 is the version the Stable3DGen image installs today. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. Stable3DGen is off by default. #1863 tracks the version bumps for the Stable3DGen image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/step1x3d"],
+            "reason": "transformers 4.48.0 is the version the Step1X-3D image installs today. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. Step1X-3D is off by default. #1873 tracks the version bumps for the Step1X-3D image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "transformers 4.56.2 is the version the TRELLIS.2 image installs today. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. TRELLIS.2 is off by default. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/triposr"],
+            "reason": "transformers 4.35.0 is the version the TripoSR image installs today; TripoSR's requirements.txt pins transformers==4.35.0 exactly. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. TripoSR is off by default. #1864 tracks the version bumps for the TripoSR image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-145808",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "transformers is held at 4.51.3 because the GR00T model code imports names that transformers 4.52 and later removed. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
         }
     ]
 }
