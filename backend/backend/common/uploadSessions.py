@@ -91,6 +91,22 @@ COMPLETION_MODES = (COMPLETION_MODE_AUTO_MOVE, COMPLETION_MODE_HOLD)
 CHECKSUM_NONE = "none"
 # Client-facing algorithm name -> the S3 ChecksumAlgorithm value.
 CHECKSUM_ALGORITHMS = {"CRC32C": "CRC32C", "SHA-256": "SHA256"}
+# S3 ChecksumAlgorithm value -> the byte length of that checksum (its base64 form is sent by clients).
+CHECKSUM_BYTE_LENGTHS = {"CRC32C": 4, "SHA256": 32}
+
+
+def is_valid_part_checksum(algorithm: str, value: Any) -> bool:
+    """True when ``value`` is the standard base64 form of a checksum of the S3 ``algorithm`` (SHA256 or
+    CRC32C): canonical padding, exact byte length, no stray characters."""
+    expected = CHECKSUM_BYTE_LENGTHS.get(algorithm)
+    if not expected or not isinstance(value, str) or len(value) > 64:
+        return False
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (ValueError, TypeError):
+        return False
+    return len(raw) == expected and base64.b64encode(raw).decode("ascii") == value
+
 
 # The marker of a head record and of rate-limit counter items in the uploads table.
 HEAD_MARKER = "resumable"

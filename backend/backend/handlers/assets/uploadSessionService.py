@@ -853,15 +853,32 @@ def _ensure_multipart(req: Request, head: dict, item: dict) -> dict:
                           {"code": "RETRY"}, {"Retry-After": "1"}))
 
 
-def _presign_part(item: dict, head: dict, upload_id: str, part_number: int) -> str:
+MSG_PART_CHECKSUM = "A checksum session needs a valid checksum for each requested part"
+
+
+def _session_checksum_algorithm(head: dict) -> Optional[str]:
+    """The S3 checksum algorithm of the session (SHA256 or CRC32C), or None for a session without one."""
+    return us.CHECKSUM_ALGORITHMS.get(head.get("checksumAlgorithm", ""))
+
+
+def _checksums_valid(head: dict, checksums: Optional[Dict[int, str]]) -> bool:
+    """True when every checksum a request carries has the form of the session's algorithm."""
+    algorithm = _session_checksum_algorithm(head)
+    return all(us.is_valid_part_checksum(algorithm, value) for value in (checksums or {}).values())
+
+
+def _presign_part(item: dict, head: dict, upload_id: str, part_number: int,
+                  checksum: Optional[str] = None) -> str:
     params = {"Bucket": item["stagedBucket"], "Key": item["stagedKey"], "PartNumber": part_number,
               "UploadId": upload_id,
               # Signed, so a part larger or smaller than declared is refused by S3.
               "ContentLength": us.part_length(us.to_int(item["sizeBytes"]), us.to_int(item["partSizeBytes"]),
                                               part_number)}
-    algorithm = us.CHECKSUM_ALGORITHMS.get(head.get("checksumAlgorithm", ""))
-    if algorithm:
-        params["ChecksumAlgorithm"] = algorithm
+    algorithm = _session_checksum_algorithm(head)
+    if algorithm and checksum:
+        # The x-amz-checksum-<algorithm> header is signed with the client's value, so S3 refuses a part whose
+        # bytes do not hash to it, and the client must send exactly that header.
+        params[f"Checksum{algorithm}"] = checksum
     return s3.generate_presigned_url(ClientMethod="upload_part", Params=params, ExpiresIn=LIMITS.url_expiry_seconds)
 
 
@@ -981,6 +998,14 @@ def part_urls_for_file(req: Request, session_id: str, file_id: str, body: dict):
         return _error(400, "A part number is outside the file's parts", req.event,
                       {"partCount": us.to_int(item["partCount"])})
 
+    algorithm = _session_checksum_algorithm(session.head)
+    checksums = model.partChecksums or {}
+    if algorithm:
+        if not _checksums_valid(session.head, checksums):
+            return _error(400, MSG_PART_CHECKSUM, req.event, {"code": "PART_CHECKSUM_INVALID"})
+        if selected is not None and any(n not in checksums for n in selected):
+            return _error(400, MSG_PART_CHECKSUM, req.event, {"code": "PART_CHECKSUM_REQUIRED"})
+
     purpose = f"uploadSessionParts:{session_id}:{file_id}"
     next_token = None
     present = None
@@ -994,11 +1019,18 @@ def part_urls_for_file(req: Request, session_id: str, file_id: str, body: dict):
             next_token = pagingToken.issue_token({"from": cursor_after}, purpose)
     item = _ensure_multipart(req, session.head, item)
 
-    urls, left_out = _sign_parts(item, session.head, selected)
+    checksum_needed: List[int] = []
+    if algorithm:
+        # Missing mode picks the parts on the server: a part the client sent no checksum for is named, not signed.
+        checksum_needed = [n for n in selected if n not in checksums]
+        selected = [n for n in selected if n in checksums]
+    urls, left_out = _sign_parts(item, session.head, selected, checksums)
     response = {"fileId": file_id, "urls": urls, "expiresInSeconds": LIMITS.url_expiry_seconds,
                 "partCount": us.to_int(item["partCount"]), "partSizeBytes": us.to_int(item["partSizeBytes"])}
     if present is not None:
         response["partsPresent"] = present
+    if checksum_needed:
+        response["checksumNeeded"] = checksum_needed
     if left_out is not None:
         # The response budget cut the list: the client asks again from the first part left out.
         response["truncated"] = True
@@ -1014,13 +1046,14 @@ def part_urls_for_file(req: Request, session_id: str, file_id: str, body: dict):
     return success(body=response)
 
 
-def _sign_parts(item: dict, head: dict, part_numbers: List[int]) -> Tuple[List[dict], Optional[int]]:
+def _sign_parts(item: dict, head: dict, part_numbers: List[int],
+                checksums: Optional[Dict[int, str]] = None) -> Tuple[List[dict], Optional[int]]:
     """Presign the parts, stopping when the serialized size would pass the response budget.
     Returns (rows, first part number left out or None)."""
     rows: List[dict] = []
     used = 1024
     for number in part_numbers:
-        url = _presign_part(item, head, item["s3UploadId"], number)
+        url = _presign_part(item, head, item["s3UploadId"], number, (checksums or {}).get(number))
         cost = len(url) + us.URL_ROW_OVERHEAD_BYTES
         if used + cost > us.RESPONSE_BUDGET_BYTES:
             return rows, number
@@ -1036,6 +1069,13 @@ def part_urls_for_files(req: Request, session_id: str, body: dict):
     if session.status != us.SESSION_OPEN:
         return _error(409, us.MSG_NOT_OPEN, req.event, {"code": "SESSION_NOT_OPEN", "status": session.status})
     model = parse(body, model=MultiFilePartUrlsRequestModel)
+    if _session_checksum_algorithm(session.head):
+        for entry in model.files:
+            have = entry.partChecksums or {}
+            if not _checksums_valid(session.head, have):
+                return _error(400, MSG_PART_CHECKSUM, req.event, {"code": "PART_CHECKSUM_INVALID"})
+            if any(n not in have for n in entry.partNumbers):
+                return _error(400, MSG_PART_CHECKSUM, req.event, {"code": "PART_CHECKSUM_REQUIRED"})
     _rate_limit(req, "urls", req.user_id, LIMITS.api_calls_per_minute)
 
     def prepare(entry):
@@ -1075,7 +1115,8 @@ def part_urls_for_files(req: Request, session_id: str, body: dict):
         rows = []
         cut = False
         for number in sorted(set(entry.partNumbers)):
-            url = _presign_part(item, session.head, item["s3UploadId"], number)
+            url = _presign_part(item, session.head, item["s3UploadId"], number,
+                                (entry.partChecksums or {}).get(number))
             cost = len(url) + us.URL_ROW_OVERHEAD_BYTES
             if used + cost > us.RESPONSE_BUDGET_BYTES:
                 cut = True
