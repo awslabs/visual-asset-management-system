@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
+-   **Web** The Data Catalog capability description ends "so the files can be queried with Amazon Athena directly or through new capability features in the web, CLI, MCP, and API." ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Web** The asset page shows an asset's capabilities as badges beside its name (the first two, then a +N badge that lists all of them) instead of a Capabilities block in the details pane; the compliance badge is named "Compliance" for screen readers. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Workflows** A refused launch or re-run because a conflicting execution holds a lock now carries `code: "EXECUTION_LOCK_CONFLICT"` beside the unchanged `message` in its `400` body. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Pipelines** A pipeline that writes files into the output asset itself lists them in `execution.outputs.json` under its results prefix; each one appears on the execution as an output file of type `directWrite` (or `directWriteCopy`), shown as "Written directly" or "Copied unchanged" in a new Type column of the execution's output files. `execution.outputs.json` under the results prefix is a reserved name: a file of that name that is not a valid list is kept as an ordinary results file and the execution does not fail. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
