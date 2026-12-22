@@ -461,6 +461,71 @@ export const CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES: ReadonlyArray<{
     { vcpu: 16, memoryGiB: 120 },
 ];
 
+/**
+ * The instance types of the NVIDIA converter's GPU compute environment when the config names none. Each
+ * is a single-GPU NVIDIA instance whose memory covers one rung of the job ladder
+ * (CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES): 32 GiB (2xlarge), 64 GiB (4xlarge), 128 GiB (8xlarge) and
+ * 256 GiB (16xlarge, the fallback when an instance's usable memory falls just short of a rung). AWS
+ * Batch picks the cheapest listed type that fits a job. The GovCloud and EU Sovereign templates list the 4xlarge and
+ * larger types only.
+ */
+export const DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES: readonly string[] = [
+    "g5.2xlarge",
+    "g5.4xlarge",
+    "g5.8xlarge",
+    "g5.16xlarge",
+    "g6.2xlarge",
+    "g6.4xlarge",
+    "g6.8xlarge",
+    "g6.16xlarge",
+];
+
+/**
+ * Nominal memory in GiB of the accelerated instance types the native CAD converter can plausibly use. Used
+ * only to check that a configured list can run the largest job rung (see
+ * validateNvidiaCadConverterInstanceFitness). A g or p family type missing here is accepted with a warning.
+ * Mirrored in documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
+ */
+export const NVIDIA_CAD_CONVERTER_MEMORY_GIB_BY_INSTANCE_TYPE: Record<string, number> = {
+    "g4dn.xlarge": 16,
+    "g4dn.2xlarge": 32,
+    "g4dn.4xlarge": 64,
+    "g4dn.8xlarge": 128,
+    "g4dn.12xlarge": 192,
+    "g4dn.16xlarge": 256,
+    "g5.xlarge": 16,
+    "g5.2xlarge": 32,
+    "g5.4xlarge": 64,
+    "g5.8xlarge": 128,
+    "g5.12xlarge": 192,
+    "g5.16xlarge": 256,
+    "g5.24xlarge": 384,
+    "g5.48xlarge": 768,
+    "g6.xlarge": 16,
+    "g6.2xlarge": 32,
+    "g6.4xlarge": 64,
+    "g6.8xlarge": 128,
+    "g6.12xlarge": 192,
+    "g6.16xlarge": 256,
+    "g6.24xlarge": 384,
+    "g6.48xlarge": 768,
+    "g6e.xlarge": 32,
+    "g6e.2xlarge": 64,
+    "g6e.4xlarge": 128,
+    "g6e.8xlarge": 256,
+    "g6e.12xlarge": 384,
+    "g6e.16xlarge": 512,
+    "g6e.24xlarge": 768,
+    "g6e.48xlarge": 1536,
+};
+
+/** ECS registers about this share of an instance's nominal memory; the job ladder is sized to it. */
+export const NVIDIA_CAD_CONVERTER_REGISTERED_MEMORY_SHARE = 0.9375;
+
+/** The shape of an EC2 instance type name (family, a dot and a size), checked at synth. */
+export const NVIDIA_CAD_CONVERTER_INSTANCE_TYPE_PATTERN =
+    /^[a-z][a-z0-9-]*\d[a-z0-9-]*\.[a-z0-9]+$/;
+
 // ============================================================================================
 // Constants used only to check configuration
 //
@@ -1479,6 +1544,154 @@ export function resolveConversion3dBasicBatchTier(config: { app: any }): void {
                 " (the memory in GiB of the largest job the tier may start); got " +
                 JSON.stringify(tier.maxMemoryGiB) +
                 "."
+        );
+    }
+}
+
+/**
+ * Checks that the converter's GPU instance list can run the largest job `batchTier.maxMemoryGiB` allows.
+ * Throws when no listed type has the memory for that rung (jobs would wait in RUNNABLE until the state
+ * timeout) and for a type outside the g and p accelerated families (it cannot satisfy the one-GPU
+ * request). A g or p type missing from the memory table is accepted with a warning.
+ */
+export function validateNvidiaCadConverterInstanceFitness(
+    instanceTypes: string[],
+    maxMemoryGiB: number,
+    configPath: string
+): void {
+    const accelerated = /^(g|p)\d/;
+    const outside = instanceTypes.filter((type) => !accelerated.test(type));
+    if (outside.length > 0) {
+        throw new Error(
+            `Configuration Error: ${configPath} includes ${outside.join(
+                ", "
+            )}, which is outside the g and p GPU instance families. The converter job reserves one GPU, so AWS Batch can never place it there.`
+        );
+    }
+    const needed = maxMemoryGiB / NVIDIA_CAD_CONVERTER_REGISTERED_MEMORY_SHARE;
+    let fits = false;
+    for (const type of instanceTypes) {
+        const memory = NVIDIA_CAD_CONVERTER_MEMORY_GIB_BY_INSTANCE_TYPE[type];
+        if (memory === undefined) {
+            console.warn(
+                `Configuration Warning: ${configPath} includes ${type}, whose memory VAMS cannot verify. The largest job (${maxMemoryGiB} GiB) needs an instance of at least ${needed} GiB.`
+            );
+            fits = true;
+        } else if (memory >= needed) {
+            fits = true;
+        }
+    }
+    if (!fits) {
+        throw new Error(
+            `Configuration Error: ${configPath} has no instance type with the memory for the largest job (${maxMemoryGiB} GiB, batchTier.maxMemoryGiB), which needs an instance of at least ${needed} GiB. Add a larger type such as g5.8xlarge or lower batchTier.maxMemoryGiB; otherwise those jobs wait in RUNNABLE until the state timeout.`
+        );
+    }
+}
+
+/**
+ * The NVIDIA converter of the 3D Basic Conversion pipeline (issue 2852), the block
+ * `app.pipelines.useConversion3dBasic.nvidiaCadConverter`:
+ *
+ * - `enabled`: absent or null is false; any other value must be a JSON boolean. On, the pipeline gets AWS
+ *   Batch job definitions for the `batch-cad` image, which reads kernel and interchange CAD formats. It
+ *   runs only on the Batch tier, so it requires `batchTier.enabled`.
+ * - `enableAutoCadRevitInput`: absent or null is false; a JSON boolean otherwise. It extends the converter
+ *   with DWG, DXF and Revit, so it requires `enabled`.
+ * - `cpuOnlyWithLicense`: absent or null is false; a JSON boolean otherwise. Off, the converter runs on an
+ *   AWS Batch EC2 compute environment of NVIDIA GPU instances, because NVIDIA's terms license Omniverse
+ *   components to run on NVIDIA Platforms. On, it runs on CPU-only Fargate, which may need a licence from
+ *   NVIDIA (in VAMS's reading an enterprise licence), procured by the customer before this is turned on.
+ *   VAMS neither checks nor supplies the licence.
+ * - `useCodeBuild`: absent or null is false; a JSON boolean otherwise. On, the `batch-cad` image (about
+ *   2.4 GB) is built in AWS CodeBuild instead of on the deploying host.
+ * - `instanceTypes`: absent or null takes DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES; otherwise a
+ *   non-empty array of instance type names for the GPU compute environment. Ignored with `cpuOnlyWithLicense`.
+ *   With the converter enabled in GPU mode, at least one type must have the memory for the largest job
+ *   `batchTier.maxMemoryGiB` allows, and every type must be in the g or p families (an unlisted g or p type
+ *   is accepted with a warning).
+ *
+ * An absent block is all defaults. Every key is validated whatever `useConversion3dBasic.enabled` says, and
+ * has no effect while the pipeline is off. The block replaced the keys `enableNativeCadInput`,
+ * `enableAutoCadRevitInput` and `nativeCad` before any release: a config that still has one fails here and
+ * names the new key. There is no option to use a pre-built image repository for the `batch-cad` image.
+ *
+ * Call after resolveConversion3dBasicBatchTier, which supplies `batchTier`.
+ */
+export function resolveConversion3dBasicNvidiaCadConverter(config: { app: any }): void {
+    const block = config.app.pipelines.useConversion3dBasic;
+    const prefix = "app.pipelines.useConversion3dBasic.";
+    const renamed: Array<[string, string]> = [
+        ["enableNativeCadInput", "nvidiaCadConverter.enabled"],
+        ["enableAutoCadRevitInput", "nvidiaCadConverter.enableAutoCadRevitInput"],
+        ["nativeCad", "nvidiaCadConverter.useCodeBuild"],
+    ];
+    for (const [oldKey, newKey] of renamed) {
+        if (block[oldKey] !== undefined) {
+            throw new Error(
+                `Configuration Error: ${prefix}${oldKey} was replaced by ${prefix}${newKey}, ` +
+                    `inside the new ${prefix}nvidiaCadConverter block. Move the value and remove ${oldKey}.`
+            );
+        }
+    }
+    if (block.nvidiaCadConverter === undefined || block.nvidiaCadConverter === null) {
+        block.nvidiaCadConverter = {};
+    } else if (
+        typeof block.nvidiaCadConverter !== "object" ||
+        Array.isArray(block.nvidiaCadConverter)
+    ) {
+        throw new Error(
+            `Configuration Error: ${prefix}nvidiaCadConverter must be an object with enabled, enableAutoCadRevitInput, cpuOnlyWithLicense, useCodeBuild and instanceTypes. Leave it out to keep the converter off.`
+        );
+    }
+    const converter = block.nvidiaCadConverter;
+    const readBoolean = (key: string): boolean => {
+        const value = converter[key];
+        if (value === undefined || value === null) {
+            converter[key] = false;
+            return false;
+        }
+        if (typeof value !== "boolean") {
+            throw new Error(
+                `Configuration Error: ${prefix}nvidiaCadConverter.${key} must be true or false (a JSON boolean). Leave it out to keep it off.`
+            );
+        }
+        return value;
+    };
+    const enabled = readBoolean("enabled");
+    const autoCadRevitInput = readBoolean("enableAutoCadRevitInput");
+    const cpuOnly = readBoolean("cpuOnlyWithLicense");
+    readBoolean("useCodeBuild");
+    if (converter.instanceTypes === undefined || converter.instanceTypes === null) {
+        converter.instanceTypes = [...DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES];
+    } else if (
+        !Array.isArray(converter.instanceTypes) ||
+        converter.instanceTypes.length === 0 ||
+        converter.instanceTypes.some(
+            (type: unknown) =>
+                typeof type !== "string" || !NVIDIA_CAD_CONVERTER_INSTANCE_TYPE_PATTERN.test(type)
+        )
+    ) {
+        throw new Error(
+            `Configuration Error: ${prefix}nvidiaCadConverter.instanceTypes must be a non-empty array of EC2 instance type names such as g5.4xlarge; got ${JSON.stringify(
+                converter.instanceTypes
+            )}.`
+        );
+    }
+    if (enabled && !cpuOnly && block.batchTier.enabled === true) {
+        validateNvidiaCadConverterInstanceFitness(
+            converter.instanceTypes,
+            block.batchTier.maxMemoryGiB,
+            `${prefix}nvidiaCadConverter.instanceTypes`
+        );
+    }
+    if (enabled && block.batchTier.enabled !== true) {
+        throw new Error(
+            `Configuration Error: ${prefix}nvidiaCadConverter.enabled requires ${prefix}batchTier.enabled to be true, because native CAD files are converted only on AWS Batch. Enable the Batch tier (which needs app.useGlobalVpc.enabled) or set nvidiaCadConverter.enabled to false.`
+        );
+    }
+    if (autoCadRevitInput && !enabled) {
+        throw new Error(
+            `Configuration Error: ${prefix}nvidiaCadConverter.enableAutoCadRevitInput requires ${prefix}nvidiaCadConverter.enabled to be true, because DWG, DXF and Revit input uses the NVIDIA converter. Set nvidiaCadConverter.enabled to true or set enableAutoCadRevitInput to false.`
         );
     }
 }
@@ -2806,6 +3019,7 @@ export function getConfig(app: cdk.App): Config {
     }
     resolveConversion3dBasicStepInput(config);
     resolveConversion3dBasicBatchTier(config);
+    resolveConversion3dBasicNvidiaCadConverter(config);
 
     if (config.app.pipelines.useConversionCoordinateTransform == undefined) {
         config.app.pipelines.useConversionCoordinateTransform = {
@@ -3467,6 +3681,14 @@ export function getConfig(app: cdk.App): Config {
             config.app.pipelines.useZipDownloads.useCodeBuild === true
         ) {
             enabledOutsideSupport.push("app.pipelines.useZipDownloads");
+        }
+        const conversion3dBasic = config.app.pipelines.useConversion3dBasic;
+        if (
+            conversion3dBasic.enabled &&
+            conversion3dBasic.nvidiaCadConverter.enabled &&
+            conversion3dBasic.nvidiaCadConverter.useCodeBuild === true
+        ) {
+            enabledOutsideSupport.push("app.pipelines.useConversion3dBasic.nvidiaCadConverter");
         }
         if (enabledOutsideSupport.length > 0) {
             console.warn(
@@ -7018,6 +7240,26 @@ export interface ConfigPublic {
                     enabled: boolean;
                     /** Memory in GiB of the largest job the tier may start: 30, 60 or 120. */
                     maxMemoryGiB: number;
+                };
+                /** The NVIDIA converter: native CAD input (Creo, JT, CATIA, NX, SolidWorks, Inventor,
+                 *  Solid Edge, Parasolid, ACIS, DGN, IFC, IGES) through the `batch-cad` image. Needs
+                 *  batchTier.enabled. The operator accepts the converter vendor's licence terms by
+                 *  building the image. Absent = all keys false. */
+                nvidiaCadConverter: {
+                    /** Build the `batch-cad` image and its job definitions. Absent = false. */
+                    enabled: boolean;
+                    /** DWG, DXF, Revit (RVT, RFA) input through the same converter. Needs `enabled`.
+                     *  Absent = false. */
+                    enableAutoCadRevitInput: boolean;
+                    /** Run on CPU-only Fargate instead of NVIDIA GPU instances. NVIDIA's terms license
+                     *  Omniverse components to run on NVIDIA Platforms, so this may need a
+                     *  licence from NVIDIA that the customer procures first. Absent = false (GPU instances). */
+                    cpuOnlyWithLicense: boolean;
+                    /** Build the `batch-cad` image in AWS CodeBuild instead of on the deploying host.
+                     *  Absent = false. */
+                    useCodeBuild: boolean;
+                    /** Instance types of the GPU compute environment. Absent = the default list. */
+                    instanceTypes: string[];
                 };
             };
             useConversionCoordinateTransform: {

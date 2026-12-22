@@ -1268,6 +1268,92 @@ const CORE_RULES: Rule[] = [
         message:
             "app.pipelines.useConversion3dBasic.batchTier.maxMemoryGiB must be one of 30, 60, 120 (the memory in GiB of the largest job the tier may start).",
     },
+    // ----- 3D basic conversion NVIDIA converter (config.ts resolveConversion3dBasicNvidiaCadConverter) -----
+    {
+        id: "conversion-3dbasic-native-cad-boolean",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.cpuOnlyWithLicense",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.useCodeBuild",
+        ],
+        appliesWhen: (c) =>
+            [
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput",
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.cpuOnlyWithLicense",
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.useCodeBuild",
+            ].some((path) => {
+                const value = g(c, path);
+                return value !== undefined && value !== null && typeof value !== "boolean";
+            }),
+        message:
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled, enableAutoCadRevitInput, cpuOnlyWithLicense and useCodeBuild must each be true or false (a JSON boolean). Leave a key out to keep it off.",
+    },
+    {
+        id: "conversion-3dbasic-native-cad-needs-batch-tier",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
+            "app.pipelines.useConversion3dBasic.batchTier.enabled",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled") === true &&
+            g(c, "app.pipelines.useConversion3dBasic.batchTier.enabled") !== true,
+        message:
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled requires app.pipelines.useConversion3dBasic.batchTier.enabled to be true, because native CAD files are converted only on AWS Batch.",
+    },
+    {
+        id: "conversion-3dbasic-native-cad-instance-types",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes"],
+        appliesWhen: (c) => {
+            const types = g(
+                c,
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes"
+            );
+            if (types === undefined || types === null) return false;
+            return (
+                !Array.isArray(types) ||
+                types.length === 0 ||
+                types.some(
+                    (type: unknown) =>
+                        typeof type !== "string" ||
+                        !/^[a-z][a-z0-9-]*\d[a-z0-9-]*\.[a-z0-9]+$/.test(type)
+                )
+            );
+        },
+        message:
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes must be a non-empty list of EC2 instance type names such as g5.4xlarge. Leave the key out for the default list.",
+    },
+    {
+        id: "conversion-3dbasic-native-cad-instance-fitness",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes",
+            "app.pipelines.useConversion3dBasic.batchTier.maxMemoryGiB",
+        ],
+        appliesWhen: (c) => nativeCadInstanceFitnessProblem(c) !== undefined,
+        message:
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes must hold only g or p GPU instance types, and at least one with the memory for the largest job (batchTier.maxMemoryGiB 30, 60 or 120 GiB needs an instance of 32, 64 or 128 GiB). Add a larger type such as g5.8xlarge or lower batchTier.maxMemoryGiB.",
+    },
+    {
+        id: "conversion-3dbasic-autocad-revit-needs-native-cad",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput",
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled",
+        ],
+        appliesWhen: (c) =>
+            g(
+                c,
+                "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput"
+            ) === true &&
+            g(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled") !== true,
+        message:
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput requires app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled to be true.",
+    },
     // ----- Audit logging (config.ts resolveAuditLoggingConfig: absent = true, else a boolean) -----
     {
         id: "audit-logging-record-reads-boolean",
@@ -5108,6 +5194,61 @@ const CORE_RULES: Rule[] = [
 const containerDeploys = (c: ConfigShape): boolean =>
     !!g(c, "app.pipelines.usePreview3dThumbnail.enabled") ||
     !!g(c, "app.pipelines.useMediaPreviews.enabled");
+
+// Nominal memory in GiB of the accelerated types the native CAD converter can use, mirroring
+// NVIDIA_CAD_CONVERTER_MEMORY_GIB_BY_INSTANCE_TYPE in infra/config/config.ts. A g or p type missing here is
+// accepted (config.ts warns). Keep the two tables in step.
+const NATIVE_CAD_MEMORY_GIB_BY_INSTANCE_TYPE: Record<string, number> = {
+    "g4dn.xlarge": 16,
+    "g4dn.2xlarge": 32,
+    "g4dn.4xlarge": 64,
+    "g4dn.8xlarge": 128,
+    "g4dn.12xlarge": 192,
+    "g4dn.16xlarge": 256,
+    "g5.xlarge": 16,
+    "g5.2xlarge": 32,
+    "g5.4xlarge": 64,
+    "g5.8xlarge": 128,
+    "g5.12xlarge": 192,
+    "g5.16xlarge": 256,
+    "g5.24xlarge": 384,
+    "g5.48xlarge": 768,
+    "g6.xlarge": 16,
+    "g6.2xlarge": 32,
+    "g6.4xlarge": 64,
+    "g6.8xlarge": 128,
+    "g6.12xlarge": 192,
+    "g6.16xlarge": 256,
+    "g6.24xlarge": 384,
+    "g6.48xlarge": 768,
+    "g6e.xlarge": 32,
+    "g6e.2xlarge": 64,
+    "g6e.4xlarge": 128,
+    "g6e.8xlarge": 256,
+    "g6e.12xlarge": 384,
+    "g6e.16xlarge": 512,
+    "g6e.24xlarge": 768,
+    "g6e.48xlarge": 1536,
+};
+
+/** A reason the converter's GPU instance list cannot run the largest job, or undefined when it can. */
+function nativeCadInstanceFitnessProblem(cfg: any): string | undefined {
+    const base = "app.pipelines.useConversion3dBasic";
+    if (g(cfg, `${base}.nvidiaCadConverter.enabled`) !== true) return undefined;
+    if (g(cfg, `${base}.nvidiaCadConverter.cpuOnlyWithLicense`) === true) return undefined;
+    if (g(cfg, `${base}.batchTier.enabled`) !== true) return undefined;
+    const types = g(cfg, `${base}.nvidiaCadConverter.instanceTypes`);
+    if (!Array.isArray(types) || types.length === 0) return undefined; // absent: the default list fits
+    if (types.some((t: unknown) => typeof t !== "string")) return undefined; // the shape rule reports it
+    const maxMemory = g(cfg, `${base}.batchTier.maxMemoryGiB`);
+    const needed = (typeof maxMemory === "number" ? maxMemory : 120) / 0.9375;
+    if (types.some((t: string) => !/^(g|p)\d/.test(t))) return "family";
+    const fits = types.some((t: string) => {
+        const memory = NATIVE_CAD_MEMORY_GIB_BY_INSTANCE_TYPE[t];
+        return memory === undefined || memory >= needed;
+    });
+    return fits ? undefined : "memory";
+}
 
 export const RULES: Rule[] = [...CORE_RULES, ...ADDON_RULES];
 

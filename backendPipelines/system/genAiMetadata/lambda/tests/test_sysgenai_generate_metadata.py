@@ -532,6 +532,18 @@ class TestConverseRequest:
         assert summary["renderSkipped"] == "error" and summary["imagesSent"] == 0
         assert state["analysisStatus"] == "SUCCEEDED"
 
+    def test_the_fargate_render_state_timeout_degrades_like_any_render_error(self):
+        """#1715: the Fargate render state's own bound fires while the job still waits in the queue."""
+        s3 = _seed(h.FakeS3())
+        bedrock = h.FakeBedrock([_reply()])
+        _mod, state = _run(_state(renderError={"Error": "States.Timeout", "Cause": ""}), s3, bedrock)
+        manifest = s3.json_at(AUX, MANIFEST_KEY)
+        assert manifest["renderSkipped"] == "error"
+        assert any("render failed" in w and "States.Timeout" in w for w in manifest["warnings"])
+        summary = s3.json_at("abkt", SUMMARY_KEY)
+        assert summary["renderSkipped"] == "error" and summary["imagesSent"] == 0
+        assert state["analysisStatus"] == "SUCCEEDED"
+
     @pytest.mark.parametrize("file_class,modality", [("mesh", "renders"), ("video", "keyframes"),
                                                      ("image", "image"), ("document", "pages")])
     def test_image_modality_follows_the_class(self, file_class, modality):

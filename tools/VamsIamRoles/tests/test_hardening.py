@@ -40,10 +40,45 @@ class PermissionRuleTests(unittest.TestCase):
             self.assertTrue(statement_problems([allow("iam:PassRole", resource)]), resource)
         self.assertTrue(statement_problems([allow("sts:Assume*", "*")]))
 
+    def test_pass_role_on_a_pattern_that_matches_roles_outside_the_plan_is_refused(self):
+        acct = f"arn:aws:iam::{ACCOUNT}"
+        for resource in (f"{acct}:*", f"{acct}:role*", f"{acct}:r*", f"{acct}:role/?*", "arn:aws:*", [f"{acct}:role/vams-x", f"{acct}:*"]):
+            for action in ("iam:PassRole", "sts:AssumeRole"):
+                self.assertTrue(statement_problems([allow(action, resource)]), (action, resource))
+
     def test_assume_role_and_pass_role_on_a_named_or_prefixed_role_pass(self):
         for resource in (f"arn:aws:iam::{ACCOUNT}:role/vams-x", f"arn:aws:iam::{ACCOUNT}:role/vams-*"):
             self.assertEqual(statement_problems([allow("sts:AssumeRole", resource)]), [])
             self.assertEqual(statement_problems([allow("iam:PassRole", resource)]), [])
+
+    def test_role_patterns_other_than_a_literal_or_a_prefix_with_one_trailing_star_are_refused_in_every_partition(self):
+        for partition in ("aws", "aws-us-gov", "aws-eusc", "aws-cn"):
+            acct = f"arn:{partition}:iam::{ACCOUNT}"
+            refused = (f"{acct}:role/*Admin", f"{acct}:role/?dmin", f"{acct}:role/*/vams", f"{acct}:role/a*b", f"{acct}:role/vams-?", f"{acct}:role/vams-*-prod",
+                       f"{acct}:role/svc/*Admin", f"{acct}:ro?e/x", f"{acct}:role/**", f"{acct}:role/a**", [f"{acct}:role/vams-x", f"{acct}:role/*Admin"])
+            for resource in refused:
+                for action in ("iam:PassRole", "sts:AssumeRole"):
+                    self.assertTrue(statement_problems([allow(action, resource)]), (partition, action, resource))
+            for resource in (f"{acct}:role/vams-prod-*", f"{acct}:role/vams-prod", f"{acct}:role/svc/vams-prod-*", f"{acct}:role/svc/vams-prod", [f"{acct}:role/a", f"{acct}:role/b-*"]):
+                for action in ("iam:PassRole", "sts:AssumeRole"):
+                    self.assertEqual(statement_problems([allow(action, resource)]), [], (partition, action, resource))
+
+    def test_a_policy_variable_in_the_resource_of_an_allow_statement_is_refused_for_every_service(self):
+        for resource in (
+            f"arn:aws:iam::{ACCOUNT}:role/${{aws:username}}",
+            f"arn:aws:iam::{ACCOUNT}:role/${{aws:PrincipalTag/x}}",
+            "arn:aws:s3:::${aws:username}-bucket/*",
+            f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:${{aws:PrincipalTag/x}}-*",
+            f"arn:aws:kms:us-east-1:{ACCOUNT}:key/${{aws:username}}",
+            ["arn:aws:s3:::fixed-bucket", "arn:aws:s3:::${aws:userid}"],
+        ):
+            for action in ("s3:GetObject", "iam:PassRole", "kms:Decrypt"):
+                found = statement_problems([allow(action, resource)])
+                self.assertTrue(any("policy variable" in p for p in found), (action, resource, found))
+
+    def test_a_policy_variable_is_checked_only_in_allow_resources(self):
+        self.assertEqual(statement_problems([{"Effect": "Deny", "Action": "s3:*", "Resource": "arn:aws:s3:::${aws:username}-bucket/*"}]), [])
+        self.assertEqual(statement_problems([allow("s3:GetObject", "arn:aws:s3:::fixed-bucket/*")]), [])
 
 
 class PlanIntegrityTests(AwsCase):
