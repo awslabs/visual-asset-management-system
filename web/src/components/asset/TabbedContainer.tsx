@@ -312,7 +312,8 @@ export const TabbedContainer: React.FC<TabbedContainerProps> = ({
                             // Add-on tabs, then the fork's: each in its own error boundary and Suspense
                             ...laneTabs.map((entry) => ({
                                 id: entry.id,
-                                label: entry.label,
+                                // A tab label never breaks inside a word in the narrow, scrolling tab strip.
+                                label: <span style={{ whiteSpace: "nowrap" }}>{entry.label}</span>,
                                 content: (
                                     <ErrorBoundary componentName={entry.label}>
                                         <Suspense
