@@ -73,6 +73,8 @@ export const UPLOAD_SESSION_STAGING_PREFIX = "temp-uploads/";
 /** Records per stream batch of the cleanup function, retries of a failed batch before its dead-letter queue. */
 export const UPLOAD_SESSION_CLEANUP_BATCH_SIZE = 10;
 export const UPLOAD_SESSION_CLEANUP_RETRY_ATTEMPTS = 3;
+/** The construct id prefix DynamoEventSource gives its mapping; the logical id of the stream mapping is pinned by it (S1-D1). */
+export const UPLOAD_SESSION_CLEANUP_MAPPING_ID_PREFIX = "DynamoDBEventSource:";
 
 /**
  * The finaliser consumer: messages per invocation, and its timeout. The queue's visibility timeout is six
@@ -415,8 +417,16 @@ export function buildUploadSessionCleanup(
         });
         (esm.node.defaultChild as lambda.CfnEventSourceMapping).addPropertyDeletionOverride("Tags");
     } else {
-        fun.addEventSource(
-            new eventsources.DynamoEventSource(sessions.filesStorageTable, {
+        // The mapping DynamoEventSource builds, under the construct id it built it with (S1-D1):
+        // `DynamoDBEventSource:<unique id of the table's own node>`. The files table reaches this stack as a
+        // handle with another node id, and an event source on the handle would get a new logical id, which an
+        // upgrade over a deployed stack cannot create (Lambda allows one mapping per function and stream).
+        sessions.filesStorageTable.grantStreamRead(fun);
+        sessions.streamCleanupDlq.grantSendMessages(fun);
+        fun.addEventSourceMapping(
+            `${UPLOAD_SESSION_CLEANUP_MAPPING_ID_PREFIX}${sessions.filesStorageTableNodeId}`,
+            {
+                eventSourceArn: sessions.filesStorageTable.tableStreamArn!,
                 startingPosition: lambda.StartingPosition.TRIM_HORIZON,
                 batchSize: UPLOAD_SESSION_CLEANUP_BATCH_SIZE,
                 bisectBatchOnError: true,
@@ -424,7 +434,7 @@ export function buildUploadSessionCleanup(
                 reportBatchItemFailures: true,
                 onFailure: deadLetter,
                 filters,
-            })
+            }
         );
     }
 
