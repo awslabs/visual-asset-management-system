@@ -15,6 +15,9 @@ export function isAssetDataCatalogFeatureEnabled(): boolean {
     );
 }
 
+/** The database page's title, its breadcrumb and the link that opens it agree on this name. */
+export const DATABASE_PAGE_TITLE = "Data Catalog";
+
 /**
  * The plain-words text of each catalog pipeline code the status route reports in `failureReason`.
  * The keys are the fourteen PascalCase codes of catalogConstants.py (a test reads that file).

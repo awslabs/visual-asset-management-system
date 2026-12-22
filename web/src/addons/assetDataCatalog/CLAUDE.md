@@ -22,7 +22,7 @@ This section records the add-on's files in this directory, one line each.
 -   `csvExport.ts`: RFC 4180 export with a UTF-8 byte-order mark; a cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return gains a leading `'`, except a plain number in a numeric column. No cell passes through a number conversion (a test reads the file).
 -   `datasetSelection.ts`, `OpenFilesPanel.tsx`: The file resolution route files as dataset `FileInfo` (the key exactly as given), the time window and each file's start from `file_index`, and the dialog that opens `DynamicViewer` in dataset mode.
 -   `RefreshFailedLine.tsx`: the "Could not refresh" line of a failed read.
--   `pages/DatabaseDataCatalogPage.tsx`: the database page, opened from "Search files across this database". Its root is `<Box padding={{ top: "m", horizontal: "l" }}>` and its `h1` sits in a `TextContent` in its own `Grid` row.
+-   `pages/DatabaseDataCatalogPage.tsx`: the database page, opened from "Search files across this database" (asset tab Overview) and, with its breadcrumb `Databases > <database> > Data Catalog` (the database crumb links to the assets page only for a role that may open it, as `DatabaseCompliance` does), titled `DATABASE_PAGE_TITLE` ("Data Catalog") with a one-line description: it searches the files (`file_index`) of the cataloged assets the role may read, not their data tables. Its root is `<Box padding={{ top: "m", horizontal: "l" }}>` and its `h1` sits in a `TextContent` in its own `Grid` row.
 
 Every Cloudscape import is a subpath import (`@cloudscape-design/components/<name>`). User-visible text that names an asset or a database composes `Synonyms`.
 

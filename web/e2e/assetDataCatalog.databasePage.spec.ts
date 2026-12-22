@@ -58,8 +58,13 @@ test.describe("Asset Data Catalog database page", () => {
         test.skip(!id, "No database is listed for this role");
 
         await gotoFresh(page, `/#/databases/${encodeURIComponent(id!)}/data-catalog`);
-        test.skip(!(await pageAllowed(page, /data/i)), "This role may not open the page");
-        await expect(page.getByRole("heading", { name: /data/i }).first()).toBeVisible();
+        test.skip(!(await pageAllowed(page, /data catalog/i)), "This role may not open the page");
+        await expect(page.getByRole("heading", { level: 1, name: "Data Catalog" })).toBeVisible();
+        // The breadcrumb names the database and the page, and the page says what it searches.
+        await expect(page.getByRole("navigation").first()).toContainText("Data Catalog");
+        await expect(
+            page.getByText(/Search the files of every asset in this database/)
+        ).toBeVisible();
         await expect(page.getByText("file_index").first()).toBeVisible({ timeout: 30_000 });
     });
 

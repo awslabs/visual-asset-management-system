@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
+-   **Web** The database Data Catalog page is titled Data Catalog, has a breadcrumb (Databases, the database, Data Catalog) and says it searches the files of the assets in the database that you may read. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Web** The asset's Data Catalog tab is split into Overview, Tables and Query views with a status line beside the control; the query form shows the table, columns and conditions, and the result type, limit, grouping, order, request preview and JSON sit in a closed Advanced section; recent queries are a menu beside the table choice. The link to the database page reads "Search files across this database". ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Web** The asset page tab and its heading are named Data Catalog instead of Data; the tab id and the ?tab=assetDataCatalog link are unchanged. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Compliance** A compliance pipeline rule cannot use a system pipeline or workflow (SYSTEM - GenAI Metadata Generation, SYSTEM - GenAI Asset Summary, 3D Preview Thumbnail, Media Preview Thumbnail, Zip Archive, SYSTEM - Asset Data Catalog Catalog, or a workflow that runs one): the Asset Data Catalog add-on's catalog pipeline is refused like the other system pipelines. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
