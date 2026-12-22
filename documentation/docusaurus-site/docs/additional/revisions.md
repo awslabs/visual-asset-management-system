@@ -98,6 +98,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Known issues:**
 
+-   The Image to 3D Blender agent image, off by default, installs `litellm` 1.100.0, which has an advisory about the proxy's semantic cache returning one tenant's response to another (GHSA-237m-2qxv-ww7c, fixed in 1.101.0). The agent's proxy sets no cache and serves one job on the loopback address, so the advisory does not apply to how VAMS runs it; the image moves to a fixed release with its next version update. (issue #1893)
+
 ### 2.7.0
 
 **Release date:** 2026-12-16
