@@ -4,7 +4,7 @@
  */
 
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
     BucketDisconnectedContext,
     BUCKET_DISCONNECTED_REASON,
@@ -111,7 +111,9 @@ describe("QueryResultsTable", () => {
         await act(async () => {
             fireEvent.click(screen.getByRole("button", { name: "Chart results" }));
         });
-        expect(await screen.findByTestId("timeseries-chart")).toHaveTextContent("ts,label:3");
+        await waitFor(() =>
+            expect(screen.getByTestId("timeseries-chart")).toHaveTextContent("ts,label:3")
+        );
         expect(mockResults).toHaveBeenCalledWith(
             "q1",
             { startingToken: undefined, pageSize: 1000 },
@@ -173,6 +175,36 @@ describe("QueryResultsTable", () => {
         expect(screen.getByTestId("data-catalog-chart-progress")).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
         expect(await screen.findByText(/The read was stopped/)).toBeInTheDocument();
+    });
+
+    test("a throttled chart page waits and is asked for once more", async () => {
+        mockResults.mockResolvedValueOnce(page({ NextToken: "t1" }));
+        await view();
+        mockResults
+            .mockResolvedValueOnce([
+                false,
+                { status: 429, message: "Slow down", blocked: false, retryAfterSeconds: 0 },
+            ])
+            .mockResolvedValueOnce(page({ rows: [["1", "a"]], NextToken: null }));
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Chart results" }));
+        });
+        expect(await screen.findByTestId("timeseries-chart")).toHaveTextContent("ts,label:1");
+        expect(mockResults).toHaveBeenCalledTimes(3);
+    });
+
+    test("a cancel before any row was read charts no rows, not the page on screen", async () => {
+        mockResults.mockResolvedValueOnce(page({ NextToken: "t1" }));
+        await view();
+        mockResults.mockImplementation(() => new Promise(() => undefined));
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Chart results" }));
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(await screen.findByTestId("timeseries-chart")).toHaveTextContent("ts,label:0");
+        expect(screen.getByTestId("data-catalog-chart-caption")).toHaveTextContent(
+            "Showing 0 rows"
+        );
     });
 
     test("an integer above 2^53 and a nanosecond timestamp keep every digit in the grid", async () => {

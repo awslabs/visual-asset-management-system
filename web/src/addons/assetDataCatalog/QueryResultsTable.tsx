@@ -39,6 +39,25 @@ const PAGE_SIZE = 200;
 export const CHART_PAGE_SIZE = 1000;
 /** The most rows a query can return, which bounds the chart read (10 pages of 1,000). */
 const CHART_ROW_CEILING = 10_000;
+/** The pause between two page reads of the chart, so the read never runs at full speed. */
+export const CHART_PAGE_PAUSE_MS = 250;
+/** The longest a throttled (429) chart read waits before its one retry of the page. */
+const CHART_THROTTLE_WAIT_MAX_S = 10;
+
+/** Resolves after `ms`, or at once when `signal` aborts. */
+const pause = (ms: number, signal: AbortSignal): Promise<void> =>
+    new Promise((resolve) => {
+        if (signal.aborted) return resolve();
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener(
+            "abort",
+            () => {
+                clearTimeout(timer);
+                resolve();
+            },
+            { once: true }
+        );
+    });
 export const OPEN_FILES_DENIED_MESSAGE =
     "You do not have permission to open the files of this query.";
 
@@ -206,12 +225,26 @@ export default function QueryResultsTable({
         let token: string | undefined;
         let collected: unknown[][] = [];
         for (let guard = 0; guard < CHART_ROW_CEILING / CHART_PAGE_SIZE + 2; guard++) {
-            const [ok, result] = await getDataCatalogQueryResults(
-                queryId,
-                { startingToken: token, pageSize: CHART_PAGE_SIZE },
-                { signal: own.signal }
-            );
+            const readPage = () =>
+                getDataCatalogQueryResults(
+                    queryId,
+                    { startingToken: token, pageSize: CHART_PAGE_SIZE },
+                    { signal: own.signal }
+                );
+            let [ok, result] = await readPage();
             if (own.signal.aborted) return;
+            // A throttled (429) page waits as long as the API says (at most 10 s) and is asked
+            // for once more, the way a throttled query start is.
+            if (!ok && (result as DataCatalogApiFailure).status === 429) {
+                const wait = Math.min(
+                    (result as DataCatalogApiFailure).retryAfterSeconds ?? 2,
+                    CHART_THROTTLE_WAIT_MAX_S
+                );
+                await pause(wait * 1000, own.signal);
+                if (own.signal.aborted) return;
+                [ok, result] = await readPage();
+                if (own.signal.aborted) return;
+            }
             if (!ok) {
                 // A refusal (403), a missing query (404) and a WAF block all stop the read.
                 setChartFailure((result as DataCatalogApiFailure).message);
@@ -223,6 +256,8 @@ export default function QueryResultsTable({
             setChartRows(collected);
             if (!next.NextToken) break;
             token = next.NextToken;
+            await pause(CHART_PAGE_PAUSE_MS, own.signal);
+            if (own.signal.aborted) return;
         }
         setChartLoading(false);
     };
@@ -358,10 +393,7 @@ export default function QueryResultsTable({
                         <Suspense
                             fallback={<StatusIndicator type="loading">Loading</StatusIndicator>}
                         >
-                            <TimeseriesChart
-                                columns={columns}
-                                rows={chartRows.length > 0 ? chartRows : chartLoading ? [] : rows}
-                            />
+                            <TimeseriesChart columns={columns} rows={chartRows} />
                         </Suspense>
                     </div>
                 </SpaceBetween>
