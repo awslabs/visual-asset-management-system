@@ -139,17 +139,33 @@ class FakeLambda:
         return {"Tags": {"VAMS:pipelineId": "x"} if FunctionName == "vams-fn-made" else {}}
 
 
+class FakeCloudFormation:
+    """No asset row here is under temp-uploads/, so the step must not read CloudFormation at all."""
+
+    def __init__(self):
+        self.calls = []
+
+    def describe_stack_resources(self, **kwargs):
+        self.calls.append("describe_stack_resources")
+        raise AssertionError("CloudFormation read with no location under temp-uploads/")
+
+    def list_stack_resources(self, **kwargs):
+        self.calls.append("list_stack_resources")
+        raise AssertionError("CloudFormation read with no location under temp-uploads/")
+
+
 def run(orphans, name):
     out = os.path.join(scratch, name)
-    dynamo, s3, lam = FakeDynamo(), FakeS3(), FakeLambda()
+    dynamo, s3, lam, cfn = FakeDynamo(), FakeS3(), FakeLambda(), FakeCloudFormation()
     result = step.run_report(dynamo, lambda region: s3, lam, TABLES, out, report_orphan_folders=orphans,
-                             log=lambda m: None, now=datetime(2026, 12, 1, tzinfo=timezone.utc))
+                             log=lambda m: None, now=datetime(2026, 12, 1, tzinfo=timezone.utc),
+                             cloudformation_client=cfn)
     with open(result["report"]) as f:
         lines = [json.loads(line) for line in f]
     return {"counts": result["counts"], "errors": result["errors"], "lines": lines,
             "exit": step.exit_status(result), "summary": step.summary_lines(result),
             "s3Writes": [c for c in s3.calls if c[0] not in ("head", "list")],
-            "scans": dynamo.calls}
+            "scans": dynamo.calls, "cloudFormationCalls": cfn.calls}
 
 
 first = run(False, "first")
