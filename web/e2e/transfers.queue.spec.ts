@@ -17,6 +17,7 @@
  * answers. That proves what the page shows and does for each situation; it does not prove S3.
  */
 
+import AxeBuilder from "@axe-core/playwright";
 import type { Page, Route } from "@playwright/test";
 import { collectPageErrors, gotoFresh, readFeaturesEnabled, VIEWPORTS } from "./support/fixtures";
 import { expect, itemsOf, test, uniqueSuffix } from "./support/scratchData";
@@ -346,16 +347,12 @@ test.describe("Transfers panel layout and accessibility", () => {
         page,
         scratch,
     }) => {
-        const axeModule = "@axe-core/playwright";
-        const axe = await import(axeModule).catch(() => null);
-        test.skip(!axe, "@axe-core/playwright is not installed");
         const name = `e2e-tq-${uniqueSuffix()}`;
         const { state, release } = await holdPuts(page);
         await submitWizard(page, scratch.databaseId, name, [{ name: "axe.bin", content: "axe" }]);
         await expect.poll(() => state.held, { timeout: 90_000 }).toBeGreaterThan(0);
         await openPanel(page);
         await expect(page.locator('[aria-live="polite"]').first()).toBeAttached();
-        const AxeBuilder = (axe as any).default ?? (axe as any).AxeBuilder;
         const results = await new AxeBuilder({ page })
             .include('[data-testid="transfer-panel"]')
             .analyze();
