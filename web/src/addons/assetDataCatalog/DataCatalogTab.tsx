@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
@@ -11,6 +11,7 @@ import ColumnLayout from "@cloudscape-design/components/column-layout";
 import Container from "@cloudscape-design/components/container";
 import Header from "@cloudscape-design/components/header";
 import Link from "@cloudscape-design/components/link";
+import SegmentedControl from "@cloudscape-design/components/segmented-control";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator, {
     type StatusIndicatorProps,
@@ -49,6 +50,9 @@ import {
 } from "./constants";
 
 const FILE_INDEX = "file_index";
+
+type CatalogView = "overview" | "tables" | "query";
+
 const ALREADY_BUILDING_REASON = `A reprocess is already running for this ${Synonyms.asset}.`;
 
 /** The schema source in words; an unknown value is shown as the API sent it. */
@@ -102,6 +106,10 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
         null
     );
     const readController = useRef<AbortController | null>(null);
+    // The view the user picked; until then the default follows the status.
+    const [pickedView, setPickedView] = useState<CatalogView | null>(null);
+    // Set once Tables or Query was shown: the panel (and its schema read) mounts only then.
+    const panelOpened = useRef(false);
 
     useEffect(() => {
         mounted.current = true;
@@ -160,6 +168,24 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
     }, []);
 
     const building = status?.catalogStatus === "building";
+
+    // The tables the panel is handed: the same array while their names are the same, so a
+    // re-render or a status poll gives the panel nothing new to react to.
+    const panelTablesKey = (status?.tables ?? [])
+        .filter((t) => t.table !== FILE_INDEX)
+        .map((t) => `${t.table}:${t.source}`)
+        .join("|");
+    const stablePanelTables = useMemo<DataCatalogSchemaTable[]>(
+        () => [
+            { table: FILE_INDEX, source: "extract", columns: [] },
+            ...(status?.tables ?? [])
+                .filter((t) => t.table !== FILE_INDEX)
+                .map((t) => ({ table: t.table, source: t.source, columns: [] })),
+        ],
+        // panelTablesKey stands for the table names and sources.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [panelTablesKey]
+    );
 
     // Poll while building: 1, 2, 4, 8, then 10 s, for up to the poll window.
     useEffect(() => {
@@ -238,7 +264,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
             );
         }
         return (
-            <Container header={<Header variant="h2">Data</Header>}>
+            <Container header={<Header variant="h2">Data Catalog</Header>}>
                 <SpaceBetween size="s">
                     <Alert type="error" statusIconAriaLabel="Error">
                         {firstReadFailure?.message ?? "The Data Catalog status could not be read."}
@@ -256,10 +282,6 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
         text: status.catalogStatus,
     };
     const dataTables = status.tables.filter((t) => t.table !== FILE_INDEX);
-    const panelTables: DataCatalogSchemaTable[] = [
-        { table: FILE_INDEX, source: "extract", columns: [] },
-        ...dataTables.map((t) => ({ table: t.table, source: t.source, columns: [] })),
-    ];
     const failureText =
         status.catalogStatus === "failed"
             ? (status.failureReason && FAILURE_REASON_TEXT[status.failureReason]) ||
@@ -274,131 +296,189 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
     const reprocessDisabledReason =
         reprocessReason ?? (building ? ALREADY_BUILDING_REASON : undefined);
 
-    return (
-        <SpaceBetween size="m">
-            <Container
-                header={
-                    <Header
-                        variant="h2"
-                        actions={
-                            <SpaceBetween direction="horizontal" size="xs">
-                                {databasePageAllowed && (
-                                    <Link href={databasePageHref(databaseId)}>
-                                        {`Query this ${Synonyms.database}`}
-                                    </Link>
-                                )}
-                                {bucketDisconnected ? (
-                                    <Box color="text-status-inactive">
-                                        {BUCKET_DISCONNECTED_REASON}
-                                    </Box>
-                                ) : (
-                                    <Button
-                                        onClick={onReprocess}
-                                        loading={reprocessing}
-                                        disabled={reprocessDisabledReason !== undefined}
-                                        disabledReason={reprocessDisabledReason}
-                                    >
-                                        Reprocess
-                                    </Button>
-                                )}
-                            </SpaceBetween>
-                        }
+    const isSet = status.catalogStatus !== "notEnabled" && status.catalogStatus !== "deregistered";
+    // Tables and Query read the catalog, so they open once it is ready.
+    const queryable = status.catalogStatus === "ready";
+    const viewsReason = !isSet
+        ? `Tables and Query are not available: this ${Synonyms.asset} is not set for Data Catalog.`
+        : status.catalogStatus === "building"
+        ? "Tables and Query open when the catalog has been built."
+        : status.catalogStatus === "failed"
+        ? "Tables and Query are not available while the catalog build has failed. Reprocess from Overview."
+        : undefined;
+    // Query when there is something to query; Overview when the catalog needs attention or has no
+    // data tables (file_index stays queryable from the Query view).
+    const defaultView: CatalogView =
+        status.catalogStatus === "ready" && dataTables.length > 0 ? "query" : "overview";
+    const requested = pickedView ?? defaultView;
+    const view: CatalogView = !queryable ? "overview" : requested;
+    if (view !== "overview") panelOpened.current = true;
+
+    const statusLine = (
+        <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+            <Box variant="awsui-key-label" display="inline">
+                Status
+            </Box>
+            <StatusIndicator type={indicator.type} wrapText={false}>
+                {indicator.text}
+            </StatusIndicator>
+            <Box color="text-body-secondary" display="inline">
+                {status.lastCatalogCompletedAt
+                    ? `built ${new Date(status.lastCatalogCompletedAt).toLocaleString()}`
+                    : "not built yet"}
+            </Box>
+            <Button
+                variant="inline-icon"
+                iconName="refresh"
+                ariaLabel="Refresh the Data Catalog status"
+                onClick={onRefresh}
+                loading={reading}
+            />
+        </SpaceBetween>
+    );
+
+    const overview = (
+        <SpaceBetween size="s" data-testid="data-catalog-view-overview">
+            <SpaceBetween direction="horizontal" size="xs">
+                {databasePageAllowed && (
+                    <Link href={databasePageHref(databaseId)}>
+                        {`Search files across this ${Synonyms.database}`}
+                    </Link>
+                )}
+                {bucketDisconnected ? (
+                    <Box color="text-status-inactive">{BUCKET_DISCONNECTED_REASON}</Box>
+                ) : (
+                    <Button
+                        onClick={onReprocess}
+                        loading={reprocessing}
+                        disabled={reprocessDisabledReason !== undefined}
+                        disabledReason={reprocessDisabledReason}
                     >
-                        Data
-                    </Header>
-                }
-            >
-                <SpaceBetween size="s">
-                    <ColumnLayout columns={4} variant="text-grid">
-                        <div>
-                            <Box variant="awsui-key-label">Status</Box>
-                            <StatusIndicator type={indicator.type} wrapText={false}>
-                                {indicator.text}
-                            </StatusIndicator>
-                        </div>
-                        <div>
-                            <Box variant="awsui-key-label">Generation</Box>
-                            <div>{status.generation ?? "-"}</div>
-                        </div>
-                        <div>
-                            <Box variant="awsui-key-label">Last built</Box>
-                            <div>
-                                {status.lastCatalogCompletedAt
-                                    ? new Date(status.lastCatalogCompletedAt).toLocaleString()
-                                    : "-"}
-                            </div>
-                        </div>
-                        <div>
-                            <Box variant="awsui-key-label">Schema source</Box>
-                            <div>
-                                {status.schemaSource
-                                    ? SCHEMA_SOURCE_TEXT[status.schemaSource] ?? status.schemaSource
-                                    : "-"}
-                            </div>
-                        </div>
-                    </ColumnLayout>
-                    {status.lastCatalogExecutionId && (
-                        <Link
-                            href={`#/executions/${encodeURIComponent(
-                                status.lastCatalogExecutionId
-                            )}`}
-                        >
-                            Last catalog run
-                        </Link>
-                    )}
-                    {failureText && (
-                        <Alert type="error" statusIconAriaLabel="Error">
-                            {failureText}
-                        </Alert>
-                    )}
-                    {actionMessage && (
-                        <Alert type="error" statusIconAriaLabel="Error">
-                            {actionMessage}
-                        </Alert>
-                    )}
-                    {refreshFailure && <RefreshFailedLine message={refreshFailure.message} />}
-                    {building && pollExpired && (
-                        <SpaceBetween size="xs" direction="horizontal">
-                            <Box>The catalog is still building.</Box>
-                            <Button onClick={onRefresh} iconName="refresh" loading={reading}>
-                                Refresh
-                            </Button>
-                        </SpaceBetween>
-                    )}
+                        Reprocess
+                    </Button>
+                )}
+            </SpaceBetween>
+            <ColumnLayout columns={4} variant="text-grid">
+                <div>
+                    <Box variant="awsui-key-label">Status</Box>
+                    <StatusIndicator type={indicator.type} wrapText={false}>
+                        {indicator.text}
+                    </StatusIndicator>
+                </div>
+                <div>
+                    <Box variant="awsui-key-label">Generation</Box>
+                    <div>{status.generation ?? "-"}</div>
+                </div>
+                <div>
+                    <Box variant="awsui-key-label">Last built</Box>
+                    <div>
+                        {status.lastCatalogCompletedAt
+                            ? new Date(status.lastCatalogCompletedAt).toLocaleString()
+                            : "-"}
+                    </div>
+                </div>
+                <div>
+                    <Box variant="awsui-key-label">Schema source</Box>
+                    <div>
+                        {status.schemaSource
+                            ? SCHEMA_SOURCE_TEXT[status.schemaSource] ?? status.schemaSource
+                            : "-"}
+                    </div>
+                </div>
+            </ColumnLayout>
+            {status.lastCatalogExecutionId && (
+                <Link href={`#/executions/${encodeURIComponent(status.lastCatalogExecutionId)}`}>
+                    Last catalog run
+                </Link>
+            )}
+            {failureText && (
+                <Alert type="error" statusIconAriaLabel="Error">
+                    {failureText}
+                </Alert>
+            )}
+            {actionMessage && (
+                <Alert type="error" statusIconAriaLabel="Error">
+                    {actionMessage}
+                </Alert>
+            )}
+            {refreshFailure && <RefreshFailedLine message={refreshFailure.message} />}
+            {building && pollExpired && (
+                <SpaceBetween size="xs" direction="horizontal">
+                    <Box>The catalog is still building.</Box>
+                    <Button onClick={onRefresh} iconName="refresh" loading={reading}>
+                        Refresh
+                    </Button>
                 </SpaceBetween>
-            </Container>
+            )}
             {status.catalogStatus === "ready" && dataTables.length === 0 && (
-                <Container>
-                    <SpaceBetween size="xxs">
-                        <Box variant="h3">No data tables</Box>
+                <SpaceBetween size="xxs">
+                    <Box variant="h3">No data tables</Box>
+                    <Box color="text-body-secondary">
+                        {`This ${Synonyms.asset} has no file that Asset Data Catalog reads as a table. The file_index table lists its files and can be queried.`}
+                    </Box>
+                    {status.noTableReason === "dataFilesAtAssetRoot" && (
                         <Box color="text-body-secondary">
-                            {`This ${Synonyms.asset} has no file that Asset Data Catalog reads as a table. The file_index table below lists its files and can be queried.`}
+                            {noTableRootFilesText(status.rootDataFileCount, Synonyms.asset)}
                         </Box>
-                        {status.noTableReason === "dataFilesAtAssetRoot" && (
-                            <Box color="text-body-secondary">
-                                {noTableRootFilesText(status.rootDataFileCount, Synonyms.asset)}
-                            </Box>
-                        )}
-                    </SpaceBetween>
-                </Container>
+                    )}
+                    <div>
+                        <Button onClick={() => setPickedView("query")}>Go to Query</Button>
+                    </div>
+                </SpaceBetween>
             )}
-            {status.catalogStatus === "ready" && (
-                <DataCatalogPanel
-                    scope={{
-                        kind: "asset",
-                        databaseId,
-                        assetId,
-                        catalogStatus: status.catalogStatus,
-                        isDistributable,
-                    }}
-                    tables={panelTables}
-                />
-            )}
-            {(status.catalogStatus === "notEnabled" || status.catalogStatus === "deregistered") && (
+            {!isSet && (
                 <Box color="text-body-secondary">
                     {`This ${Synonyms.asset} is not set for Data Catalog.`}
                 </Box>
             )}
+        </SpaceBetween>
+    );
+
+    return (
+        <SpaceBetween size="m">
+            <Container header={<Header variant="h2">Data Catalog</Header>}>
+                <SpaceBetween size="m">
+                    <SpaceBetween direction="horizontal" size="l" alignItems="center">
+                        <SegmentedControl
+                            selectedId={view}
+                            onChange={({ detail }) =>
+                                setPickedView(detail.selectedId as CatalogView)
+                            }
+                            label="Data Catalog view"
+                            options={[
+                                { id: "overview", text: "Overview" },
+                                { id: "tables", text: "Tables", disabled: !queryable },
+                                { id: "query", text: "Query", disabled: !queryable },
+                            ]}
+                        />
+                        {view !== "overview" && statusLine}
+                    </SpaceBetween>
+                    {viewsReason && (
+                        <Box color="text-body-secondary" fontSize="body-s">
+                            {viewsReason}
+                        </Box>
+                    )}
+                    {view === "overview" && overview}
+                    {/* Once opened the panel stays mounted (hidden while the catalog is not ready), so a reprocess does not drop the query form and results. */}
+                    {panelOpened.current && (
+                        <div hidden={view === "overview"}>
+                            <DataCatalogPanel
+                                scope={{
+                                    kind: "asset",
+                                    databaseId,
+                                    assetId,
+                                    catalogStatus: status.catalogStatus,
+                                    isDistributable,
+                                }}
+                                tables={stablePanelTables}
+                                schemaVersion={status.generation}
+                                view={view === "tables" ? "tables" : "query"}
+                                onViewChange={(next) => setPickedView(next)}
+                            />
+                        </div>
+                    )}
+                </SpaceBetween>
+            </Container>
         </SpaceBetween>
     );
 };

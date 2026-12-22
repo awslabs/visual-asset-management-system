@@ -45,7 +45,7 @@ import Synonyms from "../../synonyms";
 import { readCachedTagTypes } from "../../common/utils/tagOptions";
 import { useRuntimeConfig } from "../../context/RuntimeConfigContext";
 import { readAssetCapabilities } from "../../common/assetCapabilities";
-import AssetCapabilitiesControl from "./AssetCapabilitiesControl";
+import AssetCapabilityBadges from "./AssetCapabilityBadges";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../../features/orchestration/permissions/routeDisabledReason";
 import type { GridProps } from "@cloudscape-design/components/grid";
@@ -442,8 +442,21 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                 <Badge
                                     color={complianceStateBadgeColor(shownBadge.complianceState)}
                                 >
-                                    {complianceStateIndicator(shownBadge.complianceState).label}
+                                    <span
+                                        aria-label={`Compliance: ${
+                                            complianceStateIndicator(shownBadge.complianceState)
+                                                .label
+                                        }`}
+                                    >
+                                        {complianceStateIndicator(shownBadge.complianceState).label}
+                                    </span>
                                 </Badge>
+                            )}
+                            {Array.isArray(asset?.assetCapabilities) && (
+                                <AssetCapabilityBadges
+                                    registry={capabilityRegistry}
+                                    selected={asset.assetCapabilities}
+                                />
                             )}
                         </SpaceBetween>
                     </Header>
@@ -646,27 +659,6 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                                   .join(", ")
                                             : "No tags assigned"}
                                     </div>
-                                    {Array.isArray(asset?.assetCapabilities) &&
-                                        asset.assetCapabilities.length > 0 && (
-                                            <>
-                                                <div
-                                                    style={{
-                                                        fontSize: "16px",
-                                                        fontWeight: "bold",
-                                                        marginBottom: "4px",
-                                                    }}
-                                                >
-                                                    Capabilities
-                                                </div>
-                                                <div style={{ marginBottom: "16px" }}>
-                                                    <AssetCapabilitiesControl
-                                                        registry={capabilityRegistry}
-                                                        selected={asset.assetCapabilities}
-                                                        mode="readOnly"
-                                                    />
-                                                </div>
-                                            </>
-                                        )}
                                 </div>
 
                                 {/* Row 1, Col 3: Latest Version + Version Selector */}

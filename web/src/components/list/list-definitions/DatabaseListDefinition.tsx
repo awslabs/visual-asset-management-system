@@ -7,6 +7,7 @@ import React from "react";
 import ListDefinition from "./types/ListDefinition";
 import { Link, StatusIndicator } from "@cloudscape-design/components";
 import Box from "@cloudscape-design/components/box";
+import SpaceBetween from "@cloudscape-design/components/space-between";
 import ColumnDefinition from "./types/ColumnDefinition";
 import Synonyms from "../../../synonyms";
 
@@ -24,6 +25,8 @@ import Synonyms from "../../../synonyms";
  * @param {"assets" | "compliance" | "none" | Function} options.nameLinkTarget - Page the database
  *   name links to: the database's assets (the default), its compliance page, or no link; a
  *   function decides it per row
+ * @param {Function} options.extraLinks - Links add-ons add beneath the name, next to Compliance; a
+ *   function that receives the row and returns entries with `id`, `label` and `href(databaseId)`
  * @param {Array} options.items - The rows, read when showMetadata is a function
  * @param {Array} options.capabilityRegistry - The registry from /secure-config; the allowed
  *   capabilities column is shown only when it holds an entry
@@ -43,6 +46,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         showCompliance,
         showMetadata = true,
         nameLinkTarget = "assets",
+        extraLinks,
         items = [],
         capabilityRegistry = [],
     } = options;
@@ -75,7 +79,9 @@ export const createDatabaseListDefinition = (options: any = {}) => {
                         </Link>
                     );
                 }
-                if (!perRow(showCompliance, item)) {
+                const complianceShown = Boolean(perRow(showCompliance, item));
+                const added: any[] = typeof extraLinks === "function" ? extraLinks(item) ?? [] : [];
+                if (!complianceShown && added.length === 0) {
                     return name;
                 }
                 // The compliance page link sits beneath the name rather than in a column of its
@@ -84,13 +90,27 @@ export const createDatabaseListDefinition = (options: any = {}) => {
                     <>
                         {name}
                         <Box variant="small" display="block">
-                            <Link
-                                variant="secondary"
-                                fontSize="body-s"
-                                href={`#/databases/${item.databaseId}/compliance`}
-                            >
-                                Compliance
-                            </Link>
+                            <SpaceBetween direction="horizontal" size="xs">
+                                {complianceShown && (
+                                    <Link
+                                        variant="secondary"
+                                        fontSize="body-s"
+                                        href={`#/databases/${item.databaseId}/compliance`}
+                                    >
+                                        Compliance
+                                    </Link>
+                                )}
+                                {added.map((link: any) => (
+                                    <Link
+                                        key={link.id}
+                                        variant="secondary"
+                                        fontSize="body-s"
+                                        href={link.href(item.databaseId)}
+                                    >
+                                        <span style={{ whiteSpace: "nowrap" }}>{link.label}</span>
+                                    </Link>
+                                ))}
+                            </SpaceBetween>
                         </Box>
                     </>
                 );

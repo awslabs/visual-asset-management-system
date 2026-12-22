@@ -410,6 +410,8 @@ defeats the most-common-colour measure of `canvasStats`.
 
 ## Running the suite
 
+One run at a time per output folder: Playwright empties `test-results/` (and rewrites `e2e/.report/`) when a run starts, so a second run into the same folders deletes the first run's artefacts and fails unrelated cases. To run two at once (for example at two viewport widths), give each its own folders: `E2E_OUTPUT_DIR=/tmp/e2e-run-a E2E_REPORT_DIR=/tmp/e2e-report-a npx playwright test ...`.
+
 ```bash
 cd web
 export E2E_BASE_URL=https://<your-deployment-host>   # required; the config throws without it

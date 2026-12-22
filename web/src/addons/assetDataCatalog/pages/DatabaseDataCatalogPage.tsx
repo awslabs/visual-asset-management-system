@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
+import BreadcrumbGroup from "@cloudscape-design/components/breadcrumb-group";
 import Button from "@cloudscape-design/components/button";
 import Grid from "@cloudscape-design/components/grid";
 import SpaceBetween from "@cloudscape-design/components/space-between";
@@ -14,6 +15,7 @@ import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import TextContent from "@cloudscape-design/components/text-content";
 import Synonyms from "../../../synonyms";
 import { usePageTitle } from "../../../hooks/usePageTitle";
+import { useAssetPageAccess } from "../../../hooks/useAssetPageAccess";
 import { useAllowedRoutes } from "../../../features/orchestration/permissions/useAllowedRoutes";
 import {
     getDatabaseDataCatalogSchema,
@@ -21,12 +23,17 @@ import {
     type DataCatalogSchemaTable,
 } from "../api/assetDataCatalogAPIService";
 import DataCatalogPanel from "../DataCatalogPanel";
-import { DATABASE_QUERY_DENIED_MESSAGE, DATA_CATALOG_API_ROUTES } from "../constants";
+import {
+    DATABASE_PAGE_TITLE,
+    DATABASE_QUERY_DENIED_MESSAGE,
+    DATA_CATALOG_API_ROUTES,
+} from "../constants";
 
 const DatabaseDataCatalogPage: React.FC = () => {
     const { databaseId = "" } = useParams<{ databaseId: string }>();
-    usePageTitle(databaseId, "Data");
+    usePageTitle(databaseId, DATABASE_PAGE_TITLE);
     const { loading, failed, can } = useAllowedRoutes({ databaseId });
+    const { canOpenDatabaseAssets } = useAssetPageAccess({ databaseId });
 
     const [tables, setTables] = useState<DataCatalogSchemaTable[] | null>(null);
     const [catalogedAssetCount, setCatalogedAssetCount] = useState<number | null>(null);
@@ -64,9 +71,27 @@ const DatabaseDataCatalogPage: React.FC = () => {
     return (
         <Box padding={{ top: "m", horizontal: "l" }}>
             <SpaceBetween size="m">
+                <BreadcrumbGroup
+                    ariaLabel="Breadcrumbs"
+                    items={
+                        canOpenDatabaseAssets
+                            ? [
+                                  { text: Synonyms.Databases, href: "#/databases" },
+                                  { text: databaseId, href: `#/databases/${databaseId}/assets/` },
+                                  { text: DATABASE_PAGE_TITLE, href: "" },
+                              ]
+                            : [
+                                  { text: Synonyms.Databases, href: "#/databases" },
+                                  { text: `${databaseId} ${DATABASE_PAGE_TITLE}`, href: "" },
+                              ]
+                    }
+                />
                 <Grid gridDefinition={[{ colspan: 12 }]}>
                     <TextContent>
-                        <h1>{`${databaseId} data`}</h1>
+                        <h1>{DATABASE_PAGE_TITLE}</h1>
+                        <p>
+                            {`Search the files of every ${Synonyms.asset} in this ${Synonyms.database} that has a Data Catalog. Results include only ${Synonyms.assets} you may read.`}
+                        </p>
                     </TextContent>
                 </Grid>
                 {noAccess ? (

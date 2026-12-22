@@ -3,13 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
+import ButtonDropdown from "@cloudscape-design/components/button-dropdown";
 import Grid from "@cloudscape-design/components/grid";
 import SpaceBetween from "@cloudscape-design/components/space-between";
-import ExpandableSection from "@cloudscape-design/components/expandable-section";
 import LiveRegion from "@cloudscape-design/components/live-region";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
@@ -20,7 +20,7 @@ import {
     type DataCatalogStatus,
 } from "./api/assetDataCatalogAPIService";
 import { DATA_CATALOG_API_ROUTES } from "./constants";
-import { parseQueryJson } from "./dslTypes";
+import { parseQueryJson, withFileIndex } from "./dslTypes";
 import type { DataCatalogQueryRequest } from "./dslTypes";
 import QueryBuilder from "./QueryBuilder";
 import QueryResultsTable from "./QueryResultsTable";
@@ -55,15 +55,33 @@ export type DataCatalogScope =
 export default function DataCatalogPanel({
     scope,
     tables,
+    view,
+    onViewChange,
+    schemaVersion,
 }: {
     scope: DataCatalogScope;
     tables: DataCatalogSchemaTable[];
+    /**
+     * The asset tab shows one of two views at a time: `tables` or `query`. The query view, once
+     * opened, stays mounted (hidden) so its form and results survive a switch. Without `view`
+     * (the database page) the tables and the query sit side by side.
+     */
+    view?: "tables" | "query";
+    /** Asks the host to show another view (the explorer's "Query this table"). */
+    onViewChange?: (view: "tables" | "query") => void;
+    /**
+     * The generation of the catalog build the asset schema belongs to. An asset scope reads its
+     * schema again only when this changes (a rebuild), not on every render of the host.
+     */
+    schemaVersion?: string | number | null;
 }): JSX.Element {
     const assetId = scope.kind === "asset" ? scope.assetId : undefined;
     const [schemaTables, setSchemaTables] = useState<DataCatalogSchemaTable[] | undefined>(
         scope.kind === "database" ? tables : undefined
     );
     const [schemaError, setSchemaError] = useState<string | undefined>();
+    // Set once the query view was shown: from then on it stays mounted, hidden.
+    const queryOpened = useRef(false);
     const [table, setTable] = useState("file_index");
     const [restore, setRestore] = useState<
         { key: number; request: DataCatalogQueryRequest } | undefined
@@ -108,7 +126,10 @@ export default function DataCatalogPanel({
     useEffect(() => {
         if (scope.kind === "database") setSchemaTables(tables);
         else void loadSchema();
-    }, [scope.kind, tables, loadSchema]);
+        // The asset schema is read on mount and when the build generation changes; the `tables`
+        // prop of an asset scope only names the tables and is a new array on every host render.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [scope.kind, scope.kind === "database" ? tables : schemaVersion, loadSchema]);
 
     if (schemaError) {
         return (
@@ -123,36 +144,51 @@ export default function DataCatalogPanel({
     }
     if (!schemaTables) return <StatusIndicator type="loading">Loading the tables</StatusIndicator>;
 
-    return (
-        <SpaceBetween size="l">
-            <Grid
-                gridDefinition={[
-                    { colspan: { default: 12, l: 5 } },
-                    { colspan: { default: 12, l: 7 } },
-                ]}
-            >
-                <SpaceBetween size="xs">
-                    <Box variant="h3">Tables</Box>
-                    <SchemaExplorer
-                        tables={schemaTables}
-                        selectedTable={table}
-                        onSelectTable={setTable}
-                    />
-                </SpaceBetween>
-                <SpaceBetween size="xs">
-                    <Box variant="h3">Query</Box>
-                    <QueryBuilder
-                        scope={scope}
-                        tables={schemaTables}
-                        table={table}
-                        onTableChange={setTable}
-                        catalogStatus={scope.kind === "asset" ? scope.catalogStatus : undefined}
-                        running={active}
-                        restore={restore}
-                        onSubmit={start}
-                    />
-                </SpaceBetween>
-            </Grid>
+    if (view === "query") queryOpened.current = true;
+
+    const tablesNode = (
+        <SchemaExplorer
+            tables={schemaTables}
+            selectedTable={table}
+            onSelectTable={(name) => {
+                setTable(name);
+                if (view) onViewChange?.("query");
+            }}
+        />
+    );
+
+    const recentNode = (
+        <ButtonDropdown
+            items={history.map((entry) => ({
+                id: entry.queryId,
+                text: `${new Date(entry.startedAt).toLocaleTimeString()} ${
+                    parseQueryJson(entry.requestJson).request?.table ?? entry.queryId
+                }`,
+            }))}
+            onItemClick={({ detail }) => {
+                const entry = history.find((e) => e.queryId === detail.id);
+                if (entry) restoreEntry(entry.requestJson);
+            }}
+            disabled={history.length === 0}
+            data-testid="data-catalog-recent-queries"
+        >
+            Recent queries (this session)
+        </ButtonDropdown>
+    );
+
+    const queryNode = (
+        <SpaceBetween size="m">
+            <QueryBuilder
+                scope={scope}
+                tables={schemaTables}
+                table={table}
+                onTableChange={setTable}
+                catalogStatus={scope.kind === "asset" ? scope.catalogStatus : undefined}
+                running={active}
+                restore={restore}
+                onSubmit={start}
+                headerActions={recentNode}
+            />
             {state.phase !== "idle" && (
                 <SpaceBetween size="s">
                     <Box variant="h3">Results</Box>
@@ -221,24 +257,44 @@ export default function DataCatalogPanel({
                     )}
                 </SpaceBetween>
             )}
-            {history.length > 0 && (
-                <ExpandableSection headerText="Recent queries (this session)">
-                    <SpaceBetween size="xxs">
-                        {history.map((entry) => (
-                            <Button
-                                key={entry.queryId}
-                                variant="link"
-                                onClick={() => restoreEntry(entry.requestJson)}
-                            >
-                                {`${new Date(entry.startedAt).toLocaleTimeString()} ${
-                                    parseQueryJson(entry.requestJson).request?.table ??
-                                    entry.queryId
-                                }`}
-                            </Button>
-                        ))}
+        </SpaceBetween>
+    );
+
+    if (view) {
+        return (
+            <>
+                <div hidden={view !== "tables"} data-testid="data-catalog-view-tables">
+                    <SpaceBetween size="xs">
+                        <Box variant="h3">{`Tables (${withFileIndex(schemaTables).length})`}</Box>
+                        {tablesNode}
                     </SpaceBetween>
-                </ExpandableSection>
-            )}
+                </div>
+                {(view === "query" || queryOpened.current) && (
+                    <div hidden={view !== "query"} data-testid="data-catalog-view-query">
+                        {queryNode}
+                    </div>
+                )}
+            </>
+        );
+    }
+
+    return (
+        <SpaceBetween size="l">
+            <Grid
+                gridDefinition={[
+                    { colspan: { default: 12, l: 5 } },
+                    { colspan: { default: 12, l: 7 } },
+                ]}
+            >
+                <SpaceBetween size="xs">
+                    <Box variant="h3">Tables</Box>
+                    {tablesNode}
+                </SpaceBetween>
+                <SpaceBetween size="xs">
+                    <Box variant="h3">Query</Box>
+                    {queryNode}
+                </SpaceBetween>
+            </Grid>
         </SpaceBetween>
     );
 }

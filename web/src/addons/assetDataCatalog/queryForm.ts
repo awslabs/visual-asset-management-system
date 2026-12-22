@@ -11,6 +11,12 @@
 
 import type { DataCatalogSchemaTable } from "./api/assetDataCatalogAPIService";
 import {
+    isTimeColumn,
+    literalsToPickerValue,
+    timeRangePredicate,
+    type TimeRangeValue,
+} from "./timeRange";
+import {
     ALIAS_PATTERN,
     DATE_PATTERN,
     DECIMAL_PATTERN,
@@ -90,6 +96,10 @@ export interface FormState {
     groupBy: FormGroupBy[];
     orderBy: FormOrder[];
     limit: string;
+    /** The time range picker's value; `null`/absent is all time. */
+    timeRange?: TimeRangeValue | null;
+    /** The column the time range filters on; empty means the table's default time column. */
+    timeColumn?: string;
 }
 
 export const emptyGroup = (op: FormGroup["op"] = "and"): FormGroup => ({
@@ -107,6 +117,8 @@ export const emptyForm = (table: string): FormState => ({
     groupBy: [],
     orderBy: [],
     limit: String(DSL_BOUNDS.defaultLimit),
+    timeRange: null,
+    timeColumn: "",
 });
 
 export const newLeaf = (path: string, type: ColumnType | undefined): FormLeaf => ({
@@ -319,10 +331,17 @@ function groupToPredicate(
     return args.length === 1 ? args[0] : { kind: group.op, args };
 }
 
+const defaultTimeColumnOf = (columns: Map<string, ColumnPath>): string => {
+    const times = Array.from(columns.values()).filter(isTimeColumn);
+    return (times.find((c) => c.path === "last_modified") ?? times[0])?.path ?? "";
+};
+
 /** The request the form describes, and the problems that stop it from being one. */
 export function formToRequest(
     form: FormState,
-    tables: DataCatalogSchemaTable[]
+    tables: DataCatalogSchemaTable[],
+    /** The instant a relative time range counts back from (the moment Run is chosen). */
+    now: number = Date.now()
 ): { request: DataCatalogQueryRequest; issues: DslIssue[] } {
     const table = tables.find((t) => t.table === form.table);
     const columns = columnMap(table);
@@ -361,7 +380,26 @@ export function formToRequest(
             return key;
         });
     }
-    const where = groupToPredicate(form.where, columns, "where", errors);
+    let where = groupToPredicate(form.where, columns, "where", errors);
+    if (form.timeRange) {
+        const entry = columns.get(form.timeColumn || defaultTimeColumnOf(columns));
+        if (!entry || !isTimeColumn(entry)) {
+            errors.push({
+                path: "where",
+                message: "This table has no time column for a time range.",
+            });
+        } else {
+            const built = timeRangePredicate(form.timeRange, entry, now);
+            if (built.error) errors.push({ path: "where", message: built.error });
+            else if (built.predicate) {
+                where = !where
+                    ? built.predicate
+                    : where.kind === "and"
+                    ? { kind: "and", args: [built.predicate, ...where.args] }
+                    : { kind: "and", args: [built.predicate, where] };
+            }
+        }
+    }
     if (where) request.where = where;
     const limitText = form.limit.trim();
     if (limitText !== "") {
@@ -452,8 +490,36 @@ export function requestToForm(
 ): FormState {
     const columns = columnMap(tables.find((t) => t.table === request.table));
     const where = emptyGroup();
-    if (request.where) {
-        const node = predicateToNode(request.where, columns);
+    let rest: Predicate | undefined = request.where;
+    let timeRange: TimeRangeValue | null = null;
+    let timeColumn = "";
+    const takeTimeRange = (candidate: Predicate | undefined): boolean => {
+        if (!candidate || candidate.kind !== "timeRange") return false;
+        const path = fromRef(candidate.ref).path;
+        const entry = columns.get(path);
+        if (!entry || !isTimeColumn(entry) || candidate.ref.mapKey) return false;
+        const value = literalsToPickerValue(candidate.from, candidate.to);
+        if (!value) return false;
+        timeRange = value;
+        timeColumn = path;
+        return true;
+    };
+    if (rest && takeTimeRange(rest)) {
+        rest = undefined;
+    } else if (rest && rest.kind === "and") {
+        const index = rest.args.findIndex((arg) => arg.kind === "timeRange" && takeTimeRange(arg));
+        if (index >= 0) {
+            const remaining = rest.args.filter((_, i) => i !== index);
+            rest =
+                remaining.length === 0
+                    ? undefined
+                    : remaining.length === 1
+                    ? remaining[0]
+                    : { kind: "and", args: remaining };
+        }
+    }
+    if (rest) {
+        const node = predicateToNode(rest, columns);
         if (node.type === "group" && (node.op === "and" || node.op === "or")) {
             where.op = node.op;
             where.children = node.children;
@@ -495,6 +561,8 @@ export function requestToForm(
         limit: String(
             request.limit ?? (mode === "files" ? DSL_BOUNDS.maxFilesLimit : DSL_BOUNDS.defaultLimit)
         ),
+        timeRange,
+        timeColumn,
     };
 }
 

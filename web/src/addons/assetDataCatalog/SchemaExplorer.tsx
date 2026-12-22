@@ -95,10 +95,7 @@ export default function SchemaExplorer({
                 >
                     <SpaceBetween size="xs">
                         {onSelectTable && (
-                            <Button
-                                onClick={() => onSelectTable(table.table)}
-                                disabled={selectedTable === table.table}
-                            >
+                            <Button onClick={() => onSelectTable(table.table)}>
                                 Query this table
                             </Button>
                         )}
@@ -141,6 +138,8 @@ export default function SchemaExplorer({
                                 {
                                     id: "description",
                                     header: "Description",
+                                    // Wide enough that the header never breaks inside the word.
+                                    minWidth: 120,
                                     cell: (row: ExplorerRow) => row.description || "-",
                                 },
                             ]}
