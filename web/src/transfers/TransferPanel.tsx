@@ -4,6 +4,13 @@
  */
 
 import React, { useEffect, useRef } from "react";
+import {
+    borderRadiusContainer,
+    colorBackgroundContainerContent,
+    colorBorderDividerDefault,
+    colorTextBodyDefault,
+    shadowContainerActive,
+} from "@cloudscape-design/design-tokens";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
 import LiveRegion from "@cloudscape-design/components/live-region";
@@ -123,7 +130,7 @@ function TransferRow({ item }: { item: TransferItem }) {
             style={{
                 listStyle: "none",
                 padding: "12px 0",
-                borderBottom: "1px solid var(--color-border-divider-default, #d5dbdb)",
+                borderBottom: `1px solid ${colorBorderDividerDefault}`,
             }}
         >
             <SpaceBetween size="xxs">
@@ -205,6 +212,25 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
     const lastAnnounced = useRef("");
     const ref = useRef<HTMLDivElement>(null);
 
+    // Focus goes back to what opened the panel (the Transfers button) when it closes.
+    const opener = useRef<HTMLElement | null>(null);
+    const wasOpen = useRef(false);
+    useEffect(() => {
+        if (open && !wasOpen.current) {
+            opener.current = document.activeElement as HTMLElement | null;
+        } else if (!open && wasOpen.current) {
+            const target =
+                opener.current && document.contains(opener.current)
+                    ? opener.current
+                    : (document.querySelector(
+                          'button[aria-label^="Transfers"]'
+                      ) as HTMLElement | null);
+            target?.focus();
+            opener.current = null;
+        }
+        wasOpen.current = open;
+    }, [open]);
+
     useEffect(() => {
         if (!open) return;
         const onKey = (event: KeyboardEvent) => {
@@ -242,11 +268,11 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                         overflowY: "auto",
                         boxSizing: "border-box",
                         padding: 16,
-                        background: "var(--color-background-container-content, #fff)",
-                        color: "var(--color-text-body-default, #000716)",
-                        border: "1px solid var(--color-border-divider-default, #d5dbdb)",
-                        borderRadius: 8,
-                        boxShadow: "0 4px 16px rgba(0,0,0,0.25)",
+                        background: colorBackgroundContainerContent,
+                        color: colorTextBodyDefault,
+                        border: `1px solid ${colorBorderDividerDefault}`,
+                        borderRadius: borderRadiusContainer,
+                        boxShadow: shadowContainerActive,
                     }}
                 >
                     <SpaceBetween size="s">

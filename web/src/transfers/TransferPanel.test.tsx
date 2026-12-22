@@ -5,6 +5,10 @@
 
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
+import {
+    colorBackgroundContainerContent,
+    colorTextBodyDefault,
+} from "@cloudscape-design/design-tokens";
 import { STATE_COPY } from "./copy";
 import { buildSnapshot } from "./store";
 import { TransferPanel, transferUtility } from "./TransferPanel";
@@ -138,5 +142,40 @@ describe("mockSnapshot totals", () => {
         const s = buildSnapshot([item("active"), item("succeeded")]);
         expect(s.activeCount).toBe(1);
         expect(s.aggregatePercent).toBe(40);
+    });
+});
+
+describe("TransferPanel theme and focus", () => {
+    it("takes its colours from the Cloudscape design tokens, so it follows the dark theme", () => {
+        mockSnapshot = buildSnapshot([item("active")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        const panel = screen.getByTestId("transfer-panel");
+        expect(panel.style.background).toBe(colorBackgroundContainerContent);
+        expect(panel.style.color).toBe(colorTextBodyDefault);
+        // Not the unknown variable name that fell back to white (S6-D7).
+        expect(panel.getAttribute("style")).not.toContain("--color-background-container-content,");
+    });
+
+    it("returns focus to the Transfers button when the panel closes", () => {
+        mockSnapshot = buildSnapshot([item("active")]);
+        function Host() {
+            const [open, setOpen] = React.useState(false);
+            return (
+                <>
+                    <button aria-label="Transfers, 1 in progress" onClick={() => setOpen(true)}>
+                        Transfers
+                    </button>
+                    <TransferPanel open={open} onClose={() => setOpen(false)} />
+                </>
+            );
+        }
+        render(<Host />);
+        const button = screen.getByRole("button", { name: /^Transfers/ });
+        button.focus();
+        fireEvent.click(button);
+        expect(screen.getByTestId("transfer-panel")).toBeInTheDocument();
+        fireEvent.keyDown(document, { key: "Escape" });
+        expect(screen.queryByTestId("transfer-panel")).toBeNull();
+        expect(document.activeElement).toBe(button);
     });
 });
