@@ -1013,6 +1013,24 @@ From v2.6.8, the default `instanceTypes` of the GR00T fine-tuning pipeline are `
 -   **A deployment that copies the new shipped `config.json` or a template gets the two `g6e` types.** Its AWS Batch compute environment changes its instance types on the next deploy. With the GR00T fine-tune enabled and no `instanceTypes`, configuration validation stops `cdk synth`. With Amazon Cognito sign-in, keep the deployment's `app.authProvider.useCognito.retainLegacyGroupsAttribute` value in the copy (see [v2.6.6 and later: Amazon Cognito user pool attribute](#v266-and-later-amazon-cognito-user-pool-attribute)).
 -   **Deploy when no GR00T fine-tune is running.** When the update changes the compute environment's instance types, AWS Batch replaces the environment's instances and stops a fine-tune still running 30 minutes after the update starts.
 
+### v2.8.0 and later: assets located under `temp-uploads/`
+
+From v2.8.0, the VAMS-created asset bucket has a lifecycle rule for the upload staging folder `temp-uploads/`: an object there gets a delete marker 30 days after it was created, its noncurrent versions are removed one day later, and then the expired delete marker. External asset buckets are unchanged.
+
+Releases before v2.6.8 accepted the asset ID `temp-uploads` and a `bucketExistingKey` under `temp-uploads/`. The files of such an asset sit in the staging folder, so the rule deletes them, with every earlier version, and VAMS keeps no record of the deletion.
+
+-   **Run the asset report before you deploy v2.8.0.** The `bucketsAndAssetLifecycleReport` step of the v2.6 to v2.7 migration script reads the deployment and changes nothing. Set up its configuration file as in steps 4 and 5 of [v2.6 to v2.7](#v26-to-v27), then run:
+
+    ```bash
+    cd infra/deploymentDataMigration/v2.6_to_v2.7/upgrade
+    python v2.6_to_v2.7_migration.py --config my_migration_config.json --steps bucketsAndAssetLifecycleReport
+    ```
+
+    Each `stagingPrefixAsset` line of its report names an asset, live or archived, in the VAMS-created asset bucket whose location is `temp-uploads` or starts with `temp-uploads/`. A line with `bucketName` null names an asset with no bucket registration, which may be in that bucket. The step exits 2 when it lists at least one such asset and no read failed, exits 1 when a read failed, and exits 0 when it lists none; with no such line, no action is needed. When it finds such a location, the step reads AWS CloudFormation to tell the VAMS-created bucket from external ones, which needs `cloudformation:DescribeStackResources` and `cloudformation:ListStackResources`; see the [v2.6 to v2.7 migration README](https://github.com/awslabs/visual-asset-management-system/blob/main/infra/deploymentDataMigration/v2.6_to_v2.7/upgrade/v2.6_to_v2.7_migration_README.md).
+
+-   **Move a listed asset's files out before you deploy.** Copy the files, and any earlier versions you need, to a folder outside `temp-uploads/`, then create an asset on that folder with `bucketExistingKey`, then archive or delete the old asset. The old asset's metadata, links and comments stay with the old asset.
+-   **What the staging folder already holds is removed within about two days of the update.** Amazon S3 applies the new rule to the objects already in the bucket by their age, so every staged object under `temp-uploads/` older than 30 days gets its delete marker, and every noncurrent version there is removed, within about two days of the update. These are the staged copies of uploads that never completed or whose completion failed, and the storage they use is reclaimed.
+
 ### v2.6 to v2.7
 
 :::info[What this release changes for an existing deployment]

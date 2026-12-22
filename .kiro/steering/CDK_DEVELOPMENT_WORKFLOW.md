@@ -2344,10 +2344,14 @@ what ends it. Either way the state's pipelineEnd ends the run's job itself:
 `grantBatchStateTimeoutCleanup` gives it `BATCH_JOB_QUEUES` (every queue the state submits to),
 `batch:ListJobs` and `batch:TerminateJob` on `job/*`, and its handler's `end_batch_job_after_state_timeout`
 terminates the unfinished job with the run's job name on `States.Timeout`. Image to 3D, Video SOP/BOM, the
-3D thumbnail tiers, Potree and the 3D Basic Conversion Batch tier use it (the 3D Basic `pipelineEnd` does
-not end the job after a state timeout, so Step Functions' end of the `.sync` job at the bound is the
-only one there); the NVIDIA, splat toolbox and metadata labeling constructs predate
-it. Tests: `infra/test/pipelines/batchStateTimeoutChain.test.ts`,
+3D thumbnail tiers, Potree, the 3D Basic Conversion Batch tier and the SYSTEM GenAI metadata pipeline's
+`FargateRenderJob` use it (the 3D Basic `pipelineEnd` does not end the job after a state timeout, so Step
+Functions' end of the `.sync` job at the bound is the only one there); the NVIDIA, splat toolbox and
+metadata labeling constructs predate it. `FargateRenderJob` is the one whose Catch does not lead to
+`pipelineEnd` directly: it writes `$.renderError` and goes to `RenderDegradePass`, the run continues
+attributes-only through three 15-minute Lambda states, so its bound leaves 50 minutes inside the 5-hour
+state machine rather than 15, and its `pipelineEnd` ends the job from `$.renderError` (job name
+`SystemGenAiMetadata-<jobName>`) whether or not the run then fails. Tests: `infra/test/pipelines/batchStateTimeoutChain.test.ts`,
 `backendPipelines/tests/test_pipeline_end_ends_timed_out_batch_job.py`.
 
 #### **Every Job a Pipeline Starts Carries the Pipeline Job Tags**
