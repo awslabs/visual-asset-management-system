@@ -149,7 +149,10 @@ except Exception:
 # Rate limits that are not the general per-user call budget.
 CREATE_CALLS_PER_MINUTE = 20
 LIST_PARTS_CALLS_PER_MINUTE = 120
-LIST_PARTS_CALLS_PER_SESSION_HOUR = 3000
+# ListParts-bearing calls a session may make in an hour: room for the batch-complete calls of a full session
+# (twice what maxFilesPerSession / maxFilesPerBatchComplete needs, for clients that send smaller batches)
+# plus this headroom for single-file completes and missing-mode resumes of large files (S2-D7).
+LIST_PARTS_SESSION_HEADROOM = 3000
 # The call that tripped a limit is answered with this many seconds to wait.
 RATE_RETRY_AFTER_SECONDS = 5
 
@@ -212,6 +215,18 @@ class Request:
 # ---------------------------------------------------------------------------
 # Rate limits
 # ---------------------------------------------------------------------------
+
+def _list_parts_session_limit() -> int:
+    """Hourly ListParts-bearing calls one session may make, derived from the configured file cap."""
+    batches = -(-LIMITS.max_files_per_session // us.BATCH_COMPLETE_DEFAULT)
+    return LIST_PARTS_SESSION_HEADROOM + 2 * batches
+
+
+def _charge_list_parts(req: Request, session_id: str) -> None:
+    """Charge one ListParts-bearing call to the caller and to the session (fails closed)."""
+    _rate_limit(req, "listparts", req.user_id, LIST_PARTS_CALLS_PER_MINUTE)
+    _rate_limit(req, "listparts-session", session_id, _list_parts_session_limit(), 3600)
+
 
 def _rate_limit(req: Request, scope: str, key: str, limit: int, period: int = 60):
     try:
@@ -950,8 +965,7 @@ def _missing_parts(req: Request, item: dict, cursor: int, limit: int) -> Tuple[L
 
     if not upload_id:
         return all_missing(cursor)
-    _rate_limit(req, "listparts", req.user_id, LIST_PARTS_CALLS_PER_MINUTE)
-    _rate_limit(req, "listparts-session", item["uploadId"], LIST_PARTS_CALLS_PER_SESSION_HOUR, 3600)
+    _charge_list_parts(req, item["uploadId"])
     missing: List[int] = []
     present_total = 0
     position = cursor
@@ -1138,10 +1152,12 @@ def part_urls_for_files(req: Request, session_id: str, body: dict):
 # 8, 9. File complete
 # ---------------------------------------------------------------------------
 
-def _complete_file(req: Request, session: Session, item: dict, queue_large: bool = True) -> Tuple[int, dict]:
+def _complete_file(req: Request, session: Session, item: dict, queue_large: bool = True,
+                   charged: bool = False) -> Tuple[int, dict]:
     """Complete one file's multipart upload into staging and mark it UPLOADED. Returns (http status,
     file result). Statuses: 200 completed, 202 queued, 409 parts missing, 422 a part or the total does
-    not match what was declared (the upload is aborted and the file FAILED), 404."""
+    not match what was declared (the upload is aborted and the file FAILED), 404. ``charged`` is True when
+    the caller already charged the ListParts rate tokens for this call (the batch route does, once)."""
     head = session.head
     state = item.get("state")
     base = {"fileId": item["fileId"]}
@@ -1167,8 +1183,8 @@ def _complete_file(req: Request, session: Session, item: dict, queue_large: bool
         return 503, {**base, "state": us.FILE_PENDING, "status": "retry"}
 
     def limits_before_listing() -> None:
-        _rate_limit(req, "listparts", req.user_id, LIST_PARTS_CALLS_PER_MINUTE)
-        _rate_limit(req, "listparts-session", item["uploadId"], LIST_PARTS_CALLS_PER_SESSION_HOUR, 3600)
+        if not charged:
+            _charge_list_parts(req, item["uploadId"])
 
     # The part check and the completion are shared with the finaliser's completeFile message.
     return complete_staged_file(s3, uploads_table, files_table, head, item, req.deadline, limits_before_listing)
@@ -1209,13 +1225,15 @@ def complete_files(req: Request, session_id: str, body: dict):
         return _error(409, us.MSG_NOT_OPEN, req.event, {"code": "SESSION_NOT_OPEN", "status": session.status})
     model = parse(body, model=BatchFileCompleteRequestModel)
     _rate_limit(req, "complete", req.user_id, LIMITS.api_calls_per_minute)
+    # One ListParts charge for the whole call (S2-D7): its size is bounded by maxFilesPerBatchComplete.
+    _charge_list_parts(req, session_id)
 
     def one(file_id: str):
         try:
             item = us.get_file(files_table, session_id, file_id)
             if not item:
                 return {"fileId": file_id, "status": "notFound"}
-            status, result = _complete_file(req, session, item)
+            status, result = _complete_file(req, session, item, charged=True)
             return {**result, "httpStatus": status}
         except _Respond:
             return {"fileId": file_id, "status": "retry"}
