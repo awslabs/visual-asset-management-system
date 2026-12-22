@@ -18,11 +18,29 @@
  */
 
 import AxeBuilder from "@axe-core/playwright";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 import type { Page, Route } from "@playwright/test";
 import { collectPageErrors, gotoFresh, readFeaturesEnabled, VIEWPORTS } from "./support/fixtures";
 import { expect, itemsOf, test, uniqueSuffix } from "./support/scratchData";
 
 const PART_PUT = /[?&]partNumber=\d+/;
+
+/**
+ * Real files on disk for the cases that choose files twice. A browser file picker hands the page the file
+ * with its own modification time, so a spec that re-chooses a file must re-choose the same path, as a
+ * person does; buffers would carry a new time and size each time. Removed after the case.
+ */
+function filesOnDisk(files: { name: string; content: string }[]): { dir: string; paths: string[] } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-tq-"));
+    const paths = files.map((file) => {
+        const target = path.join(dir, file.name);
+        fs.writeFileSync(target, file.content);
+        return target;
+    });
+    return { dir, paths };
+}
 
 test.beforeEach(async ({ page }) => {
     await gotoFresh(page, "/#/");
@@ -50,7 +68,7 @@ async function submitWizard(
     page: Page,
     databaseId: string,
     assetName: string,
-    files: { name: string; content: string }[]
+    files: ({ name: string; content: string } | string)[]
 ): Promise<void> {
     await gotoFresh(page, `/#/upload/${databaseId}`);
     await expect(page.getByRole("heading", { level: 1, name: /Create and Upload/ })).toBeVisible({
@@ -74,11 +92,15 @@ async function submitWizard(
     await expect(next).toBeEnabled({ timeout: 30_000 });
     await next.click();
     await page.getByTestId("upload-files-input").setInputFiles(
-        files.map((file) => ({
-            name: file.name,
-            mimeType: "application/octet-stream",
-            buffer: Buffer.from(file.content, "utf8"),
-        }))
+        files.map((file) =>
+            typeof file === "string"
+                ? file
+                : {
+                      name: file.name,
+                      mimeType: "application/octet-stream",
+                      buffer: Buffer.from(file.content, "utf8"),
+                  }
+        ) as string[]
     );
     await expect(
         page.getByText(new RegExp(`Total Files to Upload: ${files.length}`))
@@ -398,35 +420,39 @@ test.describe("Transfer queue: a file that changed", () => {
         scratch,
     }) => {
         const name = `e2e-tq-${uniqueSuffix()}`;
-        const { state } = await holdPuts(page);
-        await submitWizard(page, scratch.databaseId, name, [
+        const { dir, paths } = filesOnDisk([
             { name: "changed.bin", content: "the first version" },
+            { name: "steady.bin", content: "this one does not change" },
         ]);
-        await expect.poll(() => state.held, { timeout: 90_000 }).toBeGreaterThan(0);
-        // The store flushes transitions every 1.5 s; let one flush happen before the reload.
-        await page.waitForTimeout(3_000);
-        await page.unroute(PART_PUT);
-        await page.reload();
-        await openPanel(page);
-        await expect(row(page, "needsFiles")).toBeVisible({ timeout: 60_000 });
-        // Choose the file again after it changed (a different size).
-        const newer = "the second version, longer than the first";
-        await row(page, "needsFiles")
-            .locator('input[type="file"]')
-            .first()
-            .setInputFiles({
-                name: "changed.bin",
-                mimeType: "application/octet-stream",
-                buffer: Buffer.from(newer, "utf8"),
-            });
-        const failed = row(page, "failed");
-        await expect(failed).toBeVisible({ timeout: 60_000 });
-        await expect(failed.getByTestId("transfer-failed-file")).toContainText(
-            "This file changed since the upload started."
-        );
-        await failed.getByRole("button", { name: "Upload changed.bin again" }).click();
-        await expect(row(page, "succeeded").first()).toBeVisible({ timeout: 120_000 });
-        await expectStored(scratch.api, scratch.databaseId, name, "changed.bin");
+        try {
+            const { state } = await holdPuts(page);
+            await submitWizard(page, scratch.databaseId, name, paths);
+            await expect.poll(() => state.held, { timeout: 90_000 }).toBeGreaterThan(0);
+            // The store flushes transitions every 1.5 s; let one flush happen before the reload.
+            await page.waitForTimeout(3_000);
+            await page.unroute(PART_PUT);
+            // One file changes on disk (new bytes, new size, new time); the other is untouched.
+            fs.writeFileSync(paths[0], "the second version, longer than the first");
+            await page.reload();
+            await openPanel(page);
+            await expect(row(page, "needsFiles")).toBeVisible({ timeout: 60_000 });
+            await row(page, "needsFiles")
+                .locator('input[type="file"]')
+                .first()
+                .setInputFiles(paths);
+            const failed = row(page, "failed");
+            await expect(failed).toBeVisible({ timeout: 60_000 });
+            await expect(failed.getByTestId("transfer-failed-file")).toHaveCount(1);
+            await expect(failed.getByTestId("transfer-failed-file")).toContainText(
+                "changed.bin: This file changed since the upload started."
+            );
+            await failed.getByRole("button", { name: "Upload changed.bin again" }).click();
+            await expect(row(page, "succeeded").first()).toBeVisible({ timeout: 120_000 });
+            await expectStored(scratch.api, scratch.databaseId, name, "changed.bin");
+            await expectStored(scratch.api, scratch.databaseId, name, "steady.bin");
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
     });
 });
 
@@ -448,49 +474,49 @@ test.describe("Transfer queue at scale", () => {
         await expectStored(scratch.api, scratch.databaseId, name, "bulk-0999.txt");
     });
 
-    test("a reload in the middle of 300 files, then choosing the files again and Resume, completes", async ({
+    test("a reload in the middle of 300 files, then choosing the same files again, completes", async ({
         page,
         scratch,
     }) => {
         test.setTimeout(600_000);
         const name = `e2e-tq-${uniqueSuffix()}`;
-        const files = Array.from({ length: 300 }, (_v, i) => ({
-            name: `reload-${String(i).padStart(4, "0")}.bin`,
-            content: `content ${i}`,
-        }));
-        // Let the first 120 part PUTs through, then hang the rest so the reload lands mid-upload.
-        let allowed = 120;
-        let sent = 0;
-        await page.route(PART_PUT, async (route: Route) => {
-            if (route.request().method() !== "PUT") return route.fallback();
-            if (allowed-- > 0) {
-                sent += 1;
-                return route.continue();
-            }
-            await new Promise(() => undefined);
-        });
-        await submitWizard(page, scratch.databaseId, name, files);
-        await expect.poll(() => sent, { timeout: 120_000 }).toBeGreaterThanOrEqual(100);
-        // The store flushes transitions every 1.5 s; let one flush happen before the reload.
-        await page.waitForTimeout(3_000);
-        await page.unroute(PART_PUT);
-        await page.reload();
-        await openPanel(page);
-        await expect(row(page, "needsFiles")).toBeVisible({ timeout: 60_000 });
-        await row(page, "needsFiles")
-            .locator('input[type="file"]')
-            .first()
-            .setInputFiles(
-                files.map((file) => ({
-                    name: file.name,
-                    mimeType: "application/octet-stream",
-                    buffer: Buffer.from(file.content, "utf8"),
-                }))
-            );
-        // The row never claims a pause the user did not make, and it finishes.
-        await expect(row(page, "paused")).toHaveCount(0);
-        await expect(row(page, "succeeded")).toHaveCount(1, { timeout: 300_000 });
-        await expect(row(page, "failed")).toHaveCount(0);
-        await expectStored(scratch.api, scratch.databaseId, name, "reload-0299.bin");
+        const { dir, paths } = filesOnDisk(
+            Array.from({ length: 300 }, (_v, i) => ({
+                name: `reload-${String(i).padStart(4, "0")}.bin`,
+                content: `content ${i}`,
+            }))
+        );
+        try {
+            // Let the first 120 part PUTs through, then hang the rest so the reload lands mid-upload.
+            let allowed = 120;
+            let sent = 0;
+            await page.route(PART_PUT, async (route: Route) => {
+                if (route.request().method() !== "PUT") return route.fallback();
+                if (allowed-- > 0) {
+                    sent += 1;
+                    return route.continue();
+                }
+                await new Promise(() => undefined);
+            });
+            await submitWizard(page, scratch.databaseId, name, paths);
+            await expect.poll(() => sent, { timeout: 120_000 }).toBeGreaterThanOrEqual(100);
+            // The store flushes transitions every 1.5 s; let one flush happen before the reload.
+            await page.waitForTimeout(3_000);
+            await page.unroute(PART_PUT);
+            await page.reload();
+            await openPanel(page);
+            await expect(row(page, "needsFiles")).toBeVisible({ timeout: 60_000 });
+            await row(page, "needsFiles")
+                .locator('input[type="file"]')
+                .first()
+                .setInputFiles(paths);
+            // The same files are not "changed" and the row never claims a pause the user did not make.
+            await expect(row(page, "paused")).toHaveCount(0);
+            await expect(row(page, "succeeded")).toHaveCount(1, { timeout: 300_000 });
+            await expect(row(page, "failed")).toHaveCount(0);
+            await expectStored(scratch.api, scratch.databaseId, name, "reload-0299.bin");
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
     });
 });

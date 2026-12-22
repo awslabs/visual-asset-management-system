@@ -223,4 +223,15 @@ describe("TransferPanel Upload again", () => {
         render(<TransferPanel open onClose={() => undefined} />);
         expect(screen.queryByRole("button", { name: /Upload .* again/ })).toBeNull();
     });
+
+    it("shows the path without its leading slash, in the text and the button's name", () => {
+        mockSnapshot = buildSnapshot([
+            item("failed", { files: [{ ...changedFile, relativeKey: "/changed.bin" }] }),
+        ]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByTestId("transfer-failed-file").textContent).toMatch(/^changed\.bin: /);
+        fireEvent.click(screen.getByRole("button", { name: "Upload changed.bin again" }));
+        // The engine still gets the stored key.
+        expect(mockEngine.uploadAgain).toHaveBeenCalledWith("i-failed", "/changed.bin");
+    });
 });

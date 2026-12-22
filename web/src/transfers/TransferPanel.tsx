@@ -17,7 +17,7 @@ import LiveRegion from "@cloudscape-design/components/live-region";
 import ProgressBar from "@cloudscape-design/components/progress-bar";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
-import { STATE_COPY, detailFor } from "./copy";
+import { STATE_COPY, detailFor, displayPath } from "./copy";
 import { sourcesForItem } from "./handover";
 import { getTransferEngine, useTransferSnapshot } from "./index";
 import { itemBytes } from "./store";
@@ -156,7 +156,7 @@ function TransferRow({ item }: { item: TransferItem }) {
                     <Box variant="small" color="text-status-error">
                         {failedFiles.slice(0, 3).map((file) => (
                             <div key={file.relativeKey} data-testid="transfer-failed-file">
-                                {file.relativeKey}: {file.error || "Failed"}{" "}
+                                {displayPath(file.relativeKey)}: {file.error || "Failed"}{" "}
                                 {file.changed && (
                                     <Button
                                         variant="inline-link"
@@ -166,7 +166,7 @@ function TransferRow({ item }: { item: TransferItem }) {
                                                 ? undefined
                                                 : "The server does not allow a new upload for this asset."
                                         }
-                                        ariaLabel={`Upload ${file.relativeKey} again`}
+                                        ariaLabel={`Upload ${displayPath(file.relativeKey)} again`}
                                         onClick={() =>
                                             void getTransferEngine().uploadAgain(
                                                 item.id,

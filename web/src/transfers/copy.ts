@@ -90,6 +90,11 @@ export const STATE_COPY: Record<TransferState, StateCopy> = {
     },
 };
 
+/** A file's path as the user reads it: the stored key starts with a slash, which is not shown. */
+export function displayPath(relativeKey: string): string {
+    return relativeKey.replace(/^\/+/, "");
+}
+
 /** The detail line for an item: its own cause when it has one, else the state's copy. */
 export function detailFor(item: TransferItem): string {
     return item.message || STATE_COPY[item.state].detail;
