@@ -41,6 +41,9 @@ ASSET_TABLE = "populator-asset-table"
 RUNTIME_ID = "22222222-2222-4222-8222-222222222222"
 OTHER_ID = "33333333-3333-4333-8333-333333333333"
 SWITCH_OFF_TEXT = "run-time bucket registration"
+# The function's switch variable (the construct sets it); named here so the cases also run against a
+# handler from before the guard, which ignores it.
+SWITCH_ENV = "RUNTIME_BUCKET_REGISTRATION_ENABLED"
 
 
 def _configured(prefix: str, **extra) -> Dict[str, Any]:
@@ -76,11 +79,11 @@ class Populator:
         properties = {"tableName": self.table_name, "buckets": json.dumps(buckets), "deploymentAccountId": ACCOUNT,
                       "assetTableName": ASSET_TABLE, "assetTableBucketIdIndex": "BucketIdGSI"}
         request = {"RequestType": request_type, "ResourceProperties": properties}
-        environment = {} if enabled is None else {populator.RUNTIME_REGISTRATION_ENV: enabled}
+        environment = {} if enabled is None else {SWITCH_ENV: enabled}
         rollback = patch.object(populator, "is_rollback", lambda _event: stack_status == "UPDATE_ROLLBACK_IN_PROGRESS")
         with patch.object(populator, "dynamodb", boto3.resource("dynamodb", region_name=REGION)), \
                 patch.object(populator, "s3_clients_by_region", {}), rollback, \
-                patch.dict("os.environ", environment), patch.object(populator, "log_action", self.audit):
+                patch.dict("os.environ", environment), patch.object(populator, "log_action", self.audit, create=True):
             try:
                 return {"ok": True, "data": populator.lambda_handler(request, None)["Data"]}
             except Exception as error:  # noqa: BLE001 - the case reports what the handler raised
@@ -314,8 +317,8 @@ class TestDeploymentAndRouteAtTheSameTime:
             with patch.object(populator, "dynamodb", resource_double), \
                     patch.object(populator, "s3_clients_by_region", {}), \
                     patch.object(populator, "is_rollback", lambda _event: False), \
-                    patch.dict("os.environ", {populator.RUNTIME_REGISTRATION_ENV: "true"}), \
-                    patch.object(populator, "log_action", deploy.audit):
+                    patch.dict("os.environ", {SWITCH_ENV: "true"}), \
+                    patch.object(populator, "log_action", deploy.audit, create=True):
                 data = populator.lambda_handler(
                     {"RequestType": "Update", "ResourceProperties": {
                         "tableName": table.name, "buckets": json.dumps([_configured("projects/")]),

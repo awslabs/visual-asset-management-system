@@ -41,7 +41,7 @@ def registration(env):  # noqa: F811 -- the engine test's fixture, extended
         row.update(attributes)
         table.put_item(Item=row)
 
-    with patch.object(engine, "buckets_table", table):
+    with patch.object(engine, "buckets_table", table, create=True):
         yield store
 
 

@@ -79,24 +79,30 @@ class TestReviveIsOneTransaction:
             assert "retired" not in items[bucket_id] and items[bucket_id]["assetLayout"] == "{assetId}"
         assert items[DUPLICATE_ID]["duplicateOfBucketId"] == PRIMARY_ID
 
-    def test_a_row_changed_after_it_was_read_fails_the_whole_revive(self):
-        # A deployment configured the pair again (its spelling 'projects') between the read and the write.
+    @pytest.mark.parametrize("changed", [PRIMARY_ID, DUPLICATE_ID], ids=["primaryChanged", "duplicateChanged"])
+    def test_a_row_changed_after_it_was_read_fails_the_whole_revive(self, changed):
+        # A deployment configured the pair again between the read and the write. Either row may be the one
+        # that changed, so whichever order the rows are written in, the other must not be revived either.
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
-            _seed(doubles, _retired_location())
+            stored = _retired_location()
+            _seed(doubles, stored)
             table = doubles["s3AssetBucketsStorage"]
+            changed_row = next(row for row in stored if row["bucketId"] == changed)
 
             def deployment_reactivates():
-                table.update_item(Key={"bucketId": DUPLICATE_ID, "bucketName:baseAssetsPrefix": "team-data:projects"},
+                table.update_item(Key={"bucketId": changed,
+                                       "bucketName:baseAssetsPrefix": changed_row["bucketName:baseAssetsPrefix"]},
                                   UpdateExpression="REMOVE retired, retiredAt")
 
             with _after_read(deployment_reactivates):
                 status, body = call(event("POST", "/buckets/register", body=REGISTER))
             items = _items(doubles)
         assert (status, body["message"]) == (409, service.MSG_CONCURRENT)
-        # Neither row was revived: the primary is still the retired configuration row.
-        assert items[PRIMARY_ID]["source"] == "static" and items[PRIMARY_ID]["retired"] is True
-        assert "status" not in items[PRIMARY_ID]
-        assert items[DUPLICATE_ID]["source"] == "static" and "status" not in items[DUPLICATE_ID]
+        # Neither row was revived: each is still the configuration row it was (the unchanged one retired).
+        for bucket_id in (PRIMARY_ID, DUPLICATE_ID):
+            assert items[bucket_id]["source"] == "static" and "status" not in items[bucket_id]
+        unchanged = DUPLICATE_ID if changed == PRIMARY_ID else PRIMARY_ID
+        assert items[unchanged]["retired"] is True
         assert audit.call_count == 0
 
 
