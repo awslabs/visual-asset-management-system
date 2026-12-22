@@ -939,6 +939,15 @@ def test_a5_is_capped_at_the_deployment_limit(a5, monkeypatch):
     for asset_id in ("a1", "a2", "a3", "a4"):
         _cataloged(a5, asset_id)
     assert _count(a5) == 2
+    assert _body(_run(_a5()))["catalogedAssetCountTruncated"] is True
+
+
+def test_a5_omits_the_truncated_flag_when_the_count_was_not_cut(a5):
+    for asset_id in ("a1", "a2"):
+        _cataloged(a5, asset_id)
+    body = _body(_run(_a5()))
+    assert body["catalogedAssetCount"] == 2
+    assert "catalogedAssetCountTruncated" not in body
 
 
 def test_a5_keeps_quarantined_assets_and_reads_no_compliance_state(a5):

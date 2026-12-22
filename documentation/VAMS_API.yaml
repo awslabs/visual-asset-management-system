@@ -12024,7 +12024,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                   $ref: "#/components/schemas/id_regex"
         get:
             summary: "Read the unified schema of a database's catalog."
-            description: "Returns the columns of the `file_index` table and `catalogedAssetCount`, the number of catalogued assets the caller may read (counted up to the deployment's per-query asset cap when the caller reads only some of them). This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            description: "Returns the columns of the `file_index` table and `catalogedAssetCount`, the number of catalogued assets the caller may read (counted up to the deployment's per-query asset cap when the caller reads only some of them). `catalogedAssetCountTruncated` is `true` when the cap or the time budget stopped the count. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
             responses:
                 "200":
                     description: "The `file_index` columns and the count."
@@ -16934,6 +16934,9 @@ components:
                         $ref: "#/components/schemas/DataCatalogDatabaseSchemaTable"
                 catalogedAssetCount:
                     type: integer
+                catalogedAssetCountTruncated:
+                    type: boolean
+                    description: "Present and `true` only when the per-query asset cap or the time budget stopped the count, so `catalogedAssetCount` is a lower bound. Absent otherwise."
         DataCatalogQueryRequest:
             type: object
             description: "A query in the Data Catalog DSL: a JSON document, never SQL. Literals live only under `literal`, `literals`, `from` and `to`. The full grammar is in the Asset Data Catalog user guide."
