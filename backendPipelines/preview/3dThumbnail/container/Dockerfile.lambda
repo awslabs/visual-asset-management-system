@@ -38,10 +38,10 @@ ENV HOME=/tmp/home \
 
 # The X server, Mesa software GL, the X client libraries the vtk and cadquery-ocp wheels link against,
 # and shadow-utils for useradd. The digest's Amazon Linux release lock predates the security updates of
-# rpm, the X server, libfontenc, glibc, gpgme, krb5, sqlite, libyaml and expat, so those are then upgraded from one
-# named Amazon Linux 2023 release, which keeps two builds of one commit on the same packages. dnf upgrade
-# never downgrades: once the pinned base release carries these versions the upgrade installs nothing, and it
-# can go with the next digest move.
+# rpm, the X server, libfontenc, glibc, gpgme, krb5, sqlite, libyaml, expat and shadow-utils, so those are then
+# upgraded from one named Amazon Linux 2023 release, which keeps two builds of one commit on the same packages.
+# dnf upgrade never downgrades: once the pinned base release carries these versions the upgrade installs
+# nothing, and it can go with the next digest move.
 RUN dnf install -y --setopt=install_weak_deps=0 \
         xorg-x11-server-Xvfb \
         mesa-libGL \
@@ -62,7 +62,7 @@ RUN dnf install -y --setopt=install_weak_deps=0 \
         glib2 \
         libgomp \
         shadow-utils \
-    && dnf upgrade -y --releasever=2023.12.20261210 \
+    && dnf upgrade -y --releasever=2023.12.20261215 \
         rpm \
         rpm-libs \
         xorg-x11-server-Xvfb \
@@ -77,6 +77,7 @@ RUN dnf install -y --setopt=install_weak_deps=0 \
         sqlite-libs \
         libyaml \
         expat \
+        shadow-utils \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 

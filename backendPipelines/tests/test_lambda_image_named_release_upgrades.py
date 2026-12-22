@@ -51,17 +51,19 @@ _COMMON_UPGRADES = {
 REQUIRED_UPGRADES = {
     "backendPipelines/conversion/3dBasic/lambdaContainer/Dockerfile": _COMMON_UPGRADES,
     "backendPipelines/preview/3dThumbnail/container/Dockerfile.lambda":
-        _COMMON_UPGRADES | {"xorg-x11-server-Xvfb", "xorg-x11-server-common", "libfontenc", "expat"},
-    "backendPipelines/system/genAiMetadata/containers/blender/Dockerfile": _COMMON_UPGRADES | {"dbus-libs", "expat"},
+        _COMMON_UPGRADES | {"xorg-x11-server-Xvfb", "xorg-x11-server-common", "libfontenc", "expat", "shadow-utils"},
+    "backendPipelines/system/genAiMetadata/containers/blender/Dockerfile":
+        _COMMON_UPGRADES | {"dbus-libs", "expat", "shadow-utils"},
     "backendPipelines/system/genAiMetadata/containers/media/Dockerfile": _COMMON_UPGRADES,
 }
 
 # The oldest Amazon Linux 2023 release each image may upgrade from: the first release that carries the fixed
-# package the image's list names for its latest advisory (expat 2.11.0-1.amzn2023.0.1, ALAS2023-2026-3614). A
-# release moved back below it installs the old package again with the package still named.
+# package the image's list names for its latest advisory (shadow-utils 2:4.9-12.amzn2023.0.5, ALAS2023-2026-3631;
+# the release also carries expat 2.11.0-1.amzn2023.0.1, ALAS2023-2026-3614). A release moved back below it
+# installs the old package again with the package still named.
 MINIMUM_RELEASES = {
-    "backendPipelines/preview/3dThumbnail/container/Dockerfile.lambda": "2023.12.20261210",
-    "backendPipelines/system/genAiMetadata/containers/blender/Dockerfile": "2023.12.20261210",
+    "backendPipelines/preview/3dThumbnail/container/Dockerfile.lambda": "2023.12.20261215",
+    "backendPipelines/system/genAiMetadata/containers/blender/Dockerfile": "2023.12.20261215",
 }
 
 PACKAGE_MANAGERS = ("dnf", "microdnf", "yum")
