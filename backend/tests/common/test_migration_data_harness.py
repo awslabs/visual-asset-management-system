@@ -355,3 +355,89 @@ class TestAuxBaseCollisionsReportStep:
         assert deployment.run("auxBaseCollisionsReport", execute=True) == 0
         [report] = deployment.tmp_path.glob("auxBaseCollisionsReport-report-*.jsonl")
         assert report.read_text() == ""
+
+
+@pytest.mark.unit
+class TestStagingPrefixAssetReport:
+    """#2684: the bucketsAndAssetLifecycleReport step lists an asset located under temp-uploads/, and the script
+    hands it an AWS CloudFormation client to tell the bucket the deployment created from an external one. Here
+    the tables are in no stack, so the step cannot tell: it lists the asset with createdBucket null and fails."""
+
+    def test_an_asset_under_temp_uploads_is_listed_and_the_lookup_reaches_cloudformation(self, deployment):
+        deployment.register_bucket("/")
+        deployment.asset("db1", "temp-uploads", "temp-uploads/")
+        deployment.asset("db1", "plain", "plain/")
+        before = sorted(map(str, deployment.rows(K.ASSET_STORAGE_TABLE)))
+        assert deployment.run("bucketsAndAssetLifecycleReport", execute=False) == 1
+        assert sorted(map(str, deployment.rows(K.ASSET_STORAGE_TABLE))) == before
+        [report] = deployment.tmp_path.glob("bucketsAndAssetLifecycleReport-report-*.jsonl")
+        lines = [json.loads(line) for line in report.read_text().splitlines()]
+        [error] = [line for line in lines if line["kind"] == "error"]
+        assert "Could not find the asset bucket the deployment created" in error["message"]
+        assert "no AWS CloudFormation client" not in error["message"]
+        staged = [line for line in lines if line["kind"] == "stagingPrefixAsset"]
+        assert [(line["assetId"], line["location"], line["createdBucket"]) for line in staged] == [
+            ("'temp-uploads'", "temp-uploads/", None)]
+
+    def test_no_location_under_temp_uploads_reads_no_cloudformation(self, deployment):
+        deployment.register_bucket("/")
+        deployment.asset("db1", "plain", "plain/")
+        assert deployment.run("bucketsAndAssetLifecycleReport", execute=False) == 0
+        [report] = deployment.tmp_path.glob("bucketsAndAssetLifecycleReport-report-*.jsonl")
+        assert report.read_text() == ""
+
+    def test_an_asset_listed_in_the_created_bucket_ends_the_run_with_exit_2(self, deployment, monkeypatch, caplog):
+        deployment.register_bucket("/")
+        deployment.asset("db1", "temp-uploads", "temp-uploads/")
+        monkeypatch.setattr(M.buckets_asset_lifecycle_report, "storage_stack_buckets",
+                            lambda client, table: {"AssetBucket1D025086": BUCKET})
+        caplog.set_level(logging.INFO)
+        before = sorted(map(str, deployment.rows(K.ASSET_STORAGE_TABLE)))
+        assert deployment.run("bucketsAndAssetLifecycleReport", execute=True) == 2
+        assert sorted(map(str, deployment.rows(K.ASSET_STORAGE_TABLE))) == before
+        [report] = deployment.tmp_path.glob("bucketsAndAssetLifecycleReport-report-*.jsonl")
+        lines = [json.loads(line) for line in report.read_text().splitlines()]
+        assert [(line["kind"], line["assetId"], line["createdBucket"]) for line in lines] == [
+            ("stagingPrefixAsset", "'temp-uploads'", True)]
+        assert f"bucketsAndAssetLifecycleReport: {M.STAGING_PREFIX_ASSET_OUTCOME}" in caplog.text
+        assert "failed (exit 2)" not in caplog.text
+        assert "The step exits 2 when it lists such an asset and no read failed" in caplog.text
+
+    def test_a_row_with_no_registration_is_listed_without_a_cloudformation_read(self, deployment):
+        # An asset the v2.1 to v2.2 migration left without a bucketId: it may be in the created bucket
+        deployment.register_bucket("/")
+        deployment.put(K.ASSET_STORAGE_TABLE, {"databaseId": "db1", "assetId": "legacy",
+                                               "assetLocation": {"Key": "temp-uploads/legacy/"}})
+        assert deployment.run("bucketsAndAssetLifecycleReport", execute=False) == 2
+        [report] = deployment.tmp_path.glob("bucketsAndAssetLifecycleReport-report-*.jsonl")
+        lines = [json.loads(line) for line in report.read_text().splitlines()]
+        assert [(line["kind"], line["assetId"], line["bucketName"], line["createdBucket"]) for line in lines] == [
+            ("stagingPrefixAsset", "'legacy'", None, None)]
+
+
+@pytest.mark.unit
+class TestStagingPrefixAssetRunExit:
+    """#2684: the lifecycle report's exit 2 (an asset located under temp-uploads/ is listed) ends the run with 2
+    only when no step failed; a failed step, before or after it, keeps the run's failure code."""
+
+    @pytest.fixture(autouse=True)
+    def no_reindex(self, monkeypatch):
+        monkeypatch.setattr(M, "read_search_value_copies_plan",
+                            lambda *a, **k: M.search_value_copies.ValueCopiesPlan("run", function_name="reindexer"))
+        monkeypatch.setattr(M, "run_search_value_copies_step", lambda *a, **k: M.StepResult(0, "completed"))
+
+    @pytest.mark.parametrize("failing_step, expected", [
+        (None, 2),
+        ("run_workflow_state_machine_logging_step", 1),
+        ("run_aux_base_collisions_report_step", 1),
+    ])
+    def test_exit_2_only_when_no_step_failed(self, deployment, monkeypatch, caplog, failing_step, expected):
+        deployment.register_bucket("/")
+        deployment.asset("db1", "custom", "projects/site-a/")
+        deployment.object("projects/site-a/x.obj")
+        monkeypatch.setattr(M, "run_buckets_asset_lifecycle_report_step", lambda *a, **k: 2)
+        if failing_step:
+            monkeypatch.setattr(M, failing_step, lambda *a, **k: 1)
+        caplog.set_level(logging.INFO)
+        assert deployment.run("all") == expected
+        assert f"bucketsAndAssetLifecycleReport: {M.STAGING_PREFIX_ASSET_OUTCOME}" in caplog.text

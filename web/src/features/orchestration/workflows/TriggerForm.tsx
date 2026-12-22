@@ -166,7 +166,7 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                             disabled={locked}
                             value={draft.allow}
                             onChange={(allow) => onChange({ ...draft, allow })}
-                            placeholder="e.g. *.glb  or  /models/"
+                            placeholder="e.g. *.glb  or  /models/*"
                         />
                     </div>
 

@@ -36,6 +36,7 @@ import {
 } from "../../common/systemPipelines";
 import commercialTemplate from "../../config/config.template.commercial.json";
 import { newTestApp } from "../support/testApp";
+import { expectBatchStateTimeoutCleanup } from "../support/batchStateTimeoutCleanup";
 
 const ACCOUNT = "123456789012";
 const REGION = "us-east-1";
@@ -565,6 +566,49 @@ describe("SYSTEM GenAI metadata pipeline construct", () => {
         expect(fargate.findResources("AWS::Batch::JobDefinition")).toMatchObject({});
         expect(Object.keys(fargate.findResources("AWS::Batch::JobDefinition"))).toHaveLength(1);
         expect(Object.keys(lambdaOnly.findResources("AWS::Batch::JobDefinition"))).toHaveLength(0);
+    });
+
+    test("the Fargate render state is bounded between its attempt and the state machine (#1715)", () => {
+        // Without a state bound the time the job waits in the AWS Batch queue counts only against the
+        // execution timeout, and an execution-level States.Timeout skips the catch below.
+        const job = aslFargate.States.FargateRenderJob;
+        const attempt = (
+            Object.values(fargate.findResources("AWS::Batch::JobDefinition"))[0] as any
+        ).Properties.Timeout.AttemptDurationSeconds;
+        expect(attempt).toBe(14400);
+        expect(job.TimeoutSeconds).toBe(15000);
+        expect(job.TimeoutSeconds).toBeGreaterThan(attempt);
+        // Room for the three 15-minute Lambda states after it (GenerateMetadataTask,
+        // GenerateEmbeddingTask, PipelineEndTask) and 5 minutes for the states before it.
+        expect(aslFargate.TimeoutSeconds - job.TimeoutSeconds).toBeGreaterThanOrEqual(
+            3 * 900 + 300
+        );
+        expect(job.Parameters.Timeout).toBeUndefined();
+        // The bound's States.Timeout is caught: the run continues without views.
+        expect(job.Catch).toEqual([
+            { ErrorEquals: ["States.ALL"], ResultPath: "$.renderError", Next: "RenderDegradePass" },
+        ]);
+        // pipelineEnd finds the job by this name (backendPipelines/system/genAiMetadata/lambda/pipelineEnd.py
+        // RENDER_JOB_NAME_PREFIX); openPipeline starts the execution under the state's jobName.
+        expect(job.Parameters["JobName.$"]).toBe(
+            "States.Format('SystemGenAiMetadata-{}', $$.Execution.Name)"
+        );
+    });
+
+    test("pipelineEnd can end the render job on its queue after the state bound fires (#1715)", () => {
+        expectBatchStateTimeoutCleanup(fargate);
+    });
+
+    test("without the Fargate renderer, pipelineEnd holds no Batch grant and no queue list", () => {
+        const pipelineEnd = (
+            Object.values(lambdaOnly.findResources("AWS::Lambda::Function")) as any[]
+        ).find((f) => f.Properties.Handler === "pipelineEnd.lambda_handler");
+        expect(pipelineEnd.Properties.Environment.Variables.BATCH_JOB_QUEUES).toBeUndefined();
+        expect(
+            actionsOf(statementsOf(lambdaOnly, "SystemGenAiMetadataPipelineEnd")).filter((a) =>
+                a.startsWith("batch:")
+            )
+        ).toEqual([]);
     });
 
     test("the Fargate render job submits by the revision-less job definition ARN", () => {

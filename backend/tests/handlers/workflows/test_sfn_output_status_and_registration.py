@@ -20,14 +20,6 @@ import types
 import pytest
 from unittest.mock import MagicMock, patch
 
-# models.assetsV3 fails to import under Python 3.13 due to a pre-existing, unrelated Pydantic v1
-# regex incompatibility. The handler only needs AssetUploadTableModel inside
-# create_external_upload_record, which is not exercised here. Stub it before importing the handler.
-if "models.assetsV3" not in sys.modules:
-    _assetsv3_stub = types.ModuleType("models.assetsV3")
-    _assetsv3_stub.AssetUploadTableModel = MagicMock()
-    sys.modules["models.assetsV3"] = _assetsv3_stub
-
 for _k, _v in {
     "S3_ASSET_BUCKETS_STORAGE_TABLE_NAME": "t-buckets",
     "METADATA_SERVICE_LAMBDA_FUNCTION_NAME": "t-md-svc",
@@ -36,6 +28,8 @@ for _k, _v in {
     "ASSET_UPLOAD_TABLE_NAME": "t-asset-upload",
     "DATABASE_STORAGE_TABLE_NAME": "t-db",
     "WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME": "t-exec-v2",
+    "WORKFLOW_STORAGE_TABLE_V2_NAME": "t-wf-v2",
+    "WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE_NAME": "t-wf-locks",
     "PIPELINE_EXECUTIONS_STORAGE_TABLE_NAME": "t-pexec",
     "PIPELINE_EXECUTION_OUTPUT_FILES_STORAGE_TABLE_NAME": "t-of",
     "PIPELINE_EXECUTION_OUTPUT_METADATA_STORAGE_TABLE_NAME": "t-om",
