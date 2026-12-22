@@ -1130,6 +1130,8 @@ def cancel_sessions_for_asset(uploads_table, files_table, s3, database_id: str, 
         kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
     open_states = (SESSION_OPEN, SESSION_COMPLETING, SESSION_EXPIRING)
     for head in heads:
+        if time.monotonic() > deadline:
+            break  # bounded: a session not reached stays as it was, and a repeat of the operation reaches it
         status = head.get("status")
         if status in open_states:
             changed = set_head_status(uploads_table, head, SESSION_CANCELLED, open_states,
