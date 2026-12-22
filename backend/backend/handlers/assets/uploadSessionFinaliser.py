@@ -363,6 +363,8 @@ def move_file(file_id: str, env: MoveEnv) -> str:
     try:
         outcome = _move_claimed_file(claimed, env)
     except Refused as refusal:
+        if env.head.get("skipFailed"):
+            return _skip(claimed, env, refusal.code)
         return _fail(claimed, env, refusal.code)
     except Exception as error:
         code = "moveFailed"
@@ -373,6 +375,15 @@ def move_file(file_id: str, env: MoveEnv) -> str:
         moves.finish_move(files_table, claimed)
         _queue_audit(env, "moved", file_path=claimed.get("relativeKey"), bytes=us.to_int(claimed.get("sizeBytes")))
     return outcome
+
+
+def _skip(item: dict, env: MoveEnv, code: str) -> str:
+    """A file refused at move time in a session completed with ``skipFailed``: it is SKIPPED (the requester asked
+    for the session to end without the files that cannot land) and its staged object is removed."""
+    moves.skip_move(files_table, item, code)
+    us.cleanup_file_item(s3, item)
+    _queue_audit(env, "refused", outcome="failed", reason=code, file_path=item.get("relativeKey"))
+    return "skipped"
 
 
 def _fail(item: dict, env: MoveEnv, code: str) -> str:
@@ -567,9 +578,10 @@ def _handle_move_files(message: dict, deadline: float) -> None:
     if _unreached:
         _enqueue({"type": us.MESSAGE_MOVE_FILES, "uploadId": session_id,
                   "fileIds": [f for f in file_ids if f >= _unreached]})
-    if head.get("status") == us.SESSION_COMPLETING:
-        # A move that finished while the session was settling may be the last one.
-        settle_session(session_id, deadline)
+    # The head read at the start may say OPEN while the session was completed during the moves, and a range
+    # that found a file still MOVING left the settling to this message: the head is read again, consistently,
+    # after the files finished, and settled when it is COMPLETING and nothing is left to move.
+    settle_session(session_id, deadline)
 
 
 def _handle_move_range(message: dict, deadline: float) -> None:

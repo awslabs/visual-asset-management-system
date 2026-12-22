@@ -9,10 +9,16 @@ this module defines no second shape: the detail carries identifiers, the request
 options and the count of files in each state. The per-file list is never in the event (a claim check
 is a later addition of #1564); nothing in it names a bucket, key or S3 upload id.
 
-Exactly once: the writer claims the event with a conditional write of ``eventEmittedAt`` on the head
-BEFORE it publishes, so concurrent or redelivered writers cannot both emit. A publish that fails
-releases the claim and raises, so the redelivered message emits it. With no bus or no event source
-prefix configured nothing is claimed and nothing is sent (the connector system is not deployed).
+Delivery: a writer first claims the event (``eventClaimedAt``, a conditional write), publishes it,
+then confirms it (``eventEmittedAt``). Concurrent and redelivered writers cannot both publish while a
+claim is fresh. A publish that fails releases the claim and raises, so the redelivered message emits
+it. A writer that dies between its claim and its confirmation leaves a claim that goes stale after
+``EVENT_CLAIM_STALE_SECONDS``; the next read of the settled session (a redelivered finaliser message)
+takes it over and publishes again, so the event is not lost. The one window left is a writer that died
+after EventBridge accepted the event and before it confirmed: the event is then published twice, so
+consumers de-duplicate on ``sessionId`` and ``status`` (EventBridge itself is at-least-once). With no bus
+or no event source prefix configured nothing is claimed and nothing is sent (the connector system is not
+deployed).
 """
 
 import json
@@ -29,6 +35,8 @@ DETAIL_TYPE_COMPLETED = "uploadSession.completed"
 DETAIL_TYPE_EXPIRED = "uploadSession.expired"
 DETAIL_TYPES = (DETAIL_TYPE_COMPLETED, DETAIL_TYPE_EXPIRED)
 DETAIL_VERSION = 1
+# A claim older than this is taken over: its writer died before it confirmed the event.
+EVENT_CLAIM_STALE_SECONDS = 5 * 60
 
 
 def event_source(event_source_prefix: str, session_id: str) -> str:
@@ -69,12 +77,16 @@ def event_entry(event_bus: str, event_source_prefix: str, detail_type: str, head
             "DetailType": detail_type, "Detail": json.dumps(event_detail(head, counts, status))}
 
 
-def claim_event(uploads_table, head: dict) -> bool:
-    """Claim the session's one event (``eventEmittedAt``). True for exactly one caller."""
+def claim_event(uploads_table, head: dict, now: Optional[int] = None) -> bool:
+    """Claim the right to publish the session's event: true for exactly one caller while no confirmation
+    exists and no fresh claim does. A claim older than EVENT_CLAIM_STALE_SECONDS is taken over."""
+    current = us.now_epoch() if now is None else now
     try:
         uploads_table.update_item(
-            Key=us.head_key(head), UpdateExpression="SET eventEmittedAt = :now",
-            ConditionExpression="attribute_not_exists(eventEmittedAt)", ExpressionAttributeValues={":now": us.iso()})
+            Key=us.head_key(head), UpdateExpression="SET eventClaimedAt = :now",
+            ConditionExpression="attribute_not_exists(eventEmittedAt) AND "
+                                "(attribute_not_exists(eventClaimedAt) OR eventClaimedAt < :stale)",
+            ExpressionAttributeValues={":now": current, ":stale": current - EVENT_CLAIM_STALE_SECONDS})
         return True
     except ClientError as error:
         if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
@@ -82,10 +94,20 @@ def claim_event(uploads_table, head: dict) -> bool:
         raise
 
 
+def confirm_event(uploads_table, head: dict) -> None:
+    """Record that the event was published (``eventEmittedAt``). Best effort: a failure leaves the claim,
+    which goes stale and is taken over (the event may then be published twice)."""
+    try:
+        uploads_table.update_item(Key=us.head_key(head), UpdateExpression="SET eventEmittedAt = :now",
+                                  ExpressionAttributeValues={":now": us.iso()})
+    except Exception as error:
+        logger.warning(f"Could not confirm an upload session event: {type(error).__name__}")
+
+
 def release_event(uploads_table, head: dict) -> None:
     """Undo a claim whose publish failed, so a retry can emit. Best effort."""
     try:
-        uploads_table.update_item(Key=us.head_key(head), UpdateExpression="REMOVE eventEmittedAt")
+        uploads_table.update_item(Key=us.head_key(head), UpdateExpression="REMOVE eventClaimedAt")
     except Exception as error:
         logger.warning(f"Could not release the event claim of a session: {type(error).__name__}")
 
@@ -110,4 +132,5 @@ def emit_once(events_client, uploads_table, event_bus: str, event_source_prefix:
         release_event(uploads_table, head)
         logger.error(f"The upload session event was not published: {type(error).__name__}")
         raise
+    confirm_event(uploads_table, head)
     return True

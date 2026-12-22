@@ -708,3 +708,122 @@ class TestSubscriberEmail:
         env.complete_session(sid)
         env.run(env.message("moveRange", sid, afterFileId="", limit=50))
         assert self._mails(env) == []
+
+
+@pytest.mark.unit
+class TestSettleRace:
+    """S3-D1: a session completed while its last file is moving must settle without waiting for a read."""
+
+    def test_the_move_that_finishes_after_the_session_was_completed_settles_it(self, env, monkeypatch):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        real_finish = moves.finish_move
+        seen = {}
+
+        def finish_after_complete(files_table, item):
+            if not seen:
+                seen["done"] = True
+                # While the file is MOVING (the worker read the session as OPEN): the user completes the session
+                # and the range finds the file busy.
+                env.complete_session(sid)
+                env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+                assert env.head(sid)["status"] == "COMPLETING"
+            return real_finish(files_table, item)
+
+        monkeypatch.setattr(fin.moves, "finish_move", finish_after_complete)
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert env.state(sid, fid) == "DONE"
+        assert env.head(sid)["status"] == "COMPLETED", "the moveFiles worker settles it; no GET nudge is needed"
+        env.events.put_events.assert_called_once()
+
+    def test_a_move_that_finishes_before_the_session_is_completed_leaves_the_settle_to_the_range(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert env.head(sid)["status"] == "OPEN"
+        env.complete_session(sid)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert env.head(sid)["status"] == "COMPLETED"
+
+
+@pytest.mark.unit
+class TestEventDelivery:
+    """S3-D4: an event claimed before publish is not lost when the writer dies."""
+
+    def _settled(self, env):
+        sid, _ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        return sid
+
+    def test_a_published_event_is_confirmed(self, env):
+        sid = self._settled(env)
+        head = env.head(sid)
+        assert head["eventEmittedAt"] and head["eventClaimedAt"]
+        env.events.put_events.assert_called_once()
+
+    def test_a_stale_claim_without_confirmation_is_published_again_by_the_next_read(self, env):
+        sid = self._settled(env)
+        env.uploads.update_item(Key={"uploadId": sid, "assetId": ASSET_ID},
+                                UpdateExpression="REMOVE eventEmittedAt SET eventClaimedAt = :old",
+                                ExpressionAttributeValues={":old": int(time.time()) - 3600})
+        env.events.put_events.reset_mock()
+        assert env.run(env.message("settle", sid)) == {"batchItemFailures": []}
+        env.events.put_events.assert_called_once()
+        assert env.head(sid)["eventEmittedAt"]
+
+    def test_a_fresh_claim_is_left_to_its_writer(self, env):
+        sid = self._settled(env)
+        env.uploads.update_item(Key={"uploadId": sid, "assetId": ASSET_ID},
+                                UpdateExpression="REMOVE eventEmittedAt SET eventClaimedAt = :now",
+                                ExpressionAttributeValues={":now": int(time.time())})
+        env.events.put_events.reset_mock()
+        env.run(env.message("settle", sid))
+        env.events.put_events.assert_not_called()
+
+    def test_a_confirmed_event_is_never_published_again(self, env):
+        sid = self._settled(env)
+        env.events.put_events.reset_mock()
+        env.uploads.update_item(Key={"uploadId": sid, "assetId": ASSET_ID},
+                                UpdateExpression="SET eventClaimedAt = :old",
+                                ExpressionAttributeValues={":old": int(time.time()) - 3600})
+        env.run(env.message("settle", sid), env.message("moveRange", sid, afterFileId="", limit=50))
+        env.events.put_events.assert_not_called()
+
+
+@pytest.mark.unit
+class TestSkipFailedAtMoveTime:
+    """A file refused at move time is SKIPPED when the session was completed with skipFailed."""
+
+    def _refuse_b(self, env, sid, ids):
+        env.databases.put_item(Item={"databaseId": DATABASE_ID, "restrictFileUploadsToExtensions": ".txt"})
+        env.files.update_item(Key={"uploadId": sid, "fileId": ids["b.txt"]},
+                              UpdateExpression="SET relativeKey = :k", ExpressionAttributeValues={":k": "/b.glb"})
+
+    def test_with_skipFailed_a_refused_file_is_skipped_and_the_session_completes(self, env):
+        sid, ids = env.session_with(["a.txt", "b.txt"], completionMode="holdUntilComplete")
+        self._refuse_b(env, sid, ids)
+        env.complete_session(sid, skipFailed=True)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        skipped = env.file_item(sid, ids["b.txt"])
+        assert skipped["state"] == "SKIPPED" and skipped["error"]["code"] == "extensionNotAllowed"
+        assert env.state(sid, ids["a.txt"]) == "DONE"
+        assert env.head(sid)["status"] == "COMPLETED"
+        leftover = [v for v in _staged_versions(env) if skipped["stagedKey"] == v["Key"]]
+        assert not leftover, "its staged object is removed"
+
+    def test_without_skipFailed_the_same_refusal_ends_with_errors(self, env):
+        sid, ids = env.session_with(["a.txt", "b.txt"], completionMode="holdUntilComplete")
+        self._refuse_b(env, sid, ids)
+        env.complete_session(sid)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert env.state(sid, ids["b.txt"]) == "FAILED"
+        assert env.head(sid)["status"] == "COMPLETED_WITH_ERRORS"
+
+    def test_with_skipFailed_and_nothing_landed_the_session_still_completes(self, env):
+        sid, ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.executable_keys.add(env.file_item(sid, ids["a.txt"])["stagedKey"])
+        env.complete_session(sid, skipFailed=True)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert env.state(sid, ids["a.txt"]) == "SKIPPED" and env.head(sid)["status"] == "COMPLETED"
+        assert env.mailer.invoke.call_count == 0, "no file landed, so no subscriber email"

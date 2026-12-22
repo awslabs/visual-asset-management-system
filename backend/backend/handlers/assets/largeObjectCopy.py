@@ -673,6 +673,10 @@ def _after_landing(job):
                 ExpressionAttributeValues={":t": asset_type})
     except Exception as e:
         logger.exception(f"Could not update the asset type after copy job {job['jobId']}: {e}")
+    if job.get("sessionFileId"):
+        # A resumable upload session sends one email for the whole session when it settles (the finaliser),
+        # not one per file the engine copied.
+        return
     try:
         lambda_client.invoke(FunctionName=send_email_function_name, InvocationType="Event",
                              Payload=json.dumps({"databaseId": job["databaseId"],

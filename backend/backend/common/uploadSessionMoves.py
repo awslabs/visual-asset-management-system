@@ -127,6 +127,17 @@ def fail_move(files_table, item: dict, code: str, message: Optional[str] = None)
     return failed is not None
 
 
+def skip_move(files_table, item: dict, code: str) -> bool:
+    """UPLOADED or MOVING -> SKIPPED for a file refused at move time in a session completed with
+    ``skipFailed``. The generic reason stays on the item so the requester can read why."""
+    skipped = us.transition_file(
+        files_table, item["uploadId"], item["fileId"], (us.FILE_UPLOADED, us.FILE_MOVING), us.FILE_SKIPPED,
+        {"error": {"code": code, "message": MOVE_FAILURE_MESSAGES.get(code, MOVE_FAILURE_MESSAGES["moveFailed"])},
+         "skippedAt": us.iso(), "expiresAt": us.now_epoch() + us.CANCELLED_ITEM_TTL_SECONDS},
+        remove=("moveClaimedAt",))
+    return skipped is not None
+
+
 def record_engine_outcome(files_table, session_id: str, file_id: str, succeeded: bool, reason: str = "",
                           over_failed: bool = False, version_id: Optional[str] = None) -> bool:
     """The large object copy engine's outcome for a session file it copied (R15). Idempotent and
