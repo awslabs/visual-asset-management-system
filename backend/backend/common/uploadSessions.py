@@ -1099,7 +1099,8 @@ def delete_file_items(files_table, session_id: str, deadline: float) -> Tuple[in
 
 
 def cancel_sessions_for_asset(uploads_table, files_table, s3, database_id: str, asset_id: str,
-                              deadline: float, enqueue: Optional[Callable[[dict], bool]] = None) -> Dict[str, int]:
+                              deadline: float, enqueue: Optional[Callable[[dict], bool]] = None,
+                              fallback_cleanup: bool = True) -> Dict[str, int]:
     """Cancel every session of an asset that an archive or a permanent delete removes (R9): mark an
     open one CANCELLED, abort its multipart uploads, delete its staged objects, then delete its file
     items. No session survives a deleted asset. Heads are found by asset on the uploads table's
@@ -1112,7 +1113,9 @@ def cancel_sessions_for_asset(uploads_table, files_table, s3, database_id: str, 
     10,000 files is not held up by the S3 work (S2-D8). The head then lives
     ``ASSET_REMOVED_HEAD_TTL_SECONDS`` more and the file items expire an hour after the finaliser cleans
     them. A session whose message could not be sent is cleaned in the call, within ``deadline``, as
-    without ``enqueue``."""
+    without ``enqueue``, unless ``fallback_cleanup`` is False (the asset service holds no grant on the
+    files table or its queue's key for that): it then stays CANCELLED and the time to live of its file
+    items and the bucket's lifecycle rules clean it."""
     cancelled = 0
     queued = 0
     cleaned_sessions = 0
@@ -1144,6 +1147,8 @@ def cancel_sessions_for_asset(uploads_table, files_table, s3, database_id: str, 
                                               ExpressionAttributeValues={":e": now_epoch() + ASSET_REMOVED_HEAD_TTL_SECONDS})
                 except ClientError:
                     pass  # the head keeps its own expiry, only later than intended
+                continue
+            if not fallback_cleanup:
                 continue
         _cleaned, failed, finished = cleanup_files(files_table, s3, head["uploadId"], FILE_CANCELLED, deadline)
         if finished and not failed:
