@@ -83,6 +83,74 @@ class TestCancelComesFirst:
         assert _delete_permanently(m).success is True
 
 
+@pytest.mark.unit
+class TestAFailedOperationSaysItsSessionsWereCancelled:
+    NOTE = "open upload sessions of this asset were cancelled"
+
+    def _archive(self, m, monkeypatch, cancelled, failure):
+        _prepare(m, monkeypatch, _asset(db="db1", status="active"))
+        monkeypatch.setattr(m, "cancel_upload_sessions_for_asset", lambda *a: cancelled)
+        monkeypatch.setattr(m, "archive_multi_assetFiles", MagicMock(side_effect=failure))
+        request = MagicMock()
+        request.reason = "r"
+        return m.archive_asset("db1", "a1", request, {"tokens": ["u1"]})
+
+    def test_a_failed_archive_says_so(self, monkeypatch):
+        m = _load()
+        with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
+            self._archive(m, monkeypatch, 2, RuntimeError("boom"))
+        assert self.NOTE in str(raised.value) and self.NOTE in raised.value.user_message
+        assert "boom" not in str(raised.value)
+
+    def test_a_partly_archived_asset_keeps_its_counts_and_gains_the_note(self, monkeypatch):
+        m = _load()
+        with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
+            self._archive(m, monkeypatch, 1, m.AssetFilesNotArchivedError("2 of 5 files were not archived"))
+        assert "2 of 5 files" in str(raised.value) and self.NOTE in str(raised.value)
+
+    def test_a_failed_archive_with_no_open_session_adds_nothing(self, monkeypatch):
+        m = _load()
+        with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
+            self._archive(m, monkeypatch, 0, RuntimeError("boom"))
+        assert self.NOTE not in str(raised.value)
+
+    def test_a_failed_permanent_delete_says_so_and_keeps_the_error_class(self, monkeypatch):
+        m = _load()
+        _prepare(m, monkeypatch, _asset(db="db1#deleted", status="archived"))
+        monkeypatch.setattr(m, "cancel_upload_sessions_for_asset", lambda *a: 3)
+        refusal = m.VAMSGeneralErrorResponse(m.ASSET_DELETE_INCOMPLETE_MESSAGE)
+        monkeypatch.setattr(m, "_delete_asset_objects_for_permanent_deletion", MagicMock(side_effect=refusal))
+        with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
+            _delete_permanently(m)
+        assert m.ASSET_DELETE_INCOMPLETE_MESSAGE in str(raised.value) and self.NOTE in str(raised.value)
+
+    def test_an_unexpected_delete_failure_says_so_too(self, monkeypatch):
+        m = _load()
+        _prepare(m, monkeypatch, _asset(db="db1#deleted", status="archived"))
+        monkeypatch.setattr(m, "cancel_upload_sessions_for_asset", lambda *a: 1)
+        monkeypatch.setattr(m, "_delete_asset_objects_for_permanent_deletion", MagicMock(side_effect=KeyError("k")))
+        with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
+            _delete_permanently(m)
+        assert self.NOTE in str(raised.value) and "'k'" not in str(raised.value)
+
+    def test_a_failed_delete_with_no_open_session_adds_nothing(self, monkeypatch):
+        m = _load()
+        _prepare(m, monkeypatch, _asset(db="db1#deleted", status="archived"))
+        monkeypatch.setattr(m, "cancel_upload_sessions_for_asset", lambda *a: 0)
+        monkeypatch.setattr(m, "_delete_asset_objects_for_permanent_deletion", MagicMock(side_effect=KeyError("k")))
+        with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
+            _delete_permanently(m)
+        assert self.NOTE not in str(raised.value)
+
+    def test_the_hook_returns_the_number_of_sessions_it_cancelled(self, monkeypatch):
+        m = _load()
+        monkeypatch.delenv("UPLOAD_SESSIONS_ENABLED", raising=False)
+        assert m.cancel_upload_sessions_for_asset("db1", "a1") == 0
+        monkeypatch.setenv("UPLOAD_SESSIONS_ENABLED", "true")
+        monkeypatch.setattr(m, "asset_upload_table", MagicMock(query=MagicMock(side_effect=RuntimeError("down"))))
+        assert m.cancel_upload_sessions_for_asset("db1", "a1") == 0
+
+
 @pytest.fixture
 def env(monkeypatch):
     with mock_aws():

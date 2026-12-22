@@ -436,6 +436,8 @@ Updates the editable fields of an existing asset. Only the provided fields are u
 
 Soft-deletes an asset by archiving it. Archived assets can be restored using the [Unarchive Asset](#unarchive-asset) endpoint. The asset's files in S3 are archived using delete markers on the versioned bucket, and each archived file is recorded with `assetArchive` provenance in the file version history so a later unarchive can selectively restore them.
 
+Archiving first cancels the asset's open [upload sessions](upload-sessions.md#asset-archive-and-delete), before any file or record is touched. A failed archive keeps that cancel: the asset stays active, the answer says its open upload sessions were cancelled, and a client starts a new session to continue uploading.
+
 :::info[Reversible Operation]
 Archiving is a soft-delete. The asset data is preserved and can be restored. Unarchiving restores the asset record only by default; restoring the archived files is a separate opt-in (`unarchiveFiles`). For permanent deletion, use the [Delete Asset](#delete-asset) endpoint.
 :::
@@ -552,6 +554,8 @@ An archived asset is read-only. Write routes ignore `showArchived` and refuse ev
 `DELETE /database/{databaseId}/assets/{assetId}/deleteAsset`
 
 Permanently deletes an asset, including all associated files, metadata, versions, every version of its auxiliary data, and every user's [zip downloads](zip-downloads.md) of it. The temporary working files a workflow execution writes to the auxiliary bucket under `pipelines/{pipelineName}/{executionId}/`, and staged export payloads under `vams.assetExports/`, are not deleted.
+
+A permanent delete first cancels the asset's open [upload sessions](upload-sessions.md#asset-archive-and-delete), before any object or record is removed. A failed delete keeps that cancel: the asset stays, the answer says its open upload sessions were cancelled, and a client starts a new session to continue uploading.
 
 Asset subscribers are notified by email when the asset is archived. A permanent delete removes the asset's subscriptions and notification topic and sends no email.
 
