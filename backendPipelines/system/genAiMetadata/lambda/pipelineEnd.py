@@ -21,6 +21,44 @@ sfn = boto3.client(
     region_name=os.environ["AWS_REGION"],
     config=retry_config
 )
+batch = boto3.client(
+    'batch',
+    region_name=os.environ["AWS_REGION"],
+    config=retry_config
+)
+
+# Step Functions ends a .sync Batch job when the Batch state's own bound fires (States.Timeout); after
+# that timeout the run's job, still queued or running, is ended here as well, as a backup, so it
+# cannot start or go on after the run had moved past the render. The queue is the one the Fargate render
+# state submits to (BATCH_JOB_QUEUES, unset when the Fargate renderer is not deployed); the job name is
+# unique to the run.
+STATE_TIMEOUT_ERROR = "States.Timeout"
+BATCH_JOB_QUEUES = [queue for queue in os.environ.get("BATCH_JOB_QUEUES", "").split(",") if queue]
+LIVE_BATCH_JOB_STATUSES = frozenset({"SUBMITTED", "PENDING", "RUNNABLE", "STARTING", "RUNNING"})
+# The Fargate render state names its job "SystemGenAiMetadata-" + the execution name, which is the jobName
+# openPipeline started the execution with.
+RENDER_JOB_NAME_PREFIX = "SystemGenAiMetadata-"
+
+
+def end_batch_job_after_state_timeout(error, job_name):
+    """Terminate the run's Batch job when ``error`` is the Batch state's own timeout.
+
+    Returns how many jobs were ended. Best effort: a failed lookup or terminate is logged, and the
+    outcome is still reported to the workflow."""
+    if not isinstance(error, dict) or error.get("Error") != STATE_TIMEOUT_ERROR or not job_name:
+        return 0
+    ended = 0
+    for queue in BATCH_JOB_QUEUES:
+        try:
+            response = batch.list_jobs(
+                jobQueue=queue, filters=[{"name": "JOB_NAME", "values": [job_name]}])
+            for job in response.get("jobSummaryList") or []:
+                if job.get("status") in LIVE_BATCH_JOB_STATUSES:
+                    batch.terminate_job(jobId=job["jobId"], reason="The pipeline's time limit was reached")
+                    ended += 1
+        except Exception as e:
+            logger.warning(f"Could not end the Batch job {job_name}: {e}")
+    return ended
 
 
 def lambda_handler(event, context):
@@ -42,6 +80,12 @@ def lambda_handler(event, context):
     logger.info(f"Context Input: {context}")
 
     external_sfn_task_token = event.get('externalSfnTaskToken', "")
+
+    # The Fargate render state's Catch records its error under renderError and the run goes on without
+    # the render, so a render timeout reaches here on a run that may still succeed.
+    job_name = event.get("jobName")
+    end_batch_job_after_state_timeout(event.get("renderError"),
+                                      RENDER_JOB_NAME_PREFIX + job_name if job_name else "")
 
     if "error" not in event:
         logger.info("Pipeline Success")
