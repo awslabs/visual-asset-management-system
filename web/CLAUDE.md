@@ -114,7 +114,8 @@ web/
                             #   BroadcastChannel stream ceiling)  persistence.ts (IndexedDB `vams-transfers`, per user,
                             #   state transitions only, no URLs or tokens, purged at expiry / user change / sign-out)
                             #   sessionApi.ts (/uploads/sessions calls with apiClient `pauseOnSignIn`)  handover.ts
-                            #   (handOverToQueue for surfaces, sourcesForItem for re-select)  copy.ts (state copy)
+                            #   (handOverToQueue for surfaces, sourcesForItem for re-select)  handleStore.ts + db.ts (saved file/folder
+                            #   handles, Chromium)  copy.ts (state copy)
                             #   TransferPanel.tsx (top-bar Transfers button + overlay panel)  index.ts (singleton, hooks)
 
     services/               # API and data services (may import apiClient — Rule 3 lists the other directories that may)
@@ -354,6 +355,7 @@ The file page (`components/single/ViewFile.tsx`) builds the viewer's single-file
 -   Every API call of the queue goes through `pacing.ts` (`pacedCall`): calls are spaced at the server's `clientRequestsPerSecond` (from `uploadSessionLimits` in `/secure-config`, then the create answer; shared by the tabs), a 429 or 503 waits for Retry-After with jittered backoff and is never a part failure, and registration, part URLs (the several-files route for small files) and file completion are batched. A queue that still gets limited ends Failed and resumable, never silently open.
 -   The panel takes every colour, border and shadow from `@cloudscape-design/design-tokens`; a CSS variable written by hand falls back to its literal and breaks the dark theme.
 -   Add the engine's `beforeunload` guard with `addEventListener`; `window.onbeforeunload` stays with the upload page.
+-   Saved file and folder handles (#2932, Chromium only): where `showDirectoryPicker` and `showOpenFilePicker` exist (feature detection in `handlesSupported()`, never the user agent), the pickers' files carry a `registerFileOrigin` entry (a `WeakMap` keyed by the `File`: the folder handle and path inside it, or the file handle). `handOverToQueue` passes the origins to `HandleStore.save`, which writes one record per transfer into the `handles` object store of `vams-transfers` (database version 2, opened by `db.ts` for both stores): one directory handle per chosen folder plus its relative paths as strings (never one handle per file of a folder), one handle per loose file up to `MAX_LOOSE_FILE_HANDLES`, scoped by `userId`, never file bytes, URLs or tokens. After a reload a `needsFiles` row offers "Allow access and continue" when a record exists; the click runs `reopenFiles` (`queryPermission`, then `requestPermission` from that gesture), reopens the files and calls `engine.reselect`, so the engine's path, size and fingerprint rules apply unchanged. A denied permission keeps the record and says so; a record where nothing can be reopened is removed and the row falls back to "Choose files". `TransferPersistence` removes handle records with their item, at expiry, for another user, as old orphans, and at sign-out. Other browsers keep re-choosing the files. `UploadPicker` uses `showOpenFilePicker` for Add files only when upload sessions are on and no `accept` list is set.
 
 ## 3. Critical Rules
 

@@ -10,6 +10,7 @@ import { ensureValidSession, registerSignOutHook } from "../utils/sessionManager
 import { CrossTabCoordinator } from "./crossTab";
 import { TransferEngine } from "./engine";
 import { putPart } from "./partUpload";
+import { HandleStore, IndexedDbHandleBackend, type HandleBackend } from "./handleStore";
 import { IndexedDbBackend, TransferPersistence } from "./persistence";
 import { StreamScheduler } from "./scheduler";
 import { apiPacer, sessionApi } from "./sessionApi";
@@ -19,6 +20,8 @@ import { TERMINAL_STATES } from "./types";
 let store: TransferStore | null = null;
 let engine: TransferEngine | null = null;
 let persistence: TransferPersistence | null = null;
+let handleBackend: HandleBackend | null = null;
+let handleStore: HandleStore | null = null;
 
 /** The signed-in user's id, as the stored login profile or the session's user name gives it. */
 export function currentUserKey(): string {
@@ -43,13 +46,24 @@ export function getTransferStore(): TransferStore {
     return store;
 }
 
+function getHandleBackend(): HandleBackend {
+    if (!handleBackend) handleBackend = new IndexedDbHandleBackend();
+    return handleBackend;
+}
+
+/** The signed-in user's saved file and folder handles (#2932). */
+export function getHandleStore(): HandleStore {
+    if (!handleStore) handleStore = new HandleStore(getHandleBackend(), currentUserKey);
+    return handleStore;
+}
+
 /** The tab's one engine, created on first use. */
 export function getTransferEngine(): TransferEngine {
     if (engine) return engine;
     const theStore = getTransferStore();
     const scheduler = new StreamScheduler();
     const crossTab = new CrossTabCoordinator({ onChange: () => scheduler.kick() });
-    persistence = new TransferPersistence(new IndexedDbBackend());
+    persistence = new TransferPersistence(new IndexedDbBackend(), undefined, getHandleBackend());
     engine = new TransferEngine({
         api: sessionApi,
         store: theStore,
@@ -119,5 +133,7 @@ export function __resetTransfersForTests(): void {
     store = null;
     engine = null;
     persistence = null;
+    handleBackend = null;
+    handleStore = null;
     initialised = false;
 }

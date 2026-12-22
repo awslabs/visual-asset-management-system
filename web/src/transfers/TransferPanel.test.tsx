@@ -4,7 +4,7 @@
  */
 
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
     colorBackgroundContainerContent,
     colorTextBodyDefault,
@@ -25,8 +25,14 @@ const mockEngine = {
 };
 let mockSnapshot = buildSnapshot([]);
 
+const mockHandleStore = {
+    get: jest.fn(async () => undefined as any),
+    remove: jest.fn(async () => undefined),
+};
+
 jest.mock("./index", () => ({
     getTransferEngine: () => mockEngine,
+    getHandleStore: () => mockHandleStore,
     useTransferSnapshot: () => mockSnapshot,
 }));
 
@@ -233,5 +239,78 @@ describe("TransferPanel Upload again", () => {
         fireEvent.click(screen.getByRole("button", { name: "Upload changed.bin again" }));
         // The engine still gets the stored key.
         expect(mockEngine.uploadAgain).toHaveBeenCalledWith("i-failed", "/changed.bin");
+    });
+});
+
+describe("TransferPanel saved file access (#2932)", () => {
+    const record = (overrides: any = {}) => ({
+        id: "i-needsFiles",
+        userId: "u",
+        createdAt: 1,
+        directories: [],
+        files: [],
+        ...overrides,
+    });
+    const fileHandle = (name: string, size: number, perm = "granted") => ({
+        kind: "file",
+        name,
+        queryPermission: jest.fn(async () => perm),
+        requestPermission: jest.fn(async () => perm),
+        getFile: jest.fn(async () => new File(["x".repeat(size)], name)),
+    });
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockHandleStore.get.mockResolvedValue(undefined);
+    });
+
+    it("offers nothing extra when no handles were saved", async () => {
+        mockSnapshot = buildSnapshot([item("needsFiles")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        await Promise.resolve();
+        expect(screen.queryByRole("button", { name: /Allow access/ })).toBeNull();
+        expect(screen.getByRole("button", { name: "Choose files" })).toBeTruthy();
+    });
+
+    it("resumes with the saved files when access is granted", async () => {
+        mockHandleStore.get.mockResolvedValue(
+            record({ files: [{ relativeKey: "a.bin", handle: fileHandle("a.bin", 100) }] })
+        );
+        mockSnapshot = buildSnapshot([item("needsFiles")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        fireEvent.click(await screen.findByRole("button", { name: /Allow access and continue/ }));
+        await waitFor(() => expect(mockEngine.reselect).toHaveBeenCalledTimes(1));
+        const [id, sources] = mockEngine.reselect.mock.calls[0];
+        expect(id).toBe("i-needsFiles");
+        expect(sources[0]).toMatchObject({ relativeKey: "a.bin", sizeBytes: 100 });
+    });
+
+    it("says so and keeps the choose-again buttons when access is denied", async () => {
+        mockHandleStore.get.mockResolvedValue(
+            record({
+                files: [{ relativeKey: "a.bin", handle: fileHandle("a.bin", 100, "denied") }],
+            })
+        );
+        mockSnapshot = buildSnapshot([item("needsFiles")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        fireEvent.click(await screen.findByRole("button", { name: /Allow access and continue/ }));
+        expect(await screen.findByText(/Access was not allowed/)).toBeTruthy();
+        expect(mockEngine.reselect).not.toHaveBeenCalled();
+        expect(screen.getByRole("button", { name: "Choose files" })).toBeTruthy();
+    });
+
+    it("forgets a stale handle and falls back to choosing the files", async () => {
+        const gone = fileHandle("a.bin", 1);
+        gone.getFile.mockRejectedValue(new DOMException("gone", "NotFoundError"));
+        mockHandleStore.get.mockResolvedValue(
+            record({ files: [{ relativeKey: "a.bin", handle: gone }] })
+        );
+        mockSnapshot = buildSnapshot([item("needsFiles")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        fireEvent.click(await screen.findByRole("button", { name: /Allow access and continue/ }));
+        expect(await screen.findByText(/could not be opened/)).toBeTruthy();
+        expect(mockHandleStore.remove).toHaveBeenCalledWith("i-needsFiles");
+        expect(screen.queryByRole("button", { name: /Allow access/ })).toBeNull();
+        expect(screen.getByRole("button", { name: "Choose files" })).toBeTruthy();
     });
 });

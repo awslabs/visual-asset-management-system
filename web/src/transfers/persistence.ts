@@ -4,10 +4,14 @@
  */
 
 import type { TransferFile, TransferItem } from "./types";
+import type { HandleBackend } from "./handleStore";
+import { ITEM_STORE, openTransfersDb } from "./db";
 
-export const DB_NAME = "vams-transfers";
-const STORE = "items";
+export { DB_NAME } from "./db";
+const STORE = ITEM_STORE;
 export const FLUSH_INTERVAL_MS = 1_500;
+/** A saved handle with no stored item is removed once it is older than this. */
+const ORPHAN_HANDLE_MS = 10 * 60_000;
 
 /** What is written for a file. A fixed list of fields: nothing else reaches the store. */
 export interface PersistedFile {
@@ -98,14 +102,7 @@ export class IndexedDbBackend implements TransferBackend {
 
     private open(): Promise<IDBDatabase> {
         if (!this.db) {
-            this.db = new Promise((resolve, reject) => {
-                const request = indexedDB.open(DB_NAME, 1);
-                request.onupgradeneeded = () => {
-                    request.result.createObjectStore(STORE, { keyPath: "id" });
-                };
-                request.onsuccess = () => resolve(request.result);
-                request.onerror = () => reject(request.error);
-            });
+            this.db = openTransfersDb();
         }
         return this.db;
     }
@@ -161,7 +158,9 @@ export class TransferPersistence {
         private schedule: (fn: () => void, ms: number) => ReturnType<typeof setTimeout> = (
             fn,
             ms
-        ) => setTimeout(fn, ms)
+        ) => setTimeout(fn, ms),
+        /** Saved file and folder handles of the same items. Removed whenever their item is. */
+        private handles?: HandleBackend
     ) {}
 
     markDirty(item: TransferItem): void {
@@ -178,6 +177,7 @@ export class TransferPersistence {
     markRemoved(id: string): void {
         this.dirty.delete(id);
         this.removed.add(id);
+        void this.handles?.remove([id]).catch(() => undefined);
         if (!this.timer) {
             this.timer = this.schedule(() => {
                 this.timer = null;
@@ -222,7 +222,33 @@ export class TransferPersistence {
             else keep.push(record);
         }
         if (drop.length) await this.backend.remove(drop).catch(() => undefined);
+        if (this.handles)
+            await this.purgeHandles(userId, drop, new Set(keep.map((r) => r.id)), now);
         return keep;
+    }
+
+    /**
+     * Remove the saved handles of dropped items, of other users, and of items that no longer exist (an
+     * upload that finished before its record was written). A recent record is kept: its item may not be
+     * written yet.
+     */
+    private async purgeHandles(
+        userId: string,
+        dropped: string[],
+        live: Set<string>,
+        now: number
+    ): Promise<void> {
+        try {
+            const stale = new Set(dropped);
+            for (const record of await this.handles!.all()) {
+                if (record.userId !== userId) stale.add(record.id);
+                else if (!live.has(record.id) && now - record.createdAt > ORPHAN_HANDLE_MS)
+                    stale.add(record.id);
+            }
+            if (stale.size) await this.handles!.remove([...stale]);
+        } catch {
+            // Handles are a convenience; a failed cleanup is retried at the next load.
+        }
     }
 
     /** Empty the store, after sign-out once revokeSession() has resolved. */
@@ -233,6 +259,7 @@ export class TransferPersistence {
         this.timer = null;
         await this.inFlight;
         await this.backend.clear().catch(() => undefined);
+        await this.handles?.clear().catch(() => undefined);
     }
 }
 

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
     borderRadiusContainer,
     colorBackgroundContainerContent,
@@ -17,9 +17,10 @@ import LiveRegion from "@cloudscape-design/components/live-region";
 import ProgressBar from "@cloudscape-design/components/progress-bar";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
-import { STATE_COPY, detailFor, displayPath } from "./copy";
+import { HANDLE_COPY, STATE_COPY, detailFor, displayPath } from "./copy";
 import { sourcesForItem } from "./handover";
-import { getTransferEngine, useTransferSnapshot } from "./index";
+import { reopenFiles, type HandleRecord } from "./handleStore";
+import { getHandleStore, getTransferEngine, useTransferSnapshot } from "./index";
 import { itemBytes } from "./store";
 import { TERMINAL_STATES, TransferItem, TransferSnapshot } from "./types";
 
@@ -117,6 +118,40 @@ function TransferRow({ item }: { item: TransferItem }) {
         total === 0 ? (item.state === "succeeded" ? 100 : 0) : Math.floor((done / total) * 100);
     const failedFiles = item.files.filter((file) => file.state === "failed");
 
+    // Chromium only: the folder or files this transfer was started from, reopened with the user's say-so (#2932).
+    const [saved, setSaved] = useState<HandleRecord | undefined>();
+    const [savedNote, setSavedNote] = useState("");
+    useEffect(() => {
+        if (item.state !== "needsFiles") {
+            setSaved(undefined);
+            return;
+        }
+        let live = true;
+        void getHandleStore()
+            .get(item.id)
+            .then((record) => live && setSaved(record));
+        return () => {
+            live = false;
+        };
+    }, [item.id, item.state]);
+
+    const continueWithSavedAccess = async () => {
+        if (!saved) return;
+        // requestPermission runs inside reopenFiles, from this click.
+        const result = await reopenFiles(saved);
+        if (result.kind === "ready") {
+            setSavedNote("");
+            getTransferEngine().reselect(item.id, result.sources);
+        } else if (result.kind === "denied") {
+            setSavedNote(HANDLE_COPY.denied);
+        } else {
+            // Nothing can be reopened any more: forget the handles and fall back to choosing the files.
+            setSaved(undefined);
+            setSavedNote(HANDLE_COPY.stale);
+            void getHandleStore().remove(item.id);
+        }
+    };
+
     const choose = (event: React.ChangeEvent<HTMLInputElement>) => {
         const chosen = Array.from(event.target.files ?? []);
         event.target.value = "";
@@ -182,6 +217,23 @@ function TransferRow({ item }: { item: TransferItem }) {
                         {failedFiles.length > 3 && <div>and {failedFiles.length - 3} more</div>}
                     </Box>
                 )}
+                {saved && item.state === "needsFiles" && (
+                    <Button variant="primary" onClick={() => void continueWithSavedAccess()}>
+                        {HANDLE_COPY.action}
+                    </Button>
+                )}
+                {saved && item.state === "needsFiles" && (
+                    <Box variant="small" color="text-body-secondary">
+                        {HANDLE_COPY.hint}
+                    </Box>
+                )}
+                <div aria-live="polite" data-testid="transfer-saved-note">
+                    {savedNote && (
+                        <Box variant="small" color="text-status-warning">
+                            {savedNote}
+                        </Box>
+                    )}
+                </div>
                 {actionRow(item, () => input.current?.click())}
                 <input
                     ref={input}
