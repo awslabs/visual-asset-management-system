@@ -5,7 +5,7 @@
 
 import type { TransferFile, TransferItem } from "./types";
 import type { HandleBackend } from "./handleStore";
-import { ITEM_STORE, openTransfersDb } from "./db";
+import { ITEM_STORE, withTransfersDb } from "./db";
 
 export { DB_NAME } from "./db";
 const STORE = ITEM_STORE;
@@ -98,47 +98,65 @@ export class MemoryBackend implements TransferBackend {
 }
 
 export class IndexedDbBackend implements TransferBackend {
-    private db: Promise<IDBDatabase> | null = null;
+    /** Used for this tab when another tab blocks the database upgrade (see db.ts). */
+    private memory = new MemoryBackend();
 
-    private open(): Promise<IDBDatabase> {
-        if (!this.db) {
-            this.db = openTransfersDb();
-        }
-        return this.db;
-    }
-
-    private async run<T>(
+    private run<T>(
         mode: IDBTransactionMode,
-        work: (store: IDBObjectStore) => IDBRequest<T> | void
+        work: (store: IDBObjectStore) => IDBRequest<T> | void,
+        fallback: () => Promise<T | undefined>
     ): Promise<T | undefined> {
-        const db = await this.open();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE, mode);
-            const request = work(tx.objectStore(STORE));
-            tx.oncomplete = () => resolve(request ? (request.result as T) : undefined);
-            tx.onerror = () => reject(tx.error);
-            tx.onabort = () => reject(tx.error);
-        });
+        return withTransfersDb<T | undefined>(
+            (db) =>
+                new Promise((resolve, reject) => {
+                    const tx = db.transaction(STORE, mode);
+                    const request = work(tx.objectStore(STORE));
+                    tx.oncomplete = () => resolve(request ? (request.result as T) : undefined);
+                    tx.onerror = () => reject(tx.error);
+                    tx.onabort = () => reject(tx.error);
+                }),
+            fallback
+        );
     }
 
     async putMany(records: PersistedItem[]): Promise<void> {
-        await this.run("readwrite", (store) => {
-            records.forEach((record) => store.put(record));
-        });
+        await this.run(
+            "readwrite",
+            (store) => {
+                records.forEach((record) => store.put(record));
+            },
+            () => this.memory.putMany(records)
+        );
     }
 
     async remove(ids: string[]): Promise<void> {
-        await this.run("readwrite", (store) => {
-            ids.forEach((id) => store.delete(id));
-        });
+        await this.run(
+            "readwrite",
+            (store) => {
+                ids.forEach((id) => store.delete(id));
+            },
+            () => this.memory.remove(ids)
+        );
     }
 
     async all(): Promise<PersistedItem[]> {
-        return ((await this.run("readonly", (store) => store.getAll())) as PersistedItem[]) ?? [];
+        return (
+            ((await this.run(
+                "readonly",
+                (store) => store.getAll(),
+                () => this.memory.all()
+            )) as PersistedItem[]) ?? []
+        );
     }
 
     async clear(): Promise<void> {
-        await this.run("readwrite", (store) => store.clear());
+        await this.run(
+            "readwrite",
+            (store) => {
+                store.clear();
+            },
+            () => this.memory.clear()
+        );
     }
 }
 

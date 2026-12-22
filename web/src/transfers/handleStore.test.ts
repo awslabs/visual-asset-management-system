@@ -137,16 +137,61 @@ describe("reopenFiles", () => {
         expect((await result.sources[0].getFile()).size).toBeGreaterThan(0);
     });
 
-    it("does not ask again when access is already granted", async () => {
+    it("starts every permission request before any of them is answered (one click, several handles)", async () => {
+        const order: string[] = [];
+        const make = (name: string): HandleLike => {
+            const handle = fileHandle(name, 1);
+            handle.requestPermission = jest.fn(async () => {
+                order.push(`asked ${name}`);
+                await Promise.resolve();
+                order.push(`answered ${name}`);
+                return "granted";
+            });
+            return handle;
+        };
+        const dirA = dirHandle("a", tree, "prompt");
+        const dirB = dirHandle("b", tree, "prompt");
+        const orig = [dirA, dirB].map((d) => d.requestPermission as jest.Mock);
+        orig.forEach((fn, i) => {
+            const real = fn.getMockImplementation()!;
+            fn.mockImplementation(async (...args: any[]) => {
+                order.push(`asked dir${i}`);
+                await Promise.resolve();
+                return real(...args);
+            });
+        });
+        const record = buildRecord("t", "u", 1, [
+            {
+                relativeKey: "/a/a.bin",
+                origin: { kind: "directory", directory: dirA, path: "a.bin" },
+            },
+            {
+                relativeKey: "/b/a.bin",
+                origin: { kind: "directory", directory: dirB, path: "a.bin" },
+            },
+            { relativeKey: "/x.bin", origin: { kind: "file", handle: make("x.bin") } },
+            { relativeKey: "/y.bin", origin: { kind: "file", handle: make("y.bin") } },
+        ])!;
+        const promise = reopenFiles(record);
+        // Synchronously, before the first await in the click handler returns: all four are asked.
+        expect(order).toEqual(["asked dir0", "asked dir1", "asked x.bin", "asked y.bin"]);
+        expect((await promise).kind).toBe("ready");
+    });
+
+    it("asks once per distinct handle", async () => {
         const dir = dirHandle("pack", tree, "granted");
         const record = buildRecord("t", "u", 1, [
             {
                 relativeKey: "/pack/a.bin",
                 origin: { kind: "directory", directory: dir, path: "a.bin" },
             },
+            {
+                relativeKey: "/pack/sub/b.bin",
+                origin: { kind: "directory", directory: dir, path: "sub/b.bin" },
+            },
         ])!;
         await reopenFiles(record);
-        expect(dir.requestPermission).not.toHaveBeenCalled();
+        expect(dir.requestPermission).toHaveBeenCalledTimes(1);
     });
 
     it("answers denied when the user or browser refuses, and opens nothing", async () => {

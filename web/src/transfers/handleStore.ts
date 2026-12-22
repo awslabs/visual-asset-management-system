@@ -17,7 +17,7 @@
  * Nothing here grants access to anything: the upload session's own routes still decide what may be sent.
  */
 
-import { HANDLE_STORE, openTransfersDb } from "./db";
+import { HANDLE_STORE, withTransfersDb } from "./db";
 import type { FileSource } from "./types";
 
 /** More loose-file handles than this are not saved: the user chooses the files again. */
@@ -86,45 +86,69 @@ export class MemoryHandleBackend implements HandleBackend {
 }
 
 export class IndexedDbHandleBackend implements HandleBackend {
-    private db: Promise<IDBDatabase> | null = null;
+    /** Used for this tab when another tab blocks the database upgrade (see db.ts). */
+    private memory = new MemoryHandleBackend();
 
-    private open(): Promise<IDBDatabase> {
-        if (!this.db) this.db = openTransfersDb();
-        return this.db;
-    }
-
-    private async run<T>(
+    private run<T>(
         mode: IDBTransactionMode,
-        work: (store: IDBObjectStore) => IDBRequest<T> | void
+        work: (store: IDBObjectStore) => IDBRequest<T> | void,
+        fallback: () => Promise<T | undefined>
     ): Promise<T | undefined> {
-        const db = await this.open();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(HANDLE_STORE, mode);
-            const request = work(tx.objectStore(HANDLE_STORE));
-            tx.oncomplete = () => resolve(request ? (request.result as T) : undefined);
-            tx.onerror = () => reject(tx.error);
-            tx.onabort = () => reject(tx.error);
-        });
+        return withTransfersDb<T | undefined>(
+            (db) =>
+                new Promise((resolve, reject) => {
+                    const tx = db.transaction(HANDLE_STORE, mode);
+                    const request = work(tx.objectStore(HANDLE_STORE));
+                    tx.oncomplete = () => resolve(request ? (request.result as T) : undefined);
+                    tx.onerror = () => reject(tx.error);
+                    tx.onabort = () => reject(tx.error);
+                }),
+            fallback
+        );
     }
 
     async put(record: HandleRecord): Promise<void> {
-        await this.run("readwrite", (store) => {
-            store.put(record);
-        });
+        await this.run(
+            "readwrite",
+            (store) => {
+                store.put(record);
+            },
+            () => this.memory.put(record)
+        );
     }
     async get(id: string): Promise<HandleRecord | undefined> {
-        return (await this.run("readonly", (store) => store.get(id))) as HandleRecord | undefined;
+        return (await this.run(
+            "readonly",
+            (store) => store.get(id),
+            () => this.memory.get(id)
+        )) as HandleRecord | undefined;
     }
     async all(): Promise<HandleRecord[]> {
-        return ((await this.run("readonly", (store) => store.getAll())) as HandleRecord[]) ?? [];
+        return (
+            ((await this.run(
+                "readonly",
+                (store) => store.getAll(),
+                () => this.memory.all()
+            )) as HandleRecord[]) ?? []
+        );
     }
     async remove(ids: string[]): Promise<void> {
-        await this.run("readwrite", (store) => {
-            ids.forEach((id) => store.delete(id));
-        });
+        await this.run(
+            "readwrite",
+            (store) => {
+                ids.forEach((id) => store.delete(id));
+            },
+            () => this.memory.remove(ids)
+        );
     }
     async clear(): Promise<void> {
-        await this.run("readwrite", (store) => store.clear());
+        await this.run(
+            "readwrite",
+            (store) => {
+                store.clear();
+            },
+            () => this.memory.clear()
+        );
     }
 }
 
@@ -198,15 +222,22 @@ export type AccessResult =
     | { kind: "denied" }
     | { kind: "stale" };
 
-async function permitted(handle: HandleLike, ask: boolean): Promise<boolean> {
+/**
+ * Ask for read access to one handle. `requestPermission` answers "granted" without a prompt when access is
+ * already there, so it is the only call made, and it is made synchronously so that every handle's request
+ * starts inside the user's click (the browser needs that activation for the prompt).
+ */
+function requestAccess(handle: HandleLike): Promise<boolean> {
     const descriptor = { mode: "read" as const };
     try {
-        if (handle.queryPermission && (await handle.queryPermission(descriptor)) === "granted")
-            return true;
-        if (!ask || !handle.requestPermission) return false;
-        return (await handle.requestPermission(descriptor)) === "granted";
+        const ask = handle.requestPermission ?? handle.queryPermission;
+        if (!ask) return Promise.resolve(false);
+        return ask.call(handle, descriptor).then(
+            (answer) => answer === "granted",
+            () => false
+        );
     } catch {
-        return false;
+        return Promise.resolve(false);
     }
 }
 
@@ -244,10 +275,9 @@ export async function reopenFiles(record: HandleRecord): Promise<AccessResult> {
         ...record.directories.map((group) => group.handle),
         ...record.files.map((f) => f.handle),
     ];
-    // Ask for every handle first, in the gesture, before any slower work.
-    for (const handle of new Set(handles)) {
-        if (!(await permitted(handle, true))) return { kind: "denied" };
-    }
+    // Every request starts here, before the first await, so each one still has the click's activation.
+    const answers = await Promise.all([...new Set(handles)].map(requestAccess));
+    if (answers.some((granted) => !granted)) return { kind: "denied" };
     const jobs: (() => Promise<FileSource>)[] = [];
     for (const group of record.directories) {
         for (const path of group.paths) {

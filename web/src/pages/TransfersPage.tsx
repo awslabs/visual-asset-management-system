@@ -19,6 +19,7 @@ import { usePageTitle } from "../hooks/usePageTitle";
 import { STATE_COPY, TRANSFERS_PAGE_COPY, TRANSFERS_PAGE_TITLE } from "../transfers/copy";
 import { initTransfers, uploadSessionsEnabled, useTransferSnapshot } from "../transfers";
 import { TransferRow } from "../transfers/TransferPanel";
+import { StorageBlockedNotice } from "../transfers/StorageNotice";
 
 type SegmentId = "uploads" | "downloads" | "archive";
 
@@ -44,6 +45,7 @@ function UploadsSegment() {
     }, []);
     return (
         <SpaceBetween size="s">
+            <StorageBlockedNotice />
             <LiveRegion>{uploadsSummary(snapshot.items, snapshot.needsAttention)}</LiveRegion>
             {snapshot.items.length === 0 ? (
                 <Box color="text-body-secondary" data-testid="transfers-uploads-empty">

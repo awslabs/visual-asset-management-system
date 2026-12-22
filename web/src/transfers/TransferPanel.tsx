@@ -23,6 +23,7 @@ import { HANDLE_COPY, STATE_COPY, TRANSFERS_PAGE_TITLE, detailFor, displayPath }
 import { sourcesForItem } from "./handover";
 import { reopenFiles, type HandleRecord } from "./handleStore";
 import { getHandleStore, getTransferEngine, useTransferSnapshot } from "./index";
+import { StorageBlockedNotice } from "./StorageNotice";
 import { itemBytes } from "./store";
 import { TERMINAL_STATES, TransferItem, TransferSnapshot } from "./types";
 
@@ -374,6 +375,7 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                             />
                         </SpaceBetween>
                         <OpenTransfersPageLink onFollow={onClose} />
+                        <StorageBlockedNotice />
                         {snapshot.items.length === 0 ? (
                             <Box color="text-body-secondary">No transfers.</Box>
                         ) : (

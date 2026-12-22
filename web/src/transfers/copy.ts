@@ -98,6 +98,12 @@ export const HANDLE_COPY = {
     stale: "The saved files or folder could not be opened. They may have been moved or removed. Choose the files again.",
 } as const;
 
+/** Shown when another VAMS tab holds this tab's transfer storage back (#2932). */
+export const STORAGE_BLOCKED_COPY = {
+    header: "Close your other VAMS tabs",
+    body: "Another VAMS tab is still using an older version of the browser storage for transfers. Uploads in this tab still run, but they cannot be resumed after a reload. Close the other VAMS tabs, then reload this one.",
+} as const;
+
 /** A file's path as the user reads it: the stored key starts with a slash, which is not shown. */
 export function displayPath(relativeKey: string): string {
     return relativeKey.replace(/^\/+/, "");
