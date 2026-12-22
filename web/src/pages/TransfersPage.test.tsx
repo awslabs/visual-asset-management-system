@@ -80,6 +80,23 @@ describe("TransfersPage", () => {
         expect(screen.getAllByTestId("transfer-row")).toHaveLength(1);
     });
 
+    it("shows the summary on screen only when there are uploads, and announces it either way", () => {
+        config(["UPLOADSESSIONS"]);
+        const { container, rerender } = render(<TransfersPage />);
+        // Empty: the empty-state text is the one visible message; the summary is announced only.
+        const shown = screen
+            .getAllByText(/^No uploads\./)
+            .filter((el) => el.checkVisibility?.() !== false && !el.closest("[hidden]"));
+        expect(shown).toHaveLength(1);
+        expect(shown[0]).toHaveAttribute("data-testid", "transfers-uploads-empty");
+        // The summary is still rendered (hidden), so the live region keeps announcing it.
+        expect(container.querySelector("[hidden]")?.textContent).toBe("No uploads.");
+
+        mockSnapshot.items = [{ id: "a", state: "active" }];
+        rerender(<TransfersPage />);
+        expect(screen.getAllByText("1 upload, 1 in progress.").length).toBeGreaterThan(0);
+    });
+
     it("shows an honest Downloads state", () => {
         config(["UPLOADSESSIONS"]);
         render(<TransfersPage />);
