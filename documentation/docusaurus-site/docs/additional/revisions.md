@@ -42,6 +42,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 **Major changes:**
 
 -   Behavior changes to review before upgrading:
+    -   Deployments with the Isaac Lab training or GR00T fine-tuning pipeline, both opt-in: building either image needs outbound HTTPS to `snapshot.ubuntu.com`, a new build-time host that serves their glibc security update. A build network that allows only named hosts must add it before the deploy, or the image build fails. (PR #2946)
     -   Scripts that read the text of the `400` a pipeline, workflow or template request gets for an unknown key: the allowed keys are listed as `allow, exclude` instead of as a Python tuple; the `... has unknown key '<key>'` part is unchanged. (issue #1147)
     -   Scripts that read the text vamscli reports for a download Amazon S3 refuses: it reads `Download of <file> failed: Amazon S3 answered HTTP <status> (<code>)` instead of `Download failed with status <status>: <response body>`; no option, output field or exit code changes. (PR #2942)
     -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm on the metric filter `{ $.event = "guardrail_intervention" }`: the filter also counts the video windows the Amazon Bedrock guardrail blocks, so the alarm can fire for a video upload. (issue #2691)
@@ -51,7 +52,6 @@ This page tracks the version history of the Visual Asset Management System (VAMS
     -   Deployments that use bucket sync on a bucket with top-level folders named in non-ASCII characters: a new folder whose name is longer than 255 bytes in UTF-8 no longer becomes an asset; bucket sync logs a warning and skips it, and assets that earlier releases created for such folders are not changed. (issue #2588)
     -   Deployments with the Image to 3D pipeline: an input image of more than 100,000,000 pixels, or a subject whose framed image would be larger than that (for example 8,600 x 2,000, which frames to 10,116 x 10,116 at the default framing ratio), is refused on every model before the model loads. v2.7.0 could run such an image. (PR #2774, PR #2797)
     -   Deployments with the 3D Preview Thumbnail pipeline: a new preview of a near-flat sheet with several separate small parts grouped in its middle, each at most 1/50 of the sheet, no longer draws the sheet, as one with a single such part already did. The SYSTEM GenAI metadata pipeline's 3D render step leaves the sheet out of its render and its geometry attributes for such a file too; its Blender render is unchanged. Existing previews change only when the pipeline runs again on the file. (issue #1637)
-    -   Deployments with the Isaac Lab training or GR00T fine-tuning pipeline, both opt-in: building either image needs outbound HTTPS to `snapshot.ubuntu.com`, a new build-time host that serves their glibc security update. A build network that allows only named hosts must add it before the deploy, or the image build fails. (PR #2946)
 
 **Breaking changes:**
 
