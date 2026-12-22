@@ -55,6 +55,9 @@ from common.apiRoutes import (
     API_AUTH_USER_API_KEY_BY_ID,
     API_AUXILIARY_PREVIEW_ASSETS_STREAM,
     API_BUCKETS,
+    API_BUCKETS_REGISTER,
+    API_BUCKET_BY_ID,
+    API_BUCKET_VALIDATE,
     API_CHECK_SUBSCRIPTION,
     API_COGNITO_USERS,
     API_COGNITO_USER_BY_ID,
@@ -216,6 +219,15 @@ CORE_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
         PUT: spec("databaseUpdate", "database"),
         DELETE: spec("databaseDelete", "database"),
     }),
+    # Asset buckets registered at run time (switch RUNTIMEBUCKETS). Validation only records the
+    # request here; the run itself is recorded by the validation function.
+    **route_entries(API_BUCKETS_REGISTER, {POST: spec("bucketRegister", "bucket")}),
+    **route_entries(API_BUCKET_BY_ID, {
+        GET: read("bucketGet", "bucket"),
+        PUT: spec("bucketUpdate", "bucket"),
+        DELETE: spec("bucketDelete", "bucket"),
+    }),
+    **route_entries(API_BUCKET_VALIDATE, {POST: spec("bucketValidate", "bucket")}),
     # Assets
     **route_entries(API_ASSETS, {
         GET: read("assetList", "asset"),

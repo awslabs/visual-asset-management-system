@@ -1,0 +1,808 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Asset bucket registrations added at run time: register, read, change, validate and delete.
+
+Deployed only when ``app.assetBuckets.runtimeRegistration.enabled`` is true (the routes carry the
+``RUNTIMEBUCKETS`` switch). Routes (``common/apiRoutes.py`` ``BUCKET_ROUTES``):
+
+  * ``POST /buckets/register``             register a bucket and prefix of this account (starts ``pending``),
+                                            or bring back a removed or deleted registration of the same location
+  * ``GET /buckets/{bucketId}``            one registration and its latest validation
+  * ``PUT /buckets/{bucketId}``            enable, disable or change a run-time registration
+  * ``DELETE /buckets/{bucketId}``         remove one that was never active, disconnect one that was
+  * ``POST /buckets/{bucketId}/validate``  request a validation run (202)
+
+The listing stays ``GET /buckets`` (``handlers/databases/databaseService.py``).
+
+Authorization: Tier 1 is the route. Tier 2 is the ``bucket`` object of the registration
+(``common.bucketRegistrations.bucket_authorization_object``): a caller who may not read a registration
+gets the same ``404 Bucket not found`` as for one that does not exist; one who may read it but not act
+on it gets 403. Registering is a ``bucket`` POST on the requested location (source ``runtime``), and the
+fallback database is authorized when it is saved (``database`` GET and an asset create there). A row of
+the deployment configuration is read-only to every write route. Every refusal is a fixed text; no S3,
+policy or row content is echoed.
+"""
+
+import json
+import os
+import re
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+import boto3
+from boto3.dynamodb.conditions import Attr, Key
+from botocore.config import Config
+from botocore.exceptions import ClientError
+from aws_lambda_powertools.utilities.parser import ValidationError, parse
+from aws_lambda_powertools.utilities.typing import LambdaContext
+
+from common.apiRoutes import API_BUCKETS_REGISTER, API_BUCKET_BY_ID, API_BUCKET_VALIDATE
+from common.auth.apiEvent import normalize_event
+from common.bucketRegistrations import (
+    ASSET_LAYOUT_DATABASE_ASSET_ID,
+    MAX_TRANSITIONS,
+    REGISTRATION_RETIRED_FIELD,
+    REGISTRATION_SOURCE_FIELD,
+    REGISTRATION_STATUS_FIELD,
+    RESERVED_DATABASE_ID_MESSAGE,
+    SOURCE_RUNTIME,
+    SOURCE_STATIC,
+    STATE_ACTIVE,
+    STATE_DISABLED,
+    STATE_DISCONNECTED,
+    STATE_PENDING,
+    bucket_authorization_object,
+    bucket_listing_fields,
+    database_id_reserved_on,
+    is_retired,
+    layout_of,
+    location_prefix,
+    prefixes_overlap,
+    registration_source,
+    registration_state,
+    validation_settings_hash,
+)
+from common.dynamodb import database_authorization_object, query_all_items
+from common.eventLogSummary import event_log_summary
+from common.pagingToken import bind_request
+from customLogging.auditLogging import audited_handler, log_action
+from customLogging.logger import safeLogger
+from handlers.auth import request_to_claims
+from handlers.authz import CasbinEnforcer
+from models.buckets import (
+    BUCKET_ID_PATTERN,
+    BucketDetailModel,
+    BucketValidationModel,
+    DeleteBucketResponseModel,
+    RegisterBucketRequestModel,
+    RegisterBucketResponseModel,
+    UpdateBucketRequestModel,
+    UpdateBucketResponseModel,
+    ValidateBucketResponseModel,
+)
+from models.common import (
+    APIGatewayProxyResponseV2,
+    VAMSGeneralErrorResponse,
+    authorization_error,
+    general_error,
+    internal_error,
+    success,
+    validation_error,
+    validation_error_message,
+)
+
+retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
+dynamodb = boto3.resource('dynamodb', config=retry_config)
+logger = safeLogger(service_name="BucketService")
+
+try:
+    from common.resourceNames import ResourceKeys, get_resource_name, get_table_name
+    s3_asset_buckets_table_name = get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)
+    database_table_name = get_table_name(ResourceKeys.DATABASE_STORAGE_TABLE)
+except Exception:
+    logger.exception("Failed resolving resource names")
+    raise
+
+buckets_table = dynamodb.Table(s3_asset_buckets_table_name)
+database_table = dynamodb.Table(database_table_name)
+
+BUCKET_NAME_INDEX = "bucketNameGSI"
+SORT_KEY = "bucketName:baseAssetsPrefix"
+
+# The deployment the routes serve: its Region (Lambda's own), account and partition (set by the CDK
+# builder), the other Regions a run-time bucket may be in, and the most run-time registrations.
+DEPLOYMENT_REGION = os.environ.get("AWS_REGION", "")
+DEPLOYMENT_ACCOUNT_ID = os.environ.get("DEPLOYMENT_ACCOUNT_ID", "")
+DEPLOYMENT_PARTITION = os.environ.get("DEPLOYMENT_PARTITION", "aws")
+RUNTIME_BUCKET_REGIONS = tuple(region.strip() for region in os.environ.get("RUNTIME_BUCKET_REGIONS", "").split(",")
+                               if region.strip())
+try:
+    RUNTIME_BUCKET_MAX_COUNT = int(os.environ.get("RUNTIME_BUCKET_MAX_COUNT", "25"))
+except ValueError:
+    RUNTIME_BUCKET_MAX_COUNT = 25
+
+# How long a passed validation enables a registration, and how long a requested run blocks another.
+VALIDATION_VALID_FOR = timedelta(hours=24)
+VALIDATION_RUN_WINDOW = timedelta(minutes=15)
+VALIDATION_RUNNING = "running"
+VALIDATION_PASSED = "passed"
+
+# The fixed answers. None of them names another registration, a policy or bucket content.
+MSG_NOT_FOUND = "Bucket not found"
+MSG_STATIC = "This bucket and prefix are defined in the deployment configuration and cannot be changed here"
+MSG_CANNOT_REGISTER = "This bucket and prefix cannot be registered"
+MSG_ALREADY_REGISTERED = "This bucket and prefix are already registered"
+MSG_OVERLAP = "This prefix overlaps another registration of this bucket"
+MSG_CONCURRENT = "Another registration of this location was made at the same time; try again"
+MSG_CHANGED = "This registration changed while the request ran; try again"
+MSG_REGION = "bucketRegion is not a Region this deployment allows for buckets registered at run time"
+MSG_REGION_STORED = "bucketRegion must be the Region this registration was stored with"
+MSG_LAYOUT_STORED = ("The layout of this registration is {layout}; it changes only with the layout "
+                     "conversion tool")
+MSG_LIMIT = "The most buckets that can be registered at run time are registered; delete one first"
+MSG_KMS = "bucketKmsKeyArn must be a KMS key of this account in the bucket's Region"
+MSG_VAMS_BUCKET = "This bucket holds other VAMS data and cannot be registered"
+MSG_DATABASE = "defaultSyncDatabaseId not found or not available"
+MSG_AUTO_CREATE_DATABASES = "autoCreateDatabases needs the {databaseId}/{assetId} layout"
+MSG_IMMUTABLE = "bucketName, baseAssetsPrefix, bucketRegion and assetLayout cannot be changed"
+MSG_NOT_VALIDATED = ("Validate this registration and pass every check for its current settings (within "
+                     "24 hours) before enabling it")
+MSG_TRANSITION = "This registration cannot change from {current} to {target}"
+MSG_DISCONNECTED = ("This registration is disconnected; register its bucket and prefix again to bring "
+                    "it back")
+MSG_DELETE_ACTIVE = "Disable this registration before deleting it"
+MSG_VALIDATION_RUNNING = "A validation of this registration is already running"
+
+NEXT_STEPS = [
+    "Allow this deployment's roles on the bucket and prefix (bucket policy and, for a customer managed "
+    "key, the key policy).",
+    "Turn on Amazon EventBridge notifications on the bucket and allow the web origin in its CORS rules.",
+    "Run POST /buckets/{bucketId}/validate and fix every failed check.",
+    "Enable the registration with PUT /buckets/{bucketId} and status active.",
+]
+
+
+class BucketRefusal(VAMSGeneralErrorResponse):
+    """A refusal answered with its fixed message and status code."""
+
+
+#######################
+# Helpers
+#######################
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _user_id(claims_and_roles: Dict[str, Any]) -> str:
+    return claims_and_roles["tokens"][0]
+
+
+def _state_label(row: Optional[Dict[str, Any]]) -> str:
+    """`<source>:<state>` of a row for its history (`none` when there is no row)."""
+    if not row:
+        return "none"
+    return f"{registration_source(row)}:{registration_state(row)}"
+
+
+def _with_transition(row: Dict[str, Any], to_label: str, user_id: str, at: str) -> List[Dict[str, str]]:
+    """The row's history with one change added in front, at most MAX_TRANSITIONS entries."""
+    previous = row.get("transitions") if isinstance(row.get("transitions"), list) else []
+    entry = {"at": at, "from": _state_label(row), "to": to_label, "by": user_id}
+    return [entry] + list(previous)[:MAX_TRANSITIONS - 1]
+
+
+def _allowed_regions() -> Tuple[str, ...]:
+    return tuple(region for region in (DEPLOYMENT_REGION,) + RUNTIME_BUCKET_REGIONS if region)
+
+
+def _reserved_bucket_names() -> List[str]:
+    """The buckets VAMS keeps other data in (auxiliary previews, pipeline artefacts)."""
+    names = []
+    for key in (ResourceKeys.ASSET_AUXILIARY_BUCKET, ResourceKeys.ARTEFACTS_BUCKET):
+        try:
+            names.append(str(get_resource_name(key)))
+        except Exception:
+            logger.warning("Could not resolve a VAMS bucket name; it is not checked")
+    return [name for name in names if name]
+
+
+def _kms_key_allowed(key_arn: str, bucket_region: str) -> bool:
+    """A KMS key ARN of the deployment partition and account, in the bucket's Region."""
+    parts = key_arn.split(":")
+    return (len(parts) == 6 and parts[1] == DEPLOYMENT_PARTITION and parts[3] == bucket_region
+            and bool(DEPLOYMENT_ACCOUNT_ID) and parts[4] == DEPLOYMENT_ACCOUNT_ID)
+
+
+def _bucket_rows(bucket_name: str) -> List[Dict[str, Any]]:
+    """Every row of one bucket, in every state (bucketNameGSI, paged to the end)."""
+    return query_all_items(buckets_table, IndexName=BUCKET_NAME_INDEX,
+                           KeyConditionExpression=Key("bucketName").eq(bucket_name))
+
+
+def _rows_of_id(bucket_id: str) -> List[Dict[str, Any]]:
+    """The rows stored under one bucketId (one in practice)."""
+    return query_all_items(buckets_table, KeyConditionExpression=Key("bucketId").eq(bucket_id))
+
+
+def _group_of(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Every row of the row's location (bucket name and canonical prefix): the row and the rows that
+    duplicate it or that it duplicates. A run-time registration has one; a revived static one may
+    have more (#1899)."""
+    prefix = location_prefix(row.get("baseAssetsPrefix"))
+    group = [candidate for candidate in _bucket_rows(str(row.get("bucketName") or ""))
+             if location_prefix(candidate.get("baseAssetsPrefix")) == prefix]
+    if not any(candidate.get("bucketId") == row.get("bucketId") for candidate in group):
+        group.append(row)
+    return group
+
+
+def _active_runtime_count() -> int:
+    """The run-time registrations that are not deleted (a scan paged to the end; the table holds one
+    row per registration)."""
+    count = 0
+    scan_kwargs = {
+        "Select": "COUNT",
+        "FilterExpression": Attr(REGISTRATION_SOURCE_FIELD).eq(SOURCE_RUNTIME)
+        & Attr(REGISTRATION_RETIRED_FIELD).ne(True),
+    }
+    while True:
+        response = buckets_table.scan(**scan_kwargs)
+        count += int(response.get("Count", 0))
+        if "LastEvaluatedKey" not in response:
+            return count
+        scan_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
+def _readable(enforcer: CasbinEnforcer, row: Dict[str, Any]) -> bool:
+    return enforcer.enforce(bucket_authorization_object(row), "GET")
+
+
+def _authorize_fallback_database(enforcer: CasbinEnforcer, database_id: str,
+                                 registration: Dict[str, Any]) -> None:
+    """A stored reference the system later acts on is authorized when it is saved: the caller may read
+    the database and create an asset in it (bucket sync creates assets there). A database that does
+    not exist and one the caller may not use get the same answer."""
+    database = database_table.get_item(Key={"databaseId": database_id}).get("Item")
+    if not enforcer.enforce(database_authorization_object(database, database_id), "GET"):
+        raise BucketRefusal(MSG_DATABASE)
+    asset = {"object__type": "asset", "databaseId": database_id, "assetName": "", "tags": []}
+    if not enforcer.enforce(asset, "PUT"):
+        raise BucketRefusal(MSG_DATABASE)
+    if not database:
+        raise BucketRefusal(MSG_DATABASE)
+    if database_id_reserved_on(registration, database_id):
+        raise BucketRefusal(RESERVED_DATABASE_ID_MESSAGE)
+
+
+def _validation_answer(row: Dict[str, Any]) -> Optional[BucketValidationModel]:
+    validation = row.get("validation")
+    if not isinstance(validation, dict) or not validation.get("runId"):
+        return None
+    return BucketValidationModel(
+        runId=str(validation.get("runId")),
+        state=str(validation.get("state") or ""),
+        startedAt=validation.get("startedAt"),
+        finishedAt=validation.get("finishedAt"),
+        current=validation.get("settingsHash") == validation_settings_hash(row),
+        checks=[check for check in (validation.get("checks") or []) if isinstance(check, dict)],
+    )
+
+
+def _detail(row: Dict[str, Any]) -> BucketDetailModel:
+    return BucketDetailModel(**bucket_listing_fields(row), validation=_validation_answer(row))
+
+
+def _validation_enables(row: Dict[str, Any]) -> bool:
+    """Whether the row's latest validation passed for its current settings within the last 24 hours."""
+    validation = row.get("validation")
+    if not isinstance(validation, dict) or validation.get("state") != VALIDATION_PASSED:
+        return False
+    if validation.get("settingsHash") != validation_settings_hash(row):
+        return False
+    try:
+        finished = datetime.fromisoformat(str(validation.get("finishedAt")))
+    except ValueError:
+        return False
+    if finished.tzinfo is None:
+        finished = finished.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - finished <= VALIDATION_VALID_FOR
+
+
+def _ever_active(row: Dict[str, Any]) -> bool:
+    """Whether the registration ever answered lookups: enabled once at run time, or a configuration row
+    brought back (its assets and databases name it)."""
+    return bool(row.get("activatedAt") or row.get("revivedFrom") or row.get("adoptedAt"))
+
+
+def _runtime_condition(row: Dict[str, Any]):
+    """The condition a write to a run-time row carries: still run-time, in the state it was read in."""
+    condition = (Attr(REGISTRATION_SOURCE_FIELD).eq(SOURCE_RUNTIME)
+                 & Attr(REGISTRATION_RETIRED_FIELD).not_exists())
+    status = row.get(REGISTRATION_STATUS_FIELD)
+    if status is None:
+        return condition & Attr(REGISTRATION_STATUS_FIELD).not_exists()
+    return condition & Attr(REGISTRATION_STATUS_FIELD).eq(status)
+
+
+def _parse_body(event: Dict[str, Any]) -> Dict[str, Any]:
+    body = event.get('body')
+    if not body:
+        raise BucketRefusal("Request body is required")
+    if isinstance(body, str):
+        try:
+            body = json.loads(body)
+        except json.JSONDecodeError:
+            raise BucketRefusal("Invalid JSON in request body")
+    if not isinstance(body, dict):
+        raise BucketRefusal("Request body cannot be parsed")
+    return body
+
+
+def _registration_for_route(event: Dict[str, Any], enforcer: CasbinEnforcer, action: str) -> Dict[str, Any]:
+    """The run-time registration a `{bucketId}` route acts on, authorized for `action`.
+
+    404 for an id that does not exist and for one the caller may not read; 403 when the caller may read
+    it but not act on it; 400 for a row of the deployment configuration."""
+    bucket_id = str((event.get('pathParameters') or {}).get('bucketId') or "")
+    if not re.match(BUCKET_ID_PATTERN, bucket_id):
+        raise BucketRefusal(MSG_NOT_FOUND, status_code=404)
+    rows = _rows_of_id(bucket_id)
+    row = rows[0] if rows else None
+    if row is None or not _readable(enforcer, row):
+        raise BucketRefusal(MSG_NOT_FOUND, status_code=404)
+    if action != "GET" and not enforcer.enforce(bucket_authorization_object(row), action):
+        raise BucketRefusal("Not Authorized", status_code=403)
+    if action != "GET" and registration_source(row) != SOURCE_RUNTIME:
+        raise BucketRefusal(MSG_STATIC)
+    return row
+
+
+#######################
+# Routes
+#######################
+
+def get_bucket(event, enforcer):
+    row = _registration_for_route(event, enforcer, "GET")
+    log_action(event, "bucketGet", entity_type="bucket", entity_id=row["bucketId"])
+    return success(body=_detail(row).dict())
+
+
+def register_bucket(event, enforcer, claims_and_roles):
+    request = parse(_parse_body(event), model=RegisterBucketRequestModel)
+    user_id = _user_id(claims_and_roles)
+
+    if request.bucketRegion not in _allowed_regions():
+        raise BucketRefusal(MSG_REGION)
+    if request.bucketName.startswith("cdk-") or request.bucketName in _reserved_bucket_names():
+        raise BucketRefusal(MSG_VAMS_BUCKET)
+    if request.bucketKmsKeyArn and not _kms_key_allowed(request.bucketKmsKeyArn, request.bucketRegion):
+        raise BucketRefusal(MSG_KMS)
+
+    # Tier 2 on the requested location.
+    requested = {"bucketId": "", "bucketName": request.bucketName, "bucketRegion": request.bucketRegion,
+                 REGISTRATION_SOURCE_FIELD: SOURCE_RUNTIME}
+    if not enforcer.enforce(bucket_authorization_object(requested), "POST"):
+        return authorization_error()
+
+    prefix = location_prefix(request.baseAssetsPrefix)
+    stored = _bucket_rows(request.bucketName)
+    exact = [row for row in stored if location_prefix(row.get("baseAssetsPrefix")) == prefix]
+    overlapping = [row for row in stored if row not in exact
+                   and prefixes_overlap(location_prefix(row.get("baseAssetsPrefix")), prefix)]
+
+    for row in overlapping:
+        if not _readable(enforcer, row):
+            raise BucketRefusal(MSG_CANNOT_REGISTER)
+        if registration_source(row) == SOURCE_STATIC and not is_retired(row):
+            raise BucketRefusal(MSG_STATIC)
+        raise BucketRefusal(MSG_OVERLAP)
+    for row in exact:
+        if is_retired(row):
+            continue
+        if not _readable(enforcer, row):
+            raise BucketRefusal(MSG_CANNOT_REGISTER)
+        if registration_source(row) == SOURCE_STATIC:
+            raise BucketRefusal(MSG_STATIC)
+        raise BucketRefusal(MSG_ALREADY_REGISTERED, status_code=409)
+
+    if _active_runtime_count() >= RUNTIME_BUCKET_MAX_COUNT:
+        raise BucketRefusal(MSG_LIMIT)
+
+    at = _now()
+    if exact:
+        rows = _revive(request, exact, enforcer, user_id, at)
+        revived = True
+    else:
+        rows = [_create(request, prefix, enforcer, user_id, at)]
+        revived = False
+
+    primary = next((row for row in rows if not row.get("duplicateOfBucketId")), rows[0])
+    log_action(event, "bucketRegister", entity_type="bucket", entity_id=primary["bucketId"],
+               changes={"bucketName": request.bucketName, "baseAssetsPrefix": prefix,
+                        "bucketRegion": request.bucketRegion,
+                        "defaultSyncDatabaseId": request.defaultSyncDatabaseId,
+                        "assetLayout": layout_of(primary), "revived": revived},
+               previous={"state": _state_label(exact[0])} if exact else None)
+    answer = RegisterBucketResponseModel(
+        message="Bucket registration brought back as pending" if revived else "Bucket registered as pending",
+        revived=revived, bucket=_detail(primary), nextSteps=NEXT_STEPS)
+    return success(status_code=200 if revived else 201, body=answer.dict())
+
+
+def _create(request: RegisterBucketRequestModel, prefix: str, enforcer, user_id: str, at: str) -> Dict[str, Any]:
+    layout = request.assetLayout or ASSET_LAYOUT_DATABASE_ASSET_ID
+    row = {
+        "bucketId": str(uuid.uuid4()),
+        SORT_KEY: f"{request.bucketName}:{prefix}",
+        "bucketName": request.bucketName,
+        "baseAssetsPrefix": prefix,
+        REGISTRATION_SOURCE_FIELD: SOURCE_RUNTIME,
+        REGISTRATION_STATUS_FIELD: STATE_PENDING,
+        "bucketRegion": request.bucketRegion,
+        "bucketAccountId": DEPLOYMENT_ACCOUNT_ID,
+        "defaultSyncDatabaseId": request.defaultSyncDatabaseId,
+        "assetLayout": layout,
+        "layoutExplicit": request.assetLayout is not None,
+        "autoCreateAssets": request.autoCreateAssets,
+        "autoCreateDatabases": request.autoCreateDatabases,
+        "tagSyncedObjects": request.tagSyncedObjects,
+        "isDefault": False,
+        "createdAt": at,
+        "createdBy": user_id,
+        "registeredAt": at,
+        "registeredBy": user_id,
+    }
+    if request.bucketKmsKeyArn:
+        row["bucketKmsKeyArn"] = request.bucketKmsKeyArn
+    if request.description:
+        row["description"] = request.description
+    if request.autoCreateDatabases and layout != ASSET_LAYOUT_DATABASE_ASSET_ID:
+        raise BucketRefusal(MSG_AUTO_CREATE_DATABASES)
+    _authorize_fallback_database(enforcer, request.defaultSyncDatabaseId, row)
+    row["transitions"] = _with_transition({}, f"{SOURCE_RUNTIME}:{STATE_PENDING}", user_id, at)
+
+    buckets_table.put_item(Item=row, ConditionExpression=Attr("bucketId").not_exists())
+
+    # Two requests (or a request and a deployment) for one location at the same time: the one that
+    # finds another live row of an overlapping prefix that it did not write undoes its own row.
+    for other in _bucket_rows(request.bucketName):
+        if other.get("bucketId") == row["bucketId"] or is_retired(other):
+            continue
+        if prefixes_overlap(location_prefix(other.get("baseAssetsPrefix")), prefix):
+            try:
+                buckets_table.delete_item(
+                    Key={"bucketId": row["bucketId"], SORT_KEY: row[SORT_KEY]},
+                    ConditionExpression=_runtime_condition(row) & Attr("activatedAt").not_exists())
+            except ClientError as error:
+                if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                    raise
+            raise BucketRefusal(MSG_CONCURRENT, status_code=409)
+    return row
+
+
+def _revive(request: RegisterBucketRequestModel, group: List[Dict[str, Any]], enforcer, user_id: str,
+            at: str) -> List[Dict[str, Any]]:
+    """Bring back a removed static registration or a deleted run-time one of the exact location: every
+    row of the location keeps its bucketId, layout and duplicate link, and becomes a pending run-time
+    registration. Each row is written on the condition that it is still in the state it was read in."""
+    stored_layout = layout_of(group[0])
+    if request.assetLayout is not None and request.assetLayout != stored_layout:
+        raise BucketRefusal(MSG_LAYOUT_STORED.format(layout=stored_layout))
+    stored_region = next((row.get("bucketRegion") for row in group if row.get("bucketRegion")), None)
+    if stored_region and stored_region != request.bucketRegion:
+        raise BucketRefusal(MSG_REGION_STORED)
+    if request.autoCreateDatabases and stored_layout != ASSET_LAYOUT_DATABASE_ASSET_ID:
+        raise BucketRefusal(MSG_AUTO_CREATE_DATABASES)
+    _authorize_fallback_database(enforcer, request.defaultSyncDatabaseId, group[0])
+
+    revived = []
+    for row in group:
+        was_source = registration_source(row)
+        values = {
+            ":runtime": SOURCE_RUNTIME,
+            ":pending": STATE_PENDING,
+            ":region": request.bucketRegion,
+            ":account": DEPLOYMENT_ACCOUNT_ID,
+            ":database": request.defaultSyncDatabaseId,
+            ":autoAssets": request.autoCreateAssets,
+            ":autoDatabases": request.autoCreateDatabases,
+            ":tag": request.tagSyncedObjects,
+            ":false": False,
+            ":at": at,
+            ":by": user_id,
+            ":from": was_source,
+            ":transitions": _with_transition(row, f"{SOURCE_RUNTIME}:{STATE_PENDING}", user_id, at),
+        }
+        sets = ["#source = :runtime", "#status = :pending", "bucketRegion = :region",
+                "bucketAccountId = :account", "defaultSyncDatabaseId = :database",
+                "autoCreateAssets = :autoAssets", "autoCreateDatabases = :autoDatabases",
+                "tagSyncedObjects = :tag", "isDefault = :false", "registeredAt = :at", "registeredBy = :by",
+                "revivedFrom = :from", "transitions = :transitions"]
+        removes = ["#retired", "retiredAt", "retiredBy", "validation", "isAccelerated"]
+        if was_source == SOURCE_STATIC:
+            # The static queue belongs to the configuration's bucket sync, which left with the pair.
+            removes.append("syncCreatedQueueUrl")
+        if request.bucketKmsKeyArn:
+            sets.append("bucketKmsKeyArn = :kms")
+            values[":kms"] = request.bucketKmsKeyArn
+        else:
+            removes.append("bucketKmsKeyArn")
+        if request.description:
+            sets.append("description = :description")
+            values[":description"] = request.description
+        else:
+            removes.append("description")
+        condition = Attr(REGISTRATION_RETIRED_FIELD).eq(True)
+        condition &= (Attr(REGISTRATION_SOURCE_FIELD).eq(SOURCE_RUNTIME) if was_source == SOURCE_RUNTIME
+                      else (Attr(REGISTRATION_SOURCE_FIELD).not_exists()
+                            | Attr(REGISTRATION_SOURCE_FIELD).eq(SOURCE_STATIC)))
+        try:
+            response = buckets_table.update_item(
+                Key={"bucketId": row["bucketId"], SORT_KEY: row[SORT_KEY]},
+                UpdateExpression="SET " + ", ".join(sets) + " REMOVE " + ", ".join(removes),
+                ConditionExpression=condition,
+                ExpressionAttributeNames={"#source": REGISTRATION_SOURCE_FIELD,
+                                          "#status": REGISTRATION_STATUS_FIELD,
+                                          "#retired": REGISTRATION_RETIRED_FIELD},
+                ExpressionAttributeValues=values,
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                raise BucketRefusal(MSG_CONCURRENT, status_code=409)
+            raise
+        revived.append(response.get("Attributes") or row)
+    return revived
+
+
+def update_bucket(event, enforcer, claims_and_roles):
+    request = parse(_parse_body(event), model=UpdateBucketRequestModel)
+    row = _registration_for_route(event, enforcer, "PUT")
+    if is_retired(row):
+        raise BucketRefusal(MSG_DISCONNECTED, status_code=409)
+    user_id = _user_id(claims_and_roles)
+
+    immutable = {
+        "bucketName": (request.bucketName, row.get("bucketName")),
+        "baseAssetsPrefix": (None if request.baseAssetsPrefix is None else location_prefix(request.baseAssetsPrefix),
+                             location_prefix(row.get("baseAssetsPrefix"))),
+        "bucketRegion": (request.bucketRegion, row.get("bucketRegion")),
+        "assetLayout": (request.assetLayout, layout_of(row)),
+    }
+    if any(sent is not None and sent != stored for sent, stored in immutable.values()):
+        raise BucketRefusal(MSG_IMMUTABLE)
+
+    current = registration_state(row)
+    changes: Dict[str, Any] = {}
+    previous: Dict[str, Any] = {}
+    removes: List[str] = []
+
+    for field in ("autoCreateAssets", "tagSyncedObjects", "description"):
+        value = getattr(request, field)
+        if value is not None and value != row.get(field):
+            changes[field] = value
+            previous[field] = row.get(field)
+    if request.autoCreateDatabases is not None and request.autoCreateDatabases != row.get("autoCreateDatabases"):
+        if request.autoCreateDatabases and layout_of(row) != ASSET_LAYOUT_DATABASE_ASSET_ID:
+            raise BucketRefusal(MSG_AUTO_CREATE_DATABASES)
+        changes["autoCreateDatabases"] = request.autoCreateDatabases
+        previous["autoCreateDatabases"] = row.get("autoCreateDatabases")
+    if request.defaultSyncDatabaseId is not None and request.defaultSyncDatabaseId != row.get("defaultSyncDatabaseId"):
+        _authorize_fallback_database(enforcer, request.defaultSyncDatabaseId, row)
+        changes["defaultSyncDatabaseId"] = request.defaultSyncDatabaseId
+        previous["defaultSyncDatabaseId"] = row.get("defaultSyncDatabaseId")
+
+    target = current
+    if request.bucketKmsKeyArn is not None and request.bucketKmsKeyArn != (row.get("bucketKmsKeyArn") or ""):
+        if request.bucketKmsKeyArn and not _kms_key_allowed(request.bucketKmsKeyArn, str(row.get("bucketRegion"))):
+            raise BucketRefusal(MSG_KMS)
+        previous["bucketKmsKeyArn"] = row.get("bucketKmsKeyArn")
+        if request.bucketKmsKeyArn:
+            changes["bucketKmsKeyArn"] = request.bucketKmsKeyArn
+        else:
+            removes.append("bucketKmsKeyArn")
+            changes["bucketKmsKeyArn"] = None
+        # The checks ran against the old key, so the registration waits for a new validation.
+        target = STATE_PENDING
+        if request.status == STATE_ACTIVE:
+            raise BucketRefusal(MSG_NOT_VALIDATED, status_code=409)
+
+    if request.status is not None and request.status != current and target == current:
+        allowed = {(STATE_PENDING, STATE_ACTIVE), (STATE_DISABLED, STATE_ACTIVE), (STATE_ACTIVE, STATE_DISABLED)}
+        if (current, request.status) not in allowed:
+            raise BucketRefusal(MSG_TRANSITION.format(current=current, target=request.status), status_code=409)
+        if request.status == STATE_ACTIVE and not _validation_enables(row):
+            raise BucketRefusal(MSG_NOT_VALIDATED, status_code=409)
+        target = request.status
+
+    at = _now()
+    sets = {field: value for field, value in changes.items() if value is not None}
+    if target != current:
+        sets[REGISTRATION_STATUS_FIELD] = target
+        previous[REGISTRATION_STATUS_FIELD] = current
+        changes[REGISTRATION_STATUS_FIELD] = target
+        sets["transitions"] = _with_transition(row, f"{SOURCE_RUNTIME}:{target}", user_id, at)
+        if target == STATE_ACTIVE and not row.get("activatedAt"):
+            sets["activatedAt"] = at
+    if not sets and not removes:
+        return success(body=UpdateBucketResponseModel(message="No change", bucket=_detail(row)).dict())
+    sets["modifiedAt"] = at
+    sets["modifiedBy"] = user_id
+
+    # Placeholders of their own: boto3's condition builder names its own `#n<i>` and `:v<i>`.
+    names = {f"#u{index}": field for index, field in enumerate(list(sets) + removes)}
+    by_field = {field: name for name, field in names.items()}
+    expression = "SET " + ", ".join(f"{by_field[field]} = :u{index}" for index, field in enumerate(sets))
+    if removes:
+        expression += " REMOVE " + ", ".join(by_field[field] for field in removes)
+    try:
+        response = buckets_table.update_item(
+            Key={"bucketId": row["bucketId"], SORT_KEY: row[SORT_KEY]},
+            UpdateExpression=expression,
+            ConditionExpression=_runtime_condition(row),
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues={f":u{index}": value for index, value in enumerate(sets.values())},
+            ReturnValues="ALL_NEW",
+        )
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            raise BucketRefusal(MSG_CHANGED, status_code=409)
+        raise
+    updated = response.get("Attributes") or {**row, **sets}
+    log_action(event, "bucketUpdate", entity_type="bucket", entity_id=row["bucketId"],
+               changes=changes, previous=previous)
+    return success(body=UpdateBucketResponseModel(message="Bucket registration updated",
+                                                  bucket=_detail(updated)).dict())
+
+
+def delete_bucket(event, enforcer, claims_and_roles):
+    row = _registration_for_route(event, enforcer, "DELETE")
+    if is_retired(row):
+        raise BucketRefusal(MSG_DISCONNECTED, status_code=409)
+    current = registration_state(row)
+    if current == STATE_ACTIVE:
+        raise BucketRefusal(MSG_DELETE_ACTIVE, status_code=409)
+    user_id = _user_id(claims_and_roles)
+    at = _now()
+    group = [member for member in _group_of(row) if registration_source(member) == SOURCE_RUNTIME
+             and not is_retired(member)]
+
+    try:
+        if not any(_ever_active(member) for member in group):
+            # Nothing ever named this registration (a database or asset can only use an active one), so
+            # its rows go.
+            for member in group:
+                buckets_table.delete_item(
+                    Key={"bucketId": member["bucketId"], SORT_KEY: member[SORT_KEY]},
+                    ConditionExpression=_runtime_condition(member) & Attr("activatedAt").not_exists())
+            action = "removed"
+        else:
+            # Its databases and assets still name it: keep the rows, disconnected; S3 is not touched.
+            for member in group:
+                buckets_table.update_item(
+                    Key={"bucketId": member["bucketId"], SORT_KEY: member[SORT_KEY]},
+                    UpdateExpression="SET #retired = :true, retiredAt = :at, retiredBy = :by, "
+                                     "transitions = :transitions",
+                    ConditionExpression=_runtime_condition(member),
+                    ExpressionAttributeNames={"#retired": REGISTRATION_RETIRED_FIELD},
+                    ExpressionAttributeValues={
+                        ":true": True, ":at": at, ":by": user_id,
+                        ":transitions": _with_transition(member, f"{SOURCE_RUNTIME}:{STATE_DISCONNECTED}",
+                                                         user_id, at)},
+                )
+            action = "disconnected"
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            raise BucketRefusal(MSG_CHANGED, status_code=409)
+        raise
+
+    log_action(event, "bucketDelete", entity_type="bucket", entity_id=row["bucketId"],
+               changes={"action": action}, previous={REGISTRATION_STATUS_FIELD: current})
+    message = ("Bucket registration removed" if action == "removed"
+               else "Bucket registration disconnected; its databases and assets keep it")
+    return success(body=DeleteBucketResponseModel(message=message, bucketId=row["bucketId"],
+                                                  action=action).dict())
+
+
+def request_validation_run(row: Dict[str, Any], run_id: str, user_id: str, at: str) -> None:
+    """Record a requested validation run on every run-time row of the location (`validation.state`
+    `running`, the settings it checks). The validation function picks up the run and writes the result."""
+    for member in _group_of(row):
+        if registration_source(member) != SOURCE_RUNTIME or is_retired(member):
+            continue
+        buckets_table.update_item(
+            Key={"bucketId": member["bucketId"], SORT_KEY: member[SORT_KEY]},
+            UpdateExpression="SET validation = :validation",
+            ConditionExpression=_runtime_condition(member),
+            ExpressionAttributeValues={":validation": {
+                "runId": run_id, "state": VALIDATION_RUNNING, "startedAt": at, "requestedBy": user_id,
+                "settingsHash": validation_settings_hash(member), "checks": []}},
+        )
+
+
+def validate_bucket(event, enforcer, claims_and_roles):
+    row = _registration_for_route(event, enforcer, "PUT")
+    if is_retired(row):
+        raise BucketRefusal(MSG_DISCONNECTED, status_code=409)
+    validation = row.get("validation") if isinstance(row.get("validation"), dict) else {}
+    if validation.get("state") == VALIDATION_RUNNING:
+        try:
+            started = datetime.fromisoformat(str(validation.get("startedAt")))
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) - started < VALIDATION_RUN_WINDOW:
+                raise BucketRefusal(MSG_VALIDATION_RUNNING, status_code=409)
+        except ValueError:
+            pass
+    run_id = str(uuid.uuid4())
+    try:
+        request_validation_run(row, run_id, _user_id(claims_and_roles), _now())
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            raise BucketRefusal(MSG_CHANGED, status_code=409)
+        raise
+    log_action(event, "bucketValidate", entity_type="bucket", entity_id=row["bucketId"],
+               details={"runId": run_id})
+    return success(status_code=202, body=ValidateBucketResponseModel(
+        message="Validation requested", bucketId=row["bucketId"], runId=run_id).dict())
+
+
+#######################
+# Lambda Handler
+#######################
+
+@audited_handler
+def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
+    """Lambda handler for the asset bucket registration routes."""
+    normalize_event(event)
+    logger.info(f"Event: {event_log_summary(event)}")
+
+    try:
+        method = event['requestContext']['http']['method']
+        path = event['requestContext']['http']['path']
+
+        claims_and_roles = request_to_claims(event)
+        bind_request(event, claims_and_roles)
+
+        # Tier 1: the route. Pre-set to deny; an empty token list denies.
+        enforcer = None
+        if len(claims_and_roles.get("tokens") or []) > 0:
+            candidate = CasbinEnforcer(claims_and_roles)
+            if candidate.enforceAPI(event):
+                enforcer = candidate
+        if enforcer is None:
+            return authorization_error()
+
+        if API_BUCKETS_REGISTER.matches(path):
+            if method == 'POST':
+                return register_bucket(event, enforcer, claims_and_roles)
+        elif API_BUCKET_VALIDATE.matches(path):
+            if method == 'POST':
+                return validate_bucket(event, enforcer, claims_and_roles)
+        elif API_BUCKET_BY_ID.matches(path):
+            if method == 'GET':
+                return get_bucket(event, enforcer)
+            if method == 'PUT':
+                return update_bucket(event, enforcer, claims_and_roles)
+            if method == 'DELETE':
+                return delete_bucket(event, enforcer, claims_and_roles)
+        else:
+            logger.warning(f"Unsupported route: {method}")
+            return validation_error(status_code=404, body={'message': 'Route not found'}, event=event)
+        return validation_error(status_code=405, body={'message': 'Method not allowed'}, event=event)
+
+    except ValidationError as v:
+        logger.exception(f"Validation error: {v}")
+        return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except BucketRefusal as refusal:
+        if refusal.status_code == 403:
+            return authorization_error()
+        return general_error(status_code=refusal.status_code, body={'message': refusal.user_message}, event=event)
+    except VAMSGeneralErrorResponse as v:
+        return general_error(status_code=v.status_code, body={'message': v.user_message}, event=event)
+    except Exception:
+        logger.exception("Internal error in the bucket service")
+        return internal_error(event=event)

@@ -17,6 +17,7 @@ from common.bucketRegistrations import (
     BUCKET_NOT_AVAILABLE_MESSAGE,
     RESERVED_DATABASE_ID_MESSAGE,
     bucket_authorization_object,
+    bucket_listing_fields,
     choosable_registration,
     database_id_reserved_on,
     layout_of,
@@ -685,7 +686,8 @@ def get_buckets(query_params, claims_and_roles=None):
             maxItems=int(query_params.get('maxItems', 10000)),
             pageSize=int(query_params.get('pageSize', BUCKETS_DEFAULT_PAGE_SIZE)),
             startingToken=query_params.get('startingToken'),
-            showDisconnected=str(query_params.get('showDisconnected', 'false')).strip().lower() == 'true'
+            showDisconnected=str(query_params.get('showDisconnected', 'false')).strip().lower() == 'true',
+            showInactive=str(query_params.get('showInactive', 'false')).strip().lower() == 'true'
         )
         
         # Build scan parameters
@@ -708,9 +710,11 @@ def get_buckets(query_params, claims_and_roles=None):
             # configuration (no bucket sync and no grants serve it; its row stays for the assets that
             # name its bucketId), and a runtime one that is pending or disabled is not connected. A page
             # can therefore hold fewer rows than its size; NextToken still continues the scan.
-            # With showDisconnected the registrations that left the configuration are listed too.
+            # With showDisconnected the registrations that left the configuration are listed too, and with
+            # showInactive every registration that is not active (disconnected, pending, disabled).
             state = registration_state(deserialized_document)
-            if state != STATE_ACTIVE and not (request_model.showDisconnected and state == STATE_DISCONNECTED):
+            if (state != STATE_ACTIVE and not request_model.showInactive
+                    and not (request_model.showDisconnected and state == STATE_DISCONNECTED)):
                 continue
 
             # Tier 2: the row is listed only when the caller may read the registration.
@@ -718,24 +722,7 @@ def get_buckets(query_params, claims_and_roles=None):
                     and casbin_enforcer.enforce(bucket_authorization_object(deserialized_document), "GET")):
                 continue
 
-            # Convert to model
-            bucket_model = BucketModel(
-                bucketId=deserialized_document.get('bucketId'),
-                bucketName=deserialized_document.get('bucketName', ''),
-                baseAssetsPrefix=deserialized_document.get('baseAssetsPrefix', ''),
-                isDefault=bool(deserialized_document.get('isDefault', False)),
-                bucketRegion=deserialized_document.get('bucketRegion') or None,
-                bucketAccountId=deserialized_document.get('bucketAccountId') or None,
-                isAccelerated=deserialized_document.get('isAccelerated') is True,
-                source=registration_source(deserialized_document),
-                status=registration_state(deserialized_document),
-                assetLayout=layout_of(deserialized_document),
-                autoCreateAssets=deserialized_document.get('autoCreateAssets') is not False,
-                # Bucket sync creates databases only on a `{databaseId}/{assetId}` registration; on a row whose
-                # stored layout is `{assetId}` the stored flag has no effect and is reported false (#1979).
-                autoCreateDatabases=(names_database(deserialized_document)
-                                     and deserialized_document.get('autoCreateDatabases') is True)
-            )
+            bucket_model = BucketModel(**bucket_listing_fields(deserialized_document))
             items.append(bucket_model)
 
         # Build response with nextToken

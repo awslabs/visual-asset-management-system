@@ -20,12 +20,17 @@ BACKEND = os.path.join(os.path.dirname(__file__), "..", "..", "backend")
 FIELD = "baseAssetsPrefix"
 NORMALIZERS = {"normalize_base_prefix", "derive_location", "shared_normalize_base_prefix",
                # osFileIndexer: the shared normalizer, keeping None for an unknown prefix.
-               "normalize_bucket_prefix"}
+               "normalize_bucket_prefix",
+               # bucketRegistrations: the shared normalizer, '/' for the bucket root (#1735).
+               "location_prefix"}
 
 # file -> (reads, why they are safe). Each read below takes the value from a bucket-details dict its
 # own module already built with the normalizer, or passes the stored value through unchanged.
 _OWN_DETAILS = "reads the bucket details its module's get_default_bucket_details built with the normalizer"
 REVIEWED: Dict[str, tuple] = {
+    "common/bucketRegistrations.py": (1, "bucket_listing_fields returns the stored value in bucket answers"),
+    "models/buckets.py": (1, "the register request's value, checked by prefix_refusal before location_prefix "
+                             "normalizes it"),
     "common/indexing/fileEnumeration.py": (1, "a sort key of the registration walk order, never a key prefix"),
     "common/workflows/defaultBucket.py": (1, "returns the stored row; default_bucket_key normalizes it before any key"),
     "handlers/addon/garnetFramework/garnetDataIndexAsset.py": (
@@ -35,7 +40,7 @@ REVIEWED: Dict[str, tuple] = {
     "handlers/assets/assetFiles.py": (1, _OWN_DETAILS),
     "handlers/assets/createAsset.py": (1, "passed to prefix_roots_overlap, which normalizes both prefixes"),
     "handlers/assets/uploadFile.py": (3, _OWN_DETAILS),
-    "handlers/databases/databaseService.py": (3, "returned in bucket listings and responses as stored"),
+    "handlers/databases/databaseService.py": (2, "returned in bucket listings and responses as stored"),
     "handlers/indexing/crReindexer.py": (1, "passed to _process_bucket, which normalizes it before listing"),
     "handlers/osSemanticSearch/osAssetIndexer.py": (1, "stored on the search document as the bucket details hold it"),
     "handlers/osSemanticSearch/osFileIndexer.py": (1, "stored on the search document as the bucket details hold it"),

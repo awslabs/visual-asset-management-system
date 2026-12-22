@@ -426,6 +426,9 @@ FEATURE_ZIPDOWNLOADS = "ZIPDOWNLOADS"
 # Audit Log Search (the /audit API); present in the deployment's feature list unless
 # app.auditLogging.search.enabled is false (off in the EU Sovereign template).
 FEATURE_AUDITLOGSEARCH = "AUDITLOGSEARCH"
+# Asset buckets registered at run time (POST /buckets/register and /buckets/{bucketId}); present in the
+# deployment's feature list only when app.assetBuckets.runtimeRegistration.enabled is true (off by default).
+FEATURE_RUNTIMEBUCKETS = "RUNTIMEBUCKETS"
 AUDIT_SEARCH_DISABLED_MESSAGE = "Audit Log Search is not enabled on this deployment"
 # The deployment answered an /audit path as an unrouted one: the search is not available there, for
 # example because the switch was turned off after this profile read its feature list.

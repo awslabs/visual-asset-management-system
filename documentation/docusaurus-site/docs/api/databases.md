@@ -97,7 +97,12 @@ Returns a single database object in the same format as the items in the list res
 
 ## Bucket configurations
 
-A database is created against a **bucket configuration** — a registered pairing of an Amazon S3 bucket and a base prefix. Bucket configurations are registered at deployment time from the `app.assetBuckets` deployment configuration, covering both the bucket the deployment creates and any external buckets it is given, and cannot be created, changed, or removed through the API. This endpoint lists them so you can obtain the `defaultBucketId` a database requires. A registration whose entry was removed from `app.assetBuckets` is kept and reported as `disconnected`; it is not listed unless you pass `showDisconnected=true`, and neither is a bucket registered at run time that is pending or disabled. Only the configurations your role may read through a `bucket` permission constraint are listed.
+A database is created against a **bucket configuration** — a registered pairing of an Amazon S3 bucket and a base prefix. Bucket configurations come from two places:
+
+-   **The deployment configuration** (`source` `static`): `app.assetBuckets`, covering both the bucket the deployment creates and any external buckets it is given. These are read-only to the API.
+-   **Registered at run time** (`source` `runtime`), when `app.assetBuckets.runtimeRegistration.enabled` is `true`: buckets of the deployment account that an administrator registers, changes and removes through the [bucket registration routes](#register-a-bucket-at-run-time) below.
+
+`GET /buckets` lists them so you can obtain the `defaultBucketId` a database requires. A registration whose entry was removed from `app.assetBuckets`, or a run-time registration that was deleted after it was active, is kept and reported as `disconnected`; it is not listed unless you pass `showDisconnected=true` or `showInactive=true`. A run-time registration that is `pending` or `disabled` is listed only with `showInactive=true`. Only the configurations your role may read through a `bucket` permission constraint are listed.
 
 ### List bucket configurations
 
@@ -107,29 +112,35 @@ GET /buckets
 
 #### Query parameters
 
-| Parameter          | Type    | Required | Default | Description                                                                                                                                                    |
-| ------------------ | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `maxItems`         | number  | No       | `3000`  | Maximum number of items to return (up to `30000`)                                                                                                              |
-| `pageSize`         | number  | No       | `3000`  | Number of items per page (up to `10000`)                                                                                                                       |
-| `startingToken`    | string  | No       | `null`  | Pagination token from a previous response's `NextToken`                                                                                                        |
-| `showDisconnected` | boolean | No       | `false` | Also list the configurations that left the deployment's configuration, with `status` `disconnected`. Each row is still listed only when your role may read it. |
+| Parameter          | Type    | Required | Default | Description                                                                                                                                                                                             |
+| ------------------ | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxItems`         | number  | No       | `3000`  | Maximum number of items to return (up to `30000`)                                                                                                                                                       |
+| `pageSize`         | number  | No       | `3000`  | Number of items per page (up to `10000`)                                                                                                                                                                |
+| `startingToken`    | string  | No       | `null`  | Pagination token from a previous response's `NextToken`                                                                                                                                                 |
+| `showDisconnected` | boolean | No       | `false` | Also list the configurations that left the deployment's configuration, with `status` `disconnected`. Each row is still listed only when your role may read it.                                          |
+| `showInactive`     | boolean | No       | `false` | List every configuration your role may read, whatever its `status`: `active`, `disconnected`, and run-time registrations that are `pending` or `disabled`. Includes everything `showDisconnected` adds. |
 
 #### Response
 
-| Field                 | Type    | Description                                                                                                                                                                                                                             |
-| --------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bucketId`            | string  | Identifier of the bucket configuration. This is the value to supply as `defaultBucketId` when creating or updating a database.                                                                                                          |
-| `bucketName`          | string  | Name of the Amazon S3 bucket used for asset storage.                                                                                                                                                                                    |
-| `baseAssetsPrefix`    | string  | Base prefix within the bucket under which assets are stored, ending in `/`. `"/"` when assets are stored at the bucket root.                                                                                                            |
-| `isDefault`           | boolean | Whether this is the VAMS default asset bucket, which holds pipeline template data and execution-time run input and output under the `pipelines/` prefix. Exactly one bucket is default.                                                 |
-| `bucketRegion`        | string  | The AWS Region the bucket is in; presigned URLs and Amazon S3 requests for the bucket are signed for it. `null` on a row written without a Region, which is the deployment Region.                                                      |
-| `bucketAccountId`     | string  | The 12-digit AWS account that owns the bucket when it is not the deployment account; `null` otherwise.                                                                                                                                  |
-| `isAccelerated`       | boolean | Whether S3 Transfer Acceleration is on for the bucket. Uploads and downloads for an accelerated bucket use its accelerate endpoint. `false` when the registration does not say.                                                         |
-| `source`              | string  | Where the configuration comes from: `static` (the deployment configuration). `runtime` is reserved for buckets registered at run time.                                                                                                  |
-| `status`              | string  | The state of the configuration. Only active configurations are listed, so the value is `active`; a retired one, and a bucket registered at run time that is `pending` or `disabled`, is left out.                                       |
-| `assetLayout`         | string  | The folder layout of new assets under `baseAssetsPrefix`: `{assetId}` or `{databaseId}/{assetId}`. A configuration registered before 2.7.0 is `{assetId}`. See [Asset layouts](../deployment/configuration-reference.md#asset-layouts). |
-| `autoCreateAssets`    | boolean | Whether a file written directly to the bucket into a folder no asset owns creates an asset.                                                                                                                                             |
-| `autoCreateDatabases` | boolean | Whether, with the `{databaseId}/{assetId}` layout, a direct write under a folder named after a database that does not exist creates that database. Always `false` on a registration whose layout is `{assetId}`.                        |
+| Field                                                   | Type    | Description                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bucketId`                                              | string  | Identifier of the bucket configuration. This is the value to supply as `defaultBucketId` when creating or updating a database.                                                                                                                                                                      |
+| `bucketName`                                            | string  | Name of the Amazon S3 bucket used for asset storage.                                                                                                                                                                                                                                                |
+| `baseAssetsPrefix`                                      | string  | Base prefix within the bucket under which assets are stored, ending in `/`. `"/"` when assets are stored at the bucket root.                                                                                                                                                                        |
+| `isDefault`                                             | boolean | Whether this is the VAMS default asset bucket, which holds pipeline template data and execution-time run input and output under the `pipelines/` prefix. Exactly one bucket is default.                                                                                                             |
+| `bucketRegion`                                          | string  | The AWS Region the bucket is in; presigned URLs and Amazon S3 requests for the bucket are signed for it. `null` on a row written without a Region, which is the deployment Region.                                                                                                                  |
+| `bucketAccountId`                                       | string  | The 12-digit AWS account that owns the bucket when it is not the deployment account; `null` otherwise.                                                                                                                                                                                              |
+| `isAccelerated`                                         | boolean | Whether S3 Transfer Acceleration is on for the bucket. Uploads and downloads for an accelerated bucket use its accelerate endpoint. `false` when the registration does not say.                                                                                                                     |
+| `source`                                                | string  | Where the configuration comes from: `static` (the deployment configuration) or `runtime` (registered at run time).                                                                                                                                                                                  |
+| `status`                                                | string  | The state of the configuration: `active`, `disconnected` (left the configuration, or a run-time registration deleted after it was active), `pending` (registered at run time, not enabled yet) or `disabled`. Without `showDisconnected` or `showInactive` only `active` configurations are listed. |
+| `assetLayout`                                           | string  | The folder layout of new assets under `baseAssetsPrefix`: `{assetId}` or `{databaseId}/{assetId}`. A configuration registered before 2.7.0 is `{assetId}`. See [Asset layouts](../deployment/configuration-reference.md#asset-layouts).                                                             |
+| `autoCreateAssets`                                      | boolean | Whether a file written directly to the bucket into a folder no asset owns creates an asset.                                                                                                                                                                                                         |
+| `autoCreateDatabases`                                   | boolean | Whether, with the `{databaseId}/{assetId}` layout, a direct write under a folder named after a database that does not exist creates that database. Always `false` on a registration whose layout is `{assetId}`.                                                                                    |
+| `defaultSyncDatabaseId`                                 | string  | The database bucket sync puts a direct write in when its folder names none it can use. `null` when the row does not record it.                                                                                                                                                                      |
+| `tagSyncedObjects`                                      | boolean | Whether bucket sync tags the file versions it syncs with `VAMS:databaseId` and `VAMS:assetId`.                                                                                                                                                                                                      |
+| `description`                                           | string  | The text given when the bucket was registered at run time; `null` otherwise.                                                                                                                                                                                                                        |
+| `registeredAt`, `activatedAt`, `adoptedAt`, `retiredAt` | string  | When the bucket was last registered at run time, first enabled, taken over by the deployment configuration, and disconnected (ISO 8601); `null` when it never was.                                                                                                                                  |
+| `transitions`                                           | array   | The latest changes of the registration's kind or state, newest first, at most 10: `at`, `from` and `to` (`<source>:<status>`, for example `static:disconnected`, or `none` for a new registration) and `by` (`deployment` or a user id).                                                            |
 
 ```json
 {
@@ -146,7 +157,15 @@ GET /buckets
             "status": "active",
             "assetLayout": "{assetId}",
             "autoCreateAssets": true,
-            "autoCreateDatabases": false
+            "autoCreateDatabases": false,
+            "defaultSyncDatabaseId": "default",
+            "tagSyncedObjects": true,
+            "description": null,
+            "registeredAt": null,
+            "activatedAt": null,
+            "adoptedAt": null,
+            "retiredAt": null,
+            "transitions": []
         },
         {
             "bucketId": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
@@ -160,7 +179,15 @@ GET /buckets
             "status": "active",
             "assetLayout": "{databaseId}/{assetId}",
             "autoCreateAssets": true,
-            "autoCreateDatabases": false
+            "autoCreateDatabases": false,
+            "defaultSyncDatabaseId": "scans",
+            "tagSyncedObjects": true,
+            "description": null,
+            "registeredAt": null,
+            "activatedAt": null,
+            "adoptedAt": null,
+            "retiredAt": null,
+            "transitions": []
         }
     ],
     "NextToken": null
@@ -170,7 +197,7 @@ GET /buckets
 `NextToken` is `null` on the last page.
 
 :::note[Authorization]
-The route itself is granted by an `api` constraint on `/buckets`, which the shipped permission templates grant to administrator roles alone. Each configuration is then listed only when the role may `GET` it through a `bucket` constraint (fields `bucketId`, `bucketName`, `bucketRegion`, `source`). A role without a `bucket` constraint gets an empty list. The seeded `admin` role and every shipped role template read every configuration (the `deny-tagged-assets.json` overlay adds no `bucket` constraint). A page can hold fewer items than its size; follow `NextToken` until it is `null`.
+The route itself is granted by an `api` constraint on `/buckets`, which the shipped permission templates grant to administrator roles alone (the `database-admin.json` template grants `route__path starts_with "/buckets"`, so it also reaches the run-time registration routes below at Tier 1; its `bucket` constraint allows `GET` only). Each configuration is then listed only when the role may `GET` it through a `bucket` constraint (fields `bucketId`, `bucketName`, `bucketRegion`, `source`). A role without a `bucket` constraint gets an empty list. The seeded `admin` role and every shipped role template read every configuration (the `deny-tagged-assets.json` overlay adds no `bucket` constraint). A page can hold fewer items than its size; follow `NextToken` until it is `null`.
 :::
 
 #### Error responses
@@ -180,6 +207,112 @@ The route itself is granted by an `api` constraint on `/buckets`, which the ship
 | `400`  | Invalid pagination token |
 | `403`  | Not authorized           |
 | `500`  | Internal server error    |
+
+### Register a bucket at run time
+
+```
+POST /buckets/register
+```
+
+Available when `app.assetBuckets.runtimeRegistration.enabled` is `true` (see the [configuration reference](../deployment/configuration-reference.md)); otherwise the route is not deployed and is not listed by `GET /auth/routes/api`. Registers a bucket and prefix of the deployment account. A new registration is `pending`: it answers no lookups and no database can be put on it until it passes [validation](#request-a-validation-run) and is [enabled](#change-enable-or-disable-a-registration).
+
+#### Request body
+
+| Field                   | Type    | Required | Description                                                                                                                                                                                                                                                |
+| ----------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bucketName`            | string  | Yes      | 3-63 lower-case letters, digits and hyphens, starting and ending with a letter or digit, no dots. Names with a prefix or suffix S3 reserves, and buckets VAMS keeps other data in, are refused.                                                            |
+| `baseAssetsPrefix`      | string  | No       | The prefix VAMS uses in the bucket, default `/` (the bucket root). Letters, digits and `/ ! - _ . ' ( )` only, at most 256 characters, no empty, `.` or `..` folder, and not a folder name VAMS reserves. Stored with no leading `/` and one trailing `/`. |
+| `bucketRegion`          | string  | Yes      | The deployment Region, or one listed in `app.assetBuckets.runtimeRegistration.regions`.                                                                                                                                                                    |
+| `defaultSyncDatabaseId` | string  | Yes      | The database bucket sync puts a direct write in when its folder names none it can use. Your role needs `GET` on it and may create assets in it.                                                                                                            |
+| `bucketKmsKeyArn`       | string  | No       | The customer managed key the bucket encrypts with: a key of the deployment account in the bucket's Region.                                                                                                                                                 |
+| `assetLayout`           | string  | No       | `{assetId}` or `{databaseId}/{assetId}` (the default for a new registration).                                                                                                                                                                              |
+| `autoCreateAssets`      | boolean | No       | Default `true`.                                                                                                                                                                                                                                            |
+| `autoCreateDatabases`   | boolean | No       | Default `false`; only with the `{databaseId}/{assetId}` layout.                                                                                                                                                                                            |
+| `tagSyncedObjects`      | boolean | No       | Default `true`.                                                                                                                                                                                                                                            |
+| `description`           | string  | No       | At most 256 characters.                                                                                                                                                                                                                                    |
+
+#### Response
+
+`201` with `message`, `revived` (`false`), `bucket` (the registration, as [Get a bucket registration](#get-a-bucket-registration) returns it) and `nextSteps`. When the exact bucket and prefix were registered before and left (an entry removed from `app.assetBuckets`, or a run-time registration deleted after it was active), the registration comes back instead: `200` with `revived` `true`, the same `bucketId`, its stored layout, and its databases and assets, as `pending`. A different `assetLayout` or `bucketRegion` than the stored one is refused.
+
+A prefix that equals, contains or sits inside another registration of the same bucket is refused, and the bucket root overlaps every prefix. The most run-time registrations (deleted ones not counted) is `app.assetBuckets.runtimeRegistration.maxBuckets`.
+
+#### Error responses
+
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                 |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid request; a Region, KMS key, layout or fallback database the deployment or your role does not allow (`defaultSyncDatabaseId not found or not available`); a location of the deployment configuration; a prefix that overlaps another registration; an overlap your role may not read (`This bucket and prefix cannot be registered`); the most registrations reached |
+| `403`  | Not authorized: the route, or `POST` on the requested location's `bucket` object (`bucketName`, `bucketRegion`, `source` `runtime`)                                                                                                                                                                                                                                         |
+| `409`  | The location is already registered at run time, or another registration of it was made at the same time                                                                                                                                                                                                                                                                     |
+| `500`  | Internal server error                                                                                                                                                                                                                                                                                                                                                       |
+
+### Get a bucket registration
+
+```
+GET /buckets/{bucketId}
+```
+
+Available when run-time registration is on. Returns the registration with the fields of the listing above and `validation`, its latest validation run (`runId`, `state` `running`, `passed` or `failed`, `startedAt`, `finishedAt`, `checks`, and `current`, which is `false` once the registration's settings changed after the run), or `null`. Works for configurations of both sources.
+
+| Status | Description                                                                              |
+| ------ | ---------------------------------------------------------------------------------------- |
+| `200`  | The registration                                                                         |
+| `403`  | Not authorized for the route                                                             |
+| `404`  | `Bucket not found`: no such registration, or your role may not read it (the same answer) |
+| `500`  | Internal server error                                                                    |
+
+### Change, enable or disable a registration
+
+```
+PUT /buckets/{bucketId}
+```
+
+Changes a run-time registration. Needs `GET` and `PUT` on its `bucket` object. Send at least one of:
+
+| Field                   | Type    | Description                                                                                                                                                                                |
+| ----------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `status`                | string  | `active` or `disabled`. `pending` moves only to `active`; `active` and `disabled` switch both ways. `active` needs a validation that passed for the current settings in the last 24 hours. |
+| `defaultSyncDatabaseId` | string  | A new fallback database, authorized as on register.                                                                                                                                        |
+| `autoCreateAssets`      | boolean |                                                                                                                                                                                            |
+| `autoCreateDatabases`   | boolean | Only with the `{databaseId}/{assetId}` layout.                                                                                                                                             |
+| `tagSyncedObjects`      | boolean |                                                                                                                                                                                            |
+| `description`           | string  |                                                                                                                                                                                            |
+| `bucketKmsKeyArn`       | string  | A new key sets the registration back to `pending` until it is validated again; an empty string removes the key.                                                                            |
+
+`bucketName`, `baseAssetsPrefix`, `bucketRegion` and `assetLayout` never change; sending one with another value than the stored one is refused. A registration of the deployment configuration answers `400` (`This bucket and prefix are defined in the deployment configuration and cannot be changed here`). The response is `200` with `message` and `bucket`.
+
+| Status | Description                                                                                                                                |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid request, an unchangeable field, a KMS key or fallback database that is not allowed, or a registration of the configuration         |
+| `403`  | Not authorized                                                                                                                             |
+| `404`  | `Bucket not found`                                                                                                                         |
+| `409`  | Not validated for its current settings, a state change that is not allowed, a disconnected registration, or a change made at the same time |
+| `500`  | Internal server error                                                                                                                      |
+
+### Request a validation run
+
+```
+POST /buckets/{bucketId}/validate
+```
+
+Needs `GET` and `PUT` on the registration's `bucket` object. Records a validation run of the registration's current settings and answers `202` with `message`, `bucketId` and `runId`; `GET /buckets/{bucketId}` shows the run's state and checks. A second request while a run is in progress answers `409`.
+
+### Delete a registration
+
+```
+DELETE /buckets/{bucketId}
+```
+
+Needs `GET` and `DELETE` on the registration's `bucket` object, and `status` `pending` or `disabled` (an `active` registration answers `409`: disable it first). The response carries `action`:
+
+-   `removed`: the registration was never active, so nothing names it and its row is deleted.
+-   `disconnected`: the registration was active, so its row stays with `status` `disconnected`. Its databases and assets still resolve and answer `409` for file actions until the registration comes back, and a database can move to another bucket. Registering the same bucket and prefix again, or adding it to `app.assetBuckets`, brings it back with its `bucketId`.
+
+Nothing in Amazon S3 changes.
+
+:::note[Authorization]
+Each route needs its `api` route grant and the registration's `bucket` object (`bucketId`, `bucketName`, `bucketRegion`, `source`): `GET` to see it, then `PUT` to change or validate it and `DELETE` to delete it. A registration your role may not read answers `404`, the same as one that does not exist; one it may read but not change answers `403`. The seeded `admin` role holds every method on every `bucket`. The bucket permission type is checked only on these routes, `GET /buckets` and the bucket a database is put on, never on asset or file actions.
+:::
 
 ---
 

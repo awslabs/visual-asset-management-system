@@ -109,4 +109,13 @@ class TestBucketsListingIsAccelerated:
             "assetLayout": "{assetId}",
             "autoCreateAssets": True,
             "autoCreateDatabases": False,
+            # The registration fields a row from the configuration carries none of (#1735)
+            "defaultSyncDatabaseId": None,
+            "tagSyncedObjects": True,
+            "description": None,
+            "registeredAt": None,
+            "activatedAt": None,
+            "adoptedAt": None,
+            "retiredAt": None,
+            "transitions": [],
         }

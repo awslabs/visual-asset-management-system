@@ -18,6 +18,7 @@ from common.addonApiRoutes import ADDON_ROUTES
 from common.addonConstants import ADDON_CONSTRAINT_OBJECT_TYPE_FEATURES, ADDON_CONSTRAINT_OBJECT_TYPE_FIELDS
 from common.addonFeatures import (
     CORE_FEATURE_AUDIT_LOG_SEARCH,
+    CORE_FEATURE_RUNTIME_BUCKETS,
     CORE_FEATURE_VECTOR_SEARCH,
     ADDON_FEATURES,
     ADDON_FEATURES_ENABLED_ENV,
@@ -25,7 +26,7 @@ from common.addonFeatures import (
     constraint_object_type_deployed,
     deployed_addon_features,
 )
-from common.apiRoutes import ALL_API_ROUTES, API_SEARCH_NLP
+from common.apiRoutes import ALL_API_ROUTES, API_BUCKETS, API_SEARCH_NLP
 
 _ADDON_APP_FEATURES_TS = os.path.abspath(os.path.join(
     os.path.dirname(__file__), "..", "..", "..", "infra", "common", "addonAppFeatures.ts"))
@@ -50,9 +51,24 @@ def test_no_core_or_fork_route_is_tagged_except_the_switchable_core_features():
     tagged = [
         route.path for route in ALL_API_ROUTES
         if id(route) not in addon and route.addon_feature
-        and route.category != "audit" and route is not API_SEARCH_NLP
+        and route.category not in ("audit", "buckets") and route is not API_SEARCH_NLP
     ]
     assert tagged == []
+
+
+def test_the_bucket_management_routes_carry_the_runtime_buckets_switch_and_the_listing_does_not():
+    # GET /buckets serves the database pickers and the read-only bucket list with the switch off.
+    managed = [route for route in ALL_API_ROUTES if route.category == "buckets"]
+    assert sorted(route.path for route in managed) == [
+        "/buckets/register", "/buckets/{bucketId}", "/buckets/{bucketId}/validate"]
+    assert {route.addon_feature for route in managed} == {CORE_FEATURE_RUNTIME_BUCKETS}
+    assert API_BUCKETS.addon_feature is None
+    assert CORE_FEATURE_RUNTIME_BUCKETS not in ADDON_FEATURES
+
+
+def test_the_runtime_buckets_switch_mirrors_the_cdk_enum():
+    with open(_VAMS_APP_FEATURES_TS, encoding="utf-8") as handle:
+        assert f'RUNTIMEBUCKETS = "{CORE_FEATURE_RUNTIME_BUCKETS}"' in handle.read()
 
 
 def test_every_audit_route_carries_the_audit_search_switch_and_nothing_else_does():

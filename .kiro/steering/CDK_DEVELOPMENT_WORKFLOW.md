@@ -87,7 +87,7 @@ CoreVAMSStack (root)
   |     |    the pipeline / pipeline template / workflow / workflow trigger / execution routes,
   |     |    and the compliance routes + trigger / workflow-callback Lambdas)
   |     |                                                    -> storage, resourceNames, ApiBuilder
-  |     +-- ApiBuilder3 (audit log search; own template body budget; only when app.auditLogging.search.enabled) -> storage, resourceNames
+  |     +-- ApiBuilder3 (audit log search and run-time bucket registration, each behind its switch; own template body budget; only when app.auditLogging.search.enabled or app.assetBuckets.runtimeRegistration.enabled) -> storage, resourceNames
   |     +-- SearchBuilder (OpenSearch, vector indexing, POST /search/nlp)  -> storage, resourceNames, ApiBuilder2,
   |     |                                                                    PipelineBuilder (when the system-workflow reindexer exists)
   |     |    (its system-workflow launcher invokes the ApiBuilder2 executeWorkflow Lambda by name; its vector

@@ -158,6 +158,12 @@ export const AUDIT_SEARCH_CEILINGS = {
     handleRetentionMinutes: 1440,
 };
 export const AUDIT_SEARCH_MIN_HANDLE_RETENTION_MINUTES = 5;
+
+// Run-time bucket registration (`app.assetBuckets.runtimeRegistration.maxBuckets`): the default and the
+// ceiling of the most registrations. getConfig() assigns the default, and the bucket registration
+// Lambda reads the value from its environment (lib/lambdaBuilder/bucketFunctions.ts).
+export const RUNTIME_BUCKETS_DEFAULT_MAX = 25;
+export const RUNTIME_BUCKETS_MAX_LIMIT = 250;
 export const AUDIT_SEARCH_POLL_HEADROOM_SECONDS = 4;
 
 // GPUs each NVIDIA Cosmos 3 job reserves, and therefore the minimum its tier's instance types must
@@ -6974,9 +6980,6 @@ export function validateAssetLayouts(assetBuckets: {
         }
     }
 }
-
-export const RUNTIME_BUCKETS_DEFAULT_MAX = 25;
-export const RUNTIME_BUCKETS_MAX_LIMIT = 250;
 
 /**
  * Defaults and validates `app.assetBuckets.runtimeRegistration` (#1735). An absent block or key takes

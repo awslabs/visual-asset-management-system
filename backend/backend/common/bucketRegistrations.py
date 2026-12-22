@@ -214,3 +214,91 @@ def same_registration(first: Optional[Dict[str, Any]], second: Optional[Dict[str
     other, or both duplicate the same row."""
     first_id = primary_bucket_id(first)
     return bool(first_id) and first_id == primary_bucket_id(second)
+
+
+#######################
+# Location comparison (registrations added at run time)
+#######################
+
+def canonical_prefix(prefix: Optional[str]) -> str:
+    """A registration prefix with exactly one trailing '/', and '/' for the bucket root; a leading '/' is
+    kept as written. The same rule as the deploy-time table populator's inline `canonical_prefix`
+    (`populateS3AssetBucketsTable.ts`), which a parity test compares with this one."""
+    trimmed = (prefix or '').rstrip('/')
+    return trimmed + '/' if trimmed else '/'
+
+
+def prefixes_overlap(first: str, second: str) -> bool:
+    """Whether two canonical prefixes of one bucket can hold the same object: equal, one inside the
+    other, or either is the bucket root. The same rule as the populator's inline `prefixes_overlap`."""
+    if first == '/' or second == '/':
+        return True
+    return first == second or first.startswith(second) or second.startswith(first)
+
+
+def location_prefix(prefix: Optional[str]) -> str:
+    """The canonical prefix of the S3 keys a registration covers, in the form `canonical_prefix` and
+    `prefixes_overlap` compare: the shared normalizer's form (`assetLocations.normalize_base_prefix`: no
+    leading '/', one trailing '/'), with '/' for the bucket root. `/assets/`, `assets` and `assets//` are
+    one location. A registration added at run time stores its prefix in this form."""
+    return normalize_base_prefix(prefix) or '/'
+
+
+def runtime_registration_pair(row: Optional[Dict[str, Any]]):
+    """(bucket name, `location_prefix`) of a stored row."""
+    row = row or {}
+    return str(row.get("bucketName") or ""), location_prefix(row.get("baseAssetsPrefix"))
+
+
+# The attributes of a registration whose change voids a passed validation: what the checks read from S3.
+VALIDATION_SETTINGS_FIELDS = ("bucketName", "baseAssetsPrefix", "bucketRegion", "bucketAccountId",
+                              "bucketKmsKeyArn", "assetLayout")
+
+
+def validation_settings_hash(row: Optional[Dict[str, Any]]) -> str:
+    """The hash a validation run records (`validation.settingsHash`) and enabling compares: the
+    registration's location, Region, account, KMS key and layout. A change to any of them needs a new
+    validation before the registration can be enabled."""
+    import hashlib
+    import json as _json
+    row = row or {}
+    settings = {field: str(row.get(field) or "") for field in VALIDATION_SETTINGS_FIELDS}
+    settings["baseAssetsPrefix"] = location_prefix(row.get("baseAssetsPrefix"))
+    settings["assetLayout"] = layout_of(row)
+    return hashlib.sha256(_json.dumps(settings, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+# The most transitions a registration row keeps (newest first).
+MAX_TRANSITIONS = 10
+
+
+def bucket_listing_fields(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The fields of a registration a bucket answer carries (`models.databases.BucketModel`), from its row.
+    Attributes a row from an earlier version lacks read as that version behaved."""
+    row = row or {}
+    transitions = row.get("transitions")
+    return {
+        "bucketId": row.get("bucketId"),
+        "bucketName": row.get("bucketName", ""),
+        "baseAssetsPrefix": row.get("baseAssetsPrefix", ""),
+        "isDefault": bool(row.get("isDefault", False)),
+        "bucketRegion": row.get("bucketRegion") or None,
+        "bucketAccountId": row.get("bucketAccountId") or None,
+        "isAccelerated": row.get("isAccelerated") is True,
+        "source": registration_source(row),
+        "status": registration_state(row),
+        "assetLayout": layout_of(row),
+        "autoCreateAssets": row.get("autoCreateAssets") is not False,
+        # Bucket sync creates databases only on a `{databaseId}/{assetId}` registration; on a row whose
+        # stored layout is `{assetId}` the stored flag has no effect and is reported false (#1979).
+        "autoCreateDatabases": names_database(row) and row.get("autoCreateDatabases") is True,
+        "defaultSyncDatabaseId": row.get("defaultSyncDatabaseId") or None,
+        "tagSyncedObjects": row.get("tagSyncedObjects") is not False,
+        "description": row.get("description") or None,
+        "registeredAt": row.get("registeredAt") or None,
+        "activatedAt": row.get("activatedAt") or None,
+        "adoptedAt": row.get("adoptedAt") or None,
+        "retiredAt": row.get("retiredAt") or None,
+        "transitions": [dict(entry) for entry in transitions[:MAX_TRANSITIONS]]
+        if isinstance(transitions, list) else [],
+    }

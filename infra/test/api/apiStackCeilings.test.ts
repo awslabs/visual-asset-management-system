@@ -256,6 +256,42 @@ describe("API stack split — the ceilings the rationale names", () => {
         expect(restApiPathNodes(synth())).toBeLessThan(APIGW_RESOURCES_PER_REST_API);
     });
 
+    test("with run-time bucket registration on, the REST API path tree is within the quota", () => {
+        const s = synthTemplate("commercial", {
+            mutate: (c: any) => {
+                c.app.assetBuckets.runtimeRegistration = {
+                    enabled: true,
+                    regions: [],
+                    maxBuckets: 25,
+                };
+            },
+            mutateKey: "ceilings-runtime-buckets-on",
+        });
+        expect(restApiPaths(s)).toContain("/buckets/{bucketId}/validate");
+        expect(restApiPathNodes(s)).toBeLessThan(APIGW_RESOURCES_PER_REST_API);
+    });
+
+    test.each(WORST_CASE_CELLS)(
+        "$name with run-time bucket registration on: ApiBuilder3 is under the template body budget",
+        (cell) => {
+            const s = synthTemplate(cell.template, {
+                mutate: (c: any) => {
+                    cell.mutate(c);
+                    c.app.assetBuckets.runtimeRegistration = {
+                        enabled: true,
+                        regions: [],
+                        maxBuckets: 25,
+                    };
+                },
+                mutateKey: `${cell.name}-runtime-buckets-deployed-metadata`,
+                context: DEPLOYED_METADATA_CONTEXT,
+            });
+            expect(templateBytes(s, nestedTemplateKeyFor(s, "ApiBuilder3"))).toBeLessThan(
+                API_TEMPLATE_BODY_BUDGET
+            );
+        }
+    );
+
     test("one REST API materializes the routes of both API stacks", () => {
         // Grounds the documented claim that splitting the CDK stacks does NOT relieve the API
         // Gateway quota: the path tree is built from what both stacks register into one

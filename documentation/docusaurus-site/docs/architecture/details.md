@@ -296,22 +296,23 @@ Most values come from `config.json` (`infra/config/config.json`), with defaults 
 
 ### Feature Flags
 
-| Feature Flag                    | Description                                                                                                               |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `GOVCLOUD`                      | AWS GovCloud deployment mode (also set for AWS European Sovereign Cloud deployments)                                      |
-| `ALLOWUNSAFEEVAL`               | Allow `unsafe-eval` in Content Security Policy                                                                            |
-| `LOCATIONSERVICES`              | Amazon Location Service enabled                                                                                           |
-| `ALBDEPLOY`                     | Application Load Balancer deployment mode                                                                                 |
-| `CLOUDFRONTDEPLOY`              | Amazon CloudFront deployment mode                                                                                         |
-| `NOOPENSEARCH`                  | Amazon OpenSearch disabled                                                                                                |
-| `AUTHPROVIDER_COGNITO`          | Amazon Cognito authentication provider                                                                                    |
-| `AUTHPROVIDER_COGNITO_SAML`     | Amazon Cognito with SAML federation                                                                                       |
-| `AUTHPROVIDER_COGNITO_OIDC`     | Amazon Cognito with OIDC federation                                                                                       |
-| `AUTHPROVIDER_EXTERNALOAUTHIDP` | External OAuth identity provider                                                                                          |
-| `DEADLINECLOUD_PIPELINES`       | AWS Deadline Cloud pipeline execution type enabled                                                                        |
-| `VECTORSEARCH`                  | Natural-language (vector) search enabled; the search page shows the natural-language toggle and `POST /search/nlp` exists |
-| `ZIPDOWNLOADS`                  | Download as Zip enabled (`app.pipelines.useZipDownloads.enabled`)                                                         |
-| `AUDITLOGSEARCH`                | Audit Log Search deployed (`app.auditLogging.search.enabled`, default `true`)                                             |
+| Feature Flag                    | Description                                                                                                                                                             |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GOVCLOUD`                      | AWS GovCloud deployment mode (also set for AWS European Sovereign Cloud deployments)                                                                                    |
+| `ALLOWUNSAFEEVAL`               | Allow `unsafe-eval` in Content Security Policy                                                                                                                          |
+| `LOCATIONSERVICES`              | Amazon Location Service enabled                                                                                                                                         |
+| `ALBDEPLOY`                     | Application Load Balancer deployment mode                                                                                                                               |
+| `CLOUDFRONTDEPLOY`              | Amazon CloudFront deployment mode                                                                                                                                       |
+| `NOOPENSEARCH`                  | Amazon OpenSearch disabled                                                                                                                                              |
+| `AUTHPROVIDER_COGNITO`          | Amazon Cognito authentication provider                                                                                                                                  |
+| `AUTHPROVIDER_COGNITO_SAML`     | Amazon Cognito with SAML federation                                                                                                                                     |
+| `AUTHPROVIDER_COGNITO_OIDC`     | Amazon Cognito with OIDC federation                                                                                                                                     |
+| `AUTHPROVIDER_EXTERNALOAUTHIDP` | External OAuth identity provider                                                                                                                                        |
+| `DEADLINECLOUD_PIPELINES`       | AWS Deadline Cloud pipeline execution type enabled                                                                                                                      |
+| `VECTORSEARCH`                  | Natural-language (vector) search enabled; the search page shows the natural-language toggle and `POST /search/nlp` exists                                               |
+| `ZIPDOWNLOADS`                  | Download as Zip enabled (`app.pipelines.useZipDownloads.enabled`)                                                                                                       |
+| `AUDITLOGSEARCH`                | Audit Log Search deployed (`app.auditLogging.search.enabled`, default `true`)                                                                                           |
+| `RUNTIMEBUCKETS`                | Asset buckets can be registered at run time (`app.assetBuckets.runtimeRegistration.enabled`, default `false`); `POST /buckets/register` and `/buckets/{bucketId}` exist |
 
 An enabled add-on adds feature flags of its own, which are listed on the add-on's pages. See [Add-ons Overview](../developer/addons-overview.md).
 

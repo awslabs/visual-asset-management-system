@@ -253,6 +253,19 @@ class BucketModel(BaseModel, extra='ignore'):
     assetLayout: str = "{assetId}"
     autoCreateAssets: bool = True
     autoCreateDatabases: bool = False
+    # Bucket sync's fallback database for a direct write it cannot place, and whether it tags the file
+    # versions it syncs (a row without the field tags them).
+    defaultSyncDatabaseId: Optional[str] = None
+    tagSyncedObjects: bool = True
+    # A run-time registration's own text, and the history of the registration: when it was registered
+    # at run time, first enabled, adopted by the deployment configuration and disconnected, and its
+    # latest changes of kind or state (newest first, at most 10; `by` is `deployment` or a user id).
+    description: Optional[str] = None
+    registeredAt: Optional[str] = None
+    activatedAt: Optional[str] = None
+    adoptedAt: Optional[str] = None
+    retiredAt: Optional[str] = None
+    transitions: List[Dict[str, Any]] = []
 
 class GetBucketsRequestModel(BaseModel, extra='ignore'):
     """Request model for listing buckets"""
@@ -262,6 +275,9 @@ class GetBucketsRequestModel(BaseModel, extra='ignore'):
     # Also list the registrations that left the configuration, with status "disconnected" (each under the
     # same per-row bucket authorization check). The default listing offers active registrations only.
     showDisconnected: bool = False
+    # Also list every registration that is not active: disconnected ones and run-time ones that are
+    # pending or disabled (a superset of showDisconnected), each under the same per-row check.
+    showInactive: bool = False
 
 class GetBucketsResponseModel(BaseModel, extra='ignore'):
     """Response model for listing buckets"""
