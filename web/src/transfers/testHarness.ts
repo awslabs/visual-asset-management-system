@@ -16,12 +16,13 @@ import type { FileSource } from "./types";
 
 export const PART = 5 * 1024 * 1024;
 
-export function fileSource(name: string, size: number, modified = 1000): FileSource {
+/** `tag` stands for the file's bytes: two sources of one size with different tags differ in content. */
+export function fileSource(name: string, size: number, modified = 1000, tag = ""): FileSource {
     return {
         relativeKey: name,
         sizeBytes: size,
         lastModified: modified,
-        getFile: async () => new Blob([new Uint8Array(size)]),
+        getFile: async () => Object.assign(new Blob([new Uint8Array(size)]), { tag }),
     };
 }
 
@@ -256,6 +257,8 @@ export function buildEngine(
         putPart: async (url, body) => {
             server.sent.push({ url, size: body.size });
         },
+        fingerprint: async (blob: Blob) =>
+            `fp:${blob.size}:${(blob as { tag?: string }).tag ?? ""}`,
         userId: () => "user-1",
         sessionsEnabled: () => true,
         checkSession: async () => true,

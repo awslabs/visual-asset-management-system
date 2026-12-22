@@ -328,7 +328,10 @@ describe("TransferEngine stored entries", () => {
         await second.engine.init();
         await until(() => itemOf(second.store).canResume, "canResume");
         const id = itemOf(second.store).id;
-        second.engine.reselect(id, [fileSource("a.bin", 100, 99), fileSource("b.bin", 50, 7)]);
+        second.engine.reselect(id, [
+            fileSource("a.bin", 100, 5, "edited"),
+            fileSource("b.bin", 50, 7),
+        ]);
         await until(() => itemOf(second.store).state === "failed", "failed");
         const changed = itemOf(second.store).files.find(
             (file: any) => file.relativeKey === "a.bin"
@@ -347,7 +350,7 @@ describe("TransferEngine stored entries", () => {
         await second.engine.init();
         await until(() => itemOf(second.store).canResume, "canResume");
         second.engine.reselect(itemOf(second.store).id, [
-            fileSource("a.bin", 100, 99),
+            fileSource("a.bin", 100, 5, "edited"),
             fileSource("b.bin", 50, 7),
         ]);
         await until(() => itemOf(second.store).state === "failed", "failed");
@@ -714,7 +717,7 @@ describe("TransferEngine Upload again for a changed file", () => {
         await until(() => server.calls.includes("get"), "get");
         await new Promise((resolve) => setTimeout(resolve, 20));
         second.engine.reselect(itemOf(second.store).id, [
-            fileSource("a.bin", 100, 99),
+            fileSource("a.bin", 100, 5, "edited"),
             fileSource("b.bin", 50, 7),
         ]);
         await until(() => itemOf(second.store).state === "failed", "failed");
@@ -775,5 +778,76 @@ describe("TransferEngine Upload again for a changed file", () => {
         expect(await second.engine.uploadAgain(itemOf(second.store).id, "b.bin")).toBe(
             "unavailable"
         );
+    });
+});
+
+describe("TransferEngine what counts as a changed file (S6-D15)", () => {
+    async function stored(fingerprints = true) {
+        const server = fakeServer();
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({
+            ...target,
+            files: [fileSource("a.bin", 100, 5, "same"), fileSource("b.bin", 50, 7)],
+        });
+        await until(() => itemOf(first.store).state === "active", "active");
+        await first.persistence.flushNow();
+        const records = await first.backend.all();
+        if (!fingerprints) {
+            records.forEach((record) => record.files.forEach((file) => delete file.fingerprint));
+        } else {
+            // The fingerprints were recorded and stored before the reload.
+            expect(records[0].files.every((file) => !!file.fingerprint)).toBe(true);
+        }
+        const second = buildEngine(server);
+        await second.backend.putMany(records);
+        await second.engine.init();
+        await until(() => itemOf(second.store).canResume === true, "canResume");
+        return { server, second };
+    }
+
+    it("resumes a copy with the same bytes and a new modification time", async () => {
+        const { second } = await stored();
+        second.engine.reselect(itemOf(second.store).id, [
+            fileSource("a.bin", 100, 999, "same"),
+            fileSource("b.bin", 50, 12345),
+        ]);
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+        expect(itemOf(second.store).files.some((file: any) => file.changed)).toBe(false);
+    });
+
+    it("calls a file changed when its size is the same but its bytes differ", async () => {
+        const { second } = await stored();
+        second.engine.reselect(itemOf(second.store).id, [
+            fileSource("a.bin", 100, 5, "edited"),
+            fileSource("b.bin", 50, 7),
+        ]);
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        expect(itemOf(second.store).files[0].changed).toBe(true);
+    });
+
+    it("calls a file changed when its size differs", async () => {
+        const { second } = await stored();
+        second.engine.reselect(itemOf(second.store).id, [
+            fileSource("a.bin", 101, 5, "same"),
+            fileSource("b.bin", 50, 7),
+        ]);
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        expect(itemOf(second.store).files[0].changed).toBe(true);
+    });
+
+    it("falls back to size only for an item stored without fingerprints", async () => {
+        const { second } = await stored(false);
+        second.engine.reselect(itemOf(second.store).id, [
+            fileSource("a.bin", 100, 5, "edited"),
+            fileSource("b.bin", 50, 7),
+        ]);
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+    });
+
+    it("stores a hash and never file bytes, urls or tokens", async () => {
+        const { second } = await stored();
+        const text = JSON.stringify(await second.backend.all());
+        expect(text).toContain("fp:100:same");
+        expect(text).not.toMatch(/X-Amz|https?:|Bearer/);
     });
 });

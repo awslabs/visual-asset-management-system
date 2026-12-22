@@ -20,6 +20,7 @@ export interface PersistedFile {
     partSizeBytes?: number;
     state: TransferFile["state"];
     changed?: boolean;
+    fingerprint?: string;
 }
 
 export interface PersistedItem {
@@ -62,6 +63,7 @@ export function toPersisted(item: TransferItem): PersistedItem {
             partSizeBytes: file.partSizeBytes,
             state: file.state,
             changed: file.changed,
+            fingerprint: file.fingerprint,
         })),
     };
 }
@@ -234,14 +236,15 @@ export class TransferPersistence {
     }
 }
 
-/** Match a re-selected file to a stored one by path, size and modification time. */
+/**
+ * Match a re-selected file to a stored one by path and size. A different size means the file changed. A
+ * different modification time alone never does: a copy of the same bytes (re-downloaded, re-exported) gets a
+ * new time. Same size with different bytes is found by the content fingerprint, which the engine compares.
+ */
 export function matchesStored(
-    stored: Pick<TransferFile, "relativeKey" | "sizeBytes" | "lastModified">,
-    candidate: { relativeKey: string; sizeBytes: number; lastModified: number }
+    stored: Pick<TransferFile, "relativeKey" | "sizeBytes">,
+    candidate: { relativeKey: string; sizeBytes: number }
 ): "same" | "changed" | "other" {
     if (stored.relativeKey !== candidate.relativeKey) return "other";
-    return stored.sizeBytes === candidate.sizeBytes &&
-        stored.lastModified === candidate.lastModified
-        ? "same"
-        : "changed";
+    return stored.sizeBytes === candidate.sizeBytes ? "same" : "changed";
 }

@@ -56,6 +56,8 @@ export interface TransferFile {
     error?: string;
     /** The file's size, time or content changed since the upload started. It stays Failed; the row offers Upload again. */
     changed?: boolean;
+    /** A hash of the first and last MiB at selection (see fingerprint.ts). Never file bytes. Absent on items stored before it existed. */
+    fingerprint?: string;
 }
 
 export interface TransferItem {

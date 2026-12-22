@@ -4,6 +4,7 @@
  */
 
 import type { CrossTabCoordinator } from "./crossTab";
+import { fingerprintOf } from "./fingerprint";
 import { matchesStored, TransferPersistence } from "./persistence";
 import type { PersistedItem } from "./persistence";
 import {
@@ -30,6 +31,8 @@ import {
 } from "./types";
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
+/** Files fingerprinted at the same time at the start of a run. */
+const FINGERPRINT_WORKERS = 6;
 /** Waits between asks for files the server could not complete yet. */
 const SETTLE_FIRST_WAIT_MS = 2000;
 const SETTLE_MAX_WAIT_MS = 15000;
@@ -68,6 +71,8 @@ export interface EngineDeps {
     ) => Promise<void>;
     userId: () => string;
     sessionsEnabled: () => boolean;
+    /** Hash of the first and last MiB of a file; Web Crypto by default. */
+    fingerprint?: (blob: Blob) => Promise<string>;
     /** Told the server's limits when a session is created, so the API pace can follow them. */
     onLimits?: (limits: SessionLimits) => void;
     /** True when the user's session is alive (refreshing it if needed). */
@@ -174,6 +179,7 @@ export class TransferEngine {
     private expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
     /** The load-time read of what the server says about a stored item, so a re-select can wait for it. */
     private refreshing = new Map<string, Promise<void>>();
+    private fingerprint: (blob: Blob) => Promise<string>;
     /** Assets whose session create was refused (403 or 404), as `databaseId/assetId`, for the page lifetime. */
     private refusedAssets = new Set<string>();
     private online = true;
@@ -186,6 +192,7 @@ export class TransferEngine {
     constructor(private deps: EngineDeps) {
         this.now = deps.now ?? (() => Date.now());
         this.sleep = deps.sleep ?? defaultSleep;
+        this.fingerprint = deps.fingerprint ?? ((blob) => fingerprintOf(blob));
         this.random = deps.random ?? Math.random;
         this.newId = deps.newId ?? (() => globalThis.crypto.randomUUID());
         this.online = deps.isOnline ? deps.isOnline() : true;
@@ -481,6 +488,8 @@ export class TransferEngine {
         const item = this.deps.store.get(id);
         if (!item || item.state !== "needsFiles") return;
         const map = this.sources.get(id) ?? new Map<string, FileSource>();
+        // Same size with a recorded fingerprint: the content is compared once the files are in.
+        const checks: Promise<void>[] = [];
         for (const candidate of files) {
             const stored = item.files.find((file) => file.relativeKey === candidate.relativeKey);
             if (!stored) continue;
@@ -489,12 +498,20 @@ export class TransferEngine {
             map.set(candidate.relativeKey, candidate);
             // A file the server has finished is not sent again, whatever the re-selected copy looks like.
             const finished = ["done", "uploaded", "skipped"].includes(stored.state);
-            if (match === "changed" && !finished) {
-                // It stays Failed with the reason; the row offers Upload again, which starts a new session
-                // for this file alone. The copy the user chose is kept as the source for that.
-                stored.state = "failed";
-                stored.changed = true;
-                stored.error = "This file changed since the upload started.";
+            if (finished) continue;
+            if (match === "changed") {
+                this.markChanged(stored);
+            } else if (stored.fingerprint) {
+                checks.push(
+                    candidate
+                        .getFile()
+                        .then((blob) => this.fingerprint(blob))
+                        .then((value) => {
+                            if (value !== stored.fingerprint) this.markChanged(stored);
+                        })
+                        // A copy that cannot be read now is found when its parts are sent.
+                        .catch(() => undefined)
+                );
             }
         }
         this.sources.set(id, map);
@@ -503,7 +520,7 @@ export class TransferEngine {
             item.message = undefined;
             // The API has not said yet what the item may do (the load-time read is still running): wait for
             // it, so the row does not read Paused for a pause the user never made.
-            void (this.refreshing.get(id) ?? Promise.resolve()).then(() => {
+            void Promise.all([...checks, this.refreshing.get(id) ?? Promise.resolve()]).then(() => {
                 const current = this.deps.store.get(id);
                 if (!current || current.state !== "needsFiles") return;
                 if (current.canResume) {
@@ -518,6 +535,49 @@ export class TransferEngine {
             item.message = `${missing.length} of ${item.files.length} files still need to be chosen again.`;
             this.deps.store.changed();
         }
+    }
+
+    /**
+     * The file's size or content differs from the one the upload started with. It stays Failed with the
+     * reason; the row offers Upload again, which starts a new session for this file alone. The copy the
+     * user chose is kept as the source for that.
+     */
+    private markChanged(file: TransferFile): void {
+        file.state = "failed";
+        file.changed = true;
+        file.error = "This file changed since the upload started.";
+    }
+
+    /**
+     * Record a fingerprint for every file that has none, a few at a time, so a re-chosen copy can be told
+     * from an edited file later. A file that cannot be read gets none and is compared by size only.
+     */
+    private async recordFingerprints(item: TransferItem, signal: AbortSignal): Promise<void> {
+        const sources = this.sources.get(item.id);
+        if (!sources) return;
+        const todo = item.files.filter(
+            (file) =>
+                !file.fingerprint &&
+                !["done", "uploaded", "skipped"].includes(file.state) &&
+                sources.has(file.relativeKey)
+        );
+        let next = 0;
+        const worker = async () => {
+            while (next < todo.length && !signal.aborted) {
+                const file = todo[next++];
+                try {
+                    file.fingerprint = await this.fingerprint(
+                        await sources.get(file.relativeKey)!.getFile()
+                    );
+                } catch {
+                    // Left without one: compared by size only.
+                }
+            }
+        };
+        await Promise.all(
+            Array.from({ length: Math.min(FINGERPRINT_WORKERS, todo.length) }, worker)
+        );
+        this.persist(item);
     }
 
     private filesMissingSource(item: TransferItem): TransferFile[] {
@@ -650,6 +710,7 @@ export class TransferEngine {
         const driveCount = this.drives.get(item.id) ?? 0;
         this.drives.set(item.id, driveCount + 1);
         const resumed = driveCount > 0 || item.files.some((file) => file.fileId);
+        await this.recordFingerprints(item, signal);
         if (!item.skipFailed) {
             item.files.forEach((file) => {
                 if (file.state === "failed" && !file.changed) file.state = "pending";
@@ -1053,11 +1114,6 @@ export class TransferEngine {
             try {
                 const blob = await source.getFile();
                 if (blob.size !== part.file.sizeBytes) throw new ChangedFileError();
-                // A file read from disk again carries its modification time: a different one means it changed.
-                const modified = (blob as { lastModified?: number }).lastModified;
-                if (modified !== undefined && modified !== part.file.lastModified) {
-                    throw new ChangedFileError();
-                }
                 await this.deps.putPart(url, blob.slice(part.start, part.start + part.length), {
                     signal,
                     onProgress: (loaded) => {

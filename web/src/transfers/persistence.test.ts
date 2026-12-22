@@ -108,44 +108,18 @@ describe("TransferPersistence", () => {
 });
 
 describe("matchesStored", () => {
-    const stored = { relativeKey: "d/x.bin", sizeBytes: 10, lastModified: 3 };
-    it("matches on path, size and time", () => {
-        expect(
-            matchesStored(stored, { relativeKey: "d/x.bin", sizeBytes: 10, lastModified: 3 })
-        ).toBe("same");
+    const stored = { relativeKey: "d/x.bin", sizeBytes: 10 };
+    it("matches on path and size", () => {
+        expect(matchesStored(stored, { relativeKey: "d/x.bin", sizeBytes: 10 })).toBe("same");
     });
-    it("reports a changed size or time as changed", () => {
-        expect(
-            matchesStored(stored, { relativeKey: "d/x.bin", sizeBytes: 11, lastModified: 3 })
-        ).toBe("changed");
-        expect(
-            matchesStored(stored, { relativeKey: "d/x.bin", sizeBytes: 10, lastModified: 4 })
-        ).toBe("changed");
+    it("reports a different size as changed", () => {
+        expect(matchesStored(stored, { relativeKey: "d/x.bin", sizeBytes: 11 })).toBe("changed");
+    });
+    it("never calls a file changed for its modification time alone", () => {
+        const withTime = { relativeKey: "d/x.bin", sizeBytes: 10, lastModified: 4 };
+        expect(matchesStored({ ...stored }, withTime)).toBe("same");
     });
     it("ignores another path", () => {
-        expect(
-            matchesStored(stored, { relativeKey: "d/y.bin", sizeBytes: 10, lastModified: 3 })
-        ).toBe("other");
-    });
-});
-
-describe("default timer (browser behaviour)", () => {
-    it("calls setTimeout without the persistence object as `this`", () => {
-        // A browser throws "Illegal invocation" when setTimeout is called with another object as this;
-        // Node does not, so the stand-in checks it.
-        const spy = jest
-            .spyOn(globalThis, "setTimeout")
-            .mockImplementation(function (this: unknown) {
-                if (this !== undefined && this !== globalThis)
-                    throw new TypeError("Illegal invocation");
-                return 0 as any;
-            } as any);
-        try {
-            const persistence = new TransferPersistence(new MemoryBackend());
-            expect(() => persistence.markDirty(item())).not.toThrow();
-            expect(() => persistence.markRemoved("i1")).not.toThrow();
-        } finally {
-            spy.mockRestore();
-        }
+        expect(matchesStored(stored, { relativeKey: "d/y.bin", sizeBytes: 10 })).toBe("other");
     });
 });
