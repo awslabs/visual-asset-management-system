@@ -41,6 +41,9 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Major changes:**
 
+-   Behavior changes to review before upgrading:
+    -   Users of the PlayCanvas Gaussian Splat Viewer: it rotates every `.ply` and `.sog` splat 180 degrees about the Z axis, and Reset Splat Transform returns a splat to that rotation. A splat in PLY space (+Y down), such as a Gaussian Splatting pipeline output, now opens upright; a splat whose data is already +Y up, which v2.7.0 showed upright in this viewer, opens upside down, and Flip X with Flip Y shows it as v2.7.0 did. The other viewers are unchanged. (issue #2897)
+
 **Breaking changes:**
 
 **Added:**

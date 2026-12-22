@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Major Change Summary:
 
+-   Behavior changes to review before upgrading:
+    -   Users of the PlayCanvas Gaussian Splat Viewer: it rotates every `.ply` and `.sog` splat 180 degrees about the Z axis, and Reset Splat Transform returns a splat to that rotation. A splat in PLY space (+Y down), such as a Gaussian Splatting pipeline output, now opens upright; a splat whose data is already +Y up, which v2.7.0 showed upright in this viewer, opens upside down, and Flip X with Flip Y shows it as v2.7.0 did. The other viewers are unchanged. ([#2897](https://github.com/awslabs/visual-asset-management-system/issues/2897))
+
 ### ⚠ BREAKING CHANGES
 
 ### Features
