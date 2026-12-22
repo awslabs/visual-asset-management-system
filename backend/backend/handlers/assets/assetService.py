@@ -1585,15 +1585,14 @@ def cancel_upload_sessions_for_asset(database_id, asset_id):
     deployment with upload sessions (UPLOAD_SESSIONS_ENABLED). The call only marks the sessions CANCELLED
     and sends each a cleanup message to the upload session finaliser (S2-D8), so a 10,000-file asset does
     not wait for S3 work; the finaliser aborts the uploads and deletes the staged objects and retries
-    until clean. Without a queue (or when a send fails) a session is cleaned here within a short budget.
-    Best effort: the asset operation has committed, and what is left is cleaned by time to live and the
-    stream cleanup function."""
+    until clean. This function holds no grant on the session files table, so a session whose message
+    could not be sent stays CANCELLED and is cleaned by time to live and the stream cleanup function.
+    Best effort: the asset operation has committed."""
     if os.environ.get('UPLOAD_SESSIONS_ENABLED', '').strip().lower() != 'true' or asset_upload_table is None:
         return
     try:
         import time as _time
         from common import uploadSessions
-        files_table = dynamodb.Table(get_table_name(ResourceKeys.UPLOAD_SESSION_FILES_STORAGE_TABLE))
         queue_url = os.environ.get('UPLOAD_SESSIONS_FINALISER_QUEUE_URL', '')
 
         def enqueue(message):
@@ -1607,8 +1606,9 @@ def cancel_upload_sessions_for_asset(database_id, asset_id):
                 logger.warning(f"A session cleanup message was not sent: {type(send_error).__name__}")
                 return False
 
-        counts = uploadSessions.cancel_sessions_for_asset(asset_upload_table, files_table, s3, database_id,
-                                                          asset_id, _time.monotonic() + 5, enqueue=enqueue)
+        counts = uploadSessions.cancel_sessions_for_asset(asset_upload_table, None, s3, database_id,
+                                                          asset_id, _time.monotonic() + 5, enqueue=enqueue,
+                                                          fallback_cleanup=False)
         if counts.get('sessions'):
             logger.info(f"Upload sessions of asset {asset_id} cancelled: {counts.get('cancelled')} of "
                         f"{counts.get('sessions')}, cleanup queued for {counts.get('queued')}")

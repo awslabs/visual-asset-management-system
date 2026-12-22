@@ -114,13 +114,23 @@ class TestAssetServiceHook:
         monkeypatch.setattr(assetService, "asset_upload_table", env.uploads)
         monkeypatch.setattr(assetService, "sqs_client", boto3.client("sqs", region_name="us-east-1"))
         monkeypatch.setattr(assetService, "s3", env.s3)
-        monkeypatch.setattr(assetService, "get_table_name", lambda *_: env.files.name)
         monkeypatch.setattr(us, "cleanup_files", MagicMock(side_effect=AssertionError("S3 work in the delete")))
         assetService.cancel_upload_sessions_for_asset(DATABASE_ID, ASSET_ID)
         messages = boto3.client("sqs", region_name="us-east-1").receive_message(QueueUrl=queue)["Messages"]
         body = json.loads(messages[0]["Body"])
         assert body == {"v": us.MESSAGE_VERSION, "type": us.MESSAGE_CLEANUP_CHECK, "uploadId": sid}
         assert env.head(sid)["status"] == "CANCELLED"
+
+    def test_a_failed_send_leaves_the_session_cancelled_and_does_no_s3_or_files_table_work(self, env, monkeypatch):
+        sid, fid = _session_with_upload(env)
+        assetService = _asset_service()
+        monkeypatch.setenv("UPLOAD_SESSIONS_ENABLED", "true")
+        monkeypatch.setenv("UPLOAD_SESSIONS_FINALISER_QUEUE_URL", "")
+        monkeypatch.setattr(assetService, "asset_upload_table", env.uploads)
+        monkeypatch.setattr(us, "cleanup_files", MagicMock(side_effect=AssertionError("S3 work in the delete")))
+        assetService.cancel_upload_sessions_for_asset(DATABASE_ID, ASSET_ID)
+        assert env.head(sid)["status"] == "CANCELLED"
+        assert env.file_item(sid, fid)["state"] == "PENDING" and len(env.multipart_uploads()) == 1
 
     def test_a_cancelled_head_still_awaiting_cleanup_survives_the_permanent_delete(self):
         assetService = _asset_service()
