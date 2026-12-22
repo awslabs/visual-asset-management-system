@@ -593,6 +593,17 @@ A request accepts at most 1,000 files and 1,500 total parts across all files, an
 
 A file's key, which is its asset's location followed by its `relativeKey`, may be at most 998 bytes of UTF-8 in a bucket registered at its root, and the length of the bucket's base prefix less than that otherwise. The upload is staged under a longer key that must fit the 1,024-byte Amazon S3 limit. A longer key is refused with `400` (`VAMS General Error: File key is too long to upload: a file key, including its asset location, may be at most N bytes`, where N is the bound for the asset's bucket), and no multipart upload is created for any file in the request. See [Amazon S3 quotas](../additional/quotas.md#amazon-s3).
 
+A request with any file whose extension is blocked (see Blocked File Types below) is refused with `400`, and no multipart upload is created for any file in it. Every file in the request is checked, so one refusal lists every refused file in that request. An upload split into several requests is refused one request at a time: the VAMS web interface sends at most 50 files per request, fewer for large files, and sends preview files in a request of their own, so once the files of one refusal are removed or renamed, a later request can be refused for its own files. The `message` names the blocked extensions and how many files use them, never a file name, and the body adds `refusedFileIndexes`, the zero-based positions of the refused files in the request's `files` list:
+
+```json
+{
+    "message": "VAMS General Error: Files contain an unsupported file extension: 2 files use .bat, .exe, which uploads do not accept. Remove these files from the upload, or rename a file whose extension is wrong, then start the upload again.",
+    "refusedFileIndexes": [1, 3]
+}
+```
+
+Every other `400` from this route carries `message` only.
+
 **Response:**
 
 ```json
@@ -622,6 +633,7 @@ A file's key, which is its asset's location followed by its `relativeKey`, may b
 | `400`  | Invalid parameters, asset not found, a blocked file extension or one the database does not allow, a file key over the upload bound, a request over a per-request limit described above, or object metadata over the 2 KB Amazon S3 limit ("The file could not be stored: its asset ID, file path or user name is too long for the object metadata Amazon S3 allows"; see [Object Metadata Size](../troubleshooting/known-limitations.md#object-metadata-size)). |
 | `403`  | Not authorized to upload files to this asset.                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `429`  | Rate limit exceeded: at most 20 upload initializations per user per minute. The `Retry-After` header gives the seconds to wait (60).                                                                                                                                                                                                                                                                                                                            |
+| `503`  | The per-user limit could not be evaluated, so the request is refused. The `Retry-After` header gives the seconds to wait (60).                                                                                                                                                                                                                                                                                                                                  |
 | `500`  | Internal server error.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 :::info[Blocked File Types]

@@ -820,7 +820,7 @@ class TestDockerfileTargets:
 
     def test_the_stages(self):
         stages = self._stages()
-        assert list(stages) == ["assimp-builder", "base-with-code", "batch", "lambda"]
+        assert list(stages) == ["assimp-builder", "base-with-code", "batch", "batch-cad", "lambda"]
 
     def test_both_targets_descend_from_the_same_stage(self):
         stages = self._stages()
