@@ -363,3 +363,65 @@ def test_a_path_in_the_journal_cannot_leave_the_root(env, s3, tmp_path):
     result = _uploader(api, profile).resume(state, root)
     assert result["overall_success"] is False
     assert not any(b"do not upload" in part for parts in s3.parts.values() for part in parts.values())
+
+
+def test_resuming_2000_small_files_uses_batched_calls_not_one_call_per_file(env, s3):
+    api, profile, root = env
+    names = [f"many/f{i:04}.bin" for i in range(2000)]
+    for i, name in enumerate(names):
+        _write(root, name, 100, i % 200)
+    # First run is stopped before any part goes out, so every file is registered and nothing is stored.
+    s3.fail_after = 0
+    first = _uploader(api, profile).upload_new(_infos(root, names), "db1", "a1", root)
+    assert first["resumable"] is True
+    s3.fail_after = None
+    state = UploadJournal.load(profile.profile_dir, api.session_id)
+    api.calls.clear()
+    result = _uploader(api, profile).resume(state, root)
+    assert result["overall_success"] is True, result
+    assert "urls" not in api.calls and "complete-file" not in api.calls
+    # One 100-file call per group for the completion check, the URLs and the final completion.
+    assert api.calls.count("urls-many") <= 20
+    assert api.calls.count("complete-files") <= 40
+    assert len(api.calls) < 100
+
+
+def test_a_transient_500_from_the_session_api_is_retried_with_backoff(env):
+    from vamscli.utils.exceptions import UploadSessionError
+    api, profile, root = env
+    _write(root, "a.bin", 500)
+    real = api.register_upload_session_files
+    seen = {"n": 0}
+
+    def flaky(session_id, files):
+        seen["n"] += 1
+        if seen["n"] <= 2:
+            raise UploadSessionError("Server error (500)", status_code=500)
+        return real(session_id, files)
+
+    api.register_upload_session_files = flaky
+    with patch("vamscli.utils.upload_session_manager.asyncio.sleep", new=_instant_sleep):
+        result = _uploader(api, profile).upload_new(_infos(root, ["a.bin"]), "db1", "a1", root)
+    assert result["overall_success"] is True and seen["n"] == 3
+
+
+def test_a_final_4xx_from_the_session_api_is_not_retried(env):
+    from vamscli.utils.exceptions import UploadSessionError
+    api, profile, root = env
+    _write(root, "a.bin", 500)
+    seen = {"n": 0}
+
+    def refuse(session_id, files):
+        seen["n"] += 1
+        raise UploadSessionError("Invalid request (400)", status_code=400)
+
+    api.register_upload_session_files = refuse
+    try:
+        _uploader(api, profile).upload_new(_infos(root, ["a.bin"]), "db1", "a1", root)
+    except Exception:
+        pass
+    assert seen["n"] == 1
+
+
+async def _instant_sleep(_seconds):
+    return None
