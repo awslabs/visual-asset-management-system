@@ -172,7 +172,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **CLI download size** — `vamscli assets download --json-output` reports `total_size` as the bytes the completed downloads wrote; a single-file or preview download reported 0. (issue #557)
 -   **CLI downloads stay in the target directory** — `vamscli assets download` and `vamscli assets export` write files only inside the directory given and report a file that would land elsewhere as failed, exiting 1, and an error at a redirect target names only its host and the status or failure type. (PR #1677)
 -   **CLI downloads of files stored compressed** — `vamscli assets download`, `assets export --download-files` and `sync file pull` save a file stored with a `Content-Encoding`, such as gzip, byte for byte as stored, as `aws s3 cp` does, instead of failing with `Size mismatch`. (issue #2025, PR #2053)
--   **CLI export download keys** — `vamscli assets export --download-files` reports each file's `relative_key` as `<assetId>/<path>` with one slash, not `<assetId>//<path>`, in successful, failed and refused file entries (issue #3023).
+-   **CLI export and linked-asset download keys** — `vamscli assets export --download-files` and `vamscli assets download --asset-link-children-tree-depth` report each file's `relative_key` as `<assetId>/<path>` with one slash, not `<assetId>//<path>`, in successful, failed and refused file entries (issue #3023).
 
 **Known issues:**
 

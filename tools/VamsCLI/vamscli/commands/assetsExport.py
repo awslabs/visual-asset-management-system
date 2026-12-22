@@ -24,7 +24,7 @@ from ..utils.exceptions import (
     FileDownloadError
 )
 from ..utils.download_manager import (
-    DownloadManager, DownloadFileInfo, DownloadProgress, format_file_size, format_duration,
+    DownloadManager, DownloadFileInfo, DownloadProgress, format_file_size, format_duration, asset_relative_key,
     parse_remote_timestamp, confined_local_paths, check_no_file_folder_collision, hint_lines,
     quoted_name, shell_quote, cli_cannot_name_asset, UNREQUESTABLE_ASSET_ID_SENTENCE, path_argument,
     confined_local_path, UNPLACEABLE_ASSET_ID_SENTENCE, file_folder_collision,
@@ -43,12 +43,8 @@ def layout_target(layout: str, asset_id: str, file: Dict[str, Any]) -> str:
 
 
 def _relative_key(asset_id: str, file: Dict[str, Any]) -> str:
-    """``<assetId>/<path>`` with exactly one slash between them: the API's relativePath starts with '/'.
-
-    Only that one leading slash is dropped, so a path with an empty first segment ('//x') stays distinct
-    from '/x' in a result."""
-    path = file['relativePath']
-    return f"{asset_id}/{path[1:] if path.startswith('/') else path}"
+    """The key a result reports for an exported file (see ``asset_relative_key``)."""
+    return asset_relative_key(asset_id, file['relativePath'])
 
 
 def layout_places_every_file(local_path: Path, candidates: List[tuple]) -> bool:

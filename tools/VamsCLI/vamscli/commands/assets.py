@@ -27,7 +27,7 @@ from ..utils.exceptions import (
     AssetNotDistributableError, DownloadTreeError, APIError
 )
 from ..utils.download_manager import (
-    DownloadManager, DownloadFileInfo, DownloadProgress, StreamingDownloadProgress,
+    DownloadManager, DownloadFileInfo, DownloadProgress, StreamingDownloadProgress, asset_relative_key,
     FileTreeBuilder, AssetTreeTraverser, format_file_size, format_duration,
     parse_remote_timestamp, generate_presigned_urls, confined_local_path, confined_local_paths,
     DOWNLOAD_PATH_OUTSIDE_TARGET_REASON, check_no_file_folder_collision, quoted_name,
@@ -1623,13 +1623,13 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                                     f"Skipping file {relative_path} from asset {asset_id}: {refusal}",
                                     json_output)
                                 unavailable_downloads.append({
-                                    'relative_key': f"{asset_id}/{relative_path}", 'error': refusal})
+                                    'relative_key': asset_relative_key(asset_id, relative_path), 'error': refusal})
                                 continue
 
                             try:
                                 download_response = api_client.download_asset_file(asset_db, asset_id, relative_path)
                                 files_to_download.append(DownloadFileInfo(
-                                    relative_key=f"{asset_id}/{relative_path}",
+                                    relative_key=asset_relative_key(asset_id, relative_path),
                                     local_path=file_local_path,
                                     download_url=download_response.get('downloadUrl'),
                                     file_size=file_item.get('size'),

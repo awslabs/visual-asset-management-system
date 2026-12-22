@@ -89,6 +89,15 @@ def confined_local_path(root: Path, relative_path: str, windows: Optional[bool] 
     return candidate if inside else None
 
 
+def asset_relative_key(asset_id: str, relative_path: str) -> str:
+    """``<assetId>/<path>`` with exactly one slash between them: the API's relativePath starts with '/'.
+
+    Only that one leading slash is dropped, so a path with an empty first segment ('//x') stays distinct
+    from '/x' in a result."""
+    path = relative_path or ''
+    return f"{asset_id}/{path[1:] if path.startswith('/') else path}"
+
+
 # The reason a file is reported failed when another file of the same download is saved at its local path,
 # followed by that file's path in the asset.
 DOWNLOAD_PATH_TAKEN_REASON = "Not downloaded: another file of this download is saved at the same local path"

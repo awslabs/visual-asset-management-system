@@ -337,3 +337,56 @@ class TestExportRelativeKey3023:
 
         result = asyncio.run(run())
         assert [f["relative_key"] for f in result["successful_downloads"]] == ["A1/big.bin"]
+
+
+class TestLinkedTreeDownloadKeys3023:
+    """`assets download --asset-link-children-tree-depth` keyed files `<assetId>//path` (same root cause as #3023)."""
+
+    def test_keys_have_one_slash_for_downloaded_and_refused_files(self, cli_runner, generic_command_mocks, tmp_path):
+        import json
+        from unittest.mock import patch
+
+        from vamscli.main import cli
+
+        seen = []
+
+        class FakeManager:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def download_files(self, files):
+                seen.extend(f.relative_key for f in files)
+                return {"overall_success": True, "total_files": len(files), "successful_files": len(files),
+                        "failed_files": 0, "failed_downloads": [], "successful_downloads": []}
+
+        async def _tree(*args, **kwargs):
+            return [{"databaseId": "db1", "assetId": "linked1", "depth": 1}]
+
+        real_run = asyncio.run
+        calls = []
+
+        def run(coro):
+            calls.append(1)
+            return [{"databaseId": "db1", "assetId": "linked1", "depth": 1}] if len(calls) == 1 else real_run(coro)
+
+        with generic_command_mocks("assets") as mocks, \
+                patch("vamscli.commands.assets.asyncio.run", side_effect=run) as _, \
+                patch("vamscli.commands.assets.DownloadManager", FakeManager):
+            mocks["api_client"].list_asset_files.return_value = {"items": [
+                {"relativePath": "/a.bin", "isFolder": False, "size": 1},
+                {"relativePath": "/../x.bin", "isFolder": False, "size": 1},
+            ]}
+            mocks["api_client"].download_asset_file.return_value = {"downloadUrl": "http://127.0.0.1:9/a"}
+            result = cli_runner.invoke(cli, [
+                "assets", "download", str(tmp_path), "-d", "db1", "-a", "asset1",
+                "--asset-link-children-tree-depth", "1", "--json-output"])
+
+        assert seen == ["linked1/a.bin"], result.output
+        failed = json.loads(result.output)["failed_downloads"]
+        assert [f["relative_key"] for f in failed] == ["linked1/../x.bin"]
