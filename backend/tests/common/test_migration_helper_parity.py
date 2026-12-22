@@ -53,6 +53,7 @@ ONE_ARGUMENT = {
     "fileToFolder.normalize_location": (FILE_TO_FOLDER.normalize_location, backend.normalize_location),
     "fileToFolder.normalize_base_prefix": (FILE_TO_FOLDER.normalize_base_prefix, backend.normalize_base_prefix),
     "lifecycle.normalize_prefix": (LIFECYCLE.normalize_prefix, backend.normalize_base_prefix),
+    "lifecycle.normalize_location": (LIFECYCLE.normalize_location, backend.normalize_location),
     "fileToFolder.vector_key_path": (FILE_TO_FOLDER.vector_key_path, vector_file_key_path),
 }
 # (copy, backend function) pairs of two arguments
@@ -102,6 +103,25 @@ def test_a_two_argument_copy_equals_the_backend(name):
     copy, original = TWO_ARGUMENTS[name]
     differing = [pair for pair in PAIRS if copy(*pair) != original(*pair)]
     assert not differing, f"{name} differs from the backend for {len(differing)} pair(s), e.g. {differing[:5]!r}"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("layout", [None, backend.ASSET_LAYOUT_ASSET_ID, backend.ASSET_LAYOUT_DATABASE_ASSET_ID])
+def test_the_lifecycle_report_derives_a_location_as_the_backend_does(layout):
+    """`buckets_asset_lifecycle_report.derived_location` (the folder of a row with no stored location, which its
+    temp-uploads/ check reads) equals `assetLocations.derive_location` for every prefix and layout."""
+    differing = []
+    for prefix in FIXED + [None]:
+        row = {"baseAssetsPrefix": prefix}
+        if layout:
+            row["assetLayout"] = layout
+        registration = {"prefix": LIFECYCLE.normalize_prefix(prefix),
+                        "assetFolders": "{databaseId}" not in (layout or "")}
+        for database_id, asset_id in (("db1", "temp-uploads"), ("db1", "a"), ("d b", "x/y")):
+            if LIFECYCLE.derived_location(registration, database_id, asset_id) != backend.derive_location(
+                    row, database_id, asset_id):
+                differing.append((prefix, database_id, asset_id))
+    assert not differing, f"derived_location differs from the backend for {differing[:5]!r}"
 
 
 @pytest.mark.unit
