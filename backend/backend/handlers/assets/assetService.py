@@ -1607,7 +1607,7 @@ def cancel_upload_sessions_for_asset(database_id, asset_id):
                 return False
 
         counts = uploadSessions.cancel_sessions_for_asset(asset_upload_table, None, s3, database_id,
-                                                          asset_id, _time.monotonic() + 5, enqueue=enqueue,
+                                                          asset_id, _time.monotonic() + 8, enqueue=enqueue,
                                                           fallback_cleanup=False)
         if counts.get('sessions'):
             logger.info(f"Upload sessions of asset {asset_id} cancelled: {counts.get('cancelled')} of "
@@ -1659,7 +1659,12 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
 
     # Archive S3 files
     logger.info(f"Archiving asset {assetId} in database {databaseId}")
-    
+
+    # The asset takes no more uploads, and the first thing that stops them is the cancel of its open upload
+    # sessions: while a session is open the finaliser keeps moving completed files into the asset (S2-D9).
+    # Before any file or record is touched (best-effort).
+    cancel_upload_sessions_for_asset(databaseId, assetId)
+
     try:
         # Update asset record with archived status
         now = utc_now().isoformat()
@@ -1692,9 +1697,6 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
 
         # Delete from original location
         asset_table.delete_item(Key={'databaseId': databaseId, 'assetId': assetId})
-
-        # The asset takes no more uploads: cancel its open upload sessions (best-effort)
-        cancel_upload_sessions_for_asset(databaseId, assetId)
 
         # Record archive in asset history (best-effort)
         write_asset_history_record(
@@ -2096,7 +2098,11 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
 
     # Begin deletion process
     logger.info(f"Permanently deleting asset {assetId} from database {databaseId}")
-    
+
+    # The first step: cancel the asset's open upload sessions, so the finaliser moves no more files into it
+    # while its objects and records are removed, and no later move re-creates it (S2-D9). Best-effort.
+    cancel_upload_sessions_for_asset(databaseId.replace("#deleted", ""), assetId)
+
     try:
         # Track what was deleted for the response
         deleted_items = {
@@ -2162,9 +2168,8 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
         if asset_links_table:
             _delete_asset_links_for_permanent_deletion(databaseId, assetId, deleted_items)
 
-        # 5. Delete from asset uploads table if available. Open upload sessions are cancelled first,
-        # so their multipart uploads, staged objects and file items go before their heads do.
-        cancel_upload_sessions_for_asset(original_db_id, assetId)
+        # 5. Delete from asset uploads table if available. The asset's open upload sessions were cancelled
+        # first of all (above), and a cancelled head still awaiting its cleanup stays (below).
         if asset_upload_table:
             try:
                 # Query using the GSI to find uploads for this asset, every page: each row found is
