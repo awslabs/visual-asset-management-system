@@ -72,6 +72,16 @@ MEMORY_FACTORS = {
 MEMORY_USABLE_FRACTION = 0.9
 REVIT_MAX_BYTES = 2 * GIB
 
+# A DWG or DXF input is also capped by conversion time, not only by memory: a dense DXF mesh (3DFACE
+# entities) converts in a time that grows about with the 1.8th power of its size (measured: 5 MiB in 8 s,
+# 21 MiB in 87 s, 50 MiB in 523 s and 108 MiB in 2,069 s on a 4 vCPU job), so the 15,300 s attempt timeout
+# is reached near 325 MiB (extrapolated from those four points, not run to the timeout), well under what
+# the memory check admits (522 MiB on the 30 GiB size, about 2.1 GiB on the 120 GiB size). The cap leaves
+# the time at about 60 % of the timeout on that curve. Measured on DXF only; applied to DWG as well. It is
+# a fixed value, not a deployment setting.
+AUTOCAD_MAX_BYTES = 250 * MB
+ATTEMPT_TIMEOUT_SECONDS = 15300
+
 
 class CadRefused(ValueError):
     """A CAD input this deployment does not accept, or one no permitted job size can convert; the message
@@ -157,11 +167,14 @@ def memory_limit_bytes(extension, task_memory_bytes):
     limit = max(usable, 0) // MEMORY_FACTORS[fam]
     if fam == FAMILY_REVIT:
         limit = min(limit, REVIT_MAX_BYTES - 1)
+    if fam == FAMILY_AUTOCAD:
+        limit = min(limit, AUTOCAD_MAX_BYTES)
     return limit
 
 
 def _mb(value):
-    return f"{value / MB:,.1f} MB"
+    """Megabytes with the exact byte count, so a size and a limit that round alike still differ."""
+    return f"{value / MB:,.1f} MB ({value:,} bytes)"
 
 
 def refusal_text(name, extension, size_bytes, limit_bytes, largest_vcpu, largest_gib):
@@ -171,6 +184,11 @@ def refusal_text(name, extension, size_bytes, limit_bytes, largest_vcpu, largest
         return (f"{name} is {size_bytes / GIB:,.2f} GiB. Revit files of 2 GiB or more cannot be converted "
                 f"(a limit of the Revit reader, whatever the job size). Purge unused data from the model or "
                 f"split it, and run the conversion again.")
+    if fam == FAMILY_AUTOCAD and size_bytes > AUTOCAD_MAX_BYTES:
+        return (f"{name} is {_mb(size_bytes)}, over the {_mb(AUTOCAD_MAX_BYTES)} limit for converting "
+                f"{label} ({extension}) files, whatever the job size: a file this large does not finish "
+                f"inside the {ATTEMPT_TIMEOUT_SECONDS:,} second limit of one conversion attempt. Split the "
+                f"drawing or remove unneeded entities, and run the conversion again.")
     where = f"{largest_vcpu} vCPU and {largest_gib} GiB"
     text = (f"{name} is {_mb(size_bytes)}, over the {_mb(limit_bytes)} limit for converting {label} "
             f"({extension}) files on the largest job size available ({where}). The limit is set by the job "

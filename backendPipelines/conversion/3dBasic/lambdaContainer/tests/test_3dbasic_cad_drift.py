@@ -108,9 +108,14 @@ class TestTheSizeCheck:
 
     def test_the_refusal_text_is_equal(self):
         for extension, size, limit in ((".sldasm", 900 * MB, 500 * MB), (".dwg", 700 * MB, 520 * MB),
+                                       (".dxf", 300 * MB, 250 * MB), (".dxf", 2287070086, 2287070085),
                                        (".rvt", 3 * 1024 ** 3, 0), (".rvt", 400 * MB, 300 * MB)):
             assert cad_formats.refusal_text("m" + extension, extension, size, limit, 16, 120) == \
                 cadFormats.refusal_text("m" + extension, extension, size, limit, 16, 120)
+
+    def test_the_dwg_dxf_time_cap_and_the_timeout_are_equal(self):
+        assert cad_formats.AUTOCAD_MAX_BYTES == cadFormats.AUTOCAD_MAX_BYTES
+        assert cad_formats.ATTEMPT_TIMEOUT_SECONDS == cadFormats.ATTEMPT_TIMEOUT_SECONDS
 
     def test_the_memory_limits_follow_the_documented_factors(self):
         # (0.9 x 30 GiB - 1.5 GiB) / 50 per byte
@@ -125,7 +130,7 @@ class TestTheSizeCheck:
 
     def test_the_required_memory_admits_the_input(self):
         for extension in (".sldprt", ".rvt", ".dwg"):
-            for size in (10 * MB, 400 * MB):
+            for size in (10 * MB, 240 * MB):
                 required = cad_formats.required_memory_bytes(extension, size)
                 assert cad_formats.memory_limit_bytes(extension, required) >= size - 1
 

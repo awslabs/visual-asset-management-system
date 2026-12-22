@@ -19,6 +19,12 @@ const STATES_SERVICE = "states.amazonaws.com";
  * `aws:SourceAccount` in the same statement, so every VAMS state machine role carries both. The value is
  * the account of the stack that holds the state machine.
  *
+ * CDK dropped the condition in 2.279.0 (aws/aws-cdk#39562) because it broke state machine tasks that run
+ * with cross-account `credentials`: Step Functions then assumes the role with the other account as
+ * `aws:SourceAccount`, which the condition refuses. No VAMS task sets `credentials`.
+ * shortcut: a task that sets cross-account `credentials` fails under this trust, so its state machine
+ * needs a role of its own (passed in through `role`) before such a task is added.
+ *
  * This is a property injector on `iam.Role` rather than an aspect: with pre-created roles
  * (`iam.Role.customizeRoles`), CDK records a role's trust in the IAM policy report while the role is
  * constructed, before any aspect runs. The injector changes the principal the state machine passes to
