@@ -113,6 +113,13 @@ except Exception:
 # the hand-over of what was not reached.
 MOVE_THREADS = 6
 TIME_MARGIN_SECONDS = 45
+# The asset record is read again at most this often per message. The session head is read before every move and
+# again after every copy: removing or archiving an asset cancels its sessions before anything else is touched, so
+# the head is what turns first, and the asset read is a second guard that a few seconds of age cannot defeat.
+ASSET_RECHECK_SECONDS = 5
+# After an asset's sessions were cancelled, the leftovers are swept once the lease of a move that started before the
+# cancel has ended, and this much longer.
+LEASE_GRACE_SECONDS = 30
 # The sample the asset type is classified from after files land (same as the queue consumer).
 ASSET_TYPE_DETECTION_SAMPLE_SIZE = 1000
 
@@ -121,6 +128,15 @@ _copy_jobs_table = None
 
 class Retry(Exception):
     """The message could not be finished for a reason that may pass: report it as a failed batch item."""
+
+
+class Removed(Exception):
+    """The session ended or its asset was removed while a file was moving: the file is refused as ``assetRemoved``
+    (when the session just ended for another reason the session's own cleanup removes what is staged)."""
+
+    def __init__(self, state: str):
+        super().__init__(state)
+        self.state = state
 
 
 class Refused(Exception):
@@ -174,6 +190,7 @@ class MoveEnv:
     nested: Any
     max_key_bytes: int
     deadline: float
+    asset_verified_at: float = 0.0  # when the asset record was last read as present (see ASSET_RECHECK_SECONDS)
 
 
 def _bucket_details(bucket_id: str) -> dict:
@@ -343,29 +360,54 @@ def _move_claimed_file(item: dict, env: MoveEnv) -> str:
                 return "handedOff"
             landed = _create_empty_file(item, env) if empty else _copy_into_asset(item, env, source_head)
         moves.record_landed(files_table, item, landed)
+    # The cancel of an asset's sessions can land after the check that started this move: the head is read again
+    # now, and a file that landed in a session that ended or an asset that is gone or archived is taken back out
+    # (exactly the version this move wrote) and refused.
+    ended = _target_state(env)
+    if ended:
+        _remove_landed(item, landed if not item.get("landedAt") else item.get("finalVersionId"))
+        raise Removed(ended)
     if not empty and not us.delete_staged_object(s3, item["stagedBucket"], item["stagedKey"], _pin(item)):
         raise RuntimeError("the staged object could not be deleted")
     return "done"
 
 
 def _target_state(env: MoveEnv) -> Optional[str]:
-    """Read, consistently, whether this session may still move files into its asset: None when it may,
-    "sessionEnded" when the session is no longer OPEN (autoMove) or COMPLETING, "assetRemoved" when the asset
-    no longer exists. An archived asset's record lives under the archive partition of its database, so the
-    lookup under the database id finds nothing: an archived asset counts as removed. A move never writes into
-    a removed or archived asset, because a write into its folder would restore the archived asset or have the
-    bucket sync create an asset for it."""
+    """Read whether this session may still move files into its asset: None when it may, "sessionEnded" when the
+    session is no longer OPEN (autoMove) or COMPLETING, "assetRemoved" when the asset no longer exists. The head is
+    read consistently every time; the asset record at most every ASSET_RECHECK_SECONDS per message (a present
+    asset is remembered, a missing one is never cached). An archived asset's record lives under the archive
+    partition of its database, so the lookup under the database id finds nothing: an archived asset counts as
+    removed. A move never writes into a removed or archived asset, because a write into its folder would restore
+    the archived asset or have the bucket sync create an asset for it."""
     head = us.get_head(uploads_table, env.head["uploadId"])
     if head is None:
         return "sessionEnded"
-    asset = asset_table.get_item(Key={"databaseId": head["databaseId"], "assetId": head["assetId"]},
-                                 ConsistentRead=True).get("Item")
-    if not asset or asset.get("bucketId") != (env.asset or {}).get("bucketId"):
-        return "assetRemoved"  # checked first: a session the asset removal cancelled still skips its files
+    if time.monotonic() - env.asset_verified_at >= ASSET_RECHECK_SECONDS:
+        asset = asset_table.get_item(Key={"databaseId": head["databaseId"], "assetId": head["assetId"]},
+                                     ConsistentRead=True).get("Item")
+        if not asset or asset.get("bucketId") != (env.asset or {}).get("bucketId"):
+            return "assetRemoved"  # checked first: a session the asset removal cancelled still skips its files
+        env.asset_verified_at = time.monotonic()
     allowed = (head.get("status") == us.SESSION_COMPLETING
                or (head.get("status") == us.SESSION_OPEN
                    and head.get("completionMode") == us.COMPLETION_MODE_AUTO_MOVE))
+    if not allowed and head.get("cancelledReason") == "assetRemoved":
+        return "assetRemoved"
     return None if allowed else "sessionEnded"
+
+
+def _remove_landed(item: dict, version: Optional[str]) -> None:
+    """Delete the object version this session's move wrote at the final key, and no other version. ``version`` is the
+    id the copy returned (empty or None on a bucket without versions: the current object is then deleted only when
+    it carries this file's move token)."""
+    kwargs = {"Bucket": item["stagedBucket"], "Key": item["finalKey"]}
+    if version:
+        kwargs["VersionId"] = version
+        s3.delete_object(**kwargs)
+        return
+    if _landed_version(item) is not None:
+        s3.delete_object(**kwargs)
 
 
 def _refuse_removed_asset(item: dict, env: MoveEnv) -> str:
@@ -374,6 +416,11 @@ def _refuse_removed_asset(item: dict, env: MoveEnv) -> str:
     moves.skip_move(files_table, item, "assetRemoved")
     us.cleanup_file_item(s3, item)
     _queue_audit(env, "refused", outcome="failed", reason="assetRemoved", file_path=item.get("relativeKey"))
+    _cancel_for_removed_asset(env)
+    return "skipped"
+
+
+def _cancel_for_removed_asset(env: MoveEnv) -> None:
     cancelled = us.set_head_status(uploads_table, env.head, us.SESSION_CANCELLED,
                                    (us.SESSION_OPEN, us.SESSION_COMPLETING, us.SESSION_EXPIRING),
                                    {"cancelledAt": us.iso(), "cancelledEpoch": us.now_epoch(),
@@ -383,7 +430,6 @@ def _refuse_removed_asset(item: dict, env: MoveEnv) -> str:
             _enqueue({"type": us.MESSAGE_CLEANUP_CHECK, "uploadId": env.head["uploadId"]})
         except Retry:
             logger.warning("The cleanup of a session cancelled by the finaliser was not queued")
-    return "skipped"
 
 
 def move_file(file_id: str, env: MoveEnv) -> str:
@@ -406,6 +452,11 @@ def move_file(file_id: str, env: MoveEnv) -> str:
         return _fail(claimed, env, "moveFailed")
     try:
         outcome = _move_claimed_file(claimed, env)
+    except Removed as removed:
+        if removed.state == "assetRemoved":
+            return _refuse_removed_asset(claimed, env)
+        moves.release_move(files_table, claimed, "sessionEnded")  # the cleanup of the ended session takes it from here
+        return "skipped"
     except Refused as refusal:
         if env.head.get("skipFailed"):
             return _skip(claimed, env, refusal.code)
@@ -698,6 +749,62 @@ def _handle_complete_file(message: dict, deadline: float) -> None:
     # reads the file's state and repeats the file complete.
 
 
+def _sweep_landed_objects(session_id: str, head: dict, deadline: float) -> Optional[int]:
+    """After a session was cancelled because its asset was removed or archived, delete the objects this session wrote
+    at its files' final keys after the cancel (a move that was past its check when the cancel landed). An object is
+    deleted only when its version is the one recorded on the file item or it carries the file's move token, and
+    never any other version. A file that landed before the cancel (DONE, moved before ``cancelledAt``) is left.
+    Returns how many objects were removed, or None when the time ran out."""
+    cancelled_at = head.get("cancelledAt") or ""
+    removed = 0
+    start = None
+    while True:
+        items, start = us.query_files_page(files_table, session_id, start, 200, deadline=deadline, consistent=True)
+        for item in items:
+            if not item.get("moveToken") or not item.get("finalKey") or not item.get("stagedBucket"):
+                continue
+            if item.get("state") == us.FILE_DONE and (item.get("movedAt") or "") < cancelled_at:
+                continue
+            if _remove_own_object(item):
+                removed += 1
+        if start is None:
+            return removed
+        if time.monotonic() > deadline:
+            return None
+
+
+def _remove_own_object(item: dict) -> bool:
+    """Delete the version of the file's final key that this session wrote. True when one was deleted."""
+    bucket, key, token = item["stagedBucket"], item["finalKey"], item["moveToken"]
+    recorded = item.get("finalVersionId")
+    try:
+        kwargs = {"Bucket": bucket, "Key": key}
+        if recorded:
+            kwargs["VersionId"] = recorded
+        head = s3.head_object(**kwargs)
+    except ClientError as error:
+        if _is_missing(error) or error.response.get("Error", {}).get("Code") == "405":
+            head = None
+        else:
+            raise
+    if head is None and recorded:
+        # The recorded version is gone: look at the current object too.
+        try:
+            head = s3.head_object(Bucket=bucket, Key=key)
+        except ClientError as error:
+            if _is_missing(error):
+                return False
+            raise
+    if head is None or not is_own_upload_object(head, token):
+        return False
+    version = head.get("VersionId")
+    delete = {"Bucket": bucket, "Key": key}
+    if version and version != "null":
+        delete["VersionId"] = version
+    s3.delete_object(**delete)
+    return True
+
+
 def _handle_cleanup_check(message: dict, deadline: float) -> None:
     session_id = message["uploadId"]
     head = us.get_head(uploads_table, session_id)
@@ -708,6 +815,18 @@ def _handle_cleanup_check(message: dict, deadline: float) -> None:
     cleaned, failed, finished = us.cleanup_files(files_table, s3, session_id, us.FILE_CANCELLED, deadline)
     if not finished or failed:
         raise Retry("the cleanup of a cancelled session is not finished")
+    if head.get("cancelledReason") == "assetRemoved":
+        wait = us.to_int(head.get("cancelledEpoch")) + moves.MOVE_LEASE_SECONDS + LEASE_GRACE_SECONDS - us.now_epoch()
+        if wait > 0:
+            # A move that started before the cancel can still land until its lease ends: look again then.
+            _enqueue({"type": us.MESSAGE_CLEANUP_CHECK, "uploadId": session_id}, delay_seconds=min(wait, 900))
+            return
+        removed = _sweep_landed_objects(session_id, head, deadline)
+        if removed is None:
+            raise Retry("the sweep of a removed asset's leftovers is not finished")
+        if removed:
+            _audit("uploadSessionLeftoversRemoved", database_id=head.get("databaseId"), asset_id=head.get("assetId"),
+                   entity_id=session_id, on_behalf_of=head.get("UserId"), details={"removed": removed})
     us.mark_cleanup_verified(uploads_table, head)
     _audit("uploadSessionCleanup", database_id=head.get("databaseId"), asset_id=head.get("assetId"),
            entity_id=session_id, on_behalf_of=head.get("UserId"), details={"cleaned": cleaned})

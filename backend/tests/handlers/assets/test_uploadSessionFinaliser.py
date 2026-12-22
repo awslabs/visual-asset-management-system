@@ -623,6 +623,7 @@ class TestAssetRemovedWhileMoving:
         sid, ids = env.session_with([f"f{i}.txt" for i in range(6)], completionMode="holdUntilComplete")
         env.complete_session(sid)
         original = fin._move_many
+        monkeypatch.setattr(fin, "ASSET_RECHECK_SECONDS", 0)
 
         def move_then_delete(file_ids, move_env):
             result = original(file_ids, move_env)
@@ -638,6 +639,100 @@ class TestAssetRemovedWhileMoving:
         env.run(env.message("moveRange", sid, afterFileId="", limit=50))
         assert len(_final_keys(env)) == 2
         assert env.head(sid)["status"] == "CANCELLED"
+
+    def test_a_copy_that_completes_after_the_cancel_is_taken_back_out(self, env, monkeypatch):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        original = fin.copy_s3_object_repeat_safe
+
+        def copy_then_remove_the_asset(*args, **kwargs):
+            version = original(*args, **kwargs)
+            env.assets.delete_item(Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID})
+            us.set_head_status(env.uploads, env.head(sid), "CANCELLED", ("OPEN",), {"cancelledReason": "assetRemoved"})
+            return version
+
+        monkeypatch.setattr(fin, "copy_s3_object_repeat_safe", copy_then_remove_the_asset)
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        item = env.file_item(sid, fid)
+        assert item["state"] == "SKIPPED" and item["error"]["code"] == "assetRemoved"
+        versions = env.s3.list_object_versions(Bucket=BUCKET, Prefix=FINAL)
+        assert not versions.get("Versions") and not versions.get("DeleteMarkers"), "the written version is deleted"
+        assert _staged_versions(env) == []
+
+    def test_only_the_version_this_move_wrote_is_deleted(self, env, monkeypatch):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        key = f"{FINAL}a.txt"
+        env.s3.put_object(Bucket=BUCKET, Key=key, Body=b"older, not ours")
+        original = fin.copy_s3_object_repeat_safe
+
+        def copy_then_cancel(*args, **kwargs):
+            version = original(*args, **kwargs)
+            us.set_head_status(env.uploads, env.head(sid), "CANCELLED", ("OPEN",), {"cancelledReason": "assetRemoved"})
+            return version
+
+        monkeypatch.setattr(fin, "copy_s3_object_repeat_safe", copy_then_cancel)
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        versions = env.s3.list_object_versions(Bucket=BUCKET, Prefix=key)["Versions"]
+        assert len(versions) == 1 and env.s3.get_object(Bucket=BUCKET, Key=key)["Body"].read() == b"older, not ours"
+
+    def _cancelled_with_a_leftover(self, env, age_seconds):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        item = env.file_item(sid, fid)
+        token = "tok123"
+        mine = env.s3.put_object(Bucket=BUCKET, Key=item["finalKey"], Body=b"mine",
+                                 Metadata=fin.encode_metadata({fin.VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY: token}))
+        env.files.update_item(Key={"uploadId": sid, "fileId": fid},
+                              UpdateExpression="SET #s = :s, moveToken = :t, finalVersionId = :v",
+                              ExpressionAttributeNames={"#s": "state"},
+                              ExpressionAttributeValues={":s": "SKIPPED", ":t": token, ":v": mine["VersionId"]})
+        env.uploads.update_item(
+            Key={"uploadId": sid, "assetId": ASSET_ID},
+            UpdateExpression="SET #s = :c, cancelledReason = :r, cancelledEpoch = :e, cancelledAt = :a",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":c": "CANCELLED", ":r": "assetRemoved", ":e": int(time.time()) - age_seconds,
+                                       ":a": "2020-01-01T00:00:00+00:00"})
+        return sid, item["finalKey"], mine["VersionId"]
+
+    def test_a_leftover_is_swept_by_the_cleanup_pass_once_the_leases_ended(self, env):
+        sid, key, mine = self._cancelled_with_a_leftover(env, age_seconds=3600)
+        newer = env.s3.put_object(Bucket=BUCKET, Key=key, Body=b"somebody else's newer version")
+        env.run(env.message("cleanupCheck", sid))
+        versions = {v["VersionId"] for v in env.s3.list_object_versions(Bucket=BUCKET, Prefix=key)["Versions"]}
+        assert versions == {newer["VersionId"]}, "our version is gone, the other one is left alone"
+        assert env.head(sid).get("cleanupVerifiedAt")
+
+    def test_a_foreign_object_at_a_file_key_is_not_swept(self, env):
+        sid, key, mine = self._cancelled_with_a_leftover(env, age_seconds=3600)
+        env.s3.delete_object(Bucket=BUCKET, Key=key, VersionId=mine)
+        env.s3.put_object(Bucket=BUCKET, Key=key, Body=b"not ours")
+        env.run(env.message("cleanupCheck", sid))
+        assert env.s3.get_object(Bucket=BUCKET, Key=key)["Body"].read() == b"not ours"
+
+    def test_the_sweep_waits_for_the_lease_of_a_move_that_started_before_the_cancel(self, env):
+        sid, key, mine = self._cancelled_with_a_leftover(env, age_seconds=10)
+        env.run(env.message("cleanupCheck", sid))
+        assert [v["VersionId"] for v in env.s3.list_object_versions(Bucket=BUCKET, Prefix=key)["Versions"]] == [mine]
+        later = [m for m in env.sent() if m["type"] == "cleanupCheck"]
+        assert len(later) == 1
+        assert env.fin_queue.send_message.call_args.kwargs["DelaySeconds"] > 0
+        assert not env.head(sid).get("cleanupVerifiedAt")
+
+    def test_the_asset_record_is_read_once_per_batch_and_the_head_before_every_move(self, env, monkeypatch):
+        sid, ids = env.session_with([f"f{i}.txt" for i in range(4)], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        reads = {"asset": 0, "head": 0}
+        real_get = fin.asset_table.get_item
+        real_head = fin.us.get_head
+        monkeypatch.setattr(fin.asset_table, "get_item",
+                            lambda **kw: (reads.__setitem__("asset", reads["asset"] + 1), real_get(**kw))[1],
+                            raising=False)
+        monkeypatch.setattr(fin.us, "get_head",
+                            lambda *a, **kw: (reads.__setitem__("head", reads["head"] + 1), real_head(*a, **kw))[1])
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert reads["asset"] <= 3, "the asset record is cached for a few seconds, not read per file"
+        assert reads["head"] >= 8, "the head is read before and after every file"
 
     def test_a_cancelled_session_moves_nothing_more(self, env):
         sid, ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
