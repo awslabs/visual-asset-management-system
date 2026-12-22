@@ -47,6 +47,7 @@ MOVE_FAILURE_MESSAGES = {
     "sizeChanged": "The staged file no longer matches the file as registered.",
     "stagedMissing": "The staged file is no longer available. Upload it again.",
     "assetUnavailable": "The asset is no longer available.",
+    "assetRemoved": "The asset was removed or archived while the upload was running.",
     "moveFailed": "The file could not be moved into the asset.",
     "copyFailed": "The file could not be copied into the asset.",
 }

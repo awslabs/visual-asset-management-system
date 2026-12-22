@@ -348,6 +348,44 @@ def _move_claimed_file(item: dict, env: MoveEnv) -> str:
     return "done"
 
 
+def _target_state(env: MoveEnv) -> Optional[str]:
+    """Read, consistently, whether this session may still move files into its asset: None when it may,
+    "sessionEnded" when the session is no longer OPEN (autoMove) or COMPLETING, "assetRemoved" when the asset
+    no longer exists. An archived asset's record lives under the archive partition of its database, so the
+    lookup under the database id finds nothing: an archived asset counts as removed. A move never writes into
+    a removed or archived asset, because a write into its folder would restore the archived asset or have the
+    bucket sync create an asset for it."""
+    head = us.get_head(uploads_table, env.head["uploadId"])
+    if head is None:
+        return "sessionEnded"
+    asset = asset_table.get_item(Key={"databaseId": head["databaseId"], "assetId": head["assetId"]},
+                                 ConsistentRead=True).get("Item")
+    if not asset or asset.get("bucketId") != (env.asset or {}).get("bucketId"):
+        return "assetRemoved"  # checked first: a session the asset removal cancelled still skips its files
+    allowed = (head.get("status") == us.SESSION_COMPLETING
+               or (head.get("status") == us.SESSION_OPEN
+                   and head.get("completionMode") == us.COMPLETION_MODE_AUTO_MOVE))
+    return None if allowed else "sessionEnded"
+
+
+def _refuse_removed_asset(item: dict, env: MoveEnv) -> str:
+    """The asset is gone or archived: the file ends SKIPPED (assetRemoved), its staged object is removed, and the
+    session is cancelled so nothing more moves and the rest of its staged files are cleaned."""
+    moves.skip_move(files_table, item, "assetRemoved")
+    us.cleanup_file_item(s3, item)
+    _queue_audit(env, "refused", outcome="failed", reason="assetRemoved", file_path=item.get("relativeKey"))
+    cancelled = us.set_head_status(uploads_table, env.head, us.SESSION_CANCELLED,
+                                   (us.SESSION_OPEN, us.SESSION_COMPLETING, us.SESSION_EXPIRING),
+                                   {"cancelledAt": us.iso(), "cancelledEpoch": us.now_epoch(),
+                                    "cancelledReason": "assetRemoved"})
+    if cancelled is not None:
+        try:
+            _enqueue({"type": us.MESSAGE_CLEANUP_CHECK, "uploadId": env.head["uploadId"]})
+        except Retry:
+            logger.warning("The cleanup of a session cancelled by the finaliser was not queued")
+    return "skipped"
+
+
 def move_file(file_id: str, env: MoveEnv) -> str:
     """Move one file. Returns "done", "handedOff", "failed", "skipped" or "busy". Raises Retry when the move
     hit a transient failure (the file was given back)."""
@@ -356,6 +394,11 @@ def move_file(file_id: str, env: MoveEnv) -> str:
         return "skipped"
     if item.get("copyJobId"):
         return "handedOff"
+    target = _target_state(env)
+    if target == "assetRemoved":
+        return _refuse_removed_asset(item, env)
+    if target:
+        return "skipped"  # the session ended: its cleanup removes what is staged
     claimed = moves.claim_move(files_table, item)
     if claimed is None:
         return "busy"
@@ -611,6 +654,8 @@ def _handle_move_range(message: dict, deadline: float) -> None:
         if not next_key:
             break
         after = next_key["fileId"]
+        if _session_for_moves(session_id, hold_ok=True) is None:
+            return  # cancelled or ended during the sweep: nothing more moves, the cleanup removes what is staged
         _store_cursor(head, after)
         if time.monotonic() > deadline:
             _continue_range(head, session_id, after, limit)

@@ -276,12 +276,12 @@ class TestMoveTimeRechecks:
         assert failed["error"]["code"] == "stagedMissing"
         assert BUCKET not in str(failed["error"]) and "temp-uploads" not in str(failed["error"])
 
-    def test_a_deleted_asset_fails_the_file(self, env):
+    def test_a_deleted_asset_skips_the_file(self, env):
         sid = env.create()
         fid = env.upload_file(sid, "a.txt")
         env.assets.delete_item(Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID})
         env.run(env.message("moveFiles", sid, fileIds=[fid]))
-        assert env.file_item(sid, fid)["error"]["code"] == "assetUnavailable"
+        assert env.file_item(sid, fid)["error"]["code"] == "assetRemoved"
 
     def test_the_staging_prefix_is_reserved_so_no_trigger_fires_for_a_staged_object(self, env):
         from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS
@@ -581,6 +581,72 @@ class TestCleanupCheck:
         fid = env.upload_file(sid, "a.txt")
         env.run(env.message("cleanupCheck", sid))
         assert env.state(sid, fid) == "UPLOADED"
+
+
+@pytest.mark.unit
+class TestAssetRemovedWhileMoving:
+    """S2-D9: after a permanent delete or an archive, nothing lands in the asset and no asset is re-created."""
+
+    def _assert_refused(self, env, sid, ids):
+        assert _final_keys(env) == [], "no object may land in a removed or archived asset"
+        for fid in ids.values():
+            item = env.file_item(sid, fid)
+            assert item["state"] == "SKIPPED" and item["error"]["code"] == "assetRemoved"
+        assert _staged_versions(env) == [], "the staged objects are cleaned"
+        assert env.head(sid)["status"] == "CANCELLED" and env.head(sid)["cancelledReason"] == "assetRemoved"
+
+    def test_a_deleted_asset_gets_no_files_and_the_session_is_cancelled(self, env):
+        sid, ids = env.session_with(["a.txt", "b.txt", "c.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        env.assets.delete_item(Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID})
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        self._assert_refused(env, sid, ids)
+        assert env.events.put_events.call_count == 0
+
+    def test_an_archived_asset_gets_no_files(self, env):
+        sid, ids = env.session_with(["a.txt", "b.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        record = env.assets.get_item(Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID})["Item"]
+        env.assets.delete_item(Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID})
+        env.assets.put_item(Item={**record, "databaseId": DATABASE_ID + "#deleted"})
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        self._assert_refused(env, sid, ids)
+
+    def test_an_autoMove_file_is_refused_when_the_asset_was_removed_after_it_uploaded(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        env.assets.delete_item(Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID})
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        self._assert_refused(env, sid, {"a.txt": fid})
+
+    def test_an_asset_deleted_in_the_middle_of_a_sweep_stops_the_remaining_files(self, env, monkeypatch):
+        sid, ids = env.session_with([f"f{i}.txt" for i in range(6)], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        original = fin._move_many
+
+        def move_then_delete(file_ids, move_env):
+            result = original(file_ids, move_env)
+            env.assets.delete_item(Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID})
+            return result
+
+        monkeypatch.setattr(fin, "_move_many", move_then_delete)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=2))
+        states = sorted(env.state(sid, fid) for fid in ids.values())
+        assert states.count("DONE") == 2, "only the first page moved before the delete"
+        assert len(_final_keys(env)) == 2
+        monkeypatch.setattr(fin, "_move_many", original)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert len(_final_keys(env)) == 2
+        assert env.head(sid)["status"] == "CANCELLED"
+
+    def test_a_cancelled_session_moves_nothing_more(self, env):
+        sid, ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        env.uploads.update_item(Key={"uploadId": sid, "assetId": ASSET_ID}, UpdateExpression="SET #s = :c",
+                                ExpressionAttributeNames={"#s": "status"},
+                                ExpressionAttributeValues={":c": "CANCELLED"})
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert _final_keys(env) == []
 
 
 @pytest.mark.unit
