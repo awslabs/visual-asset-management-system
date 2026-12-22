@@ -4409,6 +4409,7 @@ paths:
     /database/{databaseId}/assets/{assetId}/archiveAsset:
         delete:
             summary: "Archive an asset (soft delete)."
+            description: "Cancels the asset's open upload sessions first. A failed archive keeps that cancel and its message says the open upload sessions were cancelled; start a new session to continue uploading."
             responses:
                 "200":
                     description: Asset archived successfully.
@@ -4461,6 +4462,7 @@ paths:
     /database/{databaseId}/assets/{assetId}/deleteAsset:
         delete:
             summary: "Permanently delete an asset."
+            description: "Cancels the asset's open upload sessions first. A failed delete keeps that cancel and its message says the open upload sessions were cancelled; start a new session to continue uploading."
             responses:
                 "200":
                     description: Asset deleted successfully.
