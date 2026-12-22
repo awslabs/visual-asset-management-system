@@ -28,6 +28,9 @@ All notable changes to this project will be documented in this file. See [standa
 -   The RapidPipeline EKS token is signed with a service ID ([#1645](https://github.com/awslabs/visual-asset-management-system/issues/1645)).
 -   An archived asset's preview gets no second delete marker ([#2194](https://github.com/awslabs/visual-asset-management-system/issues/2194)).
 -   Permanent delete and unarchive authorize an asset that does not exist the same way as an archived asset ([#2035](https://github.com/awslabs/visual-asset-management-system/pull/2035), [#2071](https://github.com/awslabs/visual-asset-management-system/pull/2071)).
+-   The 3D thumbnail keeps every corner of the model in frame ([#1447](https://github.com/awslabs/visual-asset-management-system/issues/1447)).
+-   The bucket sync log of a message that is not JSON shows only its length ([#1529](https://github.com/awslabs/visual-asset-management-system/issues/1529)).
+-   Updated operating system packages in the GR00T and Isaac Lab pipeline images ([#2946](https://github.com/awslabs/visual-asset-management-system/pull/2946)).
 
 ## [2.6.9] (2026-12-11)
 

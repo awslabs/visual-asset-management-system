@@ -62,6 +62,9 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   The RapidPipeline EKS token is signed with a service ID (issue #1645).
 -   An archived asset's preview gets no second delete marker (issue #2194).
 -   Permanent delete and unarchive authorize an asset that does not exist the same way as an archived asset (PRs #2035, #2071).
+-   The 3D thumbnail keeps every corner of the model in frame (issue #1447).
+-   The bucket sync log of a message that is not JSON shows only its length (issue #1529).
+-   Updated operating system packages in the GR00T and Isaac Lab pipeline images (PR #2946).
 
 ### 2.6.9
 
