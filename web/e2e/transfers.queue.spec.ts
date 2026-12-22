@@ -148,6 +148,15 @@ test.describe("Transfer queue", () => {
         scratch,
     }) => {
         const name = `e2e-tq-${uniqueSuffix()}`;
+        // The queue path and not the direct upload: a session create goes out, and the direct
+        // initialize call (POST /uploads) never does.
+        const posts = { session: 0, direct: 0 };
+        page.on("request", (request) => {
+            if (request.method() !== "POST") return;
+            const path = new URL(request.url()).pathname.replace(/\/+$/, "");
+            if (/\/uploads\/sessions$/.test(path)) posts.session += 1;
+            else if (/\/uploads$/.test(path)) posts.direct += 1;
+        });
         const { state, release } = await holdPuts(page);
         await submitWizard(page, scratch.databaseId, name, [
             { name: "nav.bin", content: "navigate" },
@@ -159,6 +168,9 @@ test.describe("Transfer queue", () => {
         await expect(row(page)).toHaveCount(1);
         release();
         await expectStored(scratch.api, scratch.databaseId, name, "nav.bin");
+        await expect(row(page, "succeeded")).toHaveCount(1, { timeout: 60_000 });
+        expect(posts.session).toBeGreaterThan(0);
+        expect(posts.direct).toBe(0);
     });
 
     test("pauses offline and finishes when the connection returns", async ({

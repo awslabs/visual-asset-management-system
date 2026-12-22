@@ -128,3 +128,24 @@ describe("matchesStored", () => {
         ).toBe("other");
     });
 });
+
+describe("default timer (browser behaviour)", () => {
+    it("calls setTimeout without the persistence object as `this`", () => {
+        // A browser throws "Illegal invocation" when setTimeout is called with another object as this;
+        // Node does not, so the stand-in checks it.
+        const spy = jest
+            .spyOn(globalThis, "setTimeout")
+            .mockImplementation(function (this: unknown) {
+                if (this !== undefined && this !== globalThis)
+                    throw new TypeError("Illegal invocation");
+                return 0 as any;
+            } as any);
+        try {
+            const persistence = new TransferPersistence(new MemoryBackend());
+            expect(() => persistence.markDirty(item())).not.toThrow();
+            expect(() => persistence.markRemoved("i1")).not.toThrow();
+        } finally {
+            spy.mockRestore();
+        }
+    });
+});

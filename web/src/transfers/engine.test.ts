@@ -65,6 +65,23 @@ describe("TransferEngine hand-over", () => {
         expect(server.calls.filter((c) => c === "create")).toHaveLength(2);
     });
 
+    it("cancels the session and leaves no row when the queue cannot start after create", async () => {
+        const server = fakeServer();
+        const broken: any = {
+            markDirty: () => {
+                throw new TypeError("Illegal invocation");
+            },
+            markRemoved: () => undefined,
+        };
+        const { engine, store } = buildEngine(server, { persistence: broken });
+        await expect(engine.enqueue({ ...target, files: [fileSource("a", 1)] })).rejects.toThrow(
+            "Illegal invocation"
+        );
+        expect(server.calls).toContain("create");
+        expect(server.calls).toContain("cancel");
+        expect(store.all()).toHaveLength(0);
+    });
+
     it("surfaces other create failures to the caller", async () => {
         const server = fakeServer();
         server.failNext.create = [Object.assign(new Error("limit"), { status: 409 })];

@@ -154,7 +154,10 @@ export class TransferPersistence {
 
     constructor(
         private backend: TransferBackend,
-        private schedule: (fn: () => void, ms: number) => ReturnType<typeof setTimeout> = setTimeout
+        private schedule: (fn: () => void, ms: number) => ReturnType<typeof setTimeout> = (
+            fn,
+            ms
+        ) => setTimeout(fn, ms)
     ) {}
 
     markDirty(item: TransferItem): void {

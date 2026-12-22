@@ -192,14 +192,22 @@ export class TransferEngine {
             throw error;
         }
         item.sessionId = created.sessionId;
-        item.expiresAt = Date.parse(created.expiresAt) || undefined;
-        item.canResume = created.canResume === true;
-        item.canAbort = created.canAbort === true;
-        this.limits.set(id, limitsFrom(created.limits));
-        this.deps.store.put(item);
-        this.persist(item);
-        this.armExpiry(item);
-        void this.run(id);
+        try {
+            item.expiresAt = Date.parse(created.expiresAt) || undefined;
+            item.canResume = created.canResume === true;
+            item.canAbort = created.canAbort === true;
+            this.limits.set(id, limitsFrom(created.limits));
+            this.deps.store.put(item);
+            this.persist(item);
+            this.armExpiry(item);
+        } catch (error) {
+            // The session exists on the server but the queue cannot run it: end it, leave no row in the
+            // panel, and let the surface use its direct upload.
+            this.drop(id);
+            await this.deps.api.cancel(created.sessionId).catch(() => undefined);
+            throw error;
+        }
+        void this.run(id).catch((error) => this.handleRunFailure(item, error));
         return { kind: "queued", id };
     }
 
