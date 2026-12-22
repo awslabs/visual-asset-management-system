@@ -204,10 +204,12 @@ export interface storageResources {
     // here exists otherwise. The routes, the finaliser consumer and the stream cleanup function come
     // in later slices and attach to these resources.
     uploadSessions?: {
+        // The files table and the finaliser queue are handles (see where they are built): a reading stack
+        // builds the table ARN and the queue URL, so neither adds a CloudFormation Output to this stack.
         // PK uploadId, SK fileId; TTL expiresAt; stream (old image); no GSIs. One item per session file.
-        filesStorageTable: dynamodb.Table;
+        filesStorageTable: dynamodb.ITable;
         // Work ranges for the move of staged files into their assets, and its dead-letter queue.
-        finaliserQueue: sqs.Queue;
+        finaliserQueue: sqs.IQueue;
         finaliserDlq: sqs.Queue;
         // Dead-letter target of the files table stream's cleanup function (an on-failure destination).
         streamCleanupDlq: sqs.Queue;
@@ -2124,9 +2126,32 @@ export function storageResourcesBuilder(
             treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
         });
 
+        // Handles for the other nested stacks. The files table handle is built from the table name (its Ref,
+        // already exported for its SSM name) and the stream ARN, so a reading stack formats the table ARN
+        // with its own partition, Region and account; the finaliser queue handle is built from the queue
+        // ARN, so the URL is derived from it (Arn.split and AWS::URLSuffix). Neither the table ARN nor the
+        // queue URL is a second Output (limit in test/api/apiStackCeilings.test.ts). Grants and keys are
+        // unchanged.
         uploadSessionResources = {
-            filesStorageTable: uploadSessionFilesStorageTable,
-            finaliserQueue: uploadSessionFinaliserQueue,
+            filesStorageTable: dynamodb.Table.fromTableAttributes(
+                scope,
+                "UploadSessionFilesStorageTableHandle",
+                {
+                    tableName: uploadSessionFilesStorageTable.tableName,
+                    tableStreamArn: uploadSessionFilesStorageTable.tableStreamArn,
+                    encryptionKey: config.app.useKmsCmkEncryption.enabled
+                        ? kmsEncryptionKey
+                        : undefined,
+                }
+            ),
+            finaliserQueue: sqs.Queue.fromQueueAttributes(
+                scope,
+                "UploadSessionFinaliserQueueHandle",
+                {
+                    queueArn: uploadSessionFinaliserQueue.queueArn,
+                    keyArn: kmsEncryptionKey?.keyArn,
+                }
+            ),
             finaliserDlq: uploadSessionFinaliserDlq,
             streamCleanupDlq: uploadSessionStreamCleanupDlq,
         };
