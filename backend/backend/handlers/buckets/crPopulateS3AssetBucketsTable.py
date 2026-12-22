@@ -293,13 +293,16 @@ def runtime_registration_enabled():
     """Whether app.assetBuckets.runtimeRegistration.enabled is true in this deployment."""
     return os.environ.get(RUNTIME_REGISTRATION_ENV, '').strip().lower() == 'true'
 
-def request_rules_reconcile_after_adoption(adopted):
-    """With run-time registration on, ask the rules reconcile function once to rebuild the run-time ingest's
-    event patterns when this deploy adopted a registration, so the adopted bucket leaves them in the same
-    deploy (spec 3.5 item 6). The function name comes from this function's environment (the reconcile
-    function is in the same stack, and the resource-name parameters are published after it). Not fatal:
-    the hourly run of the reconcile catches up."""
-    if not adopted or not runtime_registration_enabled():
+def request_rules_reconcile_after_deploy(adopted):
+    """With run-time registration on, ask the rules reconcile function once, at the end of every Create and
+    Update, to rebuild the run-time ingest's event patterns. Two reasons: an adopted registration leaves the
+    patterns in the same deploy (spec 3.5 item 6), and a deploy that changes a rule's definition makes
+    CloudFormation write the rule with its template pattern (the sentinel), which drops the bucket names the
+    reconcile wrote; the request puts them back. The custom resource depends on the deployment Region's
+    rules, so it runs after CloudFormation wrote them. The function name comes from this function's
+    environment (the reconcile function is in the same stack, and the resource-name parameters are
+    published after it). Not fatal: the hourly run of the reconcile catches up."""
+    if not runtime_registration_enabled():
         return False
     try:
         client = boto3.client('lambda', config=retry_config)
@@ -307,7 +310,8 @@ def request_rules_reconcile_after_adoption(adopted):
         logger.warning("The rules reconcile could not be requested (" + type(e).__name__ + "); the hourly run "
                        "updates the event patterns")
         return False
-    return request_rules_reconcile(client, os.environ.get(ENV_RULES_FUNCTION_NAME, ''), 'adoption', logger)
+    return request_rules_reconcile(client, os.environ.get(ENV_RULES_FUNCTION_NAME, ''),
+                                   'adoption' if adopted else 'deploy', logger)
 
 def switch_off_refusal(runtime_rows):
     """The failure message for a deployment that turns run-time registration off while run-time
@@ -959,7 +963,7 @@ def lambda_handler(event, context):
                     logger.info(f"Retired bucketId {row['bucketId']} ({pair[0]} prefix {pair[1]}): the "
                                 "registration is no longer configured; its row is kept")
 
-        request_rules_reconcile_after_adoption(adopted)
+        request_rules_reconcile_after_deploy(adopted)
 
         # A custom resource response is limited to 4 KB, so the report fields are capped; the log
         # lines above carry every id.

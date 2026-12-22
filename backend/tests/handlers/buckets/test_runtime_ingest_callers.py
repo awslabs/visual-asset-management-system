@@ -131,8 +131,25 @@ class TestTheDeployRequestsARebuildAfterAnAdoption:
         requested.assert_called_once()
         assert requested.call_args.args[1:3] == (FUNCTION, "adoption")
 
-    def test_a_deploy_that_adopts_nothing_requests_none(self):
+    def test_a_deploy_that_adopts_nothing_requests_one_too(self):
+        # A deploy that changed a rule's definition left the rule with its template (sentinel) pattern;
+        # the request at the end of every deploy puts the bucket names back.
         requested = self._deploy([_runtime_row(prefix="elsewhere/")], [_configured("projects/")])
+        requested.assert_called_once()
+        assert requested.call_args.args[1:3] == (FUNCTION, "deploy")
+
+    def test_a_first_deploy_with_no_row_requests_one(self):
+        requested = self._deploy([], [_configured("projects/")])
+        requested.assert_called_once()
+        assert requested.call_args.args[1:3] == (FUNCTION, "deploy")
+
+    def test_control_a_delete_requests_none(self):
+        requested = MagicMock(return_value=True)
+        with deployment([_runtime_row()]) as (runner, _table), \
+                patch.object(populator, "request_rules_reconcile", requested, create=True), \
+                patch.dict("os.environ", {"RUNTIME_BUCKET_RULES_FUNCTION_NAME": FUNCTION}):
+            result = runner.run([_configured("projects/")], request_type="Delete")
+        assert result["ok"] is True, result
         requested.assert_not_called()
 
     def test_with_the_switch_off_it_requests_none(self):
