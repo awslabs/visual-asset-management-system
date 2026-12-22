@@ -20,8 +20,10 @@ attributes say what a row still stands for:
   as one.
 
 - `source`: `static` for a row the custom resource writes from the configuration (a row without the
-  field is one too), `runtime` for a registration added at run time. The custom resource never matches,
-  rewrites or retires a runtime row; a runtime row's `status` (`pending`, `active`, `disabled`) is its own.
+  field is one too), `runtime` for a registration added at run time. The custom resource never rewrites
+  or retires a runtime row of a location the configuration does not name; a runtime row of a configured
+  location is adopted (it becomes a configuration row with its `bucketId`, `adoptedAt` and a `transitions`
+  entry). A runtime row's `status` (`pending`, `active`, `disabled`) is its own.
 
 Each row also carries what serves it: `bucketRegion`, `bucketAccountId`, `defaultSyncDatabaseId` (bucket
 sync's fallback database) and `bucketKmsKeyArn` when the bucket uses a customer managed key.

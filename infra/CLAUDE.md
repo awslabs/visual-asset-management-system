@@ -84,7 +84,10 @@ infra/
                                          # registration rows: matched on name + prefix with one
                                          # trailing '/', never deleted (retired / duplicateOfBucketId; backend/CLAUDE.md);
                                          # merge write of owned fields (source, defaultSyncDatabaseId, bucketKmsKeyArn),
-                                         # runtime rows left alone, deploy fails on a prefix overlapping a stored row;
+                                         # runtime rows left alone unless a configured pair names their
+                                         # location (adopted: same bucketId, source static, bucketAdoptedByDeployment),
+                                         # deploy fails on a prefix overlapping a stored row; switch off + an active
+                                         # runtime row fails the deploy (RUNTIME_BUCKET_REGISTRATION_ENABLED env);
                                          # assetLayout stored wins, non-empty prefix guard (s3:ListBucketVersions)
       resourceNames/
         resourceNamesBuilder-nestedStack.ts  # 78 SSM String parameters, one per registry descriptor
