@@ -444,7 +444,7 @@ asymmetry other callers rely on):
     list in `tests/test_agent_surface.py` (`DESCRIPTION_EXCEPTIONS`, each with its reason and
     ceiling), each tool set's descriptions together within 30,000 (`toolsets.MAX_DESCRIPTION_CHARS_PER_SET`,
     Rule 17; the full core surface other than the compliance tools, which only `all` over stdio lists,
-    within 33,500), and the 25 compliance tools (`COMPLIANCE_TOOLS`, the `compliance` tool set) together
+    within 32,000), and the 25 compliance tools (`COMPLIANCE_TOOLS`, the `compliance` tool set) together
     within 18,700. The four audit tools (the opt-in `audit` set) keep a total of their own, within 4,000
     (`MAX_AUDIT_TOTAL_CHARS`), outside the core total. Before
     adding text, cut text. Many older

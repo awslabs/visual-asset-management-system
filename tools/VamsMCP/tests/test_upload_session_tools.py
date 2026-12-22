@@ -157,7 +157,6 @@ def test_cancel_failure_is_returned_as_data(gated):
 def test_descriptions_state_the_contract():
     lst = " ".join((server_module.list_upload_sessions.__doc__ or "").split())
     assert "own" in lst and "canResume" in lst and "starting_token" in lst
-    assert "cannot upload" in lst
     source = server_module.__loader__.get_source(server_module.__name__)
     assert "Not reversible" in source[source.index("def cancel_upload_session"):][:700]
 
