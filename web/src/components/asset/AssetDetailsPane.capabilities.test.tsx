@@ -5,7 +5,7 @@
 
 /** The asset detail pane shows stored capability ids as badges in the heading, from the API's registry. */
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { AssetDetailsPane } from "./AssetDetailsPane";
 import { RuntimeConfigContext } from "../../context/RuntimeConfigContext";
 
@@ -73,6 +73,25 @@ describe("AssetDetailsPane capabilities", () => {
             "Label gone (unavailable)"
         );
         expect(screen.queryByRole("checkbox")).toBeNull();
+    });
+
+    it("shows two capabilities inline in the heading, with no +N button", () => {
+        mount(["probeA", "gone"]);
+        const heading = screen.getByRole("heading", { level: 2 });
+        expect(heading).toContainElement(screen.getByTestId("capability-readonly-probeA"));
+        expect(heading).toContainElement(screen.getByTestId("capability-readonly-gone"));
+        expect(screen.queryByTestId("capability-badges-more")).toBeNull();
+    });
+
+    it("folds three or more into a +N button whose popover lists them all", () => {
+        mount(["probeA", "gone", "x1", "x2"]);
+        const more = screen.getByRole("button", { name: "Show all 4 capabilities" });
+        expect(more).toHaveTextContent("+2");
+        fireEvent.click(more);
+        expect(screen.getByTestId("capability-readonly-x2-detail")).toHaveTextContent("x2");
+        expect(screen.getByTestId("capability-readonly-gone-detail")).toHaveTextContent(
+            "Not available in this deployment"
+        );
     });
 
     it("shows nothing for an asset with no capabilities", () => {
