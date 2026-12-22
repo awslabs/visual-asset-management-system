@@ -169,3 +169,33 @@ test.describe("Asset Metadata", () => {
         await expect(page.getByTestId("asset-metadata-section")).toBeHidden();
     });
 });
+
+test.describe("Databases list", () => {
+    test("links to the Data Catalog page of a database that allows the capability", async ({
+        page,
+        scratch,
+    }) => {
+        const cap = await dataCatalogCapability(scratch.api);
+        test.skip(!cap, NO_CAPABILITY_SKIP);
+        const allow = await scratch.api.put(`/database/${scratch.databaseId}`, {
+            allowedAssetCapabilities: [cap!.id],
+            defaultAssetCapabilities: [],
+        });
+        test.skip(
+            allow.status >= 400,
+            `The database would not allow the capability: ${allow.status}`
+        );
+
+        await gotoFresh(page, "/#/databases");
+        const row = page.getByRole("row").filter({ hasText: scratch.databaseId });
+        await expect(row).toBeVisible({ timeout: 60_000 });
+        const link = row.getByRole("link", { name: "Data Catalog" });
+        // The link follows the role's route listing: a role without the schema route has none.
+        test.skip((await link.count()) === 0, "This role has no Data Catalog schema route");
+        await expect(link).toHaveAttribute("href", /#\/databases\/.+\/data-catalog$/);
+        await link.click();
+        await expect(page.getByRole("heading", { level: 1, name: "Data Catalog" })).toBeVisible({
+            timeout: 30_000,
+        });
+    });
+});

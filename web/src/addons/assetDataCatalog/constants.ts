@@ -16,6 +16,9 @@ export function isAssetDataCatalogFeatureEnabled(): boolean {
 }
 
 /** The database page's title, its breadcrumb and the link that opens it agree on this name. */
+/** The id of the asset capability the add-on registers (backend `DATA_CATALOG_INDEXABLE_CAPABILITY_ID`). */
+export const DATA_CATALOG_CAPABILITY_ID = "dataCatalogued";
+
 export const DATABASE_PAGE_TITLE = "Data Catalog";
 
 /**
