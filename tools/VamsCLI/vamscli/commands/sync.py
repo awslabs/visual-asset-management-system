@@ -24,7 +24,7 @@ from ..utils.exceptions import (
     SyncConfirmationRequiredError, InvalidSyncIgnoreFileError,
     InvalidFileError, FileTooLargeError, UploadSequenceError, FileUploadError,
     AssetNotFoundError, DatabaseNotFoundError, AssetVersionError, APIError, InvalidAssetDataError,
-    FileDownloadError, UploadSessionError
+    FileDownloadError, UploadSessionError, UploadSessionsRefusedError
 )
 from ..utils.file_processor import (
     FileInfo, create_upload_sequences, validate_file_for_upload,
@@ -418,11 +418,18 @@ def push(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
                                                        session_options, str(directory))
                 else:
                     output_status(f"Uploading {len(upload_files)} file(s) in an upload session...", json_output)
-                    upload_result = run_session_new(api_client, profile_manager, upload_files, database_id,
-                                                    asset_id, session_options, Path(directory),
-                                                    "sync file push")
-                execution['uploads'] = _clean_upload_result(upload_result)
-                upload_files = []
+                    try:
+                        upload_result = run_session_new(api_client, profile_manager, upload_files, database_id,
+                                                        asset_id, session_options, Path(directory),
+                                                        "sync file push")
+                    except UploadSessionsRefusedError:
+                        upload_result = None
+                        output_status("Upload sessions are not available to you here, so this push uses the "
+                                      "one-shot upload and cannot be resumed.", json_output)
+                        execution['upload_session_fallback'] = 'one-shot'
+                if upload_result is not None:
+                    execution['uploads'] = _clean_upload_result(upload_result)
+                    upload_files = []
 
         if plan.transfers and upload_files:
             sequences = create_upload_sequences(upload_files)

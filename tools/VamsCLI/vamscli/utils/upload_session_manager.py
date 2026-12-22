@@ -44,8 +44,9 @@ from ..constants import (
 from .exceptions import (
     APIUnavailableError, AuthenticationError, GlobalInfrastructureError, OverrideTokenError,
     RateLimitExceededError, RetryExhaustedError, TokenExpiredError,
-    UploadJournalError, UploadSessionConflictError, UploadSessionError, UploadSessionExpiredError,
-    UploadSessionNetworkError,
+    PermissionDeniedError, UploadJournalError, UploadSessionConflictError, UploadSessionError,
+    UploadSessionExpiredError, UploadSessionNetworkError, UploadSessionNotFoundError,
+    UploadSessionsRefusedError, UploadSessionsUnavailableError,
 )
 from .file_processor import FileInfo, format_file_size
 from .logging import log_debug, log_warning
@@ -73,6 +74,16 @@ _FILE_STATES_UPLOADED = ("UPLOADED", "MOVING", "DONE")
 _FILE_STATES_TERMINAL_OTHER = ("SKIPPED", "CANCELLED", "EXPIRED")
 _AUTH_ERRORS = (AuthenticationError, TokenExpiredError, OverrideTokenError)
 _NETWORK_GLOBAL_ERRORS = (APIUnavailableError, RetryExhaustedError, RateLimitExceededError)
+
+
+def tls_context():
+    """The TLS context for part uploads: the default, or one that trusts the CA bundle the environment
+    names (REQUESTS_CA_BUNDLE, then SSL_CERT_FILE), as the API calls do. None means the default."""
+    bundle = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("SSL_CERT_FILE")
+    if not bundle:
+        return None
+    import ssl
+    return ssl.create_default_context(cafile=bundle)
 
 
 def parse_size(text: str) -> int:
@@ -293,9 +304,11 @@ class SessionUploader:
     # ------------------------------------------------------------------ plumbing
 
     async def _guarded(self, coroutine: Awaitable[Dict[str, Any]]) -> Dict[str, Any]:
-        connector = aiohttp.TCPConnector(limit=self.options.parallel_uploads * 2)
+        connector = aiohttp.TCPConnector(limit=self.options.parallel_uploads * 2, ssl=tls_context())
         timeout = aiohttp.ClientTimeout(total=self.options.part_timeout)
-        self._session = aiohttp.ClientSession(connector=connector, timeout=timeout)
+        # trust_env: HTTPS_PROXY, HTTP_PROXY and NO_PROXY apply to the part uploads, as they do to the
+        # API calls (requests). A CA bundle named by REQUESTS_CA_BUNDLE or SSL_CERT_FILE is used for TLS.
+        self._session = aiohttp.ClientSession(connector=connector, timeout=timeout, trust_env=True)
         self._api_semaphore = asyncio.Semaphore(4)
         self._part_semaphore = asyncio.Semaphore(self.options.parallel_uploads)
         self._rate_lock = asyncio.Lock()
@@ -429,11 +442,17 @@ class SessionUploader:
         built = self._build_files(files, root)
         self.files = {f.key: f for f in built}
         client_request_id = uuid.uuid4().hex
-        created = await self._call(
-            self.api.create_upload_session, database_id, asset_id,
-            part_size_bytes=self.options.part_size_bytes,
-            checksum_algorithm=UPLOAD_SESSION_CHECKSUM_VERIFY if self.options.verify else None,
-            client_request_id=client_request_id)
+        try:
+            created = await self._call(
+                self.api.create_upload_session, database_id, asset_id,
+                part_size_bytes=self.options.part_size_bytes,
+                checksum_algorithm=UPLOAD_SESSION_CHECKSUM_VERIFY if self.options.verify else None,
+                client_request_id=client_request_id)
+        except (PermissionDeniedError, UploadSessionsUnavailableError, UploadSessionNotFoundError) as error:
+            # No session exists yet, so nothing needs saving. The caller may use the one-shot upload.
+            raise UploadSessionsRefusedError(
+                "the API refused to create an upload session (HTTP 403 or 404): the role may lack the "
+                "upload session routes, or the deployment has none") from error
         self.session_id = created["sessionId"]
         self._limits = effective_limits(self._stored_limits(), created.get("limits"))
         self.checksum_algorithm = created.get("checksumAlgorithm") or ""

@@ -9,6 +9,8 @@ A resumable upload is tracked by an upload session on the server. The session ho
 
 Deployments with upload sessions enabled (`app.uploadSessions.enabled`, feature switch `UPLOADSESSIONS`) use a session for every `file upload` and `sync file push` of asset files. A deployment without them keeps the one-shot upload, which cannot be resumed; `--resume`, `--session-id`, `--part-size`, `--slow-network`, `--restart-changed` and `--verify` then fail with a message that says so. Asset previews (`--asset-preview`) never use a session.
 
+If the API refuses to create a session for a fresh upload (HTTP 403, for a role without the upload session routes, or 404), the command says so once and uploads in one shot, which cannot be resumed; with `--json-output` the result carries `upload_session_fallback` (`one-shot`) and `upload_session_fallback_reason`. The fallback does not apply with `--resume` or `--session-id`, or when `--part-size`, `--slow-network`, `--restart-changed` or `--verify` was given, because those need a session.
+
 A fresh upload is the default and never asks a question. In text mode, when this asset has an unfinished session on your machine, the command prints a hint that names it. Resuming is always your choice: `upload-session resume`, or `file upload --resume`.
 
 ---
@@ -123,6 +125,8 @@ An expired sign-in saves the state, prints the sign-in and resume commands in te
 The server's limits come from the profile (`uploadSessionLimits`, read at sign-in) and from the create-session response, so the CLI follows a deployment's settings without a new release: files per register call, part URLs per call, and the client request rate (5 calls a second by default). A `409` answer with `code` `RETRY`, a `429` and a `503` are tried again after the time the API asks for.
 
 `--part-size` (a value such as `64MiB`) must be between 5 MiB and 5 GiB; the server raises it for a file that would need more than 10,000 parts. `--slow-network` uses 16 MiB parts, at most 3 parallel parts, 3 more retries and longer timeouts. `--verify` creates the session with SHA-256 checksums, so S3 checks every part; it cannot be added to a session later.
+
+Part uploads to Amazon S3 honour `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, and a CA bundle named by `REQUESTS_CA_BUNDLE` or `SSL_CERT_FILE`, as the API calls do.
 
 ## Connectors
 

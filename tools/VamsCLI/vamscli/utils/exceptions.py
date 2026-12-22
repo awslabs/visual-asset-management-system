@@ -189,6 +189,12 @@ class UploadSessionsUnavailableError(UploadSessionError):
     pass
 
 
+class UploadSessionsRefusedError(UploadSessionError):
+    """Raised when creating a session is refused (403: the role lacks the session routes) or finds no
+    route (404: the deployment has none). A fresh upload then falls back to the one-shot flow."""
+    pass
+
+
 class UploadSessionNotFoundError(UploadSessionError):
     """Raised for a session that does not exist or is not the caller's (one answer for both)."""
     pass

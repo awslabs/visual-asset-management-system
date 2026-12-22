@@ -20,7 +20,7 @@ from ..utils.exceptions import (
     InvalidPathError, FilePermissionError, FileAlreadyExistsError, 
     FileArchivedError, InvalidVersionError, AssetNotFoundError, InvalidAssetDataError,
     DatabaseNotFoundError, APIError, UploadStatusNotFoundError, GlobalInfrastructureError,
-    UploadSessionError
+    UploadSessionError, UploadSessionsRefusedError
 )
 from ..utils.upload_session_cli import (
     build_options as build_session_options, common_local_root, find_journal, format_resume_lines,
@@ -488,6 +488,7 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
         if restart_changed and not resuming:
             raise click.UsageError("--restart-changed needs --resume or --session-id.")
         session_result = None
+        session_fallback = None
         progress_display = None
         session_options = None
         if session_options_used and not session_uploads_available(profile_manager):
@@ -574,7 +575,6 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
                                    f"Please check the allowed extensions and try again."
                 )
                 raise click.ClickException(str(e))
-        
 
             # A fresh upload through a session, when this deployment has them (never for a preview)
             if session_options is not None and not asset_preview:
@@ -585,8 +585,17 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
                 upload_root = (Path(file_source[1]) if file_source[0] == "directory"
                                else common_local_root(files))
                 output_status("Starting upload session...", json_output or hide_progress)
-                session_result = run_session_new(api_client, profile_manager, files, database_id, asset_id,
-                                                 session_options, upload_root)
+                try:
+                    session_result = run_session_new(api_client, profile_manager, files, database_id, asset_id,
+                                                     session_options, upload_root)
+                except UploadSessionsRefusedError as refused:
+                    if session_options_used:
+                        raise
+                    # The role lacks the session routes, or there are none: upload in one shot, which
+                    # cannot be resumed. A person is told once; JSON gets a field.
+                    session_fallback = str(refused)
+                    output_status("Upload sessions are not available to you here, so this upload uses the "
+                                  "one-shot flow and cannot be resumed.", json_output or hide_progress)
 
         if session_result is None:
             # Create upload sequences with enhanced validation
@@ -638,6 +647,7 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
             # Run upload
             log_debug(f"Starting upload manager with {parallel_uploads} parallel uploads, {retry_attempts} retry attempts, force_skip={force_skip}")
             progress_display = ProgressDisplay(hide_progress, json_output, total_sequences=len(sequences))
+
             async def run_upload():
             
                 async with UploadManager(
@@ -660,6 +670,9 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
         
         else:
             result = session_result
+        if session_fallback and isinstance(result, dict):
+            result['upload_session_fallback'] = 'one-shot'
+            result['upload_session_fallback_reason'] = session_fallback
 
         log_debug(f"Upload completed: {result['successful_files']}/{result['total_files']} files successful, duration={result.get('upload_duration', 0):.2f}s")
         
@@ -680,7 +693,8 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
             
             # Upload session fields (additive)
             for extra_key in ('upload_session_id', 'session_status', 'resumable', 'resume_command',
-                              'failure_class', 'restarted_upload_session_id', 'session_note'):
+                              'failure_class', 'restarted_upload_session_id', 'session_note',
+                              'upload_session_fallback', 'upload_session_fallback_reason'):
                 if extra_key in result:
                     clean_result[extra_key] = result[extra_key]
 
