@@ -31,8 +31,6 @@ import {
 } from "./types";
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
-/** Files fingerprinted at the same time at the start of a run. */
-const FINGERPRINT_WORKERS = 6;
 /** Waits between asks for files the server could not complete yet. */
 const SETTLE_FIRST_WAIT_MS = 2000;
 const SETTLE_MAX_WAIT_MS = 15000;
@@ -180,6 +178,8 @@ export class TransferEngine {
     /** The load-time read of what the server says about a stored item, so a re-select can wait for it. */
     private refreshing = new Map<string, Promise<void>>();
     private fingerprint: (blob: Blob) => Promise<string>;
+    /** Files whose fingerprint has been taken or tried in this tab. */
+    private fingerprinted = new WeakSet<TransferFile>();
     /** Assets whose session create was refused (403 or 404), as `databaseId/assetId`, for the page lifetime. */
     private refusedAssets = new Set<string>();
     private online = true;
@@ -549,35 +549,24 @@ export class TransferEngine {
     }
 
     /**
-     * Record a fingerprint for every file that has none, a few at a time, so a re-chosen copy can be told
-     * from an edited file later. A file that cannot be read gets none and is compared by size only.
+     * Record the file's fingerprint right before its first part goes out, from the copy being sent, and
+     * store it with the item. Done per file when the file's turn comes, never for the whole queue up front:
+     * a run of many large files would otherwise read the ends of every file before sending a byte. A file
+     * that cannot be hashed gets none and is compared by size only.
      */
-    private async recordFingerprints(item: TransferItem, signal: AbortSignal): Promise<void> {
-        const sources = this.sources.get(item.id);
-        if (!sources) return;
-        const todo = item.files.filter(
-            (file) =>
-                !file.fingerprint &&
-                !["done", "uploaded", "skipped"].includes(file.state) &&
-                sources.has(file.relativeKey)
-        );
-        let next = 0;
-        const worker = async () => {
-            while (next < todo.length && !signal.aborted) {
-                const file = todo[next++];
-                try {
-                    file.fingerprint = await this.fingerprint(
-                        await sources.get(file.relativeKey)!.getFile()
-                    );
-                } catch {
-                    // Left without one: compared by size only.
-                }
-            }
-        };
-        await Promise.all(
-            Array.from({ length: Math.min(FINGERPRINT_WORKERS, todo.length) }, worker)
-        );
-        this.persist(item);
+    private async recordFingerprint(
+        item: TransferItem,
+        file: TransferFile,
+        blob: Blob
+    ): Promise<void> {
+        if (file.fingerprint || this.fingerprinted.has(file)) return;
+        this.fingerprinted.add(file);
+        try {
+            file.fingerprint = await this.fingerprint(blob);
+            this.persist(item);
+        } catch {
+            // Left without one: compared by size only.
+        }
     }
 
     private filesMissingSource(item: TransferItem): TransferFile[] {
@@ -710,7 +699,6 @@ export class TransferEngine {
         const driveCount = this.drives.get(item.id) ?? 0;
         this.drives.set(item.id, driveCount + 1);
         const resumed = driveCount > 0 || item.files.some((file) => file.fileId);
-        await this.recordFingerprints(item, signal);
         if (!item.skipFailed) {
             item.files.forEach((file) => {
                 if (file.state === "failed" && !file.changed) file.state = "pending";
@@ -1114,6 +1102,10 @@ export class TransferEngine {
             try {
                 const blob = await source.getFile();
                 if (blob.size !== part.file.sizeBytes) throw new ChangedFileError();
+                // Once per file, before its first part goes out; later parts do not wait for it.
+                if (!part.file.fingerprint && !this.fingerprinted.has(part.file)) {
+                    await this.recordFingerprint(item, part.file, blob);
+                }
                 await this.deps.putPart(url, blob.slice(part.start, part.start + part.length), {
                     signal,
                     onProgress: (loaded) => {

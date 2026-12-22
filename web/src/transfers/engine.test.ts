@@ -790,6 +790,11 @@ describe("TransferEngine what counts as a changed file (S6-D15)", () => {
             files: [fileSource("a.bin", 100, 5, "same"), fileSource("b.bin", 50, 7)],
         });
         await until(() => itemOf(first.store).state === "active", "active");
+        // Each file is fingerprinted when its first part goes out.
+        await until(
+            () => itemOf(first.store).files.every((file: any) => !!file.fingerprint),
+            "fingerprints"
+        );
         await first.persistence.flushNow();
         const records = await first.backend.all();
         if (!fingerprints) {
@@ -849,5 +854,87 @@ describe("TransferEngine what counts as a changed file (S6-D15)", () => {
         const text = JSON.stringify(await second.backend.all());
         expect(text).toContain("fp:100:same");
         expect(text).not.toMatch(/X-Amz|https?:|Bearer/);
+    });
+});
+
+describe("TransferEngine fingerprints one file at a time (S6-D16)", () => {
+    it("starts sending the first file before the other files are fingerprinted", async () => {
+        const server = fakeServer();
+        let fingerprinted = 0;
+        let atFirstPut = -1;
+        const { engine, store } = buildEngine(server, {
+            fingerprint: async (blob: Blob) => {
+                fingerprinted += 1;
+                return `fp:${blob.size}`;
+            },
+            putPart: async (url, body) => {
+                if (atFirstPut < 0) atFirstPut = fingerprinted;
+                server.sent.push({ url, size: body.size });
+            },
+        });
+        const files = Array.from({ length: 1000 }, (_v, i) => fileSource(`q/${i}.bin`, 10));
+        await engine.enqueue({ ...target, files });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        // At the first byte sent, only the files being sent had been fingerprinted: a handful, not the queue.
+        expect(atFirstPut).toBeGreaterThan(0);
+        expect(atFirstPut).toBeLessThanOrEqual(8);
+        // Every file got its fingerprint by the time it went out.
+        expect(fingerprinted).toBe(1000);
+        expect(itemOf(store).files.every((file: any) => !!file.fingerprint)).toBe(true);
+    });
+
+    it("fingerprints a file once, not once per part", async () => {
+        const server = fakeServer();
+        let fingerprinted = 0;
+        const { engine, store } = buildEngine(server, {
+            fingerprint: async (blob: Blob) => {
+                fingerprinted += 1;
+                return `fp:${blob.size}`;
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("big.bin", PART * 4 + 1)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(fingerprinted).toBe(1);
+    });
+
+    it("sends a file whose fingerprint cannot be taken, and compares it by size only", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server, {
+            fingerprint: async () => {
+                throw new Error("no crypto here");
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 10)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(itemOf(store).files[0].fingerprint).toBeUndefined();
+    });
+
+    it("hashes only the file being matched when files are chosen again", async () => {
+        const server = fakeServer();
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({
+            ...target,
+            files: Array.from({ length: 20 }, (_v, i) => fileSource(`m/${i}.bin`, 10, 5, "same")),
+        });
+        await until(
+            () => itemOf(first.store).files.filter((file: any) => file.fingerprint).length >= 4,
+            "some fingerprints"
+        );
+        await first.persistence.flushNow();
+        const records = await first.backend.all();
+        let hashed = 0;
+        const second = buildEngine(server, {
+            fingerprint: async (blob: Blob) => {
+                hashed += 1;
+                return `fp:${blob.size}:${(blob as { tag?: string }).tag ?? ""}`;
+            },
+        });
+        await second.backend.putMany(records);
+        await second.engine.init();
+        await until(() => itemOf(second.store).canResume === true, "canResume");
+        // Only one of the 20 files is chosen again: only that one is hashed.
+        second.engine.reselect(itemOf(second.store).id, [fileSource("m/0.bin", 10, 99, "same")]);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(hashed).toBeLessThanOrEqual(1);
     });
 });
