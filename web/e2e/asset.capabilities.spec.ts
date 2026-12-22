@@ -164,7 +164,7 @@ test.describe("Asset capabilities", () => {
             .poll(() => assetCapabilities(scratch.api, scratch.databaseId, assetId))
             .toContain(cap!.id);
 
-        // The detail pane shows it read-only, by its label.
+        // The asset heading shows it as a badge, by its label.
         await expect(page.getByTestId(`capability-readonly-${cap!.id}`)).toContainText(cap!.label);
 
         // Remove it: unticking asks first.
