@@ -95,10 +95,7 @@ export default function SchemaExplorer({
                 >
                     <SpaceBetween size="xs">
                         {onSelectTable && (
-                            <Button
-                                onClick={() => onSelectTable(table.table)}
-                                disabled={selectedTable === table.table}
-                            >
+                            <Button onClick={() => onSelectTable(table.table)}>
                                 Query this table
                             </Button>
                         )}
