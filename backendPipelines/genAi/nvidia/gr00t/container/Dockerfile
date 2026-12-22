@@ -21,6 +21,29 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3.10 python3.10-dev python3.10-distutils python3-pip \
     && rm -rf /var/lib/apt/lists/*
 
+# glibc security update, pinned. Every glibc package the image has installed (dpkg names glibc as its source
+# package), held or not, is upgraded to exactly 2.35-0ubuntu3.19; a held one stops the build, because apt
+# changes no held package under -y. The packages come from one dated Ubuntu snapshot, snapshot.ubuntu.com,
+# jammy-security pocket only (the step reads no other apt source), so two builds of one commit install the same
+# packages, as the named Amazon Linux release does for the Lambda images; the live archive lists only its newest
+# version, so a pin against it would fail once Ubuntu publishes a later one. The checks at the end fail the
+# build if the installed package names changed (the update adds and removes nothing) or if any of those
+# packages is still below the fixed version.
+RUN printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] %s jammy-security main\n' \
+        "https://snapshot.ubuntu.com/ubuntu/20261218T000000Z" > /tmp/vams-glibc-snapshot.list && \
+    pkgs="$(dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${source:Package}\n' | awk 'substr($1, 2, 1) == "i" && $3 == "glibc" {print $2}')" && \
+    test -n "$pkgs" && echo "glibc packages: $pkgs" && \
+    before="$(dpkg-query -W -f='${binary:Package}\n')" && \
+    apt-get -o Dir::Etc::SourceList=/tmp/vams-glibc-snapshot.list -o Dir::Etc::SourceParts=- update && \
+    apt-get -o Dir::Etc::SourceList=/tmp/vams-glibc-snapshot.list -o Dir::Etc::SourceParts=- \
+        install -y --no-install-recommends --only-upgrade $(for p in $pkgs; do echo "$p=2.35-0ubuntu3.19"; done) && \
+    rm -rf /var/lib/apt/lists/* /tmp/vams-glibc-snapshot.list && \
+    { test "$(dpkg-query -W -f='${binary:Package}\n')" = "$before" || { echo "the glibc update changed the installed package names"; exit 1; }; } && \
+    for p in $pkgs; do \
+        v="$(dpkg-query -W -f='${Version}' "$p")"; \
+        dpkg --compare-versions "$v" ge 2.35-0ubuntu3.19 || { echo "$p is $v, below 2.35-0ubuntu3.19"; exit 1; }; \
+    done
+
 # Install AWS CLI v2
 # The installer URL carries the version, so a rebuild installs the CLI this image was built and
 # validated with rather than whatever is current. Override with --build-arg to move it.

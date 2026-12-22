@@ -48,6 +48,7 @@ describe("CodeBuild build triggers", () => {
             "cadStepAgentCodeBuild-construct.ts",
             "catalogImageCodeBuild-construct.ts",
             "cogConvertCodeBuild-construct.ts",
+            "conversion3dBasicNativeCadCodeBuild-construct.ts",
             "coordinateTransformCodeBuild-construct.ts",
             "cosmosCodeBuild-construct.ts",
             "gr00tCodeBuild-construct.ts",
