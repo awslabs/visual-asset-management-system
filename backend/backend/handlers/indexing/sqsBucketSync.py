@@ -39,12 +39,41 @@ from common.s3PathPatterns import (
 from common.s3 import is_object_version_archived, region_routing_s3_client
 from common.bucketRegistrations import (
     REGISTRATION_DUPLICATE_OF_FIELD,
+    SOURCE_RUNTIME,
+    STATE_ACTIVE,
     active_registrations,
     database_id_reserved_on,
     find_registration,
+    is_retired,
+    location_prefix,
+    location_registration,
     primary_bucket_id,
+    registration_source,
+    registration_state,
     same_registration,
 )
+from common.runtimeBucketEvents import (
+    DROP_DELETED,
+    DROP_DISABLED,
+    DROP_NO_REGISTRATION,
+    DROP_OTHER_PATH,
+    DROP_PENDING,
+    DROP_RETIRED,
+    DROP_RUNTIME_REGISTRATION,
+    DROP_STATIC_REGISTRATION,
+    DROP_VALIDATION_PROBE,
+    DROPPED_METRIC,
+    INGEST_PATH_FIELD,
+    INGEST_PATH_RUNTIME,
+    INGEST_PATH_STATIC,
+    PROBE_CREATED_FIELD,
+    PROBE_DELETED_FIELD,
+    probe_entry,
+    probe_update,
+    runtime_registration_enabled,
+    validation_probe_run_id,
+)
+from common.s3EventBridge import normalize_sqs_event
 from common.indexerEvents import BUCKET_ID_STAMP_FIELD
 from common.vamsObjectTags import emit_bucket_sync_count, tag_synced_version, tagging_enabled
 from models.common import AssetLocationInUseError, VAMSGeneralErrorResponse
@@ -190,6 +219,68 @@ class SimpleCache:
 s3_buckets_cache = SimpleCache()  # Cache for S3 asset buckets table
 database_cache = SimpleCache()    # Cache for database lookups
 asset_cache = SimpleCache()       # Cache for asset lookups
+
+
+#######################
+# Ingest path (static or run time)
+#######################
+
+def ingest_path() -> str:
+    """This function's ingest path (common.runtimeBucketEvents): static when it is deployed for one
+    registration of the configuration (ASSET_BUCKET_NAME set), run time when it serves the registrations
+    added at run time."""
+    return INGEST_PATH_STATIC if asset_bucket_name else INGEST_PATH_RUNTIME
+
+
+def guards_ingest_paths() -> bool:
+    """Whether this function keeps to its own source and marks the sync ledger with its path: always on
+    the run-time path, and on the static path when run-time registration is on in this deployment (with
+    it off no run-time row or run-time path exists, and the static path works exactly as before)."""
+    return not asset_bucket_name or runtime_registration_enabled()
+
+
+# Records dropped in the current invocation, by reason (one summary log line and one count per reason at
+# the end of the invocation), and the buckets whose registrations were read fresh in it.
+_dropped_records: Dict[str, int] = {}
+_fresh_bucket_reads: set = set()
+
+
+def _start_invocation() -> None:
+    _dropped_records.clear()
+    _fresh_bucket_reads.clear()
+
+
+def count_dropped(reason: str, count: int = 1) -> None:
+    """Count a record this function drops: not processed and not forwarded to the indexers."""
+    if count > 0:
+        _dropped_records[reason] = _dropped_records.get(reason, 0) + count
+
+
+def _report_dropped(handler: str) -> None:
+    """One log line and one embedded-metric count per reason for the records dropped in this invocation."""
+    if not _dropped_records:
+        return
+    total = sum(_dropped_records.values())
+    summary = ", ".join(f"{reason} {count}" for reason, count in sorted(_dropped_records.items()))
+    logger.info(f"{handler}: dropped {total} record(s) on the {ingest_path()} ingest path: {summary}")
+    for reason, count in sorted(_dropped_records.items()):
+        emit_bucket_sync_count(DROPPED_METRIC, reason, count=count)
+    _dropped_records.clear()
+
+
+def runtime_drop_reason(row: Optional[Dict]) -> str:
+    """Why the run-time path drops a record of this registration row ('' when it processes it): it
+    processes only run-time rows that are active."""
+    if not row:
+        return DROP_NO_REGISTRATION
+    if registration_source(row) != SOURCE_RUNTIME:
+        return DROP_RETIRED if is_retired(row) else DROP_STATIC_REGISTRATION
+    if is_retired(row):
+        return DROP_DELETED
+    state = registration_state(row)
+    if state == STATE_ACTIVE:
+        return ""
+    return DROP_DISABLED if state == "disabled" else DROP_PENDING
 
 # Cached in place of a database id when a bucket's auto-generated database is archived, so a repeated
 # miss is served from the cache (None is what the cache returns for "not cached").
@@ -651,7 +742,10 @@ def get_bucket_id(bucket_name: str, prefix: str) -> Optional[str]:
         # A retired row (its registration left the configuration) answers no lookup, and a row that
         # duplicates another comes after it, so the registration that answers is the same on every
         # call.
-        registrations = active_registrations(items)
+        # A configuration row answers before a run-time row of the same pair (one can exist next to it until
+        # the next deploy adopts it), so the static path reads its own row.
+        registrations = sorted(active_registrations(items),
+                               key=lambda row: 1 if registration_source(row) == SOURCE_RUNTIME else 0)
         if registrations:
             primaries = [r for r in registrations if not r.get(REGISTRATION_DUPLICATE_OF_FIELD)]
             if len(primaries) > 1:
@@ -695,6 +789,105 @@ def registrations_of_bucket_name(bucket_name: str) -> List[Dict]:
         return []
     s3_buckets_cache.set(cache_key, rows)
     return rows
+
+
+def _bucket_rows_or_redrive(bucket_name: str, fresh: bool = False) -> Tuple[List[Dict], bool]:
+    """Every registration row of one bucket for the run-time path, and whether they came from the cache.
+    `fresh` reads the table even when the cache holds the rows. A read that fails raises RecordRedrive:
+    the run-time path drops a record it finds no active row for, so a guess would lose the record."""
+    cache_key = f"registrations:{bucket_name}"
+    if not fresh:
+        cached = s3_buckets_cache.get(cache_key)
+        if cached is not None:
+            return cached, True
+    try:
+        table = dynamodb.Table(s3_asset_buckets_table)
+        query_kwargs = {'IndexName': "bucketNameGSI", 'KeyConditionExpression': Key('bucketName').eq(bucket_name)}
+        rows = []
+        while True:
+            response = table.query(**query_kwargs)
+            rows.extend(response.get('Items', []))
+            if 'LastEvaluatedKey' not in response:
+                break
+            query_kwargs['ExclusiveStartKey'] = response['LastEvaluatedKey']
+    except Exception as e:
+        logger.error(f"Could not read the registrations of bucket {bucket_name}; the record is redriven: "
+                     f"{type(e).__name__}")
+        raise RecordRedrive(f"Could not read the registrations of bucket {bucket_name}")
+    s3_buckets_cache.set(cache_key, rows)
+    return rows, False
+
+
+def runtime_registration(bucket_name: str, object_key: str) -> Tuple[Optional[Dict], str]:
+    """The registration row an object belongs to on the run-time path and why it is dropped: `(row, '')`
+    for an active run-time row, `(row or None, reason)` otherwise (common.runtimeBucketEvents). A drop
+    decided from cached rows is checked once per invocation and bucket against a fresh read, so a
+    registration enabled, adopted or revived while the container was warm is seen at once."""
+    rows, cached = _bucket_rows_or_redrive(bucket_name)
+    row = location_registration(bucket_name, object_key, rows)
+    reason = runtime_drop_reason(row)
+    if reason and cached and bucket_name not in _fresh_bucket_reads:
+        _fresh_bucket_reads.add(bucket_name)
+        rows, _ = _bucket_rows_or_redrive(bucket_name, fresh=True)
+        row = location_registration(bucket_name, object_key, rows)
+        reason = runtime_drop_reason(row)
+    if row and not reason and row.get('bucketId'):
+        s3_buckets_cache.set(f"{row['bucketId']}:versioning", row.get('isVersioningEnabled', False))
+        s3_buckets_cache.set(f"bucket_info:{row['bucketId']}", row)
+    return row, reason
+
+
+def static_path_registration(bucket_name: str, prefix: str, bucket_id: str,
+                             row: Optional[Dict]) -> Tuple[Optional[Dict], str]:
+    """The static path's registration row for its own bucket and prefix, with its bucketId: `row` when it
+    is a configuration row, else read again past the cache (a row adopted while the container was warm),
+    and (None, '') when the pair's row is still a run-time row, whose records the run-time path serves."""
+    if registration_source(row) != SOURCE_RUNTIME:
+        return row, bucket_id
+    trimmed = (prefix or '').rstrip('/')
+    s3_buckets_cache.delete(f"{bucket_name}:{trimmed}/" if trimmed else f"{bucket_name}:/")
+    s3_buckets_cache.delete(f"bucket_info:{bucket_id}")
+    fresh_id = get_bucket_id(bucket_name, prefix)
+    fresh_row = registration_row(fresh_id) if fresh_id else None
+    if fresh_row and registration_source(fresh_row) != SOURCE_RUNTIME:
+        return fresh_row, fresh_id
+    return None, ''
+
+
+def pair_has_runtime_row(bucket_name: str, prefix: str) -> bool:
+    """Whether a run-time registration row (in any state) exists for this bucket and prefix. The static
+    path asks only when the pair has no active row; a read that fails answers False (the record is then
+    handled as before)."""
+    try:
+        response = dynamodb.Table(s3_asset_buckets_table).query(
+            IndexName="bucketNameGSI",
+            KeyConditionExpression=Key('bucketName').eq(bucket_name) & Key('baseAssetsPrefix').eq(
+                location_prefix(prefix)))
+        items = response.get('Items') if isinstance(response, dict) else None
+    except Exception as e:
+        logger.warning(f"Could not read the registrations of bucket {bucket_name}: {type(e).__name__}")
+        return False
+    return any(isinstance(item, dict) and registration_source(item) == SOURCE_RUNTIME for item in items or [])
+
+
+def record_validation_probe(row: Dict, run_id: str, record: Dict, field: str) -> bool:
+    """Record a validation probe event on its registration row (common.runtimeBucketEvents.probe_update).
+    A row whose current run is another one is left as it is (False). A write that fails otherwise raises
+    RecordRedrive, so the probe is received again within the run's wait."""
+    if not run_id:
+        return False
+    try:
+        dynamodb.Table(s3_asset_buckets_table).update_item(
+            **probe_update(row, "bucketName:baseAssetsPrefix", run_id, field,
+                           probe_entry(record, utc_now().isoformat() + "Z")))
+        return True
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            logger.info(f"Validation probe of run {run_id} on registration {row.get('bucketId')} is not the "
+                        "row's current run; not recorded")
+            return False
+        logger.error(f"Validation probe of run {run_id} could not be recorded: {type(e).__name__}")
+        raise RecordRedrive(f"Validation probe of run {run_id} not recorded")
 
 
 def registration_for_key(bucket_name: str, object_key: str) -> Optional[Dict]:
@@ -2128,10 +2321,19 @@ def split_event_to_size(event: Dict, limit: int) -> List[Dict]:
             + split_event_to_size({**event, 'Records': records[middle:]}, limit))
 
 
-def registration_stamp() -> Dict[str, str]:
+def registration_stamp(registration: Optional[Dict] = None) -> Dict[str, str]:
     """The registration this function serves, stamped on every message it forwards: its bucket name
     and prefix as configured, and its bucketId when the registration can be read (cached). A message
-    without the bucketId is still forwarded, as from an earlier release."""
+    without the bucketId is still forwarded, as from an earlier release. The run-time path, which serves
+    many registrations, forwards each message for one `registration` (its row) and stamps that one."""
+    if registration is not None:
+        stamp = {
+            "ASSET_BUCKET_NAME": registration.get("bucketName"),
+            "ASSET_BUCKET_PREFIX": normalize_base_prefix(registration.get("baseAssetsPrefix")) or "/",
+        }
+        if registration.get("bucketId"):
+            stamp[BUCKET_ID_STAMP_FIELD] = registration["bucketId"]
+        return stamp
     stamp = {
         "ASSET_BUCKET_NAME": asset_bucket_name,
         "ASSET_BUCKET_PREFIX": asset_bucket_prefix,
@@ -2145,12 +2347,14 @@ def registration_stamp() -> Dict[str, str]:
     return stamp
 
 
-def publish_to_file_indexer_sns(event):
+def publish_to_file_indexer_sns(event, registration: Optional[Dict] = None):
     """
     Publish S3 event to file indexer SNS topic for downstream processing.
     
     Args:
         event: The S3 event to publish
+        registration: The registration row stamped on the message (registration_stamp); None for this
+            function's own
 
     Returns:
         bool: True when the event reached the topic or no topic is configured; False when the
@@ -2163,7 +2367,7 @@ def publish_to_file_indexer_sns(event):
         
         # Prepare payload for indexing: the registration's name and prefix (to split keys) and its
         # bucketId (the identity consumers verify an owner against).
-        event.update(registration_stamp())
+        event.update(registration_stamp(registration))
         
         # Publish to SNS topic, split by message when the records would exceed one message
         for part in split_event_to_size(event, SNS_MESSAGE_MAX_BYTES - PUBLISH_SIZE_MARGIN_BYTES):
@@ -2193,7 +2397,7 @@ def _refused_put_events_entry(response):
             return entry
     return None
 
-def publish_to_orchestration_bus(successful_records):
+def publish_to_orchestration_bus(successful_records, registration: Optional[Dict] = None):
     """Publish an asset.file.uploaded event to the VAMS orchestration EventBridge bus (Phase 2
     fileUpload trigger delivery). A standing rule on the bus routes these to the SQS buffer the
     workflowTriggerDispatch lambda consumes.
@@ -2218,7 +2422,7 @@ def publish_to_orchestration_bus(successful_records):
         if not publishable_records:
             return
         parts = split_event_to_size(
-            {"Records": publishable_records, **registration_stamp()},
+            {"Records": publishable_records, **registration_stamp(registration)},
             EVENTBRIDGE_ENTRY_MAX_BYTES - PUBLISH_SIZE_MARGIN_BYTES,
         )
         for detail in parts:
@@ -2308,6 +2512,10 @@ def build_history_record(database_id, asset_id, relative_file_path, version_id,
     return record
 
 
+LEDGER_WRITTEN = "written"
+LEDGER_OTHER_PATH = "otherIngestPath"
+
+
 def write_file_version_history(database_id, asset_id, relative_file_path, version_id,
                                s3_metadata, s3_last_modified, etag=None, size=None, resolved_by=None,
                                vams_tags=None):
@@ -2315,7 +2523,10 @@ def write_file_version_history(database_id, asset_id, relative_file_path, versio
 
     Best-effort: no-op when the table is not configured, and never raises -- a
     history-write failure must not break the bucket sync / indexing flow. The
-    put_item overwrites the same PK+SK (last-write-wins, idempotent on re-sync).
+    put_item overwrites the same PK+SK (last-write-wins, idempotent on re-sync), except
+    a version the other ingest path already wrote (see the body). Returns LEDGER_WRITTEN,
+    LEDGER_OTHER_PATH (that version came on the other path: the caller drops the record),
+    or None (no row written).
 
     A relocated version (`VAMS_CHANGE_SOURCE_RELOCATION_VALUES`) gets no row here: its writer moves the
     row of the version it was copied from to it, with that version's provenance and a `relocatedBy` mark,
@@ -2323,20 +2534,41 @@ def write_file_version_history(database_id, asset_id, relative_file_path, versio
     that provenance or make the writer's move find its target taken.
     """
     if not asset_file_version_history_table:
-        return
+        return None
     if (s3_metadata or {}).get(VAMS_CHANGE_SOURCE_METADATA_KEY) in VAMS_CHANGE_SOURCE_RELOCATION_VALUES:
         logger.info(f"No history row written for {asset_id}/{relative_file_path} version {version_id}: a "
                     "relocated version keeps the row its writer moved to it")
-        return
+        return None
     try:
         record = build_history_record(
             database_id, asset_id, relative_file_path, version_id,
             s3_metadata, s3_last_modified, etag=etag, size=size, resolved_by=resolved_by,
             vams_tags=vams_tags,
         )
-        asset_file_version_history_table.put_item(Item=record)
+        # The row names the ingest path that wrote it. A version (a real version id) that already arrived
+        # on the other path is not written again: while a registration moves between the configuration and
+        # run time both paths can deliver one version, and the second delivery is then dropped. A row with
+        # no path (written by VAMS for its own change, or by an earlier release) and a redelivery on this
+        # path are written as before.
+        path = ingest_path()
+        put_kwargs = {"Item": record}
+        if guards_ingest_paths():
+            record[INGEST_PATH_FIELD] = path
+        if guards_ingest_paths() and record.get("versionId") and record["versionId"] != "null":
+            put_kwargs["ConditionExpression"] = "attribute_not_exists(#path) OR #path = :path"
+            put_kwargs["ExpressionAttributeNames"] = {"#path": INGEST_PATH_FIELD}
+            put_kwargs["ExpressionAttributeValues"] = {":path": path}
+        asset_file_version_history_table.put_item(**put_kwargs)
+        return LEDGER_WRITTEN
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            logger.info(f"Version {version_id} of {asset_id}/{relative_file_path} already arrived on the other "
+                        "ingest path; not processed again")
+            return LEDGER_OTHER_PATH
+        logger.exception(f"Failed writing file version history for {asset_id}/{relative_file_path}: {e}")
     except Exception as e:
         logger.exception(f"Failed writing file version history for {asset_id}/{relative_file_path}: {e}")
+    return None
 
 
 def build_delete_marker_history_record(database_id, asset_id, relative_file_path, marker_version_id,
@@ -2574,10 +2806,28 @@ def split_import_requests(event) -> Tuple[Dict, List[Tuple[str, Dict]]]:
     return {**event, "Records": kept}, requests
 
 
+def serves_registration(registration: Optional[Dict]) -> bool:
+    """Whether this function serves a registration row: the static path its configured bucket and prefix
+    (a configuration row), the run-time path any active run-time row."""
+    if asset_bucket_name:
+        return (registration_source(registration) != SOURCE_RUNTIME
+                and normalize_base_prefix((registration or {}).get("baseAssetsPrefix"))
+                == normalize_base_prefix(asset_bucket_prefix))
+    return not runtime_drop_reason(registration)
+
+
+def registration_base_prefix(registration: Optional[Dict]) -> str:
+    """The base prefix keys of a registration this function serves are read under: the configured prefix on
+    the static path, the row's own on the run-time path (normalized; '' for the bucket root)."""
+    if asset_bucket_name:
+        return normalize_base_prefix(asset_bucket_prefix)
+    return normalize_base_prefix((registration or {}).get("baseAssetsPrefix"))
+
+
 def validate_import_request(request: Dict) -> Tuple[Optional[Dict], str]:
-    """`(asset row, '')` when an import request names a live asset of this function's registration
-    whose stored location is the request's location, in the request's bucket; `(None, reason)`
-    otherwise. Nothing in the request is trusted beyond the asset it names."""
+    """`(asset row, '')` when an import request names a live asset of a registration this function serves
+    (serves_registration) whose stored location is the request's location, in the request's bucket;
+    `(None, reason)` otherwise. Nothing in the request is trusted beyond the asset it names."""
     if not isinstance(request, dict):
         return None, "not an object"
     owner = request.get("owner") if isinstance(request.get("owner"), dict) else {}
@@ -2596,11 +2846,9 @@ def validate_import_request(request: Dict) -> Tuple[Optional[Dict], str]:
     if str(row.get("bucketId") or "") != bucket_id:
         return None, f"asset {asset_id} is not in registration {bucket_id}"
     registration = get_bucket_info_from_bucket_id(bucket_id) or {}
-    if registration.get("bucketName") != bucket or (
-            normalize_base_prefix(registration.get("baseAssetsPrefix"))
-            != normalize_base_prefix(asset_bucket_prefix)):
+    if registration.get("bucketName") != bucket or not serves_registration(registration):
         return None, f"registration {bucket_id} is not this function's registration"
-    stored = asset_location_of(row, normalize_base_prefix(asset_bucket_prefix), asset_id)
+    stored = asset_location_of(row, registration_base_prefix(registration), asset_id)
     if not stored or stored != normalize_location(location):
         return None, f"location {location} is not asset {asset_id}'s stored location"
     return row, ""
@@ -2620,7 +2868,8 @@ def continue_import(request: Dict) -> int:
         update_asset_type(owner["bucketId"], owner["assetId"], request["bucket"], location, asset_data=row)
     return import_folder(request["bucket"], location, import_owner_of(owner["databaseId"], owner["assetId"],
                                                                          owner["bucketId"]),
-                         normalize_base_prefix(asset_bucket_prefix),
+                         registration_base_prefix(None if asset_bucket_name
+                                                  else get_bucket_info_from_bucket_id(owner["bucketId"])),
                          key_marker=request.get("keyMarker"), version_id_marker=request.get("versionIdMarker"))
 
 
@@ -2762,7 +3011,8 @@ def process_imported_record(record: Dict, bucket_name: str, object_key: str, pre
 
 def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                       receive_count: Optional[int] = None,
-                      owner_rows: Optional[Dict] = None) -> Tuple[bool, bool, str]:
+                      owner_rows: Optional[Dict] = None,
+                      registration_out: Optional[Dict] = None) -> Tuple[bool, bool, str]:
     """
     Process a single S3 record
     
@@ -2846,20 +3096,43 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
         # resolves bucket details independently via the object's S3 metadata.
         # A function deployed for one registration reads it by its configured bucket and prefix; one
         # that serves any registration finds it by bucket name and the longest prefix holding the key.
+        # The run-time path (no ASSET_BUCKET_NAME) processes only the active run-time registrations: every
+        # other record is dropped and counted, not forwarded, and a validation probe is recorded on its row.
         registration = None
         if asset_bucket_name:
             bucket_id = get_bucket_id(bucket_name, prefix)
         else:
-            registration = registration_for_key(bucket_name, object_key)
-            bucket_id = (registration or {}).get('bucketId')
-            if bucket_id:
-                prefix = normalize_base_prefix(registration.get('baseAssetsPrefix')) or "/"
+            registration, drop_reason = runtime_registration(bucket_name, object_key)
+            if registration and registration_source(registration) == SOURCE_RUNTIME \
+                    and not is_retired(registration):
+                run_id = validation_probe_run_id(registration, object_key)
+                if run_id is not None:
+                    record_validation_probe(registration, run_id, record, PROBE_CREATED_FIELD)
+                    count_dropped(DROP_VALIDATION_PROBE)
+                    return True, False, f"Validation probe {object_key} recorded"
+            if drop_reason:
+                count_dropped(drop_reason)
+                return True, False, f"No active run-time registration holds {object_key} ({drop_reason})"
+            bucket_id = registration.get('bucketId')
+            prefix = normalize_base_prefix(registration.get('baseAssetsPrefix')) or "/"
+            if registration_out is not None:
+                registration_out.update(registration)
         if not bucket_id:
+            if asset_bucket_name and guards_ingest_paths() and pair_has_runtime_row(bucket_name, prefix):
+                count_dropped(DROP_RUNTIME_REGISTRATION)
+                return True, False, f"Bucket {bucket_name} prefix {prefix} is a run-time registration"
             logger.info(f"No bucket ID found for {bucket_name} with prefix {prefix}, skipping processing but forwarding to indexers")
             return False, True, f"No bucket ID found for {bucket_name} with prefix {prefix}"
         # The registration row carries the layout and the direct-write settings (#1979). A read that fails
         # redrives the record (registration_row).
         registration = registration or registration_row(bucket_id) or {}
+        if asset_bucket_name and guards_ingest_paths():
+            # The static path serves configuration rows only: a run-time row of its pair (before the deploy
+            # that adopts it, or revived at run time) belongs to the run-time path.
+            registration, bucket_id = static_path_registration(bucket_name, prefix, bucket_id, registration)
+            if registration is None:
+                count_dropped(DROP_RUNTIME_REGISTRATION)
+                return True, False, f"Bucket {bucket_name} prefix {prefix} is a run-time registration"
         database_layout = names_database(registration)
 
         # Extract asset ID from the object key. Failure to extract or validate an
@@ -3263,6 +3536,7 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
         # ledger entry (best-effort; never fails the sync). Skip folder markers (no version/content).
         # head_object returns 'null' for VersionId on buckets without versioning.
         object_metadata = None
+        ledger = None
         if not object_key.endswith('/'):
             try:
                 event_version_id = (record['s3'].get('object') or {}).get('versionId')
@@ -3275,7 +3549,7 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                 version_id = head.get('VersionId') or event_version_id or 'null'
                 tags = tag_version(owner_bucket_id, bucket_name, object_key, version_id,
                                    database_id_to_use, owner_asset_id)
-                write_file_version_history(
+                ledger = write_file_version_history(
                     database_id_to_use,
                     owner_asset_id,
                     relative_path,
@@ -3289,6 +3563,12 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                 )
             except Exception as e:
                 logger.exception(f"History write skipped for {object_key}: {e}")
+
+        # 5'. The version already arrived on the other ingest path, which forwarded it: dropped here, so the
+        # indexers, the fileUpload triggers and the sync audit record see it once.
+        if ledger == LEDGER_OTHER_PATH:
+            count_dropped(DROP_OTHER_PATH)
+            return True, False, f"{object_key} already arrived on the other ingest path"
 
         # 6. Check if object key ends with '/' (folder marker) - process but skip indexing
         if object_key.endswith('/'):
@@ -3308,7 +3588,7 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
         # OpenSearch and other registered indexers can reconcile independently.
         return False, True, f"Error processing S3 record."
 
-def on_storage_event_created(event, bindings=None, receive_counts=None, redrives=None):
+def on_storage_event_created(event, bindings=None, receive_counts=None, redrives=None, registrations=None):
     """
     Process S3 storage events for created files
     
@@ -3326,6 +3606,8 @@ def on_storage_event_created(event, bindings=None, receive_counts=None, redrives
         bindings: Filled with each forwarded record's `vamsBinding`, by `record_identity`
         receive_counts: The SQS receive count of each record, by `record_identity`
         redrives: Filled with (record, visibility timeout) for each record to receive again
+        registrations: Filled with the registration row of each forwarded record on the run-time path,
+            by `record_identity` (the stamp of the message that forwards it)
         
     Returns:
         tuple: (success_status, successful_records) where success_status is a boolean
@@ -3354,10 +3636,12 @@ def on_storage_event_created(event, bindings=None, receive_counts=None, redrives
         try:
             # Process the S3 record - now returns (success, should_index, message)
             binding = {}
+            resolved = {}
             receive_count = (receive_counts or {}).get(record_identity(record))
             try:
                 success, should_index, message = process_s3_record(
-                    record, binding_out=binding, receive_count=receive_count, owner_rows=owner_rows)
+                    record, binding_out=binding, receive_count=receive_count, owner_rows=owner_rows,
+                    registration_out=resolved)
             except RecordRedrive as redrive:
                 if redrives is None:
                     error_count += 1
@@ -3368,6 +3652,8 @@ def on_storage_event_created(event, bindings=None, receive_counts=None, redrives
                 continue
             if should_index and binding and bindings is not None:
                 bindings[record_identity(record)] = binding
+            if should_index and resolved and registrations is not None:
+                registrations[record_identity(record)] = resolved
 
             # Forward to the indexers whenever should_index is True — even when
             # VAMS-side processing failed or was skipped — so OpenSearch and other
@@ -3661,6 +3947,13 @@ def lambda_handler_created(event, context):
     redrives = []
     global _time_left_ms
     _time_left_ms = getattr(context, "get_remaining_time_in_millis", None)
+    _start_invocation()
+
+    # An Amazon S3 event delivered through EventBridge (the run-time queues) is read as an S3 event
+    # notification from here on; one this function cannot read is dropped.
+    event, unreadable = normalize_sqs_event(event)
+    for reason, count in unreadable.items():
+        count_dropped(reason, count)
 
     # Continuations of a folder import listing carry no S3 records.
     event, import_requests = split_import_requests(event)
@@ -3671,6 +3964,7 @@ def lambda_handler_created(event, context):
             logger.exception(f"Import listing could not continue: {e}")
             failures.append({"itemIdentifier": message_id})
     if not event.get("Records"):
+        _report_dropped("lambda_handler_created")
         return with_batch_item_failures({}, event, failures)
 
     try:
@@ -3681,9 +3975,10 @@ def lambda_handler_created(event, context):
         if parsed_event.get('Records'):
             # Process the storage event and get success status and indexable records
             bindings = {}
+            registrations = {}
             success, successful_records = on_storage_event_created(
                 parsed_event, bindings=bindings, receive_counts=receive_counts_by_record(event),
-                redrives=redrives)
+                redrives=redrives, registrations=registrations)
 
             if not success:
                 logger.warning("Hard errors encountered during storage event processing")
@@ -3692,26 +3987,8 @@ def lambda_handler_created(event, context):
             # elsewhere in the batch — withholding them would leave OpenSearch and
             # other registered indexers out of sync.
             if successful_records:
-                # Build filtered event preserving original structure
-                filtered_event = build_filtered_event(event, successful_records, bindings)
-
-                if filtered_event:
-                    logger.info(f"Publishing {len(successful_records)} records to file indexer SNS")
-                    if publish_to_file_indexer_sns(filtered_event):
-                        # Publish to the orchestration EventBridge bus for the fileUpload trigger
-                        # dispatcher. Pass the flat S3 records so a clean detail is published.
-                        triggering = [with_binding(r, bindings) for r in successful_records
-                                      if IMPORTED_FILES_START_UPLOAD_WORKFLOWS or not r.get(IMPORT_RECORD_FIELD)]
-                        if triggering:
-                            publish_to_orchestration_bus(triggering)
-                    else:
-                        # The indexers never saw these records, so their messages are redriven.
-                        # The trigger is published by the delivery that reaches the topic, so a
-                        # file fires its fileUpload trigger once rather than once per delivery.
-                        failures = failures + all_batch_item_failures(filtered_event)
-                else:
-                    logger.error("Indexable records could not be matched to their messages; reporting the batch for redrive")
-                    failures = failures + all_batch_item_failures(event)
+                for registration, records in forwarding_groups(successful_records, registrations):
+                    failures = failures + forward_created_records(event, records, bindings, registration)
             else:
                 logger.info("No records to publish, skipping file indexer SNS publish")
         else:
@@ -3721,7 +3998,50 @@ def lambda_handler_created(event, context):
         # Which records reached the indexers is unknown, so every message is redriven.
         failures = failures + all_batch_item_failures(event)
 
+    _report_dropped("lambda_handler_created")
     return with_batch_item_failures({}, event, merge_failures(failures, redrive_failures(event, redrives)))
+
+
+def forwarding_groups(records: List[Dict], registrations: Optional[Dict]) -> List[Tuple[Optional[Dict], List[Dict]]]:
+    """The records to forward, grouped by the registration stamped on their message. The static path forwards
+    one group under its own registration (None). The run-time path forwards one group per registration it
+    resolved (bucketId); a record it resolved none for is dropped (counted), as it serves only active
+    run-time registrations."""
+    if asset_bucket_name:
+        return [(None, records)] if records else []
+    groups: Dict[str, Tuple[Dict, List[Dict]]] = {}
+    for record in records:
+        registration = (registrations or {}).get(record_identity(record))
+        if not registration or not registration.get('bucketId'):
+            count_dropped(DROP_NO_REGISTRATION)
+            continue
+        groups.setdefault(registration['bucketId'], (registration, []))[1].append(record)
+    return list(groups.values())
+
+
+def forward_created_records(event, records: List[Dict], bindings: Dict, registration: Optional[Dict]) -> List[Dict]:
+    """Publish created records to the file indexer topic and, when that succeeded, to the orchestration bus
+    (fileUpload triggers), stamped with `registration` (None: this function's own). Returns the batch item
+    failures of the messages to receive again."""
+    # Build filtered event preserving original structure
+    filtered_event = build_filtered_event(event, records, bindings)
+    if not filtered_event:
+        logger.error("Indexable records could not be matched to their messages; reporting the batch for redrive")
+        return all_batch_item_failures(event)
+    logger.info(f"Publishing {len(records)} records to file indexer SNS")
+    stamp_kwargs = {"registration": registration} if registration is not None else {}
+    if publish_to_file_indexer_sns(filtered_event, **stamp_kwargs):
+        # Publish to the orchestration EventBridge bus for the fileUpload trigger
+        # dispatcher. Pass the flat S3 records so a clean detail is published.
+        triggering = [with_binding(r, bindings) for r in records
+                      if IMPORTED_FILES_START_UPLOAD_WORKFLOWS or not r.get(IMPORT_RECORD_FIELD)]
+        if triggering:
+            publish_to_orchestration_bus(triggering, **stamp_kwargs)
+        return []
+    # The indexers never saw these records, so their messages are redriven.
+    # The trigger is published by the delivery that reaches the topic, so a
+    # file fires its fileUpload trigger once rather than once per delivery.
+    return all_batch_item_failures(filtered_event)
 
 
 @audited_handler
@@ -3753,6 +4073,12 @@ def lambda_handler_deleted(event, context):
     failures = []
     # Records whose registration could not be read: received again, not forwarded in this run.
     redrives = []
+    # The run-time path's registration of each record it forwards (the stamp of its message).
+    record_registrations = {}
+    _start_invocation()
+    event, unreadable = normalize_sqs_event(event)
+    for reason, count in unreadable.items():
+        count_dropped(reason, count)
 
     try:
         # Parse the event to handle different sources
@@ -3803,8 +4129,34 @@ def lambda_handler_deleted(event, context):
                     # Use the configured prefix or empty string
                     prefix = prefix or ""
 
-                    # Get bucket ID
-                    bucket_id = get_bucket_id(bucket_name, prefix)
+                    # Get bucket ID: the static path's configured pair, or on the run-time path the active
+                    # run-time registration whose location holds the key (anything else is dropped, not
+                    # forwarded; a validation probe's delete is recorded on its row).
+                    if asset_bucket_name:
+                        bucket_id = get_bucket_id(bucket_name, prefix)
+                        if not bucket_id and guards_ingest_paths() and pair_has_runtime_row(bucket_name, prefix):
+                            count_dropped(DROP_RUNTIME_REGISTRATION)
+                            continue
+                    else:
+                        try:
+                            runtime_row, drop_reason = runtime_registration(bucket_name, object_key)
+                            probe_run = (validation_probe_run_id(runtime_row, object_key)
+                                         if runtime_row and registration_source(runtime_row) == SOURCE_RUNTIME
+                                         and not is_retired(runtime_row) else None)
+                            if probe_run is not None:
+                                record_validation_probe(runtime_row, probe_run, record, PROBE_DELETED_FIELD)
+                        except RecordRedrive:
+                            redrives.append((record, None))
+                            continue
+                        if probe_run is not None:
+                            count_dropped(DROP_VALIDATION_PROBE)
+                            continue
+                        if drop_reason:
+                            count_dropped(drop_reason)
+                            continue
+                        bucket_id = runtime_row.get('bucketId')
+                        prefix = normalize_base_prefix(runtime_row.get('baseAssetsPrefix'))
+                        record_registrations[record_identity(record)] = runtime_row
                     if not bucket_id:
                         logger.info(f"No bucket ID found for {bucket_name} with prefix {prefix}, skipping cleanup but forwarding to indexers")
                         indexable_records.append(record)
@@ -3815,8 +4167,14 @@ def lambda_handler_deleted(event, context):
                     # fails redrives the record, so its layout is never guessed.
                     try:
                         registration = registration_row(bucket_id) or {}
+                        if asset_bucket_name and guards_ingest_paths():
+                            registration, bucket_id = static_path_registration(bucket_name, prefix, bucket_id,
+                                                                               registration)
                     except RecordRedrive:
                         redrives.append((record, None))
+                        continue
+                    if registration is None:
+                        count_dropped(DROP_RUNTIME_REGISTRATION)
                         continue
                     database_layout = names_database(registration)
                     parsed_key = parse_layout({**registration, 'baseAssetsPrefix': prefix}, object_key) \
@@ -3942,17 +4300,19 @@ def lambda_handler_deleted(event, context):
 
             # Only publish to SNS if we have records to index
             if indexable_records:
-                # Build filtered event preserving original structure
-                filtered_event = build_filtered_event(event, indexable_records, bindings)
+                for registration, group in forwarding_groups(indexable_records, record_registrations):
+                    # Build filtered event preserving original structure
+                    filtered_event = build_filtered_event(event, group, bindings)
 
-                if filtered_event:
-                    logger.info(f"Publishing {len(indexable_records)} deletion records to file indexer SNS")
-                    if not publish_to_file_indexer_sns(filtered_event):
-                        # The indexers never saw these deletes, so their messages are redriven.
-                        failures = all_batch_item_failures(filtered_event)
-                else:
-                    logger.error("Indexable deletion records could not be matched to their messages; reporting the batch for redrive")
-                    failures = all_batch_item_failures(event)
+                    if filtered_event:
+                        logger.info(f"Publishing {len(group)} deletion records to file indexer SNS")
+                        stamp_kwargs = {"registration": registration} if registration is not None else {}
+                        if not publish_to_file_indexer_sns(filtered_event, **stamp_kwargs):
+                            # The indexers never saw these deletes, so their messages are redriven.
+                            failures = failures + all_batch_item_failures(filtered_event)
+                    else:
+                        logger.error("Indexable deletion records could not be matched to their messages; reporting the batch for redrive")
+                        failures = failures + all_batch_item_failures(event)
             else:
                 logger.info("No deletion records to publish, skipping file indexer SNS publish")
         else:
@@ -3962,4 +4322,5 @@ def lambda_handler_deleted(event, context):
         # Which records reached the indexers is unknown, so every message is redriven.
         failures = all_batch_item_failures(event)
 
+    _report_dropped("lambda_handler_deleted")
     return with_batch_item_failures({}, event, merge_failures(failures, redrive_failures(event, redrives)))

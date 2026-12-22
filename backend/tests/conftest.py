@@ -633,6 +633,18 @@ _addon_rn_spec = _s3mk_importlib_util.spec_from_file_location(
 _addon_rn_module = _s3mk_importlib_util.module_from_spec(_addon_rn_spec)
 _addon_rn_spec.loader.exec_module(_addon_rn_module)
 sys.modules['common.addonResourceNames'] = _addon_rn_module
+# s3EventBridge (stdlib only: the EventBridge S3 event in the S3 notification record shape) and
+# runtimeBucketEvents (pure data and helpers over assetLocations and resourceNames, registered above) are
+# imported by bucket sync, the bucket routes and the rules reconcile at load; register the REAL modules.
+for _name in ('s3EventBridge', 'runtimeBucketEvents'):
+    _rbe_spec = _s3mk_importlib_util.spec_from_file_location(
+        'common.' + _name,
+        os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', _name + '.py')
+    )
+    _rbe_module = _s3mk_importlib_util.module_from_spec(_rbe_spec)
+    sys.modules['common.' + _name] = _rbe_module
+    _rbe_spec.loader.exec_module(_rbe_module)
+    setattr(sys.modules['common'], _name, _rbe_module)
 # handlers.assets.assetVersions is imported by assetFiles and metadataService at module load.
 # Create a minimal mock package hierarchy: handlers → handlers.assets → handlers.assets.assetVersions
 if 'handlers' not in sys.modules:

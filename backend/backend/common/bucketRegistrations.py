@@ -163,6 +163,27 @@ def find_registration(bucket_name: str, object_key: str,
         -len(candidate[0]), 1 if candidate[1].get(REGISTRATION_DUPLICATE_OF_FIELD) else 0))[1]
 
 
+def location_registration(bucket_name: str, object_key: str,
+                          rows: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The registration row whose location holds an object of `bucket_name`, in any state: the active row
+    `find_registration` answers when one holds the key, else the row with the longest prefix that holds it
+    whatever its state. At one location a static row comes before a run-time one and a primary before its
+    duplicate. None when no row of the bucket holds the key. A caller uses it to tell why a key has no
+    active registration (pending, disabled, disconnected, another source)."""
+    candidates = []
+    for row in rows or []:
+        prefix = normalize_base_prefix(row.get("baseAssetsPrefix"))
+        if row.get("bucketName") == bucket_name and str(object_key or "").startswith(prefix):
+            candidates.append((prefix, row))
+    if not candidates:
+        return None
+    return min(candidates, key=lambda candidate: (
+        0 if registration_state(candidate[1]) == STATE_ACTIVE else 1,
+        -len(candidate[0]),
+        0 if registration_source(candidate[1]) == SOURCE_STATIC else 1,
+        1 if candidate[1].get(REGISTRATION_DUPLICATE_OF_FIELD) else 0))[1]
+
+
 def bucket_authorization_object(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """The Tier 2 authorization object of a registration row."""
     row = row or {}
