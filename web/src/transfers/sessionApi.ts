@@ -6,6 +6,11 @@
 import { apiClient } from "../services/apiClient";
 import type { CompletionMode, SessionLimits } from "./types";
 import { DEFAULT_LIMITS } from "./types";
+import { ApiPacer, pacedCall } from "./pacing";
+
+/** Every call of the queue goes through this pacer, so the queue never outruns the server's rate. */
+export const apiPacer = new ApiPacer();
+const paced = <T>(call: () => Promise<T>): Promise<T> => pacedCall(apiPacer, call);
 
 /** Every call opts in to pausing on a dead session, so a sign-in lapse never redirects mid-transfer. */
 const OPTIONS = { pauseOnSignIn: true, retryUnavailable: 2 } as const;
@@ -57,6 +62,18 @@ export interface PartUrlsResponse {
     nextToken?: string;
 }
 
+export interface PartUrlsForFilesResponse {
+    files: {
+        fileId: string;
+        urls?: PartUrl[];
+        partSizeBytes?: number;
+        truncated?: boolean;
+        error?: string;
+    }[];
+    pending?: { fileId: string; reason: string }[];
+    expiresInSeconds?: number;
+}
+
 export interface FileView {
     fileId: string;
     relativeKey: string;
@@ -88,28 +105,32 @@ export const sessionApi = {
         completionMode: CompletionMode;
         clientRequestId: string;
     }): Promise<CreateSessionResponse> {
-        return apiClient.post("uploads/sessions", { body, ...OPTIONS });
+        return paced(() => apiClient.post("uploads/sessions", { body, ...OPTIONS }));
     },
 
     get(sessionId: string): Promise<SessionView> {
-        return apiClient.get(base(sessionId), OPTIONS);
+        return paced(() => apiClient.get(base(sessionId), OPTIONS));
     },
 
     registerFiles(
         sessionId: string,
         files: { relativeKey: string; sizeBytes: number; contentType?: string }[]
     ): Promise<{ files: RegisterResult[]; registered: number }> {
-        return apiClient.post(`${base(sessionId)}/files`, { body: { files }, ...OPTIONS });
+        return paced(() =>
+            apiClient.post(`${base(sessionId)}/files`, { body: { files }, ...OPTIONS })
+        );
     },
 
     listFiles(
         sessionId: string,
         nextToken?: string
     ): Promise<{ files: FileView[]; status: string; nextToken?: string }> {
-        return apiClient.get(`${base(sessionId)}/files`, {
-            ...OPTIONS,
-            queryStringParameters: nextToken ? { nextToken } : {},
-        });
+        return paced(() =>
+            apiClient.get(`${base(sessionId)}/files`, {
+                ...OPTIONS,
+                queryStringParameters: nextToken ? { nextToken } : {},
+            })
+        );
     },
 
     partUrls(
@@ -124,40 +145,61 @@ export const sessionApi = {
         },
         signal?: AbortSignal
     ): Promise<PartUrlsResponse> {
-        return apiClient.post(`${base(sessionId)}/files/${encodeURIComponent(fileId)}/parts/urls`, {
-            body: request,
-            signal,
-            ...OPTIONS,
-        });
+        return paced(() =>
+            apiClient.post(`${base(sessionId)}/files/${encodeURIComponent(fileId)}/parts/urls`, {
+                body: request,
+                signal,
+                ...OPTIONS,
+            })
+        );
+    },
+
+    /** Part URLs for several files in one call: `files` are `{ fileId, partNumbers }`. */
+    partUrlsForFiles(
+        sessionId: string,
+        files: { fileId: string; partNumbers: number[] }[],
+        signal?: AbortSignal
+    ): Promise<PartUrlsForFilesResponse> {
+        return paced(() =>
+            apiClient.post(`${base(sessionId)}/parts/urls`, { body: { files }, signal, ...OPTIONS })
+        );
     },
 
     completeFile(sessionId: string, fileId: string): Promise<FileCompleteResult> {
-        return apiClient.post(`${base(sessionId)}/files/${encodeURIComponent(fileId)}/complete`, {
-            body: {},
-            ...OPTIONS,
-        });
+        return paced(() =>
+            apiClient.post(`${base(sessionId)}/files/${encodeURIComponent(fileId)}/complete`, {
+                body: {},
+                ...OPTIONS,
+            })
+        );
     },
 
     completeFiles(sessionId: string, fileIds: string[]): Promise<{ files: FileCompleteResult[] }> {
-        return apiClient.post(`${base(sessionId)}/files/complete`, {
-            body: { fileIds },
-            ...OPTIONS,
-        });
+        return paced(() =>
+            apiClient.post(`${base(sessionId)}/files/complete`, {
+                body: { fileIds },
+                ...OPTIONS,
+            })
+        );
     },
 
     completeSession(sessionId: string, skipFailed: boolean): Promise<{ status: string }> {
-        return apiClient.post(`${base(sessionId)}/complete`, { body: { skipFailed }, ...OPTIONS });
+        return paced(() =>
+            apiClient.post(`${base(sessionId)}/complete`, { body: { skipFailed }, ...OPTIONS })
+        );
     },
 
     skipFile(sessionId: string, fileId: string): Promise<{ state: string }> {
-        return apiClient.post(`${base(sessionId)}/files/${encodeURIComponent(fileId)}/skip`, {
-            body: {},
-            ...OPTIONS,
-        });
+        return paced(() =>
+            apiClient.post(`${base(sessionId)}/files/${encodeURIComponent(fileId)}/skip`, {
+                body: {},
+                ...OPTIONS,
+            })
+        );
     },
 
     cancel(sessionId: string): Promise<{ status: string }> {
-        return apiClient.post(`${base(sessionId)}/cancel`, { body: {}, ...OPTIONS });
+        return paced(() => apiClient.post(`${base(sessionId)}/cancel`, { body: {}, ...OPTIONS }));
     },
 };
 

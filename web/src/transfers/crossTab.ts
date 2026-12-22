@@ -106,6 +106,16 @@ export class CrossTabCoordinator {
         return Math.max(1, Math.floor(GLOBAL_STREAM_CEILING / Math.max(1, tabs)));
     }
 
+    /** Tabs that are transferring, this one included, at least 1. */
+    activeTabs(): number {
+        const cutoff = this.now() - PEER_TIMEOUT_MS;
+        let tabs = this.wanted > 0 ? 1 : 0;
+        for (const peer of this.peers.values()) {
+            if (peer.seen >= cutoff && peer.wanted > 0) tabs += 1;
+        }
+        return Math.max(1, tabs);
+    }
+
     /**
      * Take the lock that says this tab runs the item. Resolves true when held, false when another tab
      * holds it. The lock is released with releaseItem or when the tab closes.

@@ -9,6 +9,8 @@ import { ensureValidSession, logoutExpired } from "../utils/sessionManager";
 export class ApiError extends Error {
     status: number;
     body: any;
+    /** The server's Retry-After, in milliseconds, when it sent one. */
+    retryAfterMs?: number;
     constructor(message: string, status: number, body?: any) {
         super(message);
         this.name = "ApiError";
@@ -120,7 +122,10 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
         }
     }
 
-    return new ApiError(errorMessage, response.status, body);
+    const error = new ApiError(errorMessage, response.status, body);
+    const retryAfter = response.headers?.get?.("Retry-After");
+    if (retryAfter) error.retryAfterMs = parseRetryAfterMs(retryAfter);
+    return error;
 }
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

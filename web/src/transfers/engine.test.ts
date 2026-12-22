@@ -330,7 +330,7 @@ describe("TransferEngine stored entries", () => {
         const id = itemOf(second.store).id;
         second.engine.reselect(id, [fileSource("a.bin", 100, 99), fileSource("b.bin", 50, 7)]);
         await until(() => itemOf(second.store).state === "succeeded", "succeeded");
-        const lastPartUrls = server.calls.filter((c) => c === "partUrls").length;
+        const lastPartUrls = server.calls.filter((c) => c.startsWith("partUrls")).length;
         expect(lastPartUrls).toBeGreaterThan(0);
     });
 
@@ -351,5 +351,42 @@ describe("TransferEngine stored entries", () => {
         await second.engine.purgeAfterSignOut();
         expect(second.store.all()).toHaveLength(0);
         expect(await second.backend.all()).toHaveLength(0);
+    });
+});
+
+describe("TransferEngine at scale and under rate limits", () => {
+    const many = (count: number) =>
+        Array.from({ length: count }, (_v, i) => fileSource(`f/${i}.bin`, 10));
+
+    it.each([1000, 10000])(
+        "%i files finish in a few batched API calls",
+        async (count) => {
+            const server = fakeServer();
+            const { engine, store } = buildEngine(server);
+            await engine.enqueue({ ...target, files: many(count) });
+            await until(() => itemOf(store).state === "succeeded", "succeeded");
+            const calls = (name: string) => server.calls.filter((c) => c === name).length;
+            // 100 files per register call, 100 files per URL call, 100 files per complete call.
+            expect(calls("registerFiles")).toBe(Math.ceil(count / 100));
+            expect(calls("partUrlsForFiles")).toBeLessThanOrEqual(Math.ceil(count / 100) + 1);
+            expect(calls("partUrls")).toBe(0);
+            expect(calls("completeFiles")).toBeLessThanOrEqual(Math.ceil(count / 100) + 1);
+            expect(server.sent).toHaveLength(count);
+        },
+        60_000
+    );
+
+    it("ends Failed and resumable, not stuck, when the server keeps limiting requests", async () => {
+        const server = fakeServer();
+        server.failNext.registerFiles = [
+            Object.assign(new Error("Too many requests"), { status: 429 }),
+        ];
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: many(3) });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(itemOf(store).message).toMatch(/limiting requests/);
+        expect(itemOf(store).canResume).toBe(true);
+        await engine.resume("item-1");
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
     });
 });

@@ -12,7 +12,7 @@ import { TransferEngine } from "./engine";
 import { putPart } from "./partUpload";
 import { IndexedDbBackend, TransferPersistence } from "./persistence";
 import { StreamScheduler } from "./scheduler";
-import { sessionApi } from "./sessionApi";
+import { apiPacer, sessionApi } from "./sessionApi";
 import { TransferStore } from "./store";
 import { TERMINAL_STATES } from "./types";
 
@@ -60,7 +60,11 @@ export function getTransferEngine(): TransferEngine {
         userId: currentUserKey,
         sessionsEnabled: uploadSessionsEnabled,
         checkSession: () => ensureValidSession(true),
+        onLimits: (limits) => apiPacer.setRate(limits.clientRequestsPerSecond),
     });
+    // Pace API calls at the server's rate (secure-config first, the create answer after), shared by the tabs.
+    apiPacer.setRate(appCache.getItem("config")?.uploadSessionLimits?.clientRequestsPerSecond);
+    apiPacer.setDivisor(() => crossTab.activeTabs());
     crossTab.start();
     wireBrowserEvents(engine, theStore, persistence);
     registerSignOutHook(() => engine!.purgeAfterSignOut());

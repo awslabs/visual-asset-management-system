@@ -77,7 +77,7 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
             return {
                 registered: list.length,
                 files: list.map((file) => {
-                    const fileId = `f${files.size}`.padEnd(26, "0");
+                    const fileId = `f${String(files.size).padStart(25, "0")}`;
                     const parts = file.sizeBytes === 0 ? 0 : Math.ceil(file.sizeBytes / PART);
                     files.set(fileId, {
                         relativeKey: file.relativeKey,
@@ -113,6 +113,26 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
                     partNumber: n,
                     url: `https://bucket.example/obj?X-Amz-Signature=secret${n}`,
                     contentLength: Math.min(PART, file.size - (n - 1) * PART),
+                })),
+            };
+        },
+        partUrlsForFiles: async (
+            _id: string,
+            list: { fileId: string; partNumbers: number[] }[]
+        ) => {
+            await hit("partUrlsForFiles");
+            return {
+                files: list.map((entry) => ({
+                    fileId: entry.fileId,
+                    partSizeBytes: PART,
+                    urls: entry.partNumbers.map((n) => ({
+                        partNumber: n,
+                        url: `https://bucket.example/obj?X-Amz-Signature=secret${entry.fileId}${n}`,
+                        contentLength: Math.min(
+                            PART,
+                            files.get(entry.fileId)!.size - (n - 1) * PART
+                        ),
+                    })),
                 })),
             };
         },

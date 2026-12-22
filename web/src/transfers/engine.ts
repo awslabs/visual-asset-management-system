@@ -30,6 +30,10 @@ import {
 } from "./types";
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
+/** A file with at most this many parts is asked for together with other files. */
+const MULTI_FILE_MAX_PARTS = 8;
+/** Files per multi-file URL call (the server accepts 200). */
+const MULTI_FILE_CAP = 100;
 const REGISTER_PASSES = 5;
 const UPLOAD_PASSES = 3;
 const FINALIZE_RETRIES = 24;
@@ -49,6 +53,8 @@ export interface EngineDeps {
     ) => Promise<void>;
     userId: () => string;
     sessionsEnabled: () => boolean;
+    /** Told the server's limits when a session is created, so the API pace can follow them. */
+    onLimits?: (limits: SessionLimits) => void;
     /** True when the user's session is alive (refreshing it if needed). */
     checkSession: () => Promise<boolean>;
     now?: () => number;
@@ -197,6 +203,7 @@ export class TransferEngine {
             item.canResume = created.canResume === true;
             item.canAbort = created.canAbort === true;
             this.limits.set(id, limitsFrom(created.limits));
+            this.deps.onLimits?.(limitsFrom(created.limits));
             this.deps.store.put(item);
             this.persist(item);
             this.armExpiry(item);
@@ -466,6 +473,14 @@ export class TransferEngine {
         }
         if (status === 410) {
             this.finish(item, "expired");
+            return;
+        }
+        if (status === 429 || status === 503) {
+            // The server kept limiting requests after the paced retries. The session stays open and can be
+            // resumed; the files already stored are kept.
+            item.message =
+                "The server is limiting requests right now. Choose Resume to continue; the files already sent are kept.";
+            this.setState(item, "failed");
             return;
         }
         item.message = safeMessage(error);
@@ -947,6 +962,9 @@ class PartFeed {
         private onFileExhausted: (file: TransferFile) => void
     ) {}
 
+    /** URLs fetched ahead for several small files in one call. */
+    private prefetched = new Map<TransferFile, PartUrl[]>();
+
     /** Serialised, so two workers never fetch the same window. */
     next(): Promise<Part | null> {
         const result = this.chain.then(() => this.take());
@@ -992,7 +1010,59 @@ class PartFeed {
         this.windowDone = false;
     }
 
+    /** A file whose URLs can be asked for with other files' in one call. */
+    private batchable(file: TransferFile): boolean {
+        const count = file.partCount ?? 0;
+        if (!file.fileId || file.state === "failed" || count < 1) return false;
+        // A resumed file asks the server which parts it lacks, except a one-part file, which is just sent again.
+        return this.missingMode && file.state !== "changed"
+            ? count === 1
+            : count <= MULTI_FILE_MAX_PARTS;
+    }
+
+    /**
+     * Fetch the URLs of this file and the files after it that are batchable, in one call: many small files
+     * cost a few calls, not one each. Files the server did not fully answer fall back to their own call.
+     */
+    private async prefetchGroup(from: number): Promise<void> {
+        const group: TransferFile[] = [];
+        let urls = 0;
+        for (let i = from; i < this.files.length && group.length < MULTI_FILE_CAP; i++) {
+            const candidate = this.files[i];
+            if (!this.batchable(candidate)) break;
+            const count = candidate.partCount ?? 0;
+            if (urls + count > this.perCall) break;
+            urls += count;
+            group.push(candidate);
+        }
+        if (group.length < 2) return;
+        const response = await this.api.partUrlsForFiles(
+            this.sessionId,
+            group.map((file) => ({
+                fileId: file.fileId!,
+                partNumbers: Array.from({ length: file.partCount ?? 0 }, (_v, i) => i + 1),
+            })),
+            this.signal
+        );
+        for (const answer of response.files ?? []) {
+            const file = group.find((candidate) => candidate.fileId === answer.fileId);
+            if (!file || answer.truncated || !answer.urls || answer.urls.length !== file.partCount)
+                continue;
+            this.prefetched.set(file, answer.urls);
+        }
+    }
+
     private async fetchWindow(file: TransferFile): Promise<void> {
+        if (!this.prefetched.has(file) && this.batchable(file)) {
+            await this.prefetchGroup(this.index);
+        }
+        const ready = this.prefetched.get(file);
+        if (ready) {
+            this.prefetched.delete(file);
+            this.window = ready;
+            this.windowDone = true;
+            return;
+        }
         const count = file.partCount ?? 0;
         // A changed file is sent again from its first part; the parts the server holds are stale.
         const missing = this.missingMode && file.state !== "changed";
