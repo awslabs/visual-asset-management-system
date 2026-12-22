@@ -240,7 +240,7 @@ Multi-file downloads and `--shareable-links-only` generate presigned URLs throug
 :::
 
 :::note[Resuming large downloads]
-With `--resume`, run the same command again after an interruption. Each unfinished file continues from the bytes already saved. The server is asked for the rest of the file with `Range` and `If-Match`, so a file that was replaced in VAMS in the meantime is downloaded again from the start. With `--json-output`, the result gains `resumed_files` (a count) and `restarted_files` (each file that started over, with the reason), and each entry in `successful_downloads` gains `resumed_from` (bytes kept from an earlier run). Without `--resume` the result is unchanged and a failed transfer leaves no partial file.
+With `--resume`, run the same command again after an interruption. Each unfinished file continues from the bytes already saved. The server is asked for the rest of the file with `Range` and `If-Match`, so a file that was replaced in VAMS in the meantime is downloaded again from the start. `assets download`, `assets export --download-files` and `sync file pull` accept `--resume`. With `--json-output`, the result gains `resumed_files` (a count) and `restarted_files` (each file that started over, with the reason), and each entry in `successful_downloads` gains `resumed_from` (bytes kept from an earlier run). Every download result, with or without `--resume`, also carries `bytes_downloaded` (the bytes fetched in this run, at top level and per file); `size` and `total_size` keep reporting the file sizes. Without `--resume` the result is unchanged and a failed transfer leaves no partial file.
 :::
 
 :::note[Download paths]
@@ -285,34 +285,35 @@ Export comprehensive asset data including metadata, files, relationships, and op
 vamscli assets export [OPTIONS]
 ```
 
-| Option                                   | Type    | Required | Description                                            |
-| ---------------------------------------- | ------- | -------- | ------------------------------------------------------ |
-| `-d`, `--database-id`                    | TEXT    | Yes      | Database ID containing the asset                       |
-| `-a`, `--asset-id`                       | TEXT    | Yes      | Root asset ID to export                                |
-| `--auto-paginate` / `--no-auto-paginate` | Flag    | No       | Enable/disable automatic pagination (default: enabled) |
-| `--max-assets`                           | INTEGER | No       | Maximum assets per page (1-1000, default: 100)         |
-| `--max-files`                            | INTEGER | No       | Maximum files per page (1-10000, default: 2000)        |
-| `--starting-token`                       | TEXT    | No       | Pagination token from previous response                |
-| `--no-fetch-relationships`               | Flag    | No       | Skip fetching relationships (single asset only)        |
-| `--fetch-entire-subtrees`                | Flag    | No       | Fetch complete descendant tree (all levels)            |
-| `--include-parent-relationships`         | Flag    | No       | Include parent relationships                           |
-| `--generate-presigned-urls`              | Flag    | No       | Generate presigned download URLs for files             |
-| `--include-folder-files`                 | Flag    | No       | Include folder files in export                         |
-| `--include-only-primary-type-files`      | Flag    | No       | Include only files with primaryType set                |
-| `--include-archived-files`               | Flag    | No       | Include archived files                                 |
-| `--file-extensions`                      | TEXT    | No       | Filter by extension (repeatable, e.g., `.gltf` `.bin`) |
-| `--no-file-metadata`                     | Flag    | No       | Exclude file metadata                                  |
-| `--no-asset-link-metadata`               | Flag    | No       | Exclude asset link metadata                            |
-| `--no-asset-metadata`                    | Flag    | No       | Exclude asset metadata                                 |
-| `--download-files`                       | Flag    | No       | Download files to a local directory                    |
-| `--local-path`                           | PATH    | No       | Local directory (required with `--download-files`)     |
-| `--organize-by-asset`                    | Flag    | No       | Save files flat within a per-asset subdirectory        |
-| `--flatten-downloads`                    | Flag    | No       | Save all files flat in `--local-path`                  |
-| `--parallel-downloads`                   | INTEGER | No       | Max parallel downloads (default: 5)                    |
-| `--download-timeout`                     | INTEGER | No       | Download timeout per file in seconds (default: 300)    |
-| `--hide-download-progress`               | Flag    | No       | Hide download progress display                         |
-| `--json-input`                           | TEXT    | No       | JSON input file path or JSON string with all options   |
-| `--json-output`                          | Flag    | No       | Output raw JSON response                               |
+| Option                                   | Type    | Required | Description                                                                                                                                                                                                                          |
+| ---------------------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `-d`, `--database-id`                    | TEXT    | Yes      | Database ID containing the asset                                                                                                                                                                                                     |
+| `-a`, `--asset-id`                       | TEXT    | Yes      | Root asset ID to export                                                                                                                                                                                                              |
+| `--auto-paginate` / `--no-auto-paginate` | Flag    | No       | Enable/disable automatic pagination (default: enabled)                                                                                                                                                                               |
+| `--max-assets`                           | INTEGER | No       | Maximum assets per page (1-1000, default: 100)                                                                                                                                                                                       |
+| `--max-files`                            | INTEGER | No       | Maximum files per page (1-10000, default: 2000)                                                                                                                                                                                      |
+| `--starting-token`                       | TEXT    | No       | Pagination token from previous response                                                                                                                                                                                              |
+| `--no-fetch-relationships`               | Flag    | No       | Skip fetching relationships (single asset only)                                                                                                                                                                                      |
+| `--fetch-entire-subtrees`                | Flag    | No       | Fetch complete descendant tree (all levels)                                                                                                                                                                                          |
+| `--include-parent-relationships`         | Flag    | No       | Include parent relationships                                                                                                                                                                                                         |
+| `--generate-presigned-urls`              | Flag    | No       | Generate presigned download URLs for files                                                                                                                                                                                           |
+| `--include-folder-files`                 | Flag    | No       | Include folder files in export                                                                                                                                                                                                       |
+| `--include-only-primary-type-files`      | Flag    | No       | Include only files with primaryType set                                                                                                                                                                                              |
+| `--include-archived-files`               | Flag    | No       | Include archived files                                                                                                                                                                                                               |
+| `--file-extensions`                      | TEXT    | No       | Filter by extension (repeatable, e.g., `.gltf` `.bin`)                                                                                                                                                                               |
+| `--no-file-metadata`                     | Flag    | No       | Exclude file metadata                                                                                                                                                                                                                |
+| `--no-asset-link-metadata`               | Flag    | No       | Exclude asset link metadata                                                                                                                                                                                                          |
+| `--no-asset-metadata`                    | Flag    | No       | Exclude asset metadata                                                                                                                                                                                                               |
+| `--download-files`                       | Flag    | No       | Download files to a local directory                                                                                                                                                                                                  |
+| `--local-path`                           | PATH    | No       | Local directory (required with `--download-files`)                                                                                                                                                                                   |
+| `--organize-by-asset`                    | Flag    | No       | Save files flat within a per-asset subdirectory                                                                                                                                                                                      |
+| `--flatten-downloads`                    | Flag    | No       | Save all files flat in `--local-path`                                                                                                                                                                                                |
+| `--parallel-downloads`                   | INTEGER | No       | Max parallel downloads (default: 5)                                                                                                                                                                                                  |
+| `--download-timeout`                     | INTEGER | No       | Seconds a download may go without receiving data before it fails and is retried (default: 300). There is no limit on the total time.                                                                                                 |
+| `--resume`                               | FLAG    | No       | Keep partial files and continue them on the next run with a `Range` request and `If-Match` on the saved ETag. A file that changed in VAMS starts over and the result lists it under `restarted_files`. Used with `--download-files`. |
+| `--hide-download-progress`               | Flag    | No       | Hide download progress display                                                                                                                                                                                                       |
+| `--json-input`                           | TEXT    | No       | JSON input file path or JSON string with all options                                                                                                                                                                                 |
+| `--json-output`                          | Flag    | No       | Output raw JSON response                                                                                                                                                                                                             |
 
 ```bash
 vamscli assets export -d my-database -a my-asset

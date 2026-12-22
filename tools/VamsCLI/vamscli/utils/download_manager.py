@@ -649,7 +649,7 @@ class DownloadManager:
             "successful_downloads": successful_files,
             "failed_downloads": failed_files
         }}
-    
+
     async def _download_file_with_retry(self, file_info: DownloadFileInfo, 
                                       semaphore: asyncio.Semaphore, 
                                       progress: DownloadProgress) -> Dict[str, Any]:
@@ -675,9 +675,9 @@ class DownloadManager:
                         
                         if self.progress_callback:
                             self.progress_callback(progress)
-                        
+
                         return {"success": True, **_success_fields(result)}
-                        
+
                     except Exception as e:
                         if attempt < self.max_retries:
                             # Wait before retry with exponential backoff
@@ -934,7 +934,10 @@ class DownloadManager:
 def _success_fields(result: Dict[str, Any]) -> Dict[str, Any]:
     """The per-file fields of a finished download: its size, plus (resume mode only) where it continued from
     and why it started over, when it did."""
-    fields = {"size": result.get("size", 0)}
+    size = result.get("size", 0)
+    resumed_from = result.get("resumed_from") or 0
+    # `size` stays the file's size; `bytes_downloaded` is what this run fetched (less when it continued a partial file)
+    fields = {"size": size, "bytes_downloaded": max(size - resumed_from, 0)}
     if "resumed_from" in result:
         fields["resumed_from"] = result.get("resumed_from") or 0
         if result.get("restarted_reason"):
@@ -944,9 +947,11 @@ def _success_fields(result: Dict[str, Any]) -> Dict[str, Any]:
 
 def _resume_summary(successful_files: List[Dict[str, Any]], resume: bool) -> Dict[str, Any]:
     """Top-level resume counters, present only when the download ran with resume (additive to the result)."""
+    base = {"bytes_downloaded": sum(f.get("bytes_downloaded", f.get("size") or 0) for f in successful_files)}
     if not resume:
-        return {}
+        return base
     return {
+        **base,
         "resumed_files": sum(1 for f in successful_files if f.get("resumed_from")),
         "restarted_files": [
             {"relative_key": f["relative_key"], "reason": f["restarted_reason"]}

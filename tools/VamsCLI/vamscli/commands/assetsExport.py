@@ -263,7 +263,8 @@ async def download_export_files(
     download_timeout: int,
     hide_progress: bool,
     json_output: bool,
-    nested: bool = False
+    nested: bool = False,
+    resume: bool = False
 ) -> Dict[str, Any]:
     """
     Download files from export result using presigned URLs.
@@ -274,7 +275,8 @@ async def download_export_files(
         organize_by_asset: Organize files by asset ID
         flatten_downloads: Save all files flat (ignore structure)
         parallel_downloads: Max parallel downloads
-        download_timeout: Timeout per file
+        download_timeout: Seconds a download may go without receiving data (a read timeout, no total limit)
+        resume: Keep partial files and continue them (Range + If-Match)
         hide_progress: Hide progress display
         json_output: Whether JSON output mode is enabled
         nested: The export runs under another command, whose user cannot set this command's layout options,
@@ -425,6 +427,7 @@ async def download_export_files(
         max_parallel=parallel_downloads,
         max_retries=3,
         timeout=download_timeout,
+        resume=resume,
         progress_callback=progress_callback
     ) as manager:
         result = await manager.download_files(download_files)
@@ -609,7 +612,9 @@ def assets_export():
 @click.option('--parallel-downloads', type=int, default=DEFAULT_PARALLEL_DOWNLOADS,
               help=f'[OPTIONAL, default: {DEFAULT_PARALLEL_DOWNLOADS}] Max parallel downloads')
 @click.option('--download-timeout', type=int, default=DEFAULT_DOWNLOAD_TIMEOUT,
-              help=f'[OPTIONAL, default: {DEFAULT_DOWNLOAD_TIMEOUT}] Download timeout per file in seconds')
+              help=f'[OPTIONAL, default: {DEFAULT_DOWNLOAD_TIMEOUT}] Seconds a download may go without receiving data before it fails and is retried (no limit on the total time)')
+@click.option('--resume', is_flag=True,
+              help='[OPTIONAL] Keep partial files and continue them on the next run (Range + If-Match); a file that changed in VAMS starts over')
 @click.option('--hide-download-progress', is_flag=True,
               help='[OPTIONAL] Hide download progress display')
 @click.option('--include-folder-files', is_flag=True,
@@ -653,6 +658,7 @@ def export_command(
     flatten_downloads: bool,
     parallel_downloads: int,
     download_timeout: int,
+    resume: bool,
     hide_download_progress: bool,
     include_folder_files: bool,
     include_only_primary_type_files: bool,
@@ -764,6 +770,7 @@ def export_command(
             flatten_downloads = json_data.get('flattenDownloads', flatten_downloads)
             parallel_downloads = json_data.get('parallelDownloads', parallel_downloads)
             download_timeout = json_data.get('downloadTimeout', download_timeout)
+            resume = json_data.get('resume', resume)
             hide_download_progress = json_data.get('hideDownloadProgress', hide_download_progress)
             include_folder_files = json_data.get('includeFolderFiles', include_folder_files)
             include_only_primary_type_files = json_data.get('includeOnlyPrimaryTypeFiles', include_only_primary_type_files)
@@ -901,7 +908,8 @@ def export_command(
                         download_timeout,
                         hide_download_progress,
                         json_output,
-                        nested=invoked_from_another_command(ctx)
+                        nested=invoked_from_another_command(ctx),
+                        resume=resume
                     )
                 )
                 

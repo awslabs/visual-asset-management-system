@@ -260,12 +260,48 @@ class TestJsonOutputOnlyGainsFields:
 
         return asyncio.run(run())
 
-    def test_without_resume_the_result_keeps_exactly_the_old_keys(self, tmp_path):
+    def test_without_resume_the_result_is_the_old_keys_plus_bytes_downloaded(self, tmp_path):
         result = self._result(tmp_path, False)
-        assert set(result) == self.OLD_KEYS
-        assert set(result["successful_downloads"][0]) == {"relative_key", "local_path", "size"}
+        assert set(result) == self.OLD_KEYS | {"bytes_downloaded"}
+        assert set(result["successful_downloads"][0]) == {"relative_key", "local_path", "size", "bytes_downloaded"}
+        assert result["total_size"] == len(BODY) == result["bytes_downloaded"]
+
+    def test_bytes_downloaded_counts_only_this_run_and_size_keeps_its_meaning(self, tmp_path):
+        _partial(tmp_path / "f.bin", 40000)
+        result = self._result(tmp_path, True)
+        entry = result["successful_downloads"][0]
+        assert entry["size"] == len(BODY) and entry["resumed_from"] == 40000
+        assert entry["bytes_downloaded"] == len(BODY) - 40000
+        assert result["total_size"] == len(BODY) and result["bytes_downloaded"] == len(BODY) - 40000
 
     def test_with_resume_every_old_key_stays_and_new_ones_are_added(self, tmp_path):
         result = self._result(tmp_path, True)
         assert self.OLD_KEYS <= set(result) and {"resumed_files", "restarted_files"} <= set(result)
         assert {"relative_key", "local_path", "size"} <= set(result["successful_downloads"][0])
+
+
+class TestOtherCommands:
+    def test_export_download_resumes_a_partial_file(self, tmp_path):
+        from vamscli.commands.assetsExport import download_export_files
+
+        target = tmp_path / "A1" / "big.bin"
+        target.parent.mkdir()
+        _partial(target, 40000)
+
+        async def run():
+            async with _Origin() as origin:
+                export = {"assets": [{"assetid": "A1", "files": [{
+                    "relativePath": "/big.bin", "fileName": "big.bin", "size": len(BODY),
+                    "presignedFileDownloadUrl": origin.url()}]}]}
+                return await download_export_files(export, tmp_path, True, False, 1, 30, True, True, resume=True), origin.requests
+
+        result, requests = asyncio.run(run())
+        assert target.read_bytes() == BODY and requests[0]["Range"] == "bytes=40000-"
+        assert result["resumed_files"] == 1
+
+    @pytest.mark.parametrize("args", [["sync", "file", "pull"], ["assets", "export"]])
+    def test_the_flag_is_listed_in_help(self, cli_runner, args):
+        from vamscli.main import cli
+
+        result = cli_runner.invoke(cli, [*args, "--help"])
+        assert "--resume" in result.output
