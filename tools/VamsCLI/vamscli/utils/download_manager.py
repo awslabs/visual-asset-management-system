@@ -17,6 +17,14 @@ from ..constants import (
 )
 from .exceptions import FileDownloadError, DownloadError
 from .api_client import APIClient, has_control_character
+from .logging import log_debug
+from .upload_manager import _failure_reason, _s3_error_field
+
+
+def _download_failure_reason(error: BaseException) -> str:
+    """The `error` of a failed download, as `failed_downloads` carries it: the reason form an upload
+    uses (no URL query string, masked, bounded). A timeout's text is empty, so the class names it."""
+    return _failure_reason(str(error) or type(error).__name__)
 
 
 class DownloadFileInfo(NamedTuple):
@@ -524,7 +532,7 @@ class DownloadManager:
                 failed_files.append({
                     "relative_key": file_info.relative_key,
                     "local_path": str(file_info.local_path),
-                    "error": str(result)
+                    "error": _download_failure_reason(result)
                 })
             elif result.get("success"):
                 successful_files.append({
@@ -594,7 +602,7 @@ class DownloadManager:
                             if self.progress_callback:
                                 self.progress_callback(progress)
                             
-                            return {"success": False, "error": str(e)}
+                            return {"success": False, "error": _download_failure_reason(e)}
                             
             finally:
                 progress.active_downloads -= 1
@@ -617,8 +625,18 @@ class DownloadManager:
         try:
             async with self.session.get(file_info.download_url) as response:
                 if response.status != 200:
+                    # As for a refused part upload, neither the reason nor the log carries the body:
+                    # an Amazon S3 error response to a presigned request can repeat the request's
+                    # signed parts. The status, the S3 error code and the request id are kept.
+                    body = await response.text()
+                    code = _s3_error_field(body, "Code")
+                    request_id = _s3_error_field(body, "RequestId")
+                    log_debug(f"Download of {file_info.relative_key} answered HTTP {response.status}"
+                              + (f" ({code})" if code else "")
+                              + (f", S3 request id {request_id}" if request_id else ""))
                     raise DownloadError(
-                        f"Download failed with status {response.status}: {await response.text()}"
+                        f"Download of {file_info.relative_key} failed: Amazon S3 answered HTTP "
+                        f"{response.status}" + (f" ({code})" if code else "")
                     )
 
                 # Expected size from headers, falling back to caller-provided size
@@ -699,7 +717,7 @@ class DownloadManager:
             for i, result in enumerate(results):
                 fi = all_files[i]
                 if isinstance(result, Exception):
-                    failed_files.append({"relative_key": fi.relative_key, "local_path": str(fi.local_path), "error": str(result)})
+                    failed_files.append({"relative_key": fi.relative_key, "local_path": str(fi.local_path), "error": _download_failure_reason(result)})
                 elif result.get("success"):
                     successful_files.append({"relative_key": fi.relative_key, "local_path": str(fi.local_path), "size": result.get("size", 0)})
                 else:
@@ -748,7 +766,7 @@ class DownloadManager:
                             progress.update_file_progress(file_info.relative_key, 0, "failed")
                             if self.progress_callback:
                                 self.progress_callback(progress)
-                            return {"success": False, "error": str(e)}
+                            return {"success": False, "error": _download_failure_reason(e)}
             finally:
                 progress.active_downloads -= 1
 

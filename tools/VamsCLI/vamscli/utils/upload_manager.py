@@ -3,6 +3,7 @@
 import asyncio
 import aiohttp
 import aiofiles
+import re
 import time
 from typing import List, Dict, Any, Optional, Callable, Tuple
 from pathlib import Path
@@ -19,14 +20,19 @@ from .logging import log_debug, log_warning, mask_presigned_url_secrets, scrub_t
 # stdout, which scripts and the connectors capture, so credential-shaped text is masked and the length
 # is bounded. An Amazon S3 error body is never part of a reason: a refused presigned part upload can
 # echo the canonical request, which carries the URL's security token.
+# A failed download's reason takes the same form. A URL in a reason keeps no query string: a
+# connection error's text names the presigned URL it was opening.
 MAX_FAILURE_REASON_CHARS = 500
 NO_REASON_GIVEN = "no reason given"
 _INITIALIZE_FAILED_PREFIX = "Failed to initialize upload: "
+_URL_QUERY = re.compile(r"(https?://[^\s?#'\"<>]+)\?[^\s#'\"<>]*", re.IGNORECASE)
 
 
 def _failure_reason(message: Any) -> str:
-    """`message` as a reason a command can print: masked, bounded, never empty."""
-    text = mask_presigned_url_secrets(scrub_text(str(message).strip())) if message else ""
+    """`message` as a reason a command can print: URLs cut before their query, masked, bounded, never
+    empty."""
+    text = (mask_presigned_url_secrets(scrub_text(_URL_QUERY.sub(r"\1", str(message).strip())))
+            if message else "")
     if not text:
         return NO_REASON_GIVEN
     if len(text) > MAX_FAILURE_REASON_CHARS:
