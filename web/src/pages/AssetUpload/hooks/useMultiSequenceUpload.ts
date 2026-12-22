@@ -17,6 +17,7 @@ import {
     extractErrorMessage,
     extractStatusCode,
     formatRetryMessage,
+    stripGeneralErrorPrefixes,
 } from "../uploadRetry";
 
 interface FilePart {
@@ -45,6 +46,21 @@ export interface IncompleteFileParts {
     relativeKey: string;
     expectedParts: number;
     recordedParts: number;
+}
+
+/**
+ * The names of the files a refused initialization names by position.
+ *
+ * The server answers a request it refuses for blocked file extensions with `refusedFileIndexes`,
+ * the positions of those files in the request's `files` list, and never with their names; the
+ * names come from the keys this client sent. A value that is not a whole number inside the list
+ * is skipped, and a response without the field (an older deployment) names no file.
+ */
+export function refusedFileNames(indexes: unknown, requestKeys: string[]): string[] {
+    if (!Array.isArray(indexes)) return [];
+    return indexes
+        .filter((i): i is number => Number.isInteger(i) && i >= 0 && i < requestKeys.length)
+        .map((i) => requestKeys[i]);
 }
 
 /**
@@ -102,6 +118,8 @@ export function useMultiSequenceUpload() {
                 return newMap;
             });
 
+            // The relative keys sent, in request order, so a refusal's file positions name them
+            let requestKeys: string[] = [];
             try {
                 // Check if this is an asset preview sequence
                 const isAssetPreviewSequence = sequence.files.some(
@@ -144,6 +162,8 @@ export function useMultiSequenceUpload() {
                         };
                     })
                 );
+
+                requestKeys = files.map((f) => f.relativeKey);
 
                 const uploadRequest = {
                     assetId,
@@ -200,12 +220,22 @@ export function useMultiSequenceUpload() {
                     return newMap;
                 });
 
-                // Re-throw with enhanced error message
+                // A 400 is the server refusing this request (a file it does not accept, or a limit
+                // the request is over), so sending it again fails the same way: the error carries
+                // the server's reason in its own words and is marked refused, so the page offers no
+                // retry. Any other failure keeps the sequence wording and stays retryable.
+                const refused = statusCode === 400;
                 const enhancedError = new Error(
-                    `Sequence ${sequence.sequenceId} initialization failed (${statusCode}): ${errorMessage}`
+                    refused
+                        ? stripGeneralErrorPrefixes(errorMessage)
+                        : `Sequence ${sequence.sequenceId} initialization failed (${statusCode}): ${errorMessage}`
                 );
                 (enhancedError as any).originalError = error;
                 (enhancedError as any).statusCode = statusCode;
+                (enhancedError as any).refused = refused;
+                (enhancedError as any).refusedFiles = refused
+                    ? refusedFileNames(error?.body?.refusedFileIndexes, requestKeys)
+                    : [];
                 throw enhancedError;
             }
         },
