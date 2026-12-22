@@ -30,6 +30,19 @@ import {
 } from "./types";
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
+/** Waits between asks for files the server could not complete yet. */
+const SETTLE_FIRST_WAIT_MS = 2000;
+const SETTLE_MAX_WAIT_MS = 15000;
+/** Rounds without any file finishing before the item stops and waits for Resume. */
+const SETTLE_MAX_IDLE_ROUNDS = 20;
+/** How long the queue waits for the server to assemble large files itself. */
+const ASSEMBLY_WAIT_MS = 10 * 60 * 1000;
+
+interface CompletionSets {
+    revisit: Set<TransferFile>;
+    settle: Set<TransferFile>;
+    queued: Set<TransferFile>;
+}
 /** A file with at most this many parts is asked for together with other files. */
 const MULTI_FILE_MAX_PARTS = 8;
 /** Files per multi-file URL call (the server accepts 200). */
@@ -605,6 +618,9 @@ export class TransferEngine {
         const exhausted = new Set<TransferFile>();
         const finishing: TransferFile[] = [];
         let flushing: Promise<void> = Promise.resolve();
+        // Files whose complete call must be asked again, and files the server is assembling itself.
+        const settle = new Set<TransferFile>();
+        const queued = new Set<TransferFile>();
 
         const flushCompletions = (force: boolean) => {
             const batchSize = limits.maxFilesPerBatchComplete;
@@ -617,7 +633,7 @@ export class TransferEngine {
                 return;
             const batch = finishing.splice(0, batchSize);
             flushing = flushing.then(() =>
-                this.completeFiles(item, sessionId, batch, revisit, signal)
+                this.completeFiles(item, sessionId, batch, { revisit, settle, queued }, signal)
             );
         };
         const maybeDone = (file: TransferFile) => {
@@ -705,48 +721,151 @@ export class TransferEngine {
         });
         flushCompletions(true);
         await flushing;
+        await this.settleCompletions(item, sessionId, limits, { revisit, settle, queued }, signal);
         // A file with parts the server still lacks is revisited in the next pass in missing mode.
     }
 
+    /**
+     * Ask the server to complete a batch of files and apply each file's own result. The `status` field
+     * decides; a missing field never means success (the server leaves out `httpStatus` for a file it
+     * could not get to yet, and sends `retry` for it). Statuses of the batch route: completed, queued
+     * (the server assembles a large file itself), pending and retry and error (ask again later),
+     * incomplete and reupload (parts are missing: send them), mismatch and notCompletable and
+     * notFound (the file failed).
+     */
     private async completeFiles(
         item: TransferItem,
         sessionId: string,
         batch: TransferFile[],
-        revisit: Set<TransferFile>,
+        sets: CompletionSets,
         signal: AbortSignal
     ): Promise<void> {
         if (signal.aborted) return;
         const ids = batch.map((file) => file.fileId!).filter(Boolean);
         if (!ids.length) return;
         const response = await this.deps.api.completeFiles(sessionId, ids);
-        for (const result of response.files) {
-            const file = batch.find((candidate) => candidate.fileId === result.fileId);
-            if (!file) continue;
-            const status = result.httpStatus ?? 200;
-            if (
-                status === 200 ||
-                status === 202 ||
-                result.status === "completed" ||
-                result.status === "queued"
-            ) {
-                file.state = "uploaded";
-                file.bytesDone = file.sizeBytes;
-            } else if (result.status === "incomplete" || status === 409) {
-                revisit.add(file);
-            } else if (
-                result.status === "retry" ||
-                result.status === "pending" ||
-                result.status === "error"
-            ) {
-                revisit.add(file);
-            } else {
-                file.state = "failed";
-                file.error =
-                    "The server could not assemble this file from its parts. Resume to try again.";
-            }
+        const byId = new Map((response.files ?? []).map((result) => [result.fileId, result]));
+        for (const file of batch) {
+            // A file the answer leaves out is asked again, as the CLI does.
+            const result = byId.get(file.fileId!) ?? { fileId: file.fileId!, status: "retry" };
+            this.applyCompletion(file, result.status, sets);
         }
         this.persist(item);
         this.deps.store.changed();
+    }
+
+    private applyCompletion(
+        file: TransferFile,
+        status: string | undefined,
+        sets: CompletionSets
+    ): void {
+        switch (status) {
+            case "completed":
+                file.state = "uploaded";
+                file.bytesDone = file.sizeBytes;
+                return;
+            case "queued":
+                sets.queued.add(file);
+                return;
+            case "incomplete":
+            case "reupload":
+                sets.revisit.add(file);
+                return;
+            case "pending":
+            case "retry":
+            case "error":
+            case undefined:
+                sets.settle.add(file);
+                return;
+            default:
+                // mismatch, notCompletable, notFound and anything this client does not know.
+                file.state = "failed";
+                file.error =
+                    status === "mismatch"
+                        ? "The stored parts did not match the file. Resume to send it again."
+                        : "The server could not complete this file. Resume to try again.";
+        }
+    }
+
+    /**
+     * Ask again for the files the server could not complete yet, with growing waits, and wait for the
+     * files the server assembles itself. Files still open after the waits go back to pending, so the
+     * item ends Failed and resumable with the finished files kept; the session complete is only called
+     * when every file is completed or skipped.
+     */
+    private async settleCompletions(
+        item: TransferItem,
+        sessionId: string,
+        limits: SessionLimits,
+        sets: CompletionSets,
+        signal: AbortSignal
+    ): Promise<void> {
+        let delay = SETTLE_FIRST_WAIT_MS;
+        let idleRounds = 0;
+        while (sets.settle.size && !signal.aborted) {
+            await this.sleep(Math.round(delay * (0.75 + this.random() * 0.5)), signal);
+            const files = [...sets.settle];
+            sets.settle.clear();
+            for (let at = 0; at < files.length; at += limits.maxFilesPerBatchComplete) {
+                await this.completeFiles(
+                    item,
+                    sessionId,
+                    files.slice(at, at + limits.maxFilesPerBatchComplete),
+                    sets,
+                    signal
+                );
+            }
+            const progressed = sets.settle.size < files.length;
+            idleRounds = progressed ? 0 : idleRounds + 1;
+            delay = progressed ? SETTLE_FIRST_WAIT_MS : Math.min(SETTLE_MAX_WAIT_MS, delay * 1.5);
+            if (idleRounds >= SETTLE_MAX_IDLE_ROUNDS) break;
+        }
+        for (const file of sets.settle) this.leaveOpen(file);
+        sets.settle.clear();
+        if (sets.queued.size && !signal.aborted)
+            await this.waitForServerAssembly(sessionId, sets.queued, signal);
+        for (const file of sets.queued) this.leaveOpen(file);
+        sets.queued.clear();
+        this.persist(item);
+        this.deps.store.changed();
+    }
+
+    /** Poll the file list until the server has finished the files it assembles itself. */
+    private async waitForServerAssembly(
+        sessionId: string,
+        waiting: Set<TransferFile>,
+        signal: AbortSignal
+    ): Promise<void> {
+        let delay = SETTLE_FIRST_WAIT_MS;
+        const deadline = this.now() + ASSEMBLY_WAIT_MS;
+        while (waiting.size && !signal.aborted && this.now() < deadline) {
+            await this.sleep(delay, signal);
+            delay = Math.min(SETTLE_MAX_WAIT_MS, delay * 1.5);
+            let token: string | undefined;
+            do {
+                const page = await this.deps.api.listFiles(sessionId, token);
+                for (const row of page.files) {
+                    const file = [...waiting].find((candidate) => candidate.fileId === row.fileId);
+                    if (!file) continue;
+                    if (["UPLOADED", "MOVING", "DONE"].includes(row.state)) {
+                        file.state = "uploaded";
+                        file.bytesDone = file.sizeBytes;
+                        waiting.delete(file);
+                    } else if (["FAILED", "SKIPPED", "CANCELLED", "EXPIRED"].includes(row.state)) {
+                        file.state = "failed";
+                        file.error =
+                            "The server could not assemble this file. Resume to try again.";
+                        waiting.delete(file);
+                    }
+                }
+                token = page.nextToken;
+            } while (token && waiting.size && !signal.aborted);
+        }
+    }
+
+    private leaveOpen(file: TransferFile): void {
+        file.state = "pending";
+        file.error = "The server has not finished this file yet. Resume to check it again.";
     }
 
     private async sendPart(

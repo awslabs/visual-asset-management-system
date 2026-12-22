@@ -390,3 +390,105 @@ describe("TransferEngine at scale and under rate limits", () => {
         await until(() => itemOf(store).state === "succeeded", "succeeded");
     });
 });
+
+describe("TransferEngine batch file complete (S6-D11)", () => {
+    const small = (count: number) =>
+        Array.from({ length: count }, (_v, i) => fileSource(`s/${i}.bin`, 10));
+    const done = (fileId: string) => ({
+        fileId,
+        status: "completed",
+        state: "UPLOADED",
+        httpStatus: 200,
+    });
+
+    it("asks again for files answered retry, error, pending or left out, and finishes only when all are completed", async () => {
+        const server = fakeServer();
+        // First call: a mix with no httpStatus on the files the server could not get to.
+        server.completeScript = (ids, call) =>
+            call === 1
+                ? [
+                      done(ids[0]),
+                      { fileId: ids[1], status: "retry" },
+                      { fileId: ids[2], status: "error" },
+                      { fileId: ids[4], status: "pending", state: "PENDING" },
+                      // ids[3] is left out of the answer.
+                  ]
+                : ids.map(done);
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: small(5) });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        const completeCalls = server.calls.filter((c) => c === "completeFiles").length;
+        expect(completeCalls).toBe(2);
+        // The session is completed only after the second call finished every file.
+        expect(server.calls.indexOf("completeSession")).toBeGreaterThan(
+            server.calls.lastIndexOf("completeFiles")
+        );
+        expect(itemOf(store).files.every((file: any) => file.state === "uploaded")).toBe(true);
+    });
+
+    it("never counts a result without a status as uploaded", async () => {
+        const server = fakeServer();
+        let call = 0;
+        server.completeScript = (ids) => {
+            call += 1;
+            return call === 1 ? ids.map((fileId) => ({ fileId })) : ids.map(done);
+        };
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: small(3) });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(call).toBe(2);
+    });
+
+    it("fails a file the server reports as a mismatch and does not complete the session", async () => {
+        const server = fakeServer();
+        server.completeScript = (ids) => [
+            { fileId: ids[0], status: "mismatch", httpStatus: 422 },
+            done(ids[1]),
+        ];
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: small(2) });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(server.calls).not.toContain("completeSession");
+        expect(itemOf(store).files.filter((file: any) => file.state === "failed")).toHaveLength(1);
+        expect(itemOf(store).canResume).toBe(true);
+    });
+
+    it("stops and stays resumable when the server keeps answering retry", async () => {
+        const server = fakeServer();
+        server.completeScript = (ids) => ids.map((fileId) => ({ fileId, status: "retry" }));
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: small(2) });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(server.calls).not.toContain("completeSession");
+        expect(itemOf(store).message).toMatch(/did not upload/);
+        expect(itemOf(store).canResume).toBe(true);
+    });
+
+    it("waits for files the server assembles itself before completing the session", async () => {
+        const server = fakeServer();
+        server.completeScript = (ids) =>
+            ids.map((fileId) => ({ fileId, status: "queued", httpStatus: 202 }));
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: small(2) });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(server.calls.indexOf("listFiles")).toBeGreaterThan(-1);
+        expect(server.calls.indexOf("completeSession")).toBeGreaterThan(
+            server.calls.indexOf("listFiles")
+        );
+    });
+
+    it("does not complete the session while a queued file is still being assembled", async () => {
+        const server = fakeServer();
+        server.completeScript = (ids) =>
+            ids.map((fileId) => ({ fileId, status: "queued", httpStatus: 202 }));
+        let clock = 0;
+        const { engine, store } = buildEngine(server, {
+            // Each reading of the clock moves it a minute, so the ten-minute wait ends quickly.
+            now: () => (clock += 60_000),
+        });
+        server.fileStates = new Proxy({}, { get: () => "PENDING" }) as Record<string, string>;
+        await engine.enqueue({ ...target, files: small(1) });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(server.calls).not.toContain("completeSession");
+    });
+});

@@ -31,6 +31,10 @@ export interface FakeServer {
     sent: { url: string; size: number }[];
     status: string;
     failNext: Record<string, any[]>;
+    /** Answers a batch complete call with per-file results instead of `completed` for each. */
+    completeScript?: (ids: string[], call: number) => any[];
+    /** The state the file list reports for a file (default UPLOADED). */
+    fileStates: Record<string, string>;
 }
 
 /** An in-memory server that follows the routes' response shapes. */
@@ -41,6 +45,7 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
         sent: [],
         status: "OPEN",
         failNext: {},
+        fileStates: {},
         api: undefined as unknown as SessionApi,
     };
     const hit = async (name: string) => {
@@ -94,7 +99,20 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
                 }),
             };
         },
-        listFiles: async () => ({ files: [], status: server.status }),
+        listFiles: async () => {
+            await hit("listFiles");
+            return {
+                status: server.status,
+                files: [...files.keys()].map((fileId) => ({
+                    fileId,
+                    relativeKey: files.get(fileId)!.relativeKey,
+                    sizeBytes: files.get(fileId)!.size,
+                    partCount: files.get(fileId)!.parts,
+                    partSizeBytes: PART,
+                    state: server.fileStates[fileId] ?? "UPLOADED",
+                })),
+            };
+        },
         partUrls: async (_id: string, fileId: string, request: any) => {
             await hit("partUrls");
             const file = files.get(fileId)!;
@@ -139,6 +157,10 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
         completeFile: async (_id: string, fileId: string) => ({ fileId, status: "completed" }),
         completeFiles: async (_id: string, ids: string[]) => {
             await hit("completeFiles");
+            if (server.completeScript) {
+                const call = server.calls.filter((c) => c === "completeFiles").length;
+                return { files: server.completeScript(ids, call) };
+            }
             return {
                 files: ids.map((fileId) => ({
                     fileId,
