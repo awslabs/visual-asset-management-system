@@ -225,7 +225,7 @@ class TestRecordFieldsAndTheMergeWrite:
             [row("id-a", "b", "a/", isDefault=True),
              row("id-rt", "r", "rt/", source="runtime", status="active", createdBy="admin",
                  defaultSyncDatabaseId="dbr")],
-            [bucket("b", "a/", default=True, defaultSyncDatabaseId="db1")])
+            [bucket("b", "a/", default=True, defaultSyncDatabaseId="db1")], runtime_registration_enabled="true")
         assert result["ok"] is True
         assert result["items"]["id-rt|r:rt/"] == {
             "bucketId": "id-rt", "bucketName:baseAssetsPrefix": "r:rt/", "bucketName": "r",
@@ -234,13 +234,15 @@ class TestRecordFieldsAndTheMergeWrite:
         assert [call for call in result["calls"] if call.get("bucketId") == "id-rt"] == []
         assert result["data"]["RetiredRegistrations"] == ""
 
-    def test_a_configured_entry_is_never_matched_to_a_runtime_row_of_the_same_bucket_and_prefix(self):
+    def test_a_configured_entry_adopts_the_runtime_row_of_the_same_bucket_and_prefix(self):
+        # Before #1735 WP1.8 the deployment failed here with the stored-overlap message.
         result = run_case([row("id-rt", "b", "a/", source="runtime", status="active")],
                           [bucket("b", "a/", default=True, defaultSyncDatabaseId="db1")])
-        assert result["ok"] is False
-        assert "overlaps the prefix a/ of the stored registration id-rt" in result["error"]
-        assert "added at run time" in result["error"]
-        assert non_scan_calls(result) == []
+        assert result["ok"] is True
+        assert [entry["bucketId"] for entry in result["rows"]] == ["id-rt"]
+        item = result["items"]["id-rt|b:a/"]
+        assert item["source"] == "static" and "status" not in item and item["isDefault"] is True
+        assert result["data"]["AdoptedRegistrations"].startswith("id-rt (b prefix a/, was runtime:active")
 
 
 # A configured prefix that equals or nests with a stored row the configuration does not include fails the

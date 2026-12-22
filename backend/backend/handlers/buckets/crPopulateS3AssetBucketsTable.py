@@ -8,8 +8,14 @@ It runs on every deployment (a synth timestamp property) and:
 
 - matches each configured bucket and prefix to its stored rows (bucket name and canonical prefix), so a
   registration keeps its `bucketId`; a new one gets a new id;
-- refuses a configured prefix that overlaps a stored registration the configuration does not include, and
-  a new default-layout registration on a prefix that holds objects (neither on a rollback or a Delete);
+- adopts a registration added at run time whose location the configuration now names: the run-time rows
+  of that location join the configured pair, keep their `bucketId`s and become configuration rows
+  (`source` static, `adoptedAt`, a `transitions` entry, the system audit action
+  `bucketAdoptedByDeployment`), so their databases and assets stay connected;
+- refuses a configured prefix that overlaps a stored registration the configuration does not include, a
+  new default-layout registration on a prefix that holds objects, and, with
+  `app.assetBuckets.runtimeRegistration.enabled` false, a deployment while a run-time registration is
+  active (none of these on a rollback or a Delete);
 - merges the owned fields into each configured row (stored layout wins) and retires, never deletes, the
   rows whose registration left the configuration.
 
@@ -18,6 +24,7 @@ A Delete leaves the table as it is. The run-time registrations themselves are wr
 """
 
 import json
+import os
 import uuid
 from datetime import datetime, timezone
 
@@ -25,8 +32,17 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from common.bucketRegistrations import canonical_prefix, prefixes_overlap
-from customLogging.auditLogging import audited_handler
+from common.bucketRegistrations import (
+    MAX_TRANSITIONS,
+    STATE_ACTIVE,
+    canonical_prefix,
+    location_prefix,
+    prefixes_overlap,
+    registration_source,
+    registration_state,
+    runtime_registration_pair,
+)
+from customLogging.auditLogging import audited_handler, log_action
 from customLogging.logger import safeLogger
 
 logger = safeLogger(service_name="PopulateS3AssetBucketsTable")
@@ -71,6 +87,17 @@ LAYOUT_FIELD = 'assetLayout'
 LAYOUT_EXPLICIT_FIELD = 'layoutExplicit'
 LAYOUT_ASSET_ID = '{assetId}'
 LAYOUT_DATABASE_ASSET_ID = '{databaseId}/{assetId}'
+# A run-time registration's own attributes that an adoption removes (it is a configuration row then) and
+# the ones it sets. `transitions` keeps the newest first, at most MAX_TRANSITIONS.
+STATUS_FIELD = 'status'
+VALIDATION_FIELD = 'validation'
+RETIRED_BY_FIELD = 'retiredBy'
+ADOPTED_AT_FIELD = 'adoptedAt'
+TRANSITIONS_FIELD = 'transitions'
+ADOPTED_BY = 'deployment'
+ADOPTED_TO = SOURCE_STATIC + ':' + STATE_ACTIVE
+# app.assetBuckets.runtimeRegistration.enabled, set on this function by the construct.
+RUNTIME_REGISTRATION_ENV = 'RUNTIME_BUCKET_REGISTRATION_ENABLED'
 
 def s3_client_for_region(region):
     """An S3 client for the bucket's Region. A bucket in another Region answers GetBucketVersioning
@@ -221,9 +248,85 @@ def unconfigured_rows(configured_pairs, existing_groups, runtime_rows):
     return unmatched + list(runtime_rows)
 
 def overlapping_rows(bucket_name, prefix, rows):
-    """The rows of bucket_name whose canonical prefix equals or nests with prefix, by bucketId."""
-    return [row for row in sorted(rows, key=lambda r: str(r.get('bucketId')))
-            if registration_pair(row)[0] == bucket_name and prefixes_overlap(prefix, registration_pair(row)[1])]
+    """The rows of bucket_name whose canonical prefix equals or nests with prefix, by bucketId. A run-time
+    row is compared by location (`location_prefix` of both), because it stores its prefix without the
+    leading '/' a configured prefix may carry: a configured '/assets/team1/' overlaps a run-time
+    'assets/'."""
+    found = []
+    for row in sorted(rows, key=lambda r: str(r.get('bucketId'))):
+        if registration_pair(row)[0] != bucket_name:
+            continue
+        if is_runtime(row):
+            overlaps = prefixes_overlap(location_prefix(prefix), runtime_registration_pair(row)[1])
+        else:
+            overlaps = prefixes_overlap(prefix, registration_pair(row)[1])
+        if overlaps:
+            found.append(row)
+    return found
+
+def adopt_runtime_rows(configured_pairs, existing_groups, runtime_rows):
+    """Move the run-time rows of each configured location into that pair's group (addendum case 1, T11).
+
+    A run-time row is compared by location (`location_prefix`: '/assets/', 'assets' and 'assets/' are one
+    location). Every run-time row of the location moves, in any state (pending, active, disabled or
+    deleted), duplicates included, so the overlap check, the non-empty check and the writes treat it as a
+    stored row of the pair. Returns (groups, the run-time rows that stay run-time, {bucketId: the row as
+    read} of the moved rows). When two configured pairs spell one location, the first in sorted order
+    takes the rows."""
+    by_location = {}
+    for bucket_name, prefix in sorted(configured_pairs, key=lambda pair: (str(pair[0]), pair[1])):
+        by_location.setdefault((str(bucket_name or ''), location_prefix(prefix)), (bucket_name, prefix))
+    groups = {pair: list(rows) for pair, rows in existing_groups.items()}
+    kept, moved = [], {}
+    for item in runtime_rows:
+        pair = by_location.get(runtime_registration_pair(item))
+        if pair is None:
+            kept.append(item)
+            continue
+        groups.setdefault(pair, []).append(item)
+        moved[item['bucketId']] = item
+    return groups, kept, moved
+
+def runtime_registration_enabled():
+    """Whether app.assetBuckets.runtimeRegistration.enabled is true in this deployment."""
+    return os.environ.get(RUNTIME_REGISTRATION_ENV, '').strip().lower() == 'true'
+
+def switch_off_refusal(runtime_rows):
+    """The failure message for a deployment that turns run-time registration off while run-time
+    registrations are active, or None. Adopted rows were moved out of runtime_rows, so a registration
+    the configuration now names does not count. Read only: nothing is written before it."""
+    active = sorted(str(row.get('bucketId')) for row in runtime_rows if registration_state(row) == STATE_ACTIVE)
+    if not active:
+        return None
+    logger.error("Active run-time bucket registrations: " + ", ".join(active))
+    return (
+        "Configuration Error: " + str(len(active)) + " run-time bucket registration" +
+        (" is" if len(active) == 1 else "s are") + " active and app.assetBuckets.runtimeRegistration.enabled "
+        "is false. Disable or delete the run-time registrations first (with the setting still true), or keep "
+        "app.assetBuckets.runtimeRegistration.enabled true, and deploy again. To keep a bucket and prefix, add "
+        "it to the configuration instead; the deployment then adopts its registration."
+    )
+
+def state_label(row):
+    """`<source>:<state>` of a row, as the registration routes record it in `transitions`."""
+    return registration_source(row) + ':' + registration_state(row)
+
+def adoption_transitions(row, adopted_at):
+    """The read row's history with the adoption added in front, at most MAX_TRANSITIONS entries."""
+    previous = row.get(TRANSITIONS_FIELD) if isinstance(row.get(TRANSITIONS_FIELD), list) else []
+    entry = {'at': adopted_at, 'from': state_label(row), 'to': ADOPTED_TO, 'by': ADOPTED_BY}
+    return [entry] + list(previous)[:MAX_TRANSITIONS - 1]
+
+def adoption_differences(read_row, fields):
+    """The settings the configuration replaces on an adopted row that the operator should notice."""
+    notes = []
+    if read_row.get('defaultSyncDatabaseId') != fields.get('defaultSyncDatabaseId'):
+        notes.append("fallback database " + str(read_row.get('defaultSyncDatabaseId') or 'none') +
+                     " replaced by " + str(fields.get('defaultSyncDatabaseId') or 'none'))
+    if read_row.get('bucketKmsKeyArn') != fields.get('bucketKmsKeyArn'):
+        notes.append("bucket KMS key replaced by the configured one" if fields.get('bucketKmsKeyArn')
+                     else "bucket KMS key removed (the configuration names none)")
+    return notes
 
 def stored_overlap_warnings(configured_pairs, existing_groups, runtime_rows, rollback=False):
     """One line per configured pair that is not refused for an overlap (one with an active stored row,
@@ -238,11 +341,14 @@ def stored_overlap_warnings(configured_pairs, existing_groups, runtime_rows, rol
                          str(row.get('bucketId')) + " (prefix " + registration_pair(row)[1] + ")")
     return lines
 
-def write_owned_fields(table, key, item, write_if_absent=None):
+def write_owned_fields(table, key, item, write_if_absent=None, extra_sets=None, extra_removes=(),
+                       condition=None):
     """Write a configured row: SET every owned field the item carries and REMOVE every owned field it
     does not, leaving any other attribute of a stored row in place (merge, not replace). Creates the
     row when it does not exist. write_if_absent ({field: value}) SETs each field only where the row has
-    none (if_not_exists), so a stored value wins."""
+    none (if_not_exists), so a stored value wins. extra_sets ({field: value}) and extra_removes (fields)
+    are further attributes the write sets and removes, and condition a ConditionExpression on the row
+    (the adoption of a run-time row writes only while the row exists)."""
     names, values, sets, removes = {}, {}, [], []
     for index, field in enumerate(OWNED_FIELDS):
         name = '#f' + str(index)
@@ -257,11 +363,41 @@ def write_owned_fields(table, key, item, write_if_absent=None):
         names[name] = field
         values[placeholder] = value
         sets.append(name + ' = if_not_exists(' + name + ', ' + placeholder + ')')
+    for index, (field, value) in enumerate(sorted((extra_sets or {}).items())):
+        name, placeholder = '#s' + str(index), ':s' + str(index)
+        names[name] = field
+        values[placeholder] = value
+        sets.append(name + ' = ' + placeholder)
+    for index, field in enumerate(extra_removes):
+        name = '#r' + str(index)
+        names[name] = field
+        removes.append(name)
     expression = 'SET ' + ', '.join(sets)
     if removes:
         expression += ' REMOVE ' + ', '.join(removes)
+    kwargs = {}
+    if condition:
+        kwargs['ConditionExpression'] = condition
     table.update_item(Key=key, UpdateExpression=expression, ExpressionAttributeNames=names,
-                      ExpressionAttributeValues=values)
+                      ExpressionAttributeValues=values, **kwargs)
+
+def adopt_row(table, key, fields, write_if_absent, read_row, adopted_at):
+    """Write a configured row over the run-time row it adopts: the owned fields as for any stored row,
+    `status`, `validation` and `retiredBy` removed (`retired` and `retiredAt` are owned, so removed too),
+    `adoptedAt` and the `transitions` entry set. Conditional on the row still existing; False when a
+    route removed it while the deployment ran."""
+    try:
+        write_owned_fields(
+            table, key, fields, write_if_absent,
+            extra_sets={ADOPTED_AT_FIELD: adopted_at,
+                        TRANSITIONS_FIELD: adoption_transitions(read_row, adopted_at)},
+            extra_removes=(STATUS_FIELD, VALIDATION_FIELD, RETIRED_BY_FIELD),
+            condition='attribute_exists(bucketId)')
+    except ClientError as e:
+        if e.response.get('Error', {}).get('Code') == 'ConditionalCheckFailedException':
+            return False
+        raise
+    return True
 
 def referenced_bucket_ids(bucket_ids, asset_table_name, asset_bucket_index):
     """The ids among bucket_ids that at least one asset row names: one Query of one item per id on
@@ -523,6 +659,7 @@ def lambda_handler(event, context):
                 'Data': {
                     'Message': 'Delete: nothing to do',
                     'RetiredRegistrations': '',
+                    'AdoptedRegistrations': '',
                     'DuplicateRegistrations': '',
                     'StoredOverlaps': '',
                     'LayoutWarnings': 'none',
@@ -544,6 +681,20 @@ def lambda_handler(event, context):
         rolling_back = is_rollback(event)
         if rolling_back:
             logger.info("Rolling back to the previous configuration; overlaps are reported, not refused")
+
+        # A run-time registration whose location the configuration names is adopted: its rows join the
+        # configured pair before the checks, so they see it as a stored row of the pair. Not on a
+        # rollback, which restores the previous configuration as it was written.
+        adopted = {}
+        if request_type in ('Create', 'Update') and not rolling_back:
+            existing_groups, runtime_rows, adopted = adopt_runtime_rows(
+                {(b.get('bucketName'), canonical_prefix(b.get('prefix'))) for b in buckets},
+                existing_groups, runtime_rows)
+            for bucket_id, read_row in sorted(adopted.items()):
+                logger.info("Adopting run-time registration " + bucket_id + " (" + str(read_row.get('bucketName')) +
+                            " prefix " + str(read_row.get('baseAssetsPrefix')) + ", " + state_label(read_row) +
+                            "): the configuration names its location")
+
         if request_type in ('Create', 'Update') and not rolling_back:
             overlap = stored_overlap_error(
                 {(b.get('bucketName'), canonical_prefix(b.get('prefix'))) for b in buckets},
@@ -551,6 +702,14 @@ def lambda_handler(event, context):
             if overlap:
                 logger.error(overlap)
                 raise Exception(overlap)
+
+        # With run-time registration turned off, a run-time registration that is still active would stop
+        # answering without its routes to disable it. Checked before any row is written.
+        if request_type in ('Create', 'Update') and not rolling_back and not runtime_registration_enabled():
+            refusal = switch_off_refusal(runtime_rows)
+            if refusal:
+                logger.error(refusal)
+                raise Exception(refusal)
         stored_overlaps = stored_overlap_warnings(
             {(b.get('bucketName'), canonical_prefix(b.get('prefix'))) for b in buckets},
             existing_groups, runtime_rows, rollback=rolling_back) if request_type in ('Create', 'Update') else []
@@ -578,6 +737,8 @@ def lambda_handler(event, context):
         configured_pairs = set()
         duplicate_reports = []
         layout_warnings = []
+        adoption_reports = []
+        adopted_at = datetime.now(timezone.utc).isoformat()
         for bucket in buckets:
             bucket_name = bucket.get('bucketName')
             prefix = canonical_prefix(bucket.get('prefix'))
@@ -676,18 +837,16 @@ def lambda_handler(event, context):
             # Create or update the record in DynamoDB. Only the owned fields are written, so an
             # attribute something else stored on the row stays; a row that was retired and is
             # configured again loses the retired flag here, because the item does not carry it.
-            for row_key in rows_to_write:
+            def owned_fields(row_bucket_id, primary_id, duplicate_of_id):
                 item = {
-                    'bucketId': row_key['bucketId'],
-                    SORT_KEY: row_key[SORT_KEY],
                     'bucketName': bucket_name,
                     'baseAssetsPrefix': prefix,
                     'isVersioningEnabled': is_versioning_enabled,
-                    'isDefault': is_default and row_key['bucketId'] == bucket_id,
+                    'isDefault': is_default and row_bucket_id == primary_id,
                     'bucketRegion': bucket_region,
                 }
-                if duplicate_of and row_key['bucketId'] != duplicate_of:
-                    item[DUPLICATE_OF_FIELD] = duplicate_of
+                if duplicate_of_id and row_bucket_id != duplicate_of_id:
+                    item[DUPLICATE_OF_FIELD] = duplicate_of_id
                 if bucket_account_id:
                     item['bucketAccountId'] = bucket_account_id
                 # Written only when true, so a row of a bucket without acceleration keeps today's shape
@@ -713,9 +872,53 @@ def lambda_handler(event, context):
                 # move no data). Missing means true and false.
                 item['autoCreateAssets'] = bucket.get('autoCreateAssets') is not False
                 item['autoCreateDatabases'] = bucket.get('autoCreateDatabases') is True
-                write_owned_fields(table, {'bucketId': row_key['bucketId'], SORT_KEY: row_key[SORT_KEY]},
-                                   {k: v for k, v in item.items() if k not in ('bucketId', SORT_KEY)},
-                                   write_if_absent)
+                return item
+
+            # Create or update the record in DynamoDB. Only the owned fields are written, so an
+            # attribute something else stored on the row stays; a row that was retired and is
+            # configured again loses the retired flag here, because the item does not carry it. A
+            # run-time row of the location is adopted: written only while it exists, and recorded.
+            gone = []
+            for row_key in rows_to_write:
+                key = {'bucketId': row_key['bucketId'], SORT_KEY: row_key[SORT_KEY]}
+                fields = owned_fields(row_key['bucketId'], bucket_id, duplicate_of)
+                read_row = adopted.get(row_key['bucketId'])
+                if read_row is None:
+                    write_owned_fields(table, key, fields, write_if_absent)
+                    continue
+                if not adopt_row(table, key, fields, write_if_absent, read_row, adopted_at):
+                    logger.warning("Run-time registration " + row_key['bucketId'] + " was removed while the "
+                                   "deployment ran; it is not adopted")
+                    gone.append(row_key['bucketId'])
+                    continue
+                notes = adoption_differences(read_row, fields)
+                report = (row_key['bucketId'] + " (" + str(bucket_name) + " prefix " + prefix + ", was " +
+                          state_label(read_row) + "".join(", " + note for note in notes) + ")")
+                adoption_reports.append(report)
+                if notes:
+                    logger.warning("Adopted registration " + report + ": the configuration's settings apply")
+                log_action(event, "bucketAdoptedByDeployment", entity_type="bucket", entity_id=row_key['bucketId'],
+                           changes={SOURCE_FIELD: SOURCE_STATIC, ADOPTED_AT_FIELD: adopted_at,
+                                    'defaultSyncDatabaseId': fields.get('defaultSyncDatabaseId'),
+                                    'isDefault': fields.get('isDefault')},
+                           previous={SOURCE_FIELD: SOURCE_RUNTIME, 'state': registration_state(read_row),
+                                     'defaultSyncDatabaseId': read_row.get('defaultSyncDatabaseId')},
+                           details={'bucketName': bucket_name, 'baseAssetsPrefix': prefix,
+                                    'duplicateOfBucketId': fields.get(DUPLICATE_OF_FIELD)})
+
+            # Every row of the location was a run-time row that a route removed meanwhile (a pending
+            # registration deleted before it was ever active): the pair is new, as if nothing was stored.
+            if gone and len(gone) == len(rows_to_write):
+                if not layout_explicit:
+                    refusal = non_empty_prefix_refusal([bucket], deployment_account_id)
+                    if refusal:
+                        logger.error(refusal)
+                        raise Exception(refusal)
+                bucket_id = generate_guid()
+                logger.info(f"Generating new bucketId for {sort_key}: {bucket_id}")
+                write_owned_fields(table, {'bucketId': bucket_id, SORT_KEY: sort_key},
+                                   owned_fields(bucket_id, bucket_id, None),
+                                   {LAYOUT_FIELD: configured_layout, LAYOUT_EXPLICIT_FIELD: layout_explicit})
             logger.info(f"Successfully added/updated record for bucket: {bucket_name} (region: {bucket_region}, versioning: {is_versioning_enabled}, default: {is_default})")
 
         # Rows whose registration left the configuration are retired, never deleted. Only on Create
@@ -742,6 +945,9 @@ def lambda_handler(event, context):
             'Data': {
                 'Message': f"Successfully processed {len(buckets)} buckets",
                 'RetiredRegistrations': ', '.join(sorted(retired))[:REPORT_FIELD_MAX_CHARS],
+                # The run-time registrations the configuration took over, each with its previous state and
+                # the settings the configuration replaced.
+                'AdoptedRegistrations': '; '.join(adoption_reports)[:REPORT_FIELD_MAX_CHARS],
                 'DuplicateRegistrations': '; '.join(duplicate_reports)[:REPORT_FIELD_MAX_CHARS],
                 'StoredOverlaps': '; '.join(stored_overlaps)[:REPORT_FIELD_MAX_CHARS],
                 # Published as the AssetBucketLayoutWarnings stack output, which cdk deploy prints.

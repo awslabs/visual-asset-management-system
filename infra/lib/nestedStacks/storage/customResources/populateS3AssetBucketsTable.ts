@@ -75,6 +75,11 @@ export function listBucketVersionsStatements(
 export interface PopulatorRuntime {
     lambdaCommonBaseLayer: lambda.ILayerVersion;
     auditActionsLogGroup: logs.ILogGroup;
+    /**
+     * app.assetBuckets.runtimeRegistration.enabled. With it false the populator refuses a deployment
+     * while a run-time registration the configuration does not name is active.
+     */
+    runtimeRegistrationEnabled: boolean;
 }
 
 /**
@@ -86,8 +91,8 @@ export interface PopulatorRuntime {
  * @param assetTable Optional asset table and its bucketId index. When two rows exist for one
  *   registration, the Lambda queries the index (one item per row) to keep the row assets reference
  *   as the one that answers lookups. Without it the Lambda keeps every row and logs the choice.
- * @param runtime The common Lambda layer the backend handler imports from, and the audit actions log
- *   group it writes its system records to
+ * @param runtime The common Lambda layer the backend handler imports from, the audit actions log group
+ *   it writes its system records to, and whether run-time bucket registration is on
  * @returns The custom resource
  */
 export function createPopulateS3AssetBucketsTableCustomResource(
@@ -113,6 +118,11 @@ export function createPopulateS3AssetBucketsTableCustomResource(
             // The audit writer resolves the actions log group from this variable, so the record does
             // not wait for the resource-name parameters, which a later stack publishes.
             AUDIT_LOG_ACTIONS: runtime.auditActionsLogGroup.logGroupName,
+            // The switch-off guard: set on the function rather than the resource properties, so the
+            // custom resource's properties do not change with it.
+            RUNTIME_BUCKET_REGISTRATION_ENABLED: runtime.runtimeRegistrationEnabled
+                ? "true"
+                : "false",
         },
     });
 

@@ -25,5 +25,6 @@ export function testPopulatorRuntime(scope: Construct): PopulatorRuntime {
             "TestActionsAuditLogGroup",
             "/aws/vendedlogs/VAMSAuditActions-test"
         ),
+        runtimeRegistrationEnabled: false,
     };
 }

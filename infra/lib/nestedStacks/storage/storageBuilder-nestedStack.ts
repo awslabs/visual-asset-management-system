@@ -1411,7 +1411,11 @@ export function storageResourcesBuilder(
         s3AssetBucketsStorageTable,
         newlyCreatedBucket,
         { table: assetStorageTable, bucketIdIndexName: ASSET_BUCKET_ID_INDEX },
-        { lambdaCommonBaseLayer, auditActionsLogGroup: auditLogGroups.actions }
+        {
+            lambdaCommonBaseLayer,
+            auditActionsLogGroup: auditLogGroups.actions,
+            runtimeRegistrationEnabled: Config.isRuntimeBucketsEnabled(config),
+        }
     );
 
     assetStorageTable.addGlobalSecondaryIndex({

@@ -7,8 +7,10 @@
  * How the S3 asset buckets table populator is built in the storage stack (#1735): its handler is the
  * backend module handlers/buckets/crPopulateS3AssetBucketsTable.py (an S3 code asset, not inline code)
  * with the common layer; it writes its system audit records to the deployment's own audit actions log
- * group, named in AUDIT_LOG_ACTIONS, and may write to no other audit log group; it stays outside the VPC;
- * and its construct id is unchanged, so the role path the IAM roles tool names stays the same.
+ * group, named in AUDIT_LOG_ACTIONS, and may write to no other audit log group; it is told whether run-time
+ * bucket registration is on (RUNTIME_BUCKET_REGISTRATION_ENABLED, for the switch-off guard); it stays
+ * outside the VPC; and its construct id is unchanged, so the role path the IAM roles tool names stays the
+ * same.
  */
 
 import {
@@ -24,6 +26,23 @@ import {
 jest.setTimeout(600_000);
 
 const HANDLER = "handlers.buckets.crPopulateS3AssetBucketsTable.lambda_handler";
+
+test.each([
+    [false, "false"],
+    [true, "true"],
+])(
+    "RUNTIME_BUCKET_REGISTRATION_ENABLED follows app.assetBuckets.runtimeRegistration.enabled (%s)",
+    (enabled, value) => {
+        const s = synthTemplate("commercial", {
+            mutate: (c) => {
+                c.app.assetBuckets.runtimeRegistration = { enabled, regions: [], maxBuckets: 30 };
+            },
+            mutateKey: `runtime-buckets-${enabled}`,
+        });
+        const fn = lambdaByHandler(s, HANDLER);
+        expect(fn.properties.Environment.Variables.RUNTIME_BUCKET_REGISTRATION_ENABLED).toBe(value);
+    }
+);
 
 describe.each(ALL_TEMPLATES)("table populator wiring (%s)", (name) => {
     let s: SynthResult;
