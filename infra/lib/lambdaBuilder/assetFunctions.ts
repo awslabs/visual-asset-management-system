@@ -172,8 +172,9 @@ export function buildAssetService(
     storageResources.dynamo.databaseStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.assetUploadsStorageTable.grantReadWriteData(fun);
     // An archived or permanently deleted asset cancels its open upload sessions (backend
-    // assetService.cancel_upload_sessions_for_asset): the sessions are marked here and cleaned by the
-    // finaliser; the grants below are for the cleanup this function runs itself when the queue send fails.
+    // assetService.cancel_upload_sessions_for_asset): the sessions are marked on the uploads table (the grant
+    // above) and cleaned by the finaliser, which this function only messages. It holds no grant on the
+    // session files table: a third CDK overflow policy would follow (infra test: two at most per role).
     if (storageResources.uploadSessions) {
         fun.addEnvironment("UPLOAD_SESSIONS_ENABLED", "true");
         // The cancel only marks the sessions and sends each a cleanup message, so the delete does not
@@ -182,13 +183,14 @@ export function buildAssetService(
             "UPLOAD_SESSIONS_FINALISER_QUEUE_URL",
             storageResources.uploadSessions.finaliserQueue.queueUrl
         );
-        storageResources.uploadSessions.finaliserQueue.grantSendMessages(fun);
-        // Only the calls the cancel path makes: read the items, mark them, delete them (batched).
-        storageResources.uploadSessions.filesStorageTable.grant(
-            fun,
-            "dynamodb:Query",
-            "dynamodb:UpdateItem",
-            "dynamodb:BatchWriteItem"
+        // Only SendMessage: grantSendMessages would add GetQueueAttributes and GetQueueUrl, and a larger
+        // statement pushes this role's policy into a third CDK overflow policy (the test allows two).
+        // The queue key, when there is one, is already granted to this role by its key policy.
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                actions: ["sqs:SendMessage"],
+                resources: [storageResources.uploadSessions.finaliserQueue.queueArn],
+            })
         );
     }
     storageResources.dynamo.assetLinksStorageTableV2.grantReadWriteData(fun);
