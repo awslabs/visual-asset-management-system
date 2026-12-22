@@ -8,7 +8,7 @@ caps of the API; the defaults a client is told to use are in common/uploadSessio
 """
 
 import re
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
 from pydantic import Field
@@ -119,6 +119,21 @@ def _check_file_id(value: str) -> str:
     return value
 
 
+def _check_part_checksums(value):
+    """Part number -> base64 checksum. Only the shape is checked here; the length and form of each value
+    depend on the session's algorithm and are checked by the handler."""
+    if value is None:
+        return value
+    if len(value) > URLS_PER_CALL_CAP:
+        raise ValueError("Too many part checksums")
+    for number, checksum in value.items():
+        if number < 1 or number > S3_MAX_PARTS:
+            raise ValueError("partChecksums keys must be part numbers between 1 and 10000")
+        if not isinstance(checksum, str) or not checksum or len(checksum) > 64:
+            raise ValueError("partChecksums values must be base64 checksums")
+    return value
+
+
 class PartUrlsRequestModel(BaseModel, extra="ignore"):
     """POST /uploads/sessions/{uploadId}/files/{fileId}/parts/urls: exactly one selection mode."""
 
@@ -127,6 +142,10 @@ class PartUrlsRequestModel(BaseModel, extra="ignore"):
     count: Optional[int] = Field(None, ge=1, le=URLS_PER_CALL_CAP)
     missing: Optional[bool] = None
     nextToken: Optional[str] = Field(None, max_length=MAX_PAGINATION_TOKEN_LENGTH)
+    # Checksum sessions only: part number (as a string key) -> the base64 checksum of that part's bytes.
+    partChecksums: Optional[Dict[int, str]] = None
+
+    _checksums = validator("partChecksums", allow_reuse=True)(_check_part_checksums)
 
     @validator("partNumbers", each_item=True)
     def _part_number(cls, value):
@@ -148,8 +167,10 @@ class PartUrlsRequestModel(BaseModel, extra="ignore"):
 class FilePartsRequestModel(BaseModel, extra="ignore"):
     fileId: str
     partNumbers: List[int] = Field(..., min_items=1, max_items=URLS_PER_CALL_CAP)
+    partChecksums: Optional[Dict[int, str]] = None
 
     _file_id = validator("fileId", allow_reuse=True)(_check_file_id)
+    _checksums = validator("partChecksums", allow_reuse=True)(_check_part_checksums)
 
     @validator("partNumbers", each_item=True)
     def _part_number(cls, value):
