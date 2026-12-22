@@ -43,12 +43,10 @@ object-removal route is the other action.
 import argparse
 import hashlib
 import os
-import socket
 import sys
 import time
 from http.client import HTTPException
 from pathlib import Path
-from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -100,9 +98,10 @@ TORCH_HUB_CHECKPOINTS = (
 )
 
 
-# Failures of the transfer itself. socket.timeout is TimeoutError from Python 3.10 and a separate
-# OSError subclass before it; a read that times out mid-transfer raises it unwrapped.
-NETWORK_ERRORS = (URLError, HTTPException, ConnectionError, socket.timeout)
+# Failures of a download. OSError covers URLError, ConnectionError, socket.timeout and ssl.SSLError;
+# a read that fails mid-transfer raises these unwrapped. HTTPException covers a malformed or
+# truncated HTTP response. A local write error is caught too and fails that source like any other.
+NETWORK_ERRORS = (OSError, HTTPException)
 
 
 def download(url: str, dest: Path, exit_on_error: bool = True) -> bool:

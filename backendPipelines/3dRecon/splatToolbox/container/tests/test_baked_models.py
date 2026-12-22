@@ -16,6 +16,7 @@ import hashlib
 import os
 import shutil
 import socket
+import ssl
 import sys
 from urllib.error import URLError
 from urllib.parse import urlparse
@@ -54,14 +55,16 @@ def recorded_download(monkeypatch):
 class _FakeResponse:
     """What ``urlopen`` returns: a context manager with headers and a chunked ``read``.
 
-    ``fail_after`` serves that many bytes and then raises the timeout a stalled host produces
-    mid-transfer, which ``urlopen`` does not wrap in ``URLError``.
+    ``fail_after`` serves that many bytes and then raises ``error``, by default the timeout a
+    stalled host produces. An error raised by ``read`` mid-transfer reaches the caller unwrapped:
+    ``urlopen`` wraps only the errors of opening the connection in ``URLError``.
     """
 
-    def __init__(self, body, fail_after=None):
+    def __init__(self, body, fail_after=None, error=None):
         self._body = body
         self._pos = 0
         self._fail_after = fail_after
+        self._error = error if error is not None else socket.timeout("timed out")
         self.headers = {"Content-Length": str(len(body))}
 
     def __enter__(self):
@@ -73,7 +76,7 @@ class _FakeResponse:
     def read(self, size):
         end = len(self._body) if self._fail_after is None else self._fail_after
         if self._pos >= end and self._fail_after is not None:
-            raise socket.timeout("timed out")
+            raise self._error
         chunk = self._body[self._pos:min(self._pos + size, end)]
         self._pos += len(chunk)
         return chunk
@@ -228,6 +231,23 @@ class TestSam2CheckpointSources:
         dest = vams_bake_models.download_sam2_checkpoint(tmp_path / "model")
 
         assert dest.read_bytes() == GOOD_CHECKPOINT
+
+    @pytest.mark.parametrize("error", [
+        ssl.SSLError(1, "[SSL: DECRYPTION_FAILED_OR_BAD_RECORD_MAC] bad record mac"),
+        OSError(113, "No route to host"),
+    ], ids=["tls-record-error", "oserror-113"])
+    def test_a_primary_failing_mid_transfer_with_any_os_error_uses_the_fallback(
+            self, tmp_path, served, pinned_good_checkpoint, capsys, error):
+        """A TLS record error or a bare OSError from ``read`` is still a failed download."""
+        table, requested = served
+        table[PRIMARY_HOST] = _FakeResponse(b"x" * 64, fail_after=10, error=error)
+        table[FALLBACK_HOST] = GOOD_CHECKPOINT
+
+        dest = vams_bake_models.download_sam2_checkpoint(tmp_path / "model")
+
+        assert dest.read_bytes() == GOOD_CHECKPOINT
+        assert requested == [PRIMARY_HOST, FALLBACK_HOST]
+        assert "Verified" in capsys.readouterr().out
 
     def test_a_primary_serving_other_bytes_uses_the_fallback(
             self, tmp_path, served, pinned_good_checkpoint, capsys):
