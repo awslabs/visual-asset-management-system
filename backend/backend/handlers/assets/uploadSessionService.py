@@ -925,7 +925,8 @@ def _selected_parts(model: PartUrlsRequestModel, item: dict) -> Optional[List[in
     return numbers
 
 
-def _missing_parts(req: Request, item: dict, cursor: int, limit: int) -> Tuple[List[int], Optional[int], int, dict]:
+def _missing_parts(req: Request, item: dict, cursor: int, limit: int,
+                   charged: bool = False) -> Tuple[List[int], Optional[int], int, dict]:
     """Parts S3 lacks (or holds at the wrong size), starting at part ``cursor``. Pages ListParts
     (1,000 a page) and cuts at the time budget. Returns (missing part numbers, the part to resume at or
     None when the file is covered, parts present in the pages read, the file item as it now stands: an
@@ -941,7 +942,8 @@ def _missing_parts(req: Request, item: dict, cursor: int, limit: int) -> Tuple[L
 
     if not upload_id:
         return all_missing(cursor)
-    _charge_list_parts(req, item["uploadId"])
+    if not charged:
+        _charge_list_parts(req, item["uploadId"])
     missing: List[int] = []
     present_total = 0
     position = cursor
@@ -1064,28 +1066,50 @@ def part_urls_for_files(req: Request, session_id: str, body: dict):
             have = entry.partChecksums or {}
             if not _checksums_valid(session.head, have):
                 return _error(400, MSG_PART_CHECKSUM, req.event, {"code": "PART_CHECKSUM_INVALID"})
-            if any(n not in have for n in entry.partNumbers):
+            if any(n not in have for n in (entry.partNumbers or [])):
                 return _error(400, MSG_PART_CHECKSUM, req.event, {"code": "PART_CHECKSUM_REQUIRED"})
     _rate_limit(req, "urls", req.user_id, LIMITS.api_calls_per_minute)
+    # Missing mode reads ListParts once per such file inside the call. The whole call is charged one
+    # per-user and one per-session ListParts token (S4-D8): its size is bounded by the route's own caps
+    # (FILES_PER_URL_CALL_CAP files, MULTI_MISSING_PARTS_PER_FILE parts each, TIME_BUDGET_SECONDS).
+    if any(entry.missing for entry in model.files):
+        _charge_list_parts(req, session_id)
 
     def prepare(entry):
         try:
             item = us.get_file(files_table, session_id, entry.fileId)
             if not item:
-                return entry, None, "notFound"
+                return entry, None, "notFound", None, None
             if item.get("state") != us.FILE_PENDING:
-                return entry, None, "state"
+                return entry, None, "state", None, None
             count = us.to_int(item["partCount"])
             if count == 0:
-                return entry, None, "noParts"
+                return entry, None, "noParts", None, None
+            if entry.missing:
+                purpose = f"uploadSessionParts:{session_id}:{entry.fileId}"
+                start = 1
+                if entry.nextToken:
+                    start = max(1, us.to_int((pagingToken.read_token(entry.nextToken, purpose) or {}).get("from"), 1))
+                selected, cursor_after, present, item = _missing_parts(
+                    req, item, start, us.MULTI_MISSING_PARTS_PER_FILE, charged=True)
+                if cursor_after is not None and not selected:
+                    return entry, None, "retry", None, None  # the time budget ended before S3 was read
+                meta = {"partsPresent": present,
+                        "nextToken": pagingToken.issue_token({"from": cursor_after}, purpose)
+                        if cursor_after else None}
+                if not selected:
+                    return entry, item, None, [], meta
+                return entry, _ensure_multipart(req, session.head, item), None, selected, meta
             if any(n > count for n in entry.partNumbers):
-                return entry, None, "partOutOfRange"
-            return entry, _ensure_multipart(req, session.head, item), None
+                return entry, None, "partOutOfRange", None, None
+            return entry, _ensure_multipart(req, session.head, item), None, sorted(set(entry.partNumbers)), None
         except _Respond:
-            return entry, None, "retry"
+            return entry, None, "retry", None, None
+        except pagingToken.InvalidPagingTokenError:
+            return entry, None, "invalidToken", None, None
         except Exception as error:
             logger.warning(f"A part request for one file failed: {type(error).__name__}")
-            return entry, None, "error"
+            return entry, None, "error", None, None
 
     prepared = us.run_parallel(prepare, list(model.files), req.deadline)
     files_out: List[dict] = []
@@ -1096,7 +1120,7 @@ def part_urls_for_files(req: Request, session_id: str, body: dict):
         if outcome is us.NOT_ATTEMPTED:
             pending.append({"fileId": entry.fileId, "reason": "timeBudget"})
             continue
-        _entry, item, problem = outcome
+        _entry, item, problem, selected, meta = outcome
         if problem:
             (pending if problem in ("retry", "error") else files_out).append(
                 {"fileId": entry.fileId, "reason": problem} if problem in ("retry", "error")
@@ -1104,9 +1128,14 @@ def part_urls_for_files(req: Request, session_id: str, body: dict):
             continue
         rows = []
         cut = False
-        for number in sorted(set(entry.partNumbers)):
-            url = _presign_part(item, session.head, item["s3UploadId"], number,
-                                (entry.partChecksums or {}).get(number))
+        have = entry.partChecksums or {}
+        needed: List[int] = []
+        if entry.missing and _session_checksum_algorithm(session.head):
+            # Missing mode picks the parts on the server: a part with no checksum sent is named, not signed.
+            needed = [n for n in selected if n not in have]
+            selected = [n for n in selected if n in have]
+        for number in selected:
+            url = _presign_part(item, session.head, item["s3UploadId"], number, have.get(number))
             cost = len(url) + us.URL_ROW_OVERHEAD_BYTES
             if used + cost > us.RESPONSE_BUDGET_BYTES:
                 cut = True
@@ -1117,7 +1146,11 @@ def part_urls_for_files(req: Request, session_id: str, body: dict):
                                                           us.to_int(item["partSizeBytes"]), number)})
         total_urls += len(rows)
         files_out.append({"fileId": entry.fileId, "urls": rows, "partSizeBytes": us.to_int(item["partSizeBytes"]),
-                          **({"truncated": True} if cut else {})})
+                          "partCount": us.to_int(item["partCount"]),
+                          **({"partsPresent": meta["partsPresent"]} if meta else {}),
+                          **({"nextToken": meta["nextToken"]} if meta and meta["nextToken"] else {}),
+                          **({"truncated": True} if cut else {}),
+                          **({"checksumNeeded": needed} if needed else {})})
     response = {"files": files_out, "pending": pending, "expiresInSeconds": LIMITS.url_expiry_seconds}
     log_action(req.event, "uploadSessionPartUrls", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
               entity_id=session_id, item_count=total_urls, details={"fileCount": len(files_out)})
