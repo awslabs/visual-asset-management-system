@@ -6,6 +6,7 @@
 Moves in both completion modes, the move-time rechecks, partial-batch failure, redelivery and redrive, the exactly
 once settle and event, the delayed cleanup pass, and the file outcome of the large object copy engine."""
 
+import json
 import os
 import time
 from unittest.mock import MagicMock
@@ -654,3 +655,56 @@ class TestEngineHandOff:
         env.complete_session(sid)
         env.run(env.message("settle", sid))
         assert env.head(sid)["status"] == "COMPLETED"
+
+
+@pytest.mark.unit
+class TestSubscriberEmail:
+    def _mails(self, env):
+        return [call for call in env.mailer.invoke.call_args_list]
+
+    def test_a_settled_session_asks_for_one_subscription_email_not_one_per_file(self, env):
+        sid, _ids = env.session_with(["a.txt", "b.txt", "c.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        mails = self._mails(env)
+        assert len(mails) == 1
+        call = mails[0].kwargs
+        assert call["FunctionName"] == "send-email-function" and call["InvocationType"] == "Event"
+        assert json.loads(call["Payload"]) == {"databaseId": DATABASE_ID, "assetId": ASSET_ID}
+
+    def test_a_repeated_settle_sends_nothing_more(self, env):
+        sid, _ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        env.run(env.message("settle", sid), env.message("moveRange", sid, afterFileId="", limit=50))
+        assert len(self._mails(env)) == 1
+
+    def test_autoMove_files_that_landed_before_the_session_was_completed_still_notify_once_at_settle(self, env):
+        sid = env.create()
+        fid = env.upload_file(sid, "a.txt")
+        env.run(env.message("moveFiles", sid, fileIds=[fid]))
+        assert self._mails(env) == [], "no email while the session is open"
+        env.complete_session(sid)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert len(self._mails(env)) == 1
+
+    def test_a_session_where_no_file_landed_sends_no_email(self, env):
+        sid, ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.executable_keys.add(env.file_item(sid, ids["a.txt"])["stagedKey"])
+        env.complete_session(sid)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert env.head(sid)["status"] == "FAILED" and self._mails(env) == []
+
+    def test_a_failed_email_request_does_not_fail_the_settle(self, env):
+        env.mailer.invoke.side_effect = RuntimeError("throttled")
+        sid, _ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        assert env.run(env.message("moveRange", sid, afterFileId="", limit=50)) == {"batchItemFailures": []}
+        assert env.head(sid)["status"] == "COMPLETED"
+
+    def test_no_function_configured_sends_nothing(self, env, monkeypatch):
+        monkeypatch.setattr(fin, "SEND_EMAIL_FUNCTION_NAME", "")
+        sid, _ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        env.run(env.message("moveRange", sid, afterFileId="", limit=50))
+        assert self._mails(env) == []

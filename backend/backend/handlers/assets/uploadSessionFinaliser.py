@@ -87,12 +87,15 @@ dynamodb = boto3.resource("dynamodb", config=retry_config)
 sqs = boto3.client("sqs", config=retry_config)
 events_client = boto3.client("events", config=retry_config)
 sfn_client = boto3.client("stepfunctions", config=retry_config)
+lambda_client = boto3.client("lambda", config=retry_config)
 s3 = region_routing_s3_client(Config(max_pool_connections=24))
 logger = safeLogger(service_name="UploadSessionFinaliser")
 
 FINALISER_QUEUE_URL = os.environ.get("UPLOAD_SESSIONS_FINALISER_QUEUE_URL", "")
 EVENT_BUS_NAME = os.environ.get("ORCHESTRATION_BUS_NAME", "")
 EVENT_SOURCE_PREFIX = os.environ.get("ORCHESTRATION_EVENT_SOURCE_PREFIX", "")
+# The subscription email function: the upload completion invokes it once per upload, a session once per settle.
+SEND_EMAIL_FUNCTION_NAME = os.environ.get("SEND_EMAIL_FUNCTION_NAME", "")
 
 try:
     uploads_table = dynamodb.Table(get_table_name(ResourceKeys.ASSET_UPLOADS_STORAGE_TABLE))
@@ -415,6 +418,19 @@ def _update_asset_type(env: MoveEnv) -> None:
         logger.warning(f"The asset type was not updated after an upload session: {type(error).__name__}")
 
 
+def _notify_subscribers(head: dict) -> None:
+    """Tell the asset's subscribers that files landed, as the upload completion does (an asynchronous invoke of
+    the send-email function with the database and asset). Called once, by the call that settled the session; best
+    effort, since the files are in the asset."""
+    if not SEND_EMAIL_FUNCTION_NAME:
+        return
+    try:
+        lambda_client.invoke(FunctionName=SEND_EMAIL_FUNCTION_NAME, InvocationType="Event",
+                             Payload=json.dumps({"databaseId": head["databaseId"], "assetId": head["assetId"]}))
+    except Exception as error:
+        logger.warning(f"The subscription email was not requested after an upload session: {type(error).__name__}")
+
+
 def settle_session(session_id: str, deadline: float) -> str:
     """Settle the session when no file is left to move. Returns "settled", "waiting" or "ignored". Safe to call
     from any number of workers: the head moves out of COMPLETING once, and the event is claimed once."""
@@ -448,6 +464,7 @@ def settle_session(session_id: str, deadline: float) -> str:
             _update_asset_type(_environment(settled, deadline))
         except Exception as error:
             logger.warning(f"The asset type was not updated after an upload session: {type(error).__name__}")
+        _notify_subscribers(settled)
     _emit(settled, counts, outcome)
     return "settled"
 

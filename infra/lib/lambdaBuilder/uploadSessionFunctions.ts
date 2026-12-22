@@ -449,6 +449,7 @@ export function buildUploadSessionFinaliser(
     scope: Construct,
     lambdaCommonBaseLayer: LayerVersion,
     storageResources: storageResources,
+    sendEmailFunction: lambda.IFunction,
     config: Config.Config,
     vpc: ec2.IVpc,
     subnets: ec2.ISubnet[]
@@ -482,6 +483,7 @@ export function buildUploadSessionFinaliser(
             ...uploadSessionEnvironment(config),
             UPLOAD_SESSIONS_FINALISER_QUEUE_URL: sessions.finaliserQueue.queueUrl,
             ...uploadSessionEventEnvironment(storageResources),
+            SEND_EMAIL_FUNCTION_NAME: sendEmailFunction.functionName,
         },
     });
 
@@ -495,6 +497,8 @@ export function buildUploadSessionFinaliser(
     sessions.finaliserQueue.grantConsumeMessages(fun);
     sessions.finaliserQueue.grantSendMessages(fun);
     grantUploadSessionEventPublish(fun, storageResources);
+    // One subscription email per settled session, as the upload completion sends one (invoke of that one function).
+    sendEmailFunction.grantInvoke(fun);
     grantLargeObjectCopyStart(fun, storageResources, config);
     grantReadWritePermissionsToAllAssetBuckets(fun);
 

@@ -124,6 +124,18 @@ describe.each(TEMPLATES)("upload session finaliser (%s)", (name) => {
         );
     });
 
+    test("it may invoke the subscription email function and nothing else of Lambda", () => {
+        const email = functionOf(synth, "handlers.sendEmail.sendEmail.lambda_handler")!;
+        expect(email).toBeDefined();
+        expect(finaliser.properties.Environment.Variables.SEND_EMAIL_FUNCTION_NAME).toBeDefined();
+        const invokes = statementsOf(synth, finaliser).filter((s) =>
+            asList(s.Action).includes("lambda:InvokeFunction")
+        );
+        expect(invokes).toHaveLength(1);
+        expect(JSON.stringify(invokes[0].Resource)).toMatch(/sendEmail\w*Arn/);
+        expect(invokes[0].Resource).not.toBe("*");
+    });
+
     test("the service publishes the expiry event with the same scoped grant", () => {
         const service = functionOf(synth, SERVICE_HANDLER)!;
         expect(service.properties.Environment.Variables.ORCHESTRATION_BUS_NAME).toBeDefined();

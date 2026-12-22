@@ -6,7 +6,7 @@
 import { Construct } from "constructs";
 import { NestedStack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
-import { LayerVersion } from "aws-cdk-lib/aws-lambda";
+import { Function as LambdaFunction, LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../storage/storageBuilder-nestedStack";
 import { buildAuditLogService, AUDIT_LOG_ROUTES } from "../../lambdaBuilder/auditFunctions";
@@ -27,6 +27,8 @@ export interface ApiBuilder3NestedStackProps {
     registry: RouteRegistry;
     storageResources: storageResources;
     lambdaCommonBaseLayer: LayerVersion;
+    /** The subscription email function (built in ApiBuilder) the upload session finaliser invokes. */
+    sendEmailFunction: LambdaFunction;
     vpc: ec2.IVpc;
     subnets: ec2.ISubnet[];
 }
@@ -61,7 +63,15 @@ export class ApiBuilder3NestedStack extends NestedStack {
     constructor(parent: Construct, name: string, props: ApiBuilder3NestedStackProps) {
         super(parent, name);
 
-        const { config, registry, storageResources, lambdaCommonBaseLayer, vpc, subnets } = props;
+        const {
+            config,
+            registry,
+            storageResources,
+            lambdaCommonBaseLayer,
+            vpc,
+            subnets,
+            sendEmailFunction,
+        } = props;
 
         if (Config.isAuditSearchEnabled(config)) {
             const auditLogService = buildAuditLogService(
@@ -111,6 +121,7 @@ export class ApiBuilder3NestedStack extends NestedStack {
                 this,
                 lambdaCommonBaseLayer,
                 storageResources,
+                sendEmailFunction,
                 config,
                 vpc,
                 subnets

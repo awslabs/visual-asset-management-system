@@ -37,6 +37,7 @@ class FinaliserEnv(SessionEnv):
         self.fin_queue = MagicMock()
         self.fin_audit = MagicMock()
         self.events = MagicMock()
+        self.mailer = MagicMock()
         self.events.put_events.return_value = {"FailedEntryCount": 0, "Entries": [{"EventId": "e1"}]}
         self.executable_keys = set()
         self.header_error = None
@@ -62,6 +63,7 @@ class FinaliserEnv(SessionEnv):
                             ("sqs", self.fin_queue), ("events_client", self.events), ("log_action", self.fin_audit),
                             ("FINALISER_QUEUE_URL", "https://queue.example/finaliser"),
                             ("EVENT_BUS_NAME", "orchestration-bus"), ("EVENT_SOURCE_PREFIX", "vams-test"),
+                            ("lambda_client", self.mailer), ("SEND_EMAIL_FUNCTION_NAME", "send-email-function"),
                             ("uploadHeaderIsExecutable", header_is_executable),
                             ("copy_s3_object_repeat_safe", single_copy)):
             monkeypatch.setattr(fin, name, value)
