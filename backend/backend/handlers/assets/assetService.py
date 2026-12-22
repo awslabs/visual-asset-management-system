@@ -1579,8 +1579,16 @@ def session_head_awaits_cleanup(item):
             and not item.get('cleanupVerifiedAt'))
 
 
-SESSIONS_CANCELLED_NOTE = (" The open upload sessions of this asset were cancelled; start a new upload session to "
+SESSIONS_CANCELLED_NOTE = ("The open upload sessions of this asset were cancelled; start a new upload session to "
                            "continue uploading.")
+
+
+def _with_sessions_note(message):
+    """The message followed by the note as a new sentence: joined with a space after terminal punctuation,
+    with a period and a space otherwise."""
+    text = str(message).rstrip()
+    separator = " " if text.endswith((".", "!", "?")) else ". "
+    return f"{text}{separator}{SESSIONS_CANCELLED_NOTE}"
 
 
 def _note_sessions_cancelled(error, cancelled):
@@ -1588,9 +1596,9 @@ def _note_sessions_cancelled(error, cancelled):
     the cancel is the first step and stays when a later step fails. Generic text, no ids. The error keeps its
     class and status."""
     if cancelled and error.args:
-        error.args = (f"{error.args[0]}{SESSIONS_CANCELLED_NOTE}",) + tuple(error.args[1:])
+        error.args = (_with_sessions_note(error.args[0]),) + tuple(error.args[1:])
         if getattr(error, "user_message", None) is not None:
-            error.user_message = f"{error.user_message}{SESSIONS_CANCELLED_NOTE}"
+            error.user_message = _with_sessions_note(error.user_message)
     return error
 
 
