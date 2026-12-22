@@ -76,6 +76,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **Large uploads into a disconnected bucket** — A large upload or a large object copy whose bucket registration was removed by a deployment while it was in flight is refused with the same not-connected message as the other upload paths, instead of completing into that registration (#3018)
 -   **Folder filters** — The pipeline, workflow and upload trigger forms now show the wildcard needed to include or exclude files in a folder (#2851)
 -   **Potree annotation titles** — Clicking the title of an annotation without a saved view no longer raises an error or moves the camera (issue #2699).
 -   **Missing storage permission answers 403** — An asset request that Amazon S3 refuses with `AccessDenied` because the VAMS role lacks a bucket or AWS KMS key permission (and the registered bucket owner is correct) answers `403` with a fixed message that names no role, key or bucket, on upload initialization, file copy and move, and the file check before a download URL, instead of a bare `500` or a generic `400`. No download URL is issued for a file whose check is refused.
