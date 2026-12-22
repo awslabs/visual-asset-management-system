@@ -11,7 +11,7 @@ This section records the add-on's files in this directory, one line each.
 -   `api/assetDataCatalogAPIService.ts`: the calls of all nine routes; the only file that imports `apiClient`. Each call resolves to `[true, body]` or `[false, DataCatalogApiFailure]`.
 -   `constants.ts`: the switch reading, `FAILURE_REASON_TEXT`, `noTableRootFilesText` (the empty-state line shown only when the status route returns `noTableReason`), poll timing, `DATA_CATALOG_API_ROUTES`, the web route and the messages.
 -   `dataCatalogStatusCache.ts`: the status route body cache, the once-per-session route listing and the tab predicate.
--   `DataCatalogTab.tsx`: the asset page's Data tab (status header, Reprocess, polling, empty state).
+-   `DataCatalogTab.tsx`: the asset page's Data Catalog tab (status header, Reprocess, polling, empty state).
 -   `DataCatalogPanel.tsx`: the schema explorer beside the query builder, which the tab and the page both host. An asset scope reads its columns from the asset schema route, a database scope takes the tables of the database schema route. It adds no outer padding.
 -   `dslTypes.ts`: the DSL types, `DSL_BOUNDS`, `parseColumnType`, `validateQuery`, `toRequestBody` (a `bigint` above 2^53 goes out through `JSON.rawJSON`), `parseQueryJson` and `FILE_INDEX_COLUMNS`. The backend model `backend/backend/models/addon/assetDataCatalog.py` is the authority for every bound.
 -   `dslPreview.ts`: the readable request preview (words and symbols, never SQL, never sent).
@@ -30,7 +30,7 @@ Every Cloudscape import is a subpath import (`@cloudscape-design/components/<nam
 
 This section records each core lane file the add-on fills and the entry it adds there.
 
--   `web/src/addons/addonAssetTabs.ts`: the `assetDataCatalog` entry (label "Data"), loaded with `lazyWithRetry(..., { storage: null })`, visible through `isDataCatalogTabVisible`.
+-   `web/src/addons/addonAssetTabs.ts`: the `assetDataCatalog` entry (label "Data Catalog"), loaded with `lazyWithRetry(..., { storage: null })`, visible through `isDataCatalogTabVisible`.
 -   `web/src/addons/addonRoutes.tsx`: `/databases/:databaseId/data-catalog` with `active` `#/databases/` and `featuresEnabledRestriction` `ASSET_DATA_CATALOG_ADDON`. There is no navigation entry: the page needs a database id and is reached from "Query this database" or by URL.
 -   `web/src/visualizerPlugin/config/addonViewerConfig.json`: the `parquet-table-viewer`, `timeseries-chart-viewer` and `image-set-viewer` entries, each with `featuresEnabledRestriction` `ASSET_DATA_CATALOG_ADDON` and `datasetMode` (1,500 files). The viewer folders are `ParquetTableViewerPlugin/`, `TimeseriesChartViewerPlugin/` and `ImageSetViewerPlugin/` under `web/src/visualizerPlugin/viewers/`.
 -   `web/src/visualizerPlugin/viewers/addonManifest.ts`: the three component paths.
@@ -70,4 +70,4 @@ This section records where the add-on's tests live and the invariant each pins.
 
 ## Naming
 
-The add-on's web names are Data and Data catalog, never "Analysis": `DataCatalogPanel`, `DataCatalogScope`, `pages/DatabaseDataCatalogPage`, `DATABASE_DATA_CATALOG_WEB_ROUTE` and `web/e2e/assetDataCatalog.databasePage.spec.ts`. The failure-reason texts in `constants.ts` carry the same meaning and remedy per code as the "Failure reasons shown by `status`" table of the CLI troubleshooting page; change both together.
+The add-on's web name is Data Catalog (the asset tab label and the database page title), never "Analysis": `DataCatalogPanel`, `DataCatalogScope`, `pages/DatabaseDataCatalogPage`, `DATABASE_DATA_CATALOG_WEB_ROUTE` and `web/e2e/assetDataCatalog.databasePage.spec.ts`. The failure-reason texts in `constants.ts` carry the same meaning and remedy per code as the "Failure reasons shown by `status`" table of the CLI troubleshooting page; change both together.

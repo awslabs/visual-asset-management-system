@@ -238,7 +238,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
             );
         }
         return (
-            <Container header={<Header variant="h2">Data</Header>}>
+            <Container header={<Header variant="h2">Data Catalog</Header>}>
                 <SpaceBetween size="s">
                     <Alert type="error" statusIconAriaLabel="Error">
                         {firstReadFailure?.message ?? "The Data Catalog status could not be read."}
