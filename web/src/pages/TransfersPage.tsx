@@ -46,7 +46,10 @@ function UploadsSegment() {
     return (
         <SpaceBetween size="s">
             <StorageBlockedNotice />
-            <LiveRegion>{uploadsSummary(snapshot.items, snapshot.needsAttention)}</LiveRegion>
+            {/* With no uploads the empty-state text is the visible message, so the summary is only announced. */}
+            <LiveRegion hidden={snapshot.items.length === 0}>
+                {uploadsSummary(snapshot.items, snapshot.needsAttention)}
+            </LiveRegion>
             {snapshot.items.length === 0 ? (
                 <Box color="text-body-secondary" data-testid="transfers-uploads-empty">
                     {TRANSFERS_PAGE_COPY.uploadsEmpty}
