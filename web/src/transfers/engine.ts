@@ -68,6 +68,10 @@ interface Part {
 
 class ChangedFileError extends Error {}
 
+function assetKey(databaseId: string, assetId: string): string {
+    return `${databaseId}/${assetId}`;
+}
+
 function statusOf(error: unknown): number {
     return typeof (error as any)?.status === "number" ? (error as any).status : 0;
 }
@@ -117,7 +121,8 @@ export class TransferEngine {
     private limits = new Map<string, SessionLimits>();
     private drives = new Map<string, number>();
     private expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
-    private sessionsUnavailable = false;
+    /** Assets whose session create was refused (403 or 404), as `databaseId/assetId`, for the page lifetime. */
+    private refusedAssets = new Set<string>();
     private online = true;
     private onlineWaiters: (() => void)[] = [];
     private now: () => number;
@@ -143,7 +148,8 @@ export class TransferEngine {
      */
     async enqueue(request: EnqueueRequest): Promise<EnqueueResult> {
         if (!this.deps.sessionsEnabled()) return { kind: "legacy", reason: "disabled" };
-        if (this.sessionsUnavailable) return { kind: "legacy", reason: "denied" };
+        if (this.refusedAssets.has(assetKey(request.databaseId, request.assetId)))
+            return { kind: "legacy", reason: "denied" };
         const id = this.newId();
         const files: TransferFile[] = request.files.map((source) => ({
             relativeKey: source.relativeKey,
@@ -180,7 +186,7 @@ export class TransferEngine {
             this.sources.delete(id);
             const status = statusOf(error);
             if (status === 403 || status === 404) {
-                this.sessionsUnavailable = true;
+                this.refusedAssets.add(assetKey(item.databaseId, item.assetId));
                 return { kind: "legacy", reason: "denied" };
             }
             throw error;

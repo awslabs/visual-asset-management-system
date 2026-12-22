@@ -53,6 +53,18 @@ describe("TransferEngine hand-over", () => {
         }
     );
 
+    it("remembers a refusal for that asset only, so another asset still gets a session", async () => {
+        const server = fakeServer();
+        server.failNext.create = [Object.assign(new Error("no"), { status: 403 })];
+        const { engine } = buildEngine(server);
+        const denied = { databaseId: "db1", assetId: "denied", files: [fileSource("a", 1)] };
+        expect((await engine.enqueue(denied)).kind).toBe("legacy");
+        expect((await engine.enqueue(denied)).kind).toBe("legacy");
+        const other = await engine.enqueue({ ...denied, assetId: "other" });
+        expect(other.kind).toBe("queued");
+        expect(server.calls.filter((c) => c === "create")).toHaveLength(2);
+    });
+
     it("surfaces other create failures to the caller", async () => {
         const server = fakeServer();
         server.failNext.create = [Object.assign(new Error("limit"), { status: 409 })];

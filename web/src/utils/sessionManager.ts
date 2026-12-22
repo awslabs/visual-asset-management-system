@@ -162,12 +162,6 @@ export async function clearLocalStore(): Promise<void> {
     }
 }
 
-/**
- * Sign out of Amplify and wait for it, so the Cognito refresh token is revoked. Amplify reads the
- * stored tokens before it calls RevokeToken, so every sign-out runs this BEFORE it clears
- * localStorage; a sign-out that clears storage first leaves Amplify nothing to revoke. Waits at
- * most SIGN_OUT_TIMEOUT_MS, and a failure is ignored, so a sign-out always proceeds.
- */
 const signOutHooks: Array<() => Promise<void>> = [];
 
 /**
@@ -189,6 +183,12 @@ export async function runSignOutHooks(): Promise<void> {
     }
 }
 
+/**
+ * Sign out of Amplify and wait for it, so the Cognito refresh token is revoked. Amplify reads the
+ * stored tokens before it calls RevokeToken, so every sign-out runs this BEFORE it clears
+ * localStorage; a sign-out that clears storage first leaves Amplify nothing to revoke. Waits at
+ * most SIGN_OUT_TIMEOUT_MS, and a failure is ignored, so a sign-out always proceeds.
+ */
 export async function revokeSession(): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
