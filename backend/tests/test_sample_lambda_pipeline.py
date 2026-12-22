@@ -11,7 +11,10 @@ from unittest.mock import patch
 from zipfile import ZipFile
 from zipimport import zipimporter
 
-PACKAGE = Path(__file__).with_name("lambda_pipeline_deployment_package.zip")
+PACKAGE = (
+    Path(__file__).resolve().parents[2]
+    / "infra/lib/artefacts/sample_lambda_pipeline/lambda_pipeline_deployment_package.zip"
+)
 
 
 class SamplePipelineTest(unittest.TestCase):
