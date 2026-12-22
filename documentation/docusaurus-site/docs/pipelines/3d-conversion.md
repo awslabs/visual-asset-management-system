@@ -284,19 +284,19 @@ The format is chosen by the output type: `.usdc` (default), `.usda` or `.usdz`.
 
 All options are optional; an option left empty keeps the converter's own default. They are validated before anything is downloaded. The [Native CAD to USD template](#the-native-cad-to-usd-template) exposes the ones that apply to native CAD as drop-downs.
 
-| Key (template tag)          | Values                                        | Converter option                                         |
-| --------------------------- | --------------------------------------------- | -------------------------------------------------------- |
-| `outputType`                | `.usdc`, `.usda`, `.usdz`                     | the output file extension                                |
+| Key (template tag)          | Values                                        | Converter option                                                    |
+| --------------------------- | --------------------------------------------- | ------------------------------------------------------------------- |
+| `outputType`                | `.usdc`, `.usda`, `.usdz`                     | the output file extension                                           |
 | `cadUpAxis` (`CAD_UP_AXIS`) | `file`, `y`, `z`                              | `--up-axis` (declares the axis only; the geometry is never rotated) |
-| `cadTessellation`           | `0` to `4`                                    | `--tess-lod`                                             |
-| `cadMaterials`              | `on`, `off`                                   | `--no-materials` when off                                |
-| `cadMetadata`               | `on`, `off`                                   | `--convert-metadata`                                     |
-| `cadCurves`                 | `on`, `off`                                   | `--convert-curves` (a 2D drawing holds curves only)      |
-| `cadRevitDetail`            | `0` (file default) to `3`                     | `--revit-lod`, Revit files only                          |
-| `cadInstancing`             | `none`, `reference`, `instanceable-reference` | `--instancing-style`                                     |
-| `cadComposition`            | `none`, `reference`, `payload`                | `--composition-style` (a `.usdz` output takes `none`)    |
-| `cadConstraints`            | `on`, `off`                                   | `--read-constraints`                                     |
-| `cadViewLayer`              | a name of up to 128 characters                | `--view-layer-name`                                      |
+| `cadTessellation`           | `0` to `4`                                    | `--tess-lod`                                                        |
+| `cadMaterials`              | `on`, `off`                                   | `--no-materials` when off                                           |
+| `cadMetadata`               | `on`, `off`                                   | `--convert-metadata`                                                |
+| `cadCurves`                 | `on`, `off`                                   | `--convert-curves` (a 2D drawing holds curves only)                 |
+| `cadRevitDetail`            | `0` (file default) to `3`                     | `--revit-lod`, Revit files only                                     |
+| `cadInstancing`             | `none`, `reference`, `instanceable-reference` | `--instancing-style`                                                |
+| `cadComposition`            | `none`, `reference`, `payload`                | `--composition-style` (a `.usdz` output takes `none`)               |
+| `cadConstraints`            | `on`, `off`                                   | `--read-constraints`                                                |
+| `cadViewLayer`              | a name of up to 128 characters                | `--view-layer-name`                                                 |
 
 ### Limits
 
