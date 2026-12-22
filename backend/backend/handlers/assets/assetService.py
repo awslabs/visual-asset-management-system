@@ -87,6 +87,7 @@ dynamodb = boto3.resource('dynamodb', config=retry_config)
 dynamodb_client = boto3.client('dynamodb', config=retry_config)
 lambda_client = boto3.client('lambda', config=retry_config)
 sns_client = boto3.client('sns', config=retry_config)
+sqs_client = boto3.client('sqs', config=retry_config)
 s3 = region_routing_s3_client()
 logger = safeLogger(service_name="AssetService")
 
@@ -1570,22 +1571,47 @@ def update_asset(databaseId, assetId, update_data, claims_and_roles, event=None)
         logger.exception(f"Error updating asset: {e}")
         raise VAMSGeneralErrorResponse(f"Error updating asset.")
 
+def session_head_awaits_cleanup(item):
+    """True for a cancelled upload session head whose S3 state the finaliser has not yet verified clean
+    (S2-D8). A permanent delete keeps it: it expires by its shortened time to live, and the finaliser's
+    cleanup message needs it."""
+    return (item.get('resumable') is True and item.get('status') == 'CANCELLED'
+            and not item.get('cleanupVerifiedAt'))
+
+
 def cancel_upload_sessions_for_asset(database_id, asset_id):
     """Cancel the resumable upload sessions of an asset that is archived or permanently deleted: abort
     their multipart uploads, delete their staged objects and file items (#1528, R9). Only on a
-    deployment with upload sessions (UPLOAD_SESSIONS_ENABLED). Best effort within a time budget: the
-    asset operation has committed, and what is left is cleaned by time to live and the stream cleanup
-    function."""
+    deployment with upload sessions (UPLOAD_SESSIONS_ENABLED). The call only marks the sessions CANCELLED
+    and sends each a cleanup message to the upload session finaliser (S2-D8), so a 10,000-file asset does
+    not wait for S3 work; the finaliser aborts the uploads and deletes the staged objects and retries
+    until clean. Without a queue (or when a send fails) a session is cleaned here within a short budget.
+    Best effort: the asset operation has committed, and what is left is cleaned by time to live and the
+    stream cleanup function."""
     if os.environ.get('UPLOAD_SESSIONS_ENABLED', '').strip().lower() != 'true' or asset_upload_table is None:
         return
     try:
         import time as _time
         from common import uploadSessions
         files_table = dynamodb.Table(get_table_name(ResourceKeys.UPLOAD_SESSION_FILES_STORAGE_TABLE))
+        queue_url = os.environ.get('UPLOAD_SESSIONS_FINALISER_QUEUE_URL', '')
+
+        def enqueue(message):
+            if not queue_url:
+                return False
+            try:
+                sqs_client.send_message(
+                    QueueUrl=queue_url, MessageBody=json.dumps({'v': uploadSessions.MESSAGE_VERSION, **message}))
+                return True
+            except Exception as send_error:
+                logger.warning(f"A session cleanup message was not sent: {type(send_error).__name__}")
+                return False
+
         counts = uploadSessions.cancel_sessions_for_asset(asset_upload_table, files_table, s3, database_id,
-                                                          asset_id, _time.monotonic() + 15)
+                                                          asset_id, _time.monotonic() + 5, enqueue=enqueue)
         if counts.get('sessions'):
-            logger.info(f"Upload sessions of asset {asset_id} cancelled: {counts.get('cancelled')} of {counts.get('sessions')}")
+            logger.info(f"Upload sessions of asset {asset_id} cancelled: {counts.get('cancelled')} of "
+                        f"{counts.get('sessions')}, cleanup queued for {counts.get('queued')}")
     except Exception as e:
         logger.warning(f"Upload sessions of asset {asset_id} were not fully cancelled: {type(e).__name__}")
 
@@ -2150,6 +2176,8 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
                     KeyConditionExpression=Key('assetId').eq(assetId)
                 ):
                     if 'uploadId' in item and item.get('databaseId') in (databaseId, original_db_id):
+                        if session_head_awaits_cleanup(item):
+                            continue
                         asset_upload_table.delete_item(Key={'uploadId': item['uploadId'], 'assetId': assetId})
                         deleted_items["dynamodb_tables"].append(f"{asset_upload_table_name} (uploadId={item['uploadId']}, assetId={assetId})")
             except Exception as e:

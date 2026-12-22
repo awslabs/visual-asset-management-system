@@ -172,10 +172,17 @@ export function buildAssetService(
     storageResources.dynamo.databaseStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.assetUploadsStorageTable.grantReadWriteData(fun);
     // An archived or permanently deleted asset cancels its open upload sessions (backend
-    // assetService.cancel_upload_sessions_for_asset): their file items are read and deleted here, and
-    // their multipart uploads and staged objects are cleaned through the asset bucket grants below.
+    // assetService.cancel_upload_sessions_for_asset): the sessions are marked here and cleaned by the
+    // finaliser; the grants below are for the cleanup this function runs itself when the queue send fails.
     if (storageResources.uploadSessions) {
         fun.addEnvironment("UPLOAD_SESSIONS_ENABLED", "true");
+        // The cancel only marks the sessions and sends each a cleanup message, so the delete does not
+        // wait for the S3 work of a large asset; the finaliser does it and retries until clean.
+        fun.addEnvironment(
+            "UPLOAD_SESSIONS_FINALISER_QUEUE_URL",
+            storageResources.uploadSessions.finaliserQueue.queueUrl
+        );
+        storageResources.uploadSessions.finaliserQueue.grantSendMessages(fun);
         // Only the calls the cancel path makes: read the items, mark them, delete them (batched).
         storageResources.uploadSessions.filesStorageTable.grant(
             fun,
