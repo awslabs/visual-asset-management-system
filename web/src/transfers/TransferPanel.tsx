@@ -155,8 +155,28 @@ function TransferRow({ item }: { item: TransferItem }) {
                 {failedFiles.length > 0 && (
                     <Box variant="small" color="text-status-error">
                         {failedFiles.slice(0, 3).map((file) => (
-                            <div key={file.relativeKey}>
-                                {file.relativeKey}: {file.error || "Failed"}
+                            <div key={file.relativeKey} data-testid="transfer-failed-file">
+                                {file.relativeKey}: {file.error || "Failed"}{" "}
+                                {file.changed && (
+                                    <Button
+                                        variant="inline-link"
+                                        disabled={!item.canResume}
+                                        disabledReason={
+                                            item.canResume
+                                                ? undefined
+                                                : "The server does not allow a new upload for this asset."
+                                        }
+                                        ariaLabel={`Upload ${file.relativeKey} again`}
+                                        onClick={() =>
+                                            void getTransferEngine().uploadAgain(
+                                                item.id,
+                                                file.relativeKey
+                                            )
+                                        }
+                                    >
+                                        Upload again
+                                    </Button>
+                                )}
                             </div>
                         ))}
                         {failedFiles.length > 3 && <div>and {failedFiles.length - 3} more</div>}

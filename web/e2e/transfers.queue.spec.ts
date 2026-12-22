@@ -392,6 +392,44 @@ test.describe("Transfers panel layout and accessibility", () => {
     }
 });
 
+test.describe("Transfer queue: a file that changed", () => {
+    test("stays Failed with the reason, and Upload again sends the current file in a new session", async ({
+        page,
+        scratch,
+    }) => {
+        const name = `e2e-tq-${uniqueSuffix()}`;
+        const { state } = await holdPuts(page);
+        await submitWizard(page, scratch.databaseId, name, [
+            { name: "changed.bin", content: "the first version" },
+        ]);
+        await expect.poll(() => state.held, { timeout: 90_000 }).toBeGreaterThan(0);
+        // The store flushes transitions every 1.5 s; let one flush happen before the reload.
+        await page.waitForTimeout(3_000);
+        await page.unroute(PART_PUT);
+        await page.reload();
+        await openPanel(page);
+        await expect(row(page, "needsFiles")).toBeVisible({ timeout: 60_000 });
+        // Choose the file again after it changed (a different size).
+        const newer = "the second version, longer than the first";
+        await row(page, "needsFiles")
+            .locator('input[type="file"]')
+            .first()
+            .setInputFiles({
+                name: "changed.bin",
+                mimeType: "application/octet-stream",
+                buffer: Buffer.from(newer, "utf8"),
+            });
+        const failed = row(page, "failed");
+        await expect(failed).toBeVisible({ timeout: 60_000 });
+        await expect(failed.getByTestId("transfer-failed-file")).toContainText(
+            "This file changed since the upload started."
+        );
+        await failed.getByRole("button", { name: "Upload changed.bin again" }).click();
+        await expect(row(page, "succeeded").first()).toBeVisible({ timeout: 120_000 });
+        await expectStored(scratch.api, scratch.databaseId, name, "changed.bin");
+    });
+});
+
 test.describe("Transfer queue at scale", () => {
     test("uploads 1,000 small files through the queue without ending Failed", async ({
         page,

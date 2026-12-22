@@ -213,23 +213,29 @@ On a deployment with resumable upload sessions, the wizard creates the asset and
 
 Select **Transfers** to open the panel. Each upload shows its status, a progress bar and what to do next:
 
-| Status               | What it means and what you can do                                                                                                                                                                                    |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Queued**           | Waiting for a free upload slot. It starts on its own.                                                                                                                                                                |
-| **Preparing**        | The files are being registered with the server.                                                                                                                                                                      |
-| **Uploading**        | Files are being sent. Select **Pause** to stop and **Resume** to continue where it stopped.                                                                                                                          |
-| **Retrying**         | A part did not go through and is sent again after a short wait. Up to five retries per part.                                                                                                                         |
-| **Offline**          | The device lost its connection. The upload continues when the connection returns.                                                                                                                                    |
-| **Paused**           | You paused it. Select **Resume**.                                                                                                                                                                                    |
-| **Needs files**      | The tab was reloaded, so the browser no longer has the files. Select **Choose files** (or **Choose a folder**) and pick the same files. A file that changed since it was selected is sent again from its first part. |
-| **Sign in required** | Your sign-in expired. Sign in again, then select **Resume**. The upload keeps its place.                                                                                                                             |
-| **Finalizing**       | All files are sent and the server is adding them to the asset.                                                                                                                                                       |
-| **Complete**         | All files are in the asset. Select **Dismiss** to remove the entry.                                                                                                                                                  |
-| **Failed**           | Some files did not upload. Select **Resume** to try them again, **Finish without failed files**, or **Cancel**.                                                                                                      |
-| **Cancelled**        | You cancelled it. Files already added to the asset stay.                                                                                                                                                             |
-| **Expired**          | The upload session ran out of time. Start the upload again.                                                                                                                                                          |
+| Status               | What it means and what you can do                                                                                                                                                                                               |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Queued**           | Waiting for a free upload slot. It starts on its own.                                                                                                                                                                           |
+| **Preparing**        | The files are being registered with the server.                                                                                                                                                                                 |
+| **Uploading**        | Files are being sent. Select **Pause** to stop and **Resume** to continue where it stopped.                                                                                                                                     |
+| **Retrying**         | A part did not go through and is sent again after a short wait. Up to five retries per part.                                                                                                                                    |
+| **Offline**          | The device lost its connection. The upload continues when the connection returns.                                                                                                                                               |
+| **Paused**           | You paused it. Select **Resume**.                                                                                                                                                                                               |
+| **Needs files**      | The tab was reloaded, so the browser no longer has the files. Select **Choose files** (or **Choose a folder**) and pick the same files. A file that changed since it was selected shows **Failed** with the reason (see below). |
+| **Sign in required** | Your sign-in expired. Sign in again, then select **Resume**. The upload keeps its place.                                                                                                                                        |
+| **Finalizing**       | All files are sent and the server is adding them to the asset.                                                                                                                                                                  |
+| **Complete**         | All files are in the asset. Select **Dismiss** to remove the entry.                                                                                                                                                             |
+| **Failed**           | Some files did not upload. Select **Resume** to try them again, **Finish without failed files**, or **Cancel**.                                                                                                                 |
+| **Cancelled**        | You cancelled it. Files already added to the asset stay.                                                                                                                                                                        |
+| **Expired**          | The upload session ran out of time. Start the upload again.                                                                                                                                                                     |
+
+**A file that changed.** When you choose a file again and its size or time is not the one the upload started with, that file stays **Failed** with "This file changed since the upload started." The other files go on. Select **Upload again** on that file's line to send its current copy in a new upload for the same asset and path; the old copy is dropped from the first upload. **Upload again** is available only when the server allows a new upload for the asset, and a disabled button says so. You can also select **Finish without failed files** to leave the changed file out.
 
 **Resume** and **Cancel** are available only when the server allows them for your role and the upload; a disabled button shows why. An upload keeps its place for the session's lifetime (7 days by default). If your role cannot use upload sessions, or the deployment does not have them, the wizard uploads as before and the files appear in the progress view of the page.
+
+:::note[Asset Ingestion stays on the direct upload]
+The Asset Ingestion page (create an asset and upload its file in one call, `/ingest-asset`) does not use the transfer queue in v2.8.0. It uploads directly and shows its own progress on the page, so keep that page open until it finishes. Resumable uploads for it are planned in [#2998](https://github.com/awslabs/visual-asset-management-system/issues/2998).
+:::
 
 ---
 

@@ -19,6 +19,7 @@ export interface PersistedFile {
     partCount?: number;
     partSizeBytes?: number;
     state: TransferFile["state"];
+    changed?: boolean;
 }
 
 export interface PersistedItem {
@@ -60,6 +61,7 @@ export function toPersisted(item: TransferItem): PersistedItem {
             partCount: file.partCount,
             partSizeBytes: file.partSizeBytes,
             state: file.state,
+            changed: file.changed,
         })),
     };
 }

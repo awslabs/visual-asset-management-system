@@ -323,15 +323,37 @@ describe("TransferEngine stored entries", () => {
         expect(server.calls).toContain("completeSession");
     });
 
-    it("sends a changed file again from its first part", async () => {
+    it("keeps a changed file Failed with the reason and does not send it", async () => {
         const { second, server } = await storedEngine();
         await second.engine.init();
         await until(() => itemOf(second.store).canResume, "canResume");
         const id = itemOf(second.store).id;
         second.engine.reselect(id, [fileSource("a.bin", 100, 99), fileSource("b.bin", 50, 7)]);
-        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
-        const lastPartUrls = server.calls.filter((c) => c.startsWith("partUrls")).length;
-        expect(lastPartUrls).toBeGreaterThan(0);
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        const changed = itemOf(second.store).files.find(
+            (file: any) => file.relativeKey === "a.bin"
+        );
+        expect(changed.state).toBe("failed");
+        expect(changed.changed).toBe(true);
+        expect(changed.error).toBe("This file changed since the upload started.");
+        expect(itemOf(second.store).message).toMatch(/changed since the upload started/);
+        expect(server.calls).not.toContain("completeSession");
+        // The unchanged file was sent; the changed one was not.
+        expect(server.sent).toHaveLength(1);
+    });
+
+    it("stays Failed after another reload, still naming the reason", async () => {
+        const { second } = await storedEngine();
+        await second.engine.init();
+        await until(() => itemOf(second.store).canResume, "canResume");
+        second.engine.reselect(itemOf(second.store).id, [
+            fileSource("a.bin", 100, 99),
+            fileSource("b.bin", 50, 7),
+        ]);
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        await second.persistence.flushNow();
+        const stored = (await second.backend.all())[0];
+        expect(stored.files.find((file: any) => file.relativeKey === "a.bin")!.changed).toBe(true);
     });
 
     it("expires an item at its stored expiry and purges it", async () => {
@@ -659,7 +681,7 @@ describe("TransferEngine reload with files the server already finished (S6-D13)"
         // Every file chosen again with a new modification time, as a browser gives a re-picked file.
         second.engine.reselect(
             item.id,
-            names(6).map((name) => fileSource(name, 10, 999))
+            names(6).map((name, index) => fileSource(name, 10, index < 3 ? 999 : 5))
         );
         await until(() => itemOf(second.store).state === "succeeded", "succeeded");
         const finishedIds = server.fileIds.slice(0, 3);
@@ -667,5 +689,91 @@ describe("TransferEngine reload with files the server already finished (S6-D13)"
             server.multiRequests.flat().some((entry) => finishedIds.includes(entry.fileId))
         ).toBe(false);
         expect(item.files.slice(0, 3).every((file: any) => file.state === "done")).toBe(true);
+    });
+});
+
+describe("TransferEngine Upload again for a changed file", () => {
+    async function changedItem(server = fakeServer()) {
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({
+            ...target,
+            files: [fileSource("a.bin", 100, 5), fileSource("b.bin", 50, 7)],
+        });
+        await until(() => itemOf(first.store).state === "active", "active");
+        await first.persistence.flushNow();
+        let counter = 0;
+        const second = buildEngine(server, { newId: () => `fresh-${++counter}` });
+        await second.backend.putMany(await first.backend.all());
+        await second.engine.init();
+        await until(
+            () =>
+                itemOf(second.store).state === "needsFiles" &&
+                itemOf(second.store).files.length === 2,
+            "loaded"
+        );
+        await until(() => server.calls.includes("get"), "get");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        second.engine.reselect(itemOf(second.store).id, [
+            fileSource("a.bin", 100, 99),
+            fileSource("b.bin", 50, 7),
+        ]);
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        return second;
+    }
+
+    it("starts a new session for that file only, for the same asset and path", async () => {
+        const server = fakeServer();
+        const second = await changedItem(server);
+        const before = server.calls.filter((c) => c === "create").length;
+        const old = itemOf(second.store);
+        expect(await second.engine.uploadAgain(old.id, "a.bin")).toBe("queued");
+        expect(server.calls.filter((c) => c === "create").length).toBe(before + 1);
+        const items = second.store.all();
+        expect(items).toHaveLength(2);
+        const fresh = items.find((item: any) => item.id !== old.id)!;
+        expect(fresh.assetId).toBe(old.assetId);
+        expect(fresh.databaseId).toBe(old.databaseId);
+        expect(fresh.files.map((file: any) => file.relativeKey)).toEqual(["a.bin"]);
+        await until(
+            () => second.store.get(fresh.id)!.state === "succeeded",
+            "new session succeeded"
+        );
+        // The original session's other file is as it was, and the replaced file is out of it.
+        const original = second.store.get(old.id)!;
+        expect(original.files.find((file: any) => file.relativeKey === "a.bin")!.state).toBe(
+            "skipped"
+        );
+        expect(original.files.find((file: any) => file.relativeKey === "b.bin")!.state).not.toBe(
+            "failed"
+        );
+    });
+
+    it("is not allowed when the API did not say the item may be resumed", async () => {
+        const server = fakeServer({ canResume: false });
+        const second = await changedItem(server);
+        const creates = server.calls.filter((c) => c === "create").length;
+        expect(await second.engine.uploadAgain(itemOf(second.store).id, "a.bin")).toBe(
+            "unavailable"
+        );
+        expect(server.calls.filter((c) => c === "create").length).toBe(creates);
+    });
+
+    it("shows the server's refusal when a new session is refused", async () => {
+        const server = fakeServer();
+        const second = await changedItem(server);
+        server.failNext.create = [Object.assign(new Error("no"), { status: 403 })];
+        expect(await second.engine.uploadAgain(itemOf(second.store).id, "a.bin")).toBe("refused");
+        expect(itemOf(second.store).message).toMatch(/does not allow a new upload/);
+        expect(
+            itemOf(second.store).files.find((file: any) => file.relativeKey === "a.bin")!.changed
+        ).toBe(true);
+    });
+
+    it("offers nothing for a file that did not change", async () => {
+        const server = fakeServer();
+        const second = await changedItem(server);
+        expect(await second.engine.uploadAgain(itemOf(second.store).id, "b.bin")).toBe(
+            "unavailable"
+        );
     });
 });

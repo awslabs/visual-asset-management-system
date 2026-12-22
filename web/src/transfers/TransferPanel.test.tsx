@@ -21,6 +21,7 @@ const mockEngine = {
     dismiss: jest.fn(),
     reselect: jest.fn(),
     finishWithoutFailed: jest.fn(),
+    uploadAgain: jest.fn(),
 };
 let mockSnapshot = buildSnapshot([]);
 
@@ -177,5 +178,49 @@ describe("TransferPanel theme and focus", () => {
         fireEvent.keyDown(document, { key: "Escape" });
         expect(screen.queryByTestId("transfer-panel")).toBeNull();
         expect(document.activeElement).toBe(button);
+    });
+});
+
+describe("TransferPanel Upload again", () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    const changedFile = {
+        relativeKey: "a.bin",
+        sizeBytes: 100,
+        lastModified: 1,
+        state: "failed" as const,
+        partsDone: 0,
+        bytesDone: 0,
+        changed: true,
+        error: "This file changed since the upload started.",
+    };
+
+    it("names the reason on the row and starts a new session for that file", () => {
+        mockSnapshot = buildSnapshot([item("failed", { files: [changedFile] })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByTestId("transfer-failed-file").textContent).toContain(
+            "This file changed since the upload started."
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Upload a.bin again" }));
+        expect(mockEngine.uploadAgain).toHaveBeenCalledWith("i-failed", "a.bin");
+    });
+
+    it("is disabled from the API's canResume, not from anything the client works out", () => {
+        mockSnapshot = buildSnapshot([item("failed", { canResume: false, files: [changedFile] })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        const button = screen.getByRole("button", { name: "Upload a.bin again" });
+        expect(isDisabled(button)).toBe(true);
+        fireEvent.click(button);
+        expect(mockEngine.uploadAgain).not.toHaveBeenCalled();
+    });
+
+    it("is not offered for a file that failed for another reason", () => {
+        mockSnapshot = buildSnapshot([
+            item("failed", {
+                files: [{ ...changedFile, changed: false, error: "A part failed." }],
+            }),
+        ]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.queryByRole("button", { name: /Upload .* again/ })).toBeNull();
     });
 });

@@ -54,6 +54,8 @@ export interface TransferFile {
     bytesDone: number;
     /** A reason the user can act on. Never carries a URL. */
     error?: string;
+    /** The file's size, time or content changed since the upload started. It stays Failed; the row offers Upload again. */
+    changed?: boolean;
 }
 
 export interface TransferItem {

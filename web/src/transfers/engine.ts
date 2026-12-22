@@ -412,6 +412,60 @@ export class TransferEngine {
         await this.run(id);
     }
 
+    /**
+     * Upload again: send the current copy of one changed file in a new session, for the same asset and
+     * the same relative path. The original session's other files are left as they are. The call is
+     * made only when the API said the item may be resumed (`canResume`); the server decides whether a
+     * new session may be created, and a refusal is shown, never worked around.
+     */
+    async uploadAgain(
+        id: string,
+        relativeKey: string
+    ): Promise<"queued" | "refused" | "unavailable"> {
+        const item = this.deps.store.get(id);
+        const file = item?.files.find((candidate) => candidate.relativeKey === relativeKey);
+        const source = this.sources.get(id)?.get(relativeKey);
+        if (!item || !file || !file.changed || !source || !item.canResume) return "unavailable";
+        const fresh = await source.getFile();
+        const result = await this.enqueue({
+            databaseId: item.databaseId,
+            assetId: item.assetId,
+            assetLabel: item.assetLabel,
+            completionMode: item.completionMode,
+            files: [
+                {
+                    relativeKey,
+                    sizeBytes: fresh.size,
+                    lastModified:
+                        (fresh as { lastModified?: number }).lastModified ?? source.lastModified,
+                    contentType: file.contentType,
+                    getFile: source.getFile,
+                },
+            ],
+        });
+        if (result.kind !== "queued") {
+            item.message =
+                "The server does not allow a new upload of this file. Ask an administrator, or finish without it.";
+            this.deps.store.changed();
+            return "refused";
+        }
+        // The old copy is replaced: clean it up on the server (best effort) and leave it out of this session.
+        if (item.sessionId && file.fileId) {
+            await this.deps.api.skipFile(item.sessionId, file.fileId).catch(() => undefined);
+        }
+        file.state = "skipped";
+        file.changed = false;
+        file.error = undefined;
+        this.persist(item);
+        // Nothing else is waiting on the user: let the original session finish.
+        const left = item.files.some((candidate) =>
+            ["failed", "pending", "uploading"].includes(candidate.state)
+        );
+        if (!left) await this.resume(id);
+        else this.deps.store.changed();
+        return "queued";
+    }
+
     /** Remove a finished item from the panel and the store. */
     dismiss(id: string): void {
         const item = this.deps.store.get(id);
@@ -436,9 +490,11 @@ export class TransferEngine {
             // A file the server has finished is not sent again, whatever the re-selected copy looks like.
             const finished = ["done", "uploaded", "skipped"].includes(stored.state);
             if (match === "changed" && !finished) {
-                stored.state = "changed";
-                stored.sizeBytes = candidate.sizeBytes;
-                stored.lastModified = candidate.lastModified;
+                // It stays Failed with the reason; the row offers Upload again, which starts a new session
+                // for this file alone. The copy the user chose is kept as the source for that.
+                stored.state = "failed";
+                stored.changed = true;
+                stored.error = "This file changed since the upload started.";
             }
         }
         this.sources.set(id, map);
@@ -596,7 +652,7 @@ export class TransferEngine {
         const resumed = driveCount > 0 || item.files.some((file) => file.fileId);
         if (!item.skipFailed) {
             item.files.forEach((file) => {
-                if (file.state === "failed") file.state = "pending";
+                if (file.state === "failed" && !file.changed) file.state = "pending";
             });
         }
 
@@ -639,9 +695,14 @@ export class TransferEngine {
             (file) => file.state === "failed" || file.state === "pending"
         );
         if (failed.length && !item.skipFailed) {
+            const changedCount = failed.filter((file) => file.changed).length;
             item.message = `${failed.length} ${
                 failed.length === 1 ? "file" : "files"
-            } did not upload.`;
+            } did not upload.${
+                changedCount
+                    ? ` ${changedCount} changed since the upload started: use Upload again on each, or finish without them.`
+                    : ""
+            }`;
             this.setState(item, "failed");
             return;
         }
@@ -797,9 +858,10 @@ export class TransferEngine {
                         return;
                     }
                     file.state = "failed";
+                    if (error instanceof ChangedFileError) file.changed = true;
                     file.error =
                         error instanceof ChangedFileError
-                            ? "The file changed on disk while it was uploading. Add it again."
+                            ? "This file changed since the upload started."
                             : "A part could not be sent after several tries. Resume to try again.";
                     this.persist(item);
                 } finally {
@@ -991,6 +1053,11 @@ export class TransferEngine {
             try {
                 const blob = await source.getFile();
                 if (blob.size !== part.file.sizeBytes) throw new ChangedFileError();
+                // A file read from disk again carries its modification time: a different one means it changed.
+                const modified = (blob as { lastModified?: number }).lastModified;
+                if (modified !== undefined && modified !== part.file.lastModified) {
+                    throw new ChangedFileError();
+                }
                 await this.deps.putPart(url, blob.slice(part.start, part.start + part.length), {
                     signal,
                     onProgress: (loaded) => {
