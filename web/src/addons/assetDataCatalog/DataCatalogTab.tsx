@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
@@ -169,6 +169,24 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
 
     const building = status?.catalogStatus === "building";
 
+    // The tables the panel is handed: the same array while their names are the same, so a
+    // re-render or a status poll gives the panel nothing new to react to.
+    const panelTablesKey = (status?.tables ?? [])
+        .filter((t) => t.table !== FILE_INDEX)
+        .map((t) => `${t.table}:${t.source}`)
+        .join("|");
+    const stablePanelTables = useMemo<DataCatalogSchemaTable[]>(
+        () => [
+            { table: FILE_INDEX, source: "extract", columns: [] },
+            ...(status?.tables ?? [])
+                .filter((t) => t.table !== FILE_INDEX)
+                .map((t) => ({ table: t.table, source: t.source, columns: [] })),
+        ],
+        // panelTablesKey stands for the table names and sources.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [panelTablesKey]
+    );
+
     // Poll while building: 1, 2, 4, 8, then 10 s, for up to the poll window.
     useEffect(() => {
         if (!building || !isActive || bucketDisconnected) return;
@@ -264,10 +282,6 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
         text: status.catalogStatus,
     };
     const dataTables = status.tables.filter((t) => t.table !== FILE_INDEX);
-    const panelTables: DataCatalogSchemaTable[] = [
-        { table: FILE_INDEX, source: "extract", columns: [] },
-        ...dataTables.map((t) => ({ table: t.table, source: t.source, columns: [] })),
-    ];
     const failureText =
         status.catalogStatus === "failed"
             ? (status.failureReason && FAILURE_REASON_TEXT[status.failureReason]) ||
@@ -456,7 +470,8 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                                     catalogStatus: status.catalogStatus,
                                     isDistributable,
                                 }}
-                                tables={panelTables}
+                                tables={stablePanelTables}
+                                schemaVersion={status.generation}
                                 view={view === "tables" ? "tables" : "query"}
                                 onViewChange={(next) => setPickedView(next)}
                             />

@@ -57,6 +57,7 @@ export default function DataCatalogPanel({
     tables,
     view,
     onViewChange,
+    schemaVersion,
 }: {
     scope: DataCatalogScope;
     tables: DataCatalogSchemaTable[];
@@ -68,6 +69,11 @@ export default function DataCatalogPanel({
     view?: "tables" | "query";
     /** Asks the host to show another view (the explorer's "Query this table"). */
     onViewChange?: (view: "tables" | "query") => void;
+    /**
+     * The generation of the catalog build the asset schema belongs to. An asset scope reads its
+     * schema again only when this changes (a rebuild), not on every render of the host.
+     */
+    schemaVersion?: string | number | null;
 }): JSX.Element {
     const assetId = scope.kind === "asset" ? scope.assetId : undefined;
     const [schemaTables, setSchemaTables] = useState<DataCatalogSchemaTable[] | undefined>(
@@ -120,7 +126,10 @@ export default function DataCatalogPanel({
     useEffect(() => {
         if (scope.kind === "database") setSchemaTables(tables);
         else void loadSchema();
-    }, [scope.kind, tables, loadSchema]);
+        // The asset schema is read on mount and when the build generation changes; the `tables`
+        // prop of an asset scope only names the tables and is a new array on every host render.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [scope.kind, scope.kind === "database" ? tables : schemaVersion, loadSchema]);
 
     if (schemaError) {
         return (

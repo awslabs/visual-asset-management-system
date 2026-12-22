@@ -603,3 +603,52 @@ describe("views", () => {
         ).toBe(true);
     });
 });
+
+describe("schema reads", () => {
+    const { getAssetDataCatalogSchema } = jest.requireMock("./api/assetDataCatalogAPIService");
+
+    test("the schema is read once, however often the tab re-renders or the view changes", async () => {
+        seed();
+        const { rerender } = renderTabOnDefaultView();
+        await flush();
+        expect(getAssetDataCatalogSchema).toHaveBeenCalledTimes(1);
+
+        const again = (
+            <BucketDisconnectedContext.Provider value={false}>
+                <DataCatalogTab databaseId="db1" assetId="a1" assetName="asset" isActive={true} />
+            </BucketDisconnectedContext.Provider>
+        );
+        rerender(again);
+        rerender(again);
+        for (const name of ["Tables", "Overview", "Query", "Tables", "Query"]) {
+            fireEvent.click(screen.getAllByText(name)[0]);
+            await flush();
+        }
+        expect(getAssetDataCatalogSchema).toHaveBeenCalledTimes(1);
+    });
+
+    test("a status read that answers with the same generation reads no schema", async () => {
+        seed();
+        renderTabOnDefaultView();
+        await flush();
+        mockStatus.mockResolvedValue([true, status()]);
+        for (let i = 0; i < 3; i++) {
+            fireEvent.click(
+                screen.getByRole("button", { name: "Refresh the Data Catalog status" })
+            );
+            await flush();
+        }
+        expect(getAssetDataCatalogSchema).toHaveBeenCalledTimes(1);
+    });
+
+    test("a rebuild, which raises the generation, reads the schema once more", async () => {
+        seed();
+        renderTabOnDefaultView();
+        await flush();
+        mockStatus.mockResolvedValue([true, status({ generation: 4 })]);
+        fireEvent.click(screen.getByRole("button", { name: "Refresh the Data Catalog status" }));
+        await flush();
+        await flush();
+        expect(getAssetDataCatalogSchema).toHaveBeenCalledTimes(2);
+    });
+});
