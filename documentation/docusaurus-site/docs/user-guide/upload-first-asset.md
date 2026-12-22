@@ -202,7 +202,9 @@ After submitting, the upload workflow begins:
 
 2. For large files, VAMS uses multipart upload to Amazon S3 for reliability. The progress bar updates in real time as each part completes. A file over 1 GiB is processed into the asset after its upload completes: the page then lists it under **Large files** as Processing, In the asset or Failed, and names each failed file with its reason. The page checks for up to an hour; `vamscli file upload-status` reads the same outcome later.
 
-3. Do not close or navigate away from the page until all uploads complete.
+3. If VAMS refuses the upload before it starts, for example because a file has a blocked extension such as `.exe` (see [Blocked File Types](../architecture/security.md#blocked-file-types)), **Upload Initialization** shows the reason and lists the refused files. Sending the same files again fails the same way, so no **Retry Initialization** is offered: choose **Skip and Continue**, then remove or rename those files and start the upload again. A failure that may pass on a second try, such as a timeout, still offers **Retry Initialization**.
+
+4. Do not close or navigate away from the page until all uploads complete.
 
 :::warning
 If you close the browser tab during upload, in-progress file uploads will be interrupted. Completed file uploads are retained, and you can resume uploading the remaining files from the asset detail page.

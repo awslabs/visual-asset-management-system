@@ -418,6 +418,18 @@ def _redirected_host(response, request_url: str) -> Optional[str]:
     host = urlparse(final_url).netloc
     return host if host and host != urlparse(request_url).netloc else None
 
+
+def _redirect_target_response_summary(response) -> str:
+    """What the response log records in place of the body of an answer from a host a redirect reached.
+
+    That body is not the VAMS API's: an Amazon S3 error response to a presigned request can repeat the
+    request's signed parts. As for a refused download, only the S3 error code of an error answer is
+    kept; the status is on the log's own status line."""
+    from .upload_manager import _s3_error_field  # upload_manager imports this module
+    code = _s3_error_field(response.text, "Code") if response.status_code >= 400 else None
+    return "(body not logged: the answer came from the host a redirect reached" + (
+        f"; Amazon S3 error code {code})" if code else ")")
+
 from ..constants import (
     ERROR_CODE_EXECUTION_LOCK_CONFLICT, CAPABILITY_ERROR_CODES,
     AUDIT_SEARCH_UNAVAILABLE_MESSAGE, API_AUDIT_LOG_GROUPS, API_AUDIT_QUERIES, API_AUDIT_QUERY, API_AUDIT_QUERY_EXPORT,
@@ -668,7 +680,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             try:
                 response_data = None
                 try:
-                    if response.content:
+                    if _redirected_host(response, url):
+                        response_data = _redirect_target_response_summary(response)
+                    elif response.content:
                         # Try to parse as JSON for better formatting
                         try:
                             response_data = response.json()
