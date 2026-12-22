@@ -91,6 +91,10 @@ interface UploadState {
     hasUnverifiedCompletions: boolean;
     // Sequence IDs that failed initialization and are awaiting user retry/skip
     failedInitSequenceIds: number[];
+    // The server refused the initialization (a 400), so a retry would fail the same way
+    initRefused: boolean;
+    // The files the refusal names by position, as this page sent them (shown as plain text)
+    initRefusedFiles: string[];
     // Sequence IDs that failed completion and are awaiting user retry/skip
     failedCompletionSequenceIds: number[];
 }
@@ -126,6 +130,8 @@ export default function UploadManager({
         largeFileAsynchronousHandling: false,
         hasUnverifiedCompletions: false,
         failedInitSequenceIds: [],
+        initRefused: false,
+        initRefusedFiles: [],
         failedCompletionSequenceIds: [],
     });
 
@@ -577,6 +583,8 @@ export default function UploadManager({
                             setUploadState((prev) => ({
                                 ...prev,
                                 uploadInitStatus: "failed",
+                                initRefused: !!error.refused,
+                                initRefusedFiles: error.refusedFiles || [],
                                 failedInitSequenceIds: prev.failedInitSequenceIds.includes(
                                     sequence.sequenceId
                                 )
@@ -1209,6 +1217,8 @@ export default function UploadManager({
                     setUploadState((prev) => ({
                         ...prev,
                         uploadInitStatus: "failed",
+                        initRefused: !!error.refused,
+                        initRefusedFiles: error.refusedFiles || [],
                         failedInitSequenceIds: prev.failedInitSequenceIds.includes(
                             sequence.sequenceId
                         )
@@ -1534,6 +1544,8 @@ export default function UploadManager({
             ...prev,
             uploadInitStatus: "in-progress",
             failedInitSequenceIds: [],
+            initRefused: false,
+            initRefusedFiles: [],
             errors: prev.errors.filter((e) => e.step !== "Upload Initialization"),
         }));
         setCompletedInitSequences(0);
@@ -1805,13 +1817,35 @@ export default function UploadManager({
                                 </StatusIndicator>
                                 {uploadState.uploadInitStatus === "failed" && (
                                     <>
-                                        <Button onClick={handleRetryInit} variant="primary">
-                                            Retry Initialization
-                                        </Button>
+                                        {!uploadState.initRefused && (
+                                            <Button onClick={handleRetryInit} variant="primary">
+                                                Retry Initialization
+                                            </Button>
+                                        )}
                                         <Button onClick={handleSkipInit}>Skip and Continue</Button>
                                     </>
                                 )}
                             </SpaceBetween>
+                            {uploadState.uploadInitStatus === "failed" &&
+                                uploadState.initRefused && (
+                                    <Box data-testid="upload-init-refused">
+                                        <Box variant="p">
+                                            The upload was refused, so retrying it would fail the
+                                            same way. Remove or rename the files the error names,
+                                            then start the upload again, or skip and continue.
+                                        </Box>
+                                        {uploadState.initRefusedFiles.length > 0 && (
+                                            <ul
+                                                aria-label="Refused files"
+                                                style={{ overflowWrap: "anywhere" }}
+                                            >
+                                                {uploadState.initRefusedFiles.map((name, index) => (
+                                                    <li key={index}>{name}</li>
+                                                ))}
+                                            </ul>
+                                        )}
+                                    </Box>
+                                )}
                         </SpaceBetween>
                     </Box>
 
