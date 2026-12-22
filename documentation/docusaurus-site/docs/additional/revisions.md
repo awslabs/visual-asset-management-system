@@ -91,6 +91,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Metadata type selector stays in its column** — The metadata tables' Value Type column fits the type selector's longest label, and a label that does not fit is cut off in its own cell, so the Multiline String and Controlled List selectors no longer cover the start of the value. (issue #2826)
 -   **Image to 3D input pixel cap** — The Image to 3D input check refuses an image of more than 100,000,000 pixels from its header, before any pixel is decoded, and the TRELLIS.2 driver script applies the same Pillow limit and fails on a decompression-bomb warning. (PR #2774)
 -   **Image to 3D framed image pixel cap** — The Image to 3D framing step refuses a framed image of more than 100,000,000 pixels before any padded image is built. Framing pads the subject to a square without scaling it down, so a large subject or a small framing ratio can produce a frame larger than the input; the run now fails at framing with the frame size and the cap. (PR #2797)
+-   **Folder filters** — The pipeline, workflow and upload trigger forms now show the wildcard needed to include or exclude files in a folder (issue #2851, PR #2890)
 
 **Other changes:**
 
