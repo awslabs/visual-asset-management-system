@@ -603,11 +603,13 @@ CORE_AUDIT_SYSTEM_ACTIONS: Tuple[SystemAction, ...] = (
     SystemAction("handlers.assets.uploadSessionService", spec("uploadSessionExpired", "file")),
     SystemAction("handlers.assets.uploadSessionCleanup", spec("uploadSessionCleanup", "file")),
     # The finaliser of resumable upload sessions: a staged file moved into its asset, a file whose move was
-    # refused, the settle of a session, and the delayed second cleanup pass of a cancelled session.
+    # refused, the settle of a session, the delayed second cleanup pass of a cancelled session, and the sweep of objects a
+    # session wrote into an asset that was removed or archived.
     SystemAction("handlers.assets.uploadSessionFinaliser", spec("uploadSessionMove", "file")),
     SystemAction("handlers.assets.uploadSessionFinaliser", spec("uploadSessionMoveFailed", "file")),
     SystemAction("handlers.assets.uploadSessionFinaliser", spec("uploadSessionSettle", "file")),
     SystemAction("handlers.assets.uploadSessionFinaliser", spec("uploadSessionCleanup", "file")),
+    SystemAction("handlers.assets.uploadSessionFinaliser", spec("uploadSessionLeftoversRemoved", "file")),
     SystemAction("handlers.assets.sqsUploadFileLarge", _FILE_UPLOAD),
     # The large object copy engine: a large API upload or workflow output that landed in its asset.
     SystemAction("handlers.assets.largeObjectCopy", _FILE_UPLOAD),
