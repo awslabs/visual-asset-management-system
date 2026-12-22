@@ -40,6 +40,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 **Major changes:**
 
 -   The notice in the README and the documentation states that Visual Asset Management System (VAMS) is an accelerator solution that is non-production-grade at its default, and that it is community-maintained and community-supported only, though security issues may receive regular fixes.
+-   **CI on support branches** — The CI workflow runs on pushes and pull requests for `support/**` branches, the branches that carry fixes for an older supported release line (#2808)
 
 ### 2.6.8
 

@@ -153,14 +153,20 @@ describe("CI workflow", () => {
         expect(read("backend/requirements-dev.txt")).toMatch(/^pytest-xdist==\d+\.\d+\.\d+ ;/m);
     });
 
-    test("push and pull_request both filter on main, release, development and development-*", () => {
+    test("push and pull_request both filter on main, release, support, development and development-*", () => {
         const filters = [...text.matchAll(/^\s+branches:\s*\[(.*)\]\s*$/gm)].map((m) =>
             m[1].split(",").map((b) => b.trim().replace(/^"|"$/g, ""))
         );
         expect(filters.length).toBe(2);
         filters.forEach((branches) => {
             expect(branches).toEqual(
-                expect.arrayContaining(["main", "release/**", "development", "development-*"])
+                expect.arrayContaining([
+                    "main",
+                    "release/**",
+                    "support/**",
+                    "development",
+                    "development-*",
+                ])
             );
         });
     });
