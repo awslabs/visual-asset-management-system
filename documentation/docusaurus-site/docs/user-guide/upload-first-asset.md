@@ -233,6 +233,8 @@ Select **Transfers** to open the panel. The **Transfers** page in the profile me
 
 **Resuming after a reload in Chrome and Edge.** These browsers can remember the files or folder you picked with **Add files** or **Add folder**, or dropped on the page. After a reload, the upload shows **Allow access and continue**. Select it and allow the browser's access prompt: the upload continues from where it stopped, with no need to choose the files again. The browser keeps one reference to a folder you chose, not one per file, and never keeps the file contents. If you do not allow access, or the files or folder were moved or removed, the page says so and you choose the files again as before. The saved references are removed when the upload finishes, expires or is cancelled, when a different user signs in, and when you sign out. Firefox and Safari have no such option; they always ask you to choose the files again.
 
+If the page says **Close your other VAMS tabs**, another VAMS tab from an older version still holds the browser storage that remembers uploads. Uploads in this tab keep running, but they cannot be resumed after a reload until you close the other tabs and reload this one.
+
 **Resume** and **Cancel** are available only when the server allows them for your role and the upload; a disabled button shows why. An upload keeps its place for the session's lifetime (7 days by default). If your role cannot use upload sessions, or the deployment does not have them, the wizard uploads as before and the files appear in the progress view of the page.
 
 :::note[Asset Ingestion stays on the direct upload]

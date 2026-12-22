@@ -115,11 +115,11 @@ export function getTransfersDb(): Promise<IDBDatabase> {
 }
 
 /**
- * Run `use` on the connection, or `fallback` when the database is blocked by another tab. Any other
+ * Run `work` on the connection, or `fallback` when the database is blocked by another tab. Any other
  * failure is the caller's, as before.
  */
 export async function withTransfersDb<T>(
-    use: (db: IDBDatabase) => Promise<T>,
+    work: (db: IDBDatabase) => Promise<T>,
     fallback: () => Promise<T>
 ): Promise<T> {
     let db: IDBDatabase;
@@ -129,5 +129,5 @@ export async function withTransfersDb<T>(
         if (error instanceof TransferDbBlockedError) return fallback();
         throw error;
     }
-    return use(db);
+    return work(db);
 }
