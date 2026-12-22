@@ -130,5 +130,5 @@ class TestExportDownload:
         assert result["overall_success"] is False
         assert result["successful_files"] == 1 and result["failed_files"] == 1
         assert result["failed_downloads"][-1] == {
-            "relative_key": f"A1/{EMPTY_SEGMENT}", "local_path": "",
+            "relative_key": f"A1{EMPTY_SEGMENT}", "local_path": "",
             "error": f"{DOWNLOAD_PATH_TAKEN_REASON} ({ROOT})"}

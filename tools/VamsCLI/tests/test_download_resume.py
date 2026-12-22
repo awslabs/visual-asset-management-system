@@ -305,3 +305,35 @@ class TestOtherCommands:
 
         result = cli_runner.invoke(cli, [*args, "--help"])
         assert "--resume" in result.output
+
+
+class TestExportRelativeKey3023:
+    """#3023: `assets export --download-files` reported `<assetId>//path` because relativePath starts with '/'."""
+
+    def _export(self, tmp_path, rel, url):
+        from vamscli.commands.assetsExport import download_export_files
+
+        export = {"assets": [{"assetid": "A1", "files": [{
+            "relativePath": rel, "fileName": "x.bin", "size": 3, "presignedFileDownloadUrl": url}]}]}
+        return asyncio.run(download_export_files(export, tmp_path, False, False, 1, 30, True, True))
+
+    def test_a_failed_file_is_keyed_with_one_slash(self, tmp_path):
+        result = self._export(tmp_path, "/models/x.bin", "http://127.0.0.1:9/none")
+        assert [f["relative_key"] for f in result["failed_downloads"]] == ["A1/models/x.bin"]
+
+    def test_a_refused_file_is_keyed_with_one_slash(self, tmp_path):
+        result = self._export(tmp_path, "/../x.bin", "http://127.0.0.1:9/none")
+        assert [f["relative_key"] for f in result["failed_downloads"]] == ["A1/../x.bin"]
+
+    def test_a_successful_file_is_keyed_with_one_slash(self, tmp_path):
+        async def run():
+            from vamscli.commands.assetsExport import download_export_files
+
+            async with _Origin() as origin:
+                export = {"assets": [{"assetid": "A1", "files": [{
+                    "relativePath": "/big.bin", "fileName": "big.bin", "size": len(BODY),
+                    "presignedFileDownloadUrl": origin.url()}]}]}
+                return await download_export_files(export, tmp_path, False, False, 1, 30, True, True)
+
+        result = asyncio.run(run())
+        assert [f["relative_key"] for f in result["successful_downloads"]] == ["A1/big.bin"]

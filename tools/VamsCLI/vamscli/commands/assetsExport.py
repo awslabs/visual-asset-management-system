@@ -42,6 +42,15 @@ def layout_target(layout: str, asset_id: str, file: Dict[str, Any]) -> str:
     return f"{asset_id}/{file['relativePath'].lstrip('/')}"
 
 
+def _relative_key(asset_id: str, file: Dict[str, Any]) -> str:
+    """``<assetId>/<path>`` with exactly one slash between them: the API's relativePath starts with '/'.
+
+    Only that one leading slash is dropped, so a path with an empty first segment ('//x') stays distinct
+    from '/x' in a result."""
+    path = file['relativePath']
+    return f"{asset_id}/{path[1:] if path.startswith('/') else path}"
+
+
 def layout_places_every_file(local_path: Path, candidates: List[tuple]) -> bool:
     """Whether a download of ``candidates`` (asset id, file, target) writes every file: each target gets a local
     path of its own (``confined_local_paths``, the rule the download applies) and no file's path is also a folder
@@ -388,14 +397,14 @@ async def download_export_files(
     for (asset_id, file, _), (file_local_path, refusal) in zip(candidates, placements):
         if file_local_path is None:
             refused_files.append({
-                "relative_key": f"{asset_id}/{file['relativePath']}",
+                "relative_key": _relative_key(asset_id, file),
                 "local_path": "",
                 "error": refusal,
             })
             continue
 
         download_files.append(DownloadFileInfo(
-            relative_key=f"{asset_id}/{file['relativePath']}",
+            relative_key=_relative_key(asset_id, file),
             local_path=file_local_path,
             download_url=file.get('presignedFileDownloadUrl'),
             file_size=file.get('size'),
