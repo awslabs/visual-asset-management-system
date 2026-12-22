@@ -9057,7 +9057,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /uploads/sessions/{uploadId}/files/{fileId}/parts/urls:
         post:
             summary: "Get part upload URLs for one file."
-            description: "Issues presigned part URLs on demand: partNumbers, or fromPart with count, or missing (the parts S3 lacks or holds at the wrong size, paged by nextToken). The first call creates the multipart upload (claim first, so one caller creates it). Each URL signs the part's Content-Length, so the client must send exactly contentLength bytes. At most 500 URLs per call by default (hard cap 1,000); the response stays under 5 MiB. A FAILED file is reopened by this call, up to five attempts. URLs are never logged."
+            description: "Issues presigned part URLs on demand: partNumbers, or fromPart with count, or missing (the parts S3 lacks or holds at the wrong size, paged by nextToken). The first call creates the multipart upload (claim first, so one caller creates it). Each URL signs the part's Content-Length, so the client must send exactly contentLength bytes. In a session with a checksumAlgorithm the request carries partChecksums (part number to the base64 checksum of that part's bytes) and each URL signs the x-amz-checksum-sha256 (or x-amz-checksum-crc32c) header with that value: the client must send that header with that value, and S3 refuses a part whose bytes do not match. A checksum session request without a valid checksum for a requested part answers 400 (missing mode names the parts it has no checksum for in checksumNeeded instead). At most 500 URLs per call by default (hard cap 1,000); the response stays under 5 MiB. A FAILED file is reopened by this call, up to five attempts. URLs are never logged."
             parameters:
                 - name: "uploadId"
                   in: path
@@ -20260,11 +20260,15 @@ components:
                 count: {type: integer, minimum: 1, maximum: 1000}
                 missing: {type: boolean}
                 nextToken: {type: string}
+                partChecksums:
+                    type: object
+                    description: "Checksum sessions only. Part number (as a string key) to the base64 checksum of that part's bytes: 32 bytes for SHA-256, 4 bytes for CRC32C. At most 1000 entries."
+                    additionalProperties: {type: string, maxLength: 64}
         uploadSessionPartUrl:
             type: object
             properties:
                 partNumber: {type: integer}
-                url: {type: string, description: "Presigned URL. Send exactly contentLength bytes."}
+                url: {type: string, description: "Presigned URL. Send exactly contentLength bytes. In a checksum session also send the x-amz-checksum-sha256 (or x-amz-checksum-crc32c) header with the checksum given in the request."}
                 contentLength: {type: integer, format: int64}
         uploadSessionPartUrlsResponse:
             type: object
@@ -20280,6 +20284,7 @@ components:
                 partsPresent: {type: integer, description: "missing mode: parts S3 holds in the pages read."}
                 truncated: {type: boolean}
                 remainingPartNumbers: {type: array, items: {type: integer}}
+                checksumNeeded: {type: array, items: {type: integer}, description: "missing mode in a checksum session: parts that need URLs but came without a checksum. Ask for them with partNumbers and partChecksums."}
                 checksumAlgorithm: {type: string}
                 nextToken: {type: string}
         uploadSessionMultiPartUrlsRequest:
@@ -20296,6 +20301,10 @@ components:
                         properties:
                             fileId: {type: string}
                             partNumbers: {type: array, maxItems: 1000, items: {type: integer}}
+                            partChecksums:
+                                type: object
+                                description: "Required for every listed part in a checksum session. Part number to base64 checksum."
+                                additionalProperties: {type: string, maxLength: 64}
         uploadSessionMultiPartUrlsResponse:
             type: object
             properties:
