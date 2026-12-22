@@ -107,7 +107,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
                                         fontSize="body-s"
                                         href={link.href(item.databaseId)}
                                     >
-                                        {link.label}
+                                        <span style={{ whiteSpace: "nowrap" }}>{link.label}</span>
                                     </Link>
                                 ))}
                             </SpaceBetween>
