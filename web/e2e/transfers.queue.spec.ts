@@ -162,10 +162,15 @@ test.describe("Transfer queue", () => {
             { name: "nav.bin", content: "navigate" },
         ]);
         await expect.poll(() => state.held, { timeout: 90_000 }).toBeGreaterThan(0);
-        await page.goto("/#/databases");
+        // Move to another page inside the app (a hash change, not a document load, so the held
+        // requests and the queue stay as they are) and wait on the state, never on time.
+        await page.evaluate(() => {
+            window.location.hash = "#/databases";
+        });
+        await expect(page).toHaveURL(/#\/databases/);
         await expect(transfersButton(page)).toBeVisible();
         await openPanel(page);
-        await expect(row(page)).toHaveCount(1);
+        await expect(row(page, "active")).toHaveCount(1, { timeout: 30_000 });
         release();
         await expectStored(scratch.api, scratch.databaseId, name, "nav.bin");
         await expect(row(page, "succeeded")).toHaveCount(1, { timeout: 60_000 });
@@ -352,26 +357,56 @@ test.describe("Transfers panel layout and accessibility", () => {
         // The panel overlays the page and closes with Escape and the close button.
         await page.keyboard.press("Escape");
         await expect(panel(page)).toHaveCount(0);
+        // Focus goes back to the button that opened the panel.
+        await expect(transfersButton(page)).toBeFocused();
         release();
     });
 
-    test("has no serious accessibility violations and a polite live region", async ({
+    for (const theme of ["light", "dark"] as const) {
+        test(`has no serious accessibility violations in the ${theme} theme`, async ({
+            page,
+            scratch,
+        }) => {
+            const name = `e2e-tq-${uniqueSuffix()}`;
+            const { state, release } = await holdPuts(page);
+            await submitWizard(page, scratch.databaseId, name, [
+                { name: "axe.bin", content: "axe" },
+            ]);
+            await expect.poll(() => state.held, { timeout: 90_000 }).toBeGreaterThan(0);
+            await page.evaluate((dark) => {
+                for (const el of [document.documentElement, document.body]) {
+                    el.classList.toggle("awsui-dark-mode", dark);
+                }
+            }, theme === "dark");
+            await openPanel(page);
+            await expect(page.locator('[aria-live="polite"]').first()).toBeAttached();
+            const results = await new AxeBuilder({ page })
+                .include('[data-testid="transfer-panel"]')
+                .analyze();
+            const serious = results.violations.filter((v: any) =>
+                ["serious", "critical"].includes(v.impact)
+            );
+            expect(serious.map((v: any) => `${v.id}: ${v.help}`)).toEqual([]);
+            release();
+        });
+    }
+});
+
+test.describe("Transfer queue at scale", () => {
+    test("uploads 1,000 small files through the queue without ending Failed", async ({
         page,
         scratch,
     }) => {
+        test.setTimeout(900_000);
         const name = `e2e-tq-${uniqueSuffix()}`;
-        const { state, release } = await holdPuts(page);
-        await submitWizard(page, scratch.databaseId, name, [{ name: "axe.bin", content: "axe" }]);
-        await expect.poll(() => state.held, { timeout: 90_000 }).toBeGreaterThan(0);
+        const files = Array.from({ length: 1000 }, (_v, i) => ({
+            name: `bulk-${String(i).padStart(4, "0")}.txt`,
+            content: `file ${i}`,
+        }));
+        await submitWizard(page, scratch.databaseId, name, files);
         await openPanel(page);
-        await expect(page.locator('[aria-live="polite"]').first()).toBeAttached();
-        const results = await new AxeBuilder({ page })
-            .include('[data-testid="transfer-panel"]')
-            .analyze();
-        const serious = results.violations.filter((v: any) =>
-            ["serious", "critical"].includes(v.impact)
-        );
-        expect(serious.map((v: any) => `${v.id}: ${v.help}`)).toEqual([]);
-        release();
+        await expect(row(page, "succeeded")).toHaveCount(1, { timeout: 780_000 });
+        await expect(row(page, "failed")).toHaveCount(0);
+        await expectStored(scratch.api, scratch.databaseId, name, "bulk-0999.txt");
     });
 });

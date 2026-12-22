@@ -350,6 +350,8 @@ The file page (`components/single/ViewFile.tsx`) builds the viewer's single-file
 -   Never store or log a presigned URL or token: persistence copies items through `toPersisted` (a fixed field list), and part errors carry no URL.
 -   `apiClient` requests with `pauseOnSignIn: true` throw `SignInRequiredError` on a dead session instead of redirecting. The queue shows "Sign in required" and keeps its place.
 -   The queue's IndexedDB store is emptied by a sign-out hook (`registerSignOutHook`) that runs after `revokeSession()` resolves.
+-   Every API call of the queue goes through `pacing.ts` (`pacedCall`): calls are spaced at the server's `clientRequestsPerSecond` (from `uploadSessionLimits` in `/secure-config`, then the create answer; shared by the tabs), a 429 or 503 waits for Retry-After with jittered backoff and is never a part failure, and registration, part URLs (the several-files route for small files) and file completion are batched. A queue that still gets limited ends Failed and resumable, never silently open.
+-   The panel takes every colour, border and shadow from `@cloudscape-design/design-tokens`; a CSS variable written by hand falls back to its literal and breaks the dark theme.
 -   Add the engine's `beforeunload` guard with `addEventListener`; `window.onbeforeunload` stays with the upload page.
 
 ## 3. Critical Rules
