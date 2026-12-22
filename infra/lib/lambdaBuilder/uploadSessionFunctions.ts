@@ -7,6 +7,7 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as apigateway from "aws-cdk-lib/aws-apigatewayv2";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as path from "path";
@@ -140,6 +141,28 @@ export function grantUploadSessionEventPublish(
                     "events:detail-type": UPLOAD_SESSION_EVENT_DETAIL_TYPES,
                 },
             },
+        })
+    );
+}
+
+/**
+ * Grants named DynamoDB actions on one table, and on its indexes when `withIndexes` is true (a query on an
+ * index is denied without the index ARN). Used where a function calls a few operations on a table and a
+ * whole-table grant (read/write) would also allow deletes and batch writes.
+ */
+export function grantTableActions(
+    fun: lambda.Function,
+    table: dynamodb.ITable,
+    actions: string[],
+    withIndexes: boolean
+): void {
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: actions.map((a) => `dynamodb:${a}`),
+            resources: withIndexes
+                ? [table.tableArn, `${table.tableArn}/index/*`]
+                : [table.tableArn],
         })
     );
 }
@@ -436,8 +459,9 @@ export function buildUploadSessionCleanup(
  * - Batch of 5 messages with partial-batch failure reporting (a failed message returns to the queue; after its
  *   receive count it lands in the finaliser dead-letter queue, which has an alarm).
  * - `maxConcurrency` (`app.uploadSessions.moveMaxConcurrency`, 2 to 20) caps the invocations the queue drives,
- *   and the reserved concurrency equals it, so other functions cannot starve the finaliser (reserved
- *   concurrency is taken from the account's unreserved pool).
+ *   so a 100,000-file session cannot take the account's concurrency. No concurrency is reserved for the function:
+ *   reserved concurrency is taken from the account's unreserved pool, and an account with a low Lambda limit
+ *   could not deploy a feature that is on by default.
  * - Timeout of 5 minutes against the queue's 30 minute visibility timeout.
  * - A file over the large object copy threshold (5 GiB) is handed to the copy engine, so the finaliser holds
  *   the starter grants (`grantLargeObjectCopyStart`); the engine reports back through this queue.
@@ -469,8 +493,6 @@ export function buildUploadSessionFinaliser(
         layers: [lambdaCommonBaseLayer],
         timeout: UPLOAD_SESSION_FINALISER_TIMEOUT,
         memorySize: Config.LAMBDA_MEMORY_SIZE,
-        // At least the event source's maxConcurrency (spec decision 19).
-        reservedConcurrentExecutions: block.moveMaxConcurrency,
         vpc:
             config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
                 ? vpc
@@ -487,12 +509,30 @@ export function buildUploadSessionFinaliser(
         },
     });
 
-    // Heads, files, the asset (type), the database (rules), the bucket registration.
-    storageResources.dynamo.assetUploadsStorageTable.grantReadWriteData(fun);
-    sessions.filesStorageTable.grantReadWriteData(fun);
-    storageResources.dynamo.assetStorageTable.grantReadWriteData(fun);
-    storageResources.dynamo.databaseStorageTable.grantReadData(fun);
-    storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
+    // Only the table actions the finaliser calls (AWS Service Reference, Amazon DynamoDB: GetItem, Query and
+    // UpdateItem; no put, delete, batch or scan). Session heads and files: it reads, queries by session and
+    // updates (claims, outcomes, settle, event claim). The asset: it reads it, queries its location index (the
+    // locations of nested assets) and updates its type. The database and the bucket registration are read.
+    grantTableActions(
+        fun,
+        storageResources.dynamo.assetUploadsStorageTable,
+        ["Query", "UpdateItem"],
+        false
+    );
+    grantTableActions(fun, sessions.filesStorageTable, ["GetItem", "Query", "UpdateItem"], false);
+    grantTableActions(
+        fun,
+        storageResources.dynamo.assetStorageTable,
+        ["GetItem", "Query", "UpdateItem"],
+        true
+    );
+    grantTableActions(fun, storageResources.dynamo.databaseStorageTable, ["GetItem"], false);
+    grantTableActions(
+        fun,
+        storageResources.dynamo.s3AssetBucketsStorageTable,
+        ["GetItem", "Query"],
+        true
+    );
     // Consumes its queue, and sends the next range, a retry and the moves of a file it just staged.
     sessions.finaliserQueue.grantConsumeMessages(fun);
     sessions.finaliserQueue.grantSendMessages(fun);

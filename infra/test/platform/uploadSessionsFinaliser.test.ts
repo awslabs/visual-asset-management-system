@@ -5,7 +5,7 @@
 
 /**
  * The upload session finaliser (#1528, #2927) in the synthesized templates: its queue mapping (batch,
- * partial-batch failure reporting, maxConcurrency), its reserved concurrency, its role, the scoped event
+ * partial-batch failure reporting, maxConcurrency), no reserved concurrency, its role, the scoped event
  * publish, the copy engine's session grants, and that nothing exists with `app.uploadSessions.enabled: false`.
  */
 
@@ -58,15 +58,41 @@ describe.each(TEMPLATES)("upload session finaliser (%s)", (name) => {
         finaliser = functionOf(synth, FINALISER_HANDLER)!;
     });
 
-    test("it exists once with a role of its own, a 5 minute timeout and reserved concurrency equal to maxConcurrency", () => {
+    test("it exists once with a role of its own, a 5 minute timeout and no reserved concurrency", () => {
         expect(finaliser).toBeDefined();
         const service = functionOf(synth, SERVICE_HANDLER)!;
         expect(finaliser.properties.Role["Fn::GetAtt"][0]).not.toBe(
             service.properties.Role["Fn::GetAtt"][0]
         );
         expect(finaliser.properties.Timeout).toBe(300);
-        const block = Config.UPLOAD_SESSIONS_DEFAULTS;
-        expect(finaliser.properties.ReservedConcurrentExecutions).toBe(block.moveMaxConcurrency);
+        // Reserved concurrency would come out of the account's unreserved pool and block a deploy on a
+        // low-limit account.
+        expect(finaliser.properties.ReservedConcurrentExecutions).toBeUndefined();
+    });
+
+    test("it holds no delete or batch write on any table, and only Get, Query and Update on the session tables", () => {
+        const statements = statementsOf(synth, finaliser);
+        const actions = statements.flatMap((s) => actionsOf(s));
+        expect(actions).not.toContain("dynamodb:DeleteItem");
+        expect(actions).not.toContain("dynamodb:BatchWriteItem");
+        const tableGrants = statements
+            .map((s) => [...actionsOf(s)].sort())
+            .filter(
+                (list) =>
+                    list.length > 0 &&
+                    list.every((a: string) => /^dynamodb:(GetItem|Query|UpdateItem)$/.test(a))
+            );
+        const key = (list: string[]) => list.join(",");
+        const counts: Record<string, number> = {};
+        for (const list of tableGrants) counts[key(list)] = (counts[key(list)] ?? 0) + 1;
+        // Heads: Query, UpdateItem. Files, assets: GetItem, Query, UpdateItem. Buckets: GetItem, Query. Database: GetItem.
+        expect(counts["dynamodb:Query,dynamodb:UpdateItem"]).toBe(1);
+        // The files and asset grants share actions, so synth merges them into one statement.
+        expect(
+            counts["dynamodb:GetItem,dynamodb:Query,dynamodb:UpdateItem"]
+        ).toBeGreaterThanOrEqual(1);
+        expect(counts["dynamodb:GetItem,dynamodb:Query"]).toBe(1);
+        expect(counts["dynamodb:GetItem"]).toBeGreaterThanOrEqual(1);
     });
 
     test("the queue mapping batches 5, reports partial failures and caps concurrency", () => {
@@ -181,13 +207,13 @@ describe("upload session finaliser switches (commercial)", () => {
         ).toBeUndefined();
     });
 
-    test("moveMaxConcurrency sets both the mapping and the reserved concurrency", () => {
+    test("moveMaxConcurrency sets the mapping's maximum concurrency and reserves nothing", () => {
         const synth = synthTemplate("commercial", {
             mutate: lowConcurrency,
             mutateKey: "lowMoveConcurrency",
         });
         const finaliser = functionOf(synth, FINALISER_HANDLER)!;
-        expect(finaliser.properties.ReservedConcurrentExecutions).toBe(3);
+        expect(finaliser.properties.ReservedConcurrentExecutions).toBeUndefined();
         expect(mappingsOf(synth, finaliser)[0].properties.ScalingConfig.MaximumConcurrency).toBe(3);
     });
 });
