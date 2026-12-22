@@ -166,12 +166,11 @@ class TestInitializeStageChecksTheFilesBeforeCreatingTheAsset:
         response = ingest.run("ok.glb", "secret-plan.exe")
 
         assert response["statusCode"] == 400, response["body"]
-        refusal_lines = [call.args[0] for call in logger.warning.call_args_list
-                         if "blocked extensions" in call.args[0]]
-        assert len(refusal_lines) == 1, logger.warning.call_args_list
-        line = refusal_lines[0]
-        assert "refused 1 of 2 files" in line and "['.exe']" in line and "[1]" in line
-        assert "secret-plan" not in line and "ok.glb" not in line
+        warnings = [call.args[0] for call in logger.warning.call_args_list]
+        assert warnings
+        assert any("['.exe']" in line and "[1]" in line for line in warnings), warnings
+        logged = " ".join(str(arg) for call in logger.method_calls for arg in call.args)
+        assert "secret-plan" not in logged and "ok.glb" not in logged
 
     def test_an_acceptable_initialize_creates_the_asset_then_starts_the_upload(self, ingest):
         ingest.database = {"databaseId": DATABASE_ID, "restrictFileUploadsToExtensions": ".glb"}

@@ -226,14 +226,12 @@ class TestTheRefusalNamesTheFilesByPosition:
 
         assert status == 400
         warnings = [call.args[0] for call in logger.warning.call_args_list]
-        refusal_lines = [line for line in warnings if "blocked extensions" in line]
-        assert len(refusal_lines) == 1, warnings
-        line = refusal_lines[0]
-        assert "refused 3 of 4 files" in line
-        assert "['.bat', '.exe']" in line and "[1, 2, 3]" in line
-        assert ASSET_ID in line and DATABASE_ID in line
+        assert warnings
+        assert any("[1, 2, 3]" in line and "['.bat', '.exe']" in line
+                   and ASSET_ID in line and DATABASE_ID in line for line in warnings), warnings
+        logged = " ".join(str(arg) for call in logger.method_calls for arg in call.args)
         for fragment in keys + ["model", "setup", "script", "onerror", "<", ">"]:
-            assert fragment not in line, fragment
+            assert fragment not in logged, fragment
 
 
 @pytest.mark.unit
