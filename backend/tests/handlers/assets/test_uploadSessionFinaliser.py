@@ -124,21 +124,58 @@ class TestHoldUntilComplete:
         assert entry["DetailType"] == "uploadSession.completed"
         assert entry["Source"] == f"vams-test.uploadSession.{sid}" and entry["EventBusName"] == "orchestration-bus"
 
-    def test_a_range_chains_to_the_next_until_the_last_range_settles(self, env):
+    def test_one_invocation_walks_every_page_and_settles_without_a_self_message(self, env):
         sid, ids = env.session_with([f"f{i}.txt" for i in range(5)], completionMode="holdUntilComplete")
         env.complete_session(sid)
         env.run(env.message("moveRange", sid, afterFileId="", limit=2))
-        assert env.sent() and env.sent()[0]["type"] == "moveRange" and env.sent()[0]["limit"] == 2
-        assert env.head(sid)["status"] == "COMPLETING"
-        guard = 0
-        while env.sent() and guard < 10:
-            guard += 1
-            nxt = env.sent()[-1]
-            env.fin_queue.reset_mock()
-            env.run(nxt)
+        assert env.sent() == []
         assert len(_final_keys(env)) == 5
         assert env.head(sid)["status"] == "COMPLETED"
         assert env.events.put_events.call_count == 1
+
+    def test_when_the_time_runs_out_the_range_hands_on_from_a_stored_cursor(self, env, monkeypatch):
+        sid, ids = env.session_with([f"f{i}.txt" for i in range(5)], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        real = time.monotonic
+        clock = {"offset": 0.0}
+        original = fin._move_many
+
+        def move_then_run_out_of_time(file_ids, move_env):
+            result = original(file_ids, move_env)
+            clock["offset"] = 10000.0
+            return result
+
+        monkeypatch.setattr(fin, "_move_many", move_then_run_out_of_time)
+        monkeypatch.setattr(fin.time, "monotonic", lambda: real() + clock["offset"])
+        env.run(env.message("moveRange", sid, afterFileId="", limit=2))
+        sent = env.sent()
+        assert len(sent) == 1 and sent[0]["type"] == "moveRange" and sent[0]["afterFileId"]
+        assert env.head(sid)["moveCursor"] == sent[0]["afterFileId"]
+        assert env.head(sid)["status"] == "COMPLETING"
+        clock["offset"] = 0.0
+        monkeypatch.setattr(fin, "_move_many", original)
+        env.fin_queue.reset_mock()
+        env.run(sent[0])
+        assert env.sent() == [] and len(_final_keys(env)) == 5
+        assert env.head(sid)["status"] == "COMPLETED"
+
+    def test_a_session_of_ten_thousand_files_needs_no_self_message_chain(self, env, monkeypatch):
+        sid, _ids = env.session_with(["a.txt"], completionMode="holdUntilComplete")
+        env.complete_session(sid)
+        template = env.file_item(sid, _ids["a.txt"])
+        with env.files.batch_writer() as writer:
+            for index in range(10000):
+                writer.put_item(Item={**template, "fileId": "f%05d" % index, "state": "DONE"})
+        hops = 0
+        message = env.message("moveRange", sid, afterFileId="", limit=50)
+        while message and hops < 300:
+            hops += 1
+            env.fin_queue.reset_mock()
+            env.run(message)
+            sent = env.sent()
+            message = sent[0] if sent else None
+        assert hops <= 3, "the chain is bounded by invocations, not pages"
+        assert env.head(sid)["status"] in ("COMPLETED", "COMPLETED_WITH_ERRORS")
 
     def test_a_refused_file_ends_the_session_with_errors_and_the_others_still_land(self, env):
         sid, ids = env.session_with(["a.txt", "b.txt"], completionMode="holdUntilComplete")
@@ -320,9 +357,10 @@ class TestPartialFailureRetryAndRedrive:
         result = env.run({"v": 2, "type": "moveFiles", "uploadId": "x"}, {"v": 1, "type": "nope", "uploadId": "y"})
         assert result == {"batchItemFailures": []}
 
-    def test_a_message_that_cannot_send_its_next_range_is_retried(self, env):
+    def test_a_message_that_cannot_send_its_next_range_is_retried(self, env, monkeypatch):
         sid, _ids = env.session_with(["a.txt", "b.txt", "c.txt"], completionMode="holdUntilComplete")
         env.complete_session(sid)
+        monkeypatch.setattr(fin, "_move_many", lambda file_ids, move_env: ({}, file_ids[0]))
         env.fin_queue.send_message.side_effect = RuntimeError("queue down")
         result = env.run(env.message("moveRange", sid, afterFileId="", limit=1))
         assert len(result["batchItemFailures"]) == 1
@@ -556,10 +594,13 @@ class TestSessionService:
         old = int(time.time()) - 20 * 60
         env.uploads.update_item(Key={"uploadId": sid, "assetId": ASSET_ID},
                                 UpdateExpression="SET movesRequestedEpoch = :t", ExpressionAttributeValues={":t": old})
+        env.uploads.update_item(Key={"uploadId": sid, "assetId": ASSET_ID},
+                                UpdateExpression="SET moveCursor = :c", ExpressionAttributeValues={":c": "f00042"})
         env.call("GET", f"/uploads/sessions/{sid}")
         env.call("GET", f"/uploads/sessions/{sid}")
         assert env.queue.send_message.call_count == 1
-        assert '"moveRange"' in env.queue.send_message.call_args.kwargs["MessageBody"]
+        body = json.loads(env.queue.send_message.call_args.kwargs["MessageBody"])
+        assert body["type"] == "moveRange" and body["afterFileId"] == "f00042", "resumes from the cursor"
 
     def test_an_expired_session_emits_one_expired_event_when_it_is_cleaned(self, env, monkeypatch):
         monkeypatch.setattr(svc, "events_client", env.events)

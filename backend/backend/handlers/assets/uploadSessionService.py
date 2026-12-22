@@ -598,8 +598,8 @@ def _reconcile_stuck_completing(head: dict) -> None:
         if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
             logger.warning(f"A stuck session was not reconciled: {type(error).__name__}")
         return
-    _enqueue({"type": us.MESSAGE_MOVE_RANGE, "uploadId": head["uploadId"], "afterFileId": "",
-              "limit": us.MOVE_RANGE_LIMIT})
+    _enqueue({"type": us.MESSAGE_MOVE_RANGE, "uploadId": head["uploadId"],
+              "afterFileId": str(head.get("moveCursor") or ""), "limit": us.MOVE_RANGE_LIMIT})
 
 
 def get_session(req: Request, session_id: str):

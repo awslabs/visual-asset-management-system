@@ -32,6 +32,8 @@ class FinaliserEnv(SessionEnv):
     def __init__(self, svc, fin, monkeypatch, versioned: bool = True):
         super().__init__(svc, monkeypatch)
         self.fin = fin
+        # One move thread: moto is not thread-safe, and a pool made the suite flaky (#2927 S3-D6).
+        monkeypatch.setattr(fin, "MOVE_THREADS", 1)
         if versioned:
             self.s3.put_bucket_versioning(Bucket=BUCKET, VersioningConfiguration={"Status": "Enabled"})
         self.fin_queue = MagicMock()

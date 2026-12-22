@@ -6,7 +6,8 @@
 Consumer of the finaliser queue that ``uploadSessionService`` fills (message schema 1, ``common/uploadSessions.py``):
 
   moveFiles    {uploadId, fileIds[<=50]}        autoMove: files that just completed are moved into the asset
-  moveRange    {uploadId, afterFileId, limit}   session complete: one work range of about 50 files, chained
+  moveRange    {uploadId, afterFileId, limit}   session complete: walks pages of about 50 files until its time is nearly
+                                                used, then hands the rest on from a stored cursor
   completeFile {uploadId, fileId}               a file over 1 GiB or 1,000 parts: complete its multipart upload
   cleanupCheck {uploadId}                       the delayed second abort pass of a cancelled session
   settle       {uploadId}                       the large object copy engine finished a session file
@@ -593,22 +594,45 @@ def _handle_move_range(message: dict, deadline: float) -> None:
         return
     limit = max(1, min(us.to_int(message.get("limit"), us.MOVE_RANGE_LIMIT), 100))
     after = message.get("afterFileId") or ""
-    start = {"uploadId": session_id, "fileId": after} if after else None
-    rows, next_key = us.query_files_page(files_table, session_id, start, limit, projection="fileId, #state",
-                                         consistent=True)
-    movable = [r["fileId"] for r in rows if r.get("state") in (us.FILE_UPLOADED, us.FILE_MOVING)]
     env = _environment(head, deadline)
-    _outcomes, unreached = _move_many(movable, env)
-    if unreached:
-        previous = [r["fileId"] for r in rows if r["fileId"] < unreached]
-        _enqueue({"type": us.MESSAGE_MOVE_RANGE, "uploadId": session_id,
-                  "afterFileId": previous[-1] if previous else after, "limit": limit})
-        return
-    if next_key:
-        _enqueue({"type": us.MESSAGE_MOVE_RANGE, "uploadId": session_id, "afterFileId": next_key["fileId"],
-                  "limit": limit})
-        return
+    # Walk the pages inside this invocation. A continuation message is sent only when the time runs out, so a
+    # session of any size needs a few hops (one per invocation), never one per page: a self-message chain
+    # of many hops is dropped by the recursive-loop detection of Lambda.
+    while True:
+        start = {"uploadId": session_id, "fileId": after} if after else None
+        rows, next_key = us.query_files_page(files_table, session_id, start, limit, projection="fileId, #state",
+                                             consistent=True)
+        movable = [r["fileId"] for r in rows if r.get("state") in (us.FILE_UPLOADED, us.FILE_MOVING)]
+        _outcomes, unreached = _move_many(movable, env)
+        if unreached:
+            previous = [r["fileId"] for r in rows if r["fileId"] < unreached]
+            _continue_range(head, session_id, previous[-1] if previous else after, limit)
+            return
+        if not next_key:
+            break
+        after = next_key["fileId"]
+        _store_cursor(head, after)
+        if time.monotonic() > deadline:
+            _continue_range(head, session_id, after, limit)
+            return
     settle_session(session_id, deadline)
+
+
+def _store_cursor(head: dict, after: str) -> None:
+    """Remember how far the sweep got, so the reconcile of a stuck session resumes there and not at page one.
+    Best effort: a lost write only costs a rescan."""
+    try:
+        uploads_table.update_item(
+            Key=us.head_key(head), UpdateExpression="SET moveCursor = :c",
+            ConditionExpression="#s = :completing", ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":c": after, ":completing": us.SESSION_COMPLETING})
+    except Exception as error:
+        logger.info(f"The move cursor was not stored: {type(error).__name__}")
+
+
+def _continue_range(head: dict, session_id: str, after: str, limit: int) -> None:
+    _store_cursor(head, after)
+    _enqueue({"type": us.MESSAGE_MOVE_RANGE, "uploadId": session_id, "afterFileId": after, "limit": limit})
 
 
 def _handle_complete_file(message: dict, deadline: float) -> None:
