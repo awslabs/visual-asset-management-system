@@ -139,6 +139,9 @@ function normalize(name: string): string {
     return name.toLowerCase().replace(/[-_.]+/g, "-");
 }
 
+/** Pillow advisories that Pillow 13 also has and no release fixes; every project that locks Pillow allowlists them. */
+const PILLOW_ADVISORIES_WITHOUT_FIX = new Set(["CVE-2026-137940"]);
+
 /** `name -> version` of the pins of a uv export, and the hashes that follow each. */
 function exportPins(text: string): { name: string; version: string; hashes: number }[] {
     const pins: { name: string; version: string; hashes: number }[] = [];
@@ -426,9 +429,9 @@ describe("the Stable3DGen image's pillow and gradio", () => {
         )
     );
 
-    it("installs pillow 13 or later, with no pillow entry for the image in the audit allowlist", () => {
+    it("installs pillow 13 or later, with no pillow entry for the image in the audit allowlist but for an advisory no release fixes", () => {
         expect(Number((locked.get("pillow") ?? "0").split(".")[0])).toBeGreaterThanOrEqual(13);
-        const entries: { package: string; projects: string[] }[] = JSON.parse(
+        const entries: { id: string; package: string; projects: string[] }[] = JSON.parse(
             fs.readFileSync(
                 path.join(__dirname, "..", "..", "..", ".github", "python-audit-allowlist.json"),
                 "utf-8"
@@ -436,7 +439,12 @@ describe("the Stable3DGen image's pillow and gradio", () => {
         ).entries;
         const project = "backendPipelines/genAi/imageTo3d/container/locks/stable3dgen";
         expect(
-            entries.filter((e) => normalize(e.package) === "pillow" && e.projects.includes(project))
+            entries.filter(
+                (e) =>
+                    normalize(e.package) === "pillow" &&
+                    e.projects.includes(project) &&
+                    !PILLOW_ADVISORIES_WITHOUT_FIX.has(e.id)
+            )
         ).toEqual([]);
     });
 
@@ -499,18 +507,21 @@ describe.each(PILLOW_WITHOUT_GRADIO)(
             )
         );
         const project = `backendPipelines/genAi/imageTo3d/container/locks/${model}`;
-        const entries: { package: string; projects: string[] }[] = JSON.parse(
+        const entries: { id: string; package: string; projects: string[] }[] = JSON.parse(
             fs.readFileSync(
                 path.join(__dirname, "..", "..", "..", ".github", "python-audit-allowlist.json"),
                 "utf-8"
             )
         ).entries;
 
-        it("installs pillow 13 or later, with no pillow entry for the image in the audit allowlist", () => {
+        it("installs pillow 13 or later, with no pillow entry for the image in the audit allowlist but for an advisory no release fixes", () => {
             expect(Number((locked.get("pillow") ?? "0").split(".")[0])).toBeGreaterThanOrEqual(13);
             expect(
                 entries.filter(
-                    (e) => normalize(e.package) === "pillow" && e.projects.includes(project)
+                    (e) =>
+                        normalize(e.package) === "pillow" &&
+                        e.projects.includes(project) &&
+                        !PILLOW_ADVISORIES_WITHOUT_FIX.has(e.id)
                 )
             ).toEqual([]);
         });
