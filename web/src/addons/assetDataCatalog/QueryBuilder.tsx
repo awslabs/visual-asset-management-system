@@ -100,7 +100,7 @@ export const BUILDING_NOTICE = "The catalog is building, so results may be incom
 
 const MODE_OPTIONS = [
     { value: "rows", label: "Rows" },
-    { value: "aggregate", label: "Aggregate" },
+    { value: "aggregate", label: "Summary" },
     { value: "files", label: "Files" },
 ];
 const GROUP_OPTIONS = [
@@ -161,6 +161,8 @@ interface BuilderProps {
     running?: boolean;
     /** Set to load a request into the form (a history entry); a new `key` loads again. */
     restore?: { key: number; request: DataCatalogQueryRequest };
+    /** A control shown beside the table select (the panel's recent-queries menu). */
+    headerActions?: React.ReactNode;
 }
 
 export default function QueryBuilder({
@@ -172,6 +174,7 @@ export default function QueryBuilder({
     catalogStatus,
     running,
     restore,
+    headerActions,
 }: BuilderProps): JSX.Element {
     const tables = useMemo(() => withFileIndex(tablesProp), [tablesProp]);
     const { loading, failed, can } = useAllowedRoutes({
@@ -182,6 +185,7 @@ export default function QueryBuilder({
     const [touched, setTouched] = useState(false);
     const [jsonOverride, setJsonOverride] = useState<string | null>(null);
     const [jsonIssues, setJsonIssues] = useState<DslIssue[]>([]);
+    const [advancedOpen, setAdvancedOpen] = useState(false);
 
     const update = (next: FormState) => {
         setJsonOverride(null);
@@ -207,6 +211,7 @@ export default function QueryBuilder({
         restoredKey.current = restore.key;
         setForm(requestToForm(restore.request, tables));
         setTouched(true);
+        if (restore.request.mode && restore.request.mode !== "rows") setAdvancedOpen(true);
         setJsonOverride(null);
         setJsonIssues([]);
         onTableChange(restore.request.table);
@@ -332,27 +337,7 @@ export default function QueryBuilder({
                         }}
                     />
                 </FormField>
-                <FormField label="Mode">
-                    <Select
-                        selectedOption={MODE_OPTIONS.find((o) => o.value === form.mode) ?? null}
-                        options={MODE_OPTIONS}
-                        onChange={({ detail }) => setMode(detail.selectedOption.value as FormMode)}
-                    />
-                </FormField>
-                <FormField
-                    label="Limit"
-                    description={`Up to ${
-                        form.mode === "files"
-                            ? DSL_BOUNDS.maxFilesLimit.toLocaleString("en-US")
-                            : DSL_BOUNDS.maxLimit.toLocaleString("en-US")
-                    } rows.`}
-                >
-                    <Input
-                        value={form.limit}
-                        inputMode="numeric"
-                        onChange={({ detail }) => update({ ...form, limit: detail.value })}
-                    />
-                </FormField>
+                {headerActions && <div style={{ alignSelf: "flex-end" }}>{headerActions}</div>}
             </SpaceBetween>
 
             {form.mode === "rows" && (
@@ -514,141 +499,185 @@ export default function QueryBuilder({
                 />
             </SpaceBetween>
 
-            {form.mode === "aggregate" && (
-                <FormField label="Group by">
-                    <Multiselect
-                        selectedOptions={columnOptions.filter((o) =>
-                            form.groupBy.some((g) => g.path === o.value)
-                        )}
-                        options={columnOptions}
-                        placeholder="Choose columns to group by"
-                        keepOpen
-                        onChange={({ detail }) => {
-                            const chosen = detail.selectedOptions.map((o) => o.value as string);
-                            update({
-                                ...form,
-                                groupBy: [
-                                    ...form.groupBy.filter((g) => chosen.includes(g.path)),
-                                    ...chosen
-                                        .filter(
-                                            (path) => !form.groupBy.some((g) => g.path === path)
-                                        )
-                                        .map((path) => ({ id: newId(), path })),
-                                ],
-                            });
-                        }}
-                    />
-                </FormField>
-            )}
+            <ExpandableSection
+                headerText="Advanced"
+                headerDescription="Result type, limit, group by, order, request preview and JSON"
+                expanded={advancedOpen}
+                onChange={({ detail }) => setAdvancedOpen(detail.expanded)}
+                data-testid="data-catalog-advanced"
+            >
+                <SpaceBetween size="m">
+                    <SpaceBetween size="s" direction="horizontal">
+                        <FormField label="Result type">
+                            <Select
+                                selectedOption={
+                                    MODE_OPTIONS.find((o) => o.value === form.mode) ?? null
+                                }
+                                options={MODE_OPTIONS}
+                                onChange={({ detail }) =>
+                                    setMode(detail.selectedOption.value as FormMode)
+                                }
+                            />
+                        </FormField>
+                        <FormField
+                            label="Limit"
+                            description={`Up to ${
+                                form.mode === "files"
+                                    ? DSL_BOUNDS.maxFilesLimit.toLocaleString("en-US")
+                                    : DSL_BOUNDS.maxLimit.toLocaleString("en-US")
+                            } rows.`}
+                        >
+                            <Input
+                                value={form.limit}
+                                inputMode="numeric"
+                                onChange={({ detail }) => update({ ...form, limit: detail.value })}
+                            />
+                        </FormField>
+                    </SpaceBetween>
+                    {form.mode === "aggregate" && (
+                        <FormField label="Group by">
+                            <Multiselect
+                                selectedOptions={columnOptions.filter((o) =>
+                                    form.groupBy.some((g) => g.path === o.value)
+                                )}
+                                options={columnOptions}
+                                placeholder="Choose columns to group by"
+                                keepOpen
+                                onChange={({ detail }) => {
+                                    const chosen = detail.selectedOptions.map(
+                                        (o) => o.value as string
+                                    );
+                                    update({
+                                        ...form,
+                                        groupBy: [
+                                            ...form.groupBy.filter((g) => chosen.includes(g.path)),
+                                            ...chosen
+                                                .filter(
+                                                    (path) =>
+                                                        !form.groupBy.some((g) => g.path === path)
+                                                )
+                                                .map((path) => ({ id: newId(), path })),
+                                        ],
+                                    });
+                                }}
+                            />
+                        </FormField>
+                    )}
 
-            <SpaceBetween size="xs">
-                <Box variant="awsui-key-label">Order</Box>
-                {form.orderBy.map((item) => (
-                    <SpaceBetween key={item.id} size="xs" direction="horizontal">
-                        <Select
-                            ariaLabel="Order by"
-                            selectedOption={
-                                orderTargets.find((o) => o.value === item.target) ??
-                                opt(item.target, item.target.split(":").slice(1).join(":"))
-                            }
-                            options={orderTargets}
-                            onChange={({ detail }) =>
-                                update({
-                                    ...form,
-                                    orderBy: form.orderBy.map((o) =>
-                                        o.id === item.id
-                                            ? {
-                                                  ...o,
-                                                  target: detail.selectedOption.value as string,
-                                              }
-                                            : o
-                                    ),
-                                })
-                            }
-                        />
-                        <Select
-                            ariaLabel="Direction"
-                            selectedOption={opt(
-                                item.direction,
-                                item.direction === "asc" ? "Ascending" : "Descending"
-                            )}
-                            options={[opt("asc", "Ascending"), opt("desc", "Descending")]}
-                            onChange={({ detail }) =>
-                                update({
-                                    ...form,
-                                    orderBy: form.orderBy.map((o) =>
-                                        o.id === item.id
-                                            ? {
-                                                  ...o,
-                                                  direction: detail.selectedOption.value as
-                                                      | "asc"
-                                                      | "desc",
-                                              }
-                                            : o
-                                    ),
-                                })
-                            }
-                        />
+                    <SpaceBetween size="xs">
+                        <Box variant="awsui-key-label">Order</Box>
+                        {form.orderBy.map((item) => (
+                            <SpaceBetween key={item.id} size="xs" direction="horizontal">
+                                <Select
+                                    ariaLabel="Order by"
+                                    selectedOption={
+                                        orderTargets.find((o) => o.value === item.target) ??
+                                        opt(item.target, item.target.split(":").slice(1).join(":"))
+                                    }
+                                    options={orderTargets}
+                                    onChange={({ detail }) =>
+                                        update({
+                                            ...form,
+                                            orderBy: form.orderBy.map((o) =>
+                                                o.id === item.id
+                                                    ? {
+                                                          ...o,
+                                                          target: detail.selectedOption
+                                                              .value as string,
+                                                      }
+                                                    : o
+                                            ),
+                                        })
+                                    }
+                                />
+                                <Select
+                                    ariaLabel="Direction"
+                                    selectedOption={opt(
+                                        item.direction,
+                                        item.direction === "asc" ? "Ascending" : "Descending"
+                                    )}
+                                    options={[opt("asc", "Ascending"), opt("desc", "Descending")]}
+                                    onChange={({ detail }) =>
+                                        update({
+                                            ...form,
+                                            orderBy: form.orderBy.map((o) =>
+                                                o.id === item.id
+                                                    ? {
+                                                          ...o,
+                                                          direction: detail.selectedOption.value as
+                                                              | "asc"
+                                                              | "desc",
+                                                      }
+                                                    : o
+                                            ),
+                                        })
+                                    }
+                                />
+                                <Button
+                                    iconName="close"
+                                    variant="icon"
+                                    ariaLabel="Remove order"
+                                    onClick={() =>
+                                        update({
+                                            ...form,
+                                            orderBy: form.orderBy.filter((o) => o.id !== item.id),
+                                        })
+                                    }
+                                />
+                            </SpaceBetween>
+                        ))}
                         <Button
-                            iconName="close"
-                            variant="icon"
-                            ariaLabel="Remove order"
                             onClick={() =>
                                 update({
                                     ...form,
-                                    orderBy: form.orderBy.filter((o) => o.id !== item.id),
+                                    orderBy: [
+                                        ...form.orderBy,
+                                        {
+                                            id: newId(),
+                                            target: orderTargets[0]?.value ?? "",
+                                            direction: "asc",
+                                            nulls: "",
+                                        },
+                                    ],
                                 })
                             }
-                        />
+                            disabled={
+                                form.orderBy.length >= DSL_BOUNDS.maxOrderBy ||
+                                orderTargets.length === 0
+                            }
+                        >
+                            Add order
+                        </Button>
                     </SpaceBetween>
-                ))}
-                <Button
-                    onClick={() =>
-                        update({
-                            ...form,
-                            orderBy: [
-                                ...form.orderBy,
-                                {
-                                    id: newId(),
-                                    target: orderTargets[0]?.value ?? "",
-                                    direction: "asc",
-                                    nulls: "",
-                                },
-                            ],
-                        })
-                    }
-                    disabled={
-                        form.orderBy.length >= DSL_BOUNDS.maxOrderBy || orderTargets.length === 0
-                    }
-                >
-                    Add order
-                </Button>
-            </SpaceBetween>
 
-            <ExpandableSection headerText="Request preview" defaultExpanded>
-                <pre
-                    data-testid="data-catalog-dsl-preview"
-                    style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0 }}
-                >
-                    {renderDslPreview(request)}
-                </pre>
-            </ExpandableSection>
+                    <ExpandableSection headerText="Request preview">
+                        <pre
+                            data-testid="data-catalog-dsl-preview"
+                            style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0 }}
+                        >
+                            {renderDslPreview(request)}
+                        </pre>
+                    </ExpandableSection>
 
-            <ExpandableSection headerText="Advanced (JSON)">
-                <FormField
-                    label="Request"
-                    description="The request the builder sends. Edit it here, and the form follows."
-                    errorText={
-                        jsonIssues.length ? jsonIssues.map((i) => i.message).join(" ") : undefined
-                    }
-                >
-                    <Textarea
-                        rows={12}
-                        value={jsonOverride ?? formJson}
-                        spellcheck={false}
-                        onChange={({ detail }) => onJsonChange(detail.value)}
-                    />
-                </FormField>
+                    <ExpandableSection headerText="Advanced (JSON)">
+                        <FormField
+                            label="Request"
+                            description="The request the builder sends. Edit it here, and the form follows."
+                            errorText={
+                                jsonIssues.length
+                                    ? jsonIssues.map((i) => i.message).join(" ")
+                                    : undefined
+                            }
+                        >
+                            <Textarea
+                                rows={12}
+                                value={jsonOverride ?? formJson}
+                                spellcheck={false}
+                                onChange={({ detail }) => onJsonChange(detail.value)}
+                            />
+                        </FormField>
+                    </ExpandableSection>
+                </SpaceBetween>
             </ExpandableSection>
 
             {touched && allIssues.length > 0 && (

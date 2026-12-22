@@ -241,8 +241,8 @@ This section records the add-on's files in this directory, one line each.
 -   `api/assetDataCatalogAPIService.ts`: the calls of all nine routes; the only file that imports `apiClient`. Each call resolves to `[true, body]` or `[false, DataCatalogApiFailure]`.
 -   `constants.ts`: the switch reading, `FAILURE_REASON_TEXT`, poll timing, `DATA_CATALOG_API_ROUTES`, the web route and the messages.
 -   `dataCatalogStatusCache.ts`: the status route body cache, the once-per-session route listing and the tab predicate.
--   `DataCatalogTab.tsx`: the asset page's Data Catalog tab (status header, Reprocess, polling, empty state).
--   `DataCatalogPanel.tsx`: the schema explorer beside the query builder, which the tab and the page both host. An asset scope reads its columns from the asset schema route, a database scope takes the tables of the database schema route. It adds no outer padding.
+-   `DataCatalogTab.tsx`: the asset page's Data Catalog tab: a `SegmentedControl` of three views (Overview, Tables, Query), a status line beside it, and on Overview the status fields, Reprocess, the database page link, the failure and polling messages and the empty state. The default view follows the status (`ready` with data tables opens Query, anything else Overview); Tables and Query are disabled until the status is `ready`. The view is local state, not a URL parameter. The polling code is unchanged.
+-   `DataCatalogPanel.tsx`: the schema explorer and the query builder, which the tab and the page both host. With the `view` prop (the tab) it shows `tables` or `query` and keeps the query view mounted, hidden, once opened; without it (the page) the two sit side by side. The recent-queries `ButtonDropdown` sits beside the table select. An asset scope reads its columns from the asset schema route, a database scope takes the tables of the database schema route. It adds no outer padding.
 -   `dslTypes.ts`: the DSL types, `DSL_BOUNDS`, `parseColumnType`, `validateQuery`, `toRequestBody` (a `bigint` above 2^53 goes out through `JSON.rawJSON`), `parseQueryJson` and `FILE_INDEX_COLUMNS`. The backend model `backend/backend/models/addon/assetDataCatalog.py` is the authority for every bound.
 -   `dslPreview.ts`: the readable request preview (words and symbols, never SQL, never sent).
 -   `queryForm.ts`: the builder's form state; literals stay text until `formToRequest` parses them (`BigInt` for integers, never `Number`).
@@ -252,7 +252,7 @@ This section records the add-on's files in this directory, one line each.
 -   `csvExport.ts`: RFC 4180 export with a UTF-8 byte-order mark; a cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return gains a leading `'`, except a plain number in a numeric column. No cell passes through a number conversion (a test reads the file).
 -   `datasetSelection.ts`, `OpenFilesPanel.tsx`: The file resolution route files as dataset `FileInfo` (the key exactly as given), the time window and each file's start from `file_index`, and the dialog that opens `DynamicViewer` in dataset mode.
 -   `RefreshFailedLine.tsx`: the "Could not refresh" line of a failed read.
--   `pages/DatabaseDataCatalogPage.tsx`: the database page, opened from "Query this database". Its root is `<Box padding={{ top: "m", horizontal: "l" }}>` and its `h1` sits in a `TextContent` in its own `Grid` row.
+-   `pages/DatabaseDataCatalogPage.tsx`: the database page, opened from "Search files across this database". Its root is `<Box padding={{ top: "m", horizontal: "l" }}>` and its `h1` sits in a `TextContent` in its own `Grid` row.
 
 Every Cloudscape import is a subpath import (`@cloudscape-design/components/<name>`). User-visible text that names an asset or a database composes `Synonyms`.
 
@@ -263,7 +263,7 @@ This section records each core lane file the add-on fills and the entry it adds 
 This section records each core lane file the add-on fills and the entry it adds there.
 
 -   `web/src/addons/addonAssetTabs.ts`: the `assetDataCatalog` entry (label "Data Catalog"), loaded with `lazyWithRetry(..., { storage: null })`, visible through `isDataCatalogTabVisible`.
--   `web/src/addons/addonRoutes.tsx`: `/databases/:databaseId/data-catalog` with `active` `#/databases/` and `featuresEnabledRestriction` `ASSET_DATA_CATALOG_ADDON`. There is no navigation entry: the page needs a database id and is reached from "Query this database" or by URL.
+-   `web/src/addons/addonRoutes.tsx`: `/databases/:databaseId/data-catalog` with `active` `#/databases/` and `featuresEnabledRestriction` `ASSET_DATA_CATALOG_ADDON`. There is no navigation entry: the page needs a database id and is reached from "Search files across this database" or by URL.
 -   `web/src/visualizerPlugin/config/addonViewerConfig.json`: the `parquet-table-viewer`, `timeseries-chart-viewer` and `image-set-viewer` entries, each with `featuresEnabledRestriction` `ASSET_DATA_CATALOG_ADDON` and `datasetMode` (1,500 files). The viewer folders are `ParquetTableViewerPlugin/`, `TimeseriesChartViewerPlugin/` and `ImageSetViewerPlugin/` under `web/src/visualizerPlugin/viewers/`.
 -   `web/src/visualizerPlugin/viewers/addonManifest.ts`: the three component paths.
 
@@ -277,7 +277,7 @@ The three gates:
 
 -   The tab predicate reads the switch from the cached config (`isAssetDataCatalogFeatureEnabled`), then the API's route listing (no status request for a role without `GET` on the status route), then the status route answer (`capabilityEnabled`).
 -   The database page is mounted by its route restriction, which `AppRoutes` applies from `useFeaturesEnabled()`. With the switch off its URL reaches the not-found panel and Create Constraint does not offer it.
--   Route gates, all decided by the API: `DATA_CATALOG_API_ROUTES` through `useAllowedRoutes` and `routeDisabledReason` (Reprocess, Run, Cancel and Open files), the route listing for the tab predicate and the database page's no-access panel, and `useWebRouteAllowed` for the "Query this database" link only. The listing reports a route only when the grant matches the `{param}` template. The web app derives no permission.
+-   Route gates, all decided by the API: `DATA_CATALOG_API_ROUTES` through `useAllowedRoutes` and `routeDisabledReason` (Reprocess, Run, Cancel and Open files), the route listing for the tab predicate and the database page's no-access panel, and `useWebRouteAllowed` for the "Search files across this database" link only. The listing reports a route only when the grant matches the `{param}` template. The web app derives no permission.
 -   Disconnected bucket: under `BucketDisconnectedContext` the tab shows `BUCKET_DISCONNECTED_REASON` in place of Reprocess and does not poll; a 409 is shown as the API's own message.
 
 ### API layer
