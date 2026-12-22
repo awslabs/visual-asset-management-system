@@ -1189,6 +1189,96 @@ const AUDIT_SEARCH_RULES: Rule[] = [
     },
 ];
 
+// config.ts validateRuntimeBucketRegistration (app.assetBuckets.runtimeRegistration, #1735).
+const RUNTIME_BUCKETS_PATH = "app.assetBuckets.runtimeRegistration";
+
+function runtimeBucketRegions(c: ConfigShape): unknown {
+    return g(c, `${RUNTIME_BUCKETS_PATH}.regions`);
+}
+
+function runtimeBucketRegionList(c: ConfigShape): string[] {
+    const regions = runtimeBucketRegions(c);
+    return Array.isArray(regions) ? regions.filter((r): r is string => typeof r === "string") : [];
+}
+
+const RUNTIME_BUCKET_RULES: Rule[] = [
+    {
+        id: "runtime-buckets-enabled-boolean",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.enabled`],
+        appliesWhen: (c) => {
+            const value = g(c, `${RUNTIME_BUCKETS_PATH}.enabled`);
+            return value !== undefined && value !== null && typeof value !== "boolean";
+        },
+        message: `${RUNTIME_BUCKETS_PATH}.enabled must be a boolean (true or false, not a string).`,
+    },
+    {
+        id: "runtime-buckets-max-in-range",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.maxBuckets`],
+        appliesWhen: (c) => outOfRange(g(c, `${RUNTIME_BUCKETS_PATH}.maxBuckets`), 1, 250),
+        message: `${RUNTIME_BUCKETS_PATH}.maxBuckets must be an integer from 1 to 250. Leave it out for the default (25).`,
+    },
+    {
+        id: "runtime-buckets-regions-list",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.regions`],
+        appliesWhen: (c) => {
+            const regions = runtimeBucketRegions(c);
+            if (regions === undefined || regions === null) return false;
+            return !Array.isArray(regions) || regions.some((r) => typeof r !== "string");
+        },
+        message: `${RUNTIME_BUCKETS_PATH}.regions must be a list of AWS Region names, for example ["us-west-2"].`,
+    },
+    {
+        id: "runtime-buckets-regions-valid",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.regions`],
+        appliesWhen: (c) => {
+            const regions = runtimeBucketRegionList(c);
+            const region = g(c, "env.region");
+            const deploymentPartition = isUnset(region)
+                ? undefined
+                : partitionForRegionName(region);
+            return regions.some(
+                (entry, index) =>
+                    !AWS_REGION_NAME_PATTERN.test(entry) ||
+                    regions.indexOf(entry) !== index ||
+                    entry === region ||
+                    (deploymentPartition !== undefined &&
+                        partitionForRegionName(entry) !== deploymentPartition)
+            );
+        },
+        message: `Each ${RUNTIME_BUCKETS_PATH}.regions entry must be a Region name of the deployment's partition, listed once, and not the deployment Region (which is always allowed).`,
+    },
+    {
+        id: "runtime-buckets-regions-restricted-partition",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.regions`, "env.region"],
+        appliesWhen: (c) => {
+            const partition = partitionForRegionName(g(c, "env.region"));
+            return (
+                (partition === "aws-us-gov" || partition === "aws-eusc") &&
+                runtimeBucketRegionList(c).length > 0
+            );
+        },
+        message: `${RUNTIME_BUCKETS_PATH}.regions must be empty in AWS GovCloud (US) and the AWS European Sovereign Cloud. Buckets registered at run time stay in the deployment Region there until other Regions are validated.`,
+    },
+    {
+        id: "runtime-buckets-custom-roles-need-tags",
+        severity: "warning",
+        fieldPaths: [
+            `${RUNTIME_BUCKETS_PATH}.enabled`,
+            "app.iamRoleConfig.useCustomVamsStackRoles",
+        ],
+        appliesWhen: (c) =>
+            g(c, `${RUNTIME_BUCKETS_PATH}.enabled`) === true &&
+            g(c, "app.iamRoleConfig.useCustomVamsStackRoles") === true,
+        message:
+            "Pre-created VAMS roles must carry the asset-bucket access tags for buckets registered at run time; see the external bucket guide.",
+    },
+];
+
 const CORE_RULES: Rule[] = [
     // ----- Restricted-partition flag agreement
     // (config.ts: "app.govCloud.enabled is the restricted-partition switch") -----
@@ -1367,6 +1457,7 @@ const CORE_RULES: Rule[] = [
             "app.auditLogging.recordReads must be true or false (a JSON boolean). Leave it out to record reads.",
     },
     ...AUDIT_SEARCH_RULES,
+    ...RUNTIME_BUCKET_RULES,
     {
         id: "audit-search-enabled-boolean",
         severity: "error",

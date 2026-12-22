@@ -70,8 +70,35 @@ Nested stack: `infra/lib/nestedStacks/storage/storageBuilder-nestedStack.ts` (`S
 | `app.assetBuckets.defaultNewBucketSyncDatabaseId`  | string  | `default`                                   | Database ID to synchronize with the newly created bucket. **Required** when `createNewBucket` is `true`.                                                                                                                                                                                                                                                                                              |
 | `app.assetBuckets.externalAssetBuckets`            | array   | `null`                                      | Array of external Amazon S3 bucket configurations to register with VAMS. Each bucket requires the fields described below.                                                                                                                                                                                                                                                                             |
 | `app.assetBuckets.presignedUrlNetworkRestrictions` | object  | `{allowedIpRanges: [], allowedVpceIds: []}` | Optional network restrictions on presigned URLs for the VAMS-created asset bucket and the auxiliary bucket. Uses a bucket policy deny statement that applies only to presigned (query-string authenticated) requests; backend operations unaffected. See the restriction object below.                                                                                                                |
+| `app.assetBuckets.runtimeRegistration.enabled`     | boolean | `false`                                     | Lets administrators register, change and remove asset buckets of the deployment account at run time, through `POST /buckets/register` and `/buckets/{bucketId}` (see [Run-time bucket registration](#run-time-bucket-registration)). The buckets in this configuration stay read-only to those routes.                                                                                                |
+| `app.assetBuckets.runtimeRegistration.regions`     | array   | `[]`                                        | Regions other than the deployment Region where a bucket registered at run time may be. Empty allows the deployment Region only.                                                                                                                                                                                                                                                                       |
+| `app.assetBuckets.runtimeRegistration.maxBuckets`  | number  | `25`                                        | The most buckets registered at run time, deleted ones not counted. An integer from 1 to 250.                                                                                                                                                                                                                                                                                                          |
 | `app.assetBuckets.tagSyncedObjects`                | boolean | `true`                                      | Bucket sync writes the object tags `VAMS:databaseId` and `VAMS:assetId` on each file version it syncs from the bucket VAMS creates. Set `false` to write no tags; files are still attributed, indexed and triggered. External buckets have their own `tagSyncedObjects`. A value that is not a boolean fails configuration validation. See [VAMS object tags](external-s3-setup.md#vams-object-tags). |
 | `app.assetBuckets.useS3TransferAcceleration`       | boolean | `false`                                     | Serves presigned upload and download URLs for the VAMS-created asset bucket and the auxiliary bucket through Amazon S3 Transfer Acceleration. Commercial partition only. See [Amazon S3 Transfer Acceleration](s3-transfer-acceleration.md) and [Transfer Acceleration settings](#s3-transfer-acceleration-settings).                                                                                 |
+
+### Run-time bucket registration
+
+`app.assetBuckets.runtimeRegistration` turns on the bucket registration routes of the [Databases API](../api/databases.md#register-a-bucket-at-run-time). Off by default. With it on, an administrator registers a bucket and prefix of the deployment account without a redeploy. A registration starts `pending`, answers no lookups and takes no database until it passes validation and is enabled, and can be disabled and deleted later. Access to the routes is decided by the `api` route grants and the `bucket` permission type; the seeded `admin` role holds both.
+
+```json
+"runtimeRegistration": {
+    "enabled": false,
+    "regions": [],
+    "maxBuckets": 25
+}
+```
+
+A missing block or key takes its default. Configuration validation fails for:
+
+| Condition                                                                                                          | Error                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled` that is not a boolean                                                                                    | `app.assetBuckets.runtimeRegistration.enabled must be a boolean (true or false, not a string).`                                                                      |
+| `regions` that is not a list of strings                                                                            | `app.assetBuckets.runtimeRegistration.regions must be a list of AWS Region names, for example ["us-west-2"].`                                                        |
+| A `regions` entry that is not a Region name, is listed twice, is the deployment Region, or is in another partition | A message naming the entry                                                                                                                                           |
+| Any `regions` entry in AWS GovCloud (US) or the AWS European Sovereign Cloud                                       | `app.assetBuckets.runtimeRegistration.regions must be empty in the '<partition>' partition. ...` Buckets registered at run time stay in the deployment Region there. |
+| `maxBuckets` that is not an integer from 1 to 250                                                                  | `app.assetBuckets.runtimeRegistration.maxBuckets must be an integer from 1 to 250.`                                                                                  |
+
+With `enabled` `true` and `app.iamRoleConfig.useCustomVamsStackRoles` `true`, synthesis prints a warning: the pre-created VAMS roles must carry the asset-bucket access tags for buckets registered at run time.
 
 ### External asset bucket object
 

@@ -4765,6 +4765,7 @@ export function getConfig(app: cdk.App): Config {
     validateS3TransferAcceleration(config.app.assetBuckets, config.env.partition);
     validateTagSyncedObjects(config.app.assetBuckets);
     validateAssetLayouts(config.app.assetBuckets);
+    validateRuntimeBucketRegistration(config);
 
     if (
         config.app.useGlobalVpc.enabled &&
@@ -6974,6 +6975,121 @@ export function validateAssetLayouts(assetBuckets: {
     }
 }
 
+export const RUNTIME_BUCKETS_DEFAULT_MAX = 25;
+export const RUNTIME_BUCKETS_MAX_LIMIT = 250;
+
+/**
+ * Defaults and validates `app.assetBuckets.runtimeRegistration` (#1735). An absent block or key takes
+ * its default (`enabled` false, `regions` [], `maxBuckets` 25). Throws a Configuration Error for a
+ * value of the wrong type, a `maxBuckets` outside 1-250, a `regions` entry that is not a Region name
+ * of the deployment's partition, is listed twice or is the deployment Region, and for any `regions`
+ * entry in the AWS GovCloud (US) or AWS European Sovereign Cloud partitions, where run-time buckets in
+ * other Regions wait for partition validation. Warns when the switch is on with pre-created VAMS
+ * roles, which must carry the asset-bucket access tags. Exported for unit testing.
+ */
+export function validateRuntimeBucketRegistration(config: {
+    env: { region?: string; partition?: string };
+    app: {
+        assetBuckets: { runtimeRegistration?: unknown };
+        iamRoleConfig?: { useCustomVamsStackRoles?: boolean };
+    };
+}): void {
+    const path = "app.assetBuckets.runtimeRegistration";
+    const raw = config.app.assetBuckets.runtimeRegistration;
+    if (raw === undefined || raw === null) {
+        config.app.assetBuckets.runtimeRegistration = {
+            enabled: false,
+            regions: [],
+            maxBuckets: RUNTIME_BUCKETS_DEFAULT_MAX,
+        };
+        return;
+    }
+    if (typeof raw !== "object" || Array.isArray(raw)) {
+        throw new Error(
+            `Configuration Error: ${path} must be an object, for example ` +
+                '{"enabled": false, "regions": [], "maxBuckets": 25}.'
+        );
+    }
+    const block = raw as { enabled?: unknown; regions?: unknown; maxBuckets?: unknown };
+    if (block.enabled === undefined) {
+        block.enabled = false;
+    } else if (typeof block.enabled !== "boolean") {
+        throw new Error(
+            `Configuration Error: ${path}.enabled must be a boolean (true or false, not a string).`
+        );
+    }
+    if (block.regions === undefined || block.regions === null) {
+        block.regions = [];
+    } else if (
+        !Array.isArray(block.regions) ||
+        block.regions.some((region) => typeof region !== "string")
+    ) {
+        throw new Error(
+            `Configuration Error: ${path}.regions must be a list of AWS Region names, for example ["us-west-2"].`
+        );
+    }
+    if (block.maxBuckets === undefined || block.maxBuckets === null) {
+        block.maxBuckets = RUNTIME_BUCKETS_DEFAULT_MAX;
+    } else if (
+        typeof block.maxBuckets !== "number" ||
+        !Number.isInteger(block.maxBuckets) ||
+        block.maxBuckets < 1 ||
+        block.maxBuckets > RUNTIME_BUCKETS_MAX_LIMIT
+    ) {
+        throw new Error(
+            `Configuration Error: ${path}.maxBuckets must be an integer from 1 to ${RUNTIME_BUCKETS_MAX_LIMIT}.`
+        );
+    }
+
+    const regions = block.regions as string[];
+    const partition = config.env.partition || "";
+    const deploymentRegion = config.env.region || "";
+    if (regions.length > 0 && (partition === "aws-us-gov" || partition === "aws-eusc")) {
+        throw new Error(
+            `Configuration Error: ${path}.regions must be empty in the '${partition}' partition. ` +
+                "Buckets registered at run time stay in the deployment Region there until other Regions are validated."
+        );
+    }
+    const seen = new Set<string>();
+    for (const region of regions) {
+        if (!AWS_REGION_NAME_PATTERN.test(region)) {
+            throw new Error(
+                `Configuration Error: ${path}.regions entry '${region}' is not a valid AWS Region name (for example 'us-west-2').`
+            );
+        }
+        if (seen.has(region)) {
+            throw new Error(
+                `Configuration Error: ${path}.regions lists '${region}' more than once.`
+            );
+        }
+        seen.add(region);
+        if (region === deploymentRegion) {
+            throw new Error(
+                `Configuration Error: ${path}.regions lists the deployment Region '${region}', which is always allowed. List only other Regions.`
+            );
+        }
+        const regionPartition = region_info.RegionInfo.get(region).partition;
+        if (regionPartition && partition && regionPartition !== partition) {
+            throw new Error(
+                `Configuration Error: ${path}.regions entry '${region}' is in partition '${regionPartition}', not the deployment partition '${partition}'.`
+            );
+        }
+    }
+
+    if (block.enabled === true && config.app.iamRoleConfig?.useCustomVamsStackRoles === true) {
+        console.warn(
+            `Configuration Warning: ${path}.enabled is true with app.iamRoleConfig.useCustomVamsStackRoles. ` +
+                "Pre-created VAMS roles must carry the asset-bucket access tags for buckets registered at run time; " +
+                "see the external bucket guide."
+        );
+    }
+}
+
+/** Whether buckets can be registered at run time (`app.assetBuckets.runtimeRegistration.enabled`). */
+export function isRuntimeBucketsEnabled(config: ConfigPublic): boolean {
+    return config.app.assetBuckets?.runtimeRegistration?.enabled === true;
+}
+
 /**
  * External asset bucket entries whose bucketRegion is set and differs from the
  * deployment Region. Shared by getConfig() and the stacks that create per-Region
@@ -7110,6 +7226,18 @@ export interface ConfigPublic {
             // Whether a direct write into a folder named after a database that does not exist creates
             // that database. Only with assetLayout "{databaseId}/{assetId}". Default false.
             autoCreateDatabases: boolean;
+            // Registering, changing and removing asset buckets at run time through the /buckets
+            // routes (VAMS_APP_FEATURES.RUNTIMEBUCKETS). Off by default; see
+            // validateRuntimeBucketRegistration.
+            runtimeRegistration: {
+                // Deploys the /buckets management routes. Default false.
+                enabled: boolean;
+                // Regions other than the deployment Region a run-time bucket may be in. [] (the
+                // default) allows the deployment Region only.
+                regions: string[];
+                // The most run-time registrations that are not deleted. Default 25.
+                maxBuckets: number;
+            };
             externalAssetBuckets: [ConfigPublicAssetS3Buckets];
         };
         adminUserId: string;
