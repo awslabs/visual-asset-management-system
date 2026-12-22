@@ -19,13 +19,6 @@ import types
 import pytest
 from unittest.mock import MagicMock, patch
 
-# models.assetsV3 fails to import under Python 3.13 (pre-existing Pydantic v1 regex incompatibility);
-# the handler only needs AssetUploadTableModel, which these tests do not reach.
-if "models.assetsV3" not in sys.modules:
-    _assetsv3_stub = types.ModuleType("models.assetsV3")
-    _assetsv3_stub.AssetUploadTableModel = MagicMock()
-    sys.modules["models.assetsV3"] = _assetsv3_stub
-
 os.environ.setdefault("S3_ASSET_BUCKETS_STORAGE_TABLE_NAME", "t-buckets")
 os.environ.setdefault("METADATA_SERVICE_LAMBDA_FUNCTION_NAME", "t-md")
 os.environ.setdefault("FILE_UPLOAD_LAMBDA_FUNCTION_NAME", "t-fu")
@@ -33,6 +26,10 @@ os.environ.setdefault("ASSET_STORAGE_TABLE_NAME", "t-assets")
 os.environ.setdefault("ASSET_UPLOAD_TABLE_NAME", "t-upload")
 os.environ.setdefault("DATABASE_STORAGE_TABLE_NAME", "t-db")
 os.environ.setdefault("WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME", "t-exec-v2")
+os.environ.setdefault("WORKFLOW_STORAGE_TABLE_V2_NAME", "t-wf-v2")
+os.environ.setdefault("WORKFLOW_EXECUTION_INPUTS_STORAGE_TABLE_NAME", "t-wf-inputs")
+os.environ.setdefault("WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE_NAME", "t-wf-locks")
+os.environ.setdefault("WORKFLOW_EXECUTION_CONFIGURATION_STORAGE_TABLE_NAME", "t-wf-cfg")
 os.environ.setdefault("PIPELINE_EXECUTIONS_STORAGE_TABLE_NAME", "t-pexec")
 os.environ.setdefault("PIPELINE_EXECUTION_OUTPUT_FILES_STORAGE_TABLE_NAME", "t-of")
 os.environ.setdefault("PIPELINE_EXECUTION_OUTPUT_METADATA_STORAGE_TABLE_NAME", "t-om")
@@ -481,6 +478,7 @@ class TestResultsOnlyTerminalPathIsBounded:
         with patch.object(po.s3c, "get_object", side_effect=_get), \
                 patch.object(po, "verify_get_path_objects", return_value=_listing(sizes)), \
                 patch.object(po, "_fetch_execution_logs", return_value=("", "")), \
+                patch.object(po, "_refresh_execution_log"), \
                 patch.object(po, "record_execution_outputs") as m_record:
             if via_handler:
                 response = po.lambda_handler({"body": event}, MagicMock())

@@ -87,6 +87,26 @@ describe("PipelineForm execution-config pruning and error surfacing", () => {
         appCache.getItem.mockReturnValue({ featuresEnabled: [] });
     });
 
+    it("shows folder wildcards in the allow and exclude filter examples", () => {
+        render(
+            <PipelineForm
+                mode="edit"
+                databaseId="db1"
+                initial={storedPipeline()}
+                onDone={jest.fn()}
+            />,
+            { wrapper: createWrapper() }
+        );
+        expect(screen.getByLabelText("Add allow filter")).toHaveAttribute(
+            "placeholder",
+            expect.stringContaining("/models/*")
+        );
+        expect(screen.getByLabelText("Add exclude filter")).toHaveAttribute(
+            "placeholder",
+            expect.stringContaining("/drafts/*")
+        );
+    });
+
     it("saves a stored pipeline whose unused execution sub-blocks are empty objects", async () => {
         const mutateAsync = mockUpdate();
 
