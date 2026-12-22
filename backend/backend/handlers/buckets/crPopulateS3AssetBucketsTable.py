@@ -637,7 +637,10 @@ def non_empty_prefix_refusal(new_registrations, deployment_account_id):
 def lambda_handler(event, context):
     """cr.Provider onEvent handler: write the configured registrations (Create, Update); a Delete leaves
     the table as it is."""
-    logger.info(f"Event: {json.dumps(event)}")
+    # The request type and logical id only: the properties carry the deployment's bucket list.
+    request_type = event.get('RequestType')
+    logical_id = event.get('LogicalResourceId')
+    logger.info(f"Custom resource request: {request_type} {logical_id}")
     
     try:
         # Extract parameters from the event
