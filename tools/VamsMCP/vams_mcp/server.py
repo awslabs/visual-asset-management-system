@@ -385,6 +385,7 @@ def _timed_out(exc: BaseException) -> bool:
 _CORE_OUTCOME_CHECKS: Tuple[Tuple[str, str], ...] = (
     # Before "file": a zip job is checked with its own list (a create's request id is not yet known).
     ("zip_download", "list_zip_downloads"),
+    ("upload_session", "list_upload_sessions"),
     # The one non-read audit tool (stops the caller's own search): checked with the results read.
     ("vams_audit_stop", "vams_audit_results"),
     # The compliance writes, each checked with a read of the compliance set (before the generic
@@ -2395,6 +2396,70 @@ def get_zip_download(database_id: str, asset_id: str, request_id: str) -> result
     return CLIENT.api.get_zip_download(database_id, asset_id, request_id)
 
 
+@mcp.tool(title="List my upload sessions", annotations=READ)
+@tool_result
+def list_upload_sessions(
+    status: Optional[str] = None,
+    database_id: Optional[str] = None,
+    asset_id: Optional[str] = None,
+    max_items: Optional[int] = None,
+    starting_token: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Use to list the signed-in user's own resumable upload sessions, newest first. Optional filters:
+    status (OPEN, COMPLETING, COMPLETED, COMPLETED_WITH_ERRORS, FAILED, CANCELLED, EXPIRED),
+    database_id, asset_id. Each row carries the API's `canResume` / `canAbort`. Other users'
+    sessions are never listed. This server cannot upload; the user resumes in the vamscli CLI or the web
+    app. `truncated`: pass `NextToken` as `starting_token`."""
+
+    def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+        page = CLIENT.api.list_upload_sessions(
+            status=status,
+            database_id=database_id,
+            asset_id=asset_id,
+            page_size=params.get("pageSize"),
+            next_token=params.get("startingToken"),
+        )
+        # The route names its continuation token `nextToken`; paginate() reads `NextToken`.
+        if isinstance(page, dict) and page.get("nextToken") and not page.get("NextToken"):
+            page = {**page, "NextToken": page["nextToken"]}
+        return page
+
+    return CLIENT.paginate(fetch, max_items=max_items, items_key="sessions", starting_token=starting_token)
+
+
+@mcp.tool(title="Get an upload session", annotations=READ)
+@tool_result
+def get_upload_session(
+    session_id: str,
+    include_files: bool = False,
+    file_state: Optional[str] = None,
+    max_items: Optional[int] = None,
+    starting_token: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Use to read one of the caller's upload sessions: its `status`, counters, `expiresAt`,
+    `canResume` and `canAbort`. With include_files=True the answer adds `files`, one page of the
+    session's files (optionally only file_state); `files.truncated` / `files.NextToken`: pass the token
+    as `starting_token`. Without include_files, starting_token and file_state are ignored. An expired
+    session answers an error."""
+    head = CLIENT.api.get_upload_session(session_id)
+    if not include_files:
+        return head
+
+    def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+        page = CLIENT.api.list_upload_session_files(
+            session_id,
+            state=file_state,
+            page_size=params.get("pageSize"),
+            next_token=params.get("startingToken"),
+        )
+        if isinstance(page, dict) and page.get("nextToken") and not page.get("NextToken"):
+            page = {**page, "NextToken": page["nextToken"]}
+        return page
+
+    files = CLIENT.paginate(fetch, max_items=max_items, items_key="files", starting_token=starting_token)
+    return {**head, "files": files}
+
+
 # --- Compliance (read) -----------------------------------------------------
 #
 # A compliance schema is a rule set (vams-rules-v1: pipeline, metadata, relationship, fileStructure,
@@ -3941,6 +4006,15 @@ if CONFIG.enable_destructive:
     def delete_zip_download(database_id: str, asset_id: str, request_id: str) -> Dict[str, Any]:
         """Use to PERMANENTLY delete one of the caller's finished zip jobs and its archive."""
         return CLIENT.api.delete_zip_download(database_id, asset_id, request_id)
+
+    @mcp.tool(title="Cancel an upload session", annotations=DESTRUCTIVE)
+    @tool_result
+    def cancel_upload_session(session_id: str) -> Dict[str, Any]:
+        """Use only when asked to CANCEL one of the caller's upload sessions. Not reversible: the parts
+        already uploaded are removed and the session cannot be resumed. Files already moved into the
+        asset stay. A session in a final state answers with that state, and an expired one answers
+        `EXPIRED`: report it. Check `canAbort` with get_upload_session first."""
+        return CLIENT.api.cancel_upload_session(session_id)
     @mcp.tool(title="Delete compliance schema", annotations=DESTRUCTIVE)
     @tool_result
     def delete_compliance_schema(schema_name: str) -> Dict[str, Any]:

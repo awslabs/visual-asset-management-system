@@ -116,6 +116,9 @@ tools/VamsMCP/
     test_zip_download_tools.py
                              # the Download as Zip tools: gate tiers, the body create builds (the CLI's
                              # own selection helpers), errors as data, the URL tool out of autoApprove
+    test_upload_session_tools.py
+                             # the upload session tools (#2929): list/get/cancel requests, token paging
+                             # (`nextToken` onto `NextToken`), tiers, toolsets, the CLI-only exclusions
     test_compliance_tools.py # the compliance tools: the maxItems-keyed pages (schemas, cascades,
                              # evaluations, audit, quarantine), the
                              # page-returning overview/bindings reads, the write/destructive
@@ -261,6 +264,12 @@ asymmetry other callers rely on):
    are destructive tier; the reads `list_zip_downloads` (with `all_users=True`, every user's
    jobs for one asset; the API decides who may call it) and `get_zip_download` may be
    auto-approved.
+
+    `cancel_upload_session` (`DESTRUCTIVE`) cancels one of the caller's resumable upload sessions and
+    removes its staged parts; `list_upload_sessions` and `get_upload_session` are reads that may be
+    auto-approved (own sessions only, no URL or credential). Uploading stays CLI-only (Rule 15). The
+    session routes name their token `nextToken` and their rows `sessions` / `files`, so those tools map
+    it onto `NextToken` inside `fetch_page`.
 
     **A required-true request field is not a confirmation to re-expose.**
     `delete_asset` sends `confirmPermanentDelete=True` because
@@ -435,7 +444,7 @@ asymmetry other callers rely on):
     list in `tests/test_agent_surface.py` (`DESCRIPTION_EXCEPTIONS`, each with its reason and
     ceiling), each tool set's descriptions together within 30,000 (`toolsets.MAX_DESCRIPTION_CHARS_PER_SET`,
     Rule 17; the full core surface other than the compliance tools, which only `all` over stdio lists,
-    within 32,000), and the 25 compliance tools (`COMPLIANCE_TOOLS`, the `compliance` tool set) together
+    within 33,500), and the 25 compliance tools (`COMPLIANCE_TOOLS`, the `compliance` tool set) together
     within 18,700. The four audit tools (the opt-in `audit` set) keep a total of their own, within 4,000
     (`MAX_AUDIT_TOTAL_CHARS`), outside the core total. Before
     adding text, cut text. Many older
