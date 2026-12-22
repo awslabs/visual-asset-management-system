@@ -5,50 +5,46 @@
 
 The register route refuses a prefix that equals, contains or sits inside a stored registration of the
 same bucket, using the same prefix rules the deploy-time table populator uses for configured entries.
-The populator is inline Python inside a CDK construct and cannot import backend code, so its
-`canonical_prefix` and `prefixes_overlap` are read out of its source here and compared with the
-backend copies on the same inputs. `location_prefix` adds the one normalization the route needs on top:
-a leading '/' names the same S3 keys as none.
+The populator (`handlers/buckets/crPopulateS3AssetBucketsTable.py`) imports `canonical_prefix` and
+`prefixes_overlap` from `common/bucketRegistrations.py`, so there is one copy of each rule.
+`location_prefix` adds the one normalization the route and adoption need on top: a leading '/' names
+the same S3 keys as none.
 """
 
-import os
-import re
+import inspect
 
 import pytest
 
 from backend.backend.common import bucketRegistrations as registrations
-
-POPULATOR = os.path.abspath(os.path.join(
-    os.path.dirname(__file__), "..", "..", "..", "infra", "lib", "nestedStacks", "storage", "customResources",
-    "populateS3AssetBucketsTable.ts"))
+from backend.backend.handlers.buckets import crPopulateS3AssetBucketsTable as populator
 
 PREFIXES = ["", "/", "//", "assets", "assets/", "assets//", "/assets/", "assets/a", "assets/a/", "asset/",
             "assets2/", "a/b/c/", "a/"]
 
 
-def _populator_function(name):
-    with open(POPULATOR, encoding="utf-8") as handle:
-        source = handle.read()
-    match = re.search(rf"^def {name}\(.*?(?=^def |\Z)", source, re.MULTILINE | re.DOTALL)
-    assert match, f"{name} not found in the populator source"
-    namespace = {}
-    exec(match.group(0), namespace)  # noqa: S102 -- the repository's own inline handler source
-    return namespace[name]
-
-
 @pytest.mark.unit
 class TestLocationParity:
-    def test_canonical_prefix_matches_the_populator(self):
-        populator = _populator_function("canonical_prefix")
-        for prefix in PREFIXES:
-            assert registrations.canonical_prefix(prefix) == populator(prefix), prefix
+    def test_the_populator_uses_the_shared_prefix_rules(self):
+        # The handler imports `common.bucketRegistrations` as the Lambda does, the test the package path,
+        # so the two are compared by the file and name they come from.
+        for name in ("canonical_prefix", "prefixes_overlap"):
+            used, shared = getattr(populator, name), getattr(registrations, name)
+            assert inspect.getsourcefile(used) == inspect.getsourcefile(shared), name
+            assert used.__qualname__ == shared.__qualname__ == name
 
-    def test_prefixes_overlap_matches_the_populator(self):
-        populator = _populator_function("prefixes_overlap")
+    def test_canonical_prefix_keeps_a_leading_slash_and_one_trailing_slash(self):
+        expected = {"": "/", "/": "/", "//": "/", "assets": "assets/", "assets/": "assets/",
+                    "assets//": "assets/", "/assets/": "/assets/", "assets/a": "assets/a/"}
+        for prefix, canonical in expected.items():
+            assert registrations.canonical_prefix(prefix) == canonical, prefix
+
+    def test_prefixes_overlap_is_equal_nested_or_root(self):
         canonical = sorted({registrations.canonical_prefix(prefix) for prefix in PREFIXES})
         for first in canonical:
             for second in canonical:
-                assert registrations.prefixes_overlap(first, second) == populator(first, second), (first, second)
+                expected = (first == "/" or second == "/" or first.startswith(second)
+                            or second.startswith(first))
+                assert registrations.prefixes_overlap(first, second) is expected, (first, second)
 
 
 @pytest.mark.unit

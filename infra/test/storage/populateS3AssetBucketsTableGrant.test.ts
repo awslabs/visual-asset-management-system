@@ -10,6 +10,7 @@ import { Template } from "aws-cdk-lib/assertions";
 import { createPopulateS3AssetBucketsTableCustomResource } from "../../lib/nestedStacks/storage/customResources/populateS3AssetBucketsTable";
 import { s3AssetBucketRecords, addS3AssetBucket } from "../../lib/helper/s3AssetBuckets";
 import { newTestApp } from "../support/testApp";
+import { testPopulatorRuntime } from "./fixtures/populatorRuntime";
 
 // Collects the resource list of every s3:GetBucketVersioning statement in the template.
 const findGetBucketVersioningResources = (template: Template): any[] => {
@@ -54,7 +55,10 @@ describe("populateS3AssetBucketsTable s3:GetBucketVersioning grant", () => {
         createPopulateS3AssetBucketsTableCustomResource(
             stack,
             "PopulateS3AssetBucketsTable",
-            table
+            table,
+            undefined,
+            undefined,
+            testPopulatorRuntime(stack)
         );
 
         const resourceLists = findGetBucketVersioningResources(Template.fromStack(stack));
@@ -76,7 +80,10 @@ describe("populateS3AssetBucketsTable s3:GetBucketVersioning grant", () => {
         createPopulateS3AssetBucketsTableCustomResource(
             stack,
             "PopulateS3AssetBucketsTable",
-            table
+            table,
+            undefined,
+            undefined,
+            testPopulatorRuntime(stack)
         );
 
         const resourceLists = findGetBucketVersioningResources(Template.fromStack(stack));
@@ -90,7 +97,10 @@ describe("populateS3AssetBucketsTable s3:GetBucketVersioning grant", () => {
         createPopulateS3AssetBucketsTableCustomResource(
             stack,
             "PopulateS3AssetBucketsTable",
-            table
+            table,
+            undefined,
+            undefined,
+            testPopulatorRuntime(stack)
         );
 
         expect(findGetBucketVersioningResources(Template.fromStack(stack))).toHaveLength(0);
@@ -113,7 +123,10 @@ describe("populateS3AssetBucketsTable rollback status read", () => {
         createPopulateS3AssetBucketsTableCustomResource(
             stack,
             "PopulateS3AssetBucketsTable",
-            table
+            table,
+            undefined,
+            undefined,
+            testPopulatorRuntime(stack)
         );
         const statements = findDescribeStacksStatements(Template.fromStack(stack));
         expect(statements).toHaveLength(1);
@@ -137,7 +150,10 @@ describe("populateS3AssetBucketsTable rollback status read", () => {
         createPopulateS3AssetBucketsTableCustomResource(
             nested,
             "PopulateS3AssetBucketsTable",
-            table
+            table,
+            undefined,
+            undefined,
+            testPopulatorRuntime(nested)
         );
 
         const nestedTemplate = Template.fromStack(nested);

@@ -4,7 +4,7 @@
 """The state of a row in the S3 asset buckets table (a bucket registration).
 
 Inside VAMS a bucket registration is identified by its `bucketId`. The deploy-time custom resource
-`populateS3AssetBucketsTable` writes the rows of the configuration, updating only the attributes it owns,
+(`handlers/buckets/crPopulateS3AssetBucketsTable.py`) writes the rows of the configuration, updating only the attributes it owns,
 and it never deletes a row, so an asset or a database that names a `bucketId` always resolves it. These
 attributes say what a row still stands for:
 
@@ -222,15 +222,15 @@ def same_registration(first: Optional[Dict[str, Any]], second: Optional[Dict[str
 
 def canonical_prefix(prefix: Optional[str]) -> str:
     """A registration prefix with exactly one trailing '/', and '/' for the bucket root; a leading '/' is
-    kept as written. The same rule as the deploy-time table populator's inline `canonical_prefix`
-    (`populateS3AssetBucketsTable.ts`), which a parity test compares with this one."""
+    kept as written. The deploy-time table populator (`handlers/buckets/crPopulateS3AssetBucketsTable.py`)
+    matches configured entries to their rows with it."""
     trimmed = (prefix or '').rstrip('/')
     return trimmed + '/' if trimmed else '/'
 
 
 def prefixes_overlap(first: str, second: str) -> bool:
     """Whether two canonical prefixes of one bucket can hold the same object: equal, one inside the
-    other, or either is the bucket root. The same rule as the populator's inline `prefixes_overlap`."""
+    other, or either is the bucket root. The table populator checks configured entries with it too."""
     if first == '/' or second == '/':
         return True
     return first == second or first.startswith(second) or second.startswith(first)

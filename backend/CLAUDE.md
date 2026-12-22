@@ -349,6 +349,9 @@ backend/
 │   │   │                                           #   /buckets/register, GET/PUT/DELETE /buckets/{bucketId}, POST .../validate;
 │   │   │                                           #   Tier 2 `bucket` per row, one 404 for missing or unreadable, configuration
 │   │   │                                           #   rows read-only; models/buckets.py. GET /buckets stays in databaseService
+│   │   ├── buckets/crPopulateS3AssetBucketsTable.py # deploy-time custom resource (storage stack): writes the
+│   │   │                                           #   configured registration rows (matching, merge write, retire,
+│   │   │                                           #   overlap and non-empty guards); was inline Python in the construct
 │   │   ├── auth/                                   # apiGatewayAuthorizerRest, apiKeyService,
 │   │   │                                           #   constraints, cognito, preTokenGen,
 │   │   │                                           #   apiOriginVerifyRotation (secret rotation);

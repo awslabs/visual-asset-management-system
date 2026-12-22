@@ -7,7 +7,8 @@
  * `tagSyncedObjects`: per bucket registration, whether bucket sync writes the VAMS:databaseId and
  * VAMS:assetId object tags on the file versions it syncs. Default true for the VAMS-created bucket
  * (`app.assetBuckets.tagSyncedObjects`) and for each external entry; `getConfig()` rejects a value that
- * is not a boolean; the deploy custom resource writes it onto every registration row.
+ * is not a boolean; the deploy custom resource is given it for every registration (its write onto each
+ * row is tested on the backend handler, test_crPopulateS3AssetBucketsTable_identity.py).
  */
 
 import * as cdk from "aws-cdk-lib";
@@ -22,6 +23,7 @@ import { evaluateRules } from "../../../documentation/docusaurus-site/src/compon
 import { createPopulateS3AssetBucketsTableCustomResource } from "../../lib/nestedStacks/storage/customResources/populateS3AssetBucketsTable";
 import { s3AssetBucketRecords, addS3AssetBucket } from "../../lib/helper/s3AssetBuckets";
 import { newTestApp } from "../support/testApp";
+import { testPopulatorRuntime } from "./fixtures/populatorRuntime";
 import { actionsOf, resourcesOf, statementsOf, synthTemplate } from "../support/templateSynth";
 
 jest.setTimeout(600_000);
@@ -171,7 +173,6 @@ describe("bucket sync may read and write object tags on every asset bucket (synt
 
 describe("the deploy custom resource writes tagSyncedObjects on each registration", () => {
     let template: Template;
-    let inlineSource: string;
 
     beforeAll(() => {
         s3AssetBucketRecords.length = 0;
@@ -213,17 +214,12 @@ describe("the deploy custom resource writes tagSyncedObjects on each registratio
         createPopulateS3AssetBucketsTableCustomResource(
             stack,
             "PopulateS3AssetBucketsTable",
-            table
+            table,
+            undefined,
+            undefined,
+            testPopulatorRuntime(stack)
         );
         template = Template.fromStack(stack);
-        const sources = Object.values(template.findResources("AWS::Lambda::Function"))
-            .map((fn: any) => fn.Properties?.Code?.ZipFile)
-            .filter(
-                (code: unknown): code is string =>
-                    typeof code === "string" && code.includes("bucketName:baseAssetsPrefix")
-            );
-        expect(sources).toHaveLength(1);
-        inlineSource = sources[0];
     });
 
     test("each record's value reaches the custom resource properties", () => {
@@ -237,11 +233,5 @@ describe("the deploy custom resource writes tagSyncedObjects on each registratio
             ["vams-b", false],
             ["vams-c", true],
         ]);
-    });
-
-    test("the populator writes the field on every row, true unless the record says false", () => {
-        expect(inlineSource).toContain(
-            "item['tagSyncedObjects'] = bucket.get('tagSyncedObjects') is not False"
-        );
     });
 });

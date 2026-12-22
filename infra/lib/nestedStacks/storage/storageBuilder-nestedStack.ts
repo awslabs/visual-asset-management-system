@@ -1410,7 +1410,8 @@ export function storageResourcesBuilder(
         ASSET_BUCKETS_TABLE_POPULATOR_ID,
         s3AssetBucketsStorageTable,
         newlyCreatedBucket,
-        { table: assetStorageTable, bucketIdIndexName: ASSET_BUCKET_ID_INDEX }
+        { table: assetStorageTable, bucketIdIndexName: ASSET_BUCKET_ID_INDEX },
+        { lambdaCommonBaseLayer, auditActionsLogGroup: auditLogGroups.actions }
     );
 
     assetStorageTable.addGlobalSecondaryIndex({

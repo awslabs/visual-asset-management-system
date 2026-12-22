@@ -8,6 +8,7 @@ import * as s3 from "aws-cdk-lib/aws-s3";
 import * as crypto from "crypto";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as logs from "aws-cdk-lib/aws-logs";
 import * as Config from "../../config/config";
 import { Construct, IConstruct } from "constructs";
 import { Service, IAMArn } from "../helper/service-helper";
@@ -384,6 +385,39 @@ export function grantAuditLogWritePermissions(
                 ],
             },
         ]);
+    }
+}
+
+/**
+ * The audit write grant on the actions log group alone: `logs:CreateLogStream` and
+ * `logs:PutLogEvents` on its streams. For a deploy-time function whose only audit records are
+ * system actions (the asset buckets table populator), which needs none of the other eight groups.
+ * The function sets `AUDIT_LOG_ACTIONS` to the group's name itself. The `:*` stream wildcard is
+ * suppressed on the function's role, so the suppression holds in any stack the function is built in.
+ */
+export function grantAuditActionsLogWritePermissions(
+    lambdaFunction: lambda.Function,
+    actionsLogGroup: logs.ILogGroup
+): void {
+    lambdaFunction.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["logs:CreateLogStream", "logs:PutLogEvents"],
+            resources: [`${actionsLogGroup.logGroupArn}:*`],
+        })
+    );
+    if (lambdaFunction.role) {
+        NagSuppressions.addResourceSuppressions(
+            lambdaFunction.role,
+            [
+                {
+                    id: "AwsSolutions-IAM5",
+                    reason: "Wildcard is scoped to the log streams (:*) of the one deployment-specific VAMS audit actions log group, to which this function writes its system audit records (one stream per day).",
+                    appliesTo: [{ regex: "/^Resource::<.*AuditLogGroup.*\\.Arn>:\\*$/g" }],
+                },
+            ],
+            true
+        );
     }
 }
 
