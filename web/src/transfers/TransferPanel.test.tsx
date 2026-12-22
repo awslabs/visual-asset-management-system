@@ -271,3 +271,31 @@ describe("TransferPanel Open Transfers page link", () => {
         expect(mockEngine.resume).toHaveBeenCalled();
     });
 });
+
+describe("TransferPanel live region", () => {
+    it("is announced to screen readers but never drawn on the page (W4R2-D3)", () => {
+        mockSnapshot = buildSnapshot([
+            item("active"),
+            item("needsFiles", { id: "i2", assetLabel: "Two" }),
+        ]);
+        // The panel is closed, as on every other page: only the live region renders.
+        const { container } = render(<TransferPanel open={false} onClose={() => undefined} />);
+        const strip = screen.getByText(/Asset One: Uploading/);
+        expect(strip.hasAttribute("hidden")).toBe(true);
+        expect(strip.textContent).toContain("Two: Needs files");
+        // The announcer Cloudscape reads from is present.
+        expect(container.ownerDocument.querySelector('[aria-live="polite"]')).toBeTruthy();
+        // Nothing the user can see: no visible node carries the summary.
+        const visible = Array.from(container.ownerDocument.body.querySelectorAll("*")).filter(
+            (node) =>
+                !node.closest("[hidden]") &&
+                !node.closest("[aria-live]") &&
+                Array.from(node.childNodes).some(
+                    (child) =>
+                        child.nodeType === Node.TEXT_NODE &&
+                        (child.textContent ?? "").includes("Asset One: Uploading")
+                )
+        );
+        expect(visible).toHaveLength(0);
+    });
+});

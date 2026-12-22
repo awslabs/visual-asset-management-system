@@ -286,7 +286,8 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
 
     return (
         <>
-            <LiveRegion>{announce}</LiveRegion>
+            {/* hidden: the text is announced to screen readers and never drawn on the page. */}
+            <LiveRegion hidden>{announce}</LiveRegion>
             {open && (
                 <div
                     ref={ref}
