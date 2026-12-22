@@ -125,10 +125,24 @@ async function assetKeys(api: any, databaseId: string, assetName: string): Promi
     const assets = itemsOf((await api.get(`/database/${databaseId}/assets`)).body);
     const asset = assets.find((a: any) => a.assetName === assetName);
     if (!asset) return [];
-    const res = await api.get(
-        `/database/${databaseId}/assets/${asset.assetId}/listFiles?basic=true`
-    );
-    return itemsOf(res.body).map((f: any) => f.relativePath as string);
+    // The file list is paged: follow NextToken to the end (a bound keeps a broken answer from looping).
+    const keys: string[] = [];
+    let token: string | undefined;
+    for (let page = 0; page < 200; page++) {
+        const query = `basic=true${token ? `&startingToken=${encodeURIComponent(token)}` : ""}`;
+        const res = await api.get(
+            `/database/${databaseId}/assets/${asset.assetId}/listFiles?${query}`
+        );
+        // The asset's root folder marker "/" is a row of the list, not a file.
+        keys.push(
+            ...itemsOf(res.body)
+                .map((f: any) => f.relativePath as string)
+                .filter((key: string) => key !== "/")
+        );
+        token = res.body?.NextToken ?? res.body?.message?.NextToken;
+        if (!token) break;
+    }
+    return keys;
 }
 
 async function expectStored(api: any, databaseId: string, assetName: string, file: string) {
@@ -381,6 +395,12 @@ test.describe("Transfers panel layout and accessibility", () => {
         await expect(panel(page)).toHaveCount(0);
         // Focus goes back to the button that opened the panel.
         await expect(transfersButton(page)).toBeFocused();
+        // With the panel closed no status strip is drawn on the page (the live region is only announced).
+        await expect(
+            page
+                .getByText(/: (Uploading|Preparing|Queued|Needs files|Failed)/)
+                .filter({ visible: true })
+        ).toHaveCount(0);
         release();
     });
 
