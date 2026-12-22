@@ -13,7 +13,7 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as events from "aws-cdk-lib/aws-events";
 import * as cdk from "aws-cdk-lib";
-import { Duration, RemovalPolicy, NestedStack, Validations } from "aws-cdk-lib";
+import { Duration, Names, RemovalPolicy, NestedStack, Validations } from "aws-cdk-lib";
 import { BlockPublicAccess } from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
 import {
@@ -208,6 +208,12 @@ export interface storageResources {
         // builds the table ARN and the queue URL, so neither adds a CloudFormation Output to this stack.
         // PK uploadId, SK fileId; TTL expiresAt; stream (old image); no GSIs. One item per session file.
         filesStorageTable: dynamodb.ITable;
+        // The unique id of the files table's own construct node. The stream cleanup function's event source
+        // mapping is named from it (`DynamoDBEventSource:<id>`), so building it from this string keeps the
+        // mapping's CloudFormation logical id what it was before the table became a handle: a changed id
+        // creates the new mapping before the old one is deleted, and Lambda allows one mapping per function
+        // and stream.
+        filesStorageTableNodeId: string;
         // Work ranges for the move of staged files into their assets, and its dead-letter queue.
         finaliserQueue: sqs.IQueue;
         finaliserDlq: sqs.Queue;
@@ -2152,6 +2158,7 @@ export function storageResourcesBuilder(
                     keyArn: kmsEncryptionKey?.keyArn,
                 }
             ),
+            filesStorageTableNodeId: Names.nodeUniqueId(uploadSessionFilesStorageTable.node),
             finaliserDlq: uploadSessionFinaliserDlq,
             streamCleanupDlq: uploadSessionStreamCleanupDlq,
         };
