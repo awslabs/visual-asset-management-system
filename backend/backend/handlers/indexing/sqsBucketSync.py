@@ -3556,7 +3556,9 @@ def parse_event(event):
                                 s3_events.append(message)
                         except json.JSONDecodeError as e:
                             # Handle case where Message is not valid JSON
-                            logger.warning(f"Message field is not valid JSON: {e}. Message content: {parsed_body['Message']}")
+                            logger.warning(
+                                f"SNS Message field is not valid JSON ({len(parsed_body['Message'])} characters): {e}"
+                            )
                             # If Message contains S3 event data in a non-standard format, try to extract it
                             if 's3' in parsed_body['Message'] or 'bucket' in parsed_body['Message']:
                                 logger.info("Attempting to process Message as raw S3 event data")

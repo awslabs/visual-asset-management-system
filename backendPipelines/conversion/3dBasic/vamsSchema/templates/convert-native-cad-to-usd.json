@@ -22,8 +22,8 @@
             "required": false,
             "default": "file",
             "enumValues": ["file", "y", "z"],
-            "label": "Up axis",
-            "description": "Metadata only: the axis the result declares as up. file keeps the axis the converter reads from the file. The geometry is not rotated."
+            "label": "Declared up axis (no rotation)",
+            "description": "Only changes the up axis the result declares; the geometry is never rotated. Choosing y or z for a model drawn the other way up makes it lie on its side in every viewer. Leave on file, which keeps the axis the converter reads from the source file, unless that axis is known to be wrong."
         },
         {
             "tagKey": "CAD_TESSELLATION",

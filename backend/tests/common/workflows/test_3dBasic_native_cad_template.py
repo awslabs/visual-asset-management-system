@@ -235,3 +235,12 @@ class TestTheCadTemplateAcceptsOnlyCadAndStep:
         # The version suffix is digits only, so a mesh file that has a CAD name inside it is not
         # admitted by the CAD template (and a mesh template admits it as the mesh it is).
         assert _errors(_templates()[CAD_TEMPLATE_ID], key)
+
+
+@pytest.mark.unit
+class TestTheUpAxisOptionSaysItDoesNotRotate:
+    def test_the_label_and_help_say_the_geometry_is_not_rotated_and_what_a_wrong_choice_does(self):
+        tag = [t for t in _templates()[CAD_TEMPLATE_ID]["tagSchema"] if t["tagKey"] == "CAD_UP_AXIS"][0]
+        assert "no rotation" in tag["label"].lower()
+        assert "never rotated" in tag["description"] and "on its side" in tag["description"]
+        assert tag["default"] == "file" and tag["enumValues"] == ["file", "y", "z"]
