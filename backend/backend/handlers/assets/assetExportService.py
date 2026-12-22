@@ -40,6 +40,7 @@ from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action, log_file_download_bulk
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
+from common.bucketOwnerMismatch import bucket_owner_mismatch_seen
 from common.fileAttribution import nested_locations_of_asset
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, commonHeaders, validation_error_message
 from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResponse
@@ -995,6 +996,9 @@ def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
 
     except Exception as e:
         logger.exception(f"Error listing S3 files: {e}")
+        # A listing S3 refused on the bucket owner is not an empty asset: the export answers the 403
+        if bucket_owner_mismatch_seen():
+            raise
 
     return files
 
@@ -1411,6 +1415,9 @@ def process_asset_batch(
                     logger.exception(
                         f"Error listing files for asset "
                         f"{authorized_assets[position][0]['assetId']}: {e}")
+                    if bucket_owner_mismatch_seen():
+                        # The route's error answer becomes the owner-mismatch 403, never an empty page
+                        raise
                     resolved_positions.add(position)
 
         # Counted in budget-spending files, matching the ceiling the listing itself applies. Counting

@@ -95,6 +95,7 @@ const sidebars: SidebarsConfig = {
             collapsed: true,
             items: [
                 "developer/setup",
+                "developer/release-and-support-process",
                 "developer/agentic-development",
                 "developer/backend",
                 "developer/frontend",
@@ -309,6 +310,7 @@ const sidebars: SidebarsConfig = {
             label: "Additional",
             collapsed: true,
             items: [
+                "additional/support-policy",
                 "additional/quotas",
                 "additional/partner-integrations",
                 "additional/viewer-plugins",
