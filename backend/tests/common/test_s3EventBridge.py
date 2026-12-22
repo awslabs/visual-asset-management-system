@@ -187,6 +187,29 @@ class TestAnSqsBatchIsNormalized:
         assert [r["messageId"] for r in event["Records"]] == ["ok"]
         assert dropped == {eb.DROP_UNREADABLE: 1, eb.DROP_UNSUPPORTED: 1}
 
+    @pytest.mark.parametrize("deletion_type", ["Delete Marker Created", "Permanently Deleted"])
+    def test_a_lifecycle_expiration_is_left_out_and_counted(self, deletion_type):
+        # The configuration path never receives lifecycle expirations (its notification is
+        # s3:ObjectRemoved:*), so the run-time path leaves them out too.
+        expired = _event(DELETED, **{"reason": "Lifecycle Expiration", "deletion-type": deletion_type})
+        batch = {"Records": [_sqs("exp", expired), _sqs("del", DELETED), _sqs("new", CREATED)]}
+
+        event, dropped = eb.normalize_sqs_event(batch)
+
+        assert [r["messageId"] for r in event["Records"]] == ["del", "new"]
+        assert dropped == {eb.DROP_LIFECYCLE_EXPIRATION: 1}
+
+    @pytest.mark.parametrize("event, expected", [
+        (_event(DELETED, reason="Lifecycle Expiration"), True),
+        (DELETED, False),
+        # Only a deleted event: a created event never carries this reason, and another source is not S3's.
+        (_event(CREATED, reason="Lifecycle Expiration"), False),
+        ({**_event(DELETED, reason="Lifecycle Expiration"), "source": "aws.events"}, False),
+        ({"Records": []}, False),
+    ])
+    def test_which_events_are_lifecycle_expirations(self, event, expected):
+        assert eb.is_lifecycle_expiration(event) is expected
+
     @pytest.mark.parametrize("event", [
         {"Records": [{"eventSource": "aws:s3", "s3": {}}]},
         {"Records": []},

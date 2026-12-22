@@ -259,6 +259,34 @@ class TestTheHourlyRun:
         summary = rules.lambda_handler({"checkNotifications": True}, None)
         assert summary["eventsOff"] == [] and summary["notificationUnreadable"] == 1
 
+    def test_a_read_the_bucket_policy_refuses_is_cannot_read_not_eventbridge_off(self, aws, capsys):
+        # The function reaches a run-time bucket only through the bucket policy that admits the
+        # deployment's read tag; a refusal says the policy is missing, not that EventBridge is off.
+        table, _ = aws
+        _put(table, _runtime("denied", "rt-denied", "active"), _runtime("off", "rt-off", "active"))
+        s3 = MagicMock()
+
+        def answer(Bucket, **_):
+            if Bucket == "rt-denied":
+                raise ClientError({"Error": {"Code": "AccessDenied", "Message": "Access Denied"}},
+                                  "GetBucketNotificationConfiguration")
+            return {}
+        s3.get_bucket_notification_configuration.side_effect = answer
+        with patch.object(rules, "_s3_clients", {HOME: s3}), \
+                patch.object(rules.logger, "warning", wraps=rules.logger.warning) as warning:
+            summary = rules.lambda_handler({"checkNotifications": True}, None)
+
+        assert summary["eventsOff"] == ["off"] and summary["notificationUnreadable"] == 1
+        output = capsys.readouterr().out + "\n".join(str(c.args[0]) for c in warning.call_args_list)
+        metrics = {json.loads(line)["Reason"]: json.loads(line)[rules.METRIC]
+                   for line in output.splitlines() if line.startswith("{") and f'"{rules.METRIC}"' in line}
+        assert {k: v for k, v in metrics.items() if k != "ruleUpdated"} == {
+            "eventBridgeOff": 1, "notificationUnreadable": 1}
+        assert "registration denied" in output and "cannot be read: AccessDenied" in output
+        assert "bucket policy does not let this deployment read them" in output
+        # The refused bucket is not called off.
+        assert "Run-time registration denied is active and its bucket no longer sends" not in output
+
     def test_a_status_change_does_not_read_the_buckets(self, aws):
         table, _ = aws
         _put(table, _runtime("off", "rt-off", "active"))

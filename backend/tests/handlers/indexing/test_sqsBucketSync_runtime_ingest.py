@@ -418,6 +418,36 @@ class TestTheDeleteHandlerOnTheRuntimePath:
         assert (marker["databaseId:assetId:filePath"], marker["versionId"]) == ("db1:a1:/m.glb", "dm1")
         assert _dropped_metrics(capsys.readouterr().out) == {"pending": 1, "staticRegistration": 1}
 
+    @pytest.mark.parametrize("deletion_type", ["Delete Marker Created", "Permanently Deleted"])
+    def test_a_lifecycle_expiration_is_dropped_as_the_configuration_path_never_sees_it(
+            self, world, capsys, deletion_type):
+        # The configuration path's bucket notification subscribes to s3:ObjectRemoved:*, which carries no
+        # lifecycle expiration, so the run-time path drops them too: a location behaves the same on both.
+        m, buckets, ledger = world
+        _put(buckets, ACTIVE)
+        expired = _deleted("rt-bucket", "assets/a1/old.glb", version="exp1", deletion_type=deletion_type)
+        expired["detail"]["reason"] = "Lifecycle Expiration"
+        batch = {"Records": [_sqs("x", expired), _sqs("d", _deleted("rt-bucket", "assets/a1/m.glb"))]}
+
+        assert m.lambda_handler_deleted(batch, MagicMock())["batchItemFailures"] == []
+
+        # Control: the user's delete of the same registration is forwarded and recorded.
+        [(stamp, records)] = _published(m)
+        assert [r["s3"]["object"]["key"] for r in records] == ["assets/a1/m.glb"]
+        assert [row["versionId"] for row in _ledger_rows(ledger)] == ["dm1"]
+        assert _dropped_metrics(capsys.readouterr().out) == {"lifecycleExpiration": 1}
+
+    def test_a_batch_of_only_lifecycle_expirations_forwards_nothing(self, world, capsys):
+        m, buckets, ledger = world
+        _put(buckets, ACTIVE)
+        expired = _deleted("rt-bucket", "assets/a1/old.glb", version="exp1")
+        expired["detail"]["reason"] = "Lifecycle Expiration"
+
+        assert m.lambda_handler_deleted({"Records": [_sqs("x", expired)]}, MagicMock())["batchItemFailures"] == []
+
+        assert _published(m) == [] and _ledger_rows(ledger) == []
+        assert _dropped_metrics(capsys.readouterr().out) == {"lifecycleExpiration": 1}
+
 
 @pytest.mark.unit
 class TestTheStaticPathAndRuntimeRows:

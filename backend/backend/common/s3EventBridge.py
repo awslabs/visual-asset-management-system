@@ -49,6 +49,14 @@ missing or mistyped field) is dropped from the batch and counted: the message is
 than returned to the queue, which could only fail on it again until it reached the dead-letter queue.
 Every other body (an SNS notification, an S3 event, an import request of bucket sync's own) is left as
 it is.
+
+An `Object Deleted` event whose `detail.reason` is `Lifecycle Expiration` is dropped and counted too
+(`DROP_LIFECYCLE_EXPIRATION`), so a run-time registration behaves as a registration of the deployment
+configuration: the static path's bucket notification subscribes to `s3:ObjectRemoved:*`, which does
+not include lifecycle expirations (`s3:LifecycleExpiration:*`), so bucket sync never sees them there.
+Without this drop a location would change behaviour when it moves between the configuration and run
+time (adoption, revive). `s3_record_from_eventbridge` still maps such an event; only the batch
+normalization leaves it out.
 """
 
 import json
@@ -81,6 +89,10 @@ RECORD_ORIGIN_EVENTBRIDGE = "eventbridge"
 # Reasons a body is dropped, the dimension of the drop count.
 DROP_UNREADABLE = "unreadableEvent"
 DROP_UNSUPPORTED = "unsupportedEvent"
+DROP_LIFECYCLE_EXPIRATION = "lifecycleExpiration"
+
+# The `detail.reason` of an `Object Deleted` event that S3 Lifecycle sent.
+LIFECYCLE_EXPIRATION_REASON = "Lifecycle Expiration"
 
 _BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9.\-]{1,61}[a-z0-9]$")
 _REASON_WORD = re.compile(r"^[A-Za-z]{1,64}$")
@@ -100,6 +112,16 @@ class UnreadableEvent(ValueError):
 def is_eventbridge_envelope(body: Any) -> bool:
     """Whether a parsed message body is an EventBridge event (any source)."""
     return isinstance(body, dict) and "detail-type" in body and "source" in body and "detail" in body
+
+
+def is_lifecycle_expiration(event: Any) -> bool:
+    """Whether an EventBridge event is an Amazon S3 `Object Deleted` event that S3 Lifecycle sent (the
+    configuration path never receives these; see the module docstring)."""
+    if not is_eventbridge_envelope(event) or event.get("source") != EVENTBRIDGE_S3_SOURCE:
+        return False
+    detail = event.get("detail")
+    return (event.get("detail-type") == DETAIL_TYPE_OBJECT_DELETED and isinstance(detail, dict)
+            and detail.get("reason") == LIFECYCLE_EXPIRATION_REASON)
 
 
 def encode_event_key(key: str) -> str:
@@ -210,6 +232,9 @@ def normalize_sqs_event(event: Any) -> Tuple[Any, Dict[str, int]]:
             kept.append(sqs_record)
             continue
         changed = True
+        if is_lifecycle_expiration(body):
+            dropped[DROP_LIFECYCLE_EXPIRATION] = dropped.get(DROP_LIFECYCLE_EXPIRATION, 0) + 1
+            continue
         try:
             s3_record = s3_record_from_eventbridge(body)
         except UnreadableEvent as unreadable:

@@ -18,7 +18,10 @@ of a deploy that adopted one (the table populator), and hourly. Runs are seriali
 on the function), so two rebuilds never interleave; each reads the table again, so the last one wins. The
 hourly run (an EventBridge `Scheduled Event`, or `{"checkNotifications": true}`) also reports each active
 run-time row whose bucket no longer sends events to EventBridge (`GetBucketNotificationConfiguration` with
-`ExpectedBucketOwner`): a log line and a count, no write.
+`ExpectedBucketOwner`): a log line and a count, no write. This function reaches a run-time bucket only
+through the bucket policy that admits the deployment's read tag (no identity grant on every bucket), so a
+refused read (`AccessDenied`) is its own outcome: counted as `notificationUnreadable` and logged as a
+bucket policy that does not admit the deployment, never reported as a missing EventBridge setting.
 
 Environment:
 - `RUNTIME_BUCKET_RULES`: JSON list of rule groups, one per Region that holds rules:
@@ -77,6 +80,8 @@ REASON_OVER_CAPACITY = "overCapacity"
 REASON_REGION_NOT_SERVED = "regionNotServed"
 REASON_EVENTS_OFF = "eventBridgeOff"
 REASON_NOTIFICATION_UNREADABLE = "notificationUnreadable"
+# Error codes of a request the bucket policy refused.
+ACCESS_DENIED_CODES = ("AccessDenied", "AccessDeniedException", "403")
 
 # An AWS Region name, the shape models/buckets.py REGION_PATTERN accepts.
 _REGION = re.compile(r"^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$")
@@ -260,8 +265,17 @@ def buckets_without_events(rows: List[Dict[str, Any]], account_id: str) -> Tuple
                     Bucket=name, ExpectedBucketOwner=account_id)
                 seen[name] = "EventBridgeConfiguration" in configuration
             except ClientError as error:
-                logger.warning(f"The event settings of a run-time bucket (registration {row.get('bucketId')}) "
-                               f"could not be read: {error.response.get('Error', {}).get('Code')}")
+                code = error.response.get("Error", {}).get("Code")
+                if code in ACCESS_DENIED_CODES:
+                    # This function reaches a run-time bucket only through the bucket policy that admits
+                    # the deployment's read tag, so a refusal says that policy is missing or changed; it
+                    # says nothing about the bucket's EventBridge setting.
+                    logger.warning(f"The event settings of a run-time bucket (registration {row.get('bucketId')}) "
+                                   f"cannot be read: {code}. The bucket policy does not let this deployment "
+                                   "read them; apply the registration's generated bucket policy again")
+                else:
+                    logger.warning(f"The event settings of a run-time bucket (registration {row.get('bucketId')}) "
+                                   f"could not be read: {code}")
                 seen[name] = None
                 unreadable += 1
         if seen[name] is False:
