@@ -39,11 +39,27 @@ export interface FakeServer {
     multiRequests: { fileId: string; partNumbers?: number[]; missing?: boolean }[][];
     /** Answer 400 to a several-files call that asks in missing mode, as a server that lacks it would. */
     rejectMissingMulti?: boolean;
+    /** The file ids the server has registered, in order. */
+    fileIds: string[];
+    /** Called after a register call, with the file ids it created. */
+    afterRegister?: (ids: string[]) => void;
 }
 
 /** An in-memory server that follows the routes' response shapes. */
 export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } = {}): FakeServer {
     const files = new Map<string, { relativeKey: string; size: number; parts: number }>();
+    const completed = new Set<string>();
+    const FINISHED = ["DONE", "UPLOADED", "MOVING", "SKIPPED"];
+    const stateOf = (fileId: string) =>
+        server.fileStates[fileId] ?? (completed.has(fileId) ? "UPLOADED" : "PENDING");
+    /** The answer the real route gives for a file that is not pending: 409 with its state. */
+    const notPending = (fileId: string) => {
+        if (!FINISHED.includes(stateOf(fileId))) return;
+        throw Object.assign(new Error("The file is not in a state that allows this"), {
+            status: 409,
+            body: { state: stateOf(fileId) },
+        });
+    };
     const server: FakeServer = {
         calls: [],
         sent: [],
@@ -51,6 +67,7 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
         failNext: {},
         fileStates: {},
         multiRequests: [],
+        fileIds: [],
         api: undefined as unknown as SessionApi,
     };
     const hit = async (name: string) => {
@@ -84,7 +101,8 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
         },
         registerFiles: async (_id: string, list: any[]) => {
             await hit("registerFiles");
-            return {
+            const created: string[] = [];
+            const answer = {
                 registered: list.length,
                 files: list.map((file) => {
                     const fileId = `f${String(files.size).padStart(25, "0")}`;
@@ -103,6 +121,12 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
                     };
                 }),
             };
+            for (const entry of answer.files) {
+                created.push(entry.fileId);
+                server.fileIds.push(entry.fileId);
+            }
+            server.afterRegister?.(created);
+            return answer;
         },
         listFiles: async () => {
             await hit("listFiles");
@@ -114,12 +138,13 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
                     sizeBytes: files.get(fileId)!.size,
                     partCount: files.get(fileId)!.parts,
                     partSizeBytes: PART,
-                    state: server.fileStates[fileId] ?? "UPLOADED",
+                    state: stateOf(fileId),
                 })),
             };
         },
         partUrls: async (_id: string, fileId: string, request: any) => {
             await hit("partUrls");
+            notPending(fileId);
             const file = files.get(fileId)!;
             const numbers: number[] = request.partNumbers
                 ? request.partNumbers
@@ -149,22 +174,29 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
                 throw Object.assign(new Error("Validation error"), { status: 400 });
             }
             return {
-                files: list.map((entry) => ({
-                    fileId: entry.fileId,
-                    partSizeBytes: PART,
-                    ...(entry.missing ? { partsPresent: 0 } : {}),
-                    urls: (
-                        entry.partNumbers ??
-                        Array.from({ length: files.get(entry.fileId)!.parts }, (_v, i) => i + 1)
-                    ).map((n) => ({
-                        partNumber: n,
-                        url: `https://bucket.example/obj?X-Amz-Signature=secret${entry.fileId}${n}`,
-                        contentLength: Math.min(
-                            PART,
-                            files.get(entry.fileId)!.size - (n - 1) * PART
-                        ),
-                    })),
-                })),
+                files: list.map((entry) =>
+                    FINISHED.includes(stateOf(entry.fileId))
+                        ? { fileId: entry.fileId, error: "state" }
+                        : {
+                              fileId: entry.fileId,
+                              partSizeBytes: PART,
+                              ...(entry.missing ? { partsPresent: 0 } : {}),
+                              urls: (
+                                  entry.partNumbers ??
+                                  Array.from(
+                                      { length: files.get(entry.fileId)!.parts },
+                                      (_v, i) => i + 1
+                                  )
+                              ).map((n) => ({
+                                  partNumber: n,
+                                  url: `https://bucket.example/obj?X-Amz-Signature=secret${entry.fileId}${n}`,
+                                  contentLength: Math.min(
+                                      PART,
+                                      files.get(entry.fileId)!.size - (n - 1) * PART
+                                  ),
+                              })),
+                          }
+                ),
             };
         },
         completeFile: async (_id: string, fileId: string) => ({ fileId, status: "completed" }),
@@ -172,8 +204,14 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
             await hit("completeFiles");
             if (server.completeScript) {
                 const call = server.calls.filter((c) => c === "completeFiles").length;
-                return { files: server.completeScript(ids, call) };
+                const answers = server.completeScript(ids, call);
+                for (const entry of answers) {
+                    if (entry.status === "completed" || entry.status === "queued")
+                        completed.add(entry.fileId);
+                }
+                return { files: answers };
             }
+            ids.forEach((id) => completed.add(id));
             return {
                 files: ids.map((fileId) => ({
                     fileId,

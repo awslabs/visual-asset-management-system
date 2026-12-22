@@ -89,6 +89,36 @@ interface Part {
 
 class ChangedFileError extends Error {}
 
+/**
+ * Apply a file state the server reported to a local file. Returns true when the server has finished with
+ * the file (nothing more to send for it). DONE, UPLOADED and MOVING are finished; SKIPPED, CANCELLED and
+ * EXPIRED mean it will not be uploaded; FAILED goes back to pending (a part request reopens it); PENDING
+ * changes nothing.
+ */
+export function applyServerFileState(file: TransferFile, state: string | undefined): boolean {
+    switch ((state ?? "").toUpperCase()) {
+        case "DONE":
+            file.state = "done";
+            file.bytesDone = file.sizeBytes;
+            return true;
+        case "UPLOADED":
+        case "MOVING":
+            file.state = "uploaded";
+            file.bytesDone = file.sizeBytes;
+            return true;
+        case "SKIPPED":
+        case "CANCELLED":
+        case "EXPIRED":
+            file.state = "skipped";
+            return true;
+        case "FAILED":
+            if (file.state !== "failed") file.state = "pending";
+            return false;
+        default:
+            return false;
+    }
+}
+
 function assetKey(databaseId: string, assetId: string): string {
     return `${databaseId}/${assetId}`;
 }
@@ -142,6 +172,8 @@ export class TransferEngine {
     private limits = new Map<string, SessionLimits>();
     private drives = new Map<string, number>();
     private expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    /** The load-time read of what the server says about a stored item, so a re-select can wait for it. */
+    private refreshing = new Map<string, Promise<void>>();
     /** Assets whose session create was refused (403 or 404), as `databaseId/assetId`, for the page lifetime. */
     private refusedAssets = new Set<string>();
     private online = true;
@@ -241,7 +273,7 @@ export class TransferEngine {
             const item = this.fromPersisted(record);
             this.deps.store.put(item);
             this.armExpiry(item);
-            if (item.sessionId) void this.refreshFromApi(item.id);
+            if (item.sessionId) this.refreshing.set(item.id, this.refreshFromApi(item.id));
         }
     }
 
@@ -268,6 +300,37 @@ export class TransferEngine {
         };
     }
 
+    /**
+     * Read the session's file list (paged) and set each local file's state from the server's. Called when
+     * a stored item loads and before a resumed run sends anything, so a file the server already has is
+     * never asked for parts again.
+     */
+    private async syncFilesFromServer(sessionId: string, signal?: AbortSignal): Promise<void> {
+        const item = this.deps.store.all().find((candidate) => candidate.sessionId === sessionId);
+        if (!item) return;
+        const byId = new Map(
+            item.files.filter((file) => file.fileId).map((file) => [file.fileId!, file])
+        );
+        const byKey = new Map(item.files.map((file) => [file.relativeKey, file]));
+        let token: string | undefined;
+        do {
+            if (signal?.aborted) return;
+            const page = await this.deps.api.listFiles(sessionId, token);
+            for (const row of page.files ?? []) {
+                const file = byId.get(row.fileId) ?? byKey.get(row.relativeKey);
+                if (!file) continue;
+                if (!file.fileId) {
+                    file.fileId = row.fileId;
+                    file.partCount = row.partCount;
+                    file.partSizeBytes = row.partSizeBytes;
+                }
+                applyServerFileState(file, row.state);
+            }
+            token = page.nextToken;
+        } while (token);
+        this.persist(item);
+    }
+
     /** Ask the API what a stored entry can still do. A 403 or 404 shows the generic state and grants nothing. */
     private async refreshFromApi(id: string): Promise<void> {
         const item = this.deps.store.get(id);
@@ -282,6 +345,8 @@ export class TransferEngine {
                 return;
             }
             if (mapped === "finalizing") this.setState(item, "finalizing");
+            // The server's file states are the truth: files it has finished need no file from the user.
+            await this.syncFilesFromServer(item.sessionId);
             this.deps.store.changed();
         } catch (error) {
             if (isSignIn(error)) {
@@ -368,7 +433,9 @@ export class TransferEngine {
             const match = matchesStored(stored, candidate);
             if (match === "other") continue;
             map.set(candidate.relativeKey, candidate);
-            if (match === "changed") {
+            // A file the server has finished is not sent again, whatever the re-selected copy looks like.
+            const finished = ["done", "uploaded", "skipped"].includes(stored.state);
+            if (match === "changed" && !finished) {
                 stored.state = "changed";
                 stored.sizeBytes = candidate.sizeBytes;
                 stored.lastModified = candidate.lastModified;
@@ -378,8 +445,19 @@ export class TransferEngine {
         const missing = this.filesMissingSource(item);
         if (missing.length === 0) {
             item.message = undefined;
-            if (item.canResume) void this.run(id);
-            else this.setState(item, "paused");
+            // The API has not said yet what the item may do (the load-time read is still running): wait for
+            // it, so the row does not read Paused for a pause the user never made.
+            void (this.refreshing.get(id) ?? Promise.resolve()).then(() => {
+                const current = this.deps.store.get(id);
+                if (!current || current.state !== "needsFiles") return;
+                if (current.canResume) {
+                    void this.run(id);
+                } else {
+                    current.message =
+                        "The server does not allow resuming this upload. Cancel it or start it again.";
+                    this.setState(current, "failed");
+                }
+            });
         } else {
             item.message = `${missing.length} of ${item.files.length} files still need to be chosen again.`;
             this.deps.store.changed();
@@ -522,6 +600,23 @@ export class TransferEngine {
             });
         }
 
+        if (resumed) {
+            await this.syncFilesFromServer(sessionId, signal);
+            // The session may have moved on while this tab was away (completed, cancelled, expired).
+            const view = await this.deps.api.get(sessionId);
+            item.canResume = view.canResume === true;
+            item.canAbort = view.canAbort === true;
+            const mapped = this.mapSessionStatus(view.status);
+            if (mapped === "finalizing") {
+                await this.finalize(item, sessionId, signal);
+                return;
+            }
+            if (mapped) {
+                this.finish(item, mapped);
+                return;
+            }
+        }
+
         await this.registerAll(item, limits, signal);
         if (signal.aborted) return;
 
@@ -648,7 +743,8 @@ export class TransferEngine {
         const maybeDone = (file: TransferFile) => {
             if (file.state === "failed" || !exhausted.has(file) || (outstanding.get(file) ?? 0) > 0)
                 return;
-            if (finishing.includes(file) || file.state === "uploaded") return;
+            if (finishing.includes(file) || ["uploaded", "done", "skipped"].includes(file.state))
+                return;
             finishing.push(file);
             flushCompletions(false);
         };
@@ -757,7 +853,7 @@ export class TransferEngine {
         for (const file of batch) {
             // A file the answer leaves out is asked again, as the CLI does.
             const result = byId.get(file.fileId!) ?? { fileId: file.fileId!, status: "retry" };
-            this.applyCompletion(file, result.status, sets);
+            this.applyCompletion(file, result.status, sets, result.state);
         }
         this.persist(item);
         this.deps.store.changed();
@@ -766,8 +862,11 @@ export class TransferEngine {
     private applyCompletion(
         file: TransferFile,
         status: string | undefined,
-        sets: CompletionSets
+        sets: CompletionSets,
+        serverState?: string
     ): void {
+        // A file the server is already finished with is finished, whatever the call answered.
+        if (status !== "completed" && applyServerFileState(file, serverState)) return;
         switch (status) {
             case "completed":
                 file.state = "uploaded";
@@ -1118,7 +1217,21 @@ class PartFeed {
                     this.advance();
                     continue;
                 }
-                await this.fetchWindow(file);
+                try {
+                    await this.fetchWindow(file);
+                } catch (error) {
+                    // The file is not pending any more (the server finished or skipped it): take the
+                    // server's state for this one file and go on; it does not fail the item.
+                    const answer = error as { status?: number; body?: { state?: string } };
+                    if (answer?.status !== 409 || !answer.body?.state) throw error;
+                    if (!applyServerFileState(file, answer.body.state)) {
+                        file.state = "failed";
+                        file.error =
+                            "The server could not take this file in its current state. Resume to try again.";
+                    }
+                    this.window = [];
+                    this.windowDone = true;
+                }
                 continue;
             }
             const row = this.window.shift()!;

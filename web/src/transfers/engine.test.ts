@@ -550,3 +550,122 @@ describe("TransferEngine after the server keeps failing (S6-D12)", () => {
         await until(() => itemOf(store).state === "succeeded", "succeeded");
     });
 });
+
+describe("TransferEngine reload with files the server already finished (S6-D13)", () => {
+    const names = (count: number) => Array.from({ length: count }, (_v, i) => `r/${i}.bin`);
+    const sources = (list: string[]) => list.map((name) => fileSource(name, 10, 5));
+
+    /** A first tab that registers the files and stalls; its stored records go to a second engine. */
+    async function reloaded(count: number, finished: number) {
+        const server = fakeServer();
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({ ...target, files: sources(names(count)) });
+        await until(
+            () => server.fileIds.length === count && itemOf(first.store).state === "active",
+            "active"
+        );
+        await first.persistence.flushNow();
+        // The server finished the first files while the tab was away; the stored records do not know.
+        server.fileIds.slice(0, finished).forEach((id) => (server.fileStates[id] = "DONE"));
+        const second = buildEngine(server);
+        await second.backend.putMany(await first.backend.all());
+        const states: string[] = [];
+        second.store.subscribe(() => states.push(second.store.all()[0]?.state));
+        await second.engine.init();
+        await until(() => itemOf(second.store)?.canResume === true, "canResume");
+        server.calls.length = 0;
+        server.multiRequests.length = 0;
+        return { server, second, states };
+    }
+
+    it("takes the server's file states first and sends nothing for files the server has", async () => {
+        const { server, second } = await reloaded(10, 5);
+        const item = itemOf(second.store);
+        expect(item.files.filter((file: any) => file.state === "done")).toHaveLength(5);
+        // Only the five unfinished files have to be chosen again.
+        second.engine.reselect(item.id, sources(names(10).slice(5)));
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+        const asked = [...server.multiRequests.flat().map((entry) => entry.fileId)];
+        const finishedIds = server.fileIds.slice(0, 5);
+        expect(asked.some((id) => finishedIds.includes(id))).toBe(false);
+        expect(server.sent).toHaveLength(5);
+        expect(server.calls).toContain("completeSession");
+    });
+
+    it("never shows Paused for a pause the user did not make, and runs after the re-select", async () => {
+        const { second, states } = await reloaded(4, 2);
+        const item = itemOf(second.store);
+        second.engine.reselect(item.id, sources(names(4)));
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+        expect(states).not.toContain("paused");
+        expect(itemOf(second.store).message ?? "").not.toMatch(/paused/i);
+    });
+
+    it("waits for the server's answer before deciding what a re-selected item may do", async () => {
+        const server = fakeServer();
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({ ...target, files: sources(names(2)) });
+        await until(() => itemOf(first.store).state === "active", "active");
+        await first.persistence.flushNow();
+        const second = buildEngine(server);
+        await second.backend.putMany(await first.backend.all());
+        await second.engine.init();
+        // Re-select at once, before the API has answered canResume.
+        second.engine.reselect(itemOf(second.store).id, sources(names(2)));
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+    });
+
+    it("shows a clear message, not Paused, when the server says the item cannot be resumed", async () => {
+        const server = fakeServer({ canResume: false });
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({ ...target, files: sources(names(1)) });
+        await until(() => itemOf(first.store).state === "active", "active");
+        await first.persistence.flushNow();
+        const second = buildEngine(server);
+        await second.backend.putMany(await first.backend.all());
+        await second.engine.init();
+        second.engine.reselect(itemOf(second.store).id, sources(names(1)));
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        expect(itemOf(second.store).message).toMatch(/does not allow resuming/);
+    });
+
+    it("takes the server's state for one file that answers 409 and goes on with the others", async () => {
+        const server = fakeServer();
+        // The server finishes the second file right after it is registered, as a lost tab's request might.
+        server.afterRegister = (ids) => {
+            server.fileStates[ids[1]] = "DONE";
+        };
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: sources(names(3)) });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(itemOf(store).files[1].state).toBe("done");
+        expect(server.sent).toHaveLength(2);
+    });
+
+    it("treats a file the server skipped as finished, not failed", async () => {
+        const server = fakeServer();
+        server.afterRegister = (ids) => {
+            server.fileStates[ids[0]] = "SKIPPED";
+        };
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: sources(names(2)) });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(itemOf(store).files[0].state).toBe("skipped");
+    });
+
+    it("keeps files the server finished as finished when the user chooses every file again, changed or not", async () => {
+        const { server, second } = await reloaded(6, 3);
+        const item = itemOf(second.store);
+        // Every file chosen again with a new modification time, as a browser gives a re-picked file.
+        second.engine.reselect(
+            item.id,
+            names(6).map((name) => fileSource(name, 10, 999))
+        );
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+        const finishedIds = server.fileIds.slice(0, 3);
+        expect(
+            server.multiRequests.flat().some((entry) => finishedIds.includes(entry.fileId))
+        ).toBe(false);
+        expect(item.files.slice(0, 3).every((file: any) => file.state === "done")).toBe(true);
+    });
+});

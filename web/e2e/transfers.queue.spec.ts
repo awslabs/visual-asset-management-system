@@ -409,4 +409,50 @@ test.describe("Transfer queue at scale", () => {
         await expect(row(page, "failed")).toHaveCount(0);
         await expectStored(scratch.api, scratch.databaseId, name, "bulk-0999.txt");
     });
+
+    test("a reload in the middle of 300 files, then choosing the files again and Resume, completes", async ({
+        page,
+        scratch,
+    }) => {
+        test.setTimeout(600_000);
+        const name = `e2e-tq-${uniqueSuffix()}`;
+        const files = Array.from({ length: 300 }, (_v, i) => ({
+            name: `reload-${String(i).padStart(4, "0")}.bin`,
+            content: `content ${i}`,
+        }));
+        // Let the first 120 part PUTs through, then hang the rest so the reload lands mid-upload.
+        let allowed = 120;
+        let sent = 0;
+        await page.route(PART_PUT, async (route: Route) => {
+            if (route.request().method() !== "PUT") return route.fallback();
+            if (allowed-- > 0) {
+                sent += 1;
+                return route.continue();
+            }
+            await new Promise(() => undefined);
+        });
+        await submitWizard(page, scratch.databaseId, name, files);
+        await expect.poll(() => sent, { timeout: 120_000 }).toBeGreaterThanOrEqual(100);
+        // The store flushes transitions every 1.5 s; let one flush happen before the reload.
+        await page.waitForTimeout(3_000);
+        await page.unroute(PART_PUT);
+        await page.reload();
+        await openPanel(page);
+        await expect(row(page, "needsFiles")).toBeVisible({ timeout: 60_000 });
+        await row(page, "needsFiles")
+            .locator('input[type="file"]')
+            .first()
+            .setInputFiles(
+                files.map((file) => ({
+                    name: file.name,
+                    mimeType: "application/octet-stream",
+                    buffer: Buffer.from(file.content, "utf8"),
+                }))
+            );
+        // The row never claims a pause the user did not make, and it finishes.
+        await expect(row(page, "paused")).toHaveCount(0);
+        await expect(row(page, "succeeded")).toHaveCount(1, { timeout: 300_000 });
+        await expect(row(page, "failed")).toHaveCount(0);
+        await expectStored(scratch.api, scratch.databaseId, name, "reload-0299.bin");
+    });
 });
