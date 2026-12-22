@@ -277,7 +277,7 @@ class TestLimitsAndRates:
         assert status == 503 and response["headers"]["Retry-After"]
 
     def test_listparts_calls_per_session_are_bounded(self, env, monkeypatch):
-        monkeypatch.setattr(svc, "LIST_PARTS_CALLS_PER_SESSION_HOUR", 1)
+        monkeypatch.setattr(svc, "_list_parts_session_limit", lambda: 1)
         sid = env.create(partSizeBytes=5 * MIB)
         fid = env.register(sid, [small_file("a.bin", 12 * MIB)])[0]["fileId"]
         path = f"/uploads/sessions/{sid}/files/{fid}/parts/urls"
