@@ -197,6 +197,18 @@ class TestBucketSyncLogsNoEventContent:
         assert SECRET_VALUE not in text
         assert f"{len(message)} characters" in text
 
+    def test_unparseable_sns_message_through_sqs_is_not_echoed(self):
+        """The deployed path (S3 -> SNS -> SQS): an SNS envelope whose Message is not JSON (#1529)."""
+        sbs = _load_bucket_sync()
+        mock_logger = MagicMock()
+        message = f"not json {SECRET_VALUE}"
+        body = json.dumps({"Type": "Notification", "Message": message})
+        with patch.object(sbs, "logger", mock_logger):
+            sbs.parse_event({"Records": [{"messageId": "m-1", "eventSource": "aws:sqs", "body": body}]})
+        text = _logged_text(mock_logger)
+        assert SECRET_VALUE not in text, "the SNS Message reached the function log"
+        assert f"{len(message)} characters" in text
+
 
 # What OpenSearch answers for a metadata value longer than the index term limit: the reason quotes
 # the first bytes of the value.
