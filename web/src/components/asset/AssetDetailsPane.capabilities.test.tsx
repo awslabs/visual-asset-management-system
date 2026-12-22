@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/** The asset detail pane shows stored capability ids read-only, from the API's registry. */
+/** The asset detail pane shows stored capability ids as badges in the heading, from the API's registry. */
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import { AssetDetailsPane } from "./AssetDetailsPane";
@@ -70,7 +70,7 @@ describe("AssetDetailsPane capabilities", () => {
         mount(["probeA", "gone"]);
         expect(screen.getByTestId("capability-readonly-probeA")).toHaveTextContent("Label probeA");
         expect(screen.getByTestId("capability-readonly-gone")).toHaveTextContent(
-            "Not available in this deployment"
+            "Label gone (unavailable)"
         );
         expect(screen.queryByRole("checkbox")).toBeNull();
     });
