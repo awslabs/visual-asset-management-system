@@ -435,7 +435,7 @@ The API builder stacks stay split, and consolidating them would remove headroom 
 
 | Limit                                     | Value                           | Scope            | Current (worst-case commercial cell)                                  |
 | ----------------------------------------- | ------------------------------- | ---------------- | --------------------------------------------------------------------- |
-| CloudFormation resources per template     | 500, not adjustable             | Per nested stack | `apiBuilder` 152, `apiBuilder2` 246, `apiBuilder3` 3                  |
+| CloudFormation resources per template     | 500, not adjustable             | Per nested stack | `apiBuilder` 151, `apiBuilder2` 246, `apiBuilder3` 3                  |
 | CloudFormation template body in Amazon S3 | 1,000,000 bytes, not adjustable | Per nested stack | `apiBuilder` ~0.47 MB, `apiBuilder2` ~0.80 MB, `apiBuilder3` ~0.02 MB |
 | API Gateway resources per REST API        | 300 default, adjustable         | Per REST API     | 177 path-tree nodes (141 OpenAPI paths) across **all** the API stacks |
 

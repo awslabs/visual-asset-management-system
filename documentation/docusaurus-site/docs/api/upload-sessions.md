@@ -63,7 +63,7 @@ The server lists the parts and checks that every part is present, each part has 
 
 ## Asset archive and delete
 
-Archiving or permanently deleting an asset cancels its open sessions without waiting for S3: the call marks each session `CANCELLED` (reason `assetRemoved`) and sends it a cleanup message. The upload session finaliser aborts the multipart uploads and deletes the staged objects, retrying until clean, and the session head and its file items expire by time to live a few hours later. If the message cannot be sent the call cleans the session itself within five seconds.
+Archiving or permanently deleting an asset cancels its open sessions without waiting for S3: the call marks each session `CANCELLED` (reason `assetRemoved`) and sends it a cleanup message. The upload session finaliser aborts the multipart uploads and deletes the staged objects, retrying until clean, and the session head and its file items expire by time to live a few hours later. If the message cannot be sent the session stays `CANCELLED` and the time to live of its file items and the bucket's lifecycle rules clean it.
 
 ## Compatibility
 
