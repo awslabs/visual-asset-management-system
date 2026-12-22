@@ -42,6 +42,7 @@ from common.bucketRegistrations import (
     registration_state,
     runtime_registration_pair,
 )
+from common.runtimeBucketEvents import ENV_RULES_FUNCTION_NAME, request_rules_reconcile
 from customLogging.auditLogging import audited_handler, log_action
 from customLogging.logger import safeLogger
 
@@ -291,6 +292,22 @@ def adopt_runtime_rows(configured_pairs, existing_groups, runtime_rows):
 def runtime_registration_enabled():
     """Whether app.assetBuckets.runtimeRegistration.enabled is true in this deployment."""
     return os.environ.get(RUNTIME_REGISTRATION_ENV, '').strip().lower() == 'true'
+
+def request_rules_reconcile_after_adoption(adopted):
+    """With run-time registration on, ask the rules reconcile function once to rebuild the run-time ingest's
+    event patterns when this deploy adopted a registration, so the adopted bucket leaves them in the same
+    deploy (spec 3.5 item 6). The function name comes from this function's environment (the reconcile
+    function is in the same stack, and the resource-name parameters are published after it). Not fatal:
+    the hourly run of the reconcile catches up."""
+    if not adopted or not runtime_registration_enabled():
+        return False
+    try:
+        client = boto3.client('lambda', config=retry_config)
+    except Exception as e:
+        logger.warning("The rules reconcile could not be requested (" + type(e).__name__ + "); the hourly run "
+                       "updates the event patterns")
+        return False
+    return request_rules_reconcile(client, os.environ.get(ENV_RULES_FUNCTION_NAME, ''), 'adoption', logger)
 
 def switch_off_refusal(runtime_rows):
     """The failure message for a deployment that turns run-time registration off while run-time
@@ -941,6 +958,8 @@ def lambda_handler(event, context):
                     retired.append(row['bucketId'])
                     logger.info(f"Retired bucketId {row['bucketId']} ({pair[0]} prefix {pair[1]}): the "
                                 "registration is no longer configured; its row is kept")
+
+        request_rules_reconcile_after_adoption(adopted)
 
         # A custom resource response is limited to 4 KB, so the report fields are capped; the log
         # lines above carry every id.

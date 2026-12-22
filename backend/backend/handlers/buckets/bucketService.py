@@ -67,6 +67,7 @@ from common.bucketRegistrations import (
 from common.dynamodb import database_authorization_object, query_all_items
 from common.eventLogSummary import event_log_summary
 from common.pagingToken import bind_request
+from common.runtimeBucketEvents import RULES_FUNCTION_RESOURCE_KEY, request_rules_reconcile
 from customLogging.auditLogging import audited_handler, log_action
 from customLogging.logger import safeLogger
 from handlers.auth import request_to_claims
@@ -107,6 +108,9 @@ except Exception:
 
 buckets_table = dynamodb.Table(s3_asset_buckets_table_name)
 database_table = dynamodb.Table(database_table_name)
+# The asynchronous invoke of the rules reconcile after a status change (an Event invoke; the reconcile
+# rebuilds every pattern from the table, so a retried request is harmless).
+lambda_client = boto3.client('lambda', config=retry_config)
 
 BUCKET_NAME_INDEX = "bucketNameGSI"
 SORT_KEY = "bucketName:baseAssetsPrefix"
@@ -175,6 +179,20 @@ class BucketRefusal(VAMSGeneralErrorResponse):
 #######################
 # Helpers
 #######################
+
+def _request_rules_reconcile(reason: str) -> bool:
+    """Ask the rules reconcile function to rebuild the run-time ingest's event patterns after a status
+    change. Not fatal when it fails (logged, and the audit record of the change says so): the hourly run of
+    the reconcile catches up. The function name is resolved like the copy engine's
+    (common.resourceNames; the RUNTIME_BUCKET_RULES_FUNCTION_NAME environment variable overrides it)."""
+    try:
+        function_name = get_resource_name(RULES_FUNCTION_RESOURCE_KEY)
+    except Exception as error:
+        logger.warning(f"The rules reconcile function name could not be resolved ({type(error).__name__}); "
+                       "the hourly run updates the event patterns")
+        function_name = ""
+    return request_rules_reconcile(lambda_client, function_name, reason, logger)
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -424,12 +442,15 @@ def register_bucket(event, enforcer, claims_and_roles):
         revived = False
 
     primary = next((row for row in rows if not row.get("duplicateOfBucketId")), rows[0])
+    # A pending registration is listed in the event patterns, so its validation probe's event arrives.
+    reconciled = _request_rules_reconcile("register")
     log_action(event, "bucketRegister", entity_type="bucket", entity_id=primary["bucketId"],
                changes={"bucketName": request.bucketName, "baseAssetsPrefix": prefix,
                         "bucketRegion": request.bucketRegion,
                         "defaultSyncDatabaseId": request.defaultSyncDatabaseId,
                         "assetLayout": layout_of(primary), "revived": revived},
-               previous={"state": _state_label(exact[0])} if exact else None)
+               previous={"state": _state_label(exact[0])} if exact else None,
+               details={"rulesReconcileRequested": reconciled})
     answer = RegisterBucketResponseModel(
         message="Bucket registration brought back as pending" if revived else "Bucket registered as pending",
         revived=revived, bucket=_detail(primary), nextSteps=NEXT_STEPS)
@@ -702,8 +723,11 @@ def update_bucket(event, enforcer, claims_and_roles):
             raise BucketRefusal(MSG_CHANGED, status_code=409)
         raise
     updated = response.get("Attributes") or {**row, **sets}
+    details = None
+    if target != current:
+        details = {"rulesReconcileRequested": _request_rules_reconcile("update")}
     log_action(event, "bucketUpdate", entity_type="bucket", entity_id=row["bucketId"],
-               changes=changes, previous=previous)
+               changes=changes, previous=previous, details=details)
     return success(body=UpdateBucketResponseModel(message="Bucket registration updated",
                                                   bucket=_detail(updated)).dict())
 
@@ -749,8 +773,10 @@ def delete_bucket(event, enforcer, claims_and_roles):
             raise BucketRefusal(MSG_CHANGED, status_code=409)
         raise
 
+    reconciled = _request_rules_reconcile("delete")
     log_action(event, "bucketDelete", entity_type="bucket", entity_id=row["bucketId"],
-               changes={"action": action}, previous={REGISTRATION_STATUS_FIELD: current})
+               changes={"action": action}, previous={REGISTRATION_STATUS_FIELD: current},
+               details={"rulesReconcileRequested": reconciled})
     message = ("Bucket registration removed" if action == "removed"
                else "Bucket registration disconnected; its databases and assets keep it")
     return success(body=DeleteBucketResponseModel(message=message, bucketId=row["bucketId"],
