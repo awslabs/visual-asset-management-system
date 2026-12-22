@@ -1367,9 +1367,19 @@ def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str)
     if mediaType in UNALLOWED_MIME_LIST:
         logger.error(f"Unallowed file content type detected in asset: {keyPath}")
         return False
-    
-    #Check if the file extension of the keyPath is in the list of unallowed file extensions. The
-    #extension is everything from the last dot of the key's final non-empty segment, read after
+
+    if unallowedFileExtension(keyPath):
+        logger.error(f"Unallowed file extension detected in asset: {keyPath}")
+        return False
+    return True
+
+
+def unallowedFileExtension(keyPath: str) -> str:
+    """The entry of the unallowed file extension list that keyPath's extension matches, or "" when
+    none does. The value returned is the list's own entry, never text taken from keyPath, so a
+    refusal can name it without echoing request input. validateUnallowedFileExtensionAndContentType
+    refuses a key on its extension exactly when this returns a non-empty value."""
+    #The extension is everything from the last dot of the key's final non-empty segment, read after
     #trailing dots and whitespace are removed: "payload.exe.", "payload.exe/", "..exe" -> ".exe".
     #The segment is split on ':' and EVERY piece is checked, since a Windows client materializes
     #whichever piece survives: on NTFS a ':' opens a stream name, so "payload.exe::$DATA" writes
@@ -1381,9 +1391,8 @@ def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str)
             name = name[:-1]
         extension = name[name.rfind('.'):].lower() if '.' in name else ''
         if extension and extension in UNALLOWED_FILE_EXTENSION_LIST:
-            logger.error(f"Unallowed file extension detected in asset: {keyPath}")
-            return False
-    return True
+            return UNALLOWED_FILE_EXTENSION_LIST[UNALLOWED_FILE_EXTENSION_LIST.index(extension)]
+    return ""
 
 # Leading bytes of native executables. A stored object is always typed application/octet-stream by
 # VAMS, so the blocked MIME list cannot refuse an upload; upload completion reads the first bytes
@@ -1410,12 +1419,13 @@ def hasExecutableSignature(header: bytes) -> bool:
 
 def dosHeaderOffset(header: bytes, size: float):
     """The e_lfanew offset of a DOS stub ("MZ" plus an offset in bytes 60-63) that lies inside the
-    object and past the DOS header, else None. The bytes at that offset decide whether it is an
-    executable, so a text file that merely begins with MZ is not refused by its length."""
+    object, else None. The bytes at that offset decide whether it is an executable, so a text file
+    that merely begins with MZ is not refused by its length. An offset under 64 points into the
+    header already read."""
     if header[:2] != b"MZ" or len(header) < EXECUTABLE_SIGNATURE_READ_BYTES:
         return None
     offset = int.from_bytes(header[60:64], "little")
-    return offset if 64 <= offset < size else None
+    return offset if offset < size else None
 
 
 UPLOAD_HEADER_UNREADABLE_REFUSAL = "The uploaded file could not be read to check its content."
@@ -1424,8 +1434,8 @@ UPLOAD_HEADER_UNREADABLE_REFUSAL = "The uploaded file could not be read to check
 def uploadHeaderIsExecutable(bucket: str, key: str, size=None) -> bool:
     """True when the object at exactly this key is a DOS/PE (or NE, LE, LX), ELF, Mach-O or Java class file.
 
-    One ranged read of the first bytes of a non-empty object, and a second of 4 bytes where a DOS
-    stub points; size is the object length when the caller already holds its head, otherwise the
+    One ranged read of the first 64 bytes of a non-empty object, and a second of 4 bytes where a DOS
+    stub points at or past byte 64 (a pointer under 64 is checked in the bytes already read); size is the object length when the caller already holds its head, otherwise the
     object is headed here. A read error propagates: the caller fails the file without calling it an
     executable, and a queue consumer lets the message be redelivered.
     """
@@ -1440,9 +1450,12 @@ def uploadHeaderIsExecutable(bucket: str, key: str, size=None) -> bool:
     if not executable:
         offset = dosHeaderOffset(header, size)
         if offset is not None:
-            new_header = s3_asset_client.get_object(
-                Bucket=bucket, Key=key, Range=f"bytes={offset}-{offset + 3}"
-            )['Body'].read()
+            if offset < EXECUTABLE_SIGNATURE_READ_BYTES:
+                new_header = header[offset:offset + 4]
+            else:
+                new_header = s3_asset_client.get_object(
+                    Bucket=bucket, Key=key, Range=f"bytes={offset}-{offset + 3}"
+                )['Body'].read()
             executable = new_header.startswith(EXECUTABLE_NEW_HEADER_SIGNATURES)
     if executable:
         logger.error(f"Executable file signature detected in upload: {key}")

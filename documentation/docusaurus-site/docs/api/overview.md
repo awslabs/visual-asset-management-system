@@ -109,7 +109,7 @@ VAMS uses standard HTTP status codes to indicate the result of an API request.
 
 ### Storage Location Denied
 
-When an asset's bucket registration carries a `bucketAccountId` that is not the account that owns the bucket, Amazon S3 refuses every request VAMS sends for that bucket. Each API route that reads or writes the asset's bucket (create asset, get asset files and file information, download, upload, copy, move, archive and the version routes) answers `403` with this body in place of its own `400` or `404`:
+When an asset's bucket registration carries a `bucketAccountId` that is not the account that owns the bucket, Amazon S3 refuses every request VAMS sends for that bucket. Each API route that reads or writes the asset's bucket (create asset, get asset files and file information, download, upload, copy, move, archive, export and the version routes) answers `403` with this body in place of its own `400` or `404`:
 
 ```json
 {
