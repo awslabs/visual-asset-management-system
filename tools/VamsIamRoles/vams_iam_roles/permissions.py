@@ -84,6 +84,10 @@ def _glob(pattern: str, text: str) -> bool:
     return re.fullmatch("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern), text, re.DOTALL) is not None
 
 
+# arn:<partition>:iam::<account>:role/<literal path and name>, the name optionally ending in one `*` after at least one literal character
+_NAMED_OR_PREFIXED_ROLE = re.compile(r"arn:[^:*?]+:iam::[^:*?]+:role/[^*?]*[^*?/]\*?")
+
+
 def _covers_every_role(resource) -> bool:
     """True for a resource that matches a role the plan does not name (`*`, `arn:...:role/*`, `role/?*`, `<account>:*`, `arn:aws:*`).
 
@@ -99,7 +103,19 @@ def _covers_every_role(resource) -> bool:
         return True
     literal = lambda i, default: parts[i] if len(parts) > i and parts[i] and not re.search(r"[*?]", parts[i]) else default  # noqa: E731
     base = f"arn:{literal(1, 'aws')}:iam::{literal(4, '123456789012')}:role/"
-    return any(_glob(resource, base + name) for name in ("zz9-outside-the-plan", "zz9/outside/the-plan"))
+    if any(_glob(resource, base + name) for name in ("zz9-outside-the-plan", "zz9/outside/the-plan")):
+        return True
+    # Probes only prove a match for names that start with the probe name. A wildcard anywhere else (`role/*Admin`, `role/?dmin`,
+    # `role/*/vams`, `ro?e/x`) is accepted only as a literal name or a literal prefix with one trailing `*` (`role/vams-prod-*`).
+    return re.search(r"[*?]", resource) is not None and not _NAMED_OR_PREFIXED_ROLE.fullmatch(resource)
+
+
+def has_policy_variable(resource) -> bool:
+    """True for a resource string holding `${...}`: IAM substitutes it per request (`${aws:username}`), so the plan does not show what it names.
+
+    The resolver leaves no CDK token or `${AWS::...}` text in a plan (its R8 check refuses it), so any `${` left in a Resource is a variable.
+    """
+    return isinstance(resource, str) and "${" in resource
 
 
 def reviewed_allow(plan: dict) -> frozenset:
@@ -149,6 +165,8 @@ def statement_problems(statements: list, reviewed: frozenset = frozenset()) -> l
     for index, statement in enumerate(statements):
         if not isinstance(statement, dict) or statement.get("Effect") != "Allow":
             continue
+        if any(has_policy_variable(r) for r in _list(statement.get("Resource", []))):
+            problems.append(f"statement {index}: Allow with a policy variable (${{...}}) in Resource; name the resource instead, a variable makes the scope depend on the caller")
         if "NotAction" in statement:
             problems.append(f"statement {index}: Allow with NotAction")
             continue
