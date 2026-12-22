@@ -159,7 +159,11 @@ def verify_files_can_initialize(database, files):
 
     refusal = unsupported_file_extension_refusal([file.relativeKey for file in files], unallowedFileExtension)
     if refusal:
-        raise VAMSGeneralErrorResponse(f"Error initializing upload: {refusal[0]}")
+        # Positions and blocklist entries, not the keys: payload values stay out of log lines.
+        logger.warning(
+            f"Ingest initialization refused {len(refusal.indexes)} of {len(files)} files for blocked "
+            f"extensions {refusal.extensions} at positions {refusal.indexes}")
+        raise VAMSGeneralErrorResponse(f"Error initializing upload: {refusal.message}")
     for file in files:
         if PREVIEW_FILE_PATTERN in file.relativeKey:
             if not preview_file_has_allowed_extension(file.relativeKey):

@@ -1654,7 +1654,12 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
     refusal = unsupported_file_extension_refusal(
         [file.relativeKey for file in request_model.files], unallowedFileExtension)
     if refusal:
-        raise UnsupportedFileExtensionError(*refusal)
+        # Positions and blocklist entries, not the keys: payload values stay out of log lines.
+        logger.warning(
+            f"Upload initialization for asset {assetId} in database {databaseId} refused "
+            f"{len(refusal.indexes)} of {len(request_model.files)} files for blocked extensions "
+            f"{refusal.extensions} at positions {refusal.indexes}")
+        raise UnsupportedFileExtensionError(refusal.message, refusal.indexes)
 
     temp_s3_keys = []
     file_num_parts = []

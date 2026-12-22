@@ -159,6 +159,20 @@ class TestInitializeStageChecksTheFilesBeforeCreatingTheAsset:
         assert reason in _message(response), _message(response)
         assert ingest.invocations == [os.environ["FILE_UPLOAD_LAMBDA_FUNCTION_NAME"]]
 
+    def test_the_server_log_names_positions_and_entries_not_keys(self, ingest, monkeypatch):
+        logger = MagicMock()
+        monkeypatch.setattr(_ingestAsset, "logger", logger)
+
+        response = ingest.run("ok.glb", "secret-plan.exe")
+
+        assert response["statusCode"] == 400, response["body"]
+        refusal_lines = [call.args[0] for call in logger.warning.call_args_list
+                         if "blocked extensions" in call.args[0]]
+        assert len(refusal_lines) == 1, logger.warning.call_args_list
+        line = refusal_lines[0]
+        assert "refused 1 of 2 files" in line and "['.exe']" in line and "[1]" in line
+        assert "secret-plan" not in line and "ok.glb" not in line
+
     def test_an_acceptable_initialize_creates_the_asset_then_starts_the_upload(self, ingest):
         ingest.database = {"databaseId": DATABASE_ID, "restrictFileUploadsToExtensions": ".glb"}
 

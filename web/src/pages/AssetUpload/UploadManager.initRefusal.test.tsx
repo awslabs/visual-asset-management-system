@@ -117,6 +117,8 @@ describe("UploadManager refused initialization", () => {
         expect(names).toEqual(["/setup.exe", MARKUP_KEY]);
         // The markup in a name is text: no element was made from it.
         expect(refused.querySelector("img")).toBeNull();
+        // A name with no spaces (up to the 1024-byte key limit) wraps inside the container.
+        expect(refused).toHaveStyle({ overflowWrap: "anywhere" });
 
         expect(screen.queryByRole("button", { name: "Retry Initialization" })).toBeNull();
         expect(screen.getByRole("button", { name: "Skip and Continue" })).toBeInTheDocument();

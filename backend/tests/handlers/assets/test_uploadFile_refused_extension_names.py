@@ -217,14 +217,33 @@ class TestTheRefusalNamesTheFilesByPosition:
         assert status == 400, body
         assert set(body) == {"message"}
 
+    def test_the_server_log_names_positions_and_entries_not_keys(self, upload, monkeypatch):
+        logger = MagicMock()
+        monkeypatch.setattr(_uploadFile, "logger", logger)
+        keys = ["/model.glb", "/setup.exe"] + MARKUP_NAMES
+
+        status, _body, _s3 = upload(keys)
+
+        assert status == 400
+        warnings = [call.args[0] for call in logger.warning.call_args_list]
+        refusal_lines = [line for line in warnings if "blocked extensions" in line]
+        assert len(refusal_lines) == 1, warnings
+        line = refusal_lines[0]
+        assert "refused 3 of 4 files" in line
+        assert "['.bat', '.exe']" in line and "[1, 2, 3]" in line
+        assert ASSET_ID in line and DATABASE_ID in line
+        for fragment in keys + ["model", "setup", "script", "onerror", "<", ">"]:
+            assert fragment not in line, fragment
+
 
 @pytest.mark.unit
 class TestTheSharedRefusal:
     def test_names_each_entry_once_in_order(self):
-        message, indexes = unsupported_file_extension_refusal(
+        message, indexes, extensions = unsupported_file_extension_refusal(
             ["/b.exe", "/a.glb", "/c.bat", "/d.exe"], UNALLOWED_EXTENSION)
 
         assert indexes == [0, 2, 3]
+        assert extensions == [".bat", ".exe"]
         assert "3 files use .bat, .exe," in message
 
     def test_no_refused_file_is_none(self):

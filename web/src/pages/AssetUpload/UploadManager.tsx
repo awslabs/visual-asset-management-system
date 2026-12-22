@@ -1835,7 +1835,10 @@ export default function UploadManager({
                                             then start the upload again, or skip and continue.
                                         </Box>
                                         {uploadState.initRefusedFiles.length > 0 && (
-                                            <ul aria-label="Refused files">
+                                            <ul
+                                                aria-label="Refused files"
+                                                style={{ overflowWrap: "anywhere" }}
+                                            >
                                                 {uploadState.initRefusedFiles.map((name, index) => (
                                                     <li key={index}>{name}</li>
                                                 ))}
