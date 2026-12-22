@@ -142,6 +142,31 @@ class TestAFailedOperationSaysItsSessionsWereCancelled:
             _delete_permanently(m)
         assert self.NOTE not in str(raised.value)
 
+    def test_the_note_is_a_new_sentence(self, monkeypatch):
+        m = _load()
+        with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
+            self._archive(m, monkeypatch, 1, m.AssetFilesNotArchivedError("253 of 253 file(s) could not be archived"))
+        assert "archived. The open upload sessions" in str(raised.value)
+        assert "archived. The open upload sessions" in raised.value.user_message
+
+    def test_a_message_that_ends_in_a_period_gets_no_second_one(self):
+        m = _load()
+        error = m._note_sessions_cancelled(m.VAMSGeneralErrorResponse("The asset could not be deleted."), 1)
+        assert "deleted. The open upload sessions" in str(error) and ".." not in str(error)
+        for ending in ("?", "!"):
+            joined = m._with_sessions_note(f"Why{ending}")
+            assert joined.startswith(f"Why{ending} The open") and ".." not in joined
+
+    def test_a_delete_message_without_a_period_gets_one(self, monkeypatch):
+        m = _load()
+        _prepare(m, monkeypatch, _asset(db="db1#deleted", status="archived"))
+        monkeypatch.setattr(m, "cancel_upload_sessions_for_asset", lambda *a: 1)
+        monkeypatch.setattr(m, "_delete_asset_objects_for_permanent_deletion",
+                            MagicMock(side_effect=m.VAMSGeneralErrorResponse("3 files were kept")))
+        with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
+            _delete_permanently(m)
+        assert "3 files were kept. The open upload sessions" in str(raised.value)
+
     def test_the_hook_returns_the_number_of_sessions_it_cancelled(self, monkeypatch):
         m = _load()
         monkeypatch.delenv("UPLOAD_SESSIONS_ENABLED", raising=False)
