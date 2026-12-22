@@ -167,6 +167,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 **Known issues:**
 
 -   The Image to 3D Blender agent image, off by default, installs `litellm` 1.100.0, which has an advisory about the proxy's semantic cache returning one tenant's response to another (GHSA-237m-2qxv-ww7c, fixed in 1.101.0). The agent's proxy sets no cache and serves one job on the loopback address, so the advisory does not apply to how VAMS runs it; the image moves to a fixed release with its next version update. (issue #1893)
+-   The 3D Preview Thumbnail (Lambda) and SYSTEM GenAI metadata Blender images, both on by default, ship `expat` 2.11.0-1.amzn2023.0.1, which has the Amazon Linux 2023 advisory ALAS2023-2026-3657 (Medium). Its fix, `expat` 2.11.0-1.amzn2023.0.2, is in Amazon Linux 2023 release 2023.12.20261218 and later, which this release does not take; a later release moves both images to the next Amazon Linux 2023 release its package-age rule allows. (PR #2910)
 
 ### 2.7.0
 
