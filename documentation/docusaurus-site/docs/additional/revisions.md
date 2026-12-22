@@ -99,8 +99,11 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Image to 3D dependency security updates** — The TripoSR and Step1X-3D images install Pillow 13.0.0 (from 10.1.0 and 10.3.0), Step1X-3D installs pytorch-lightning 2.6.6 (from 2.2.4) and SAM 3D installs lightning 2.6.6 (from 2.3.3). The TripoSR and Step1X-3D images no longer install gradio, which only the upstream demo apps import, and Step1X-3D no longer installs spaces. SAM 3D keeps Pillow 11.3.0, because its inference module imports gradio, which caps Pillow below 13 for the transformers version the model needs. (PR #2772)
 -   **Tests** — The backend unit tests send no real AWS request: the test setup refuses any request that neither moto nor a stub answered and fails the test that sent it, so a run gives the same result with or without AWS credentials. (PR #2761, PR #2767)
 -   **Bucket list fields in the MCP README** — The MCP server README's `list_buckets` entry names `bucketRegion`, `bucketAccountId` and `isAccelerated`, and the external S3 bucket guide says the CLI and the MCP tool show `isAccelerated` too. (issue #1654)
+-   **CI dependency audit accepts two unreached advisories** — Every project that locks Pillow (every release up to and including 13.0.0) has an advisory about `PIL.ImageMath` integer division and modulo crashing the process (GHSA-rr9w-vmjp-9cg9), which no Pillow release fixes yet; no VAMS code uses `PIL.ImageMath`, so the worst case is a failed pipeline job, and the projects move to a fixed Pillow release when one is published. The Image to 3D and GR00T images, off by default, install `transformers` 4.x, which has an advisory about the `transformers serve` command (GHSA-p9cj-vqc4-6qf6, fixed in 5.25.0); VAMS does not run that command, and each image moves with its transformers 5 update. (issues #1816, #1863, #1864, #1873, #1874, #1892, #1909)
 
 **Known issues:**
+
+-   The Image to 3D Blender agent image, off by default, installs `litellm` 1.100.0, which has an advisory about the proxy's semantic cache returning one tenant's response to another (GHSA-237m-2qxv-ww7c, fixed in 1.101.0). The agent's proxy sets no cache and serves one job on the loopback address, so the advisory does not apply to how VAMS runs it; the image moves to a fixed release with its next version update. (issue #1893)
 
 ### 2.7.0
 
