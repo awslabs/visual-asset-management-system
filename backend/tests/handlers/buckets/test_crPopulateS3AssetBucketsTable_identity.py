@@ -55,6 +55,7 @@ class TestRegistrationMatching:
         result = run_case([row("id-1", "b", "one/"), row("id-2", "b", "two/"), row("id-3", "c", "/")],
                           [bucket("c", "/", default=True)], page_size=1)
         assert result["ok"] is True
+        assert result["calls"], "the populator recorded no calls"
         assert len([call for call in result["calls"] if call["op"] == "scan"]) > 1
         row_of(result, "id-3")
         assert len(result["rows"]) == 3
@@ -80,6 +81,7 @@ class TestRegistrationsThatLeftTheConfiguration:
         assert result["ok"] is True
         assert row_of(result, "id-x")["retired"] is True and row_of(result, "id-x")["isDefault"] is False
         assert row_of(result, "id-a")["retired"] is None and row_of(result, "id-a")["isDefault"] is True
+        assert result["calls"], "the populator recorded no calls"
         assert not any(call["op"] == "delete" for call in result["calls"])
         assert result["data"]["RetiredRegistrations"] == "id-x"
 
@@ -231,6 +233,7 @@ class TestRecordFieldsAndTheMergeWrite:
             "bucketId": "id-rt", "bucketName:baseAssetsPrefix": "r:rt/", "bucketName": "r",
             "baseAssetsPrefix": "rt/", "isDefault": False, "source": "runtime", "status": "active",
             "createdBy": "admin", "defaultSyncDatabaseId": "dbr"}
+        assert result["calls"], "the populator recorded no calls"
         assert [call for call in result["calls"] if call.get("bucketId") == "id-rt"] == []
         assert result["data"]["RetiredRegistrations"] == ""
 
