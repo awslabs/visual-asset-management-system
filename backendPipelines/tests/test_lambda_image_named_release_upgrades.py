@@ -54,16 +54,18 @@ REQUIRED_UPGRADES = {
         _COMMON_UPGRADES | {"xorg-x11-server-Xvfb", "xorg-x11-server-common", "libfontenc", "expat", "shadow-utils"},
     "backendPipelines/system/genAiMetadata/containers/blender/Dockerfile":
         _COMMON_UPGRADES | {"dbus-libs", "expat", "shadow-utils"},
-    "backendPipelines/system/genAiMetadata/containers/media/Dockerfile": _COMMON_UPGRADES,
+    "backendPipelines/system/genAiMetadata/containers/media/Dockerfile": _COMMON_UPGRADES | {"shadow-utils"},
 }
 
 # The oldest Amazon Linux 2023 release each image may upgrade from: the first release that carries the fixed
-# package the image's list names for its latest advisory (shadow-utils 2:4.9-12.amzn2023.0.5, ALAS2023-2026-3631;
-# the release also carries expat 2.11.0-1.amzn2023.0.1, ALAS2023-2026-3614). A release moved back below it
-# installs the old package again with the package still named.
+# package the image's list names for its latest advisory (shadow-utils 2:4.9-12.amzn2023.0.5, ALAS2023-2026-3631,
+# in all three lists; the release also carries expat 2.11.0-1.amzn2023.0.1, ALAS2023-2026-3614, which the
+# thumbnail and Blender lists name). A release moved back below it installs the old package again with the
+# package still named.
 MINIMUM_RELEASES = {
     "backendPipelines/preview/3dThumbnail/container/Dockerfile.lambda": "2023.12.20261215",
     "backendPipelines/system/genAiMetadata/containers/blender/Dockerfile": "2023.12.20261215",
+    "backendPipelines/system/genAiMetadata/containers/media/Dockerfile": "2023.12.20261215",
 }
 
 PACKAGE_MANAGERS = ("dnf", "microdnf", "yum")
@@ -403,8 +405,8 @@ class TestTheCheckerItself:
         the rule, and the unmutated file passes, so the rule reads the file as the build runs it."""
         path = REPO_ROOT / "backendPipelines/system/genAiMetadata/containers/media/Dockerfile"
         text = path.read_text(encoding="utf-8")
-        original = ("dnf upgrade -y --releasever=2023.12.20261209 rpm rpm-libs glibc glibc-common glibc-langpack-en "
-                    "glibc-minimal-langpack gpgme krb5-libs sqlite-libs libyaml")
+        original = ("dnf upgrade -y --releasever=2023.12.20261215 rpm rpm-libs glibc glibc-common glibc-langpack-en "
+                    "glibc-minimal-langpack gpgme krb5-libs sqlite-libs libyaml shadow-utils")
         assert text.count(original) == 1
         assert all(problems(words) == [] for words in _package_manager_commands_in(text))
         mutated = _package_manager_commands_in(text.replace(original, replacement))
