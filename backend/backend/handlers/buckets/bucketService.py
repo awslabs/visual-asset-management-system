@@ -154,6 +154,10 @@ MSG_DISCONNECTED = ("This registration is disconnected; register its bucket and 
                     "it back")
 MSG_DELETE_ACTIVE = "Disable this registration before deleting it"
 MSG_VALIDATION_RUNNING = "A validation of this registration is already running"
+MSG_TOO_MANY_ROWS = "This location has too many registration rows to change in one request"
+
+# The most rows one TransactWriteItems call writes (the DynamoDB limit).
+TRANSACT_MAX_ROWS = 100
 
 NEXT_STEPS = [
     "Allow this deployment's roles on the bucket and prefix (bucket policy and, for a customer managed "
@@ -487,7 +491,10 @@ def _revive(request: RegisterBucketRequestModel, group: List[Dict[str, Any]], en
             at: str) -> List[Dict[str, Any]]:
     """Bring back a removed static registration or a deleted run-time one of the exact location: every
     row of the location keeps its bucketId, layout and duplicate link, and becomes a pending run-time
-    registration. Each row is written on the condition that it is still in the state it was read in."""
+    registration. Every row is written in one transaction, each on the condition that it is still in the
+    state it was read in, so a revive changes all the rows of the location or none. Then the location is
+    read again: when another live registration of an overlapping prefix exists (one a deployment or
+    another request wrote meanwhile), the revive is undone and answered 409."""
     stored_layout = layout_of(group[0])
     if request.assetLayout is not None and request.assetLayout != stored_layout:
         raise BucketRefusal(MSG_LAYOUT_STORED.format(layout=stored_layout))
@@ -497,65 +504,108 @@ def _revive(request: RegisterBucketRequestModel, group: List[Dict[str, Any]], en
     if request.autoCreateDatabases and stored_layout != ASSET_LAYOUT_DATABASE_ASSET_ID:
         raise BucketRefusal(MSG_AUTO_CREATE_DATABASES)
     _authorize_fallback_database(enforcer, request.defaultSyncDatabaseId, group[0])
+    if len(group) > TRANSACT_MAX_ROWS:
+        raise BucketRefusal(MSG_TOO_MANY_ROWS, status_code=409)
 
-    revived = []
-    for row in group:
-        was_source = registration_source(row)
-        values = {
-            ":runtime": SOURCE_RUNTIME,
-            ":pending": STATE_PENDING,
-            ":region": request.bucketRegion,
-            ":account": DEPLOYMENT_ACCOUNT_ID,
-            ":database": request.defaultSyncDatabaseId,
-            ":autoAssets": request.autoCreateAssets,
-            ":autoDatabases": request.autoCreateDatabases,
-            ":tag": request.tagSyncedObjects,
-            ":false": False,
-            ":at": at,
-            ":by": user_id,
-            ":from": was_source,
-            ":transitions": _with_transition(row, f"{SOURCE_RUNTIME}:{STATE_PENDING}", user_id, at),
-        }
-        sets = ["#source = :runtime", "#status = :pending", "bucketRegion = :region",
-                "bucketAccountId = :account", "defaultSyncDatabaseId = :database",
-                "autoCreateAssets = :autoAssets", "autoCreateDatabases = :autoDatabases",
-                "tagSyncedObjects = :tag", "isDefault = :false", "registeredAt = :at", "registeredBy = :by",
-                "revivedFrom = :from", "transitions = :transitions"]
-        removes = ["#retired", "retiredAt", "retiredBy", "validation", "isAccelerated"]
-        if was_source == SOURCE_STATIC:
-            # The static queue belongs to the configuration's bucket sync, which left with the pair.
-            removes.append("syncCreatedQueueUrl")
-        if request.bucketKmsKeyArn:
-            sets.append("bucketKmsKeyArn = :kms")
-            values[":kms"] = request.bucketKmsKeyArn
-        else:
-            removes.append("bucketKmsKeyArn")
-        if request.description:
-            sets.append("description = :description")
-            values[":description"] = request.description
-        else:
-            removes.append("description")
-        condition = Attr(REGISTRATION_RETIRED_FIELD).eq(True)
-        condition &= (Attr(REGISTRATION_SOURCE_FIELD).eq(SOURCE_RUNTIME) if was_source == SOURCE_RUNTIME
-                      else (Attr(REGISTRATION_SOURCE_FIELD).not_exists()
-                            | Attr(REGISTRATION_SOURCE_FIELD).eq(SOURCE_STATIC)))
-        try:
-            response = buckets_table.update_item(
-                Key={"bucketId": row["bucketId"], SORT_KEY: row[SORT_KEY]},
-                UpdateExpression="SET " + ", ".join(sets) + " REMOVE " + ", ".join(removes),
-                ConditionExpression=condition,
-                ExpressionAttributeNames={"#source": REGISTRATION_SOURCE_FIELD,
-                                          "#status": REGISTRATION_STATUS_FIELD,
-                                          "#retired": REGISTRATION_RETIRED_FIELD},
-                ExpressionAttributeValues=values,
-                ReturnValues="ALL_NEW",
-            )
-        except ClientError as error:
-            if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
-                raise BucketRefusal(MSG_CONCURRENT, status_code=409)
+    updates = [_revive_update(request, row, user_id, at) for row in group]
+    try:
+        buckets_table.meta.client.transact_write_items(TransactItems=[{"Update": update} for update in updates])
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in ("TransactionCanceledException",
+                                                           "ConditionalCheckFailedException"):
+            raise BucketRefusal(MSG_CONCURRENT, status_code=409)
+        raise
+
+    # A deployment or another request may have written a live row of this location (or of a prefix that
+    # overlaps it) after the rows were read: the revive then puts every row back as it was read.
+    prefix = location_prefix(request.baseAssetsPrefix)
+    ids = {row["bucketId"] for row in group}
+    current = _bucket_rows(request.bucketName)
+    for other in current:
+        if other.get("bucketId") in ids or is_retired(other):
+            continue
+        if prefixes_overlap(location_prefix(other.get("baseAssetsPrefix")), prefix):
+            _undo_revive(group, at, user_id)
+            raise BucketRefusal(MSG_CONCURRENT, status_code=409)
+    return [row for row in current if row.get("bucketId") in ids] or group
+
+
+def _revive_update(request: RegisterBucketRequestModel, row: Dict[str, Any], user_id: str,
+                   at: str) -> Dict[str, Any]:
+    """The TransactWriteItems `Update` that revives one row of the location, conditional on its read state
+    (`retired` true and the source it was read with)."""
+    was_source = registration_source(row)
+    values = {
+        ":runtime": SOURCE_RUNTIME,
+        ":pending": STATE_PENDING,
+        ":region": request.bucketRegion,
+        ":account": DEPLOYMENT_ACCOUNT_ID,
+        ":database": request.defaultSyncDatabaseId,
+        ":autoAssets": request.autoCreateAssets,
+        ":autoDatabases": request.autoCreateDatabases,
+        ":tag": request.tagSyncedObjects,
+        ":false": False,
+        ":true": True,
+        ":at": at,
+        ":by": user_id,
+        ":from": was_source,
+        ":transitions": _with_transition(row, f"{SOURCE_RUNTIME}:{STATE_PENDING}", user_id, at),
+    }
+    sets = ["#source = :runtime", "#status = :pending", "bucketRegion = :region",
+            "bucketAccountId = :account", "defaultSyncDatabaseId = :database",
+            "autoCreateAssets = :autoAssets", "autoCreateDatabases = :autoDatabases",
+            "tagSyncedObjects = :tag", "isDefault = :false", "registeredAt = :at", "registeredBy = :by",
+            "revivedFrom = :from", "transitions = :transitions"]
+    removes = ["#retired", "retiredAt", "retiredBy", "validation", "isAccelerated"]
+    if was_source == SOURCE_STATIC:
+        # The static queue belongs to the configuration's bucket sync, which left with the pair.
+        removes.append("syncCreatedQueueUrl")
+    if request.bucketKmsKeyArn:
+        sets.append("bucketKmsKeyArn = :kms")
+        values[":kms"] = request.bucketKmsKeyArn
+    else:
+        removes.append("bucketKmsKeyArn")
+    if request.description:
+        sets.append("description = :description")
+        values[":description"] = request.description
+    else:
+        removes.append("description")
+    if was_source == SOURCE_RUNTIME:
+        condition = "#retired = :true AND #source = :runtime"
+    else:
+        values[":static"] = SOURCE_STATIC
+        condition = "#retired = :true AND (attribute_not_exists(#source) OR #source = :static)"
+    return {
+        "TableName": buckets_table.name,
+        "Key": {"bucketId": row["bucketId"], SORT_KEY: row[SORT_KEY]},
+        "UpdateExpression": "SET " + ", ".join(sets) + " REMOVE " + ", ".join(removes),
+        "ConditionExpression": condition,
+        "ExpressionAttributeNames": {"#source": REGISTRATION_SOURCE_FIELD, "#status": REGISTRATION_STATUS_FIELD,
+                                     "#retired": REGISTRATION_RETIRED_FIELD},
+        "ExpressionAttributeValues": values,
+    }
+
+
+def _undo_revive(group: List[Dict[str, Any]], at: str, user_id: str) -> None:
+    """Put every row of a revived location back as it was read, in one transaction, each on the condition
+    that it is still this request's revive (pending, registered at `at` by `user_id`). A row something
+    else changed since is left as it is."""
+    puts = [{"Put": {
+        "TableName": buckets_table.name,
+        "Item": row,
+        "ConditionExpression": "#source = :runtime AND #status = :pending AND registeredAt = :at "
+                               "AND registeredBy = :by",
+        "ExpressionAttributeNames": {"#source": REGISTRATION_SOURCE_FIELD, "#status": REGISTRATION_STATUS_FIELD},
+        "ExpressionAttributeValues": {":runtime": SOURCE_RUNTIME, ":pending": STATE_PENDING, ":at": at,
+                                      ":by": user_id},
+    }} for row in group]
+    try:
+        buckets_table.meta.client.transact_write_items(TransactItems=puts)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") not in ("TransactionCanceledException",
+                                                               "ConditionalCheckFailedException"):
             raise
-        revived.append(response.get("Attributes") or row)
-    return revived
+        logger.warning("A revived registration changed before its revive could be undone; left as it is")
 
 
 def update_bucket(event, enforcer, claims_and_roles):
