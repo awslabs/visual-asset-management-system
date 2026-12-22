@@ -55,7 +55,7 @@ The tabbed container sits below the details pane and contains five tabs: File Ma
 
 ### Metadata Section
 
-The metadata section at the bottom of the page displays and allows editing of all key-value metadata pairs. See [Metadata Management](metadata-management.md) for details.
+The metadata section at the bottom of the page displays and allows editing of all key-value metadata pairs. It belongs to the **File Manager** tab: it shows only while that tab is open and is hidden on every other tab (a link that opens another tab, such as `?tab=comments`, never shows it). Unsaved metadata edits are kept when you switch tabs and come back. See [Metadata Management](metadata-management.md) for details.
 
 ---
 
@@ -84,8 +84,7 @@ A capability is an optional feature an asset can take part in. The list shows on
 makes available and the asset's database allows, each with a description and the files it considers. VAMS checks
 every change when you save and shows its reason in the modal when a capability is refused. Unticking a capability
 the asset already has asks you to confirm and states what the removal does. The modal sends the complete list when you save, as it does for tags: if someone else changed the capabilities after you opened the modal, your save replaces their list. A capability the deployment no longer
-offers stays on the asset, marked **Not available in this deployment**. The asset details pane lists the
-capabilities an asset has, without controls. When the deployment offers none, nothing about capabilities appears.
+offers stays on the asset, marked **Not available in this deployment**. The asset page shows the capabilities an asset has as blue badges beside its name (the first two, then a **+N** badge that opens a list of all of them with their descriptions). A capability the deployment no longer offers shows as **(unavailable)**. The compliance badge keeps its own colours and is named **Compliance: ...** for screen readers. When the deployment offers none, nothing about capabilities appears.
 
 ---
 
