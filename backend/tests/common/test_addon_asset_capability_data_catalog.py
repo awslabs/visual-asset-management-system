@@ -68,8 +68,8 @@ def test_entry_carries_the_spec_values():
         "eligibility": {"sameRegionBucketOnly": True, "versionedBucketOnly": True, "derivedRootOnly": False},
         "label": "Data Catalog",
         "description": ("Builds a queryable catalog of this asset's data files in its catalog/ folder and "
-                        "registers it with AWS Glue, so the files can be queried with Amazon Athena from the "
-                        "Data tab, the CLI and the MCP server."),
+                        "registers it with AWS Glue, so the files can be queried with Amazon Athena directly "
+                        "or through new capability features in the web, CLI, MCP, and API."),
         "filesConsidered": ["Parquet (.parquet)", "CSV (.csv)", "JSON Lines (.jsonl, .ndjson)", "MCAP (.mcap)",
                             "ROS 1 bag (.bag)", "catalog/schema.json", "Every other file, for the file index"],
         "produces": ["catalog/schema.json, inferred when absent",

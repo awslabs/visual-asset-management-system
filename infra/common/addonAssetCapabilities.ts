@@ -40,7 +40,7 @@ export const ADDON_ASSET_CAPABILITIES: AssetCapabilityLaneEntry[] = [
         },
         label: "Data Catalog",
         description:
-            "Builds a queryable catalog of this asset's data files in its catalog/ folder and registers it with AWS Glue, so the files can be queried with Amazon Athena from the Data tab, the CLI and the MCP server.",
+            "Builds a queryable catalog of this asset's data files in its catalog/ folder and registers it with AWS Glue, so the files can be queried with Amazon Athena directly or through new capability features in the web, CLI, MCP, and API.",
         filesConsidered: [
             "Parquet (.parquet)",
             "CSV (.csv)",
