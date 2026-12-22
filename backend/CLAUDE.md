@@ -235,7 +235,15 @@ backend/
 │   │   │                                           #   location (legacy, with the single-file rules)
 │   │   ├── bucketRegistrations.py                  # A bucket registration row's state: disconnected (stored retired), require_connected, bucket_status, duplicateOfBucketId, source
 │   │   │                                           #   (registration_state, active_registrations, primary_registrations,
-│   │   │                                           #   same_registration, find_registration, bucket_authorization_object)
+│   │   │                                           #   same_registration, find_registration, location_registration,
+│   │   │                                           #   bucket_authorization_object)
+│   │   ├── s3EventBridge.py                        # An Amazon S3 Object Created/Deleted event delivered by EventBridge
+│   │   │                                           #   (an SQS body) rewritten as an S3 notification record
+│   │   │                                           #   (normalize_sqs_event); unreadable bodies dropped and counted
+│   │   ├── runtimeBucketEvents.py                  # Run-time ingest shared names: ingest paths (static/runtime) and
+│   │   │                                           #   ledger `ingestPath`, drop reasons, validation probe key and
+│   │   │                                           #   probe_update, RULES_FUNCTION_RESOURCE_KEY and
+│   │   │                                           #   RUNTIME_CREATED_QUEUE_RESOURCE_KEY, request_rules_reconcile
 │   │   ├── fileAttribution.py                      # Which asset an S3 object belongs to (attribute_object):
 │   │   │                                           #   the record's vamsBinding, the location index, then (index
 │   │   │                                           #   not ready) the stamp and the first folder, each with the
@@ -351,7 +359,13 @@ backend/
 │   │   │                                           #   rows read-only; models/buckets.py. GET /buckets stays in databaseService
 │   │   ├── buckets/crPopulateS3AssetBucketsTable.py # deploy-time custom resource (storage stack): writes the
 │   │   │                                           #   configured registration rows (matching, merge write, retire,
-│   │   │                                           #   overlap and non-empty guards); was inline Python in the construct
+│   │   │                                           #   overlap and non-empty guards); was inline Python in the construct;
+│   │   │                                           #   requests a rules rebuild after an adoption (switch on)
+│   │   ├── buckets/runtimeBucketRules.py           # rules reconcile of the run-time ingest (storage stack, reserved
+│   │   │                                           #   concurrency 1): rebuilds the fixed EventBridge rules' bucket lists
+│   │   │                                           #   from the table (pending/active run-time rows, 25 a rule, sentinel
+│   │   │                                           #   when empty); hourly also reports buckets whose events are off.
+│   │   │                                           #   Invoked async by bucketService on each status change
 │   │   ├── auth/                                   # apiGatewayAuthorizerRest, apiKeyService,
 │   │   │                                           #   constraints, cognito, preTokenGen,
 │   │   │                                           #   apiOriginVerifyRotation (secret rotation);
@@ -468,7 +482,11 @@ backend/
 │   │   │                                           #   registerPipelineExecution, workflowTriggerDispatch,
 │   │   │                                           #   deadlineCloudJobCallback
 │   │   ├── addon/edh/                              # EDH Workstations add-on Lambdas; shared modules in common/ (see handlers/addon/edh/CLAUDE.md)
-│   │   ├── indexing/                               # CORE indexing: sqsBucketSync (S3 bucket sync), snsQueuing
+│   │   ├── indexing/                               # CORE indexing: sqsBucketSync (S3 bucket sync; with ASSET_BUCKET_NAME
+│   │   │                                           #   the static path of one configured registration, without it the
+│   │   │                                           #   shared run-time path: EventBridge events, active run-time rows
+│   │   │                                           #   only, the rest dropped and counted; ledger rows carry
+│   │   │                                           #   `ingestPath` so one version is processed once), snsQueuing
 │   │   │                                           #   (SNS→SQS shims; flags an asset-table MODIFY that changed only the
 │   │   │                                           #   compliance provenance stamp as `vamsProvenanceOnly`, which the
 │   │   │                                           #   OpenSearch and Garnet asset indexers skip), crReindexer (row-rewriting reindexer that
