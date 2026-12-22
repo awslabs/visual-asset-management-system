@@ -165,3 +165,12 @@ class TestTheFilters:
     def test_the_pipeline_list_holds_none_of_them(self):
         allow = {p.lower() for p in _read("pipeline.json")["systemConfig"]["inputFileFilters"]["allow"]}
         assert not allow & {f"*{extension}" for extension in AUTOCAD_REVIT}
+
+
+@pytest.mark.unit
+class TestTheUpAxisOptionSaysItDoesNotRotate:
+    def test_the_label_and_help_say_the_geometry_is_not_rotated_and_what_a_wrong_choice_does(self):
+        tag = [t for t in _templates()[TEMPLATE_ID]["tagSchema"] if t["tagKey"] == "CAD_UP_AXIS"][0]
+        assert "no rotation" in tag["label"].lower()
+        assert "never rotated" in tag["description"] and "on its side" in tag["description"]
+        assert tag["default"] == "file" and tag["enumValues"] == ["file", "y", "z"]
