@@ -180,7 +180,9 @@ export function TransferRow({ item }: { item: TransferItem }) {
                 </Box>
                 <StatusIndicator type={copy.indicator}>{copy.label}</StatusIndicator>
                 <Box variant="small" color="text-body-secondary">
-                    {detailFor(item)}
+                    {saved && item.state === "needsFiles" && !item.message
+                        ? HANDLE_COPY.detail
+                        : detailFor(item)}
                 </Box>
                 {!TERMINAL_STATES.includes(item.state) && (
                     <ProgressBar
@@ -224,11 +226,6 @@ export function TransferRow({ item }: { item: TransferItem }) {
                     <Button variant="primary" onClick={() => void continueWithSavedAccess()}>
                         {HANDLE_COPY.action}
                     </Button>
-                )}
-                {saved && item.state === "needsFiles" && (
-                    <Box variant="small" color="text-body-secondary">
-                        {HANDLE_COPY.hint}
-                    </Box>
                 )}
                 <div aria-live="polite" data-testid="transfer-saved-note">
                     {savedNote && (

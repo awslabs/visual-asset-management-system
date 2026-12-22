@@ -93,7 +93,7 @@ export const STATE_COPY: Record<TransferState, StateCopy> = {
 /** Text for reopening the files a transfer started from (Chromium, #2932). */
 export const HANDLE_COPY = {
     action: "Allow access and continue",
-    hint: "This browser kept the folder or files you chose. Allowing access lets the upload continue without choosing them again.",
+    detail: "This tab was reloaded. This browser kept the folder or files you chose: allow access to continue the upload.",
     denied: "Access was not allowed. Choose Allow access and continue again and allow it, or choose the files again.",
     stale: "The saved files or folder could not be opened. They may have been moved or removed. Choose the files again.",
 } as const;

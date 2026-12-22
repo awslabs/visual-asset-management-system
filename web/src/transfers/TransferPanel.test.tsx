@@ -277,6 +277,30 @@ describe("TransferPanel saved file access (#2932)", () => {
         expect(screen.getByRole("button", { name: "Choose files" })).toBeTruthy();
     });
 
+    it("with a stored handle, the row does not also tell the user to choose the files again", async () => {
+        mockHandleStore.get.mockResolvedValue(
+            record({ files: [{ relativeKey: "a.bin", handle: fileHandle("a.bin", 100) }] })
+        );
+        mockSnapshot = buildSnapshot([item("needsFiles")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        await screen.findByRole("button", { name: /Allow access and continue/ });
+        const row = document.querySelector('[data-transfer-state="needsFiles"]')!;
+        expect(row.textContent).toContain("allow access to continue the upload");
+        expect(row.textContent).not.toMatch(/Choose the same files again/);
+        expect(row.textContent).not.toMatch(/without choosing them again/);
+        // Choose files stays as the other way in.
+        expect(screen.getByRole("button", { name: "Choose files" })).toBeTruthy();
+    });
+
+    it("without a stored handle, the row keeps the choose-again text", async () => {
+        mockSnapshot = buildSnapshot([item("needsFiles")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        await Promise.resolve();
+        const row = document.querySelector('[data-transfer-state="needsFiles"]')!;
+        expect(row.textContent).toContain("Choose the same files again to continue");
+        expect(row.textContent).not.toMatch(/Allow access/);
+    });
+
     it("resumes with the saved files when access is granted", async () => {
         mockHandleStore.get.mockResolvedValue(
             record({ files: [{ relativeKey: "a.bin", handle: fileHandle("a.bin", 100) }] })
