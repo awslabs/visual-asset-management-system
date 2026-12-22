@@ -125,14 +125,30 @@ async function openPanel(page: Page): Promise<void> {
     await expect(panel(page)).toBeVisible();
 }
 
+/**
+ * The asset's file keys, following NextToken. Folder markers (the asset's root `/` is written when the
+ * asset is created) are not files and are left out.
+ */
 async function assetKeys(api: any, databaseId: string, assetName: string): Promise<string[]> {
     const assets = itemsOf((await api.get(`/database/${databaseId}/assets`)).body);
     const asset = assets.find((a: any) => a.assetName === assetName);
     if (!asset) return [];
-    const res = await api.get(
-        `/database/${databaseId}/assets/${asset.assetId}/listFiles?basic=true`
-    );
-    return itemsOf(res.body).map((f: any) => f.relativePath as string);
+    const keys: string[] = [];
+    let token: string | undefined;
+    do {
+        const query = `basic=true${token ? `&startingToken=${encodeURIComponent(token)}` : ""}`;
+        const res = await api.get(
+            `/database/${databaseId}/assets/${asset.assetId}/listFiles?${query}`
+        );
+        for (const file of itemsOf(res.body)) {
+            const key = String(file.relativePath ?? "");
+            if (file.isFolder || key === "" || key.endsWith("/")) continue;
+            keys.push(key);
+        }
+        const body = res.body?.message ?? res.body ?? {};
+        token = body?.NextToken ?? undefined;
+    } while (token);
+    return keys;
 }
 
 /** Starts the folder upload, lets `allowed` part PUTs through, hangs the rest and reloads mid-upload. */
