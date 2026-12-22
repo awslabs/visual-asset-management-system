@@ -1412,7 +1412,7 @@ def handle_pipeline_end(event):
 
         if external_sfn_task_token and external_sfn_task_token.strip():
             try:
-                logger.info(f"Processing external task token: {external_sfn_task_token[:20]}...")
+                logger.info(f"Processing external task token ({len(external_sfn_task_token)} characters)")
 
                 # Validate token format (basic validation)
                 if len(external_sfn_task_token) < 10:
@@ -1474,7 +1474,7 @@ def handle_pipeline_end(event):
                 notification_success = False
                 notification_error = str(e)
                 logger.error(f"Failed to send external task notification after retries: {str(e)}")
-                logger.error(f"Token (first 20 chars): {external_sfn_task_token[:20] if external_sfn_task_token else 'None'}")
+                logger.error(f"External task token length: {len(external_sfn_task_token) if external_sfn_task_token else 0}")
 
                 # Don't fail the entire pipeline end operation due to notification failure
                 # This is important for cleanup to still proceed
