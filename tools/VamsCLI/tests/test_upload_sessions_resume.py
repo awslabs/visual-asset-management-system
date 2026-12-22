@@ -5,6 +5,9 @@ its journal with a new uploader, as a new process would. Every part that was sto
 sent again.
 """
 
+import sys
+from unittest.mock import patch
+
 import pytest
 
 from vamscli.constants import (
@@ -220,14 +223,108 @@ def test_a_file_the_session_cannot_hold_is_reported_and_the_rest_complete(env):
     assert api.status == "COMPLETED"                    # nothing resumable remains for a refused file
 
 
-def test_a_session_with_checksums_sends_the_sha256_header(env, s3):
+def _sha256_b64(data):
+    import base64
+    import hashlib
+    return base64.b64encode(hashlib.sha256(data).digest()).decode()
+
+
+def test_a_checksum_session_hashes_each_part_before_its_url_and_sends_the_exact_header(env, s3):
     api, profile, root = env
-    _write(root, "a.bin", 1500)
+    data = _write(root, "a.bin", 12 * 1000)               # 12 parts
+    api.limits["maxUrlsPerCall"] = 5
     result = _uploader(api, profile, verify=True).upload_new(_infos(root, ["a.bin"]), "db1", "a1", root)
     assert result["overall_success"] is True
     assert api.create_args["checksum_algorithm"] == "SHA-256"
-    assert all("x-amz-checksum-sha256" in {k.lower() for k in h} for h in s3.headers_seen)
-    assert all(h.get("x-amz-sdk-checksum-algorithm") == "SHA256" for h in s3.headers_seen)
+    assert api.assembled("/a.bin") == data
+    # Hashed lazily, a batch at a time: three URL calls of 5, 5 and 2 checksums.
+    sizes = [len(s["partChecksums"]) for s in api.selections]
+    assert sizes == [5, 5, 2]
+    first = api.selections[0]["partChecksums"]
+    assert first["1"] == _sha256_b64(data[:1000])
+    # Every PUT carries the matching header with exactly that value and no SDK algorithm header.
+    assert len(s3.headers_seen) == 12
+    for headers, (_file, number) in zip(s3.headers_seen, s3.attempts):
+        lower = {k.lower(): v for k, v in headers.items()}
+        assert lower["x-amz-checksum-sha256"] == _sha256_b64(data[(number - 1) * 1000:number * 1000])
+        assert "x-amz-sdk-checksum-algorithm" not in lower
+
+
+def test_a_wrong_checksum_is_refused_and_the_file_fails(env, s3):
+    api, profile, root = env
+    _write(root, "a.bin", 2500)
+    with patch("vamscli.utils.upload_session_manager.hash_part_sync", return_value=_sha256_b64(b"other")):
+        result = _uploader(api, profile, verify=True).upload_new(_infos(root, ["a.bin"]), "db1", "a1", root)
+    assert result["overall_success"] is False
+    assert not s3.parts                                    # S3 stored nothing: BadDigest on every part
+
+
+def test_a_session_request_without_checksums_is_refused_by_the_api(env):
+    api, profile, root = env
+    api.checksum = "SHA-256"
+    api.files["F" * 26] = {"fileId": "F" * 26, "relativeKey": "/x", "sizeBytes": 10, "partCount": 1,
+                           "partSizeBytes": 1000, "state": "PENDING"}
+    with pytest.raises(UploadSessionError) as caught:
+        api.get_upload_session_part_urls(api.session_id, "F" * 26, {"fromPart": 1, "count": 1})
+    assert caught.value.code == "PART_CHECKSUM_REQUIRED"
+
+
+def test_resume_hashes_the_missing_parts_again_from_the_local_file(env, s3):
+    api, profile, root = env
+    data = _write(root, "a.bin", 10 * 1000)
+    s3.fail_after = 4
+    first = _uploader(api, profile, verify=True).upload_new(_infos(root, ["a.bin"]), "db1", "a1", root)
+    assert first["resumable"] is True
+    s3.fail_after = None
+    s3.headers_seen.clear()
+    api.selections.clear()
+    state = UploadJournal.load(profile.profile_dir, api.session_id)
+    final = _uploader(api, profile).resume(state, root)
+    assert final["overall_success"] is True
+    assert api.assembled("/a.bin") == data
+    # Missing mode answered checksumNeeded, so the next request names the parts and carries their checksums.
+    assert api.selections[0].get("missing") is True
+    asked = [s for s in api.selections if "partNumbers" in s]
+    assert asked and all(set(s["partChecksums"]) == {str(n) for n in s["partNumbers"]} for s in asked)
+    for number_text, value in asked[0]["partChecksums"].items():
+        number = int(number_text)
+        assert value == _sha256_b64(data[(number - 1) * 1000:number * 1000])
+
+
+def test_many_small_files_send_their_checksums_in_the_group_request(env, s3):
+    api, profile, root = env
+    names = [f"s/f{i}.bin" for i in range(5)]
+    for i, name in enumerate(names):
+        _write(root, name, 300, i)
+    result = _uploader(api, profile, verify=True).upload_new(_infos(root, names), "db1", "a1", root)
+    assert result["overall_success"] is True
+    group = api.selections[0]["files"]
+    assert len(group) == 5 and all(set(e["partChecksums"]) == {"1"} for e in group)
+
+
+def test_crc32c_needs_the_optional_package_and_says_so(env):
+    api, profile, root = env
+    _write(root, "a.bin", 1500)
+    with patch.dict(sys.modules, {"crc32c": None}):
+        with pytest.raises(UploadSessionError, match="crc32c"):
+            _uploader(api, profile, verify_algorithm="CRC32C").upload_new(
+                _infos(root, ["a.bin"]), "db1", "a1", root)
+    assert api.calls == []                                 # refused before any session was created
+
+
+def test_crc32c_session_sends_the_crc32c_header(env, s3):
+    import types
+    import zlib
+    api, profile, root = env
+    data = _write(root, "a.bin", 2500)
+    fake = types.SimpleNamespace(crc32c=lambda chunk, value=0: zlib.crc32(chunk, value))
+    with patch.dict(sys.modules, {"crc32c": fake}):
+        result = _uploader(api, profile, verify_algorithm="CRC32C").upload_new(
+            _infos(root, ["a.bin"]), "db1", "a1", root)
+    assert result["overall_success"] is True
+    assert api.create_args["checksum_algorithm"] == "CRC32C"
+    assert api.assembled("/a.bin") == data
+    assert all("x-amz-checksum-crc32c" in {k.lower() for k in h} for h in s3.headers_seen)
 
 
 def test_verify_on_a_session_without_checksums_is_refused_on_resume(env, s3):

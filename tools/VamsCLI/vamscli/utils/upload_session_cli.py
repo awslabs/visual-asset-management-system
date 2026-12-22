@@ -38,11 +38,13 @@ def status_callback(json_output: bool, hide_progress: bool) -> Optional[Callable
 
 def build_options(parallel_uploads: int, retry_attempts: int, part_size: Optional[str], slow_network: bool,
                   verify: bool, restart_changed: bool, force_skip: bool, async_timeout: Optional[int],
-                  json_output: bool, hide_progress: bool) -> UploadSessionOptions:
+                  json_output: bool, hide_progress: bool, verify_algorithm: Optional[str] = None
+                  ) -> UploadSessionOptions:
     return UploadSessionOptions(
         parallel_uploads=parallel_uploads, retry_attempts=retry_attempts,
         part_size_bytes=parse_part_size(part_size), slow_network=slow_network, verify=verify,
         restart_changed=restart_changed, force_skip=force_skip,
+        verify_algorithm={"sha256": "SHA-256", "crc32c": "CRC32C"}.get(verify_algorithm or ""),
         completion_timeout=async_timeout or DEFAULT_ASYNC_INGESTION_TIMEOUT_SECONDS,
         status_callback=status_callback(json_output, hide_progress))
 

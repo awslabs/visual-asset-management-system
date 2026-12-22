@@ -412,14 +412,17 @@ def upload_status(ctx: click.Context, database_id: str, asset_id: str, upload_id
               help='With --resume: upload files that changed since the session started in a new session, '
                    'instead of failing them')
 @click.option('--verify', is_flag=True,
-              help='Verify every part with a SHA-256 checksum (a new upload session only)')
+              help='Verify every part with a checksum (SHA-256 unless --verify-algorithm says otherwise); '
+                   'a new upload session only')
+@click.option('--verify-algorithm', 'verify_algorithm', type=click.Choice(['sha256', 'crc32c']),
+              help='Checksum for --verify. crc32c needs the optional crc32c Python package. Implies --verify')
 @click.pass_context
 @requires_setup_and_auth
 def upload(ctx: click.Context, files_or_directory, database_id, asset_id, directory, asset_preview,
            asset_location, recursive, parallel_uploads, retry_attempts, force_skip,
            json_input, json_output, hide_progress, wait_async, async_timeout,
            resume=False, session_id=None, part_size=None, slow_network=False, restart_changed=False,
-           verify=False):
+           verify=False, verify_algorithm=None):
     """Upload files to an asset.
 
     Exits non-zero when any file failed to upload, so a partial transfer is distinguishable from a
@@ -455,6 +458,8 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
         slow_network = json_data.get('slow_network', slow_network)
         restart_changed = json_data.get('restart_changed', restart_changed)
         verify = json_data.get('verify', verify)
+        verify_algorithm = json_data.get('verify_algorithm', verify_algorithm)
+        verify = bool(verify or verify_algorithm)
 
         # Handle files from JSON
         if 'files' in json_data:
@@ -499,7 +504,7 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
         if session_options_used or (not asset_preview and session_uploads_available(profile_manager)):
             session_options = build_session_options(
                 parallel_uploads, retry_attempts, part_size, slow_network, verify, restart_changed,
-                force_skip, async_timeout, json_output, hide_progress)
+                force_skip, async_timeout, json_output, hide_progress, verify_algorithm=verify_algorithm)
         if resuming:
             root_arg = directory or (files_or_directory[0] if len(files_or_directory) == 1
                                      and Path(files_or_directory[0]).is_dir() else None)

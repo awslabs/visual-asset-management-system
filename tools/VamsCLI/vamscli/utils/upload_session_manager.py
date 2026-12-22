@@ -161,14 +161,15 @@ class UploadSessionOptions:
 
     def __init__(self, parallel_uploads: int = DEFAULT_PARALLEL_UPLOADS, retry_attempts: int = DEFAULT_RETRY_ATTEMPTS,
                  part_size_bytes: Optional[int] = None, slow_network: bool = False, verify: bool = False,
-                 restart_changed: bool = False, force_skip: bool = False,
+                 restart_changed: bool = False, force_skip: bool = False, verify_algorithm: Optional[str] = None,
                  completion_timeout: int = DEFAULT_ASYNC_INGESTION_TIMEOUT_SECONDS,
                  status_callback: Optional[Callable[[str], None]] = None):
         self.parallel_uploads = max(1, int(parallel_uploads))
         self.retry_attempts = max(0, int(retry_attempts))
         self.part_size_bytes = part_size_bytes
         self.slow_network = slow_network
-        self.verify = verify
+        self.verify = bool(verify or verify_algorithm)
+        self.verify_algorithm = verify_algorithm or UPLOAD_SESSION_CHECKSUM_VERIFY
         self.restart_changed = restart_changed
         self.force_skip = force_skip
         self.completion_timeout = max(1, int(completion_timeout))
@@ -240,21 +241,49 @@ class _RunStopped(Exception):
         self.failure_class = failure_class
 
 
-def _checksum_headers(algorithm: str, data: bytes) -> Dict[str, str]:
+# The header a part PUT carries for each checksum algorithm. The value is the one sent for that part in
+# `partChecksums`; the API signs the header, so S3 refuses a part whose bytes do not hash to it. No
+# `x-amz-sdk-checksum-algorithm` header is sent.
+CHECKSUM_HEADERS = {"SHA-256": "x-amz-checksum-sha256", "CRC32C": "x-amz-checksum-crc32c"}
+_HASH_CHUNK_BYTES = 1024 * 1024
+
+
+def require_crc32c():
+    """The optional ``crc32c`` module, or a clear error that names how to get it."""
+    try:
+        import crc32c as module  # optional
+    except ImportError:
+        raise UploadSessionError(
+            "The CRC32C checksum needs the 'crc32c' Python package (pip install crc32c). "
+            "Without it use SHA-256, which --verify uses by default.")
+    return module
+
+
+def hash_part_sync(path, start: int, length: int, algorithm: str) -> str:
+    """The base64 checksum of ``length`` bytes of a file from ``start``, read in 1 MiB chunks so a part
+    of any size is hashed in bounded memory. Raises ValueError when the file is shorter than that."""
     if algorithm == "SHA-256":
-        digest = base64.b64encode(hashlib.sha256(data).digest()).decode("ascii")
-        return {"x-amz-sdk-checksum-algorithm": "SHA256", "x-amz-checksum-sha256": digest}
-    if algorithm == "CRC32C":
-        try:
-            import crc32c as _crc32c  # optional
-        except ImportError:
-            raise UploadSessionError(
-                "This upload session uses the CRC32C checksum, which needs the 'crc32c' Python package "
-                "(pip install crc32c). Sessions started with --verify use SHA-256.")
-        value = _crc32c.crc32c(data) & 0xFFFFFFFF
-        return {"x-amz-sdk-checksum-algorithm": "CRC32C",
-                "x-amz-checksum-crc32c": base64.b64encode(value.to_bytes(4, "big")).decode("ascii")}
-    return {}
+        digest = hashlib.sha256()
+    elif algorithm == "CRC32C":
+        module = require_crc32c()
+        crc = 0
+    else:
+        raise UploadSessionError(f"Unknown checksum algorithm {algorithm}.")
+    remaining = length
+    with open(path, "rb") as handle:
+        handle.seek(start)
+        while remaining > 0:
+            chunk = handle.read(min(_HASH_CHUNK_BYTES, remaining))
+            if not chunk:
+                raise ValueError("the local file is shorter than when the upload started")
+            remaining -= len(chunk)
+            if algorithm == "SHA-256":
+                digest.update(chunk)
+            else:
+                crc = module.crc32c(chunk, crc)
+    if algorithm == "SHA-256":
+        return base64.b64encode(digest.digest()).decode("ascii")
+    return base64.b64encode((crc & 0xFFFFFFFF).to_bytes(4, "big")).decode("ascii")
 
 
 class SessionUploader:
@@ -287,6 +316,7 @@ class SessionUploader:
         self._total_bytes = 0
         self._root: Optional[Path] = None
         self._network_failures = 0
+        self._part_checksums: Dict[Tuple[str, int], str] = {}
         self.restarted_session_id: Optional[str] = None
 
     # ------------------------------------------------------------------ public entry points
@@ -439,6 +469,8 @@ class SessionUploader:
         self._root = root
         self._limits = effective_limits(self._stored_limits())
         validate_part_size(self.options.part_size_bytes, self._limits)
+        if self.options.verify and self.options.verify_algorithm == "CRC32C":
+            require_crc32c()
         built = self._build_files(files, root)
         self.files = {f.key: f for f in built}
         client_request_id = uuid.uuid4().hex
@@ -446,7 +478,7 @@ class SessionUploader:
             created = await self._call(
                 self.api.create_upload_session, database_id, asset_id,
                 part_size_bytes=self.options.part_size_bytes,
-                checksum_algorithm=UPLOAD_SESSION_CHECKSUM_VERIFY if self.options.verify else None,
+                checksum_algorithm=self.options.verify_algorithm if self.options.verify else None,
                 client_request_id=client_request_id)
         except (PermissionDeniedError, UploadSessionsUnavailableError, UploadSessionNotFoundError) as error:
             # No session exists yet, so nothing needs saving. The caller may use the one-shot upload.
@@ -503,6 +535,8 @@ class SessionUploader:
         self.checksum_algorithm = head.get("checksumAlgorithm") or ""
         if self.checksum_algorithm in ("none", None):
             self.checksum_algorithm = ""
+        if self.checksum_algorithm == "CRC32C":
+            require_crc32c()
         if self.options.verify and not self.checksum_algorithm:
             raise UploadSessionError(
                 "--verify needs a session that was started with --verify. This session has no checksum; "
@@ -750,16 +784,49 @@ class SessionUploader:
             if self._network_failures >= 3:
                 self._stop = _RunStopped(UploadSessionNetworkError(failure.reason), FAILURE_CLASS_NETWORK)
 
+    def _part_length(self, f: _SessionFile, number: int) -> int:
+        return min(f.part_size, f.size - (number - 1) * f.part_size)
+
+    async def _hash_parts(self, f: _SessionFile, numbers: List[int]) -> Dict[str, str]:
+        """The checksums of some parts of a file, hashed from the local file (in threads, one bounded
+        read at a time) and kept until each part is sent. Returns ``{"<part number>": base64}``."""
+        loop = asyncio.get_running_loop()
+        algorithm = self.checksum_algorithm
+        slots = asyncio.Semaphore(max(1, self.options.parallel_uploads))
+
+        async def one(number: int) -> None:
+            if (f.file_id, number) in self._part_checksums:
+                return
+            async with slots:
+                try:
+                    value = await loop.run_in_executor(
+                        None, hash_part_sync, f.info.local_path, (number - 1) * f.part_size,
+                        self._part_length(f, number), algorithm)
+                except ValueError as error:
+                    raise _FileFailed(str(error), FAILURE_CLASS_CHANGED_FILE)
+                except OSError:
+                    raise _FileFailed("the local file is missing or cannot be read", FAILURE_CLASS_CHANGED_FILE)
+            self._part_checksums[(f.file_id, number)] = value
+
+        await asyncio.gather(*(one(n) for n in numbers))
+        return {str(n): self._part_checksums[(f.file_id, n)] for n in numbers}
+
     async def _send_parts(self, f: _SessionFile, mode: str) -> None:
         """Ask for the part URLs of a file and send its parts: all of them (``fresh``) or the ones the
-        server lacks (``missing``)."""
+        server lacks (``missing``). In a checksum session each part is hashed before its URL is asked
+        for, a batch at a time."""
         per_call = int(self._limits.get("maxUrlsPerCall") or 500)
+        checksummed = bool(self.checksum_algorithm)
         if mode == "fresh":
             next_part = 1
             while next_part <= f.part_count:
                 count = min(per_call, f.part_count - next_part + 1)
+                selection: Dict[str, Any] = {"fromPart": next_part, "count": count}
+                if checksummed:
+                    selection["partChecksums"] = await self._hash_parts(
+                        f, list(range(next_part, next_part + count)))
                 response = await self._call(self.api.get_upload_session_part_urls, self.session_id, f.file_id,
-                                            {"fromPart": next_part, "count": count})
+                                            selection)
                 rows = response.get("urls") or []
                 if not rows:
                     raise _FileFailed("the server returned no part upload URLs")
@@ -772,13 +839,24 @@ class SessionUploader:
             return
         token = None
         while True:
-            selection: Dict[str, Any] = {"missing": True, "count": per_call}
+            selection = {"missing": True, "count": per_call}
             if token:
                 selection["nextToken"] = token
             response = await self._call(self.api.get_upload_session_part_urls, self.session_id, f.file_id, selection)
             rows = response.get("urls") or []
             if rows:
                 await self._send_rows(f, rows, response)
+            # Parts that need a URL but came without a checksum get none: ask again for exactly those.
+            needed = [int(n) for n in response.get("checksumNeeded") or []]
+            for start in range(0, len(needed), per_call):
+                chunk = needed[start:start + per_call]
+                again = await self._call(
+                    self.api.get_upload_session_part_urls, self.session_id, f.file_id,
+                    {"partNumbers": chunk, "partChecksums": await self._hash_parts(f, chunk)})
+                rows = again.get("urls") or []
+                if not rows:
+                    raise _FileFailed("the server returned no part upload URLs")
+                await self._send_rows(f, rows, again)
             token = response.get("nextToken")
             if not token:
                 return
@@ -810,7 +888,15 @@ class SessionUploader:
             if len(data) != length:
                 raise _FileFailed("the local file is shorter than when the upload started",
                                   FAILURE_CLASS_CHANGED_FILE)
-            headers = _checksum_headers(algorithm, data) if algorithm else {}
+            headers: Dict[str, str] = {}
+            checksum_value = None
+            if algorithm:
+                # The value asked for with the URL; the API signed the header with it.
+                checksum_value = self._part_checksums.get((f.file_id, number))
+                if checksum_value is None:
+                    checksum_value = await self._hash_parts(f, [number])
+                    checksum_value = checksum_value[str(number)]
+                headers[CHECKSUM_HEADERS[algorithm]] = checksum_value
             last_error = "no reason given"
             network = False
             attempt = 0
@@ -819,6 +905,7 @@ class SessionUploader:
                     async with self._session.put(url, data=data, headers=headers) as response:
                         if response.status == 200:
                             self._network_failures = 0
+                            self._part_checksums.pop((f.file_id, number), None)
                             self._bytes_done += length
                             self._maybe_report()
                             return
@@ -831,8 +918,11 @@ class SessionUploader:
                         if response.status == 403 and refreshes < MAX_URL_REFRESHES and \
                                 (code in ("ExpiredToken", "AccessDenied", "RequestExpired") or "expired" in body.lower()):
                             refreshes += 1
+                            selection = {"partNumbers": [number]}
+                            if checksum_value is not None:
+                                selection["partChecksums"] = {str(number): checksum_value}
                             fresh = await self._call(self.api.get_upload_session_part_urls, self.session_id,
-                                                     f.file_id, {"partNumbers": [number]})
+                                                     f.file_id, selection)
                             rows = fresh.get("urls") or []
                             if not rows:
                                 raise _FileFailed("the server returned no new part upload URL")
@@ -877,9 +967,14 @@ class SessionUploader:
         try:
             with_parts = [f for f in live if f.part_count == 1]
             if with_parts:
+                entries = []
+                for f in with_parts:
+                    entry: Dict[str, Any] = {"fileId": f.file_id, "partNumbers": [1]}
+                    if self.checksum_algorithm:
+                        entry["partChecksums"] = await self._hash_parts(f, [1])
+                    entries.append(entry)
                 response = await self._call(
-                    self.api.get_upload_session_files_part_urls, self.session_id,
-                    [{"fileId": f.file_id, "partNumbers": [1]} for f in with_parts])
+                    self.api.get_upload_session_files_part_urls, self.session_id, entries)
                 by_id = {row.get("fileId"): row for row in response.get("files") or []}
                 algorithm = self.checksum_algorithm
                 senders = []

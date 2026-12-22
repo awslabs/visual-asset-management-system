@@ -7,6 +7,8 @@ parts. Both keep a log so a test can check what was sent and what was not sent a
 """
 
 import asyncio
+import base64
+import hashlib
 import threading
 import uuid
 from collections import Counter
@@ -16,7 +18,7 @@ from typing import Any, Dict, List, Optional
 from aiohttp import web
 
 from vamscli.utils.exceptions import (
-    UploadSessionConflictError, UploadSessionNotFoundError,
+    UploadSessionConflictError, UploadSessionError, UploadSessionNotFoundError,
 )
 
 PART_SIZE = 1000
@@ -31,6 +33,8 @@ class FakeS3:
         self.attempts: List[tuple] = []
         self.headers_seen: List[Dict[str, str]] = []
         self.fail_after: Optional[int] = None
+        self.expected: Dict[tuple, str] = {}        # (fileId, part) -> the checksum the URL was signed for
+        self.algorithm = ""                          # "SHA-256" or "CRC32C" for a checksum session
         self.expire_first_n = 0
         self._success = 0
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -52,6 +56,16 @@ class FakeS3:
             return web.Response(status=500, text="<Error><Code>InternalError</Code></Error>")
         if len(body) != expected:
             return web.Response(status=403, text="<Error><Code>SignatureDoesNotMatch</Code></Error>")
+        wanted = self.expected.get((file_id, number))
+        if wanted is not None:
+            name = "x-amz-checksum-sha256" if self.algorithm == "SHA-256" else "x-amz-checksum-crc32c"
+            sent = request.headers.get(name)
+            if sent is None or "x-amz-sdk-checksum-algorithm" in request.headers:
+                return web.Response(status=403, text="<Error><Code>SignatureDoesNotMatch</Code></Error>")
+            if sent != wanted:
+                return web.Response(status=403, text="<Error><Code>SignatureDoesNotMatch</Code></Error>")
+            if self.algorithm == "SHA-256" and base64.b64encode(hashlib.sha256(body).digest()).decode() != sent:
+                return web.Response(status=400, text="<Error><Code>BadDigest</Code></Error>")
         self.parts.setdefault(file_id, {})[number] = body
         self.stored[(file_id, number)] += 1
         self._success += 1
@@ -100,6 +114,7 @@ class FakeSessionApi:
                        "fileListMaxPageSize": 500, "clientRequestsPerSecond": 1000, "minPartSizeBytes": 5 * 1024 * 1024,
                        "maxPartsPerFile": 10000}
         self.raise_on: Dict[str, Exception] = {}
+        self.selections: List[Dict[str, Any]] = []
         self.creates = 0
         self.known_ids = set()
 
@@ -131,6 +146,7 @@ class FakeSessionApi:
         self.known_ids.add(self.session_id)
         if checksum_algorithm:
             self.checksum = checksum_algorithm
+        self.s3.algorithm = self.checksum
         return {"sessionId": self.session_id, "expiresAt": "2099-01-01T00:00:00Z", "partSizeBytes": self.part_size,
                 "completionMode": "autoMove", "checksumAlgorithm": self.checksum or "none",
                 "limits": dict(self.limits), "canResume": True, "canAbort": True}
@@ -156,8 +172,23 @@ class FakeSessionApi:
                         "partSizeBytes": f["partSizeBytes"], "state": f["state"]})
         return {"files": out, "registered": len(out)}
 
+    def _check_checksums(self, file_id, numbers, supplied):
+        """The checksum session contract: a valid checksum for every requested part, else 400."""
+        want = 44 if self.checksum == "SHA-256" else 8
+        for n in numbers:
+            value = (supplied or {}).get(str(n))
+            if value is None:
+                raise UploadSessionError("A checksum is needed for each part", status_code=400,
+                                         code="PART_CHECKSUM_REQUIRED", body={"code": "PART_CHECKSUM_REQUIRED"})
+            if len(value) != want:
+                raise UploadSessionError("The checksum is not valid", status_code=400,
+                                         code="PART_CHECKSUM_INVALID", body={"code": "PART_CHECKSUM_INVALID"})
+        for n in numbers:
+            self.s3.expected[(file_id, n)] = supplied[str(n)]
+
     def get_upload_session_part_urls(self, session_id, file_id, selection):
         self._call("urls")
+        self.selections.append(dict(selection))
         f = self.files[file_id]
         if "partNumbers" in selection:
             numbers = selection["partNumbers"]
@@ -166,6 +197,18 @@ class FakeSessionApi:
         else:
             have = self.s3.parts.get(file_id, {})
             numbers = [n for n in range(1, f["partCount"] + 1) if n not in have][: selection.get("count", 500)]
+            if self.checksum:
+                supplied = selection.get("partChecksums") or {}
+                needed = [n for n in numbers if str(n) not in supplied]
+                numbers = [n for n in numbers if str(n) in supplied]
+                self._check_checksums(file_id, numbers, supplied)
+                response = {"fileId": file_id, "urls": self._url_rows(file_id, numbers), "partCount": f["partCount"],
+                            "partSizeBytes": f["partSizeBytes"], "checksumAlgorithm": self.checksum}
+                if needed:
+                    response["checksumNeeded"] = needed
+                return response
+        if self.checksum:
+            self._check_checksums(file_id, numbers, selection.get("partChecksums"))
         response = {"fileId": file_id, "urls": self._url_rows(file_id, numbers), "partCount": f["partCount"],
                     "partSizeBytes": f["partSizeBytes"]}
         if self.checksum:
@@ -174,6 +217,10 @@ class FakeSessionApi:
 
     def get_upload_session_files_part_urls(self, session_id, files):
         self._call("urls-many")
+        self.selections.append({"files": [dict(e) for e in files]})
+        if self.checksum:
+            for e in files:
+                self._check_checksums(e["fileId"], e["partNumbers"], e.get("partChecksums"))
         return {"files": [{"fileId": e["fileId"], "urls": self._url_rows(e["fileId"], e["partNumbers"]),
                            "partSizeBytes": self.part_size} for e in files], "pending": []}
 

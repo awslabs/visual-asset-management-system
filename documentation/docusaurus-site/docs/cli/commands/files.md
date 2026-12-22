@@ -48,7 +48,8 @@ vamscli file upload [FILES_OR_DIRECTORY] [OPTIONS]
 | `--part-size`        | TEXT    | No          | Part size of a new upload session, for example `64MiB` (5 MiB to 5 GiB)                                                                               |
 | `--slow-network`     | FLAG    | No          | Use smaller parts, fewer parallel parts, more retries and longer timeouts                                                                             |
 | `--restart-changed`  | FLAG    | No          | With `--resume`: upload files that changed since the session started in a new session                                                                 |
-| `--verify`           | FLAG    | No          | Verify every part with a SHA-256 checksum (new upload sessions only)                                                                                  |
+| `--verify`           | FLAG    | No          | Verify every part with a checksum, SHA-256 unless `--verify-algorithm` says otherwise (new upload sessions only)                                      |
+| `--verify-algorithm` | CHOICE  | No          | Checksum for `--verify`: `sha256` (default) or `crc32c` (needs the optional `crc32c` Python package); implies `--verify`                              |
 | `--json-input`       | TEXT    | No          | JSON parameters as a string or `@file` path; overrides matching command-line options                                                                  |
 | `--json-output`      | FLAG    | No          | Output raw JSON response (implies `--hide-progress`)                                                                                                  |
 
