@@ -99,6 +99,8 @@ def choose_cad_job_size(name, input_bytes, max_gib=None):
     base = os.path.basename(str(name or "")) or "The input"
     if cadFormats.family(extension) == cadFormats.FAMILY_REVIT and input_bytes >= cadFormats.REVIT_MAX_BYTES:
         raise JobSizeRefused(cadFormats.refusal_text(base, extension, input_bytes, 0, 0, 0))
+    if cadFormats.family(extension) == cadFormats.FAMILY_AUTOCAD and input_bytes > cadFormats.AUTOCAD_MAX_BYTES:
+        raise JobSizeRefused(cadFormats.refusal_text(base, extension, input_bytes, 0, 0, 0))
     for size in permitted:
         if cadFormats.memory_limit_bytes(extension, size[1] * MB) >= input_bytes:
             return size_record(size)

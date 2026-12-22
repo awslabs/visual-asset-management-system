@@ -211,7 +211,7 @@ def lambda_handler(event, context):
     try:
         native_cad = cadFormats.route(input_s3_asset_files_uri, NATIVE_CAD_ENABLED, AUTOCAD_REVIT_ENABLED)
     except cadFormats.CadRefused as refusal:
-        abort_external_workflow(str(refusal), external_sfn_task_token, cause=str(refusal))
+        abort_external_workflow("The CAD input is not accepted by this deployment.", external_sfn_task_token, cause=str(refusal))
         return {
             'statusCode': 400,
             'body': {
@@ -252,7 +252,7 @@ def lambda_handler(event, context):
             tier, forced_size = computeTier.TIER_BATCH, computeTier.choose_cad_job_size(
                 input_s3_asset_files_uri, input_size_bytes(event), MAX_MEMORY_GIB)
         except computeTier.JobSizeRefused as refusal:
-            abort_external_workflow(str(refusal), external_sfn_task_token, cause=str(refusal))
+            abort_external_workflow("The CAD input is too large to convert.", external_sfn_task_token, cause=str(refusal))
             return {'statusCode': 400, 'body': {"message": str(refusal)}}
         except Exception as e:
             logger.exception(e)

@@ -108,7 +108,24 @@ class TestOpenPipelineRoutesNativeCad:
             assert part in message
         module.sfn.start_execution.assert_not_called()
         failure = module.sfn.send_task_failure.call_args.kwargs
+        # D4: the full text is the cause only; the error is a short label, so the run does not show the
+        # sentence twice (and does not cut the first copy at 256 characters).
         assert failure["cause"] == message and len(failure["error"]) <= 256
+        assert message not in failure["error"] and failure["error"].count(".") == 1
+
+    def test_a_dxf_over_the_time_cap_is_refused_before_any_job_on_every_size(self):
+        # D6: 300 MiB is inside the memory limit of the 30 GiB size (522 MiB) but not converted in time.
+        module = _open("true", "true", size_bytes=300 * MB)
+        response = module.lambda_handler(_event("dense.dxf"), MagicMock())
+        assert response["statusCode"] == 400
+        message = response["body"]["message"]
+        for part in ("dense.dxf", "250.0 MB", "whatever the job size", "15,300 second"):
+            assert part in message
+        module.sfn.start_execution.assert_not_called()
+
+    def test_a_dxf_at_the_time_cap_runs_on_the_smallest_size(self):
+        module = _open("true", "true", size_bytes=cadFormats.AUTOCAD_MAX_BYTES)
+        assert module.lambda_handler(_event("dense.dxf"), MagicMock())["statusCode"] == 200
 
     def test_a_revit_file_of_2_gib_is_refused_on_every_size(self):
         module = _open("true", "true", size_bytes=2 * GIB)
