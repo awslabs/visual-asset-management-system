@@ -43,6 +43,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 -   Behavior changes to review before upgrading:
     -   Users of the PlayCanvas Gaussian Splat Viewer: it rotates every `.ply` and `.sog` splat 180 degrees about the Z axis, and Reset Splat Transform returns a splat to that rotation. A splat in PLY space (+Y down), such as a Gaussian Splatting pipeline output, now opens upright; a splat whose data is already +Y up, which v2.7.0 showed upright in this viewer, opens upside down, and Flip X with Flip Y shows it as v2.7.0 did. The other viewers are unchanged. (issue #2897)
+    -   The VAMS-created asset bucket expires every object and version under `temp-uploads/` (the upload staging folder) 30 days after creation, and Amazon S3 applies the rule to the objects already there within about two days of the update. Releases before 2.6.8 accepted the asset ID `temp-uploads` and a `bucketExistingKey` under `temp-uploads/`; the files of such an asset are deleted, with no VAMS record. Before deploying, run the read-only `bucketsAndAssetLifecycleReport` migration step, which lists those assets as `stagingPrefixAsset` and then exits 2, and move each listed asset's files out first (see [v2.8.0 and later: assets located under `temp-uploads/`](../deployment/update-the-solution.md#v280-and-later-assets-located-under-temp-uploads)). External asset buckets are unchanged. (PR #2684)
 
 **Breaking changes:**
 
