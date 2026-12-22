@@ -128,18 +128,21 @@ class TestRequirementsAreTheLockExport:
 @pytest.mark.unit
 class TestBaseImage:
     def test_the_base_image_is_pinned_by_digest_for_amd64(self):
-        # Four stages from one pinned digest: the Assimp builder, the shared function image
+        # Four stages from one pinned Amazon Linux digest: the Assimp builder, the shared function image
         # (`base-with-code`) and its two final targets, so the binary the builder compiles links against
         # the libraries both tiers run with. The Lambda target is last: a build without --target is
-        # the image the function has always run.
+        # the image the function has always run. The `batch-cad` stage (native CAD, issue 2852) sits
+        # between them on a Debian base of its own and shares nothing with the four; its pin is held by
+        # test_3dbasic_native_cad_image.py.
         froms = [line for line in _read("Dockerfile").splitlines() if line.startswith("FROM")]
-        assert len(froms) == 4, froms
+        assert len(froms) == 5, froms
         digest = r"public\.ecr\.aws/lambda/python:3\.12@sha256:[0-9a-f]{64}"
         assert re.match(rf"^FROM --platform=linux/amd64 {digest} AS assimp-builder$", froms[0]), froms[0]
         assert re.match(rf"^FROM --platform=linux/amd64 {digest} AS base-with-code$", froms[1]), froms[1]
         assert froms[0].split()[2] == froms[1].split()[2]
         assert froms[2] == "FROM base-with-code AS batch", froms[2]
-        assert froms[3] == "FROM base-with-code AS lambda", froms[3]
+        assert froms[3].endswith(" AS batch-cad") and "lambda/python" not in froms[3], froms[3]
+        assert froms[4] == "FROM base-with-code AS lambda", froms[4]
 
     def test_the_assimp_source_is_a_tag_clone_checked_against_a_pinned_commit(self):
         # GitHub generates a tag's source archive, so its bytes can change; the commit cannot. The

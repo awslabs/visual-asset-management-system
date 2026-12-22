@@ -104,6 +104,12 @@ export interface BatchFargatePipelineConstructProps extends cdk.StackProps {
      * the container as it was.
      */
     initProcessEnabled?: boolean;
+    /**
+     * Pin the Fargate task's CPU architecture (the job definition's `runtimePlatform`). Absent leaves
+     * the platform unset, which Fargate runs as X86_64, exactly as before. Set it for an image that
+     * runs on one architecture only, so the pin is in the template and a test can read it.
+     */
+    fargateCpuArchitecture?: ecs.CpuArchitecture;
 }
 
 /** The retry setting of a Batch job definition: total attempts and the evaluateOnExit rules. */
@@ -233,6 +239,9 @@ export class BatchFargatePipelineConstruct extends Construct {
                 cpu: props.cpu ?? 16,
                 memory: cdk.Size.mebibytes(props.memoryMiB ?? 65536),
                 ephemeralStorageSize: cdk.Size.gibibytes(props.ephemeralStorageGiB ?? 60),
+                ...(props.fargateCpuArchitecture !== undefined
+                    ? { fargateCpuArchitecture: props.fargateCpuArchitecture }
+                    : {}),
                 image: containerImage,
                 environment: {
                     AWS_REGION: region,
