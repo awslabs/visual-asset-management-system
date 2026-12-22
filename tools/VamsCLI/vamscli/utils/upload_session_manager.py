@@ -71,6 +71,8 @@ MAX_REGISTER_ROUNDS = 6
 # Refreshes of an expired part URL for one part.
 MAX_URL_REFRESHES = 3
 _SMALL_FILE_GROUP = 100
+# Files per call of the several-files part-URL route in missing mode (the server's cap).
+_MULTI_MISSING_GROUP = 200
 _FILE_STATES_UPLOADED = ("UPLOADED", "MOVING", "DONE")
 _FILE_STATES_TERMINAL_OTHER = ("SKIPPED", "CANCELLED", "EXPIRED")
 _AUTH_ERRORS = (AuthenticationError, TokenExpiredError, OverrideTokenError)
@@ -699,6 +701,8 @@ class SessionUploader:
         self._total_bytes = sum(f.size for f in files)
         small = [f for f in todo if f.part_count <= 1]
         large = [f for f in todo if f not in small]
+        resumed_multi = [f for f in large if f.resuming and f.part_count > 1]
+        large = [f for f in large if f not in resumed_multi]
         tasks: List[asyncio.Future] = []
         for start in range(0, len(small), _SMALL_FILE_GROUP):
             tasks.append(asyncio.ensure_future(self._upload_small_group(small[start:start + _SMALL_FILE_GROUP])))
@@ -709,6 +713,9 @@ class SessionUploader:
                 await self._upload_large(f)
 
         tasks.extend(asyncio.ensure_future(one(f)) for f in large)
+        for start in range(0, len(resumed_multi), _MULTI_MISSING_GROUP):
+            tasks.append(asyncio.ensure_future(
+                self._resume_multipart_group(resumed_multi[start:start + _MULTI_MISSING_GROUP], file_slots)))
         try:
             if tasks:
                 done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
@@ -740,7 +747,7 @@ class SessionUploader:
 
     # -- one large (or resumed) file -------------------------------------------------------------
 
-    async def _upload_large(self, f: _SessionFile) -> None:
+    async def _upload_large(self, f: _SessionFile, parts_sent: bool = False) -> None:
         if self._stop is not None:
             return
         try:
@@ -749,8 +756,9 @@ class SessionUploader:
                 problem = self._current_local_problem(f)
                 if problem:
                     raise _FileFailed(problem, FAILURE_CLASS_CHANGED_FILE)
-                if f.part_count > 0:
+                if f.part_count > 0 and not parts_sent:
                     await self._send_parts(f, mode)
+                parts_sent = False
                 outcome = await self._complete_one(f)
                 action = self._interpret(f, outcome)
                 if action in ("done", "wait", "failed"):
@@ -876,6 +884,127 @@ class SessionUploader:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
+
+    async def _resume_multipart_group(self, group: List[_SessionFile], file_slots: asyncio.Semaphore) -> None:
+        """Resumed multi-part files: the missing parts of up to 200 files per call from the several-files
+        route (``missing`` mode), then each file is completed on its own."""
+        if self._stop is not None:
+            return
+        try:
+            sent = await self._send_missing_group(group)
+        except UploadSessionExpiredError as error:
+            self._stop = _RunStopped(error, FAILURE_CLASS_EXPIRED)
+            raise
+        except UploadSessionNetworkError as error:
+            for f in group:
+                if f.state == "registered":
+                    self._file_failed(f, _FileFailed(str(error), FAILURE_CLASS_NETWORK))
+            self._stop = self._stop or _RunStopped(error, FAILURE_CLASS_NETWORK)
+            return
+        except UploadSessionError:
+            # The group route failed as a whole: each file takes the single-file path.
+            sent = set()
+
+        async def finish(f: _SessionFile):
+            async with file_slots:
+                await self._upload_large(f, parts_sent=f.file_id in sent)
+
+        await asyncio.gather(*(finish(f) for f in group if f.state == "registered"))
+
+    async def _send_missing_group(self, group: List[_SessionFile]) -> set:
+        """Ask for and send the missing parts of the files. Returns the ids of the files whose parts were
+        all sent here; any other file is left for the single-file path."""
+        by_id = {f.file_id: f for f in group}
+        tokens: Dict[str, Optional[str]] = {}
+        active = [f.file_id for f in group]
+        needed: Dict[str, List[int]] = {}
+        sent: set = set()
+        rounds = 0
+        while active and self._stop is None:
+            rounds += 1
+            if rounds > 200:
+                break
+            entries = []
+            for file_id in active:
+                entry: Dict[str, Any] = {"fileId": file_id, "missing": True}
+                if tokens.get(file_id):
+                    entry["nextToken"] = tokens[file_id]
+                entries.append(entry)
+            response = await self._call(self.api.get_upload_session_files_part_urls, self.session_id, entries)
+            rows_by_id = {row.get("fileId"): row for row in response.get("files") or []}
+            pending_ids = {row.get("fileId") for row in response.get("pending") or []}
+            next_active: List[str] = []
+            senders = []
+            for file_id in active:
+                f = by_id[file_id]
+                row = rows_by_id.get(file_id)
+                if row is None:
+                    # Not reached in this call (time budget or retry): ask again, or give up to the single path.
+                    if file_id in pending_ids:
+                        next_active.append(file_id)
+                    continue
+                if row.get("error"):
+                    if row["error"] == "invalidToken":
+                        tokens.pop(file_id, None)
+                        next_active.append(file_id)
+                    continue
+                urls = row.get("urls") or []
+                if urls:
+                    senders.append(self._send_rows_quietly(f, urls, row))
+                if row.get("checksumNeeded"):
+                    needed.setdefault(file_id, []).extend(int(n) for n in row["checksumNeeded"])
+                token = row.get("nextToken")
+                if token:
+                    tokens[file_id] = token
+                    next_active.append(file_id)
+                else:
+                    tokens.pop(file_id, None)
+                    sent.add(file_id)
+            await asyncio.gather(*senders)
+            active = next_active
+        if active:
+            sent.difference_update(active)
+        await self._send_checksum_needed(by_id, needed)
+        return {file_id for file_id in sent if by_id[file_id].state == "registered"}
+
+    async def _send_rows_quietly(self, f: _SessionFile, rows: List[Dict[str, Any]], response: Dict[str, Any]) -> None:
+        try:
+            await self._send_rows(f, rows, response)
+        except _FileFailed as failure:
+            self._file_failed(f, failure)
+
+    async def _send_checksum_needed(self, by_id: Dict[str, _SessionFile], needed: Dict[str, List[int]]) -> None:
+        """Parts the missing-mode answer gave no URL for (checksum sessions): ask for exactly those, with their
+        checksums, in calls of at most maxUrlsPerCall part numbers."""
+        per_call = int(self._limits.get("maxUrlsPerCall") or 500)
+        per_files = int(self._limits.get("maxFilesPerRegisterCall") or 100)
+        queue = [(file_id, n) for file_id, numbers in needed.items() for n in sorted(set(numbers))]
+        position = 0
+        while position < len(queue):
+            batch: Dict[str, List[int]] = {}
+            count = 0
+            while position < len(queue) and count < per_call and len(batch) < per_files:
+                file_id, number = queue[position]
+                batch.setdefault(file_id, []).append(number)
+                count += 1
+                position += 1
+            entries = []
+            for file_id, numbers in batch.items():
+                f = by_id[file_id]
+                try:
+                    checksums = await self._hash_parts(f, numbers)
+                except _FileFailed as failure:
+                    self._file_failed(f, failure)
+                    continue
+                entries.append({"fileId": file_id, "partNumbers": numbers, "partChecksums": checksums})
+            if not entries:
+                continue
+            response = await self._call(self.api.get_upload_session_files_part_urls, self.session_id, entries)
+            rows_by_id = {row.get("fileId"): row for row in response.get("files") or []}
+            await asyncio.gather(*(
+                self._send_rows_quietly(by_id[e["fileId"]], (rows_by_id.get(e["fileId"]) or {}).get("urls") or [],
+                                        rows_by_id.get(e["fileId"]) or {})
+                for e in entries if (rows_by_id.get(e["fileId"]) or {}).get("urls")))
 
     async def _send_part(self, f: _SessionFile, row: Dict[str, Any], algorithm: str) -> None:
         """Send one part with exactly its signed length, with retries and URL refreshes."""

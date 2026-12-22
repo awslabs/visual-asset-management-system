@@ -134,7 +134,7 @@ def test_resume_asks_the_server_which_parts_are_missing(env, s3):
     api.calls.clear()
     _uploader(api, profile).resume(state, root)
     assert len(s3.attempts) == 10 - present
-    assert "urls" in api.calls and api.calls.count("register") == 0
+    assert "urls-many" in api.calls and "urls" not in api.calls and api.calls.count("register") == 0
 
 
 def test_an_expired_sign_in_saves_state_and_carries_the_auth_failure_class(env):
@@ -283,8 +283,8 @@ def test_resume_hashes_the_missing_parts_again_from_the_local_file(env, s3):
     assert final["overall_success"] is True
     assert api.assembled("/a.bin") == data
     # Missing mode answered checksumNeeded, so the next request names the parts and carries their checksums.
-    assert api.selections[0].get("missing") is True
-    asked = [s for s in api.selections if "partNumbers" in s]
+    assert api.selections[0]["files"][0].get("missing") is True
+    asked = [e for sel in api.selections for e in sel.get("files", []) if "partNumbers" in e]
     assert asked and all(set(s["partChecksums"]) == {str(n) for n in s["partNumbers"]} for s in asked)
     for number_text, value in asked[0]["partChecksums"].items():
         number = int(number_text)
@@ -425,3 +425,39 @@ def test_a_final_4xx_from_the_session_api_is_not_retried(env):
 
 async def _instant_sleep(_seconds):
     return None
+
+
+def test_resuming_multi_part_files_uses_the_several_files_missing_route(env, s3):
+    api, profile, root = env
+    names = [f"mix/m{i:04}.bin" for i in range(400)] + [f"mix/s{i:04}.bin" for i in range(1600)]
+    for i, name in enumerate(names):
+        _write(root, name, 3500 if name.startswith("mix/m") else 100, i % 200)   # 4 parts vs 1 part
+    s3.fail_after = 0
+    first = _uploader(api, profile).upload_new(_infos(root, names), "db1", "a1", root)
+    assert first["resumable"] is True
+    s3.fail_after = None
+    state = UploadJournal.load(profile.profile_dir, api.session_id)
+    api.calls.clear()
+    result = _uploader(api, profile).resume(state, root)
+    assert result["overall_success"] is True, result
+    assert "urls" not in api.calls                       # no single-file missing-mode calls
+    assert api.calls.count("urls-many") <= 20
+    assert api.calls.count("complete-file") == 400       # one completion per multi-part file
+    assert len(api.calls) < 600
+
+
+def test_resume_follows_the_per_file_next_token_when_over_25_parts_are_missing(env, s3):
+    api, profile, root = env
+    data = _write(root, "wide.bin", 60 * 1000)           # 60 parts
+    s3.fail_after = 0
+    _uploader(api, profile).upload_new(_infos(root, ["wide.bin"]), "db1", "a1", root)
+    s3.fail_after = None
+    state = UploadJournal.load(profile.profile_dir, api.session_id)
+    api.calls.clear()
+    api.selections.clear()
+    result = _uploader(api, profile).resume(state, root)
+    assert result["overall_success"] is True
+    assert api.assembled("/wide.bin") == data
+    assert "urls" not in api.calls
+    entries = [e for sel in api.selections for e in sel["files"]]
+    assert len(entries) == 3 and entries[0].get("nextToken") is None and entries[1]["nextToken"] and entries[2]["nextToken"]

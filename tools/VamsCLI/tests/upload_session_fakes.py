@@ -215,14 +215,38 @@ class FakeSessionApi:
             response["checksumAlgorithm"] = self.checksum
         return response
 
+    MULTI_MISSING_PARTS_PER_FILE = 25
+
     def get_upload_session_files_part_urls(self, session_id, files):
         self._call("urls-many")
         self.selections.append({"files": [dict(e) for e in files]})
-        if self.checksum:
-            for e in files:
-                self._check_checksums(e["fileId"], e["partNumbers"], e.get("partChecksums"))
-        return {"files": [{"fileId": e["fileId"], "urls": self._url_rows(e["fileId"], e["partNumbers"]),
-                           "partSizeBytes": self.part_size} for e in files], "pending": []}
+        out = []
+        for e in files:
+            file_id = e["fileId"]
+            assert bool(e.get("partNumbers")) != bool(e.get("missing")), "exactly one of partNumbers or missing"
+            f = self.files[file_id]
+            if e.get("missing"):
+                have = self.s3.parts.get(file_id, {})
+                start = int(e["nextToken"]) if e.get("nextToken") else 0
+                absent = [n for n in range(1, f["partCount"] + 1) if n not in have and n > start]
+                numbers = absent[: self.MULTI_MISSING_PARTS_PER_FILE]
+                row = {"fileId": file_id, "partCount": f["partCount"], "partSizeBytes": self.part_size,
+                       "partsPresent": len(have)}
+                if len(absent) > len(numbers):
+                    row["nextToken"] = str(numbers[-1])
+                if self.checksum:
+                    supplied = e.get("partChecksums") or {}
+                    row["checksumNeeded"] = [n for n in numbers if str(n) not in supplied]
+                    numbers = [n for n in numbers if str(n) in supplied]
+                    self._check_checksums(file_id, numbers, supplied)
+                row["urls"] = self._url_rows(file_id, numbers)
+                out.append(row)
+                continue
+            if self.checksum:
+                self._check_checksums(file_id, e["partNumbers"], e.get("partChecksums"))
+            out.append({"fileId": file_id, "urls": self._url_rows(file_id, e["partNumbers"]),
+                        "partSizeBytes": self.part_size})
+        return {"files": out, "pending": []}
 
     def _complete(self, file_id):
         f = self.files[file_id]
