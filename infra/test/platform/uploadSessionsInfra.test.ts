@@ -203,6 +203,21 @@ describe.each(TEMPLATES)("upload sessions enabled (%s)", (name) => {
         expect(synth.grep("uploadSessionFilesStorage").length).toBeGreaterThanOrEqual(1);
     });
 
+    test("the storage stack exports neither the files table ARN nor the finaliser queue URL", () => {
+        // The storage stack's Outputs are near the ceiling in apiStackCeilings.test.ts. Where they are read, the
+        // files table ARN is built from the table name (its Ref, also its SSM name) and the finaliser queue URL
+        // from the queue ARN, so neither is a second Output. Bites once the later slices read the handles.
+        const outputs = Object.entries(synth.templates)
+            .filter(([n]) => /StorageResourcesBuilder/.test(n))
+            .flatMap(([, t]) => Object.keys((t as { Outputs?: object }).Outputs ?? {}));
+        expect(
+            outputs.filter((k) => /UploadSessionFilesStorageTable[0-9A-F]{8}Arn$/.test(k))
+        ).toEqual([]);
+        expect(outputs.filter((k) => /UploadSessionFinaliserQueue[0-9A-F]{8}Ref$/.test(k))).toEqual(
+            []
+        );
+    });
+
     test("the finaliser queue, its dead-letter queue and the cleanup dead-letter queue exist", () => {
         const [main, dlq, cleanupDlq] = QUEUE_PREFIXES.map((p) => queuesByLogicalPrefix(synth, p));
         expect([main.length, dlq.length, cleanupDlq.length]).toEqual([1, 1, 1]);
