@@ -138,6 +138,8 @@ export default function SchemaExplorer({
                                 {
                                     id: "description",
                                     header: "Description",
+                                    // Wide enough that the header never breaks inside the word.
+                                    minWidth: 120,
                                     cell: (row: ExplorerRow) => row.description || "-",
                                 },
                             ]}
