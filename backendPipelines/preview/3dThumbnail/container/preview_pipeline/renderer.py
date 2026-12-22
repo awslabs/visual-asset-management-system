@@ -291,13 +291,41 @@ def _compute_camera_framing(pv_data, use_full_bounds=False, resolution=DEFAULT_R
     padding = 1.15 if use_full_bounds else 1.25
     radius = max(dist_for_height, dist_for_width, 1e-6) * padding
 
+    # The extents above are measured at the focal point, but the camera looks down at the orbit's
+    # elevation and the box's near corners are closer to it than the focal point, so they project
+    # larger. Find the camera distance D at which every corner of the box projects inside the frame
+    # with the same margin (1 / padding of the half frame) at every orbit angle. Take a corner at
+    # height qy above the focal point and horizontal distance rho from it, with t the orbit angle
+    # between the corner and the camera (ce, se: cosine and sine of the elevation). In the camera's
+    # view it lies at depth D - ce * rho * cos(t) - se * qy, horizontal offset rho * sin(t) and
+    # vertical offset ce * qy - se * rho * cos(t), so it is in frame when
+    # D >= |offset| / (tan of the half view angle / padding) + ce * rho * cos(t) + se * qy.
+    # Over all t the horizontal bound peaks at rho * sqrt(1 / th**2 + ce**2) + se * qy, and the
+    # vertical one, convex in cos(t), at cos(t) = 1 or -1. Every corner of the box has the same rho,
+    # and the top corners bound the width.
+    ce = np.cos(np.radians(_CAMERA_ELEVATION_DEG))
+    se = np.sin(np.radians(_CAMERA_ELEVATION_DEG))
+    th = tan_half_fov_h / padding
+    tv = tan_half_fov / padding
+    rho = xz_diagonal / 2.0
+    hy = dy / 2.0
+    dist_for_corners = rho * np.sqrt(1.0 / th**2 + ce**2) + se * hy
+    for qy in (hy, -hy):
+        for c in (1.0, -1.0):
+            vertical = abs(ce * qy - se * rho * c) / tv + ce * rho * c + se * qy
+            dist_for_corners = max(dist_for_corners, vertical)
+    # The orbit radius is the horizontal part of that distance. The extent-based radius stays the
+    # lower bound, so a model is never framed closer than before.
+    radius = max(radius, dist_for_corners * ce)
+
     elevation = radius * np.tan(np.radians(_CAMERA_ELEVATION_DEG))
 
     logger.info(
         f"Camera framing: focal={focal_point}, radius={radius:.2f}, "
         f"elevation={elevation:.2f}, focus_extents=({dx:.2f}, {dy:.2f}, {dz:.2f}), "
         f"xz_diagonal={xz_diagonal:.2f}, dist_h={dist_for_height:.2f}, "
-        f"dist_w={dist_for_width:.2f}, use_full_bounds={use_full_bounds}"
+        f"dist_w={dist_for_width:.2f}, dist_corners={dist_for_corners:.2f}, "
+        f"use_full_bounds={use_full_bounds}"
     )
 
     return focal_point, radius, elevation
