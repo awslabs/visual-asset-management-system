@@ -3239,8 +3239,8 @@ if CONFIG.enable_writes:
     ) -> Dict[str, Any]:
         """Use to create or replace a workflow trigger (PUT-idempotent). `trigger_type` is the trigger KEY:
         the bare type for the first trigger of a type, 'type#triggerId' for another (a NEW id creates
-        one). `body` takes enabled plus settings such as inputFileFilters. Refused with 400: a
-        match-everything exclude, an archived workflow, an extra trigger under perAsset, or an extra one
+        one). `body` takes enabled, inputFileFilters, excludeAssetCapabilities ([] clears). Refused with
+        400: a match-everything exclude, an archived workflow, an extra trigger under perAsset, or one
         with the same defaultTemplateIds. A system workflow (isSystem) changes only {"enabled"}."""
         return CLIENT.unwrap_message(CLIENT.api.set_workflow_trigger(database_id, workflow_id, trigger_type, body))
 

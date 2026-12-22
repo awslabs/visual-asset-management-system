@@ -105,6 +105,20 @@ def _trigger_fires(trigger_row, upload_database_id, relative_file_key):
     return ev.apply_input_file_filters(candidate, filters) == candidate
 
 
+def trigger_excludes_asset(trigger_row, asset_capabilities):
+    """Whether the trigger's `triggerConfig.excludeAssetCapabilities` names a capability the asset holds.
+
+    No capability is named here: the list and the asset's list are both opaque ids. An absent or empty
+    exclusion list, an unknown asset capability list (None, as when the asset row was not read) and a
+    malformed value all read as "not excluded", so the trigger fires as it did before the field existed."""
+    excluded = (trigger_row.get("triggerConfig") or {}).get("excludeAssetCapabilities")
+    if not excluded or not isinstance(excluded, (list, tuple)) or not asset_capabilities:
+        return False
+    if not isinstance(asset_capabilities, (list, tuple, set, frozenset)):
+        return False
+    return not set(excluded).isdisjoint(asset_capabilities)
+
+
 def _default_template_params(trigger_row):
     """Build pipelineExecutionParameters from a trigger's defaultTemplateIds map. The map is keyed by
     the composite pipeline key ("pipelineDatabaseId:pipelineId"); the execute request keys
@@ -155,7 +169,8 @@ def build_trigger_execute_body(trigger_row, database_id, asset_id, relative_file
 
 def match_fileupload_triggers(trigger_rows, database_id, asset_id, relative_file_key, version_id="",
                               change_source="", change_workflow_id="",
-                              chaining_allowed_for=None, input_file_arity_for=None):
+                              chaining_allowed_for=None, input_file_arity_for=None,
+                              asset_capabilities=None, on_excluded=None):
     """Return the list of (workflowDatabaseId, workflowId, executeBody) for every fileUpload trigger
     that fires for an uploaded file. Non-firing triggers (disabled, wrong database, filtered out) are
     omitted. The dispatcher launches one execution per returned entry.
@@ -170,7 +185,13 @@ def match_fileupload_triggers(trigger_rows, database_id, asset_id, relative_file
     `input_file_arity_for` is an optional callable ``(workflowDatabaseId, workflowId) -> str``
     returning that workflow's `inputFileArity`, so an arity-"none" workflow's trigger fires with no
     input files instead of one its own validation rejects. Omitting it treats every workflow as taking
-    the uploaded file."""
+    the uploaded file.
+
+    `asset_capabilities` is the owning asset's capability ids (its row's `assetCapabilities`), or None
+    when not known. A trigger whose `excludeAssetCapabilities` names any of them does not fire, and
+    `on_excluded` (an optional callable ``(workflowDatabaseId, workflowId) -> None``) is told, so the
+    dispatcher can count it. The check runs on the rows already read, after the filters and the chaining
+    rule, and adds no read. A manual run does not pass through this function."""
     if change_source == VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE:
         logger.info(f"Skipping fileUpload triggers for {relative_file_key}: the new version only "
                     "rewrote the file's metadata")
@@ -210,6 +231,12 @@ def match_fileupload_triggers(trigger_rows, database_id, asset_id, relative_file
                     f"was written by workflow execution of '{change_workflow_id or 'unknown'}' and "
                     "chaining is not permitted for this workflow")
                 continue
+        if trigger_excludes_asset(trigger_row, asset_capabilities):
+            logger.info(f"Skipping trigger for workflow {workflow_database_id}:{workflow_id}: the asset "
+                        "holds a capability the trigger excludes")
+            if on_excluded:
+                on_excluded(workflow_database_id, workflow_id)
+            continue
         arity = (input_file_arity_for(workflow_database_id, workflow_id)
                  if input_file_arity_for else "")
         body = build_trigger_execute_body(

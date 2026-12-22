@@ -44,6 +44,7 @@ describe("TriggerDraftsEditor", () => {
                 enabled: true,
                 inputFileFilters: { allow: [], exclude: [] },
                 defaultTemplateIds: { "db1:p1": "t1" },
+                excludeAssetCapabilities: [],
             },
         ]);
         // Back on the list after saving the draft.
@@ -65,6 +66,7 @@ describe("TriggerDraftsEditor", () => {
                 enabled: false,
                 inputFileFilters: { allow: ["*.glb"], exclude: [] },
                 defaultTemplateIds: {},
+                excludeAssetCapabilities: [],
             },
         ]);
     });

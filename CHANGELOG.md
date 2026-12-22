@@ -14,6 +14,10 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
+-   **Backend** A `fileUpload` workflow trigger accepts `excludeAssetCapabilities`, a list of up to 16 capability ids: an upload to an asset that holds any of them does not fire the trigger and writes no skipped-execution record, and a manual run still works. No field, or an empty list, behaves as before. (issue #2844)
+-   **CDK** Optional add-ons can contribute exclusions to the triggers of named system workflows through `infra/common/addonTriggerExclusions.ts`; the import re-asserts them on each deploy and removes them when the add-on's feature switch is off. The API keeps refusing edits to the field on system triggers. (issue #2844)
+-   **Web** The trigger editor lists and edits the excluded asset capabilities of a trigger. (issue #2844)
+-   **MCP** `set_workflow_trigger` documents `excludeAssetCapabilities`. (issue #2844)
 -   **Backend** The file-upload trigger dispatcher reports `FilesSeen`, `FilesResolved`, `LaunchesStarted`, `LaunchesLockRefused`, `LaunchesNotDispatchable`, `LaunchesExcludedByCapability` and `LaunchesFailed` as Amazon CloudWatch metrics (namespace `VAMS/WorkflowTriggerDispatch`); launches are unchanged. (issue #2843)
 -   **CDK** Two alarms watch the file-upload trigger dispatch queue: the age of its oldest message (over 15 minutes) and its dead-letter queue (any message). (issue #2843)
 -   **Docs** New architecture page on file-upload trigger dispatch: the metrics, the alarms, and how to measure launches per minute. (issue #2843)

@@ -182,8 +182,10 @@ def _head_object_metadata(bucket_name, s3_key, version_id=""):
 
 
 def _resolve_asset_relative_key(bucket_name, s3_key, version_id="", binding=None, registration_bucket_id=""):
-    """Resolve (databaseId, assetId, assetRelativeKey, changeSource, changeWorkflowId) for an uploaded
-    S3 object, or None when no asset holds it.
+    """Resolve (databaseId, assetId, assetRelativeKey, changeSource, changeWorkflowId, assetCapabilities)
+    for an uploaded S3 object, or None when no asset holds it. `assetCapabilities` is the owning asset
+    row's capability ids (None when not a list); a trigger's `excludeAssetCapabilities` is matched
+    against it.
 
     The asset is the one whose stored location contains the key in this bucket
     (`common.fileAttribution`): the event's `vamsBinding` from bucket sync, accepted only when its
@@ -215,8 +217,12 @@ def _resolve_asset_relative_key(bucket_name, s3_key, version_id="", binding=None
     # workflow may re-fire on it. It comes from the pinned version's head_object above.
     change_source = metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY, "") or ""
     change_workflow_id = metadata.get(VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY, "") or ""
+    # The owning asset's capability ids, from the row attribution already read (no extra read). None when
+    # the row is absent or the attribute is not a list, which the matcher reads as "not excluded".
+    capabilities = (attribution.asset_row or {}).get("assetCapabilities")
+    capabilities = [c for c in capabilities if isinstance(c, str)] if isinstance(capabilities, list) else None
     return (attribution.database_id, attribution.asset_id, attribution.relative_path,
-            change_source, change_workflow_id)
+            change_source, change_workflow_id, capabilities)
 
 
 def _workflow_row(workflow_database_id, workflow_id):
@@ -360,12 +366,16 @@ def _dispatch_uploaded_file(bucket_name, s3_key, trigger_rows, version_id="", bi
 def _launch_matching_triggers(trigger_rows, resolved, version_id=""):
     """Launch every fileUpload trigger that fires for one resolved upload. Returns the number of
     workflows launched."""
-    database_id, asset_id, relative_key, change_source, change_workflow_id = resolved
+    database_id, asset_id, relative_key, change_source, change_workflow_id = resolved[:5]
+    # A sixth element is the asset's capability ids; a resolution without it excludes nothing.
+    asset_capabilities = resolved[5] if len(resolved) > 5 else None
     matches = tm.match_fileupload_triggers(
         trigger_rows, database_id, asset_id, relative_key, version_id,
         change_source=change_source, change_workflow_id=change_workflow_id,
         chaining_allowed_for=_workflow_allows_trigger_chaining,
-        input_file_arity_for=_workflow_input_file_arity)
+        input_file_arity_for=_workflow_input_file_arity,
+        asset_capabilities=asset_capabilities,
+        on_excluded=lambda _database_id, _workflow_id: _counters.add(dm.LAUNCHES_EXCLUDED_BY_CAPABILITY))
     launched = 0
     for workflow_database_id, workflow_id, body in matches:
         if not _workflow_is_dispatchable(workflow_database_id, workflow_id):

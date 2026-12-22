@@ -45,4 +45,22 @@ describe("StringListInput", () => {
         fireEvent.click(screen.getByLabelText("Remove *.glb"));
         expect(onChange).toHaveBeenCalledWith(["*.obj"]);
     });
+
+    it("shows no remove control and disables Add and the input when disabled", () => {
+        const onChange = jest.fn();
+        render(
+            <StringListInput
+                value={["*.glb", "*.obj"]}
+                onChange={onChange}
+                ariaLabel="Add filter"
+                disabled
+            />
+        );
+        expect(screen.getByText("*.glb")).toBeInTheDocument();
+        expect(screen.queryByLabelText("Remove *.glb")).not.toBeInTheDocument();
+        expect(screen.getByText("Add")).toBeDisabled();
+        expect(screen.getByLabelText("Add filter")).toBeDisabled();
+        fireEvent.keyDown(screen.getByLabelText("Add filter"), { key: "Enter" });
+        expect(onChange).not.toHaveBeenCalled();
+    });
 });
