@@ -74,6 +74,18 @@ describe.each(TEMPLATES)("upload session functions (%s)", (name) => {
         expect(new Set(roles).size).toBe(3);
     });
 
+    test("the asset service may send the finaliser a cleanup message when it cancels sessions (S2-D8)", () => {
+        const asset = functionOf(synth, "handlers.assets.assetService.lambda_handler")!;
+        const variables = asset.properties.Environment.Variables;
+        expect(variables.UPLOAD_SESSIONS_ENABLED).toBe("true");
+        expect(variables.UPLOAD_SESSIONS_FINALISER_QUEUE_URL).toBeDefined();
+        const sends = statementsOf(synth, asset).filter((st) =>
+            actionsOf(st).includes("sqs:SendMessage")
+        );
+        expect(sends.length).toBeGreaterThan(0);
+        expect(sends.every((st) => !JSON.stringify(st.Resource).includes('"*"'))).toBe(true);
+    });
+
     test("the service carries the limits in its environment, the queue and the paging secret", () => {
         const variables = service.properties.Environment.Variables;
         const block = { ...Config.UPLOAD_SESSIONS_DEFAULTS };

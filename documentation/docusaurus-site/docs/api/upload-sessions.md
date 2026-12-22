@@ -43,7 +43,7 @@ File states are `PENDING`, `UPLOADED` (staged and verified), `MOVING`, `DONE`, `
 | `POST /uploads/sessions/{uploadId}/files/{fileId}/skip`       | Skip a file and abort its upload.                                                                                                                                                                      |
 | `POST /uploads/sessions/{uploadId}/files/{fileId}/complete`   | Complete one file from `ListParts`.                                                                                                                                                                    |
 | `POST /uploads/sessions/{uploadId}/files/{fileId}/parts/urls` | Part URLs for one file: `partNumbers`, or `fromPart` with `count`, or `missing`.                                                                                                                       |
-| `POST /uploads/sessions/{uploadId}/parts/urls`                | Part URLs for several small files.                                                                                                                                                                     |
+| `POST /uploads/sessions/{uploadId}/parts/urls`                | Part URLs for several small files, each by `partNumbers` or `missing`.                                                                                                                                 |
 
 ### Register files
 
@@ -54,6 +54,8 @@ Each file is checked for a blocked type, the database's extension rule, reserved
 `missing: true` reads `ListParts` and returns URLs for the parts S3 does not hold, or holds at the wrong size. A large file is read in pages of 1,000 parts; the response carries `nextToken` when more remain. The first call for a file creates its multipart upload; if S3 reports the upload gone (`NoSuchUpload`), the next call creates a new one and the file is uploaded again. A `FAILED` file is reopened by a part request, up to five attempts.
 
 In a session created with a `checksumAlgorithm` (`SHA-256` or `CRC32C`), each part request also carries `partChecksums`: the part number as a string key and the base64 checksum of that part's bytes as the value (32 bytes for SHA-256, 4 bytes for CRC32C, at most 1,000 entries). Each URL signs the `x-amz-checksum-sha256` (or `x-amz-checksum-crc32c`) header with that value. The client sends that header with the same value on the part `PUT`, and S3 refuses a part whose bytes do not match. A request without a valid checksum for a requested part answers `400` with `PART_CHECKSUM_REQUIRED` or `PART_CHECKSUM_INVALID`. In `missing` mode the server picks the parts, so the response lists the parts it has no checksum for in `checksumNeeded`; ask for those with `partNumbers`. The several-files route takes `partChecksums` inside each file entry. Sessions without a checksum algorithm ignore `partChecksums` and are unchanged.
+
+The several-files route also takes `missing: true` for a file (instead of `partNumbers`) and lists the first 25 parts S3 lacks for it (the entry carries `partsPresent`, `checksumNeeded` in a checksum session, and a `nextToken` to send back as the entry's `nextToken` when more are missing; a bad token fails that entry with `invalidToken`), so a client resuming a session of small files asks for up to 200 files in one call. The call counts as one `ListParts`-bearing call for the user and for the session however many files it names; the one-file route counts one per call. Each `missing` file costs one `ListParts` request, run on a pool inside the call within the 20 second time budget (about 1-2 seconds for 200 one-part files); a file the budget did not reach is listed in `pending` with the reason `timeBudget` or `retry`.
 
 ### Complete a file
 
@@ -67,6 +69,10 @@ Once a file is staged and verified, the finaliser moves it into the asset. Every
 -   **Temporary problems are retried.** A throttled or unavailable S3 request, or a file that cannot be read for the moment, is retried automatically (up to five attempts) and does not fail the file. Only when the attempts run out does the file fail.
 -   **Files over 5 GiB** are copied by the large object copy engine; smaller files are copied in one request. 5 GiB is the largest object a single S3 copy request can copy, and the same threshold the existing API upload uses, so a session adds no new limit. (The 1 GiB limit is another one: a file over 1 GiB, or over 1,000 parts, is completed in the background after you ask to complete it, and the call answers `202`.)
 -   **Notifications.** When the session ends with at least one file in the asset, the asset's subscribers get one email for the whole session, as they do after an upload, and a `uploadSession.completed` event is published once.
+
+## Asset archive and delete
+
+Archiving or permanently deleting an asset cancels its open sessions without waiting for S3: the call marks each session `CANCELLED` (reason `assetRemoved`) and sends it a cleanup message. The upload session finaliser aborts the multipart uploads and deletes the staged objects, retrying until clean, and the session head and its file items expire by time to live a few hours later. If the message cannot be sent the call cleans the session itself within five seconds.
 
 ## Compatibility
 

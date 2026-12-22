@@ -151,6 +151,9 @@ REGISTER_FILES_CAP = 200
 URLS_PER_CALL_DEFAULT = 500
 URLS_PER_CALL_CAP = 1000
 FILES_PER_URL_CALL_CAP = 200
+# missing mode on the several-files route: parts listed per file in one call (the route is for small files;
+# a file with more missing parts continues on the one-file route).
+MULTI_MISSING_PARTS_PER_FILE = 25
 FILE_LIST_PAGE_DEFAULT = 200
 FILE_LIST_PAGE_CAP = 500
 SESSION_LIST_PAGE_DEFAULT = 50
@@ -180,6 +183,9 @@ TTL_GRACE_DAYS = 7
 # Cancelled and skipped file items vanish (TTL) about an hour after the cancel; the stream function
 # then re-checks their S3 state.
 CANCELLED_ITEM_TTL_SECONDS = 3600
+# A session whose asset was removed keeps its head this long after the cancel, so the finaliser's cleanup
+# message finds it (it retries until the S3 state is clean); then DynamoDB removes the head.
+ASSET_REMOVED_HEAD_TTL_SECONDS = 6 * 3600
 # Open sessions are counted from the user's recent heads only: a session is never older than its
 # expiry, and a cancelled one only a day.
 OPEN_COUNT_PAGES_MAX = 20
@@ -1101,13 +1107,22 @@ def delete_file_items(files_table, session_id: str, deadline: float) -> Tuple[in
 
 
 def cancel_sessions_for_asset(uploads_table, files_table, s3, database_id: str, asset_id: str,
-                              deadline: float) -> Dict[str, int]:
+                              deadline: float, enqueue: Optional[Callable[[dict], bool]] = None) -> Dict[str, int]:
     """Cancel every session of an asset that an archive or a permanent delete removes (R9): mark an
     open one CANCELLED, abort its multipart uploads, delete its staged objects, then delete its file
     items. No session survives a deleted asset. Heads are found by asset on the uploads table's
     asset index. Bounded by ``deadline``; items it could not reach in time are cleaned by their time
-    to live and the stream cleanup function. Returns counts for the caller's log."""
+    to live and the stream cleanup function. Returns counts for the caller's log.
+
+    With ``enqueue`` (a function that sends one finaliser message and returns True when it was sent) the
+    call only marks each open session CANCELLED and sends it a ``cleanupCheck`` message: the finaliser
+    aborts its uploads and deletes its staged objects later and retries until clean, so an asset with
+    10,000 files is not held up by the S3 work (S2-D8). The head then lives
+    ``ASSET_REMOVED_HEAD_TTL_SECONDS`` more and the file items expire an hour after the finaliser cleans
+    them. A session whose message could not be sent is cleaned in the call, within ``deadline``, as
+    without ``enqueue``."""
     cancelled = 0
+    queued = 0
     cleaned_sessions = 0
     kwargs = {"IndexName": "AssetIdGSI", "KeyConditionExpression": Key("assetId").eq(asset_id),
               "FilterExpression": Attr(HEAD_MARKER).eq(True) & Attr("databaseId").eq(database_id)}
@@ -1118,19 +1133,31 @@ def cancel_sessions_for_asset(uploads_table, files_table, s3, database_id: str, 
         if "LastEvaluatedKey" not in response:
             break
         kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+    open_states = (SESSION_OPEN, SESSION_COMPLETING, SESSION_EXPIRING)
     for head in heads:
-        if head.get("status") in (SESSION_OPEN, SESSION_COMPLETING, SESSION_EXPIRING):
-            changed = set_head_status(uploads_table, head, SESSION_CANCELLED,
-                                      (SESSION_OPEN, SESSION_COMPLETING, SESSION_EXPIRING),
+        status = head.get("status")
+        if status in open_states:
+            changed = set_head_status(uploads_table, head, SESSION_CANCELLED, open_states,
                                       {"cancelledAt": iso(), "cancelledEpoch": now_epoch(),
                                        "cancelledReason": "assetRemoved"})
             if changed is not None:
                 cancelled += 1
+        if enqueue is not None:
+            if status not in open_states + (SESSION_CANCELLED,) or head.get("cleanupVerifiedAt"):
+                continue  # nothing in S3 to clean: the file items expire by time to live
+            if enqueue({"type": MESSAGE_CLEANUP_CHECK, "uploadId": head["uploadId"]}):
+                queued += 1
+                try:
+                    uploads_table.update_item(Key=head_key(head), UpdateExpression="SET expiresAt = :e",
+                                              ExpressionAttributeValues={":e": now_epoch() + ASSET_REMOVED_HEAD_TTL_SECONDS})
+                except ClientError:
+                    pass  # the head keeps its own expiry, only later than intended
+                continue
         _cleaned, failed, finished = cleanup_files(files_table, s3, head["uploadId"], FILE_CANCELLED, deadline)
         if finished and not failed:
             _deleted, items_done = delete_file_items(files_table, head["uploadId"], deadline)
             cleaned_sessions += 1 if items_done else 0
-    return {"sessions": len(heads), "cancelled": cancelled, "cleaned": cleaned_sessions}
+    return {"sessions": len(heads), "cancelled": cancelled, "cleaned": cleaned_sessions, "queued": queued}
 
 
 def chunks(items: List[Any], size: int) -> Iterator[List[Any]]:

@@ -166,7 +166,12 @@ class PartUrlsRequestModel(BaseModel, extra="ignore"):
 
 class FilePartsRequestModel(BaseModel, extra="ignore"):
     fileId: str
-    partNumbers: List[int] = Field(..., min_items=1, max_items=URLS_PER_CALL_CAP)
+    # Exactly one of partNumbers or missing: missing asks for the parts S3 lacks (first
+    # MULTI_MISSING_PARTS_PER_FILE of them).
+    partNumbers: Optional[List[int]] = Field(None, min_items=1, max_items=URLS_PER_CALL_CAP)
+    missing: Optional[bool] = None
+    # missing mode: the token an earlier answer for this file returned when it was cut short
+    nextToken: Optional[str] = Field(None, max_length=MAX_PAGINATION_TOKEN_LENGTH)
     partChecksums: Optional[Dict[int, str]] = None
 
     _file_id = validator("fileId", allow_reuse=True)(_check_file_id)
@@ -178,6 +183,12 @@ class FilePartsRequestModel(BaseModel, extra="ignore"):
             raise ValueError("partNumbers must be between 1 and 10000")
         return value
 
+    @root_validator(skip_on_failure=True)
+    def _one_mode(cls, values):
+        if bool(values.get("partNumbers")) == (values.get("missing") is True):
+            raise ValueError("Send exactly one of partNumbers or missing for each file")
+        return values
+
 
 class MultiFilePartUrlsRequestModel(BaseModel, extra="ignore"):
     """POST /uploads/sessions/{uploadId}/parts/urls: the part numbers of several (small) files."""
@@ -186,7 +197,7 @@ class MultiFilePartUrlsRequestModel(BaseModel, extra="ignore"):
 
     @root_validator(skip_on_failure=True)
     def _total(cls, values):
-        total = sum(len(entry.partNumbers) for entry in values.get("files", []))
+        total = sum(len(entry.partNumbers or []) for entry in values.get("files", []))
         if total > URLS_PER_CALL_CAP:
             raise ValueError("Too many part numbers in one request")
         ids = [entry.fileId for entry in values.get("files", [])]
