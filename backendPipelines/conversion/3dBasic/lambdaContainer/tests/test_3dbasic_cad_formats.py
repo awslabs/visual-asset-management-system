@@ -154,7 +154,7 @@ class TestTheSizeCheckRefusals:
         with pytest.raises(ValueError) as error:
             cad_formats.check_size("big.sldasm", ".sldasm", 900 * 1024 ** 2, 30 * 1024 ** 3, 4)
         text = str(error.value)
-        for part in ("big.sldasm", "900.0 MB", "native CAD (.sldasm)", "4 vCPU and 30 GiB", "Reduce the model's size"):
+        for part in ("big.sldasm", "900.0 MB (943,718,400 bytes)", "native CAD (.sldasm)", "4 vCPU and 30 GiB", "Reduce the model's size"):
             assert part in text
 
     def test_a_revit_file_over_2_gib_is_refused_at_any_memory(self):
@@ -189,3 +189,36 @@ class TestTheFailureMessages:
         text = cad_formats.refusal_text("p.rvt", ".rvt", 2 * 1024 ** 3 - 1, 1454 * 1024 ** 2, 16, 120)
         assert "under 2 GiB" in text and "p.rvt" in text
         assert "under 2 GiB" not in cad_formats.refusal_text("p.dwg", ".dwg", 5, 3, 16, 120)
+
+
+@pytest.mark.unit
+class TestTheRefusalNumbersAndTheDxfTimeCap:
+    def test_a_size_one_byte_over_the_limit_prints_a_different_number_than_the_limit(self):
+        # D4: both rounded to 2,181.1 MB and read as "2,181.1 MB, over the 2,181.1 MB limit".
+        limit = 2_287_070_085
+        text = cad_formats.refusal_text("d.sldprt", ".sldprt", limit + 1, limit, 16, 120)
+        assert "(2,287,070,086 bytes)" in text and "(2,287,070,085 bytes)" in text
+
+    def test_a_dwg_or_dxf_limit_is_the_time_cap_on_every_job_size(self):
+        # D6: the memory check alone admitted 522 MiB on 30 GiB and about 2.1 GiB on 120 GiB.
+        for memory_mib in (30 * 1024, 60 * 1024, 120 * 1024):
+            for extension in (".dxf", ".dwg"):
+                assert cad_formats.memory_limit_bytes(extension, memory_mib * 1024 ** 2) == \
+                    cad_formats.AUTOCAD_MAX_BYTES
+        assert cad_formats.AUTOCAD_MAX_BYTES == 250 * 1024 ** 2
+
+    def test_other_formats_keep_their_memory_limits(self):
+        usable = int(30 * 1024 * 1024 ** 2 * 0.9) - 1536 * 1024 ** 2
+        assert cad_formats.memory_limit_bytes(".sldprt", 30 * 1024 * 1024 ** 2) == usable // 50
+        assert cad_formats.memory_limit_bytes(".rvt", 30 * 1024 * 1024 ** 2) == usable // 75
+
+    def test_a_dxf_over_the_cap_is_refused_naming_the_cap_and_the_timeout(self):
+        with pytest.raises(ValueError) as error:
+            cad_formats.check_size("big.dxf", ".dxf", 300 * 1024 ** 2, 120 * 1024 ** 3, 16)
+        text = str(error.value)
+        for part in ("big.dxf", "250.0 MB", "whatever the job size", "15,300 second", "Split the drawing"):
+            assert part in text
+        assert "set by the job memory" not in text
+
+    def test_a_dxf_at_the_cap_is_admitted(self):
+        cad_formats.check_size("ok.dxf", ".dxf", cad_formats.AUTOCAD_MAX_BYTES, 120 * 1024 ** 3, 16)
