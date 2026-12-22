@@ -188,7 +188,7 @@ test.describe("Databases list", () => {
 
         await gotoFresh(page, "/#/databases");
         // The list pages: find the scratch database by filtering on its id, not on page 1.
-        const filter = page.getByRole("textbox", { name: /^Filter / }).first();
+        const filter = page.getByLabel("Filter databases");
         await expect(filter).toBeVisible({ timeout: 60_000 });
         await filter.fill(scratch.databaseId);
         const row = page.getByRole("row").filter({ hasText: scratch.databaseId });

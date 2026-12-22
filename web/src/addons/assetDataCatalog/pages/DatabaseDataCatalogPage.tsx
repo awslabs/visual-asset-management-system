@@ -72,6 +72,7 @@ const DatabaseDataCatalogPage: React.FC = () => {
         <Box padding={{ top: "m", horizontal: "l" }}>
             <SpaceBetween size="m">
                 <BreadcrumbGroup
+                    ariaLabel="Breadcrumbs"
                     items={
                         canOpenDatabaseAssets
                             ? [
