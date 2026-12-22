@@ -72,7 +72,7 @@ test.describe("Asset Data Catalog tab views", () => {
             timeout: 30_000,
         });
         await expect(page.getByText("Generation", { exact: true })).toBeVisible();
-        expect(errors()).toEqual([]);
+        expect(errors).toEqual([]);
     });
 
     test("Tables and Query stay closed, with the reason, until the catalog is ready", async ({
@@ -187,6 +187,10 @@ test.describe("Databases list", () => {
         );
 
         await gotoFresh(page, "/#/databases");
+        // The list pages: find the scratch database by filtering on its id, not on page 1.
+        const filter = page.getByRole("textbox", { name: /^Filter / }).first();
+        await expect(filter).toBeVisible({ timeout: 60_000 });
+        await filter.fill(scratch.databaseId);
         const row = page.getByRole("row").filter({ hasText: scratch.databaseId });
         await expect(row).toBeVisible({ timeout: 60_000 });
         const link = row.getByRole("link", { name: "Data Catalog" });

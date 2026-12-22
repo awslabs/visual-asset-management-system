@@ -61,7 +61,9 @@ test.describe("Asset Data Catalog database page", () => {
         test.skip(!(await pageAllowed(page, /data catalog/i)), "This role may not open the page");
         await expect(page.getByRole("heading", { level: 1, name: "Data Catalog" })).toBeVisible();
         // The breadcrumb names the database and the page, and the page says what it searches.
-        await expect(page.getByRole("navigation").first()).toContainText("Data Catalog");
+        await expect(page.getByRole("navigation", { name: /breadcrumb/i })).toContainText(
+            "Data Catalog"
+        );
         await expect(
             page.getByText(/Search the files of every asset in this database/)
         ).toBeVisible();
