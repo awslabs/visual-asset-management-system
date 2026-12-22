@@ -14,6 +14,7 @@ import fnmatch
 import json
 import logging
 import os
+import re
 import subprocess
 import shutil
 import tempfile
@@ -32,6 +33,10 @@ _MATCH_EVERYTHING_PATTERNS = ("*", "**", "*.*", "/*", "/**")
 _MAX_NAMED_TRANSFER_FAILURES = 5
 # The longest failure reason a transfer-failure message carries for one file.
 _MAX_TRANSFER_REASON_CHARS = 200
+# The start of an Amazon S3 XML error response, and a URL with its query string (group 1 is the URL
+# without it).
+_S3_ERROR_RESPONSE = re.compile(r"<\?xml|<Error\b", re.IGNORECASE)
+_URL_QUERY = re.compile(r"(https?://[^\s?#]*)[?#]\S*")
 
 # The Amazon CA bundle an operator may place in the extension's certs directory (see certs/README.md).
 _BUNDLED_CA_FILE = os.path.normpath(
@@ -147,10 +152,16 @@ def _is_open_allow_list(allow: Optional[List[str]]) -> bool:
 
 
 def _transfer_reason(value: Any) -> Optional[str]:
-    """A reported failure reason as one bounded line, or None when the report gives none."""
+    """A reported failure reason as one bounded line, or None when the report gives none.
+
+    vamscli releases before 2.7.1 report a refused download as ``Download failed with status <n>: <S3
+    error response>``, and the S3 response of an ``ExpiredToken`` refusal quotes the session token. The
+    reason keeps what comes before the response (``<?xml`` or ``<Error``) and drops the query string of
+    any URL, so neither a token nor a URL signature reaches the message or the log."""
     if not isinstance(value, str):
         return None
-    text = " ".join(value.split())
+    text = _S3_ERROR_RESPONSE.split(" ".join(value.split()), 1)[0]
+    text = _URL_QUERY.sub(r"\1", text).rstrip(" :")
     if not text:
         return None
     if len(text) > _MAX_TRANSFER_REASON_CHARS:
