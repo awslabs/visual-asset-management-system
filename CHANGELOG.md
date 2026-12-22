@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
+-   **Web** The Asset Metadata section of the asset page shows only on the File Manager tab and is hidden on the other tabs; unsaved edits are kept when you switch tabs. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **CDK** The Amazon SNS topic policy that carries Amazon S3 events of an external asset bucket with a configured `bucketAccountId` lets the S3 service principal publish only for that bucket and that account (`aws:SourceArn` and `aws:SourceAccount`). S3 events of an external bucket reach VAMS only when its `bucketAccountId` names the account that owns the bucket.
 -   **Backend** A bucket registration without a `bucketRegion` is routed by the Region Amazon S3 reports for the bucket (`x-amz-bucket-region`, cached for ten minutes; a failed read is retried after 30 seconds and is never remembered as the deployment Region), so presigned URLs of a bucket outside the deployment Region work. A stored `bucketRegion` is used as it is and is not checked against S3.
 -   **CDK** The EKS cluster creation role of the RapidPipeline EKS pipeline may create service-linked roles only for `eks.amazonaws.com` and `eks-nodegroup.amazonaws.com` (`iam:AWSServiceName`, the same names in every partition); the PassRole statements are unchanged.

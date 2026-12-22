@@ -105,6 +105,12 @@ interface TabbedContainerProps {
     requestedTabId?: string | null;
     /** Called when the user picks a tab, so the page can keep `?tab=` in step. */
     onTabChange?: (tabId: string) => void;
+    /**
+     * Called with the tab that is actually showing, on mount and whenever it changes (a pick, a
+     * `?tab=` deep link, or a lane tab that resolves or disappears). The page uses it to show
+     * content that belongs to the File Manager tab only.
+     */
+    onActiveTabChange?: (tabId: string) => void;
     /** Called after a version is created, reverted to, edited, archived or unarchived. */
     onVersionsChanged?: () => void;
 }
@@ -118,6 +124,7 @@ export const TabbedContainer: React.FC<TabbedContainerProps> = ({
     onSelectedPathChange,
     requestedTabId,
     onTabChange,
+    onActiveTabChange,
     onVersionsChanged,
 }) => {
     // The feature switches are applied before the app renders, so one reading per mount is enough.
@@ -159,6 +166,12 @@ export const TabbedContainer: React.FC<TabbedContainerProps> = ({
         // Runs when the visible lane tabs change; the requested id alone is the effect above.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [laneTabIds]);
+
+    useEffect(() => {
+        onActiveTabChange?.(activeTabId);
+        // The callback is a notification; only a change of the active tab reports.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTabId]);
 
     return (
         <ErrorBoundary componentName="Tabbed Container">
