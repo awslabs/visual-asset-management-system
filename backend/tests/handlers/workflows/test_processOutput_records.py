@@ -7,15 +7,6 @@ import types
 import pytest
 from unittest.mock import MagicMock
 
-# models.assetsV3 fails to import under Python 3.13 due to a pre-existing,
-# unrelated Pydantic v1 regex incompatibility. The handler only needs
-# AssetUploadTableModel inside create_external_upload_record, which is not
-# exercised by these unit tests. Stub the module before importing the handler.
-if "models.assetsV3" not in sys.modules:
-    _assetsv3_stub = types.ModuleType("models.assetsV3")
-    _assetsv3_stub.AssetUploadTableModel = MagicMock()
-    sys.modules["models.assetsV3"] = _assetsv3_stub
-
 os.environ.setdefault("S3_ASSET_BUCKETS_STORAGE_TABLE_NAME", "t-buckets")
 os.environ.setdefault("METADATA_SERVICE_LAMBDA_FUNCTION_NAME", "t-md")
 os.environ.setdefault("FILE_UPLOAD_LAMBDA_FUNCTION_NAME", "t-fu")
@@ -26,6 +17,10 @@ os.environ.setdefault("DATABASE_STORAGE_TABLE_NAME", "t-db")
 # can import, but this module pins its own name and asserts on it, so it must override before the
 # processWorkflowExecutionOutput handler resolves its tables at import below.
 os.environ["WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME"] = "t-exec-v2"
+os.environ.setdefault("WORKFLOW_STORAGE_TABLE_V2_NAME", "t-wf-v2")
+os.environ.setdefault("WORKFLOW_EXECUTION_INPUTS_STORAGE_TABLE_NAME", "t-wf-inputs")
+os.environ.setdefault("WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE_NAME", "t-wf-locks")
+os.environ.setdefault("WORKFLOW_EXECUTION_CONFIGURATION_STORAGE_TABLE_NAME", "t-wf-cfg")
 os.environ.setdefault("PIPELINE_EXECUTIONS_STORAGE_TABLE_NAME", "t-pexec")
 os.environ.setdefault("PIPELINE_EXECUTION_OUTPUT_FILES_STORAGE_TABLE_NAME", "t-of")
 os.environ.setdefault("PIPELINE_EXECUTION_OUTPUT_METADATA_STORAGE_TABLE_NAME", "t-om")

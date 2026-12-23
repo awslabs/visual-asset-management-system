@@ -470,6 +470,11 @@ def validateUnallowedFileExtensionAndContentType(keyPath, contentType):
     return True
 
 
+def unallowedFileExtension(keyPath):
+    """Mock: no key carries an unallowed extension, as the validator above allows every key."""
+    return ""
+
+
 def _real_constant(name):
     """Read a string constant from the real common/s3.py source, so a change to the text is seen here."""
     import ast
