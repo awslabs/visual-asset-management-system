@@ -21,25 +21,26 @@ Search the asset index with general text search, advanced filters, metadata sear
 vamscli search assets [OPTIONS]
 ```
 
-| Option                                 | Type    | Required | Description                                                                |
-| -------------------------------------- | ------- | -------- | -------------------------------------------------------------------------- |
-| `-q`, `--query`                        | TEXT    | No       | General text search query                                                  |
-| `--metadata-query`                     | TEXT    | No       | Metadata search query in `field:value` format; supports `AND`/`OR`         |
-| `--metadata-mode`                      | CHOICE  | No       | Metadata search scope: `key`, `value`, or `both` (default `both`)          |
-| `--include-metadata` / `--no-metadata` | Flag    | No       | Include metadata fields in the general search (default: include)           |
-| `--explain-results`                    | Flag    | No       | Include match explanations in results                                      |
-| `--sort-field`                         | TEXT    | No       | Field to sort by (for example, `str_assetname`); omit to sort by `_score`  |
-| `--sort-desc`                          | Flag    | No       | Sort descending (default is ascending when `--sort-field` is set)          |
-| `--from`                               | INTEGER | No       | Pagination start offset (default: 0)                                       |
-| `--size`                               | INTEGER | No       | Results per page (default: 100, max: 2000)                                 |
-| `--filters`                            | TEXT    | No       | Advanced filters in query string or JSON array format                      |
-| `--include-archived`                   | Flag    | No       | Include archived assets                                                    |
-| `--geo-point`                          | TEXT    | No       | Geo point filter: `lat,lon` or `lat,lon,radiusMeters`                      |
-| `--geo-bbox`                           | TEXT    | No       | Geo bounding box: `topLeftLat,topLeftLon,bottomRightLat,bottomRightLon`    |
-| `--geo-geojson`                        | PATH    | No       | Path to a GeoJSON file (Geometry, Feature, or FeatureCollection)           |
-| `--geo-relation`                       | CHOICE  | No       | Spatial relation: `intersects` (default), `within`, `contains`, `disjoint` |
-| `--output-format`                      | CHOICE  | No       | `table` (default), `json`, or `csv`                                        |
-| `--json-output`                        | Flag    | No       | Output the raw API response as JSON                                        |
+| Option                                 | Type    | Required | Description                                                                      |
+| -------------------------------------- | ------- | -------- | -------------------------------------------------------------------------------- |
+| `-q`, `--query`                        | TEXT    | No       | General text search query                                                        |
+| `--metadata-query`                     | TEXT    | No       | Metadata search query in `field:value` format; supports `AND`/`OR`               |
+| `--metadata-mode`                      | CHOICE  | No       | Metadata search scope: `key`, `value`, or `both` (default `both`)                |
+| `--include-metadata` / `--no-metadata` | Flag    | No       | Include metadata fields in the general search (default: include)                 |
+| `--explain-results`                    | Flag    | No       | Include match explanations in results                                            |
+| `--sort-field`                         | TEXT    | No       | Field to sort by (for example, `str_assetname`); omit to sort by `_score`        |
+| `--sort-desc`                          | Flag    | No       | Sort descending (default is ascending when `--sort-field` is set)                |
+| `--from`                               | INTEGER | No       | Pagination start offset (default: 0)                                             |
+| `--size`                               | INTEGER | No       | Results per page (default: 100, max: 2000)                                       |
+| `--filters`                            | TEXT    | No       | Advanced filters in query string or JSON array format                            |
+| `--include-archived`                   | Flag    | No       | Include archived assets                                                          |
+| `--geo-point`                          | TEXT    | No       | Geo point filter: `lat,lon` or `lat,lon,radiusMeters`                            |
+| `--geo-bbox`                           | TEXT    | No       | Geo bounding box: `topLeftLat,topLeftLon,bottomRightLat,bottomRightLon`          |
+| `--geo-geojson`                        | PATH    | No       | Path to a GeoJSON file (Geometry, Feature, or FeatureCollection)                 |
+| `--geo-relation`                       | CHOICE  | No       | Spatial relation: `intersects` (default), `within`, `contains`, `disjoint`       |
+| `--capability`                         | TEXT    | No       | Only assets that carry this capability id; repeat for more (any of them matches) |
+| `--output-format`                      | CHOICE  | No       | `table` (default), `json`, or `csv`                                              |
+| `--json-output`                        | Flag    | No       | Output the raw API response as JSON                                              |
 
 :::note
 `--output-format json` and `--json-output` are equivalent: both emit the raw API response. Use `--output-format csv` to write comma-separated rows to standard output, suitable for redirecting to a file.
@@ -69,6 +70,16 @@ Identifier fields such as `str_databaseid` are analyzed text: the index splits a
 --filters '[{"query_string": {"query": "str_assettype.keyword:\"3d-model\""}}]'
 --filters '[{"query_string": {"query": "bool_has_asset_children:true"}}]'
 --filters '[{"query_string": {"query": "str_assettype.keyword:\"3d-model\""}}, {"query_string": {"query": "bool_isdistributable:true"}}]'
+```
+
+### Capability filter
+
+`--capability <id>` keeps the assets that carry the capability. Repeat it to match any of several ids: `--capability alphaCap --capability betaCap` finds an asset with either one. The id shape (a lower-case letter, then 2 to 63 letters or digits), repeats and the 32-id limit are checked before the request is sent. The server refuses an id that the deployment's capability registry does not know with `Invalid search parameters: A requested capability is not available in this deployment.`; it accepts a retired id, so an asset that still carries one can be found. The capability list is indexed on assets only, so `search simple --capability` with `--entity-types file` returns nothing, and `search files` has no `--capability` option. The table and CSV output add a `list_assetcapabilities` column when a returned asset carries capabilities; `--json-output` returns the hit unchanged, with the list in `_source`. The ids an asset can carry are listed by `vamscli` in the asset details and by `GET /secure-config`.
+
+```bash
+vamscli search assets --capability alphaCap
+vamscli search assets -q "pump" --capability alphaCap --capability betaCap --json-output
+vamscli search simple --capability alphaCap --entity-types asset -d my-database
 ```
 
 ### Metadata search
@@ -191,28 +202,29 @@ Simplified search interface with user-friendly parameters. Resolves to a single 
 vamscli search simple [OPTIONS]
 ```
 
-| Option               | Type    | Required | Description                                                                |
-| -------------------- | ------- | -------- | -------------------------------------------------------------------------- |
-| `-q`, `--query`      | TEXT    | No       | General keyword search                                                     |
-| `--asset-name`       | TEXT    | No       | Search by asset name                                                       |
-| `--asset-id`         | TEXT    | No       | Search by asset ID                                                         |
-| `--asset-type`       | TEXT    | No       | Filter by asset type                                                       |
-| `--file-key`         | TEXT    | No       | Search by file key                                                         |
-| `--file-ext`         | TEXT    | No       | Filter by file extension                                                   |
-| `-d`, `--database`   | TEXT    | No       | Filter by database ID                                                      |
-| `--tags`             | TEXT    | No       | Filter by tags (comma-separated)                                           |
-| `--metadata-key`     | TEXT    | No       | Search metadata field names                                                |
-| `--metadata-value`   | TEXT    | No       | Search metadata field values; a value in double quotes is matched exactly  |
-| `--entity-types`     | TEXT    | No       | Entity types to search: `asset`, `file`, or `asset,file` (comma-separated) |
-| `--include-archived` | Flag    | No       | Include archived items                                                     |
-| `--geo-point`        | TEXT    | No       | Geo point filter: `lat,lon` or `lat,lon,radiusMeters`                      |
-| `--geo-bbox`         | TEXT    | No       | Geo bounding box: `topLeftLat,topLeftLon,bottomRightLat,bottomRightLon`    |
-| `--geo-geojson`      | PATH    | No       | Path to a GeoJSON file (Geometry, Feature, or FeatureCollection)           |
-| `--geo-relation`     | CHOICE  | No       | Spatial relation: `intersects` (default), `within`, `contains`, `disjoint` |
-| `--from`             | INTEGER | No       | Pagination start offset (default: 0)                                       |
-| `--size`             | INTEGER | No       | Results per page (default: 100, max: 2000)                                 |
-| `--output-format`    | CHOICE  | No       | `table` (default), `json`, or `csv`                                        |
-| `--json-output`      | Flag    | No       | Output the raw API response as JSON                                        |
+| Option               | Type    | Required | Description                                                                                               |
+| -------------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------- |
+| `-q`, `--query`      | TEXT    | No       | General keyword search                                                                                    |
+| `--asset-name`       | TEXT    | No       | Search by asset name                                                                                      |
+| `--asset-id`         | TEXT    | No       | Search by asset ID                                                                                        |
+| `--asset-type`       | TEXT    | No       | Filter by asset type                                                                                      |
+| `--file-key`         | TEXT    | No       | Search by file key                                                                                        |
+| `--file-ext`         | TEXT    | No       | Filter by file extension                                                                                  |
+| `-d`, `--database`   | TEXT    | No       | Filter by database ID                                                                                     |
+| `--tags`             | TEXT    | No       | Filter by tags (comma-separated)                                                                          |
+| `--metadata-key`     | TEXT    | No       | Search metadata field names                                                                               |
+| `--metadata-value`   | TEXT    | No       | Search metadata field values; a value in double quotes is matched exactly                                 |
+| `--entity-types`     | TEXT    | No       | Entity types to search: `asset`, `file`, or `asset,file` (comma-separated)                                |
+| `--include-archived` | Flag    | No       | Include archived items                                                                                    |
+| `--geo-point`        | TEXT    | No       | Geo point filter: `lat,lon` or `lat,lon,radiusMeters`                                                     |
+| `--geo-bbox`         | TEXT    | No       | Geo bounding box: `topLeftLat,topLeftLon,bottomRightLat,bottomRightLon`                                   |
+| `--geo-geojson`      | PATH    | No       | Path to a GeoJSON file (Geometry, Feature, or FeatureCollection)                                          |
+| `--geo-relation`     | CHOICE  | No       | Spatial relation: `intersects` (default), `within`, `contains`, `disjoint`                                |
+| `--capability`       | TEXT    | No       | Only assets that carry this capability id; repeat for more (any of them matches). Returns no file records |
+| `--from`             | INTEGER | No       | Pagination start offset (default: 0)                                                                      |
+| `--size`             | INTEGER | No       | Results per page (default: 100, max: 2000)                                                                |
+| `--output-format`    | CHOICE  | No       | `table` (default), `json`, or `csv`                                                                       |
+| `--json-output`      | Flag    | No       | Output the raw API response as JSON                                                                       |
 
 :::note
 `--entity-types` accepts only `asset` and `file`; any other value is rejected as invalid parameters. When omitted, both indexes are searched.
@@ -319,7 +331,7 @@ Field names follow type-prefixed conventions. Use `search mapping` to enumerate 
 | `num_*`           | Numeric   | `num_filesize` (file index)                                                                                    |
 | `date_*`          | Date      | `date_lastmodified`                                                                                            |
 | `bool_*`          | Boolean   | `bool_isdistributable`, `bool_archived`                                                                        |
-| `list_*`          | List      | `list_tags`                                                                                                    |
+| `list_*`          | List      | `list_tags`; `list_assetcapabilities` (asset index only)                                                       |
 | `MD_`             | Metadata  | One `flat_object` holding every metadata key, on both indexes                                                  |
 | `AB_`             | Attribute | One `flat_object` holding every file attribute, file index only                                                |
 | `geo_MD_location` | geo_shape | Derived from `location` or `latitude` / `longitude` / `altitude` metadata                                      |
