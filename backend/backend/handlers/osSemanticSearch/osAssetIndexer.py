@@ -568,6 +568,12 @@ def build_asset_document(request: AssetIndexRequest, asset_details: Dict[str, An
         bool_archived=is_archived
     )
     
+    # The capability ids the asset row stores (#3001), sorted. Left unset when there are none, so the
+    # field is absent from the document and "has capability X" is false for it.
+    capability_ids = sorted(set(asset_details.get('assetCapabilities') or []))
+    if capability_ids:
+        doc.list_assetcapabilities = capability_ids
+
     # Add version information
     if version_info:
         version_id = version_info.get('versionId')

@@ -9,6 +9,7 @@ from pydantic import Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
 from common.validators import validate
 from common.searchTerms import count_search_terms, validate_term_count
+from common.assetCapabilities import MAX_CAPABILITIES_PER_LIST, validate_capability_id_list
 from models.metadata import _validate_geojson_value, _validate_lon_lat
 from customLogging.logger import safeLogger
 
@@ -191,6 +192,9 @@ class SimpleSearchRequestModel(BaseModel, extra='ignore'):
     databaseId: Optional[str] = Field(None, max_length=1000, description="Filter by database ID")
     tags: Optional[List[str]] = Field(None, max_items=MAX_SEARCH_TAGS, description="Search by tags")
 
+    # Asset capability filter (#3001): an asset carries at least one of these registry ids (any-of)
+    assetCapabilities: Optional[List[str]] = Field(None, max_items=MAX_CAPABILITIES_PER_LIST, description="Return only assets that carry at least one of these capability ids")
+
     # Metadata search parameters
     metadataKey: Optional[str] = Field(None, max_length=1000, description="Search metadata field names")
     metadataValue: Optional[str] = Field(None, max_length=MAX_SEARCH_TEXT_LENGTH, description="Search metadata field values")
@@ -211,6 +215,11 @@ class SimpleSearchRequestModel(BaseModel, extra='ignore'):
         if v:
             validate_term_count(count_search_terms(v))
         return v
+
+    @validator('assetCapabilities')
+    def validate_asset_capabilities(cls, v):
+        """Each id has the registry id shape and none repeats (the registry itself is checked by the handler)"""
+        return validate_capability_id_list(v)
 
     @root_validator(skip_on_failure=True)
     def validate_simple_search_request(cls, values):
@@ -357,6 +366,9 @@ class SearchRequestModel(BaseModel, extra='ignore'):
     # Geospatial filter against the geo_MD_location field
     geoSearch: Optional[GeoSearchModel] = None
 
+    # Asset capability filter (#3001): an asset carries at least one of these registry ids (any-of)
+    assetCapabilities: Optional[List[str]] = Field(None, max_items=MAX_CAPABILITIES_PER_LIST)
+
     # Pagination (using from/size for compatibility)
     from_: Optional[int] = Field(None, alias="from", ge=0, le=10000)
     size: Optional[int] = Field(None, ge=1, le=2000)
@@ -367,6 +379,11 @@ class SearchRequestModel(BaseModel, extra='ignore'):
         if v:
             validate_term_count(count_search_terms(v))
         return v
+
+    @validator('assetCapabilities')
+    def validate_asset_capabilities(cls, v):
+        """Each id has the registry id shape and none repeats (the registry itself is checked by the handler)"""
+        return validate_capability_id_list(v)
 
     @root_validator(skip_on_failure=True)
     def validate_search_request(cls, values):
@@ -435,6 +452,7 @@ class SearchHitSourceModel(BaseModel, extra='allow'):
     str_assettype: Optional[str] = None
     str_fileext: Optional[str] = None
     list_tags: Optional[List[str]] = []
+    list_assetcapabilities: Optional[List[str]] = None  # Capability ids of an asset record (asset index only)
     bool_isdistributable: Optional[bool] = None
     date_lastmodified: Optional[str] = None
     num_filesize: Optional[int] = None  # S3 file size in bytes
