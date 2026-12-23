@@ -119,6 +119,10 @@ class Bundle:
     # `vams-iam-role-bundle.json` sidecar of the same synth (VAMS 2.8.0 and later); empty when the sidecar is absent or not usable.
     passed_roles: dict = field(default_factory=dict)
     sidecar: str = "absent"  # absent | used | ignored: <reason>
+    # Construct path of a role whose trust names another VAMS role -> the construct path of that trusted role, from the
+    # sidecar's `trustedRoles` (VAMS 2.8.0 and later: the bucket validation canary trusts the validation function's role).
+    # Read only from a complete sidecar of this synth, like `passed_roles`.
+    trusted_roles: dict = field(default_factory=dict)
     # Construct path of a role -> the tags the sidecar says the pre-created role must carry (VAMS 2.8.0 and later: the
     # run-time bucket access tags and vams:stackname). Read whenever the sidecar is of this synth, complete or not.
     role_tags: dict = field(default_factory=dict)
@@ -370,4 +374,8 @@ def _read_sidecar(directory: Path, bundle: Bundle) -> None:
             if isinstance(entry, dict) and isinstance(entry.get("passedBy"), str) and isinstance(entry.get("statementIndex"), int):
                 target = entry.get("passedRolePath")
                 bundle.passed_roles[(entry["passedBy"], entry["statementIndex"])] = target if isinstance(target, str) else None
+        trusted = data.get("trustedRoles", [])
+        for entry in trusted if isinstance(trusted, list) else []:
+            if isinstance(entry, dict) and isinstance(entry.get("trustingRolePath"), str) and isinstance(entry.get("trustedRolePath"), str):
+                bundle.trusted_roles[entry["trustingRolePath"]] = entry["trustedRolePath"]
         bundle.sidecar = "used"

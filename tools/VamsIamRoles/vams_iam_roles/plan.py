@@ -142,6 +142,34 @@ def resolve_passed_roles(role, bundle: Bundle, names: dict, partition: str):
     return resolved, pending
 
 
+def name_trusted_role(role_path: str, trust: list, bundle: Bundle, names: dict, partition: str) -> list:
+    """Name the VAMS role a discovery report's trust names with no role name, when the sidecar identifies it.
+
+    A role whose trust is `Principal.AWS` = another VAMS role (the bucket validation canary trusts the validation
+    function's role) shows that principal as `arn:<partition>:iam::<account>:role` in the discovery report: the trusted
+    role has no name yet. When the sidecar of the same synth names the trusted role (`trustedRoles`) and this plan assigns
+    it a name, the ARN of the resolved trust is completed with that name, so the trust stays one exact same-account role
+    ARN. Anything else is left as it is, and the trust guard refuses it.
+    """
+    target = bundle.trusted_roles.get(role_path)
+    if target is None or target not in names:
+        return trust
+    arn = f"arn:{partition}:iam::{bundle.account}:role/{names[target]}"
+
+    def name(value):
+        return arn if isinstance(value, str) and NAMELESS_ROLE_ARN.match(value) else value
+
+    out = []
+    for stmt in trust:
+        principal = stmt.get("Principal") if isinstance(stmt, dict) else None
+        if isinstance(principal, dict) and "AWS" in principal:
+            values = principal["AWS"]
+            principal = dict(principal, AWS=[name(v) for v in values] if isinstance(values, list) else name(values))
+            stmt = dict(stmt, Principal=principal)
+        out.append(stmt)
+    return out
+
+
 def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
     partition = partition_for_region(bundle.primary_stack.region, options.partition)
     validate_options(options, partition, bundle.account)
@@ -187,6 +215,8 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
         seen_names[name] = report_role.path
         own_placeholders: list[dict] = []
         trust = resolver.resolve_trust(report_role, own_placeholders)
+        if not options.mapped_report:
+            trust = name_trusted_role(report_role.path, trust, bundle, planned_names, partition)
         statements = resolver.resolve_statements(report_role)
         managed = sorted({resolver.string(a, report_role.path, report_role.path) for a in report_role.managed_policy_arns})
         stack = bundle.stack_for(report_role.path)

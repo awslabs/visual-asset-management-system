@@ -23,6 +23,7 @@ import {
 } from "../helper/security";
 import * as Config from "../../config/config";
 import { RESOURCE_PARAM_KEYS } from "../../common/resourceParamKeys";
+import { recordTrustedRole } from "../helper/iamRoleBundle";
 
 /**
  * The routes the bucket registration service serves (backend common/apiRoutes.py BUCKET_ROUTES, one
@@ -240,6 +241,9 @@ export function buildBucketValidationFunction(
             "VAMS bucket validation canary: no permissions and no access tags; a read it is allowed " +
             "shows a bucket or key policy that admits every principal of the account",
     });
+    // With pre-created roles the bundle names the trusted role, so `vams-iam-roles` writes the
+    // validation role's planned name into the canary's trust (one exact same-account role ARN).
+    recordTrustedRole(canaryRole, fun.role);
     fun.addEnvironment(BUCKET_VALIDATION_CANARY_ROLE_ENV, canaryRole.roleArn);
     fun.addToRolePolicy(
         new iam.PolicyStatement({

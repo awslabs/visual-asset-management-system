@@ -16,7 +16,10 @@
  * - pins: the asset create function writes, the download function reads, the validation function writes, the
  *   validation canary role carries no tag;
  * - both steps (discovery and mapped) carry the same tags; the bundle stays complete.
- * - `vams-iam-roles plan` on each step's files exits 0 and puts the same tags on the same roles of its plan.
+ * - `vams-iam-roles plan` on each step's files exits 0 and puts the same tags on the same roles of its plan;
+ * - both steps name the validation role as the role the canary trusts (`trustedRoles`), and the discovery plan writes
+ *   the validation role's planned ARN into the canary's trust, so it passes the trust guard;
+ * - with other Regions, the cross-Region forwarding role is in both steps' bundles and plans (service principal trust).
  * With the switch off no role in the bundle carries tags.
  */
 
@@ -216,14 +219,45 @@ describe("switch on, pre-created roles", () => {
         }
     );
 
-    // TEMPORARY-TEST: the discovery plan is refused by the trust guard (exit 5): the validation canary role trusts the
-    // validation function's role, which has no name before the mapped report, so its trust principal is a nameless
-    // role ARN. Putting the canary into the bundle with the validation role's planned name is the next step of #1735;
-    // turn this back into a plain test then.
-    (PYTHON ? test.failing : test.skip)(
+    testWithPython(
         "the tool's plan of the discovery step puts the bundle's tags on the same roles",
         () => {
             expectPlanCarriesTheTags(discoverySynth, discovery, false);
+        }
+    );
+
+    test("both steps name the validation role as the role the canary trusts", () => {
+        for (const bundle of [discovery, mapped]) {
+            const entries = (bundle.trustedRoles ?? []).filter((t) =>
+                /\/bucketValidationCanaryRole$/.test(t.trustingRolePath)
+            );
+            expect(entries.map((t) => t.trustedRolePath.replace(/.*\//, ""))).toEqual([
+                "ServiceRole",
+            ]);
+            expect(entries[0].trustedRolePath).toMatch(/\/bucketValidation\/ServiceRole$/);
+            expect(entries[0].mappedName).toBe(
+                bundle === mapped ? precreatedName(entries[0].trustedRolePath) : null
+            );
+        }
+    });
+
+    testWithPython(
+        "the discovery plan's canary trust is the validation role's planned ARN, exactly",
+        () => {
+            const run = planWithTool(discoverySynth, false);
+            expect([run.status, run.status === 0 ? "" : run.output.slice(0, 3000)]).toEqual([
+                0,
+                "",
+            ]);
+            const roles = run.plan.roles as any[];
+            const canary = roles.find((r) => /\/bucketValidationCanaryRole$/.test(r.path));
+            const validation = roles.find((r) => /\/bucketValidation\/ServiceRole$/.test(r.path));
+            const statements = canary.trust.Statement as any[];
+            expect(statements.map((st) => st.Principal)).toEqual([
+                {
+                    AWS: `arn:${run.plan.generatedFrom.partition}:iam::${run.plan.generatedFrom.account}:role/${validation.name}`,
+                },
+            ]);
         }
     );
 
@@ -231,6 +265,77 @@ describe("switch on, pre-created roles", () => {
         const tagsByPath = (bundle: IamRoleBundle) =>
             Object.fromEntries(taggedOf(bundle).map((r) => [r.path, r.tags]));
         expect(tagsByPath(mapped)).toEqual(tagsByPath(discovery));
+    });
+});
+
+describe("switch on with other Regions, pre-created roles", () => {
+    // The cross-Region stack's forwarding role (Amazon S3 events of another Region to the deployment Region's bus) is
+    // a role of the report like any other: listed in both steps, and planned with its service principal trust.
+    const FORWARD = /\/RuntimeBucketEventsForwardRole$/;
+    let discoverySynth: SynthResult;
+    let mappedSynth: SynthResult;
+
+    const withRegions = (generateReportOnly: boolean, precreatedRoles: Record<string, string>) =>
+        synthTemplate("commercial", {
+            mutate: (c) => {
+                c.app.assetBuckets.runtimeRegistration = {
+                    enabled: true,
+                    regions: ["us-west-2"],
+                    maxBuckets: 25,
+                };
+                c.app.iamRoleConfig = {
+                    ...(c.app.iamRoleConfig ?? {}),
+                    useCustomVamsStackRoles: true,
+                };
+                c.iamRoleCustomizationJSON = {
+                    vamsStacks: { generateReportOnly, precreatedRoles },
+                };
+            },
+            mutateKey: `runtimeBucketBundleTags-regions-${
+                generateReportOnly ? "report" : "prevent"
+            }`,
+            context: CLI_CONTEXT,
+        });
+
+    beforeAll(() => {
+        discoverySynth = withRegions(true, {});
+        const mapping: Record<string, string> = {};
+        for (const role of discoverySynth.policyReport?.roles ?? []) {
+            if (role.missing)
+                mapping[role.roleConstructPath] = precreatedName(role.roleConstructPath);
+        }
+        mappedSynth = withRegions(false, mapping);
+    });
+
+    test("both steps list the forwarding role in a complete bundle", () => {
+        for (const synth of [discoverySynth, mappedSynth]) {
+            const bundle = synth.iamRoleBundle!;
+            expect([bundle.status, bundle.partialReasons]).toEqual(["complete", []]);
+            const forward = bundle.roles.filter((r) => FORWARD.test(r.path));
+            expect(forward.map((r) => r.status)).toEqual([
+                synth === discoverySynth ? "to-create" : "mapped",
+            ]);
+            // It reaches no asset bucket, so it carries no access tag.
+            expect(forward[0].tags).toBeUndefined();
+        }
+    });
+
+    testWithPython("the tool plans the forwarding role in both steps", () => {
+        for (const [synth, isMapped] of [
+            [discoverySynth, false],
+            [mappedSynth, true],
+        ] as Array<[SynthResult, boolean]>) {
+            const run = planWithTool(synth, isMapped);
+            expect([run.status, run.status === 0 ? "" : run.output.slice(0, 3000)]).toEqual([
+                0,
+                "",
+            ]);
+            const forward = (run.plan.roles as any[]).filter((r) => FORWARD.test(r.path));
+            expect(forward.length).toBe(1);
+            expect((forward[0].trust.Statement as any[]).map((st) => st.Principal.Service)).toEqual(
+                ["events.amazonaws.com"]
+            );
+        }
     });
 });
 

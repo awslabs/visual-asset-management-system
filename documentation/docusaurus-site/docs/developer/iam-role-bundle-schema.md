@@ -95,6 +95,14 @@ A tool that reads the bundle accepts it only when `schemaVersion` is a version t
 | `passedRolePath` | Construct path of the passed role, or `null` when it cannot be named (discovery mode, and the role is not one VAMS records). The statement then lists `passed-role-unidentified`. |
 | `mappedName`     | The name the passed role is mapped to, or `null`.                                                                                                                                 |
 
+`trustedRoles[]` (VAMS 2.8.0 and later; present only when there is an entry, an optional field added in schema 1) has one entry per role whose trust names another VAMS role as its principal, sorted by `trustingRolePath`. With `app.assetBuckets.runtimeRegistration.enabled` the bucket validation canary role trusts the validation function's role. A discovery report writes that principal as `arn:<partition>:iam::<account>:role` with no name; `vams-iam-roles plan` writes the trusted role's planned name into the trust, so the trust stays one exact role ARN of the account:
+
+| Field              | Meaning                                                    |
+| ------------------ | ---------------------------------------------------------- |
+| `trustingRolePath` | Construct path of the role whose trust names another role. |
+| `trustedRolePath`  | Construct path of the role the trust names.                |
+| `mappedName`       | The name the trusted role is mapped to, or `null`.         |
+
 `statements[]` has one entry per identity-policy statement of each role, sorted by `rolePath` and `index` (the index in the report's `identityPolicyStatements`):
 
 | Field          | Meaning                                                                                                                                                                                                                                                                                    |

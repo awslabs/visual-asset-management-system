@@ -111,6 +111,19 @@ export interface BundlePassedRole {
     mappedName: string | null;
 }
 
+/**
+ * A role whose trust names another VAMS role (`Principal.AWS` = that role's ARN). In a discovery report
+ * the trusted role has no name yet (`arn:<partition>:iam::<account>:role`), so the trust guard of
+ * `vams-iam-roles` cannot accept it; this entry tells the tool which role it is, and the tool writes that
+ * role's planned name into the trust (#1735: the bucket validation canary trusts the validation
+ * function's role).
+ */
+export interface BundleTrustedRole {
+    trustingRolePath: string;
+    trustedRolePath: string;
+    mappedName: string | null;
+}
+
 export interface IamRoleBundle {
     cdkLibVersion: string;
     mode: "discovery" | "mapped";
@@ -122,7 +135,36 @@ export interface IamRoleBundle {
     schemaVersion: number;
     statements: BundleStatement[];
     status: "complete" | "partial";
+    /** Present only when a role's trust names another VAMS role (see `recordTrustedRole`). */
+    trustedRoles?: BundleTrustedRole[];
     vamsVersion: string;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Trusted-role registry
+// ---------------------------------------------------------------------------------------------
+
+interface TrustedRoleRecord {
+    trustingPath: string;
+    trustedPath: string;
+}
+
+const trustedRoleRecords = new WeakMap<object, TrustedRoleRecord[]>();
+
+/**
+ * Name the VAMS role that `trusting`'s trust policy names as its principal (`assumedBy: new
+ * iam.ArnPrincipal(trusted.roleArn)`). A discovery report prints that principal as
+ * `arn:<partition>:iam::<account>:role` with no name; the bundle entry lets `vams-iam-roles` write the
+ * trusted role's planned name into the trust, so it stays one exact same-account role ARN. It changes no
+ * template, and does nothing unless VAMS stack role customization is on.
+ */
+export function recordTrustedRole(trusting: iam.IRole, trusted: iam.IRole | undefined): void {
+    if (!trusted) return;
+    const root = trusting.node.root;
+    if (!root.node.tryFindChild(POLICY_SYNTHESIZER_ID)) return;
+    const list = trustedRoleRecords.get(root) ?? [];
+    list.push({ trustingPath: trusting.node.path, trustedPath: trusted.node.path });
+    trustedRoleRecords.set(root, list);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -176,6 +218,8 @@ export interface IamRoleBundleInputs {
     app: cdk.App;
     roles: CapturedRole[];
     passed: PassedRoleRecord[];
+    /** Roles whose trust names another VAMS role (`recordTrustedRole`); absent in older test inputs. */
+    trusted?: TrustedRoleRecord[];
     mode: "discovery" | "mapped";
     reasons: string[];
 }
@@ -209,6 +253,7 @@ export function captureIamRoleBundleInputs(
         app,
         roles: [],
         passed: [...(passedRoleRecords.get(app) ?? [])],
+        trusted: [...(trustedRoleRecords.get(app) ?? [])],
         mode: vamsStacks.generateReportOnly ? "discovery" : "mapped",
         reasons: [],
     };
@@ -905,6 +950,28 @@ export function buildIamRoleBundle(inputs: IamRoleBundleInputs): IamRoleBundle {
         }
     }
 
+    // Roles whose trust names another VAMS role: the trusted role's path (and its mapped name, once
+    // mapped), so the tool can name it in a discovery plan. Both must be roles of the report.
+    const trustedRoles: BundleTrustedRole[] = [];
+    for (const record of inputs.trusted ?? []) {
+        if (!listed.has(record.trustingPath) || !listed.has(record.trustedPath)) {
+            reasons.push(
+                `the trusted role of ${record.trustingPath} (${record.trustedPath}) is not in the CDK report`
+            );
+            continue;
+        }
+        trustedRoles.push({
+            trustingRolePath: record.trustingPath,
+            trustedRolePath: record.trustedPath,
+            mappedName: mappedNameOf.get(record.trustedPath) ?? null,
+        });
+    }
+    trustedRoles.sort(
+        (a, b) =>
+            a.trustingRolePath.localeCompare(b.trustingRolePath) ||
+            a.trustedRolePath.localeCompare(b.trustedRolePath)
+    );
+
     for (const s of statements) s.unresolved = uniqueUnresolved(s.unresolved);
     statements.sort((a, b) =>
         a.rolePath === b.rolePath ? a.index - b.index : a.rolePath.localeCompare(b.rolePath)
@@ -927,6 +994,7 @@ export function buildIamRoleBundle(inputs: IamRoleBundleInputs): IamRoleBundle {
         schemaVersion: IAM_ROLE_BUNDLE_SCHEMA_VERSION,
         statements,
         status: reasons.length === 0 ? "complete" : "partial",
+        ...(trustedRoles.length > 0 ? { trustedRoles } : {}),
         vamsVersion: Config.VAMS_VERSION,
     };
 }
