@@ -222,18 +222,18 @@ def delete_action(row: Optional[Dict[str, Any]]) -> Optional[str]:
 
 def bucket_row_permissions(enforcer: Any, row: Optional[Dict[str, Any]], routes_enabled: bool) -> Dict[str, bool]:
     """The caller's allowed actions on one registration, computed server-side so a client shows only the
-    controls the API would accept: `update` and `validate` (the routes' Tier 2 `bucket` PUT) and `delete`
-    (`bucket` DELETE), decided on the row as the routes decide it. Deny by default: all false for a
+    controls the API would accept: `update`, `validate` and `accessPolicy` (the routes' Tier 2 `bucket` PUT) and
+    `delete` (`bucket` DELETE), decided on the row as the routes decide it. Deny by default: all false for a
     configuration row (the routes refuse it), without the run-time routes (`routes_enabled` false) and
     without an enforcer. Advisory: each route still decides its own call, on every row of the location
     and on the row's state. Each refused decision writes the authorization audit record."""
-    denied = {"update": False, "validate": False, "delete": False}
+    denied = {"update": False, "validate": False, "accessPolicy": False, "delete": False}
     if not routes_enabled or enforcer is None or registration_source(row) != SOURCE_RUNTIME:
         return denied
     obj = bucket_authorization_object(row)
     may_put = enforcer.enforce(obj, "PUT") is True
     may_delete = enforcer.enforce(obj, "DELETE") is True
-    return {"update": may_put, "validate": may_put, "delete": may_delete}
+    return {"update": may_put, "validate": may_put, "accessPolicy": may_put, "delete": may_delete}
 
 
 def choosable_registration(rows: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:

@@ -275,7 +275,7 @@ class BucketModel(BaseModel, extra='ignore'):
     # What a delete of a run-time registration does: "remove" (never active: its rows go) or "disconnect"
     # (it was active: its rows stay); None for a configuration row or a disconnected one.
     deleteAction: Optional[str] = None
-    # The caller's allowed actions on the registration, `update`, `validate` and `delete`
+    # The caller's allowed actions on the registration, `update`, `validate`, `accessPolicy` and `delete`
     # (common.bucketRegistrations.bucket_row_permissions), from GET /buckets and the {bucketId} routes; None
     # on other answers. A plain map, as the compliance listings answer theirs (`validate` is a BaseModel
     # attribute, so it cannot be a field name). Advisory: the routes still decide each call.

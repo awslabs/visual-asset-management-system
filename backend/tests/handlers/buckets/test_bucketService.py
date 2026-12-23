@@ -301,7 +301,7 @@ class TestGet:
             status, body = call(event("GET", f"/buckets/{RUNTIME_ID}", RUNTIME_ID))
         assert status == 200
         assert body["bucketId"] == RUNTIME_ID and body["validation"]["current"] is True
-        assert body["permissions"] == {"update": True, "validate": True, "delete": True}
+        assert body["permissions"] == {"update": True, "validate": True, "accessPolicy": True, "delete": True}
         assert body["deleteAction"] == "remove"
 
     def test_the_answer_carries_the_callers_allowed_actions_on_the_registration(self):
@@ -315,7 +315,7 @@ class TestGet:
             status, body = call(event("GET", f"/buckets/{RUNTIME_ID}", RUNTIME_ID))
             refused = call(event("PUT", f"/buckets/{RUNTIME_ID}", RUNTIME_ID, body={"description": "x"}))
         assert status == 200
-        assert body["permissions"] == {"update": False, "validate": False, "delete": True}
+        assert body["permissions"] == {"update": False, "validate": False, "accessPolicy": False, "delete": True}
         assert body["deleteAction"] == "disconnect"
         # Advisory: the route still decides the call the same way.
         assert refused[0] == 403

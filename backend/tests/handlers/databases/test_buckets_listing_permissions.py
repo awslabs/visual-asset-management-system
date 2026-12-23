@@ -61,8 +61,8 @@ def _listing(rows=ROWS, decide=lambda obj, action: True, switch_on=True, query=N
     return {item.bucketId[-1]: item for item in result.Items}, asked
 
 
-NONE_ALLOWED = {"update": False, "validate": False, "delete": False}
-ALL_ALLOWED = {"update": True, "validate": True, "delete": True}
+NONE_ALLOWED = {"update": False, "validate": False, "accessPolicy": False, "delete": False}
+ALL_ALLOWED = {"update": True, "validate": True, "accessPolicy": True, "delete": True}
 
 
 @pytest.mark.unit
@@ -77,8 +77,8 @@ class TestPerRowPermissions:
         # PUT only on the pending row, DELETE only on the disabled one; every row readable.
         allowed = {("2", "PUT"), ("3", "DELETE")}
         items, _ = _listing(decide=lambda obj, action: action == "GET" or (obj["bucketId"][-1], action) in allowed)
-        assert items["2"].permissions == {"update": True, "validate": True, "delete": False}
-        assert items["3"].permissions == {"update": False, "validate": False, "delete": True}
+        assert items["2"].permissions == {"update": True, "validate": True, "accessPolicy": True, "delete": False}
+        assert items["3"].permissions == {"update": False, "validate": False, "accessPolicy": False, "delete": True}
         assert items["4"].permissions == NONE_ALLOWED
 
     def test_a_read_only_role_sees_the_rows_and_no_action(self):

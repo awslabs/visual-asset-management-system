@@ -20179,11 +20179,13 @@ components:
                 permissions:
                     type: object
                     nullable: true
-                    description: "Advisory, for a client that shows only the controls the API would accept: your role's allowed actions on the registration, decided on the server by the run-time routes' own `bucket` checks (update and validate: PUT, delete: DELETE). Deny by default: all false on a configuration row and when run-time registration is off. Answered by GET /buckets and the /buckets/{bucketId} routes; each route still decides its own call, on every row of the location and on the registration's state."
+                    description: "Advisory, for a client that shows only the controls the API would accept: your role's allowed actions on the registration, decided on the server by the run-time routes' own `bucket` checks (update, validate and accessPolicy: PUT, delete: DELETE). Deny by default: all false on a configuration row and when run-time registration is off. Answered by GET /buckets and the /buckets/{bucketId} routes; each route still decides its own call, on every row of the location and on the registration's state."
                     properties:
                         update:
                             type: boolean
                         validate:
+                            type: boolean
+                        accessPolicy:
                             type: boolean
                         delete:
                             type: boolean
