@@ -12,6 +12,7 @@ import {
     HANDLE_COPY,
     PANEL_COPY,
     STATE_COPY,
+    assetDisplayName,
     detailFor,
     displayPath,
 } from "../../../transfers/copy";
@@ -138,7 +139,7 @@ const UploadRow: React.FC<{
     const percent = percentOf(done, total, item.state === "succeeded");
     const failedFiles = item.files.filter((file) => file.state === "failed");
     const terminal = TERMINAL_STATES.includes(item.state);
-    const name = item.assetLabel || item.assetId;
+    const name = assetDisplayName(item);
     const caption = terminal
         ? `${formatBytes(total)} · ${PANEL_COPY.fileCount(item.files.length)}`
         : `${formatBytes(done)} of ${formatBytes(total)} · ${PANEL_COPY.fileCount(

@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TRANSFER_SPEED_WINDOW_MS } from "../../common/constants/transfers";
-import { PANEL_COPY } from "../../transfers/copy";
+import { PANEL_COPY, assetDisplayName } from "../../transfers/copy";
 import { itemBytes } from "../../transfers/store";
 import { TERMINAL_STATES, TransferSnapshot, TransferState } from "../../transfers/types";
 import { useToast } from "../orchestration/components/ToastProvider";
@@ -85,7 +85,7 @@ export function useTransferToasts(snapshot: TransferSnapshot): void {
             if (!variant || before === undefined || before === item.state) continue;
             if (TERMINAL_STATES.includes(before)) continue;
             const title = PANEL_COPY.toast[item.state as keyof typeof PANEL_COPY.toast];
-            toast.notify(variant, title, { description: item.assetLabel || item.assetId });
+            toast.notify(variant, title, { description: assetDisplayName(item) });
         }
         const ids = new Set(snapshot.items.map((item) => item.id));
         for (const id of Array.from(seen.current.keys())) if (!ids.has(id)) seen.current.delete(id);
