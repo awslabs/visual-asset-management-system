@@ -368,13 +368,14 @@ export function useTemplate(databaseId: string, pipelineId: string, templateId: 
 /**
  * The `overrides` of every template of each target pipeline, keyed `databaseId:pipelineId`, read from the
  * same query keys the template list and `usePrefetchPipelineTemplates` use (so no extra request). A
- * pipeline whose list has not loaded, or failed, is absent from the result: its step then resolves
- * against the pipeline's own rules, as before. Templates without overrides contribute an empty object,
- * which reads as "the pipeline's own list".
+ * pipeline whose list has not loaded yet is absent from the result: its step then resolves against the
+ * pipeline's own rules, as before. A pipeline whose list failed to load is `null`, so a caller can tell "could
+ * not be read" from "not read yet". Templates without overrides contribute an empty object, which reads as
+ * "the pipeline's own list".
  */
 export function usePipelineTemplateOverrides(
     targets: Array<{ databaseId: string; pipelineId: string }>
-): Record<string, Array<Record<string, any>>> {
+): Record<string, Array<Record<string, any>> | null> {
     const results = useQueries({
         queries: targets.map(({ databaseId, pipelineId }) => ({
             queryKey: qk.templates(databaseId, pipelineId),
@@ -387,12 +388,15 @@ export function usePipelineTemplateOverrides(
             staleTime: WIZARD_SESSION_STALE_TIME,
         })),
     });
-    const signature = JSON.stringify(results.map((r) => r.dataUpdatedAt));
+    const signature = JSON.stringify(results.map((r) => [r.dataUpdatedAt, r.isError]));
     return useMemo(() => {
-        const byPipeline: Record<string, Array<Record<string, any>>> = {};
+        const byPipeline: Record<string, Array<Record<string, any>> | null> = {};
         targets.forEach(({ databaseId, pipelineId }, index) => {
             const templates = results[index]?.data;
-            if (!Array.isArray(templates)) return;
+            if (!Array.isArray(templates)) {
+                if (results[index]?.isError) byPipeline[`${databaseId}:${pipelineId}`] = null;
+                return;
+            }
             byPipeline[`${databaseId}:${pipelineId}`] = templates.map(
                 (template) => template.overrides || {}
             );

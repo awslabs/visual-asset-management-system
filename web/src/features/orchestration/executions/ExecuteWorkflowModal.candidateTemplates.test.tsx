@@ -41,20 +41,29 @@ jest.mock("../api/queries", () => ({
 }));
 jest.mock("@monaco-editor/react", () => ({ __esModule: true, default: () => null }));
 
-const queries = () => require("../api/queries");
+const queries = () => queriesModule as any;
 
 const MESH = ["*.stl", "*.obj", "*.glb", "*.usdc", "*.step", "*.stp"];
 const CAD = ["*.sldprt", "*.catpart", "*.prt", "*.step", "*.stp"];
 const MESH_TEMPLATE_OVERRIDES = Array.from({ length: 7 }, () => ({}));
+const AUTOCAD = ["*.dwg", "*.dxf", "*.rvt", "*.rfa"];
 const CAD_TEMPLATE_OVERRIDES = { inputFileFilters: { allow: CAD, exclude: [] } };
-const SHIPPED_TEMPLATE_LISTS = {
-    "GLOBAL:conv": [...MESH_TEMPLATE_OVERRIDES, CAD_TEMPLATE_OVERRIDES],
+const AUTOCAD_TEMPLATE_OVERRIDES = { inputFileFilters: { allow: AUTOCAD, exclude: [] } };
+// What the deployment registered: the native CAD template alone, or with the AutoCAD and Revit template too
+// (the second needs enableAutoCadRevitInput).
+const NATIVE_ONLY_LISTS = { "GLOBAL:conv": [...MESH_TEMPLATE_OVERRIDES, CAD_TEMPLATE_OVERRIDES] };
+const BOTH_LISTS = {
+    "GLOBAL:conv": [...MESH_TEMPLATE_OVERRIDES, CAD_TEMPLATE_OVERRIDES, AUTOCAD_TEMPLATE_OVERRIDES],
 };
-const UNION_COUNT = new Set([...MESH, ...CAD]).size;
+const SHIPPED_TEMPLATE_LISTS = NATIVE_ONLY_LISTS;
 // The strip names the first patterns and folds the rest into a "N more accepted file types" chip, so the
 // size of the union shows as that count (MESH alone would fold fewer).
 import { MAX_INLINE_PATTERNS as MAX_INLINE } from "../wizard/RequirementsStrip";
-const MORE_LABEL = `${UNION_COUNT - MAX_INLINE} more accepted file types`;
+import * as queriesModule from "../api/queries";
+const moreLabel = (...lists: string[][]) =>
+    `${new Set([MESH, ...lists].flat()).size - MAX_INLINE} more accepted file types`;
+const MORE_LABEL = moreLabel(CAD);
+const MORE_LABEL_BOTH = moreLabel(CAD, AUTOCAD);
 
 const WORKFLOW = {
     databaseId: "GLOBAL",
@@ -199,6 +208,106 @@ describe("launch routes with the shipped 3D Basic shape", () => {
                 />
             );
             expect(await screen.findByLabelText(MORE_LABEL)).toBeInTheDocument();
+        });
+    });
+
+    describe("the AutoCAD and Revit template beside the native CAD template", () => {
+        const openWith = (file: string) =>
+            render(
+                <ExecuteWorkflowModal
+                    open
+                    onClose={jest.fn()}
+                    databaseId="db1"
+                    assetId="a1"
+                    presetInputFiles={[{ ...CAD_FILE, relativeFileKey: file }]}
+                />
+            );
+
+        it.each(["/a.dwg", "/A.DXF", "/b.rvt", "/c.rfa", "/d.sldprt", "/e.stl"])(
+            "route 1: with both registered, %s is offered",
+            async (file) => {
+                queries().usePipelineTemplateOverrides.mockReturnValue(BOTH_LISTS);
+                openWith(file);
+                await pickWorkflow();
+                expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+                expect(screen.getByRole("button", { name: /continue/i })).toBeEnabled();
+            }
+        );
+
+        it.each(["/a.dwg", "/a.dxf", "/b.rvt", "/c.rfa"])(
+            "route 1: with only the native CAD template registered, %s is refused",
+            async (file) => {
+                queries().usePipelineTemplateOverrides.mockReturnValue(NATIVE_ONLY_LISTS);
+                openWith(file);
+                await pickWorkflow();
+                expect(await screen.findByRole("alert")).toBeInTheDocument();
+                expect(screen.getByText(/exclude all selected inputs/)).toBeInTheDocument();
+                expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
+            }
+        );
+
+        it("route 1: with only the native CAD template registered, a native CAD file is still offered", async () => {
+            queries().usePipelineTemplateOverrides.mockReturnValue(NATIVE_ONLY_LISTS);
+            openWith("/d.sldprt");
+            await pickWorkflow();
+            expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+            expect(screen.getByRole("button", { name: /continue/i })).toBeEnabled();
+        });
+
+        it("route 1: a file no registered template accepts is refused even with both", async () => {
+            queries().usePipelineTemplateOverrides.mockReturnValue(BOTH_LISTS);
+            openWith("/a.dwg.bak");
+            await pickWorkflow();
+            expect(await screen.findByRole("alert")).toBeInTheDocument();
+            expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
+        });
+
+        it("route 2: the Inputs step offers the file types of both CAD templates", async () => {
+            queries().usePipelineTemplateOverrides.mockReturnValue(BOTH_LISTS);
+            render(<ExecuteWorkflowModal open onClose={jest.fn()} databaseId="db1" />);
+            await pickWorkflow();
+            await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+            expect(await screen.findByLabelText(MORE_LABEL_BOTH)).toBeInTheDocument();
+            expect(screen.queryByLabelText(MORE_LABEL)).not.toBeInTheDocument();
+        });
+
+        it("route 2: with only the native template the count of file types is the smaller one", async () => {
+            queries().usePipelineTemplateOverrides.mockReturnValue(NATIVE_ONLY_LISTS);
+            render(<ExecuteWorkflowModal open onClose={jest.fn()} databaseId="db1" />);
+            await pickWorkflow();
+            await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+            expect(await screen.findByLabelText(MORE_LABEL)).toBeInTheDocument();
+        });
+
+        it("route 3: a workflow's own Execute offers both templates' file types", async () => {
+            queries().usePipelineTemplateOverrides.mockReturnValue(BOTH_LISTS);
+            render(
+                <ExecuteWorkflowModal
+                    open
+                    onClose={jest.fn()}
+                    presetWorkflow={{ databaseId: "GLOBAL", workflowId: "wf1" }}
+                />
+            );
+            expect(await screen.findByLabelText(MORE_LABEL_BOTH)).toBeInTheDocument();
+        });
+    });
+
+    describe("a template list that could not be read", () => {
+        it("route 1: says so and keeps Continue disabled, instead of letting the wizard refuse the file", async () => {
+            queries().usePipelineTemplateOverrides.mockReturnValue({ "GLOBAL:conv": null });
+            render(
+                <ExecuteWorkflowModal
+                    open
+                    onClose={jest.fn()}
+                    databaseId="db1"
+                    assetId="a1"
+                    presetInputFiles={[CAD_FILE]}
+                />
+            );
+            await pickWorkflow();
+            expect(await screen.findByText(/templates could not be read/)).toBeInTheDocument();
+            expect(screen.queryByText(/exclude all selected inputs/)).not.toBeInTheDocument();
+            expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
         });
     });
 });

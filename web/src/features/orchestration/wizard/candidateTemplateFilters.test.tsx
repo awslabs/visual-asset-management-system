@@ -221,6 +221,46 @@ describe("after a template is chosen, the refusal names it and the file", () => 
         ]);
     });
 
+    it("names the AutoCAD and Revit switch for a DWG file (D5)", () => {
+        const dwg = { databaseId: "db", assetId: "a1", relativeFileKey: "/plan.dwg" } as any;
+        const errors = validateInputSelection(
+            workflowConfig,
+            [
+                {
+                    label: 'Pipeline "3D"',
+                    systemConfig: pipelineConfig,
+                    templateKnown: true,
+                    templateOverrides: meshOverrides,
+                    templateLabel: "Convert to STL",
+                },
+            ],
+            [dwg]
+        );
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toContain(
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput"
+        );
+        expect(errors[0]).toContain(
+            "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"
+        );
+        expect(errors[0]).toContain("/plan.dwg");
+        expect(
+            validateInputSelection(
+                workflowConfig,
+                [
+                    {
+                        label: 'Pipeline "3D"',
+                        systemConfig: pipelineConfig,
+                        templateKnown: true,
+                        templateOverrides: meshOverrides,
+                        templateLabel: "Convert to STL",
+                    },
+                ],
+                [cadFile]
+            )[0]
+        ).not.toContain("enableAutoCadRevitInput");
+    });
+
     it("keeps the plain message when no template is named", () => {
         const errors = validateInputSelection(
             workflowConfig,

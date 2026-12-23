@@ -239,18 +239,18 @@ Enable this pipeline in `infra/config/config.json`:
 
 ### Configuration Options
 
-| Option                                       | Default             | Description                                                                                                                                                                                                                  |
-| -------------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled`                                    | `true`              | Deploy the 3D basic conversion pipeline. All three templates enable it; the commercial template also enables SYSTEM - GenAI Metadata Generation.                                                                             |
-| `autoRegisterWithVAMS`                       | `true`              | Automatically register the pipeline and workflow during CDK deployment.                                                                                                                                                      |
-| `enableStepInput`                            | `false`             | Read STEP (`.step`, `.stp`) input; adds cascadio (Open CASCADE, LGPL-2.1 with the OCCT exception) to the image.                                                                                                              |
-| `batchTier.enabled`                          | `false`             | Continue a model the function cannot convert on an AWS Batch Fargate job (see [AWS Batch tier](#aws-batch-tier)). Needs `app.useGlobalVpc.enabled`; a configuration error names the key when it is off. Not enabled for you. |
-| `batchTier.maxMemoryGiB`                     | `120`               | Memory of the largest job: `30`, `60` or `120`. Any other value is a configuration error.                                                                                                                                    |
-| `nvidiaCadConverter.enabled`                 | `false`             | Convert native CAD files (see [Native CAD input](#native-cad-input)): builds the `batch-cad` image and its AWS Batch job definition and routes a CAD input to it. Needs `batchTier.enabled`.                                 |
-| `nvidiaCadConverter.enableAutoCadRevitInput` | `false`             | Also convert DWG, DXF, RVT and RFA. Needs `nvidiaCadConverter.enabled`. Reaches the container as the `ENABLE_AUTOCAD_REVIT_INPUT` environment variable of the CAD job definition.                                            |
-| `nvidiaCadConverter.cpuOnlyWithLicense`      | `false`             | Run the converter on CPU-only Fargate instead of NVIDIA GPU instances. May need a licence from NVIDIA that you procure first (see [Where the converter runs](#where-the-converter-runs)).                                    |
-| `nvidiaCadConverter.useCodeBuild`            | `false`             | Build the `batch-cad` image in AWS CodeBuild instead of on the deploying host.                                                                                                                                               |
-| `nvidiaCadConverter.instanceTypes`           | g5 and g6 GPU types | EC2 instance types of the GPU compute environment. Ignored with `cpuOnlyWithLicense`.                                                                                                                                        |
+| Option                                       | Default             | Description                                                                                                                                                                                                                                                             |
+| -------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`                                    | `true`              | Deploy the 3D basic conversion pipeline. All three templates enable it; the commercial template also enables SYSTEM - GenAI Metadata Generation.                                                                                                                        |
+| `autoRegisterWithVAMS`                       | `true`              | Automatically register the pipeline and workflow during CDK deployment.                                                                                                                                                                                                 |
+| `enableStepInput`                            | `false`             | Read STEP (`.step`, `.stp`) input; adds cascadio (Open CASCADE, LGPL-2.1 with the OCCT exception) to the image.                                                                                                                                                         |
+| `batchTier.enabled`                          | `false`             | Continue a model the function cannot convert on an AWS Batch Fargate job (see [AWS Batch tier](#aws-batch-tier)). Needs `app.useGlobalVpc.enabled`; a configuration error names the key when it is off. Not enabled for you.                                            |
+| `batchTier.maxMemoryGiB`                     | `120`               | Memory of the largest job: `30`, `60` or `120`. Any other value is a configuration error.                                                                                                                                                                               |
+| `nvidiaCadConverter.enabled`                 | `false`             | Convert native CAD files (see [Native CAD input](#native-cad-input)): builds the `batch-cad` image and its AWS Batch job definition and routes a CAD input to it. Needs `batchTier.enabled`.                                                                            |
+| `nvidiaCadConverter.enableAutoCadRevitInput` | `false`             | Also convert DWG, DXF, RVT and RFA, with the [AutoCAD and Revit to USD template](#the-autocad-and-revit-to-usd-template). Needs `nvidiaCadConverter.enabled`. Reaches the container as the `ENABLE_AUTOCAD_REVIT_INPUT` environment variable of the CAD job definition. |
+| `nvidiaCadConverter.cpuOnlyWithLicense`      | `false`             | Run the converter on CPU-only Fargate instead of NVIDIA GPU instances. May need a licence from NVIDIA that you procure first (see [Where the converter runs](#where-the-converter-runs)).                                                                               |
+| `nvidiaCadConverter.useCodeBuild`            | `false`             | Build the `batch-cad` image in AWS CodeBuild instead of on the deploying host.                                                                                                                                                                                          |
+| `nvidiaCadConverter.instanceTypes`           | g5 and g6 GPU types | EC2 instance types of the GPU compute environment. Ignored with `cpuOnlyWithLicense`.                                                                                                                                                                                   |
 
 :::tip[Enabled by Default]
 Unlike most built-in pipelines, the 3D Basic Conversion pipeline is enabled by default (`enabled: true`) because, with the Batch tier off, it is a lightweight Lambda-based pipeline that does not require a VPC or additional compute infrastructure.
@@ -320,7 +320,7 @@ STEP and STP files stay on the pipeline's existing STEP path (`enableStepInput`)
 | Assembly constraints (`CAD_CONSTRAINTS`) | `on`, `off`                                   | empty   | `cadConstraints`  |
 | View layer name (`CAD_VIEW_LAYER`)       | a name of up to 128 characters                | empty   | `cadViewLayer`    |
 
-The 2D curve and Revit detail options belong to the AutoCAD and Revit template. A `.usdz` output with a composition style other than `none` is an illegal combination: the worker refuses it before it downloads the file, and the template says so.
+The 2D curve and Revit detail options belong to the [AutoCAD and Revit to USD template](#the-autocad-and-revit-to-usd-template). A `.usdz` output with a composition style other than `none` is an illegal combination: the worker refuses it before it downloads the file, and the template says so.
 
 The Up axis option states the axis the result declares and does not rotate the geometry. The template carries no unit or axis options of the mesh templates: the converter writes the units of the file.
 
@@ -329,7 +329,7 @@ The Up axis option states the axis the result declares and does not rotate the g
 **How the filters combine, and what is refused.** The pipeline's own input filter (`pipeline.json`) lists the mesh formats and STEP and no CAD extension. A template's input filter replaces the pipeline's list for a run that uses the template; the two are not merged. The CAD template therefore carries its own list (the native CAD set plus STEP), and the seven mesh templates use the pipeline's. The result:
 
 -   A CAD file selected with a mesh template is refused when the execution is started, before any job exists, because the template's effective filter excludes it.
--   A mesh file selected with the CAD template is refused for the same reason. AutoCAD and Revit extensions are refused by it as well: they belong to a separate template.
+-   A mesh file selected with the CAD template is refused for the same reason. AutoCAD and Revit extensions are refused by it as well: they belong to the AutoCAD and Revit to USD template, which is registered only with `enableAutoCadRevitInput`.
 -   A run that reaches the launcher by another route (a custom template body, a direct invocation) is refused by `openPipeline` unless its configuration comes from the CAD template (the configuration carries `cadTemplate`), and the message names the template that converts the format.
 -   With `nvidiaCadConverter.enabled` off, the template is not registered at all and the launcher refuses a CAD file naming the setting.
 
@@ -344,6 +344,48 @@ The Up axis option states the axis the result declares and does not rotate the g
 **What was verified.** The measurements behind this page ran the converter directly in a container on public sample files of some formats, not through the worker. Nothing has been verified end to end through the worker on a real file. Three results are worth knowing: an Inventor assembly whose part files were not beside it exited successfully and wrote an empty USD (the worker reports that as "holds no geometry"), a lone Inventor part (`.ipt`) was never run, and a Creo file from the 1990s (`part.prt.16`) fails with the reader's `A3D_LOAD_FILE_TOO_OLD` code, which the worker reports as a file written by a CAD version too old for the reader. No real JT, modern Creo, NX, Solid Edge or Revit file has been run at all, and `.cgr`, `.sldasm`, `.psm`, `.par`, `.xmt_txt`, `.xmt_bin`, `.sab` and `.igs` were not tried. Those formats rest on the converter's documentation and on tests with substitutes. Treat a first conversion of each as a trial and report what fails.
 
 The run's result document, `native-cad-result.json` (mesh, triangle and curve counts, the files written and the files that could not be staged), and `conversion-run.json` are written to the run's results folder and are listed with the run's other files under the execution's details. The converted `.usdc`, `.usda` or `.usdz` file opens in the asset's USD viewers like any other USD file.
+
+### The AutoCAD and Revit to USD template
+
+`convert-autocad-revit-to-usd` is registered only while **both** `nvidiaCadConverter.enabled` and `nvidiaCadConverter.enableAutoCadRevitInput` are `true` (the configuration refuses the second without the first). With `nvidiaCadConverter.enableAutoCadRevitInput` off the registration is the one described above: the template is not uploaded or registered, and a DWG, DXF or Revit file is refused by the launcher naming `app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput`. It is the only template that accepts these formats, and it accepts nothing else: its input filter is `.dwg`, `.dxf`, `.rvt` and `.rfa`, so a mesh, a STEP file or a native CAD file is refused with it, and the Native CAD to USD template and the mesh templates refuse these four.
+
+| Format                 | Reader                           | What is converted                                                                                              |
+| ---------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| AutoCAD `.dwg`, `.dxf` | Open Design Alliance (via HOOPS) | Model space: 3D solids and meshes, and 2D curves when **Convert 2D curves** is on                              |
+| Revit `.rvt`, `.rfa`   | Open Design Alliance (via HOOPS) | The model's geometry at the chosen level of detail, and its element properties when **Convert metadata** is on |
+
+Its drop-downs are all optional:
+
+| Drop-down (tag)                            | Values                                        | Default | Written as        |
+| ------------------------------------------ | --------------------------------------------- | ------- | ----------------- |
+| Output format (`OUTPUT_FORMAT`)            | `.usdc`, `.usda`, `.usdz`                     | `.usdc` | `outputType`      |
+| Up axis (`CAD_UP_AXIS`)                    | `file`, `y`, `z`                              | `file`  | `cadUpAxis`       |
+| Tessellation level (`CAD_TESSELLATION`)    | `0` to `4`                                    | empty   | `cadTessellation` |
+| Materials (`CAD_MATERIALS`)                | `on`, `off`                                   | empty   | `cadMaterials`    |
+| Convert metadata (`CAD_METADATA`)          | `on`, `off`                                   | `on`    | `cadMetadata`     |
+| Convert 2D curves (`CAD_CURVES`)           | `on`, `off`                                   | `off`   | `cadCurves`       |
+| Revit level of detail (`CAD_REVIT_DETAIL`) | `0` to `3`                                    | empty   | `cadRevitDetail`  |
+| Instancing style (`CAD_INSTANCING`)        | `none`, `reference`, `instanceable-reference` | empty   | `cadInstancing`   |
+| Composition style (`CAD_COMPOSITION`)      | `none`, `reference`, `payload`                | empty   | `cadComposition`  |
+| Assembly constraints (`CAD_CONSTRAINTS`)   | `on`, `off`                                   | empty   | `cadConstraints`  |
+| View layer name (`CAD_VIEW_LAYER`)         | a name of up to 128 characters                | empty   | `cadViewLayer`    |
+
+Unlike the Native CAD to USD template, **Convert metadata** is on by default here. Level of detail 0 is the coarsest and 3 the most detailed; it applies to Revit files only and is not sent for a DWG or DXF. The same `.usdz` and composition rule applies as for the native template.
+
+**Limits and behaviour to know before you run it:**
+
+-   **A 2D drawing holds curves, not meshes.** A drawing converted with **Convert 2D curves** off fails with "holds no geometry" and a hint to turn the option on. A drawing with 3D solids converts either way.
+-   **DWG and DXF: model space only.** Paper space (layouts), text and dimensions are not converted.
+-   **Revit: 2 GiB limit.** A `.rvt` or `.rfa` file of 2 GiB or more is refused before it is downloaded, on every job size (a limit of the Revit reader). The run's error names the file, its size and the limit, and says to purge unused data or split the model. The size limits of the other job sizes are in [Limits](#limits).
+-   **Revit: not converted or changed.** Rooms and Spaces are not converted. Nested families can be flattened into their parent. Pipe parts can come out faceted rather than as smooth surfaces.
+-   **Not on aarch64.** The converter, and so these four formats, run on X86_64 only (NVIDIA GPU instances by default, or Fargate with `cpuOnlyWithLicense`). The Lambda function and the standard Batch job never see them.
+-   **Fidelity.** For the best result from Revit, NVIDIA recommends its own Revit connector (and, for Creo, its Creo connector), which exports from the CAD application itself. This pipeline reads the saved file.
+-   **Not verified on a real Revit file.** The measurements covered DWG and DXF samples only (converted to curves with the 2D curve option); no Revit file has been run. Treat a first conversion as a trial.
+-   **Licensing.** The converter, and the Open Design Alliance readers HOOPS uses for DWG, DXF and Revit, are NVIDIA's and Tech Soft 3D's to license. VAMS does not ship the converter wheel: the operator who builds the image accepts NVIDIA's terms by building it. Whether NVIDIA's terms cover running the converter in a multi-user deployment is a question that has been put to NVIDIA and is not answered here.
+
+**In the execute wizard.** Both CAD templates take part in the file picker's union before a template is chosen, and a file only one of them accepts is refused as soon as the other is chosen. With `nvidiaCadConverter.enableAutoCadRevitInput` off the picker does not offer DWG, DXF, RVT or RFA, because the second template is not registered. If a pipeline's template list cannot be read, the execute dialog opened from selected files says so and keeps Continue disabled. When a selected `.dwg`, `.dxf` or `.rvt` file is refused at the template step, the wizard's message also says that only the AutoCAD and Revit to USD template reads those files and that an administrator must set `app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled` and `nvidiaCadConverter.enableAutoCadRevitInput` to true. That hint is shown by the wizard only. A run started through the API or the CLI, and a selection checked before any template is chosen, get the core's generic refusal ("input-file filters exclude all selected inputs"), because the core validator is shared by every pipeline and stays generic.
+
+**Switching it off again.** The same rule as for the native template: the importer never deletes a template, so a copy registered by an earlier deployment stays in the pipeline's template list after `nvidiaCadConverter.enableAutoCadRevitInput` is turned off, and running it is refused naming `nvidiaCadConverter.enableAutoCadRevitInput`.
 
 ### Where the converter runs
 

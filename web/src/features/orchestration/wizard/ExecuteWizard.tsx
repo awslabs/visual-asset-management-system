@@ -410,8 +410,18 @@ export function validateInputSelection(
                       workflowInputs[0]?.relativeFileKey || inputs[0]?.relativeFileKey
                   })`
                 : "";
+            // D5: the validator text is generic. A DWG, DXF or Revit file has one reader, behind a
+            // deployment switch, so name it. This is a hint on a refusal; the API decides and enforces.
+            const autoCadHint = workflowInputs.some((entry) =>
+                /\.(dwg|dxf|rvt)$/i.test(entry.relativeFileKey || "")
+            )
+                ? " In a 3D Basic Conversion pipeline, DWG, DXF and Revit files are read only by the " +
+                  "AutoCAD and Revit to USD template, and only when an administrator has set " +
+                  "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled and " +
+                  "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput to true."
+                : "";
             errors.push(
-                `${label}${withTemplate} requires input files but its input-file filters exclude all selected inputs${example}.`
+                `${label}${withTemplate} requires input files but its input-file filters exclude all selected inputs${example}.${autoCadHint}`
             );
             return;
         }
@@ -693,7 +703,8 @@ export const ExecuteWizardBody: React.FC<ExecuteWizardBodyProps> = ({
                     templateKnown:
                         !pipeline?.systemConfig?.requireTemplate ||
                         !!pipelineData[compositeKey]?.templateId,
-                    candidateTemplateOverrides: templateOverridesByPipeline[compositeKey],
+                    candidateTemplateOverrides:
+                        templateOverridesByPipeline[compositeKey] ?? undefined,
                     templateLabel:
                         pipelineData[compositeKey]?.templateName ||
                         pipelineData[compositeKey]?.templateId,

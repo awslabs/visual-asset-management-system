@@ -33,9 +33,10 @@ _LOADS_BUT_DOES_NOT_EXPORT = (".xyz", ".usd", ".fbx", ".step", ".stp")
 # The seven mesh templates the bundle ships: the five original ids (extended in place) and two grouped ones.
 _TEMPLATE_IDS = {"convert-to-glb", "convert-to-gltf", "convert-to-obj", "convert-to-ply", "convert-to-stl",
                  "convert-to-usd", "convert-to-interchange"}
-# The native CAD template (nvidiaCadConverter.enabled). It is registered only with its switch on, has its own checks
-# in ``test_3dbasic_cad_templates.py``, and is not one of the mesh templates these checks describe.
-_CAD_TEMPLATE_IDS = {"convert-native-cad-to-usd"}
+# The CAD templates: native CAD (nvidiaCadConverter.enabled) and AutoCAD and Revit (nvidiaCadConverter.enabled and
+# nvidiaCadConverter.enableAutoCadRevitInput). Each is registered only with its switches on, has its own checks in
+# ``test_3dbasic_cad_templates.py``, and is not one of the mesh templates these checks describe.
+_CAD_TEMPLATE_IDS = {"convert-native-cad-to-usd", "convert-autocad-revit-to-usd"}
 
 
 def _declared_formats(name):
