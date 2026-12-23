@@ -38,11 +38,33 @@ async function firstDatabaseId(page: import("@playwright/test").Page): Promise<s
     return id ? decodeURIComponent(id) : null;
 }
 
-/** Opens a view of the page (Overview, Tables or Query) with its segmented control. */
-async function openView(page: Page, name: "Overview" | "Tables" | "Query") {
+type ViewName = "Overview" | "Tables" | "Query";
+
+/**
+ * Opens a view of the page. On a wide viewport the view control is a segmented control (one button
+ * per view); on a narrow one Cloudscape renders it as a select named "Data Catalog view". The
+ * helper waits for either and uses the one that is there.
+ */
+async function openView(page: Page, name: ViewName) {
     const button = page.getByRole("button", { name, exact: true });
-    await expect(button).toBeVisible({ timeout: 30_000 });
-    await button.click();
+    const select = page.getByRole("button", { name: /Data Catalog view/ });
+    await expect(button.or(select).first()).toBeVisible({ timeout: 30_000 });
+    if (await button.isVisible()) {
+        await button.click();
+        return;
+    }
+    await select.click();
+    await page.getByRole("option", { name, exact: true }).click();
+}
+
+/** The view showing now: the pressed segment, or the select's current value. */
+async function expectView(page: Page, name: ViewName) {
+    const button = page.getByRole("button", { name, exact: true });
+    if (await button.isVisible()) {
+        await expect(button).toHaveAttribute("aria-pressed", "true");
+        return;
+    }
+    await expect(page.getByRole("button", { name: /Data Catalog view/ })).toContainText(name);
 }
 
 /** Opens the page for the first listed database; skips with the reason when it cannot. */
@@ -60,14 +82,18 @@ async function openDatabasePage(page: Page) {
     return { routes: routes!, id: id! };
 }
 
-/** Pairs of visible buttons and links whose boxes overlap (butted together or on top of each other). */
+/**
+ * Pairs of visible buttons and links of the page's own content whose boxes overlap (butted together
+ * or on top of each other). The check is scoped to the page root, so the app shell (its side
+ * navigation, whose Close button sits over the Home link) is left out.
+ */
 async function overlappingControls(page: Page): Promise<string[]> {
     return page.evaluate(() => {
-        const nodes = Array.from(
-            document.querySelectorAll<HTMLElement>(
-                "main button, main a, [role=main] button, [role=main] a"
-            )
-        ).filter((el) => el.offsetParent !== null && !el.closest("[hidden]"));
+        const root = document.querySelector('[data-testid="data-catalog-database-page"]');
+        if (!root) return ["the page root is missing"];
+        const nodes = Array.from(root.querySelectorAll<HTMLElement>("button, a")).filter(
+            (el) => el.offsetParent !== null && !el.closest("[hidden]")
+        );
         const boxes = nodes.map((el) => ({ el, r: el.getBoundingClientRect() }));
         const found: string[] = [];
         for (let i = 0; i < boxes.length; i++) {
@@ -124,9 +150,8 @@ test.describe("Asset Data Catalog database page", () => {
     }) => {
         await openDatabasePage(page);
         for (const name of ["Overview", "Tables", "Query"] as const) {
-            await expect(page.getByRole("button", { name, exact: true })).toBeVisible({
-                timeout: 30_000,
-            });
+            await openView(page, name);
+            await expectView(page, name);
         }
         await openView(page, "Tables");
         await expect(page.getByText("file_index").first()).toBeVisible();
@@ -167,6 +192,68 @@ test.describe("Asset Data Catalog database page", () => {
         await expect(
             page.getByRole("columnheader", { name: /Files that form data tables/ })
         ).toBeVisible();
+        // Narrow viewports leave out the id column; wide ones keep the id to one line.
+        const width = page.viewportSize()?.width ?? 1440;
+        const idHeader = page.getByRole("columnheader", { name: /Asset id/ });
+        if (width < 688) {
+            await expect(idHeader).toHaveCount(0);
+        } else {
+            const idCell = page.getByTestId("data-catalog-included-asset-id").first();
+            const box = await idCell.boundingBox();
+            expect(box?.height ?? 0).toBeLessThan(30);
+        }
+        for (const header of [/Asset name/, /Last catalogued/]) {
+            await expect(page.getByRole("columnheader", { name: header })).toBeVisible();
+        }
+    });
+
+    test("a recent query that held the Assets filter brings the filter back", async ({ page }) => {
+        const { routes } = await openDatabasePage(page);
+        test.skip(
+            !routeAllowed(routes, "POST", "/addon/data-catalog/database/{databaseId}/queries"),
+            "This role may not start a database query"
+        );
+        await openView(page, "Query");
+        await page.getByRole("button", { name: "Load the assets to pick from" }).click();
+        const picker = page.getByTestId("data-catalog-asset-filter");
+        const failed = page.getByText(/could not be read|permission/i).first();
+        await expect(picker.or(failed).first()).toBeVisible({ timeout: 120_000 });
+        test.skip(await failed.isVisible(), "The list of assets could not be read");
+        await picker.getByRole("button").first().click();
+        const option = page.getByRole("option").first();
+        test.skip(
+            !(await option.isVisible().catch(() => false)),
+            "This database has no asset with indexed files to pick"
+        );
+        await option.click();
+        await page.keyboard.press("Escape");
+        // Files mode needs no column choice, so Run is valid with the pick alone.
+        await page.getByText("Advanced", { exact: true }).first().click();
+        await page.getByRole("button", { name: /Result type/ }).click();
+        await page.getByRole("option", { name: "Files" }).click();
+        const sent = page.waitForRequest(
+            (request) =>
+                request.method() === "POST" &&
+                /\/data-catalog\/database\/[^/]+\/queries$/.test(request.url())
+        );
+        const run = page.getByRole("button", { name: "Run" });
+        await expect(run).toBeEnabled({ timeout: 30_000 });
+        await run.click();
+        const body = JSON.parse((await sent).postData() ?? "{}");
+        expect(JSON.stringify(body.where ?? body.query?.where)).toContain('"asset_id"');
+
+        // A reload keeps the session's recent queries and forgets the pick.
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await openView(page, "Query");
+        await expect(page.getByTestId("data-catalog-asset-filter-summary")).toHaveText(
+            /Searching all assets\./,
+            { timeout: 30_000 }
+        );
+        await page.getByText("Recent queries (this session)").click();
+        await page.getByRole("menuitem").first().click();
+        await expect(page.getByTestId("data-catalog-asset-filter-summary")).toHaveText(
+            /Searching 1 picked asset\./
+        );
     });
 
     test("Query offers an Assets filter", async ({ page }) => {
@@ -179,7 +266,7 @@ test.describe("Asset Data Catalog database page", () => {
         await openDatabasePage(page);
         for (const name of ["Overview", "Tables", "Query"] as const) {
             await openView(page, name);
-            await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+            await expectView(page, name);
             expect(await overlappingControls(page), `${name} view`).toEqual([]);
         }
     });

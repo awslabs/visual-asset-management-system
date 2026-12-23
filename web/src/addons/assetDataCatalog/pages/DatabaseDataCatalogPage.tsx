@@ -180,143 +180,152 @@ const DatabaseDataCatalogPage: React.FC = () => {
         : null;
 
     return (
-        <Box padding={{ top: "m", horizontal: "l" }}>
-            <SpaceBetween size="m">
-                <BreadcrumbGroup
-                    ariaLabel="Breadcrumbs"
-                    items={
-                        canOpenDatabaseAssets
-                            ? [
-                                  { text: Synonyms.Databases, href: "#/databases" },
-                                  { text: databaseId, href: `#/databases/${databaseId}/assets/` },
-                                  { text: DATABASE_PAGE_TITLE, href: "" },
-                              ]
-                            : [
-                                  { text: Synonyms.Databases, href: "#/databases" },
-                                  { text: `${databaseId} ${DATABASE_PAGE_TITLE}`, href: "" },
-                              ]
-                    }
-                />
-                <Grid gridDefinition={[{ colspan: 12 }]}>
-                    <TextContent>
-                        <h1>{DATABASE_PAGE_TITLE}</h1>
-                        <p>
-                            {`Search the files of every ${Synonyms.asset} in this ${Synonyms.database} that has a Data Catalog. Results include only ${Synonyms.assets} you may read.`}
-                        </p>
-                    </TextContent>
-                </Grid>
-                {noAccess ? (
-                    <Alert
-                        type="info"
-                        statusIconAriaLabel="Info"
-                        data-testid="data-catalog-no-access"
-                    >
-                        {DATABASE_QUERY_DENIED_MESSAGE}
-                    </Alert>
-                ) : (
-                    <>
-                        {failureText && (
-                            <Alert
-                                type="error"
-                                statusIconAriaLabel="Error"
-                                action={
-                                    failure?.unanswered ? (
-                                        <Button onClick={load}>Retry</Button>
-                                    ) : undefined
-                                }
-                            >
-                                {failureText}
-                            </Alert>
-                        )}
-                        {reading && !tables && (
-                            <StatusIndicator type="loading">Loading</StatusIndicator>
-                        )}
-                        {tables && (
-                            <SpaceBetween size="s">
-                                <SpaceBetween direction="horizontal" size="xs" alignItems="center">
-                                    <Box
-                                        color="text-body-secondary"
-                                        data-testid="data-catalog-count"
-                                    >
-                                        {countSentence(
-                                            count,
-                                            catalogedAssetCountTruncated,
-                                            Synonyms.asset,
-                                            Synonyms.assets,
-                                            Synonyms.database
-                                        )}
-                                    </Box>
-                                    <Link
-                                        onFollow={(event) => {
-                                            event.preventDefault();
-                                            showHowCounted();
-                                        }}
-                                        href="#"
-                                    >
-                                        How is this counted?
-                                    </Link>
-                                </SpaceBetween>
-                                <SegmentedControl
-                                    selectedId={view}
-                                    onChange={({ detail }) =>
-                                        setPicked(detail.selectedId as DatabaseView)
+        <div data-testid="data-catalog-database-page">
+            <Box padding={{ top: "m", horizontal: "l" }}>
+                <SpaceBetween size="m">
+                    <BreadcrumbGroup
+                        ariaLabel="Breadcrumbs"
+                        items={
+                            canOpenDatabaseAssets
+                                ? [
+                                      { text: Synonyms.Databases, href: "#/databases" },
+                                      {
+                                          text: databaseId,
+                                          href: `#/databases/${databaseId}/assets/`,
+                                      },
+                                      { text: DATABASE_PAGE_TITLE, href: "" },
+                                  ]
+                                : [
+                                      { text: Synonyms.Databases, href: "#/databases" },
+                                      { text: `${databaseId} ${DATABASE_PAGE_TITLE}`, href: "" },
+                                  ]
+                        }
+                    />
+                    <Grid gridDefinition={[{ colspan: 12 }]}>
+                        <TextContent>
+                            <h1>{DATABASE_PAGE_TITLE}</h1>
+                            <p>
+                                {`Search the files of every ${Synonyms.asset} in this ${Synonyms.database} that has a Data Catalog. Results include only ${Synonyms.assets} you may read.`}
+                            </p>
+                        </TextContent>
+                    </Grid>
+                    {noAccess ? (
+                        <Alert
+                            type="info"
+                            statusIconAriaLabel="Info"
+                            data-testid="data-catalog-no-access"
+                        >
+                            {DATABASE_QUERY_DENIED_MESSAGE}
+                        </Alert>
+                    ) : (
+                        <>
+                            {failureText && (
+                                <Alert
+                                    type="error"
+                                    statusIconAriaLabel="Error"
+                                    action={
+                                        failure?.unanswered ? (
+                                            <Button onClick={load}>Retry</Button>
+                                        ) : undefined
                                     }
-                                    label="Data Catalog view"
-                                    options={[
-                                        { id: "overview", text: "Overview" },
-                                        { id: "tables", text: "Tables" },
-                                        { id: "query", text: "Query" },
-                                    ]}
-                                />
-                                {view === "overview" && (
-                                    <DatabaseOverview
-                                        databaseId={databaseId}
-                                        count={count}
-                                        truncated={catalogedAssetCountTruncated}
-                                        phase={included.phase}
-                                        assets={included.assets}
-                                        error={included.error}
-                                        formatsMissing={included.formatsMissing}
-                                        tableFilesPartial={included.tableFilesPartial}
-                                        onLoad={included.load}
-                                        onCancel={included.cancel}
-                                        loadDisabledReason={loadReason}
-                                        names={names}
-                                        requestNames={requestNames}
-                                    />
-                                )}
-                                {/* Tables and Query mount when first shown, then stay mounted (hidden on Overview), so the form and results survive a switch. */}
-                                {panelOpened.current && (
-                                    <div hidden={view === "overview"}>
-                                        <DataCatalogPanel
-                                            scope={{ kind: "database", databaseId }}
-                                            tables={tables}
-                                            view={view === "tables" ? "tables" : "query"}
-                                            queryHeader={assetFilter}
-                                            transformRequest={(request) =>
-                                                withAssetFilter(request, selectedAssets)
-                                            }
-                                            onRestoreRequest={(request) => {
-                                                const split = splitAssetFilter(request);
-                                                setSelectedAssets(split.assetIds);
-                                                return split.request;
+                                >
+                                    {failureText}
+                                </Alert>
+                            )}
+                            {reading && !tables && (
+                                <StatusIndicator type="loading">Loading</StatusIndicator>
+                            )}
+                            {tables && (
+                                <SpaceBetween size="s">
+                                    <SpaceBetween
+                                        direction="horizontal"
+                                        size="xs"
+                                        alignItems="center"
+                                    >
+                                        <Box
+                                            color="text-body-secondary"
+                                            data-testid="data-catalog-count"
+                                        >
+                                            {countSentence(
+                                                count,
+                                                catalogedAssetCountTruncated,
+                                                Synonyms.asset,
+                                                Synonyms.assets,
+                                                Synonyms.database
+                                            )}
+                                        </Box>
+                                        <Link
+                                            onFollow={(event) => {
+                                                event.preventDefault();
+                                                showHowCounted();
                                             }}
-                                            runBlockedReason={
-                                                tooManySelected
-                                                    ? `Pick at most ${ASSET_FILTER_MAX} ${Synonyms.assets}.`
-                                                    : undefined
-                                            }
-                                            assetNames={names}
-                                            requestAssetNames={requestNames}
+                                            href="#"
+                                        >
+                                            How is this counted?
+                                        </Link>
+                                    </SpaceBetween>
+                                    <SegmentedControl
+                                        selectedId={view}
+                                        onChange={({ detail }) =>
+                                            setPicked(detail.selectedId as DatabaseView)
+                                        }
+                                        label="Data Catalog view"
+                                        options={[
+                                            { id: "overview", text: "Overview" },
+                                            { id: "tables", text: "Tables" },
+                                            { id: "query", text: "Query" },
+                                        ]}
+                                    />
+                                    {view === "overview" && (
+                                        <DatabaseOverview
+                                            databaseId={databaseId}
+                                            count={count}
+                                            truncated={catalogedAssetCountTruncated}
+                                            phase={included.phase}
+                                            assets={included.assets}
+                                            error={included.error}
+                                            formatsMissing={included.formatsMissing}
+                                            tableFilesPartial={included.tableFilesPartial}
+                                            onLoad={included.load}
+                                            onCancel={included.cancel}
+                                            loadDisabledReason={loadReason}
+                                            names={names}
+                                            requestNames={requestNames}
                                         />
-                                    </div>
-                                )}
-                            </SpaceBetween>
-                        )}
-                    </>
-                )}
-            </SpaceBetween>
-        </Box>
+                                    )}
+                                    {/* Tables and Query mount when first shown, then stay mounted (hidden on Overview), so the form and results survive a switch. */}
+                                    {panelOpened.current && (
+                                        <div hidden={view === "overview"}>
+                                            <DataCatalogPanel
+                                                scope={{ kind: "database", databaseId }}
+                                                tables={tables}
+                                                view={view === "tables" ? "tables" : "query"}
+                                                queryHeader={assetFilter}
+                                                transformRequest={(request) =>
+                                                    withAssetFilter(request, selectedAssets)
+                                                }
+                                                onRestoreRequest={(request) => {
+                                                    const split = splitAssetFilter(request);
+                                                    setSelectedAssets(split.assetIds);
+                                                    return split.request;
+                                                }}
+                                                runBlockedReason={
+                                                    tooManySelected
+                                                        ? `Pick at most ${ASSET_FILTER_MAX} ${Synonyms.assets}.`
+                                                        : undefined
+                                                }
+                                                assetNames={names}
+                                                requestAssetNames={requestNames}
+                                            />
+                                        </div>
+                                    )}
+                                </SpaceBetween>
+                            )}
+                        </>
+                    )}
+                </SpaceBetween>
+            </Box>
+        </div>
     );
 };
 
