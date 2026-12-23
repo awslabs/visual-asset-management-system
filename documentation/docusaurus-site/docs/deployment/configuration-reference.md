@@ -2035,6 +2035,10 @@ This configuration also controls the ability to allow or deny access to presigne
 When restricting access, add an `aws:ViaAWSService` condition set to `false` to restrict only direct user calls, since AWS services also need to access these buckets internally.
 :::
 
+:::note[Application Load Balancer access logs]
+With `app.useAlb.enabled`, the Elastic Load Balancing log delivery service principal `logdelivery.elasticloadbalancing.amazonaws.com` writes the load balancer's access logs to the web app access logs bucket. A `Deny` statement here that refuses service principals not on an allow list must include it, or the access logs stop arriving with no deployment error.
+:::
+
 The following examples demonstrate common bucket policy patterns. See the [AWS Knowledge Center article on restricting S3 traffic](https://repost.aws/knowledge-center/block-s3-traffic-vpc-ip) for additional guidance.
 
 **Restrict access outside of a VPC interface endpoint:**

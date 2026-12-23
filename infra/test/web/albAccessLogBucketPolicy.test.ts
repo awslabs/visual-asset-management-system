@@ -7,10 +7,11 @@
  * The web ALB writes its access logs through the Elastic Load Balancing log delivery service principal,
  * and the access logs bucket policy names no other AWS account.
  *
- * `logAccessLogs` granted `s3:PutObject` to the Region's Elastic Load Balancing account (another AWS
+ * CDK's `logAccessLogs` grants `s3:PutObject` to the Region's Elastic Load Balancing account (another AWS
  * account's root) wherever the Region has one, which includes us-east-1 and both AWS GovCloud (US)
- * Regions, and added two `delivery.logs.amazonaws.com` statements an Application Load Balancer does
- * not use. The Elastic Load Balancing access log page calls the account form legacy and recommends the
+ * Regions, and adds two `delivery.logs.amazonaws.com` statements an Application Load Balancer does not
+ * use; the construct does not call it. The Elastic Load Balancing access log page calls the account
+ * form legacy and recommends the
  * service principal `logdelivery.elasticloadbalancing.amazonaws.com` in every Region, with
  * `aws:SourceArn` naming the account's own load balancers.
  *
@@ -124,15 +125,26 @@ describe.each(CELLS)("$name: ALB access log bucket policy", ({ domainHost, build
     });
 
     test("names no other AWS account and no account root", () => {
+        const stackRoles = new Set(
+            synth.where("AWS::IAM::Role", (r) => r.stack === bucket.stack).map((r) => r.logicalId)
+        );
         for (const st of statements) {
+            if (st.Effect === "Allow") {
+                expect(st.Principal).not.toBe("*");
+            }
             for (const principal of asList(st.Principal?.AWS)) {
                 const arn = SynthResult.flatten(principal);
                 if (st.Effect === "Allow") {
-                    // The only AWS principal allowed is a role of the deployment's own account.
-                    expect(arn).not.toBe("*");
-                    expect(arn).toMatch(
-                        new RegExp(`^(arn:${synth.partition}:iam::${ACCOUNT}:role/|\\$\\{)`)
-                    );
+                    // The only AWS principal allowed is a role of the deployment's own account: a role
+                    // ARN in that account, or the ARN of a role in this stack.
+                    const token = /^\$\{([A-Za-z0-9]+)\.Arn\}$/.exec(arn);
+                    if (token) {
+                        expect(stackRoles.has(token[1])).toBe(true);
+                    } else {
+                        expect(arn).toMatch(
+                            new RegExp(`^arn:${synth.partition}:iam::${ACCOUNT}:role/`)
+                        );
+                    }
                 }
                 expect(arn).not.toMatch(/:root$/);
             }
