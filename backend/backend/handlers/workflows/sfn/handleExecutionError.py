@@ -40,6 +40,7 @@ from common.workflows import executionRecords as er
 from common.workflows import executionLogCapture as elc
 from common.workflows import executionOutputs as eo
 from common.workflows import executionLocks as el
+from common.workflows import executionQueue as eqm
 from common import largeObjectCopy as loc
 from common.s3 import region_routing_s3_client
 from common.constants import SYSTEM_USER_ID
@@ -418,6 +419,8 @@ def reconcile_failed_execution(body, error_info):
         dynamodb, locks_table_name=workflow_execution_locks_table, workflow_table_name=workflow_table,
         inputs_table_name=workflow_execution_inputs_table, workflow_execution_id=execution_id,
         workflow_database_id=workflow_database_id, workflow_id=workflow_id)
+    # The queue slot the run held, if the queue is on (a no-op otherwise).
+    eqm.release_slot_if_enabled(dynamodb, execution_id)
 
     # 5) Announce the FAILED status this handler recorded, once the locks are free, so a consumer
     #    that relaunches on the event (the compliance callback's waiting pipeline rules) is not

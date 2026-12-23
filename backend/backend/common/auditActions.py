@@ -583,6 +583,8 @@ CORE_AUDIT_SYSTEM_ACTIONS: Tuple[SystemAction, ...] = (
     SystemAction("handlers.workflows.sfn.processWorkflowExecutionOutput", spec("workflowOutputIngest", "execution")),
     SystemAction("handlers.workflows.sfn.processWorkflowExecutionOutput", spec("workflowExecutionEnd", "execution")),
     SystemAction("handlers.workflows.sfn.handleExecutionError", spec("workflowExecutionEnd", "execution")),
+    # The workflow execution queue ends a queued run that waited too long or could not be started.
+    SystemAction("handlers.workflows.executionQueuePromoter", spec("workflowExecutionEnd", "execution")),
     SystemAction("handlers.workflows.importGlobalPipelineWorkflow", spec("pipelineImport", "pipeline")),
     SystemAction("handlers.auth.apiOriginVerifyRotation", _auth("originVerifyRotate", "system")),
     # A delayed sweep pass of a zip download (its state machine invokes the service directly) that

@@ -28,6 +28,7 @@ from common.logRedaction import redact_log_text, redact_log_events
 from common.workflows import executionRecords as er
 from common.workflows import executionOutputs as eo
 from common.workflows import executionLocks as el
+from common.workflows import executionQueue as eqm
 from common.workflows import subExecutionStages as ses
 from common.workflows import availableLogs as al
 from common.workflows import executionAccess as ea
@@ -888,7 +889,8 @@ def build_execution_items(input_items, fetch_main_row, describe_execution,
         # min sync interval. This favors the table (and the stop date the process-output
         # lambda writes) over direct SFN calls, while still catching out-of-band aborts.
         last_sync = main_item.get('lastSfnSyncCheckDate', '')
-        if not stop_date and er.iso_seconds_since(last_sync) >= SFN_SYNC_MIN_INTERVAL_SECONDS:
+        if (not stop_date and status != eqm.EXECUTION_STATUS_QUEUED
+                and er.iso_seconds_since(last_sync) >= SFN_SYNC_MIN_INTERVAL_SECONDS):
             execution = describe_execution(main_item.get('workflow_execution_arn', ''))
             # Stamp the sync check time on every poll so a burst of list calls does not
             # each re-hit SFN; persist even when nothing else changed.
@@ -910,8 +912,10 @@ def build_execution_items(input_items, fetch_main_row, describe_execution,
                 if sfn_stop:
                     stop_date = sfn_stop.strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(sfn_stop, "strftime") else str(sfn_stop)
                     sfn_start = execution.get('startDate')
-                    if sfn_start and hasattr(sfn_start, "strftime"):
+                    if sfn_start and hasattr(sfn_start, "strftime") and not main_item.get('queuedAt'):
                         start_date = sfn_start.strftime("%Y-%m-%dT%H:%M:%SZ")
+                    # A run that waited in the execution queue keeps its queue time as executionStartDate,
+                    # the attribute the lists sort and page on; runStartDate holds when it ran.
                     main_item['executionStartDate'] = start_date
                     main_item['executionStopDate'] = stop_date
                     main_item['executionStatus'] = status
@@ -962,6 +966,9 @@ def build_execution_items(input_items, fetch_main_row, describe_execution,
             # Stopped, Duration columns and sort) renders them on the asset Workflows tab too.
             'executionStartDate': start_date,
             'executionStopDate': stop_date,
+            # Set only on a run that waited in the workflow execution queue.
+            'queuedAt': main_item.get('queuedAt', ''),
+            'runStartDate': main_item.get('runStartDate', ''),
             'inputAssetFileKey': input_item.get('inputAssetFileKey', ''),
             'databaseId': input_item.get('databaseId', ''),
             'assetId': input_item.get('assetId', ''),
@@ -1632,6 +1639,61 @@ MAIN_EXECUTION_STOP_UNCONFIRMED_WARNING = (
     "lock it holds is kept until it ends. Repeat the abort to retry the stop.")
 
 
+QUEUED_ABORT_REMOVED = "removed"
+QUEUED_ABORT_REQUESTED = "requested"
+QUEUED_ABORT_STARTED = "started"
+
+
+def _present_queued_pipeline_rows(main_item, rows):
+    """A run waiting in the workflow execution queue has started no step: present every step of a QUEUED run
+    with no execution ARN as NEW with no start date. A run queued before the launch wrote its first step NEW
+    stored that step RUNNING; the details view (and the CLI, MCP and web, which show it) must not report a
+    step running while the run waits. The stored rows are not changed; the promoter sets step 1 RUNNING when
+    the run starts."""
+    if (main_item.get('executionStatus') != eqm.EXECUTION_STATUS_QUEUED
+            or main_item.get('workflow_execution_arn')):
+        return rows
+    presented = []
+    for row in rows:
+        if row.get('executionStatus') == 'RUNNING':
+            row = dict(row, executionStatus='NEW', executionStartDate='')
+        presented.append(row)
+    return presented
+
+
+def _remove_queued_run(execution_id, main_item):
+    """Take a QUEUED run out of the queue for an abort.
+
+    The queued row is the one thing the abort and the promoter both want, so a conditional delete of it
+    decides who wins. REMOVED: this call won, the run never starts. Otherwise the promoter claimed the run:
+    with no execution ARN recorded yet the abort sets ``abortRequested`` (guarded on the ARN still being
+    empty), and the promoter stops the run it starts; REQUESTED. If the ARN is there by then the run
+    started first: STARTED, and the caller aborts it as a running execution."""
+    lane = main_item.get('queueLane', '')
+    queue_key = main_item.get('queueKey', '')
+    # The table is deployed and named whatever the switch says, so a run queued before the queue was turned
+    # off is still taken out of it here.
+    queue_table = dynamodb.Table(get_table_name(ResourceKeys.WORKFLOW_EXECUTION_QUEUE_STORAGE_TABLE))
+    if lane and queue_key and eqm.abort_queued(queue_table, lane, queue_key):
+        return QUEUED_ABORT_REMOVED
+    if not eqm.config_from_env().enabled and not main_item.get('workflow_execution_arn'):
+        # No promoter is deployed with the queue off, so nothing can have claimed the run: end it here.
+        return QUEUED_ABORT_REMOVED
+    try:
+        dynamodb.Table(workflow_execution_database_v2).update_item(
+            Key={'workflowExecutionId': execution_id,
+                 'workflowDatabaseId:workflowId': main_item.get('workflowDatabaseId:workflowId', '')},
+            UpdateExpression='SET abortRequested = :t',
+            ConditionExpression='executionStatus = :q AND (attribute_not_exists(workflow_execution_arn) '
+                                'OR workflow_execution_arn = :empty)',
+            ExpressionAttributeValues={':t': True, ':q': eqm.EXECUTION_STATUS_QUEUED, ':empty': ''})
+        return QUEUED_ABORT_REQUESTED
+    except botocore.exceptions.ClientError as e:
+        if e.response.get('Error', {}).get('Code') != 'ConditionalCheckFailedException':
+            raise
+        return QUEUED_ABORT_STARTED
+
+
 def _stop_sfn_execution(execution_arn):
     """Best-effort Step Functions StopExecution for the abort. Returns True when the execution runs no
     further: the stop succeeded, there is no execution to stop, or the stop failed and DescribeExecution
@@ -2185,6 +2247,17 @@ def abort_execution(event, execution_id):
     if er.is_skip_record(main_item):
         return validation_error(body={'message': SKIPPED_EXECUTION_ABORT_MESSAGE}, event=event)
 
+    if main_item.get('executionStatus', '') == eqm.EXECUTION_STATUS_QUEUED:
+        outcome = _remove_queued_run(execution_id, main_item)
+        if outcome == QUEUED_ABORT_REQUESTED:
+            logger.info(f"Abort of execution {execution_id} recorded while it was being started")
+            return success(body={'message': EXECUTION_ABORTED_MESSAGE})
+        if outcome == QUEUED_ABORT_STARTED:
+            # It started before the abort could take it out of the queue: abort the running execution.
+            main_item = get_execution_main_row(execution_id) or main_item
+        # QUEUED_ABORT_REMOVED continues below: no state machine to stop, so the same steps mark the
+        # pipeline rows, write ABORTED, release the locks and the slot, and announce the end.
+
     now = er.iso_now()
     main_table = dynamodb.Table(workflow_execution_database_v2)
     # Non-fatal warnings surfaced to the caller alongside the success response, and the registered
@@ -2354,6 +2427,7 @@ def abort_execution(event, execution_id):
             workflow_execution_id=execution_id,
             workflow_database_id=main_item.get('workflowDatabaseId', ''),
             workflow_id=main_item.get('workflowId', ''))
+        eqm.release_slot_if_enabled(dynamodb, execution_id)
 
     # Announced once the locks are free, so a consumer that relaunches on the event (the compliance
     # callback's waiting pipeline rules) is not refused again by the run it was told had ended.
@@ -3336,7 +3410,7 @@ def assemble_execution_details(execution_id, main_item, config_row=None, include
     workflow_version = _workflow_version_fields(main_item, workflow_def)
 
     # Per-pipeline rows, with name/description cross-fetched (cache by pipeline key).
-    pipeline_rows = get_pipeline_execution_rows(execution_id)
+    pipeline_rows = _present_queued_pipeline_rows(main_item, get_pipeline_execution_rows(execution_id))
     pipeline_def_cache = {}
     pipelines = []
     output_files = []
@@ -3659,6 +3733,9 @@ def assemble_execution_details(execution_id, main_item, config_row=None, include
         "executionStatus": main_item.get('executionStatus', ''),
         "executionStartDate": main_item.get('executionStartDate', ''),
         "executionStopDate": main_item.get('executionStopDate', ''),
+        # Set only on a run that waited in the workflow execution queue.
+        "queuedAt": main_item.get('queuedAt', ''),
+        "runStartDate": main_item.get('runStartDate', ''),
         "triggerType": main_item.get('triggerType', ''),
         "triggeredByUserId": main_item.get('triggeredByUserId', ''),
         "executionError": redact_log_text(main_item.get('executionError', '')),
@@ -4634,6 +4711,7 @@ def _release_locks_for_reconciled_terminal(execution_id, main_item, status):
     if released:
         logger.info(f"Released {released} lock row(s) of execution {execution_id} observed {status} "
                     f"outside VAMS")
+    eqm.release_slot_if_enabled(dynamodb, execution_id)
 
 
 def _log_search_window_start(main_item):
@@ -6222,6 +6300,9 @@ def _global_list_row(main_item, config_row=None):
         "executionStatus": main_item.get("executionStatus", ""),
         "executionStartDate": main_item.get("executionStartDate", ""),
         "executionStopDate": main_item.get("executionStopDate", ""),
+        # Set only on a run that waited in the workflow execution queue.
+        "queuedAt": main_item.get("queuedAt", ""),
+        "runStartDate": main_item.get("runStartDate", ""),
         "triggerType": main_item.get("triggerType", ""),
         "triggeredByUserId": main_item.get("triggeredByUserId", ""),
         "executionGroupId": main_item.get("executionGroupId", ""),
@@ -6817,6 +6898,11 @@ def permanent_delete_execution(event, execution_id):
     if (not main_item.get("executionStopDate") and status not in TERMINAL_STATUSES
             and main_item.get("executionPhase") == loc.EXECUTION_PHASE_INGESTING_OUTPUTS):
         # Its outputs are still being copied into the asset, whatever its state machine reports.
+        return validation_error(body={
+            "message": "Execution is in progress; abort it before permanent delete."}, event=event)
+    if not main_item.get("executionStopDate") and status == eqm.EXECUTION_STATUS_QUEUED:
+        # Waiting in the workflow execution queue: it has no state machine yet, but it holds its queued row,
+        # its concurrency locks and a share of the queue counter, which only an abort gives back.
         return validation_error(body={
             "message": "Execution is in progress; abort it before permanent delete."}, event=event)
     if not main_item.get("executionStopDate") and status not in TERMINAL_STATUSES:

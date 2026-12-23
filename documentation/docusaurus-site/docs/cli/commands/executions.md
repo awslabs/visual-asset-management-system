@@ -70,7 +70,7 @@ reports which applied.
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
 | `-w, --workflow-id`                        | Filter by workflow ID                                                                                  |
 | `--workflow-database-id`                   | Filter by workflow database ID                                                                         |
-| `--status`                                 | Filter by execution status (e.g. `RUNNING`, `SUCCEEDED`, `FAILED`, `SKIPPED`)                          |
+| `--status`                                 | Filter by execution status (e.g. `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `SKIPPED`)                |
 | `--exclude-status`                         | Leave out these statuses, one or comma-separated (e.g. `SKIPPED`); applied by the service              |
 | `--trigger-type`                           | Filter by trigger type (`Manual` / `File-Upload` / `System-Reindex`)                                   |
 | `--group-id`                               | Filter by `executionGroupId`                                                                           |

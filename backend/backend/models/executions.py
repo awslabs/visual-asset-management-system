@@ -67,6 +67,14 @@ class WorkflowExecutionRecord(BaseModel, extra='ignore', allow_population_by_fie
     # Copied from the launched workflow's isSystem at launch. A row written before the flag existed
     # has no attribute and reads as a user run; the execution lists hide system runs by default.
     isSystem: Optional[bool] = False
+    # Workflow execution queue: when the run was queued and when it started (the QUEUED -> RUNNING move), its
+    # lane and queued-row key, and an abort recorded while the queue was starting it. Absent on a run that
+    # never waited.
+    queuedAt: Optional[str] = ""
+    runStartDate: Optional[str] = ""
+    queueLane: Optional[str] = ""
+    queueKey: Optional[str] = ""
+    abortRequested: Optional[bool] = False
     # Skip-record attributes, present only on the SKIPPED row of a fileUpload trigger launch a
     # concurrency restriction refused (one row per blocking run and lock key; see
     # common.workflows.executionRecords.build_skip_record_update). Rows written before skip records
@@ -677,8 +685,9 @@ class ListExecutionsRequestModel(BaseModel, extra='ignore'):
 
 
 # Every main-row executionStatus a list can return, in display order. SKIPPED is the record of
-# file-upload trigger launches a concurrency restriction refused.
-EXECUTION_LIST_STATUSES = ("NEW", "RUNNING", "SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", "SKIPPED")
+# file-upload trigger launches a concurrency restriction refused. QUEUED is a run waiting for a slot of the
+# workflow execution queue (app.workflows.executionQueue); it is not terminal.
+EXECUTION_LIST_STATUSES = ("NEW", "QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", "SKIPPED")
 EXCLUDE_STATUS_UNKNOWN_MESSAGE = (
     "excludeStatus must be one status, or a comma-separated list of statuses, from: "
     + ", ".join(EXECUTION_LIST_STATUSES) + ".")

@@ -28,6 +28,16 @@
         },
         "useFips": true,
         "useWaf": true,
+        "workflows": {
+            "executionQueue": {
+                "enabled": false,
+                "maxInFlight": 100,
+                "systemMaxInFlight": 25,
+                "maxQueued": 5000,
+                "maxQueueWaitHours": 24,
+                "fairness": "perAsset"
+            }
+        },
         "addStackCloudTrailLogs": true,
         "useKmsCmkEncryption": {
             "enabled": true,

@@ -75,6 +75,7 @@ from common.workflows import workflowRecords as wr
 from common.workflows import templateBodyStorage as tbs
 from common.workflows import outputPathExtension as ope
 from common.workflows import executionLocks as el
+from common.workflows import executionQueue as eqm
 from common.workflows import systemPipelines as sp
 from common.workflows import workflowAsl
 from common.compliance.quarantineGuard import (
@@ -2544,7 +2545,7 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
     if lock_keys:
         lock_keys = el.acquire_locks(
             dynamodb.Table(workflow_execution_locks_table), lock_keys, execution_id,
-            el.lock_ttl_seconds(pipeline_records),
+            _lock_ttl_seconds(pipeline_records),
             stranded_after_seconds=_launch_timeout_seconds() + el.LOCK_TAKEOVER_MARGIN_SECONDS,
             holder_has_record=_holder_has_execution_record(workflow_database_id, workflow_id))
     # A system-pipeline launch that asked for a concurrency slot also claims one of the workflow's slots,
@@ -2557,7 +2558,8 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
             slot_key = el.acquire_system_slot(
                 dynamodb.Table(workflow_execution_locks_table), system_slot_keys, execution_id,
                 el.system_slot_ttl_seconds(
-                    pipeline_records, ingestion_wait_seconds=workflowAsl._max_wait_hours() * 3600),
+                    pipeline_records,
+                    ingestion_wait_seconds=workflowAsl._max_wait_hours() * 3600 + _queue_wait_seconds()),
                 stranded_after_seconds=_launch_timeout_seconds() + el.LOCK_TAKEOVER_MARGIN_SECONDS,
                 holder_has_record=_holder_still_running(workflow_database_id, workflow_id))
         except Exception:
@@ -2566,6 +2568,8 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
             raise
         lock_keys = list(lock_keys or []) + [slot_key]
     keep_locks = False
+    slot_lane = ""
+    queued = None
     try:
         input_locations = _write_execution_input_files(
             execution_id, run_bucket, len(pipeline_records), metadata_envelope, first_manifest,
@@ -2575,10 +2579,8 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
         # Started on the published version _ensure_current_deployment verified against the pipeline
         # records this launch read, so the definition that runs is the one those records describe.
         workflow_version_arn = workflow.get("workflowVersionArn", "") or ""
-        response = sfn_client.start_execution(
-            stateMachineArn=workflow_version_arn or workflow_arn,
-            name=execution_id,
-            input=json.dumps({
+        state_machine_arn = workflow_version_arn or workflow_arn
+        sfn_input = {
                 "workflowExecutionId": execution_id,
                 "workflowDatabaseId": workflow_database_id,
                 "workflowId": workflow_id,
@@ -2625,8 +2627,28 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
                 # the ASL threads a static index into this list for each later step, so a suffix edited
                 # on a pipeline record takes effect on the next run rather than on the next workflow save.
                 "stepAuxPreviewSuffixes": step_aux_preview_suffixes,
-            }))
-        logger.info(f"Started workflow execution {execution_id}")
+            }
+
+        # With the queue on, the run takes a slot or waits for one. Off: the call below is the only path.
+        queue_cfg = eqm.config_from_env()
+        queued = None
+        if queue_cfg.enabled:
+            queued = _take_slot_or_enqueue(
+                queue_cfg, execution_id, workflow, workflow_database_id, workflow_id, state_machine_arn,
+                sfn_input, selected_inputs, run_bucket, run_prefix, system_execution_context,
+                lock_ttl=_lock_ttl_seconds(pipeline_records),
+                first_pipeline_execution_id=pipeline_execution_ids[0] if pipeline_execution_ids else "")
+            slot_lane = queued["lane"]
+        if queued is None or queued["queueKey"] == "":
+            response = sfn_client.start_execution(
+                stateMachineArn=state_machine_arn, name=execution_id, input=json.dumps(sfn_input))
+            response_arn = response["executionArn"]
+        else:
+            response_arn = ""
+        if response_arn:
+            logger.info(f"Started workflow execution {execution_id}")
+        else:
+            logger.info(f"Queued workflow execution {execution_id} in lane {queued['lane']}")
 
         # The state machine is running before any record exists, so a failed record write would leave an
         # execution nothing can see or abort. Stop the execution before surfacing the failure, so the run
@@ -2634,7 +2656,9 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
         try:
             _persist_execution_records(
                 execution_id=execution_id, workflow_arn=workflow_arn,
-                workflow_execution_arn=response["executionArn"],
+                workflow_execution_arn=response_arn,
+                execution_status="RUNNING" if response_arn else eqm.EXECUTION_STATUS_QUEUED,
+                queue_attributes=(queued or {}).get("attributes"),
                 workflow=workflow, pipeline_records=pipeline_records, resolved_configs=resolved_configs,
                 selected_inputs=selected_inputs, asset_records=asset_records,
                 pipeline_execution_ids=pipeline_execution_ids, first_job_name=first_job_name,
@@ -2653,14 +2677,19 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
         except Exception:
             logger.exception(
                 f"Failed persisting execution records for {execution_id}; stopping the started execution "
-                f"{response['executionArn']}")
+                f"{response_arn or '(queued)'}")
+            if not response_arn and queued and queued["queueKey"]:
+                # Still waiting: take it out of the queue so it never starts without records.
+                eqm.abort_queued(_queue_table(), queued["lane"], queued["queueKey"])
             # A state machine that may still be running keeps its locks: its end-state step or error
             # handler finds them through the holder index, or they expire.
-            keep_locks = not _stop_started_execution(response["executionArn"])
+            keep_locks = not _stop_started_execution(response_arn)
             raise
     except Exception:
         # Nothing terminal will run for a launch that never fully started, and the input rows the
         # terminal release reads may not exist, so the keys taken above are released from memory.
+        if slot_lane and not keep_locks:
+            _release_slot_best_effort(execution_id, slot_lane)
         if lock_keys and keep_locks:
             logger.warning(
                 f"Keeping the locks of execution {execution_id}: its state machine could not be confirmed "
@@ -2670,6 +2699,70 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
         raise
 
     return execution_id
+
+
+class ExecutionQueueFull(Exception):
+    """The lane's queue holds its maximum; the launch is refused with a 429 and nothing is recorded."""
+
+
+def _queue_wait_seconds():
+    cfg = eqm.config_from_env()
+    return cfg.max_wait_seconds if cfg.enabled else 0
+
+
+def _lock_ttl_seconds(pipeline_records):
+    """A lock row's lifetime: the run's own bound, plus the longest a run may wait in the queue."""
+    return el.lock_ttl_seconds(pipeline_records) + _queue_wait_seconds()
+
+
+_queue_table_cache = {}
+
+
+def _queue_table():
+    """The queue table, resolved on first use: it exists only when the queue is switched on."""
+    if "table" not in _queue_table_cache:
+        _queue_table_cache["table"] = dynamodb.Table(
+            get_table_name(ResourceKeys.WORKFLOW_EXECUTION_QUEUE_STORAGE_TABLE))
+    return _queue_table_cache["table"]
+
+
+def _release_slot_best_effort(execution_id, lane):
+    try:
+        eqm.release_slot(_queue_table(), execution_id, lane)
+    except Exception as error:
+        logger.warning(f"Could not release the queue slot of execution {execution_id} (the sweeper "
+                       f"recovers it): {error}")
+
+
+def _take_slot_or_enqueue(queue_cfg, execution_id, workflow, workflow_database_id, workflow_id,
+                          state_machine_arn, sfn_input, selected_inputs, run_bucket, run_prefix,
+                          system_execution_context, lock_ttl, first_pipeline_execution_id=""):
+    """Claim a slot for the run, or put it in the queue. Returns {lane, queueKey, attributes}: queueKey
+    "" means the slot is taken and the caller starts the run now; otherwise the run waits.
+
+    A queued run's Step Functions input is stored on its queued row (Step Functions caps an input at 256 KB,
+    well inside a DynamoDB item), so the promoter starts the run with no other lookup and needs no bucket
+    access, and a refused enqueue leaves nothing behind. Raises ExecutionQueueFull at the lane's maximum."""
+    is_system = workflow.get("isSystem") is True or bool(system_execution_context)
+    lane = eqm.lane_for(is_system)
+    table = _queue_table()
+    if eqm.try_acquire_slot(table, lane, queue_cfg.cap_for(lane), execution_id, eqm.slot_ttl_seconds(lock_ttl)):
+        return {"lane": lane, "queueKey": "", "attributes": None}
+    queued_at = er.iso_now()
+    group = eqm.fairness_group(
+        queue_cfg.fairness, er.workflow_composite_key(workflow_database_id, workflow_id),
+        (selected_inputs or [None])[0])
+    try:
+        queue_key = eqm.enqueue(
+            table, lane, group, execution_id, queue_cfg.max_queued,
+            {"stateMachineArn": state_machine_arn, "sfnInput": json.dumps(sfn_input),
+             "workflowDatabaseId": workflow_database_id, "workflowId": workflow_id,
+             "firstPipelineExecutionId": first_pipeline_execution_id},
+            queued_at, lock_ttl)
+    except eqm.QueueFull:
+        raise ExecutionQueueFull(eqm.QUEUE_FULL_MESSAGE)
+    return {"lane": lane, "queueKey": queue_key,
+            "attributes": er.queued_record_attributes(queued_at, lane, queue_key)}
 
 
 # This handler's own timeout, set by the CDK builder from the value it gives the function. An invocation
@@ -2954,7 +3047,8 @@ def _persist_execution_records(execution_id, workflow_arn, workflow_execution_ar
                                metadata_source_assets=None, metadata_source_database_id="",
                                metadata_source_databases=None, filtered_inputs_by_composite=None,
                                step_metadata_gates=None, run_prefix="",
-                               system_execution_context="", run_bucket_id=""):
+                               system_execution_context="", run_bucket_id="",
+                               execution_status="RUNNING", queue_attributes=None):
     """Write the main execution row, per-input workflow-input rows, the workflow configuration row,
     one PipelineExecutions row + config-snapshot per pipeline, and the output index rows.
 
@@ -2993,7 +3087,7 @@ def _persist_execution_records(execution_id, workflow_arn, workflow_execution_ar
     main_row = er.build_workflow_execution_record(
         execution_id=execution_id, workflow_database_id=workflow_database_id, workflow_id=workflow_id,
         workflow_arn=workflow_arn, workflow_execution_arn=workflow_execution_arn,
-        execution_start_date=start_date, execution_status="RUNNING",
+        execution_start_date=start_date, execution_status=execution_status,
         triggered_by_user_id=executing_user, trigger_type=trigger_type_stored,
         execution_log_group_arn=workflow_execution_log_group_arn,
         execution_group_id=execution_group_id or "",
@@ -3002,6 +3096,8 @@ def _persist_execution_records(execution_id, workflow_arn, workflow_execution_ar
         # The workflow row was read strongly consistent at launch (_get_workflow); its stored isSystem
         # is what the execution lists hide by default.
         is_system=workflow.get("isSystem") is True)
+    if queue_attributes:
+        main_row.update(queue_attributes)
     main_table.put_item(Item=main_row)
 
     # 2) One workflow-input row per selected input (asset-scoped GET source of truth). A file named
@@ -3122,7 +3218,9 @@ def _persist_execution_records(execution_id, workflow_arn, workflow_execution_ar
             # First pipeline starts immediately; the rest stay NEW until the interim lambda advances it.
             # Its start date is stamped here for the same reason: the interim lambda stamps a step as it
             # advances INTO it, which never happens for step 1, so it would otherwise report no duration.
-            if idx == 0:
+            # A run waiting in the execution queue has not started: its first step waits as NEW too, and the
+            # queue's promoter starts it (RUNNING, with its start date) when the run starts.
+            if idx == 0 and execution_status != eqm.EXECUTION_STATUS_QUEUED:
                 pexec_record["executionStatus"] = "RUNNING"
                 pexec_record["executionStartDate"] = start_date
             pexec_table.put_item(Item=pexec_record)
@@ -3560,6 +3658,12 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
         logger.info(f"System launch of workflow {workflow_database_id}:{workflow_id} waits for a slot")
         skip_route_outcome(event)
         return _system_slot_wait_response()
+    except ExecutionQueueFull:
+        logger.info(f"Execution queue full for workflow {workflow_database_id}:{workflow_id}")
+        skip_route_outcome(event)
+        return APIGatewayProxyResponseV2(
+            isBase64Encoded=False, statusCode=429, headers=commonHeaders(),
+            body=json.dumps({"message": eqm.QUEUE_FULL_MESSAGE, "code": eqm.QUEUE_FULL_ERROR_CODE}))
     except el.ExecutionLockConflict as conflict:
         # The key and the holder are for the log; the caller gets a fixed body naming only the scope
         # (asset / file / file version). The trigger dispatcher drops a 400, which for a repeated delivery

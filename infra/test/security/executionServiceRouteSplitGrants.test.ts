@@ -292,9 +292,17 @@ describe.each(ALL_TEMPLATES)("execution service route split (%s template)", (nam
     );
 
     test("only the abort holds the stop calls and only the re-run invokes the launch", () => {
+        // The workflow execution queue's promoter wake (lambda:InvokeFunction on the promoter's ARN alone,
+        // grantExecutionQueueWake) is not a launch, so it does not count here; any other invoke does.
+        const wakesThePromoter = (st: any) =>
+            ([] as string[]).concat(st.Action ?? []).join() === "lambda:InvokeFunction" &&
+            ([] as any[])
+                .concat(st.Resource ?? [])
+                .every((r) => JSON.stringify(r).includes("executionQueuePromoter"));
         const actionsOf = (construct: string) =>
             roleDocs(synth, roleId(synth, stack, construct), stack)
                 .flatMap(([, doc]) => (doc?.Statement ?? []) as any[])
+                .filter((st) => !wakesThePromoter(st))
                 .flatMap((st) => ([] as string[]).concat(st.Action ?? []));
         const stops = (construct: string) =>
             actionsOf(construct).filter((a) =>

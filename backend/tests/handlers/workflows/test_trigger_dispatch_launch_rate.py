@@ -76,7 +76,7 @@ class Harness:
         else:
             self.queue.append((self.t + kwargs.get("DelaySeconds", 0), kwargs["MessageBody"]))
 
-    def invoke_execute(self, workflow_database_id, workflow_id, body):
+    def invoke_execute(self, workflow_database_id, workflow_id, body, defer_count=0):
         self.launches.append((self.t, body["outputAssetId"]))
         wd._counters.add(dm.LAUNCHES_STARTED)
         return True

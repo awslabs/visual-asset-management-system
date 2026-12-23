@@ -423,6 +423,8 @@ FEATURE_VECTORSEARCH = "VECTORSEARCH"
 VECTOR_SEARCH_DISABLED_MESSAGE = (
     "Natural-language search is not enabled for this environment (the VECTORSEARCH feature switch is off).")
 FEATURE_ZIPDOWNLOADS = "ZIPDOWNLOADS"
+# Workflow execution queue (app.workflows.executionQueue.enabled): runs over the cap are QUEUED.
+FEATURE_WORKFLOWQUEUE = "WORKFLOWQUEUE"
 # Audit Log Search (the /audit API); present in the deployment's feature list unless
 # app.auditLogging.search.enabled is false (off in the EU Sovereign template).
 FEATURE_AUDITLOGSEARCH = "AUDITLOGSEARCH"

@@ -418,6 +418,20 @@ export const RAPID_PIPELINE_ECS_STOP_ROUTE_PAGE_SIZE = 100;
 const MIB = 1024 * 1024;
 
 /**
+ * Defaults of app.workflows.executionQueue (the workflow execution run cap and fair queue). An absent block is
+ * disabled, so a config.json written before the block deploys exactly what it did; the shipped commercial
+ * templates set enabled to true. The caps mirror backend common/workflows/executionQueue.py.
+ */
+export const EXECUTION_QUEUE_DEFAULTS = {
+    enabled: false,
+    maxInFlight: 100,
+    systemMaxInFlight: 25,
+    maxQueued: 5000,
+    maxQueueWaitHours: 24,
+    fairness: "perAsset",
+} as const;
+export const EXECUTION_QUEUE_FAIRNESS_MODES = ["perAsset", "perWorkflow", "none"] as const;
+/**
  * Defaults of app.pipelines.useZipDownloads (Download as Zip). The backend reads the limits from the zip download
  * service's environment and falls back to the same values.
  */
@@ -1470,6 +1484,63 @@ export function applyZipDownloadsDefaults(config: ConfigPublic): void {
         }
     }
     config.app.pipelines.useZipDownloads = filled;
+}
+
+export type ExecutionQueueConfig = {
+    enabled: boolean;
+    maxInFlight: number;
+    systemMaxInFlight: number;
+    maxQueued: number;
+    maxQueueWaitHours: number;
+    fairness: (typeof EXECUTION_QUEUE_FAIRNESS_MODES)[number];
+};
+
+/**
+ * Fill each unset app.workflows.executionQueue key with its default and refuse a bad value: `enabled` is a JSON
+ * boolean, the two caps are whole numbers of 0 or more (0 is unlimited), maxQueued and maxQueueWaitHours are whole
+ * numbers of 1 or more, fairness is one of EXECUTION_QUEUE_FAIRNESS_MODES, and no other key is accepted.
+ */
+export function resolveExecutionQueueConfig(config: { app: any }): void {
+    const block = (config.app.workflows?.executionQueue ?? {}) as Record<string, unknown>;
+    for (const key of Object.keys(block)) {
+        if (!(key in EXECUTION_QUEUE_DEFAULTS)) {
+            throw new Error(
+                `Configuration Error: app.workflows.executionQueue.${key} is not a setting. Use ` +
+                    `${Object.keys(EXECUTION_QUEUE_DEFAULTS).join(", ")}.`
+            );
+        }
+    }
+    const filled: Record<string, unknown> = { ...EXECUTION_QUEUE_DEFAULTS };
+    for (const key of Object.keys(EXECUTION_QUEUE_DEFAULTS)) {
+        if (block[key] !== undefined && block[key] !== null) filled[key] = block[key];
+    }
+    const whole = (key: string, minimum: number) => {
+        const value = filled[key];
+        if (typeof value !== "number" || !Number.isSafeInteger(value) || value < minimum) {
+            throw new Error(
+                `Configuration Error: app.workflows.executionQueue.${key} must be a whole number of ` +
+                    `${minimum} or more, not ${JSON.stringify(value)}.`
+            );
+        }
+    };
+    if (typeof filled.enabled !== "boolean") {
+        throw new Error(
+            "Configuration Error: app.workflows.executionQueue.enabled must be true or false (a JSON boolean)."
+        );
+    }
+    whole("maxInFlight", 0);
+    whole("systemMaxInFlight", 0);
+    whole("maxQueued", 1);
+    whole("maxQueueWaitHours", 1);
+    if (!(EXECUTION_QUEUE_FAIRNESS_MODES as readonly unknown[]).includes(filled.fairness)) {
+        throw new Error(
+            `Configuration Error: app.workflows.executionQueue.fairness must be one of ` +
+                `${EXECUTION_QUEUE_FAIRNESS_MODES.join(", ")}, not ${JSON.stringify(
+                    filled.fairness
+                )}.`
+        );
+    }
+    config.app.workflows = { ...(config.app.workflows ?? {}), executionQueue: filled };
 }
 
 /**
@@ -3511,6 +3582,9 @@ export function getConfig(app: cdk.App): Config {
     rejectRenamedZipDownloadsKey(config);
     applyZipDownloadsDefaults(config);
     validateZipDownloadsConfig(config);
+
+    // Workflow execution queue: fill each unset key with its default, then validate.
+    resolveExecutionQueueConfig(config);
 
     // Initialize compliance configuration if undefined (backward compatibility). An unset
     // autoLoadDefaultSchema follows autoLoadDefaultAssetSchema: the default compliance schema needs
@@ -7184,6 +7258,22 @@ export interface ConfigPublic {
         };
         useFips: boolean;
         useWaf: boolean;
+        // Workflow execution run cap and fair queue. An absent block is disabled; getConfig() fills every key.
+        workflows?: {
+            executionQueue?: {
+                enabled: boolean;
+                // Most user runs in flight at once; 0 is unlimited.
+                maxInFlight: number;
+                // Most system runs in flight at once; 0 is unlimited.
+                systemMaxInFlight: number;
+                // Most runs waiting per lane; a launch past it answers 429.
+                maxQueued: number;
+                // A run still queued after this many hours ends TIMED_OUT.
+                maxQueueWaitHours: number;
+                // perAsset, perWorkflow or none.
+                fairness: string;
+            };
+        };
         addStackCloudTrailLogs: boolean;
         useKmsCmkEncryption: {
             enabled: boolean;
