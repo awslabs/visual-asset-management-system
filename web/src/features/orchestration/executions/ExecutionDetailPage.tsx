@@ -1140,6 +1140,16 @@ const ExecutionDetailPage: React.FC<ExecutionDetailPageProps> = ({ executionId }
                 {execution.executionStatus === "SKIPPED" && execution.skip && (
                     <SkippedLaunchPanel skip={execution.skip} />
                 )}
+                {execution.executionStatus === "QUEUED" && (
+                    <p
+                        role="status"
+                        className="orch-outline mt-4 p-3 text-sm bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded"
+                    >
+                        Waiting for a slot in the workflow execution queue. The run starts on its
+                        own when a slot frees
+                        {execution.queuedAt ? ` (queued ${execution.queuedAt})` : ""}.
+                    </p>
+                )}
                 {stillRunningSubs > 0 && (
                     <StoppedRunSubProcessesHint
                         executionId={execution.workflowExecutionId}

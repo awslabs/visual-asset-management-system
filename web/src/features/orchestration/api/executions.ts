@@ -7,7 +7,13 @@ import { apiClient } from "../../../services/apiClient";
 import { NETWORK_FAILURE_MESSAGE } from "../../../services/networkFailure";
 import { toTuple, toTupleWithWarnings, toWriteTuple } from "./client";
 import type { ResultWithWarnings } from "./client";
-import type { ExecuteRequest, Execution, ExecutionDetail, ExecuteResponse } from "../types";
+import type {
+    ExecuteRequest,
+    Execution,
+    ExecutionDetail,
+    ExecuteResponse,
+    ExecutionQueueStatus,
+} from "../types";
 
 /**
  * Shown for a launch that got no response: the request may have reached the API, so the run may
@@ -37,6 +43,11 @@ export async function listExecutionsGlobal(
         const opts = params ? { queryStringParameters: params } : {};
         return apiClient.get("workflows/executions", opts);
     });
+}
+
+/** The workflow execution queue's aggregate figures per lane (GET /workflows/executions/queue). */
+export async function getExecutionQueueStatus(): Promise<[boolean, ExecutionQueueStatus | string]> {
+    return toTuple(async () => apiClient.get("workflows/executions/queue", {}));
 }
 
 export async function listExecutionsForAsset(

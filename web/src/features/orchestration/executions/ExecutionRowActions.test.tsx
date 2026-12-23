@@ -58,3 +58,30 @@ describe("ExecutionRowActions Rerun", () => {
         }
     );
 });
+
+describe("ExecutionRowActions Abort of a queued run (#3000)", () => {
+    it("offers Abort for a QUEUED run when the abort route is allowed", async () => {
+        renderActions(run({ executionStatus: "QUEUED" }));
+        await userEvent.click(screen.getByLabelText("Execution actions"));
+        expect(screen.getByRole("menuitem", { name: "Abort" })).not.toHaveAttribute(
+            "aria-disabled"
+        );
+    });
+
+    it("hides Abort for a QUEUED run when the API denies the abort route", async () => {
+        render(
+            <ExecutionRowActions
+                execution={run({ executionStatus: "QUEUED" })}
+                can={(method) => method !== "DELETE"}
+                onView={jest.fn()}
+                onAbort={jest.fn()}
+                onRerun={jest.fn()}
+                onLogs={jest.fn()}
+                onPermanentDelete={jest.fn()}
+                onOpenDetails={jest.fn()}
+            />
+        );
+        await userEvent.click(screen.getByLabelText("Execution actions"));
+        expect(screen.queryByRole("menuitem", { name: "Abort" })).toBeNull();
+    });
+});

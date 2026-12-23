@@ -198,7 +198,10 @@ export type ExecutionScope =
 export function computeRefetchInterval(rows: any[]): number | false {
     if (!rows || rows.length === 0) return false;
     const hasNonTerminal = rows.some(
-        (row) => row.executionStatus === "NEW" || row.executionStatus === "RUNNING"
+        (row) =>
+            row.executionStatus === "NEW" ||
+            row.executionStatus === "QUEUED" ||
+            row.executionStatus === "RUNNING"
     );
     return hasNonTerminal ? 5000 : false;
 }
