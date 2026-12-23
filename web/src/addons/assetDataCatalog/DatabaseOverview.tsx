@@ -8,6 +8,7 @@ import { useCollection } from "@cloudscape-design/collection-hooks";
 import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
+import Cards from "@cloudscape-design/components/cards";
 import Header from "@cloudscape-design/components/header";
 import Link from "@cloudscape-design/components/link";
 import Pagination from "@cloudscape-design/components/pagination";
@@ -21,11 +22,27 @@ import { assetDataCatalogTabHref } from "./constants";
 import { INCLUDED_ASSETS_ROW_LIMIT, listedSentence, type IncludedAsset } from "./includedAssets";
 import type { AssetNameEntry } from "./useAssetNames";
 import type { IncludedAssetsPhase } from "./useIncludedAssets";
-import { useMinWidth } from "./useMinWidth";
+import { useContentWidth } from "./useContentWidth";
 
 export const HOW_COUNTED_ID = "data-catalog-how-counted";
-/** Below this viewport width the Assets included table leaves out the id column. */
-export const NARROW_TABLE_BREAKPOINT_PX = 688;
+/**
+ * Layout of the Assets included list by the width its container really has (not the viewport, so
+ * an open side navigation counts): below `INCLUDED_CARDS_BELOW_PX` one card per asset with every
+ * field stacked, so nothing needs a sideways scroll; up to `INCLUDED_ID_COLUMN_FROM_PX` a table
+ * without the id column (each name carries the id as its title); above it the full table.
+ */
+export const INCLUDED_CARDS_BELOW_PX = 600;
+export const INCLUDED_ID_COLUMN_FROM_PX = 900;
+
+export type IncludedLayout = "cards" | "compact" | "table";
+
+/** The layout for a measured content width; an unmeasured width gets the full table. */
+export function includedLayout(width: number | undefined): IncludedLayout {
+    if (width === undefined) return "table";
+    if (width < INCLUDED_CARDS_BELOW_PX) return "cards";
+    if (width < INCLUDED_ID_COLUMN_FROM_PX) return "compact";
+    return "table";
+}
 
 /**
  * The "Files that form data tables" cell. When the per-file read stopped at its row limit, an
@@ -113,9 +130,123 @@ export default function DatabaseOverview({
     }, [shown]);
 
     const withTables = assets.filter((asset) => asset.tableFileCount > 0).length;
-    // Below this width the id column is left out (each name carries the id as its title), so the
-    // name, files, data table files and last catalogued fit without a row of 7 to 9 lines.
-    const wide = useMinWidth(NARROW_TABLE_BREAKPOINT_PX);
+    const { ref: listRef, width: listWidth } = useContentWidth();
+    const layout = includedLayout(listWidth);
+
+    const listHeader = (
+        <Header
+            variant="h3"
+            counter={phase === "ready" ? `(${assets.length})` : undefined}
+            description={
+                phase === "ready"
+                    ? `${
+                          tableFilesPartial ? "At least " : ""
+                      }${withTables} with files that form data tables.`
+                    : undefined
+            }
+            actions={
+                phase === "loading" ? (
+                    <Button onClick={onCancel}>Cancel</Button>
+                ) : (
+                    <Button
+                        onClick={onLoad}
+                        iconName={phase === "ready" ? "refresh" : undefined}
+                        disabled={loadDisabledReason !== undefined}
+                        disabledReason={loadDisabledReason}
+                        data-testid="data-catalog-load-assets"
+                    >
+                        {phase === "ready" ? "Reload" : `Load ${Synonyms.assets}`}
+                    </Button>
+                )
+            }
+        >
+            {`${Synonyms.Assets} included`}
+        </Header>
+    );
+    const listFilter =
+        phase === "ready" ? (
+            <TextFilter
+                {...filterProps}
+                filteringPlaceholder={`Find an ${Synonyms.asset} by name or id`}
+                filteringAriaLabel={`Filter the ${Synonyms.assets} included`}
+                countText={`${filteredItemsCount ?? 0} matches`}
+            />
+        ) : undefined;
+    const listPagination =
+        phase === "ready" ? (
+            <Pagination {...paginationProps} ariaLabels={paginationLabels} />
+        ) : undefined;
+    const listEmpty =
+        phase === "idle" ? (
+            <Box textAlign="center" color="text-body-secondary">
+                {`Load the list to see the ${Synonyms.assets} with indexed files that a query searches. It runs two queries on the file index of this ${Synonyms.database}, and they count toward your query limits.`}
+            </Box>
+        ) : phase === "failed" ? (
+            <Box textAlign="center">
+                <StatusIndicator type="error">
+                    {error ?? "The list could not be read."}
+                </StatusIndicator>
+            </Box>
+        ) : (
+            <Box textAlign="center">{`No ${Synonyms.assets} to show.`}</Box>
+        );
+    const nameLink = (item: IncludedAsset) => (
+        <span title={item.assetId}>
+            <Link href={assetDataCatalogTabHref(databaseId, item.assetId)}>
+                {names[item.assetId]?.name ?? item.assetId}
+            </Link>
+        </span>
+    );
+    const columnDefinitions = [
+        {
+            id: "name",
+            header: `${Synonyms.Asset} name`,
+            cell: (item: IncludedAsset) => {
+                const entry = names[item.assetId];
+                return (
+                    <span title={item.assetId}>
+                        <Link href={assetDataCatalogTabHref(databaseId, item.assetId)}>
+                            {entry?.name ?? item.assetId}
+                        </Link>
+                    </span>
+                );
+            },
+        },
+        {
+            id: "assetId",
+            header: `${Synonyms.Asset} id`,
+            maxWidth: 200,
+            cell: (item: IncludedAsset) => (
+                <span
+                    title={item.assetId}
+                    data-testid="data-catalog-included-asset-id"
+                    style={{
+                        display: "block",
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                    }}
+                >
+                    {item.assetId}
+                </span>
+            ),
+        },
+        {
+            id: "files",
+            header: "Files",
+            cell: (item: IncludedAsset) => item.fileCount,
+        },
+        {
+            id: "tableFiles",
+            header: "Files that form data tables",
+            cell: (item: IncludedAsset) => tableFilesText(item, formatsMissing, tableFilesPartial),
+        },
+        {
+            id: "cataloged",
+            header: "Last catalogued",
+            cell: (item: IncludedAsset) => formatTime(item.lastCataloged),
+        },
+    ];
 
     return (
         <SpaceBetween size="l" data-testid="data-catalog-database-overview">
@@ -172,135 +303,75 @@ export default function DatabaseOverview({
                         } itself.`}
                     </Box>
                 )}
-                <Table
-                    {...collectionProps}
-                    variant="embedded"
-                    wrapLines
-                    trackBy="assetId"
-                    items={items}
-                    columnDisplay={[
-                        { id: "name", visible: true },
-                        { id: "assetId", visible: wide },
-                        { id: "files", visible: true },
-                        { id: "tableFiles", visible: true },
-                        { id: "cataloged", visible: true },
-                    ]}
-                    loading={phase === "loading"}
-                    loadingText="Reading the file index"
-                    header={
-                        <Header
-                            variant="h3"
-                            counter={phase === "ready" ? `(${assets.length})` : undefined}
-                            description={
-                                phase === "ready"
-                                    ? `${
-                                          tableFilesPartial ? "At least " : ""
-                                      }${withTables} with files that form data tables.`
-                                    : undefined
-                            }
-                            actions={
-                                phase === "loading" ? (
-                                    <Button onClick={onCancel}>Cancel</Button>
-                                ) : (
-                                    <Button
-                                        onClick={onLoad}
-                                        iconName={phase === "ready" ? "refresh" : undefined}
-                                        disabled={loadDisabledReason !== undefined}
-                                        disabledReason={loadDisabledReason}
-                                        data-testid="data-catalog-load-assets"
-                                    >
-                                        {phase === "ready" ? "Reload" : `Load ${Synonyms.assets}`}
-                                    </Button>
-                                )
-                            }
-                        >
-                            {`${Synonyms.Assets} included`}
-                        </Header>
-                    }
-                    filter={
-                        phase === "ready" ? (
-                            <TextFilter
-                                {...filterProps}
-                                filteringPlaceholder={`Find an ${Synonyms.asset} by name or id`}
-                                filteringAriaLabel={`Filter the ${Synonyms.assets} included`}
-                                countText={`${filteredItemsCount ?? 0} matches`}
-                            />
-                        ) : undefined
-                    }
-                    pagination={
-                        phase === "ready" ? (
-                            <Pagination {...paginationProps} ariaLabels={paginationLabels} />
-                        ) : undefined
-                    }
-                    empty={
-                        phase === "idle" ? (
-                            <Box textAlign="center" color="text-body-secondary">
-                                {`Load the list to see the ${Synonyms.assets} with indexed files that a query searches. It runs two queries on the file index of this ${Synonyms.database}, and they count toward your query limits.`}
-                            </Box>
-                        ) : phase === "failed" ? (
-                            <Box textAlign="center">
-                                <StatusIndicator type="error">
-                                    {error ?? "The list could not be read."}
-                                </StatusIndicator>
-                            </Box>
-                        ) : (
-                            <Box textAlign="center">{`No ${Synonyms.assets} to show.`}</Box>
-                        )
-                    }
-                    columnDefinitions={[
-                        {
-                            id: "name",
-                            header: `${Synonyms.Asset} name`,
-                            cell: (item: IncludedAsset) => {
-                                const entry = names[item.assetId];
-                                return (
-                                    <span title={item.assetId}>
-                                        <Link
-                                            href={assetDataCatalogTabHref(databaseId, item.assetId)}
-                                        >
-                                            {entry?.name ?? item.assetId}
-                                        </Link>
-                                    </span>
-                                );
-                            },
-                        },
-                        {
-                            id: "assetId",
-                            header: `${Synonyms.Asset} id`,
-                            maxWidth: 200,
-                            cell: (item: IncludedAsset) => (
-                                <span
-                                    title={item.assetId}
-                                    data-testid="data-catalog-included-asset-id"
-                                    style={{
-                                        display: "block",
-                                        whiteSpace: "nowrap",
-                                        overflow: "hidden",
-                                        textOverflow: "ellipsis",
-                                    }}
-                                >
-                                    {item.assetId}
-                                </span>
-                            ),
-                        },
-                        {
-                            id: "files",
-                            header: "Files",
-                            cell: (item: IncludedAsset) => item.fileCount,
-                        },
-                        {
-                            id: "tableFiles",
-                            header: "Files that form data tables",
-                            cell: (item: IncludedAsset) =>
-                                tableFilesText(item, formatsMissing, tableFilesPartial),
-                        },
-                        {
-                            id: "cataloged",
-                            header: "Last catalogued",
-                            cell: (item: IncludedAsset) => formatTime(item.lastCataloged),
-                        },
-                    ]}
-                />
+                <div ref={listRef} data-testid="data-catalog-included" data-layout={layout}>
+                    {layout === "cards" ? (
+                        <Cards
+                            {...collectionProps}
+                            trackBy="assetId"
+                            items={items}
+                            loading={phase === "loading"}
+                            loadingText="Reading the file index"
+                            header={listHeader}
+                            filter={listFilter}
+                            pagination={listPagination}
+                            empty={listEmpty}
+                            cardsPerRow={[{ cards: 1 }]}
+                            cardDefinition={{
+                                header: nameLink,
+                                sections: [
+                                    {
+                                        id: "assetId",
+                                        header: `${Synonyms.Asset} id`,
+                                        content: (item: IncludedAsset) => (
+                                            <span style={{ overflowWrap: "anywhere" }}>
+                                                {item.assetId}
+                                            </span>
+                                        ),
+                                    },
+                                    {
+                                        id: "files",
+                                        header: "Files",
+                                        content: (item: IncludedAsset) => item.fileCount,
+                                    },
+                                    {
+                                        id: "tableFiles",
+                                        header: "Files that form data tables",
+                                        content: (item: IncludedAsset) =>
+                                            tableFilesText(item, formatsMissing, tableFilesPartial),
+                                    },
+                                    {
+                                        id: "cataloged",
+                                        header: "Last catalogued",
+                                        content: (item: IncludedAsset) =>
+                                            formatTime(item.lastCataloged),
+                                    },
+                                ],
+                            }}
+                        />
+                    ) : (
+                        <Table
+                            {...collectionProps}
+                            variant="embedded"
+                            wrapLines
+                            trackBy="assetId"
+                            items={items}
+                            columnDisplay={[
+                                { id: "name", visible: true },
+                                { id: "assetId", visible: layout === "table" },
+                                { id: "files", visible: true },
+                                { id: "tableFiles", visible: true },
+                                { id: "cataloged", visible: true },
+                            ]}
+                            loading={phase === "loading"}
+                            loadingText="Reading the file index"
+                            header={listHeader}
+                            filter={listFilter}
+                            pagination={listPagination}
+                            empty={listEmpty}
+                            columnDefinitions={columnDefinitions}
+                        />
+                    )}
+                </div>
                 {phase === "failed" && error && (
                     <Alert type="error" statusIconAriaLabel="Error">
                         {error}

@@ -189,21 +189,35 @@ test.describe("Asset Data Catalog database page", () => {
             /have a Data Catalog that you may read; \d+ of them ha(s|ve) indexed files/
         );
         test.skip(rows === 0, "This database has no cataloged assets to list");
-        await expect(
-            page.getByRole("columnheader", { name: /Files that form data tables/ })
-        ).toBeVisible();
-        // Narrow viewports leave out the id column; wide ones keep the id to one line.
-        const width = page.viewportSize()?.width ?? 1440;
-        const idHeader = page.getByRole("columnheader", { name: /Asset id/ });
-        if (width < 688) {
-            await expect(idHeader).toHaveCount(0);
+        // The list picks its layout from the width its container has (an open side navigation
+        // counts): cards when space is short, a table without the id column, or the full table.
+        // In every layout the fields a user needs are visible without a sideways scroll.
+        const list = page.getByTestId("data-catalog-included");
+        const layout = await list.getAttribute("data-layout");
+        if (layout === "cards") {
+            await expect(page.getByRole("columnheader")).toHaveCount(0);
+            for (const label of ["Files that form data tables", "Last catalogued"]) {
+                await expect(list.getByText(label, { exact: true }).first()).toBeVisible();
+            }
         } else {
-            const idCell = page.getByTestId("data-catalog-included-asset-id").first();
-            const box = await idCell.boundingBox();
-            expect(box?.height ?? 0).toBeLessThan(30);
-        }
-        for (const header of [/Asset name/, /Last catalogued/]) {
-            await expect(page.getByRole("columnheader", { name: header })).toBeVisible();
+            const idHeader = page.getByRole("columnheader", { name: /Asset id/ });
+            if (layout === "compact") {
+                await expect(idHeader).toHaveCount(0);
+            } else {
+                const idCell = page.getByTestId("data-catalog-included-asset-id").first();
+                const box = await idCell.boundingBox();
+                expect(box?.height ?? 0).toBeLessThan(30);
+            }
+            const listBox = await list.boundingBox();
+            for (const header of [/Asset name/, /Files that form data tables/, /Last catalogued/]) {
+                const cell = page.getByRole("columnheader", { name: header });
+                await expect(cell).toBeVisible();
+                const box = await cell.boundingBox();
+                // Inside the list's own box: reachable without scrolling the table sideways.
+                expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(
+                    (listBox?.x ?? 0) + (listBox?.width ?? 0) + 1
+                );
+            }
         }
     });
 
@@ -231,16 +245,25 @@ test.describe("Asset Data Catalog database page", () => {
         await page.getByText("Advanced", { exact: true }).first().click();
         await page.getByRole("button", { name: /Result type/ }).click();
         await page.getByRole("option", { name: "Files" }).click();
-        const sent = page.waitForRequest(
-            (request) =>
-                request.method() === "POST" &&
-                /\/data-catalog\/database\/[^/]+\/queries$/.test(request.url())
+        // Wait for the start response, not only the request: the page writes the query to Recent
+        // queries when the response arrives, so a reload before then finds nothing to restore.
+        const answered = page.waitForResponse(
+            (response) =>
+                response.request().method() === "POST" &&
+                /\/data-catalog\/database\/[^/]+\/queries$/.test(response.url())
         );
         const run = page.getByRole("button", { name: "Run" });
         await expect(run).toBeEnabled({ timeout: 30_000 });
         await run.click();
-        const body = JSON.parse((await sent).postData() ?? "{}");
+        const response = await answered;
+        const body = JSON.parse(response.request().postData() ?? "{}");
         expect(JSON.stringify(body.where ?? body.query?.where)).toContain('"asset_id"');
+        test.skip(!response.ok(), `The query was not started (HTTP ${response.status()})`);
+        await expect(
+            page.getByRole("button", { name: "Recent queries (this session)" })
+        ).toBeEnabled({
+            timeout: 30_000,
+        });
 
         // A reload keeps the session's recent queries and forgets the pick.
         await page.reload({ waitUntil: "domcontentloaded" });
