@@ -12,6 +12,9 @@ Deployed only when ``app.assetBuckets.runtimeRegistration.enabled`` is true (the
   * ``PUT /buckets/{bucketId}``            enable, disable or change a run-time registration
   * ``DELETE /buckets/{bucketId}``         remove one that was never active, disconnect one that was
   * ``POST /buckets/{bucketId}/validate``  request a validation run (202)
+  * ``GET /buckets/{bucketId}/accessPolicy`` the bucket policy, key-policy statements, EventBridge step and
+                                            CORS rule the registration needs (``common/bucketAccessPolicy.py``);
+                                            a ``bucket`` PUT, like the other setup routes
 
 The listing stays ``GET /buckets`` (``handlers/databases/databaseService.py``).
 
@@ -41,7 +44,9 @@ from botocore.exceptions import ClientError
 from aws_lambda_powertools.utilities.parser import ValidationError, parse
 from aws_lambda_powertools.utilities.typing import LambdaContext
 
-from common.apiRoutes import API_BUCKETS_REGISTER, API_BUCKET_BY_ID, API_BUCKET_VALIDATE
+from common.apiRoutes import API_BUCKETS_REGISTER, API_BUCKET_ACCESS_POLICY, API_BUCKET_BY_ID, API_BUCKET_VALIDATE
+from common.bucketAccessPolicy import AccessPolicyError, deployment_from_environment, deployment_web_origin, \
+    generate_access_policy
 from common.auth.apiEvent import normalize_event
 from common.bucketRegistrations import (
     ASSET_LAYOUT_DATABASE_ASSET_ID,
@@ -88,6 +93,7 @@ from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from models.buckets import (
     BUCKET_ID_PATTERN,
+    BucketAccessPolicyModel,
     BucketDetailModel,
     BucketValidationModel,
     DeleteBucketResponseModel,
@@ -182,9 +188,10 @@ MSG_TOO_MANY_ROWS = "This location has too many registration rows to change in o
 TRANSACT_MAX_ROWS = 100
 
 NEXT_STEPS = [
-    "Allow this deployment's roles on the bucket and prefix (bucket policy and, for a customer managed "
-    "key, the key policy).",
-    "Turn on Amazon EventBridge notifications on the bucket and allow the web origin in its CORS rules.",
+    "Allow this deployment's roles on the bucket and prefix: apply accessPolicy (also GET "
+    "/buckets/{bucketId}/accessPolicy) to the bucket policy and, for a customer managed key, the key policy.",
+    "Turn on Amazon EventBridge notifications on the bucket and allow the web origin in its CORS rules "
+    "(accessPolicy.eventBridge and accessPolicy.cors).",
     "Run POST /buckets/{bucketId}/validate and fix every failed check.",
     "Enable the registration with PUT /buckets/{bucketId} and status active.",
 ]
@@ -192,6 +199,10 @@ NEXT_STEPS = [
 
 class BucketRefusal(VAMSGeneralErrorResponse):
     """A refusal answered with its fixed message and status code."""
+
+
+# The deployment's web origin for the generated CORS rule (a deploy-time value; None without a web app).
+_web_origin = deployment_web_origin
 
 
 #######################
@@ -476,6 +487,39 @@ def get_bucket(event, enforcer):
     return success(body=_detail(row, enforcer).dict())
 
 
+def _access_policy(row: Dict[str, Any]) -> BucketAccessPolicyModel:
+    """The generated access of a registration. `AccessPolicyError` (a deployment value that cannot go into a
+    policy) propagates; nothing of the value is logged."""
+    deployment = deployment_from_environment(web_origin=_web_origin())
+    return BucketAccessPolicyModel(**generate_access_policy(row, deployment))
+
+
+def get_bucket_access_policy(event, enforcer):
+    # A setup artefact for the bucket's administrator: `bucket` PUT on the registration (a role that may only
+    # read registrations does not get the policy text); 404 for a missing or unreadable one, 400 for a row of
+    # the deployment configuration (its access comes from the deployment).
+    row = _registration_for_route(event, enforcer, "PUT")
+    try:
+        answer = _access_policy(row)
+    except AccessPolicyError as error:
+        logger.error(f"The access policy of a registration could not be generated: {error}")
+        return internal_error(event=event)
+    log_action(event, "bucketAccessPolicyGet", entity_type="bucket", entity_id=row["bucketId"])
+    return success(body=answer.dict())
+
+
+def _register_access_policy(row: Dict[str, Any]) -> Optional[BucketAccessPolicyModel]:
+    """The register answer's `accessPolicy` (spec 5: the answer carries it). The caller holds `bucket` POST on
+    this location, so it gets the setup artefact of what it registered without a second check (a PUT check
+    would write a denial record for a registrant who was refused nothing). None when it cannot be generated;
+    nextSteps names the route."""
+    try:
+        return _access_policy(row)
+    except Exception as error:
+        logger.error(f"The access policy of a new registration could not be generated ({type(error).__name__})")
+        return None
+
+
 def register_bucket(event, enforcer, claims_and_roles):
     request = parse(_parse_body(event), model=RegisterBucketRequestModel)
     user_id = _user_id(claims_and_roles)
@@ -545,7 +589,8 @@ def register_bucket(event, enforcer, claims_and_roles):
                details={"rulesReconcileRequested": reconciled})
     answer = RegisterBucketResponseModel(
         message="Bucket registration brought back as pending" if revived else "Bucket registered as pending",
-        revived=revived, bucket=_detail(primary, enforcer), nextSteps=NEXT_STEPS)
+        revived=revived, bucket=_detail(primary, enforcer), nextSteps=NEXT_STEPS,
+        accessPolicy=_register_access_policy(primary))
     return success(status_code=200 if revived else 201, body=answer.dict())
 
 
@@ -1016,6 +1061,9 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         elif API_BUCKET_VALIDATE.matches(path):
             if method == 'POST':
                 return validate_bucket(event, enforcer, claims_and_roles)
+        elif API_BUCKET_ACCESS_POLICY.matches(path):
+            if method == 'GET':
+                return get_bucket_access_policy(event, enforcer)
         elif API_BUCKET_BY_ID.matches(path):
             if method == 'GET':
                 return get_bucket(event, enforcer)

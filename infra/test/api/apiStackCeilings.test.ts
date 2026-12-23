@@ -268,6 +268,7 @@ describe("API stack split — the ceilings the rationale names", () => {
             mutateKey: "ceilings-runtime-buckets-on",
         });
         expect(restApiPaths(s)).toContain("/buckets/{bucketId}/validate");
+        expect(restApiPaths(s)).toContain("/buckets/{bucketId}/accessPolicy");
         expect(restApiPathNodes(s)).toBeLessThan(APIGW_RESOURCES_PER_REST_API);
     });
 

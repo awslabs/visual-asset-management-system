@@ -636,7 +636,8 @@ sys.modules['common.addonResourceNames'] = _addon_rn_module
 # s3EventBridge (stdlib only: the EventBridge S3 event in the S3 notification record shape) and
 # runtimeBucketEvents (pure data and helpers over assetLocations and resourceNames, registered above) are
 # imported by bucket sync, the bucket routes and the rules reconcile at load; register the REAL modules.
-for _name in ('s3EventBridge', 'runtimeBucketEvents'):
+# bucketAccessPolicy (stdlib and assetLocations: the generated access of a run-time bucket) likewise.
+for _name in ('s3EventBridge', 'runtimeBucketEvents', 'bucketAccessPolicy'):
     _rbe_spec = _s3mk_importlib_util.spec_from_file_location(
         'common.' + _name,
         os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', _name + '.py')

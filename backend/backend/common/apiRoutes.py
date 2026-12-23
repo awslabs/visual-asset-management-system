@@ -89,7 +89,12 @@ API_BUCKET_VALIDATE = ApiRoute(
     "/buckets/{bucketId}/validate", (POST,), "buckets", addon_feature=CORE_FEATURE_RUNTIME_BUCKETS
 )
 
-BUCKET_ROUTES: Tuple[ApiRoute, ...] = (API_BUCKETS_REGISTER, API_BUCKET_BY_ID, API_BUCKET_VALIDATE)
+# The bucket policy, key-policy statements, EventBridge step and CORS rule a registration needs.
+API_BUCKET_ACCESS_POLICY = ApiRoute(
+    "/buckets/{bucketId}/accessPolicy", (GET,), "buckets", addon_feature=CORE_FEATURE_RUNTIME_BUCKETS
+)
+BUCKET_ROUTES: Tuple[ApiRoute, ...] = (API_BUCKETS_REGISTER, API_BUCKET_BY_ID, API_BUCKET_VALIDATE,
+                                       API_BUCKET_ACCESS_POLICY)
 
 # ---------------------------------------------------------------------------
 # Assets

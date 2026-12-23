@@ -82,9 +82,11 @@ describe.each(ALL_TEMPLATES)("switch off: no validation resource (%s)", (name) =
             s.where("AWS::Lambda::Function", (r) => flat(r.properties.Handler) === VALIDATION)
         ).toEqual([]);
         expect(canaryOf(s)).toEqual([]);
-        expect(s.grep(/bucketValidation|BUCKET_VALIDATION_|VAMS_ACCESS_LOGS_BUCKET_NAME/)).toEqual(
-            []
-        );
+        expect(
+            s.grep(
+                /bucketValidation|BUCKET_VALIDATION_|VAMS_ACCESS_LOGS_BUCKET_NAME|RUNTIME_BUCKET_ACCESS_POLICY_CONTEXT/
+            )
+        ).toEqual([]);
         expect(parameterNamed(s, RESOURCE_PARAM_KEYS.lambdaFunctions.bucketValidation)).toEqual([]);
         expect(parameterNamed(s, RESOURCE_PARAM_KEYS.web.bucketName)).toEqual([]);
         expect(parameterNamed(s, RESOURCE_PARAM_KEYS.web.accessLogsBucketName)).toEqual([]);

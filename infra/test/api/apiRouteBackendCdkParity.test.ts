@@ -313,17 +313,23 @@ describe("with run-time bucket registration switched off its routes are in neith
     // apiRoutes.py, and ApiBuilder3 registers them only with app.assetBuckets.runtimeRegistration.enabled.
     // GET /buckets carries no switch and stays in both.
     const BUCKET_PAIRS = DECLARED.filter((r) =>
-        ["API_BUCKETS_REGISTER", "API_BUCKET_BY_ID", "API_BUCKET_VALIDATE"].includes(r.name)
+        [
+            "API_BUCKETS_REGISTER",
+            "API_BUCKET_BY_ID",
+            "API_BUCKET_VALIDATE",
+            "API_BUCKET_ACCESS_POLICY",
+        ].includes(r.name)
     ).flatMap((r) => r.methodPathPairs);
     const withoutRuntimeBuckets = (c: any) => {
         withRouteContributingFeatures(c);
         c.app.assetBuckets.runtimeRegistration.enabled = false;
     };
 
-    test("[control] the bucket registration routes were parsed, five method+path pairs", () => {
+    test("[control] the bucket registration routes were parsed, six method+path pairs", () => {
         expect(BUCKET_PAIRS.sort()).toEqual([
             "DELETE /buckets/{bucketId}",
             "GET /buckets/{bucketId}",
+            "GET /buckets/{bucketId}/accessPolicy",
             "POST /buckets/register",
             "POST /buckets/{bucketId}/validate",
             "PUT /buckets/{bucketId}",

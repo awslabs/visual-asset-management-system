@@ -60,7 +60,8 @@ def test_the_bucket_management_routes_carry_the_runtime_buckets_switch_and_the_l
     # GET /buckets serves the database pickers and the read-only bucket list with the switch off.
     managed = [route for route in ALL_API_ROUTES if route.category == "buckets"]
     assert sorted(route.path for route in managed) == [
-        "/buckets/register", "/buckets/{bucketId}", "/buckets/{bucketId}/validate"]
+        "/buckets/register", "/buckets/{bucketId}", "/buckets/{bucketId}/accessPolicy",
+        "/buckets/{bucketId}/validate"]
     assert {route.addon_feature for route in managed} == {CORE_FEATURE_RUNTIME_BUCKETS}
     assert API_BUCKETS.addon_feature is None
     assert CORE_FEATURE_RUNTIME_BUCKETS not in ADDON_FEATURES

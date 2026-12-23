@@ -22,7 +22,12 @@ const PARTITIONS: TemplateName[] = ["commercial", "govcloud", "eusovereign"];
 const HANDLER = "handlers.buckets.bucketService.lambda_handler";
 const CONFIG_HANDLER = "handlers.config.configService.lambda_handler";
 const DATABASE_HANDLER = "handlers.databases.databaseService.lambda_handler";
-const MANAGED_PATHS = ["/buckets/register", "/buckets/{bucketId}", "/buckets/{bucketId}/validate"];
+const MANAGED_PATHS = [
+    "/buckets/register",
+    "/buckets/{bucketId}",
+    "/buckets/{bucketId}/validate",
+    "/buckets/{bucketId}/accessPolicy",
+];
 
 const setRegistration = (enabled: boolean) => (c: any) => {
     c.app.assetBuckets.runtimeRegistration = { enabled, regions: [], maxBuckets: 30 };

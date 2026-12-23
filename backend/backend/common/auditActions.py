@@ -58,6 +58,7 @@ from common.apiRoutes import (
     API_BUCKETS_REGISTER,
     API_BUCKET_BY_ID,
     API_BUCKET_VALIDATE,
+    API_BUCKET_ACCESS_POLICY,
     API_CHECK_SUBSCRIPTION,
     API_COGNITO_USERS,
     API_COGNITO_USER_BY_ID,
@@ -228,6 +229,7 @@ CORE_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
         DELETE: spec("bucketDelete", "bucket"),
     }),
     **route_entries(API_BUCKET_VALIDATE, {POST: spec("bucketValidate", "bucket")}),
+    **route_entries(API_BUCKET_ACCESS_POLICY, {GET: read("bucketAccessPolicyGet", "bucket")}),
     # Assets
     **route_entries(API_ASSETS, {
         GET: read("assetList", "asset"),

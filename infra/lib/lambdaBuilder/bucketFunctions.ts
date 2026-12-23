@@ -39,7 +39,66 @@ export const BUCKET_REGISTRATION_ROUTES: ReadonlyArray<{
     { routePath: "/buckets/{bucketId}", method: apigateway.HttpMethod.PUT },
     { routePath: "/buckets/{bucketId}", method: apigateway.HttpMethod.DELETE },
     { routePath: "/buckets/{bucketId}/validate", method: apigateway.HttpMethod.POST },
+    { routePath: "/buckets/{bucketId}/accessPolicy", method: apigateway.HttpMethod.GET },
 ];
+
+/** The variable that carries the deployment values of the generated bucket access (backend
+ * common/bucketAccessPolicy.ENV_ACCESS_POLICY_CONTEXT). */
+export const RUNTIME_BUCKET_ACCESS_POLICY_CONTEXT_ENV = "RUNTIME_BUCKET_ACCESS_POLICY_CONTEXT";
+/** The longest additional bucket policy statement (compact JSON) the context carries; a longer one is left
+ * out and the generated answer says so (Lambda's environment holds 4 KB in total). Backend
+ * common/bucketAccessPolicy.ADDITIONAL_STATEMENT_MAX_CHARS. */
+export const RUNTIME_BUCKET_ADDITIONAL_STATEMENT_MAX_CHARS = 1500;
+
+/** The name of the top-level stack that holds `scope`: the value of every role's `vams:stackname` tag. */
+function coreStackName(scope: Construct): string {
+    let stack = Stack.of(scope);
+    while (stack.nestedStackParent) stack = stack.nestedStackParent;
+    return stack.stackName;
+}
+
+/**
+ * The deployment values the generated access of a run-time bucket uses (backend
+ * `common/bucketAccessPolicy.py`), as one JSON environment value of the bucket service (which answers
+ * `GET /buckets/{bucketId}/accessPolicy`) and the validation function (which compares a bucket's policy with
+ * it): the partition and account, the core stack's name (the `vams:stackname` tag), the validation and rules
+ * reconcile roles (their bucket settings statements), `environments.aws.IamRoleNamePrefix` of the CDK context
+ * (left out with pre-created roles, whose names the owner chooses), the presigned-URL network restrictions,
+ * and `infra/config/policy/s3AdditionalBucketPolicyConfig.json`'s statement (VAMS puts both on the buckets it
+ * owns).
+ */
+export function runtimeBucketAccessPolicyContext(
+    scope: Construct,
+    config: Config.Config,
+    validationRole: iam.IRole | undefined,
+    rulesRole: iam.IRole | undefined
+): string {
+    const precreated = config.app.iamRoleConfig?.useCustomVamsStackRoles === true;
+    const awsEnv = Stack.of(scope).node.tryGetContext("environments")?.aws;
+    const prefix =
+        !precreated && awsEnv && typeof awsEnv.IamRoleNamePrefix === "string"
+            ? awsEnv.IamRoleNamePrefix
+            : "";
+    const restrictions = config.app.assetBuckets.presignedUrlNetworkRestrictions;
+    const additional = config.s3AdditionalBucketPolicyJSON
+        ? JSON.stringify(config.s3AdditionalBucketPolicyJSON)
+        : "";
+    const additionalFits =
+        additional.length > 0 && additional.length <= RUNTIME_BUCKET_ADDITIONAL_STATEMENT_MAX_CHARS;
+    return Stack.of(scope).toJsonString({
+        partition: Stack.of(scope).partition,
+        accountId: Stack.of(scope).account,
+        stackName: coreStackName(scope),
+        validationRoleArn: validationRole ? validationRole.roleArn : "",
+        rulesRoleArn: rulesRole ? rulesRole.roleArn : "",
+        roleNamePrefix: prefix,
+        precreatedRoles: precreated,
+        presignedAllowedIpRanges: restrictions?.allowedIpRanges ?? [],
+        presignedAllowedVpceIds: restrictions?.allowedVpceIds ?? [],
+        ...(additionalFits ? { additionalStatement: JSON.parse(additional) } : {}),
+        ...(additional.length > 0 && !additionalFits ? { additionalStatementOmitted: true } : {}),
+    });
+}
 
 /** The S3 asset buckets table actions the service uses: read a location, count, and write its own rows. */
 export const BUCKET_REGISTRATION_TABLE_ACTIONS = [
@@ -130,6 +189,18 @@ export function buildBucketService(
     fun.addEnvironment(
         VAMS_ACCESS_LOGS_BUCKET_ENV,
         storageResources.s3.accessLogsBucket.bucketName
+    );
+
+    // GET /buckets/{bucketId}/accessPolicy and the register answer generate the bucket's access from
+    // these deployment values; the web origin of its CORS rule is read at run time.
+    fun.addEnvironment(
+        RUNTIME_BUCKET_ACCESS_POLICY_CONTEXT_ENV,
+        runtimeBucketAccessPolicyContext(
+            scope,
+            config,
+            validationFunction?.role,
+            rulesFunction?.role
+        )
     );
 
     // A validation request starts the validation function: an asynchronous invoke of that one function.
@@ -234,6 +305,16 @@ export function buildBucketValidationFunction(
         },
     });
     fun.configureAsyncInvoke({ retryAttempts: 0, maxEventAge: Duration.minutes(15) });
+    // The advisory bucket policy check compares the bucket's policy with the generated statements.
+    fun.addEnvironment(
+        RUNTIME_BUCKET_ACCESS_POLICY_CONTEXT_ENV,
+        runtimeBucketAccessPolicyContext(
+            scope,
+            config,
+            fun.role,
+            storageResources.runtimeBucketIngest?.rulesFunction?.role
+        )
+    );
 
     const canaryRole = new iam.Role(scope, "bucketValidationCanaryRole", {
         assumedBy: new iam.ArnPrincipal(fun.role!.roleArn),

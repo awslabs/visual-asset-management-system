@@ -57,8 +57,9 @@ import hashlib
 import json
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import urlparse
 
 from common.assetLocations import normalize_base_prefix
 
@@ -179,6 +180,29 @@ class AccessPolicyDeployment:
     additional_statement: Optional[Dict[str, Any]] = None
     additional_statement_omitted: bool = False
     web_origin: Optional[str] = None
+
+
+def web_origin_of(url: Optional[str]) -> Optional[str]:
+    """`scheme://host[:port]` of a deployed web URL (lower case; https when the URL names no scheme), or None."""
+    text = str(url or "").strip()
+    if not text:
+        return None
+    if "://" not in text:
+        text = "https://" + text
+    parsed = urlparse(text)
+    if not parsed.netloc or any(c in parsed.netloc for c in "*?"):
+        return None
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+
+
+def deployment_web_origin() -> Optional[str]:
+    """The deployment's web origin from the deployed web URL (a deploy-time value), or None when the deployment
+    publishes none (no web app). Other lookup errors propagate."""
+    from common.deployTimeValues import DeployTimeKeys, resolve
+    try:
+        return web_origin_of(resolve(DeployTimeKeys.WEB_DEPLOYED_URL))
+    except KeyError:
+        return None
 
 
 def _strings(value: Any) -> Tuple[str, ...]:
