@@ -635,6 +635,31 @@ def register_bucket_region(bucket_name: str, region: str) -> None:
         _bucket_regions_by_name[bucket_name] = region
 
 
+# Pages of the bucketNameGSI read for one bucket name. A bucket has one row per registered prefix, so one page
+# holds them all; the bound only stops a runaway read.
+_BUCKET_ROWS_MAX_PAGES = 5
+
+
+def _owner_of_bucket_rows(bucket_name: str, items):
+    """The owning account to register for a bucket from all of its rows.
+
+    A bucket can carry several rows: a configured prefix without ``bucketAccountId`` (the deployment's own
+    bucket) beside a prefix registered at run time, which always names the deployment account (#1735). The
+    owner is taken from any row that names one, so ``ExpectedBucketOwner`` does not depend on which row the
+    index answers first. A run-time row's account wins over a configured row's, because the validation of
+    that registration proved who owns the bucket; rows that name different accounts are logged."""
+    owners = [str(row.get('bucketAccountId')).strip() for row in items if row.get('bucketAccountId')]
+    if not owners:
+        return None
+    runtime_owners = [str(row.get('bucketAccountId')).strip() for row in items
+                      if row.get('bucketAccountId') and row.get('source') == 'runtime']
+    if len(set(owners)) > 1:
+        logger.warning(
+            f"The rows of bucket {bucket_name} name different owning accounts; calls to it name the account "
+            f"of {'its run-time registration' if runtime_owners else 'its first row that names one'}.")
+    return (runtime_owners or owners)[0]
+
+
 def _lookup_bucket_region(bucket_name: str) -> str:
     """Read the bucket's row through the asset buckets table's bucketNameGSI.
 
@@ -650,10 +675,16 @@ def _lookup_bucket_region(bucket_name: str) -> str:
         return deployment_region()
     try:
         from boto3.dynamodb.conditions import Key
-        response = _buckets_table_resource().query(
-            IndexName='bucketNameGSI',
-            KeyConditionExpression=Key('bucketName').eq(bucket_name),
-            Limit=1)
+        # Every row of the bucket (one per registered prefix, a handful at most), not the first one: the owner
+        # comes from any row that names it (_owner_of_bucket_rows).
+        items = []
+        query = {'IndexName': 'bucketNameGSI', 'KeyConditionExpression': Key('bucketName').eq(bucket_name)}
+        for _ in range(_BUCKET_ROWS_MAX_PAGES):
+            response = _buckets_table_resource().query(**query)
+            items.extend(response.get('Items') or [])
+            if not response.get('LastEvaluatedKey'):
+                break
+            query['ExclusiveStartKey'] = response['LastEvaluatedKey']
     except ClientError as e:
         code = e.response.get('Error', {}).get('Code', 'ClientError')
         logger.error(
@@ -667,14 +698,13 @@ def _lookup_bucket_region(bucket_name: str) -> str:
             f"Could not read the Region of bucket {bucket_name} from the buckets table "
             f"({type(e).__name__}: {e}); signing this call for the deployment Region.")
         return deployment_region()
-    items = response.get('Items') or []
     if items:
         known_region = items[0].get('bucketRegion') or discover_bucket_region(bucket_name)
         # shortcut: a Region S3 did not report is not remembered, so each name-only call for such a
         # bucket reads its row again until discovery succeeds; the failure window bounds the HeadBuckets.
         register_bucket_region(bucket_name, known_region)
         region = known_region or deployment_region()
-        register_bucket_owner(bucket_name, items[0].get('bucketAccountId'))
+        register_bucket_owner(bucket_name, _owner_of_bucket_rows(bucket_name, items))
         register_bucket_accelerated(bucket_name, items[0].get('isAccelerated') is True)
         return region
     _bucket_regions_misses[bucket_name] = now

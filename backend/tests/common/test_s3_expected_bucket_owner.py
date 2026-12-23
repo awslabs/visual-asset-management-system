@@ -179,6 +179,49 @@ class TestNameOnlyLookup:
         shipped.bucket_region_for_name("no-owner")
         assert shipped.expected_bucket_owner("no-owner") is None
 
+    def test_a_run_time_row_behind_a_configured_row_registers_the_owner(self, shipped, monkeypatch):
+        """#1735: a bucket with a configured prefix (no bucketAccountId) and a prefix registered at run time
+        (always the deployment account) is called with the owner, whichever row the index answers first."""
+        from unittest.mock import MagicMock
+        table = MagicMock()
+        table.query.return_value = {"Items": [
+            {"bucketName": "mixed", "baseAssetsPrefix": "static/", "bucketRegion": "us-east-1"},
+            {"bucketName": "mixed", "baseAssetsPrefix": "runtime/", "bucketRegion": "us-east-1",
+             "bucketAccountId": OWNER, "source": "runtime"}]}
+        monkeypatch.setattr(shipped, "_buckets_table_resource", lambda: table)
+        assert shipped.bucket_region_for_name("mixed") == "us-east-1"
+        assert shipped.expected_bucket_owner("mixed") == OWNER
+        # Every row is read: no Limit on the index query.
+        assert "Limit" not in table.query.call_args.kwargs
+
+    def test_the_owner_on_a_later_page_is_registered(self, shipped, monkeypatch):
+        from unittest.mock import MagicMock
+        table = MagicMock()
+        table.query.side_effect = [
+            {"Items": [{"bucketName": "paged", "bucketRegion": "us-east-1"}], "LastEvaluatedKey": {"k": "1"}},
+            {"Items": [{"bucketName": "paged", "bucketRegion": "us-east-1", "bucketAccountId": OWNER,
+                        "source": "runtime"}]},
+        ]
+        monkeypatch.setattr(shipped, "_buckets_table_resource", lambda: table)
+        shipped.bucket_region_for_name("paged")
+        assert shipped.expected_bucket_owner("paged") == OWNER
+        assert table.query.call_count == 2
+        assert table.query.call_args_list[1].kwargs["ExclusiveStartKey"] == {"k": "1"}
+
+    def test_a_run_time_row_wins_over_a_configured_row_naming_another_account(self, shipped, monkeypatch):
+        from unittest.mock import MagicMock
+        other = "210987654321"
+        table = MagicMock()
+        table.query.return_value = {"Items": [
+            {"bucketName": "disagree", "bucketRegion": "us-east-1", "bucketAccountId": other},
+            {"bucketName": "disagree", "bucketRegion": "us-east-1", "bucketAccountId": OWNER, "source": "runtime"}]}
+        monkeypatch.setattr(shipped, "_buckets_table_resource", lambda: table)
+        warnings = []
+        monkeypatch.setattr(shipped.logger, "warning", lambda message, *a, **k: warnings.append(message))
+        shipped.bucket_region_for_name("disagree")
+        assert shipped.expected_bucket_owner("disagree") == OWNER
+        assert any("different owning accounts" in w for w in warnings)
+
 
 @pytest.mark.unit
 class TestDenialIsExplained:
