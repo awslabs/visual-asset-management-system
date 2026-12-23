@@ -106,7 +106,7 @@ These are the admin controls that govern how the pipeline may be run — the con
 | **Allow custom template override**     | When on, whoever runs the pipeline may supply a one-off configuration body in place of a saved template.                                                                                                                                                                              |
 | **Aux Preview Pipeline Suffix**        | A viewer-specific subfolder (for example `-preview`, `/PotreeViewer`) appended to the pipeline's auxiliary preview path, so a pipeline producing viewer data writes it where the matching viewer reads it. Leave empty unless the pipeline produces viewer-specific auxiliary output. |
 
-For both pipelines and workflows, use `/models/*` to match files in the `/models/` folder, such as `/models/a.glb`. The pattern `/models/` matches only the folder key itself. To exclude files in a folder, use the same wildcard form, for example `/drafts/*`.
+For both pipelines and workflows, use `/models/*` to match files in the `/models/` folder and its subfolders, such as `/models/a.glb` and `/models/parts/b.glb`. The pattern `/models/` matches only the folder key itself. To exclude files in a folder and its subfolders, use the same wildcard form, for example `/drafts/*`.
 
 :::note[Choosing an input file count when templates differ]
 When one pipeline supports several modes that consume different inputs, set the input file count to the **lowest** value any of its templates needs and let each template raise it. The execute form then asks for a file only when the chosen template actually consumes one. See [Building custom pipelines](../pipelines/custom-pipelines.md#pipelinejson).
@@ -260,6 +260,7 @@ A **file upload trigger** runs the workflow automatically when a matching file i
 
 -   **Allow filters** name the file patterns that fire the trigger. Leaving the list empty means any uploaded file fires it.
 -   **Exclude filters** are applied after the allow list and remove matches from it. Because exclude runs last, a pattern that matches everything is rejected — it would suppress every upload.
+-   A folder pattern such as `/models/*` matches files in the `/models/` folder and its subfolders, as it does in pipeline and workflow filters.
 -   **Default template IDs (per pipeline)** pick the template each pipeline step uses on an automatic run, since no one is present to choose one. `None (choose at run time)` leaves it to the pipeline's own default.
 -   A default template the pipeline no longer has stays selected as **Missing template `<id>`** instead of `None`, so you can see it and pick another. Saving it unchanged still succeeds, and the save notice says the template no longer exists.
 
