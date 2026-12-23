@@ -196,7 +196,7 @@ def _table_summaries(table_records: List[Dict[str, Any]]) -> List[Dict[str, str]
 
 # The file extensions the catalog pipeline reads as table data (``_EXTENSION_KINDS`` of ``catalogInference.py``; a
 # test ties the two). A file with one of them directly at the asset root forms no table.
-ROOT_DATA_FILE_EXTENSIONS = (".parquet", ".csv", ".jsonl", ".ndjson", ".mcap", ".bag", ".db3")
+ROOT_DATA_FILE_EXTENSIONS = (".parquet", ".csv", ".jsonl", ".ndjson", ".mcap", ".bag", ".db3", ".db3.zstd")
 NO_TABLE_REASON_ROOT_FILES = "dataFilesAtAssetRoot"
 ROOT_DATA_FILE_COUNT_CAP = 1000
 
@@ -221,7 +221,9 @@ def _root_data_file_count(row: Dict[str, Any]) -> int:
     for item in page.get("Contents") or []:
         name = str(item.get("Key", ""))[len(prefix):]
         dot = name.rfind(".")
-        if name and dot > 0 and name[dot:].lower() in ROOT_DATA_FILE_EXTENSIONS:
+        lowered = name.lower()
+        if name and dot > 0 and (lowered[dot:] in ROOT_DATA_FILE_EXTENSIONS
+                                 or (lowered.endswith(".db3.zstd") and len(name) > len(".db3.zstd"))):
             count += 1
     return count
 
