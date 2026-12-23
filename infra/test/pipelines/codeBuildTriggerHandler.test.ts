@@ -47,6 +47,7 @@ describe("CodeBuild build triggers", () => {
         expect(CONSTRUCTS.map((f) => path.basename(f)).sort()).toEqual([
             "cadStepAgentCodeBuild-construct.ts",
             "cogConvertCodeBuild-construct.ts",
+            "conversion3dBasicNativeCadCodeBuild-construct.ts",
             "coordinateTransformCodeBuild-construct.ts",
             "cosmosCodeBuild-construct.ts",
             "gr00tCodeBuild-construct.ts",
