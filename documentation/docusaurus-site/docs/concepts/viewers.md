@@ -164,6 +164,8 @@ A name resolves relative to the folder of the file that names it, and the file m
 
 For USD, the viewer packages the root layer and every file it loaded into an in-memory `.usdz` and composes that. UDIM texture sets (`<UDIM>`), a `.usdz` referenced from another layer, and references written in a binary (`.usdc`) layer are not composed; a binary layer's textures are. three.js does not compose sublayers (`subLayers`), so the viewer does not download them and lists each one in the notice as not shown by this viewer. Scenes that place their geometry in sublayers or behind variant sets or payloads may compose only in part or not at all; when a scene opens but nothing in it can be drawn, the viewer says so instead of showing an empty view. Flattening such a scene into one layer (for example with `usdcat --flatten`) usually lets it display. Packaging a scene as one `.usdz` keeps every file it needs together.
 
+A binary `.usdc` file that pulls its geometry in through references (for example an assembly of other files) shows an empty scene in the Three.js Viewer, because three.js does not yet read the references record of the binary format; the browser console logs `Unsupported scalar type 35`. The same scene saved as text (`.usda`) or packaged as `.usdz` composes its references. VAMS cannot change this short of patching three.js, and revisits it when three.js adds support.
+
 ### Media extensions
 
 | Extension        | Default Viewer        | Other Available Viewers                     |
