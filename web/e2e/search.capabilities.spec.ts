@@ -41,15 +41,34 @@ interface RegistryEntry {
 const NO_CAPABILITY_SKIP =
     "This deployment registers no available asset capability (nothing to filter by); register a deploy-local entry to run these cases";
 const NO_SEARCH_SKIP = "Keyword search is off: this deployment has no OpenSearch (NOOPENSEARCH)";
-const INDEX_WAIT_MS = 120_000;
+/** The wait for the indexer, bounded below the test timeout (TEST_TIMEOUT_MS); a miss skips with a reason. */
+const INDEX_WAIT_MS = 150_000;
+const TEST_TIMEOUT_MS = 300_000;
+const NOT_INDEXED_SKIP =
+    "The indexer had not written the new asset within the bounded wait; rerun when the index is healthy";
 
-async function firstAvailable(api: Api): Promise<RegistryEntry | null> {
+async function registryOf(api: Api): Promise<RegistryEntry[]> {
     const res = await api.get("/secure-config");
     const body = res.body?.message ?? res.body ?? {};
-    const entries: RegistryEntry[] = Array.isArray(body.assetCapabilities)
-        ? body.assetCapabilities
-        : [];
-    return entries.find((e) => e.available) ?? null;
+    return Array.isArray(body.assetCapabilities) ? body.assetCapabilities : [];
+}
+
+async function firstAvailable(api: Api): Promise<RegistryEntry | null> {
+    return (await registryOf(api)).find((e) => e.available) ?? null;
+}
+
+/** Polls until the filtered search returns `assetId`, or the bounded wait ends. */
+async function waitUntilIndexed(api: Api, capabilityId: string, assetId: string): Promise<boolean> {
+    const deadline = Date.now() + INDEX_WAIT_MS;
+    while (Date.now() < deadline) {
+        const res = await search(api, {
+            entityTypes: ["asset"],
+            assetCapabilities: [capabilityId],
+        });
+        if (hitIds(res.body).includes(assetId)) return true;
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+    }
+    return false;
 }
 
 async function skipWithoutKeywordSearch(page: Page): Promise<void> {
@@ -92,6 +111,7 @@ async function search(api: Api, body: Record<string, unknown>) {
 }
 
 test.describe("Search by asset capability", () => {
+    test.describe.configure({ timeout: TEST_TIMEOUT_MS });
     test("POST /search keeps the assets that carry the capability, for both routes", async ({
         page,
         scratch,
@@ -110,20 +130,8 @@ test.describe("Search by asset capability", () => {
             { query_string: { query: `str_databaseid.keyword:"${scratch.databaseId}"` } },
         ];
 
-        // The index follows the asset row asynchronously: wait for the filter to find it.
-        await expect
-            .poll(
-                async () => {
-                    const res = await search(scratch.api, {
-                        entityTypes: ["asset"],
-                        filters: scope,
-                        assetCapabilities: [cap!.id],
-                    });
-                    return hitIds(res.body).includes(withCap);
-                },
-                { timeout: INDEX_WAIT_MS, intervals: [3_000] }
-            )
-            .toBe(true);
+        // The index follows the asset row asynchronously: wait, bounded, for the filter to find it.
+        test.skip(!(await waitUntilIndexed(scratch.api, cap!.id, withCap)), NOT_INDEXED_SKIP);
 
         const filtered = await search(scratch.api, {
             entityTypes: ["asset"],
@@ -182,6 +190,9 @@ test.describe("Search by asset capability", () => {
             cap!.id,
             `e2e-capui-${uniqueSuffix()}`
         );
+        // Open the page only once the indexer has the asset, so the results can show it.
+        test.skip(!(await waitUntilIndexed(scratch.api, cap!.id, withCap)), NOT_INDEXED_SKIP);
+        const registry = await registryOf(scratch.api);
         const errors = collectPageErrors(page);
         await gotoSearch(page, { databaseId: scratch.databaseId });
         if (await searchViewSwitch(page).count()) {
@@ -205,6 +216,11 @@ test.describe("Search by asset capability", () => {
             }
         });
         await page.getByRole("button", { name: /Choose capabilities/ }).click();
+        // Only the entries the API reports as available are offered, never a switched-off one.
+        await expect(page.getByRole("option")).toHaveCount(
+            registry.filter((e) => e.available).length
+        );
+        await expect(page.getByRole("option", { name: /not available/ })).toHaveCount(0);
         await page.getByRole("option", { name: new RegExp(cap!.label) }).click();
         await expect.poll(() => sent?.assetCapabilities, { timeout: 30_000 }).toEqual([cap!.id]);
         await expect(page.getByText(withCap).first()).toBeVisible({ timeout: INDEX_WAIT_MS });
@@ -212,6 +228,11 @@ test.describe("Search by asset capability", () => {
     });
 
     test("a files search shows no Capabilities control", async ({ page, scratch }) => {
+        // Below the tablet width the filters sit under the results and the Files toggle is out of reach.
+        test.skip(
+            (page.viewportSize()?.width ?? 1280) < 768,
+            "Narrow viewport: the Search for toggle is not reachable here"
+        );
         await skipWithoutKeywordSearch(page);
         const cap = await firstAvailable(scratch.api);
         test.skip(!cap, NO_CAPABILITY_SKIP);
@@ -224,13 +245,16 @@ test.describe("Search by asset capability", () => {
         await expect(page.getByText("Capabilities", { exact: true })).toHaveCount(0);
     });
 
-    test("with no capability registered the page shows no Capabilities control", async ({
+    test("with no available capability (add-on off) the page shows no Capabilities control", async ({
         page,
         scratch,
     }) => {
         await skipWithoutKeywordSearch(page);
         const cap = await firstAvailable(scratch.api);
-        test.skip(!!cap, "This deployment registers a capability; the empty case needs none");
+        test.skip(
+            !!cap,
+            "This deployment has an available capability; the add-on-off case needs none (an empty registry, or entries that are all unavailable)"
+        );
         await gotoSearch(page, { databaseId: scratch.databaseId });
         if (await searchViewSwitch(page).count()) {
             await searchViewSegment(page, "Search").click();

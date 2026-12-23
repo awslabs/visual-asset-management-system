@@ -36,7 +36,7 @@ const multiselectOf = (container: HTMLElement) =>
         ?.findMultiselect();
 
 describe("CapabilityFilter, add-on on (the registry offers capabilities)", () => {
-    it("lists the registry's entries, with unavailable ones marked, and nothing else", () => {
+    it("lists the available entries and never an unavailable one", () => {
         const { container } = renderWith(
             [entry("alphaCap"), entry("betaCap", false)],
             <CapabilityFilter filters={{}} onFilterChange={jest.fn()} />
@@ -46,9 +46,8 @@ describe("CapabilityFilter, add-on on (the registry offers capabilities)", () =>
         const options = multiselect.findDropdown().findOptions();
         expect(options.map((o) => o.findLabel().getElement().textContent)).toEqual([
             "Label alphaCap",
-            "Label betaCap",
         ]);
-        expect(options[1].getElement().textContent).toContain("(not available)");
+        expect(container.textContent).not.toContain("not available");
     });
 
     it("reports a selection as a sorted values list and a cleared one as null", () => {
@@ -92,7 +91,16 @@ describe("CapabilityFilter, add-on on (the registry offers capabilities)", () =>
     });
 });
 
-describe("CapabilityFilter, add-on off (nothing registered)", () => {
+describe("CapabilityFilter, add-on off (nothing registered or nothing available)", () => {
+    it("renders nothing when the registry lists entries but none is available", () => {
+        const { container } = renderWith(
+            [entry("alphaCap", false), entry("betaCap", false)],
+            <CapabilityFilter filters={{}} onFilterChange={jest.fn()} />
+        );
+        expect(multiselectOf(container)).toBeUndefined();
+        expect(container.textContent).toBe("");
+    });
+
     it.each([[[]], [undefined], ["not a list"], [[{ bad: true }]]])(
         "renders nothing for the registry %j",
         (registry) => {
@@ -134,6 +142,12 @@ describe("AdvancedFiltersPanel placement", () => {
         const none = panel("asset", []);
         open(none.container);
         expect(multiselectOf(none.container)).toBeUndefined();
+    });
+
+    it("is absent from an asset search when every entry is unavailable (add-on off)", () => {
+        const { container } = panel("asset", [entry("alphaCap", false)]);
+        open(container);
+        expect(multiselectOf(container)).toBeUndefined();
     });
 
     it("is disabled in natural-language mode", () => {

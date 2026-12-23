@@ -11,7 +11,6 @@ import { readAssetCapabilities } from "../../../common/assetCapabilities";
 import { SearchFilters } from "../types";
 
 export const CAPABILITY_FILTER_LABEL = "Capabilities";
-export const CAPABILITY_NOT_AVAILABLE_SUFFIX = "(not available)";
 
 interface CapabilityFilterProps {
     filters: SearchFilters;
@@ -23,9 +22,11 @@ interface CapabilityFilterProps {
 
 /**
  * Asset capability filter (#3001): keeps the assets that carry at least one selected capability. The
- * options are the registry the API returned in `/secure-config` (`assetCapabilities`, retired entries
- * left out by the API); nothing is named here and no permission is derived. The control is not
- * rendered when the deployment offers no capability. The search API re-validates every id and
+ * options are the entries the API reports as `available` in `/secure-config` (`assetCapabilities`;
+ * retired entries are left out by the API, and an entry that is switched off in the deployment is not
+ * offered, because a deployment with the add-on off shows nothing of it); nothing is named here and no
+ * permission is derived. The control is not rendered when no entry is available. The API and CLI
+ * still accept a known unavailable id, so stale holders can be found outside this page. The search API re-validates every id and
  * narrows only what the caller may read.
  */
 const CapabilityFilter: React.FC<CapabilityFilterProps> = ({
@@ -34,14 +35,13 @@ const CapabilityFilter: React.FC<CapabilityFilterProps> = ({
     loading = false,
     disabledReason,
 }) => {
-    const registry = readAssetCapabilities(useRuntimeConfig());
+    const registry = readAssetCapabilities(useRuntimeConfig()).filter((entry) => entry.available);
     if (registry.length === 0) return null;
 
     const options = registry.map((entry) => ({
         value: entry.id,
         label: entry.label || entry.id,
-        description: entry.available ? entry.description || undefined : undefined,
-        tags: entry.available ? undefined : [CAPABILITY_NOT_AVAILABLE_SUFFIX],
+        description: entry.description || undefined,
     }));
     const selectedIds: string[] = filters.assetCapabilities?.values ?? [];
     const selectedOptions = options.filter((option) => selectedIds.includes(option.value));
