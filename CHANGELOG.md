@@ -132,7 +132,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Pipelines** The RapidPipeline EKS pipeline's sign-in debug lines log only the request host and path, and no part of the presigned request's query string or of the token built from it.
 -   **Pipelines** The Image to 3D pipeline refuses an image past about 179,000,000 pixels with its 100,000,000-pixel cap message, which names the image's size, instead of Pillow's decompression-bomb error. ([#3027](https://github.com/awslabs/visual-asset-management-system/pull/3027))
 -   **Pipelines** The SYSTEM GenAI metadata pipeline's 3D render step records a USD file that holds a Gaussian splat, and a COLLADA file over its 2 GiB size limit, as a skipped render with that reason, instead of saying the file could not be read. ([#3027](https://github.com/awslabs/visual-asset-management-system/pull/3027))
--   **Isaac Sim connector** A transfer failure reported by vamscli before 2.7.1 leaves out the Amazon S3 error response, which quotes the session token of an expired-token refusal, and the query string of any URL. ([#3027](https://github.com/awslabs/visual-asset-management-system/pull/3027))
+-   **Isaac Sim connector** A transfer failure reported by vamscli before 2.7.1, and the reason the open, import and download actions give for a file that did not download, leave out the Amazon S3 error response, which quotes the session token of an expired-token refusal, and the query string of any URL. ([#3027](https://github.com/awslabs/visual-asset-management-system/pull/3027), [#3053](https://github.com/awslabs/visual-asset-management-system/pull/3053))
 
 ### Chores
 
