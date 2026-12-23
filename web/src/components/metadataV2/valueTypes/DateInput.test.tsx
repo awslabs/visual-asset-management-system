@@ -50,3 +50,13 @@ it("round-trips the selected date through midnight UTC and clears it", () => {
     fireEvent.change(input, { target: { value: "" } });
     expect(onChange).toHaveBeenLastCalledWith("");
 });
+
+it.each([
+    ["2026-03-18T00:00:00+09:00", "2026-03-18"],
+    ["2026-12-31T23:30:00-08:00", "2026-12-31"],
+    ["2026-03-18T00:00:00", "2026-03-18"],
+    ["2026-03-18Tinvalid", ""],
+])("displays the written calendar date for %s", (value, expected) => {
+    render(<DateInput value={value} onChange={jest.fn()} />);
+    expect(screen.getByRole("textbox")).toHaveValue(expected);
+});
