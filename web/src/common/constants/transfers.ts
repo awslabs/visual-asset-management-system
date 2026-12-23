@@ -1,0 +1,43 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import type { TransferState } from "../../transfers/types";
+
+/** Names and limits of the transfer queue (#1528), kept here with the app's other constants. */
+
+/** The BroadcastChannel and IndexedDB database the tabs of one browser share. */
+export const TRANSFERS_CHANNEL_NAME = "vams-transfers";
+export const TRANSFERS_DB_NAME = "vams-transfers";
+
+/** Concurrent part uploads in one tab: where it starts, and the floor and ceiling it adapts between. */
+export const DEFAULT_STREAMS = 6;
+export const MIN_STREAMS = 2;
+export const MAX_STREAMS = 8;
+
+/** More loose-file handles than this are not saved: the user chooses the files again (#2932). */
+export const MAX_LOOSE_FILE_HANDLES = 100;
+/** A saved file handle with no stored transfer is removed once it is older than this (#2932). */
+export const ORPHAN_HANDLE_MS = 10 * 60_000;
+
+/** Failed files a Transfers row names before it says "and N more". */
+export const TRANSFER_ROW_FAILED_FILES_SHOWN = 3;
+
+/** Window the panel averages byte progress over to show the speed and the time left. */
+export const TRANSFER_SPEED_WINDOW_MS = 10_000;
+
+/**
+ * States whose explanation a row shows as its own line, because the user can or must act. The other
+ * states rely on the pill; their full sentence is the pill's tooltip and the live region text.
+ * A transfer interrupted by a reload is in `needsFiles`.
+ */
+export const TRANSFER_STATES_NEEDING_USER: readonly TransferState[] = [
+    "retrying",
+    "paused",
+    "offline",
+    "needsFiles",
+    "signInRequired",
+    "failed",
+    "expired",
+];

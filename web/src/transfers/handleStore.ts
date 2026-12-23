@@ -17,11 +17,11 @@
  * Nothing here grants access to anything: the upload session's own routes still decide what may be sent.
  */
 
+import { MAX_LOOSE_FILE_HANDLES } from "../common/constants/transfers";
 import { HANDLE_STORE, withTransfersDb } from "./db";
 import type { FileSource } from "./types";
 
-/** More loose-file handles than this are not saved: the user chooses the files again. */
-export const MAX_LOOSE_FILE_HANDLES = 100;
+export { MAX_LOOSE_FILE_HANDLES };
 /** Files resolved at the same time while resuming. */
 const RESOLVE_CONCURRENCY = 16;
 
