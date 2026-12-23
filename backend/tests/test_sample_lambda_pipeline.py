@@ -30,6 +30,9 @@ class SamplePipelineTest(unittest.TestCase):
 
     def test_package_matches_source(self):
         with ZipFile(PACKAGE) as archive:
+            # zipimport ignores the permissions Lambda uses after extraction.
+            mode = archive.getinfo("lambda_function.py").external_attr >> 16
+            self.assertEqual(mode & 0o777, 0o644)
             self.assertEqual(archive.read("lambda_function.py"),
                              PACKAGE.with_name("lambda_function.py").read_bytes())
 
