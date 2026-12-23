@@ -5,7 +5,10 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { downloadAsset } from "../../../services/APIService";
+import { appCache } from "../../../services/appCache";
+import { getDualAuthorizationHeader } from "../../../utils/authTokenUtils";
 import { downloadFailureMessage } from "../../core/streamFailure";
+import { auxiliaryPreviewStreamUrl, SPLAT_CAMERA_FILE } from "../../core/viewerData";
 import { PlayCanvasGaussianSplatDependencyManager } from "./dependencies";
 import { PlayCanvasGaussianSplatViewerProps } from "./types/viewer.types";
 import LoadingSpinner from "../../components/LoadingSpinner";
@@ -15,7 +18,6 @@ import { useInfoBoxClearOfPanel } from "../../core/useOverlap";
 import {
     CaptureCameraView,
     ORBIT_PITCH_LIMIT,
-    cameraSidecarKey,
     fileExtension,
     initialViewFromSidecar,
     orbitFor,
@@ -210,30 +212,30 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
 };
 
 /**
- * The starting view in the `<stem>.cameras.json` file beside the splat, or `null` when the file is
- * absent, unreadable or has no map for this file's format. Never rejects.
+ * The starting view in the camera file the Gaussian Splatting pipeline wrote into the viewed splat's viewer
+ * data, read through the auxiliary preview stream for the file's key, as the Potree viewer reads its octree;
+ * `null` when there is no such file, it cannot be read, or it has another schema or no map for this file's
+ * format, so the viewer frames the bounding box. Never rejects.
  */
 const loadCaptureCameraView = async (
-    assetId: string,
     databaseId: string,
-    assetKey: string,
-    assetVersionId: string | undefined
+    assetId: string,
+    assetKey: string
 ): Promise<CaptureCameraView | null> => {
-    const sidecarKey = cameraSidecarKey(assetKey);
-    if (!sidecarKey) return null;
     try {
-        const response = await downloadAsset({
-            assetId,
+        const config = appCache.getItem("config");
+        if (!config?.api) return null;
+        const url = auxiliaryPreviewStreamUrl(
+            config.api,
             databaseId,
-            key: sidecarKey,
-            versionId: undefined,
-            assetVersionId: assetVersionId as any,
-            downloadType: "assetFile",
-        });
-        if (!Array.isArray(response) || response[0] === false) return null;
-        const fetched = await fetch(response[1]);
-        if (!fetched.ok) return null;
-        return initialViewFromSidecar(await fetched.json(), fileExtension(assetKey));
+            assetId,
+            assetKey,
+            SPLAT_CAMERA_FILE
+        );
+        const authorization = await getDualAuthorizationHeader();
+        const response = await fetch(url, { headers: { Authorization: authorization } });
+        if (!response.ok) return null;
+        return initialViewFromSidecar(await response.json(), fileExtension(assetKey));
     } catch (error) {
         console.log("PlayCanvas Gaussian Splat Viewer: No capture camera view", error);
         return null;
@@ -435,13 +437,8 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
                     splatEntity: null,
                 };
 
-                // Read the camera file beside the splat while the splat downloads.
-                const captureViewPromise = loadCaptureCameraView(
-                    assetId,
-                    databaseId,
-                    assetKey,
-                    assetVersionId as any
-                );
+                // Read the camera file in the splat's viewer data while the splat downloads.
+                const captureViewPromise = loadCaptureCameraView(databaseId, assetId, assetKey);
 
                 // Download and load asset
                 console.log("PlayCanvas Gaussian Splat Viewer: Downloading asset");

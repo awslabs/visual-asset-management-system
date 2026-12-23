@@ -5,9 +5,10 @@
 
 /**
  * The viewer displays the splat upright: PLY-space data rotated 180 degrees about Z. It opens at the
- * capture camera named in the `<stem>.cameras.json` file beside the splat, and frames the splat's
- * bounding box when there is no such file. The viewer runs over a stand-in PlayCanvas engine whose
- * splat asset is ready at once.
+ * capture camera named in the camera file the Gaussian Splatting pipeline writes into the splat's viewer
+ * data (`{file}/preview/cameras.json`, read through the auxiliary preview stream), and frames the
+ * splat's bounding box when there is no such file, it cannot be read, or it is not a camera file. The
+ * viewer runs over a stand-in PlayCanvas engine whose splat asset is ready at once.
  */
 
 import React from "react";
@@ -17,6 +18,12 @@ import PlayCanvasGaussianSplatViewerComponent from "./PlayCanvasGaussianSplatVie
 const mockDownloadAsset = jest.fn();
 jest.mock("../../../services/APIService", () => ({
     downloadAsset: (...args: any[]) => mockDownloadAsset(...args),
+}));
+jest.mock("../../../services/appCache", () => ({
+    appCache: { getItem: () => ({ api: "https://api.example/api/" }) },
+}));
+jest.mock("../../../utils/authTokenUtils", () => ({
+    getDualAuthorizationHeader: jest.fn(() => Promise.resolve("Bearer t")),
 }));
 
 const mockLoadPlayCanvas = jest.fn();
@@ -128,6 +135,10 @@ const SIDECAR = {
 
 const props = { assetId: "asset-1", databaseId: "db-1", assetKey: "/run-1/scene.sog" } as any;
 
+// The camera file of the viewed file, named by the key the host gives (a path in the asset keeps its '/')
+const cameraFileUrl = (key: string) =>
+    `https://api.example/api/database/db-1/assets/asset-1/auxiliaryPreviewAssets/stream/${key}/preview/cameras.json`;
+
 // The last call's arguments, rounded, with -0 read as 0
 const lastCall = (mock: jest.Mock) =>
     mock.mock.calls[mock.mock.calls.length - 1].map((v: number) => Math.round(v * 1e6) / 1e6 + 0);
@@ -147,7 +158,7 @@ describe("PlayCanvasGaussianSplatViewerComponent view", () => {
             disconnect = jest.fn();
         };
         originalFetch = (globalThis as any).fetch;
-        (globalThis as any).fetch = jest.fn(async () => ({ ok: true, json: async () => SIDECAR }));
+        mockDownloadAsset.mockResolvedValue([true, "https://example.test/scene.sog?sig=1"]);
     });
 
     afterEach(() => {
@@ -155,29 +166,36 @@ describe("PlayCanvasGaussianSplatViewerComponent view", () => {
         (globalThis as any).fetch = originalFetch;
     });
 
-    const serve = (sidecar: boolean) =>
-        mockDownloadAsset.mockImplementation(async ({ key }: { key: string }) =>
-            key.endsWith(".cameras.json")
-                ? sidecar
-                    ? [true, "https://example.test/scene.cameras.json?sig=1"]
-                    : [false, "File not found"]
-                : [true, "https://example.test/scene.sog?sig=1"]
+    // The auxiliary preview stream's answer for the camera file: the document, or a status without one.
+    const serve = (answer: unknown) => {
+        const fetchMock = jest.fn(async () =>
+            typeof answer === "number"
+                ? { ok: false, status: answer, json: async () => ({ message: "File not found" }) }
+                : { ok: true, status: 200, json: async () => answer }
         );
+        (globalThis as any).fetch = fetchMock;
+        return fetchMock;
+    };
 
     it("rotates the splat 180 degrees about Z", async () => {
-        serve(false);
+        serve(404);
         render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
         await screen.findByTitle("Hide panel (Esc)");
         expect(entities.GaussianSplat.setLocalEulerAngles).toHaveBeenLastCalledWith(0, 0, 180);
     });
 
-    it("opens at the capture camera named in the camera file beside the splat", async () => {
-        serve(true);
+    it("opens at the capture camera named in the camera file in the splat's viewer data", async () => {
+        const fetchMock = serve(SIDECAR);
         render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
         await screen.findByTitle("Hide panel (Esc)");
 
+        expect(fetchMock).toHaveBeenCalledWith(cameraFileUrl("/run-1/scene.sog"), {
+            headers: { Authorization: "Bearer t" },
+        });
+        // The splat itself is still downloaded as an asset file; the camera file is not.
+        expect(mockDownloadAsset).toHaveBeenCalledTimes(1);
         expect(mockDownloadAsset).toHaveBeenCalledWith(
-            expect.objectContaining({ key: "/run-1/scene.cameras.json", downloadType: "assetFile" })
+            expect.objectContaining({ key: "/run-1/scene.sog", downloadType: "assetFile" })
         );
         // Model (1, 3, 0) -> stored (-1, 0, -3) -> world (1, 0, -3); target (1, 0, 0) -> (1, 0, 0).
         expect(lastCall(entities.Camera.setPosition)).toEqual([1, 0, -3]);
@@ -187,8 +205,31 @@ describe("PlayCanvasGaussianSplatViewerComponent view", () => {
         expect(entities.Camera.camera.nearClip).toBe(0.01);
     });
 
+    it("reads the camera file of a file named by its full key", async () => {
+        const fetchMock = serve(SIDECAR);
+        render(
+            <PlayCanvasGaussianSplatViewerComponent
+                {...props}
+                assetKey="imports/a1/run-1/scene.sog"
+            />
+        );
+        await screen.findByTitle("Hide panel (Esc)");
+        expect(fetchMock).toHaveBeenCalledWith(
+            cameraFileUrl("imports/a1/run-1/scene.sog"),
+            expect.anything()
+        );
+        expect(lastCall(entities.Camera.setPosition)).toEqual([1, 0, -3]);
+    });
+
+    it("keeps a trained near plane outside the accepted range inside it", async () => {
+        serve({ ...SIDECAR, nearPlane: 100 });
+        render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
+        await screen.findByTitle("Hide panel (Esc)");
+        expect(entities.Camera.camera.nearClip).toBe(0.1);
+    });
+
     it("returns to the capture camera on Reset View", async () => {
-        serve(true);
+        serve(SIDECAR);
         render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
         await screen.findByTitle("Hide panel (Esc)");
         entities.Camera.camera.fov = 75;
@@ -200,8 +241,12 @@ describe("PlayCanvasGaussianSplatViewerComponent view", () => {
         expect(entities.Camera.camera.fov).toBe(40);
     });
 
-    it("frames the bounding box when there is no camera file", async () => {
-        serve(false);
+    it.each([
+        ["there is no camera file", 404],
+        ["the stream refuses the camera file", 403],
+        ["the camera file has another schema", { ...SIDECAR, schema: "something.else" }],
+    ])("frames the bounding box when %s", async (_case, answer) => {
+        serve(answer);
         render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
         await screen.findByTitle("Hide panel (Esc)");
 
@@ -210,8 +255,27 @@ describe("PlayCanvasGaussianSplatViewerComponent view", () => {
         expect(entities.Camera.camera.nearClip).toBe(0.002);
     });
 
+    it.each([
+        ["the request fails", () => Promise.reject(new TypeError("Failed to fetch"))],
+        [
+            "the body is not JSON",
+            async () => ({
+                ok: true,
+                status: 200,
+                json: () => Promise.reject(new SyntaxError("x")),
+            }),
+        ],
+    ])("frames the bounding box when the camera file cannot be read: %s", async (_case, answer) => {
+        (globalThis as any).fetch = jest.fn(answer);
+        render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
+        await screen.findByTitle("Hide panel (Esc)");
+
+        expect(entities.Camera.lookAt).toHaveBeenLastCalledWith(1, 2, 3);
+        expect(entities.Camera.camera.fov).toBe(75);
+    });
+
     it("frames the bounding box when the camera file has no map for the viewed format", async () => {
-        serve(true);
+        serve(SIDECAR);
         render(<PlayCanvasGaussianSplatViewerComponent {...props} assetKey="/run-1/scene.ply" />);
         await waitFor(() => expect(entities.Camera?.lookAt).toHaveBeenLastCalledWith(1, 2, 3));
         expect(entities.Camera.camera.fov).toBe(75);

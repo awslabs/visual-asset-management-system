@@ -5,9 +5,9 @@
 
 import {
     CaptureCameraView,
-    cameraSidecarKey,
     fileExtension,
     initialViewFromSidecar,
+    NEAR_PLANE_RANGE,
     OrbitView,
     orbitFor,
 } from "./captureCameraView";
@@ -35,22 +35,14 @@ const sidecar = (overrides: Record<string, unknown> = {}) => ({
     ...overrides,
 });
 
-describe("cameraSidecarKey", () => {
-    it("replaces the extension of the viewed file", () => {
-        expect(cameraSidecarKey("/run-1/scene.sog")).toBe("/run-1/scene.cameras.json");
-        expect(cameraSidecarKey("imports/a1/run-1/scene.PLY")).toBe(
-            "imports/a1/run-1/scene.cameras.json"
-        );
+describe("fileExtension", () => {
+    it("is the lower-case extension of the viewed file, which selects its map", () => {
+        expect(fileExtension("/run-1/scene.sog")).toBe(".sog");
+        expect(fileExtension("imports/a1/run-1/scene.PLY")).toBe(".ply");
+        expect(fileExtension("/run-1/scene.viewer.sog")).toBe(".sog");
     });
 
-    it("keeps the rest of a dotted name, so a derived file has its own camera file", () => {
-        expect(cameraSidecarKey("/run-1/scene.viewer.sog")).toBe(
-            "/run-1/scene.viewer.cameras.json"
-        );
-    });
-
-    it("has no camera file for a key without an extension", () => {
-        expect(cameraSidecarKey("/run.1/scene")).toBeNull();
+    it("is empty for a key without an extension", () => {
         expect(fileExtension("/run.1/scene")).toBe("");
     });
 });
@@ -87,6 +79,23 @@ describe("initialViewFromSidecar", () => {
         const doc = sidecar();
         (doc.cameras[1] as any).fovY = 200;
         expect(initialViewFromSidecar(doc, ".sog")?.fovY).toBeUndefined();
+    });
+
+    it.each([
+        // A value far past the trained one would clip away the scene the camera looks at.
+        [100, NEAR_PLANE_RANGE.max],
+        [0.5, NEAR_PLANE_RANGE.max],
+        [1e-9, NEAR_PLANE_RANGE.min],
+        [0.01, 0.01],
+        [0.05, 0.05],
+    ])("keeps a near plane of %p inside the accepted range (%p)", (nearPlane, expected) => {
+        expect(initialViewFromSidecar(sidecar({ nearPlane }), ".sog")?.nearPlane).toBe(expected);
+    });
+
+    it.each([0, -1, "0.01", null])("drops a near plane of %p", (nearPlane) => {
+        const view = initialViewFromSidecar(sidecar({ nearPlane }), ".sog") as CaptureCameraView;
+        expect(view).not.toBeNull();
+        expect(view.nearPlane).toBeUndefined();
     });
 });
 

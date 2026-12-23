@@ -8,10 +8,11 @@ import type { Vec3 } from "./splatOrientation";
 /**
  * Starting camera for a Gaussian splat.
  *
- * The Splat Toolbox pipeline writes `<stem>.cameras.json` beside its outputs: the training cameras in
- * the trained model's frame, a matrix per output format that maps the model frame onto that file's
- * stored coordinates, an `initialView` naming the camera to open at and the point it looks at, and
- * the `nearPlane` the splat was trained with. The viewer opens at that camera when the file is present.
+ * The Splat Toolbox pipeline writes a camera file into the viewer data of each splat file it outputs
+ * (`{file}/preview/cameras.json`, read through the auxiliary preview stream): the training cameras in the
+ * trained model's frame, a matrix that maps that frame onto the file's stored coordinates, an
+ * `initialView` naming the camera to open at and the point it looks at, and the `nearPlane` the splat was
+ * trained with. The viewer opens at that camera when the file is present.
  */
 
 export interface CaptureCameraView {
@@ -32,9 +33,15 @@ export interface OrbitView {
     pitch: number;
 }
 
-export const CAMERA_SIDECAR_SUFFIX = ".cameras.json";
 export const CAMERA_SIDECAR_SCHEMA = "vams.splat.cameras";
 export const CAMERA_SIDECAR_VERSION = 1;
+
+/**
+ * Near plane range accepted from a camera file, in the file's units. nerfstudio scales the training
+ * cameras into a cube from -1 to 1 and Splatfacto trains at 0.01 in that frame, so a value outside this
+ * range is not a trained near plane; a larger one would clip away the scene the camera looks at.
+ */
+export const NEAR_PLANE_RANGE = { min: 0.0001, max: 0.1 };
 
 /** Pitch limit the orbit controls keep the camera within, in radians. */
 export const ORBIT_PITCH_LIMIT = Math.PI / 2 - 0.1;
@@ -44,13 +51,6 @@ export function fileExtension(key: string): string {
     const name = key.split("/").pop() || "";
     const dot = name.lastIndexOf(".");
     return dot > 0 ? name.slice(dot).toLowerCase() : "";
-}
-
-/** `a/b/scene.sog` -> `a/b/scene.cameras.json`; `null` for a key without an extension. */
-export function cameraSidecarKey(assetKey: string): string | null {
-    const extension = fileExtension(assetKey);
-    if (!extension) return null;
-    return assetKey.slice(0, assetKey.length - extension.length) + CAMERA_SIDECAR_SUFFIX;
 }
 
 const isFiniteNumber = (value: unknown): value is number =>
@@ -99,7 +99,10 @@ export function initialViewFromSidecar(
         view.fovY = camera.fovY;
     }
     if (isFiniteNumber(doc.nearPlane) && doc.nearPlane > 0) {
-        view.nearPlane = doc.nearPlane;
+        view.nearPlane = Math.max(
+            NEAR_PLANE_RANGE.min,
+            Math.min(NEAR_PLANE_RANGE.max, doc.nearPlane)
+        );
     }
     return view;
 }
