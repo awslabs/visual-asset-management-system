@@ -35,6 +35,7 @@ from vams_mcp import server as server_module
 # checking cannot notice a tool that moved between the two blocks.
 WRITE_TOOLS = (
     "create_database",
+    "update_database",
     "create_asset",
     "update_asset",
     "set_asset_metadata",

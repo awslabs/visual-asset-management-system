@@ -29,10 +29,12 @@ TOOLS = {
     "get_database": ("get_database",),
     "list_buckets": ("list_buckets",),
     "create_database": ("create_database",),
+    "update_database": ("update_database",),
     "delete_database": ("delete_database",),
     "get_database_metadata_v2": ("get_database_metadata",),
     # --- Assets ---
     "get_asset": ("get_asset",),
+    "get_secure_config": ("list_asset_capabilities",),
     "create_asset": ("create_asset",),
     "update_asset": ("update_asset",),
     "archive_asset": ("archive_asset",),
@@ -244,7 +246,6 @@ EXCLUDED = {
     "check_api_availability": "vamscli setup reachability check, not an agent operation",
     "get_amplify_config": "vamscli setup reads it to find the API URL; the server takes the URL from the profile",
     "call_login_profile": "part of vamscli auth login; the user signs in, never the agent",
-    "get_secure_config": "read by vamscli auth login; list_features and vams_status report the snapshot it stores",
     # --- Upload ---
     "initialize_upload": _UPLOAD,
     "complete_upload": _UPLOAD,
@@ -287,7 +288,6 @@ EXCLUDED = {
 
 # Agent-usable operations without a tool yet.
 NOT_YET_EXPOSED = {
-    "update_database": "change a database's description, default bucket or restrictions",
     "delete_database_metadata_v2": "delete database metadata keys",
     "update_database_metadata_v2": "set database metadata keys",
     "delete_file_metadata_v2": "delete a file's metadata or attribute keys",
