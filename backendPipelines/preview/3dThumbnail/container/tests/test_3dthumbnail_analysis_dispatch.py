@@ -287,6 +287,17 @@ class TestRenderableRoutes:
         assert result.render_skipped == analysis.RENDER_SKIPPED_ERROR
         assert result.warnings == [reason] and result.render_error == reason
 
+    def test_a_usd_stage_past_the_prim_bound_is_a_skipped_render_that_names_the_bound(self, tmp_path,
+                                                                                       render_stack):
+        refused = analysis.usd_handler._node_bound_error(1_000_000)
+        with patch.object(analysis.usd_handler, "load", side_effect=refused):
+            result = analysis.analyze_local_file(_write(tmp_path, "a.usd"), ".usd")
+        render_stack.ensure.assert_not_called()
+        assert result.render_skipped == analysis.RENDER_SKIPPED_ERROR
+        (reason,) = result.warnings
+        assert reason.startswith("The .usd file was not rendered: The USD stage expands to more than 1,000,000 prims")
+        assert result.render_error == reason
+
     def test_a_collada_file_over_the_size_limit_is_a_skipped_render_that_names_the_limit(self, tmp_path,
                                                                                          render_stack):
         path = _write(tmp_path, "big.dae", b"<COLLADA/>")

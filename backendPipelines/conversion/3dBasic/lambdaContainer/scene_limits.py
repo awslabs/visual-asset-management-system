@@ -34,11 +34,11 @@ VERTICES_PER_TRIANGLE = 3
 
 
 class SceneLimitRefusal(ValueError):
-    """A readable file refused because it passes a size bound before it is read. The message is written
-    by the handler, names the bound and quotes nothing from the file, so the 3D render step may show it
-    as the reason. shortcut: only the refusals the 3D render step reaches raise it (COLLADA file size);
-    the FBX, STEP assembly and 3MF nesting refusals stay plain ValueError until that step reads those
-    paths."""
+    """A readable file refused because it passes a size or scene bound. The message is written by the
+    handler, names the bound and quotes nothing from the file, so the 3D render step may show it as the
+    reason. shortcut: only the refusals the 3D render step reaches raise it (COLLADA file size, USD stage
+    prim bound); the FBX, STEP assembly and 3MF nesting refusals stay plain ValueError until that step
+    reads those paths."""
 
 
 class SceneLimit:

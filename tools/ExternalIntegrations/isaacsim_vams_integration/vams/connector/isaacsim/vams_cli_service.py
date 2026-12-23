@@ -157,7 +157,8 @@ def _transfer_reason(value: Any) -> Optional[str]:
     vamscli releases before 2.7.1 report a refused download as ``Download failed with status <n>: <S3
     error response>``, and the S3 response of an ``ExpiredToken`` refusal quotes the session token. The
     reason keeps what comes before the response (``<?xml`` or ``<Error``) and drops the query string of
-    any URL, so neither a token nor a URL signature reaches the message or the log."""
+    any URL, so neither a token nor a URL signature reaches the message, which the callers show and log.
+    The DEBUG lines of ``_execute_command`` still log the start of the raw report."""
     if not isinstance(value, str):
         return None
     text = _S3_ERROR_RESPONSE.split(" ".join(value.split()), 1)[0]
