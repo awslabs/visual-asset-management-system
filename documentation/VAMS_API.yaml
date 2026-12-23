@@ -16936,7 +16936,7 @@ components:
                     type: integer
                 catalogedAssetCountTruncated:
                     type: boolean
-                    description: "Present and `true` only when the per-query asset cap or the time budget stopped the count, so `catalogedAssetCount` is a lower bound. Absent otherwise."
+                    description: "Present and `true` only when more readable assets exist than the per-query asset cap (the count is then the cap) or the time budget stopped the count, so `catalogedAssetCount` is a lower bound. Exactly the cap is not flagged. Absent otherwise."
         DataCatalogQueryRequest:
             type: object
             description: "A query in the Data Catalog DSL: a JSON document, never SQL. Literals live only under `literal`, `literals`, `from` and `to`. The full grammar is in the Asset Data Catalog user guide."

@@ -942,7 +942,9 @@ def test_a5_is_capped_at_the_deployment_limit(a5, monkeypatch):
     assert _body(_run(_a5()))["catalogedAssetCountTruncated"] is True
 
 
-def test_a5_omits_the_truncated_flag_when_the_count_was_not_cut(a5):
+def test_a5_omits_the_truncated_flag_when_the_count_was_not_cut(a5, monkeypatch):
+    # Exactly the cap is not cut: the flag fires only when more than the cap exist.
+    monkeypatch.setenv("DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY", "2")
     for asset_id in ("a1", "a2"):
         _cataloged(a5, asset_id)
     body = _body(_run(_a5()))
