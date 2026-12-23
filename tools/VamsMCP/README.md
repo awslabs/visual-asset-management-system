@@ -323,7 +323,7 @@ call it, or why none does, or that it is not exposed yet.
 `list_workflow_executions`, `list_tags`, `list_tag_types`, `list_metadata_schemas`,
 `generate_download_url`, `generate_download_urls_bulk`, `find_and_summarize`.
 
-`search_assets` takes an optional `asset_capabilities` list (up to 32 capability ids, any-of): it keeps the assets that carry at least one of the ids, and the hit's `source.list_assetcapabilities` lists them. The list is indexed on assets only, so `search_files` has no such parameter. An id the deployment's registry does not know answers the API's generic 400 (`A requested capability is not available in this deployment.`). `list_asset_capabilities` names the ids the deployment offers.
+`search_assets` takes an optional `asset_capabilities` list (up to 32 capability ids, any-of): it keeps the assets that carry at least one of the ids, and the hit's `source.list_assetcapabilities` lists them. The list is indexed on assets only, so `search_files` has no such parameter. An empty list applies no filter, and a known id that is retired or switched off is accepted, so stale holders can be found. An id the deployment's registry does not know answers the API's generic 400 (`A requested capability is not available in this deployment.`). `list_asset_capabilities` names the ids the deployment offers.
 
 `list_features` returns the deployment's enabled feature switches (`enabled`, `total`) and
 `fetched_at`, the sign-in that recorded them: the same snapshot `vams_status` reports, read
