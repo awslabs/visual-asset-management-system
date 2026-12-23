@@ -174,7 +174,7 @@ const ArchiveView: React.FC<{ isActive?: boolean }> = ({ isActive = true }) => {
                     value={filterText}
                     onChange={(event) => setFilterText(event.target.value)}
                     ariaLabel="Search download jobs"
-                    placeholder="Find by asset ID, request ID or archive name"
+                    placeholder={`Find by ${Synonyms.asset} ID, request ID or archive name`}
                     className="w-72 max-w-full shrink-0"
                 />
                 <RefreshButton

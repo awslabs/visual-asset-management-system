@@ -58,4 +58,40 @@ describe("transfers web standards", () => {
             expect({ file, bad }).toEqual({ file, bad: [] });
         }
     });
+
+    /** Text a person reads in a source file: string literals and JSX text, comments removed. */
+    function userText(source: string): string[] {
+        const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+        const found: string[] = [];
+        for (const match of code.matchAll(/"([^"\n]*)"|'([^'\n]*)'|`([^`]*)`/g)) {
+            // A template's ${Synonyms.x} placeholders are the allowed way to name an asset.
+            const text = (match[1] ?? match[2] ?? match[3] ?? "").replace(/\$\{[^}]*\}/g, "");
+            // Text has a space between words; identifiers, paths, class names and test ids do not read as text.
+            if (
+                /[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(text) &&
+                !/^[\w\s:.\-/]*(?:flex|px-|text-|bg-|border|grid|w-)/.test(text)
+            )
+                found.push(text);
+        }
+        for (const match of code.matchAll(/>([^<>{}\n]*[A-Za-z]{2,}[^<>{}\n]*)</g))
+            found.push(match[1]);
+        return found;
+    }
+
+    it("hard-codes no Asset or Database word in any text the transfers surfaces show (section 9.4)", () => {
+        const surfaces = [
+            ...files,
+            ...["pages/TransfersPage.tsx", "pages/AssetUpload/AsyncUploadOutcome.tsx"]
+                .map((rel) => path.join(SRC, rel))
+                .filter((file) => fs.existsSync(file)),
+        ];
+        const offenders: string[] = [];
+        for (const file of surfaces) {
+            for (const text of userText(fs.readFileSync(file, "utf8"))) {
+                if (/\b[Aa]ssets?\b|\b[Dd]atabases?\b/.test(text))
+                    offenders.push(`${path.relative(SRC, file)}: ${text.trim().slice(0, 80)}`);
+            }
+        }
+        expect(offenders).toEqual([]);
+    });
 });

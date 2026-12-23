@@ -15,7 +15,7 @@ import DownloadsList from "../features/transfers/components/DownloadsList";
 import UploadsList from "../features/transfers/components/UploadsList";
 import { useWebRouteAllowed } from "../hooks/useWebRouteAllowed";
 import { StorageBlockedNotice } from "./StorageNotice";
-import { PANEL_COPY, STATE_COPY, TRANSFERS_PAGE_TITLE, detailFor } from "./copy";
+import { PANEL_COPY, STATE_COPY, TRANSFERS_PAGE_TITLE, assetDisplayName, detailFor } from "./copy";
 import { DOWNLOAD_STATE_COPY, useDownloadSnapshot, type DownloadSnapshot } from "./downloads";
 import { useTransferSnapshot, useTransfersLoadState } from "./index";
 import { TransferSnapshot } from "./types";
@@ -131,9 +131,7 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
     const summary = snapshot.items
         .map(
             (item) =>
-                `${item.assetLabel || item.assetId}: ${STATE_COPY[item.state].label}. ${detailFor(
-                    item
-                )}`
+                `${assetDisplayName(item)}: ${STATE_COPY[item.state].label}. ${detailFor(item)}`
         )
         .concat(
             downloads.items.map(

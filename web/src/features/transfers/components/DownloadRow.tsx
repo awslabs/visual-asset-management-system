@@ -12,6 +12,7 @@ import {
     getDownloadQueue,
     type DownloadItem,
 } from "../../../transfers/downloads";
+import { assetDisplayName } from "../../../transfers/copy";
 import type { ContextMenuItem } from "../../orchestration/components/ContextMenu";
 import { formatBytes, percentOf } from "../format";
 import type { TransferAction } from "./TransferActions";
@@ -36,7 +37,7 @@ const DownloadRow: React.FC<{ item: DownloadItem; variant?: "compact" | "wide" }
         item.state === "succeeded"
     );
     const canRetry = item.canRetry && (item.state === "failed" || item.state === "cancelled");
-    const target = item.assetLabel || item.assetId;
+    const target = assetDisplayName(item);
 
     const actions: TransferAction[] = [];
     const menu: ContextMenuItem[] = [];
