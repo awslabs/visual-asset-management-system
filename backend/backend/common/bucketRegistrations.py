@@ -37,6 +37,8 @@ sync's fallback database) and `bucketKmsKeyArn` when the bucket uses a customer 
 The helpers are pure: callers read the rows (bucketNameGSI, a scan, a get by `bucketId`) and pass them in.
 """
 
+import hashlib
+import json
 from typing import Any, Dict, Iterable, List, Optional
 
 from common.assetLocations import normalize_base_prefix
@@ -282,13 +284,11 @@ def validation_settings_hash(row: Optional[Dict[str, Any]]) -> str:
     """The hash a validation run records (`validation.settingsHash`) and enabling compares: the
     registration's location, Region, account, KMS key and layout. A change to any of them needs a new
     validation before the registration can be enabled."""
-    import hashlib
-    import json as _json
     row = row or {}
     settings = {field: str(row.get(field) or "") for field in VALIDATION_SETTINGS_FIELDS}
     settings["baseAssetsPrefix"] = location_prefix(row.get("baseAssetsPrefix"))
     settings["assetLayout"] = layout_of(row)
-    return hashlib.sha256(_json.dumps(settings, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(settings, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 # The most transitions a registration row keeps (newest first).

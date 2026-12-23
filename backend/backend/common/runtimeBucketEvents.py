@@ -105,6 +105,10 @@ def vams_owned_bucket_names(logger=None) -> Tuple[List[str], bool]:
     publishes with run-time registration on; a deployment with no web app has neither). Returns the names
     and whether every lookup answered: a lookup that failed for any reason but an unpublished web value
     leaves the list incomplete. Names only, never logged."""
+    # Imported here, not at the top. There is no import cycle: this module is otherwise pure data and
+    # helpers that bucket sync, asset creation and the table populator load at start (and the backend
+    # test conftest registers as such), while only the bucket routes and the validation ask for these
+    # names, so the Parameter Store lookups are loaded only by them.
     from common.deployTimeValues import DeployTimeKeys, resolve
     from common.resourceNames import ResourceKeys, get_resource_name
 

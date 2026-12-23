@@ -65,6 +65,7 @@ from botocore.exceptions import ClientError
 from aws_lambda_powertools.utilities.typing import LambdaContext
 
 from common.assetLocations import normalize_base_prefix
+from common.deployTimeValues import DeployTimeKeys, resolve
 from common.bucketRegistrations import (
     SOURCE_RUNTIME,
     SOURCE_STATIC,
@@ -256,7 +257,6 @@ def _canary_s3_client(region: str, run_id: str):
 def _web_origin() -> Optional[str]:
     """The deployment's web origin (`scheme://host[:port]`) from the deployed web URL (a deploy-time
     value), or None when the deployment publishes none (no web app). Other lookup errors propagate."""
-    from common.deployTimeValues import DeployTimeKeys, resolve
     try:
         url = str(resolve(DeployTimeKeys.WEB_DEPLOYED_URL) or "").strip()
     except KeyError:
