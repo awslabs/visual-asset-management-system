@@ -10,7 +10,7 @@ a prefix of S3's safe characters with no wildcard, a Region name, a KMS key ARN 
 """
 
 import re
-from typing import List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
@@ -167,6 +167,42 @@ class UpdateBucketRequestModel(BaseModel, extra='ignore'):
         return values
 
 
+class BucketEventBridgeStepModel(BaseModel, extra='ignore'):
+    # The entry to add to the bucket's notification configuration: {"EventBridgeConfiguration": {}}.
+    notificationConfigurationEntry: Dict[str, Any]
+    steps: List[str] = []
+
+
+class BucketCorsStepModel(BaseModel, extra='ignore'):
+    # The rule to add to the bucket's CORS rules; None when the deployment has no web app.
+    corsRule: Optional[Dict[str, Any]] = None
+    steps: List[str] = []
+
+
+class BucketAccessPolicyModel(BaseModel, extra='ignore'):
+    """`GET /buckets/{bucketId}/accessPolicy` (and `accessPolicy` of the register answer): what the bucket's
+    administrator applies so this deployment's roles reach the registration (common/bucketAccessPolicy.py)."""
+    bucketId: str
+    bucketName: str
+    baseAssetsPrefix: str
+    bucketRegion: str
+    # Every generated statement id starts with this, so the statements can be merged and found again.
+    statementIdPrefix: str
+    bucketPolicy: Dict[str, Any]
+    bucketPolicyStatementIds: List[str] = []
+    # The compact size of the generated policy, the S3 limit, and whether it fits on its own.
+    bucketPolicySizeBytes: int
+    bucketPolicySizeLimitBytes: int
+    bucketPolicyFits: bool
+    bucketPolicySteps: List[str] = []
+    # For a registration with bucketKmsKeyArn; [] without one.
+    keyPolicyStatements: List[Dict[str, Any]] = []
+    keyPolicySteps: List[str] = []
+    eventBridge: BucketEventBridgeStepModel
+    cors: BucketCorsStepModel
+    notes: List[str] = []
+
+
 class RegisterBucketResponseModel(BaseModel, extra='ignore'):
     message: str
     # True when the request brought back a removed or deleted registration of the same location, with
@@ -174,6 +210,9 @@ class RegisterBucketResponseModel(BaseModel, extra='ignore'):
     revived: bool = False
     bucket: BucketDetailModel
     nextSteps: List[str] = []
+    # The bucket policy, key-policy statements, EventBridge step and CORS rule for the registration (also
+    # GET /buckets/{bucketId}/accessPolicy); None when they cannot be generated, and nextSteps names the route.
+    accessPolicy: Optional[BucketAccessPolicyModel] = None
 
 
 class UpdateBucketResponseModel(BaseModel, extra='ignore'):
