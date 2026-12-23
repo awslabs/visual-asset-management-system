@@ -300,7 +300,7 @@ Same as [Archive an asset version](#archive-an-asset-version).
 
 ## Revert to an asset version
 
-Reverts the asset to the state captured in a specific version.
+Reverts the asset to the state captured in a specific version, as a new version. Each file the revert copies forward is recorded as a file revert (`fileRevert`) and starts each matching `fileUpload` workflow, also when a workflow wrote the version being restored. A file the revert cannot copy is listed in `skippedFiles` and the request still succeeds; this includes a file whose user metadata, with the keys the revert records, would pass the 2 KB Amazon S3 user-metadata limit.
 
 ```
 POST /database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}
@@ -339,7 +339,8 @@ POST /database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}
     "assetId": "my-asset",
     "assetVersionId": "v-abc123",
     "operation": "revert",
-    "timestamp": "2026-03-15T10:30:00Z"
+    "timestamp": "2026-03-15T10:30:00Z",
+    "skippedFiles": null
 }
 ```
 
