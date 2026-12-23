@@ -208,19 +208,52 @@ class TestNameOnlyLookup:
         assert table.query.call_count == 2
         assert table.query.call_args_list[1].kwargs["ExclusiveStartKey"] == {"k": "1"}
 
-    def test_a_run_time_row_wins_over_a_configured_row_naming_another_account(self, shipped, monkeypatch):
+    @pytest.mark.parametrize("runtime_first", [True, False])
+    def test_a_configured_row_naming_another_account_wins_over_a_run_time_row(self, shipped, monkeypatch,
+                                                                             runtime_first):
+        """A configured cross-account bucket keeps its configured owner when a (pending) run-time row of
+        another prefix names the deployment account, whichever row the index answers first; the
+        disagreement is logged once per bucket, not on every lookup."""
         from unittest.mock import MagicMock
-        other = "210987654321"
+        other = "444455556666"  # public-text: fixture
+        configured = {"bucketName": "disagree", "baseAssetsPrefix": "vams/", "bucketRegion": "us-east-1",
+                      "bucketAccountId": other}
+        runtime = {"bucketName": "disagree", "baseAssetsPrefix": "other/", "bucketRegion": "us-east-1",
+                   "bucketAccountId": OWNER, "source": "runtime", "status": "pending"}
         table = MagicMock()
-        table.query.return_value = {"Items": [
-            {"bucketName": "disagree", "bucketRegion": "us-east-1", "bucketAccountId": other},
-            {"bucketName": "disagree", "bucketRegion": "us-east-1", "bucketAccountId": OWNER, "source": "runtime"}]}
+        table.query.return_value = {"Items": [runtime, configured] if runtime_first else [configured, runtime]}
         monkeypatch.setattr(shipped, "_buckets_table_resource", lambda: table)
         warnings = []
         monkeypatch.setattr(shipped.logger, "warning", lambda message, *a, **k: warnings.append(message))
         shipped.bucket_region_for_name("disagree")
-        assert shipped.expected_bucket_owner("disagree") == OWNER
-        assert any("different owning accounts" in w for w in warnings)
+        assert shipped.expected_bucket_owner("disagree") == other
+        # A second lookup (the Region entry expired) does not log again.
+        shipped._bucket_regions_by_name.clear()
+        shipped.bucket_region_for_name("disagree")
+        assert shipped.expected_bucket_owner("disagree") == other
+        assert len([w for w in warnings if "different owning accounts" in w]) == 1
+        assert other not in warnings[0] and OWNER not in warnings[0]
+
+    def test_the_configured_owner_is_sent_on_a_call_for_the_configured_prefix(self, shipped, monkeypatch):
+        from unittest.mock import MagicMock
+        other = "444455556666"  # public-text: fixture
+        table = MagicMock()
+        table.query.return_value = {"Items": [
+            {"bucketName": "partner-data", "baseAssetsPrefix": "vams/", "bucketRegion": "us-east-1",
+             "bucketAccountId": other},
+            {"bucketName": "partner-data", "baseAssetsPrefix": "other/", "bucketRegion": "us-east-1",
+             "bucketAccountId": OWNER, "source": "runtime", "status": "pending"}]}
+        monkeypatch.setattr(shipped, "_buckets_table_resource", lambda: table)
+        with mock_aws():
+            boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="partner-data")
+            shipped.bucket_region_for_name("partner-data")
+            client = shipped.s3_client_for_region("us-east-1")
+            sent = _record(client)
+            try:
+                client.head_object(Bucket="partner-data", Key="vams/db/asset/file.glb")
+            except Exception:
+                pass
+        assert sent and sent[0].get(HEADER) == other, sent
 
 
 @pytest.mark.unit

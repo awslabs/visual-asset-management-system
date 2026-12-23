@@ -640,24 +640,33 @@ def register_bucket_region(bucket_name: str, region: str) -> None:
 _BUCKET_ROWS_MAX_PAGES = 5
 
 
+# Bucket names whose rows were found to name different owning accounts, so the warning is logged once per
+# container and bucket, not on every lookup.
+_bucket_owner_disagreements_logged = set()
+
+
 def _owner_of_bucket_rows(bucket_name: str, items):
     """The owning account to register for a bucket from all of its rows.
 
     A bucket can carry several rows: a configured prefix without ``bucketAccountId`` (the deployment's own
     bucket) beside a prefix registered at run time, which always names the deployment account (#1735). The
     owner is taken from any row that names one, so ``ExpectedBucketOwner`` does not depend on which row the
-    index answers first. A run-time row's account wins over a configured row's, because the validation of
-    that registration proved who owns the bucket; rows that name different accounts are logged."""
+    index answers first. When the rows name different accounts, the account a configured row names wins:
+    the deployment configuration states the owner, while a run-time row's account is the deployment
+    account by assumption (the register route refuses a bucket configured with another owner, so this
+    happens only when a deployment configures another owner after the run-time row was written). The
+    disagreement is logged once."""
     owners = [str(row.get('bucketAccountId')).strip() for row in items if row.get('bucketAccountId')]
     if not owners:
         return None
-    runtime_owners = [str(row.get('bucketAccountId')).strip() for row in items
-                      if row.get('bucketAccountId') and row.get('source') == 'runtime']
-    if len(set(owners)) > 1:
+    configured_owners = [str(row.get('bucketAccountId')).strip() for row in items
+                         if row.get('bucketAccountId') and row.get('source') != 'runtime']
+    if len(set(owners)) > 1 and bucket_name not in _bucket_owner_disagreements_logged:
+        _bucket_owner_disagreements_logged.add(bucket_name)
         logger.warning(
             f"The rows of bucket {bucket_name} name different owning accounts; calls to it name the account "
-            f"of {'its run-time registration' if runtime_owners else 'its first row that names one'}.")
-    return (runtime_owners or owners)[0]
+            f"of {'its configured registration' if configured_owners else 'its first row that names one'}.")
+    return (configured_owners or owners)[0]
 
 
 def _lookup_bucket_region(bucket_name: str) -> str:

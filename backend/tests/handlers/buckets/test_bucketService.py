@@ -247,6 +247,55 @@ class TestRegisterOverlap:
 
 
 @pytest.mark.unit
+class TestRegisterSameAccountOnly:
+    """A run-time row names the deployment account, so a bucket configured with another owner cannot be
+    registered at run time: its calls would carry the wrong ExpectedBucketOwner and its validation could
+    never pass. The answer names no account."""
+
+    OTHER_ACCOUNT = "444455556666"  # public-text: fixture
+
+    def test_another_prefix_of_a_bucket_configured_with_another_owner_is_refused(self):
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
+            _seed_database(doubles)
+            doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
+                STATIC_ID, "team-data", "vams/", bucketAccountId=self.OTHER_ACCOUNT))
+            status, body = _register(call)
+            rows = _rows(doubles)
+        assert (status, body) == (400, {"message": service.MSG_OTHER_ACCOUNT})
+        assert self.OTHER_ACCOUNT not in body["message"] and DEPLOYMENT_ACCOUNT not in body["message"]
+        assert len(rows) == 1
+
+    def test_a_removed_configured_row_of_another_owner_is_not_revived(self):
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
+            _seed_database(doubles)
+            doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
+                STATIC_ID, "team-data", "projects/", bucketAccountId=self.OTHER_ACCOUNT, retired=True))
+            status, body = _register(call)
+            rows = _rows(doubles)
+        assert (status, body) == (400, {"message": service.MSG_OTHER_ACCOUNT})
+        assert rows[0].get("source") is None and rows[0]["retired"] is True
+
+    def test_a_row_of_another_owner_the_caller_may_not_read_gets_the_generic_answer(self):
+        rules = allow_all()
+        rules[("bucket", "GET")] = lambda obj: obj["bucketId"] != STATIC_ID
+        with world(service, RuleEnforcer(rules)) as (call, doubles, _audit):
+            _seed_database(doubles)
+            doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
+                STATIC_ID, "team-data", "vams/", bucketAccountId=self.OTHER_ACCOUNT))
+            status, body = _register(call)
+        assert (status, body) == (400, {"message": service.MSG_CANNOT_REGISTER})
+
+    def test_a_bucket_configured_with_the_deployment_account_or_none_is_registered(self):
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
+            _seed_database(doubles)
+            doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
+                STATIC_ID, "team-data", "vams/", bucketAccountId=DEPLOYMENT_ACCOUNT))
+            doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(OTHER_ID, "team-data", "other/"))
+            status, _ = _register(call)
+        assert status == 201
+
+
+@pytest.mark.unit
 class TestRevive:
     def test_a_removed_configuration_registration_comes_back_with_its_bucket_id(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):

@@ -172,6 +172,8 @@ MSG_LAYOUT_STORED = ("The layout of this registration is {layout}; it changes on
 MSG_LIMIT = "The most buckets that can be registered at run time are registered; delete one first"
 MSG_KMS = "bucketKmsKeyArn must be a KMS key of this account in the bucket's Region"
 MSG_VAMS_BUCKET = "This bucket holds other VAMS data and cannot be registered"
+MSG_OTHER_ACCOUNT = ("This bucket is configured as owned by another account; only buckets of this "
+                     "deployment's account can be registered at run time")
 MSG_DATABASE = "defaultSyncDatabaseId not found or not available"
 MSG_AUTO_CREATE_DATABASES = "autoCreateDatabases needs the {databaseId}/{assetId} layout"
 MSG_IMMUTABLE = "bucketName, baseAssetsPrefix, bucketRegion and assetLayout cannot be changed"
@@ -559,6 +561,16 @@ def register_bucket(event, enforcer, claims_and_roles):
         if registration_source(row) == SOURCE_STATIC:
             raise BucketRefusal(MSG_STATIC)
         raise BucketRefusal(MSG_ALREADY_REGISTERED, status_code=409)
+    # Run-time registration is same-account only: a run-time row names the deployment account, so a bucket
+    # whose stored rows name another owner (a configured cross-account bucket) would be called with the
+    # wrong ExpectedBucketOwner and could never pass validation. The answer names no account; a row the
+    # caller may not read answers as if the location could not be registered at all.
+    for row in stored:
+        owner = str(row.get("bucketAccountId") or "").strip()
+        if owner and owner != DEPLOYMENT_ACCOUNT_ID:
+            if not _readable(enforcer, row):
+                raise BucketRefusal(MSG_CANNOT_REGISTER)
+            raise BucketRefusal(MSG_OTHER_ACCOUNT)
     # A revive rewrites the stored rows (their source, state and settings) and keeps their ids, databases
     # and assets, so the caller must be allowed to change each row as it is stored, not only to register
     # the requested location.
