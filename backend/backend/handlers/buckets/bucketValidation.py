@@ -146,6 +146,8 @@ CHECK_RUN = "run"
 CHECK_ORDER = (CHECK_OWNER, CHECK_VERSIONING, CHECK_ENCRYPTION, CHECK_NOT_PUBLIC, CHECK_LAYOUT, CHECK_PROBE,
                CHECK_PREFIX_SCOPE, CHECK_CANARY, CHECK_EVENTS, CHECK_CORS, CHECK_LOCATION, CHECK_ACCESS_LOGGING,
                CHECK_BUCKET_POLICY)
+# The checks that answer `warn` instead of `fail`, so they never fail a run.
+ADVISORY_CHECKS = (CHECK_ACCESS_LOGGING, CHECK_BUCKET_POLICY)
 # The canary's write attempt: a second key beside the test object, removed with it.
 CANARY_KEY_SUFFIX = "-canary"
 
@@ -684,6 +686,16 @@ def run_checks(row: Dict[str, Any], run_id: str, members: List[Dict[str, Any]],
     results: Dict[str, Dict[str, str]] = {}
 
     results[CHECK_OWNER] = check_owner_and_region(s3, bucket, region)
+    if results[CHECK_OWNER]["result"] != PASS:
+        # Every other check but `location` (the table only) reads or writes the bucket, and none can tell
+        # anything while the bucket is missing, belongs to another account, is in another Region or
+        # refuses this deployment: each says it was not run, never "try again". The advisory checks keep
+        # their `warn`, which never fails a run.
+        results[CHECK_LOCATION] = check_location(row, bucket_rows)
+        for check in CHECK_ORDER:
+            if check not in results:
+                results[check] = _entry(check, WARN if check in ADVISORY_CHECKS else FAIL, NOT_RUN)
+        return [results[check] for check in CHECK_ORDER]
     results[CHECK_VERSIONING] = check_versioning(s3, bucket)
     results[CHECK_ENCRYPTION] = check_encryption(s3, bucket, str(row.get("bucketKmsKeyArn") or ""))
     results[CHECK_NOT_PUBLIC] = check_not_public(s3, bucket)

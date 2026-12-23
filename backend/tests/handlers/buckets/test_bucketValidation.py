@@ -536,6 +536,29 @@ class TestLayoutAndOrder:
         assert "put_object" not in s3.ops()
         assert checks["prefixScope"]["reason"] == validation.NOT_RUN
 
+    @pytest.mark.parametrize("settings, owner_reason", [
+        ({"errors": {"get_bucket_location": _client_error("NoSuchBucket", 404)}}, validation.OWNER_MISSING),
+        ({"errors": {"get_bucket_location": DENIED}}, validation.OWNER_DENIED),
+        ({"location": "eu-west-1"}, validation.OWNER_REGION),
+    ])
+    def test_every_check_that_needs_the_bucket_is_not_run_after_the_owner_check_fails(self, settings,
+                                                                                       owner_reason):
+        """A missing bucket, another owner or another Region: no check tells the user to try again
+        something that cannot pass; each says it was not run, and the bucket is not called again."""
+        with run_world(FakeS3(**settings)) as (run, table, s3, canary, audit, clock):
+            _ready(table)
+            answer = run()
+            checks = _checks(_stored(table))
+        assert answer["state"] == "failed"
+        assert checks["ownerAndRegion"] == {"check": "ownerAndRegion", "result": "fail", "reason": owner_reason}
+        assert checks["location"]["result"] == "pass"
+        for check in validation.CHECK_ORDER:
+            if check in ("ownerAndRegion", "location"):
+                continue
+            expected = "warn" if check in ("accessLogging", "bucketPolicy") else "fail"
+            assert checks[check] == {"check": check, "result": expected, "reason": validation.NOT_RUN}, check
+        assert s3.ops() == ["get_bucket_location"] and canary.calls == []
+
 
 @pytest.mark.unit
 class TestProbeCleanup:

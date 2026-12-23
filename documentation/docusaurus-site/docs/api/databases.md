@@ -323,7 +323,7 @@ The checks, in the order they run (what each failed check means and how to fix i
 | `accessLogging` (Access logging)       | Server access logging is on. Advisory: `warn` when it is off, which does not fail the run                                                                                                                                                                          |
 | `bucketPolicy` (Bucket policy)         | The bucket policy holds every statement of [Get the access policy of a registration](#get-the-access-policy-of-a-registration) (a statement equal to one counts whatever its `Sid`). Advisory: `warn` when one is missing, there is no policy or it cannot be read |
 
-The run writes a test object only after `ownerAndRegion`, `layout` and `location` passed, and removes it whatever a later check does. Every Amazon S3 call names the deployment account as the expected bucket owner. The run is audited as `bucketValidationRun`, on behalf of the user who requested it.
+When `ownerAndRegion` fails, every other check but `location` answers `Not run because an earlier check failed` (`fail`, or `warn` for `accessLogging` and `bucketPolicy`) and the run makes no other call to the bucket. The run writes a test object only after `ownerAndRegion`, `layout` and `location` passed, and removes it whatever a later check does. Every Amazon S3 call names the deployment account as the expected bucket owner. The run is audited as `bucketValidationRun`, on behalf of the user who requested it.
 
 ### Get the access policy of a registration
 
