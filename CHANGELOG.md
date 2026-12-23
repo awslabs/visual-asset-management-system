@@ -22,6 +22,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
+-   **Asset Data Catalog** ROS 2 bags stored as SQLite (`.db3`) are catalogued with one table per topic: message definitions come from the bag, else from shipped Humble and Jazzy interface definitions, else the topic keeps its envelope columns. A `.db3` file the reader cannot use is skipped with the new reason `unsupportedVariant`. ([#2889](https://github.com/awslabs/visual-asset-management-system/issues/2889))
 -   **Asset Data Catalog** The Data Catalog tab, the status route, the CLI status command and the MCP status tool now say when data files sit directly at the asset root and so form no table, and tell you to move them into a sub-folder. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Web** The Data Catalog capability description ends "so the files can be queried with Amazon Athena directly or through new capability features in the web, CLI, MCP, and API." ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Web** The Databases list has a Data Catalog link under the name of a database that allows the Data Catalog capability, next to Compliance, for a role allowed to read the database's Data Catalog schema. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
