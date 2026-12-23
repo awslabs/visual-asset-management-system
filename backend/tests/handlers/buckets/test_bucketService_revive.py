@@ -264,11 +264,13 @@ class TestLocationGroupTransitions:
 
     @pytest.mark.parametrize("method", ["PUT", "DELETE", "VALIDATE"])
     def test_a_caller_refused_on_one_row_of_the_location_changes_none(self, method):
-        rules = {**allow_all(), ("bucket", "PUT"): lambda obj: obj.get("bucketId") != DUPLICATE_ID,
-                 ("bucket", "DELETE"): lambda obj: obj.get("bucketId") != DUPLICATE_ID}
-        with world(service, RuleEnforcer(rules)) as (call, doubles, audit):
+        enforcer = RuleEnforcer(allow_all())
+        with world(service, enforcer) as (call, doubles, audit):
             _revived(call, doubles)
             _pass_validation(doubles)
+            # From here on the caller may read both rows but change only the primary.
+            enforcer.rules.update({("bucket", "PUT"): lambda obj: obj.get("bucketId") != DUPLICATE_ID,
+                                   ("bucket", "DELETE"): lambda obj: obj.get("bucketId") != DUPLICATE_ID})
             before = _items(doubles)
             if method == "PUT":
                 status, body = _put(call, PRIMARY_ID, {"status": "active"})
@@ -318,3 +320,62 @@ class TestLocationGroupTransitions:
             after = _items(doubles)
         assert (status, body["message"]) == (409, service.MSG_TOO_MANY_ROWS)
         assert after == before
+
+
+#######################
+# A revive is authorized on every stored row it rewrites
+#######################
+
+def _only(predicate):
+    """allow_all, with every `bucket` action limited to the objects `predicate` accepts."""
+    return {**allow_all(), **{("bucket", action): predicate for action in ("GET", "PUT", "POST", "DELETE")}}
+
+
+@pytest.mark.unit
+class TestReviveAuthorization:
+    def test_a_caller_who_may_not_read_a_retired_configuration_row_cannot_revive_it(self):
+        # A role allowed every action only on run-time registrations: the requested location (source
+        # runtime) is allowed, the stored configuration rows (source static) are not readable.
+        enforcer = RuleEnforcer(_only(lambda obj: obj.get("source") == "runtime"))
+        with world(service, enforcer) as (call, doubles, audit):
+            _seed(doubles, _retired_location())
+            status, body = call(event("POST", "/buckets/register", body=REGISTER))
+            items = _items(doubles)
+        assert (status, body["message"]) == (400, service.MSG_CANNOT_REGISTER)
+        assert items[PRIMARY_ID]["source"] == "static" and items[DUPLICATE_ID]["source"] == "static"
+        assert audit.call_count == 0
+
+    def test_a_caller_denied_on_one_stored_row_cannot_revive_the_location(self):
+        enforcer = RuleEnforcer(_only(lambda obj: obj.get("bucketId") != DUPLICATE_ID))
+        with world(service, enforcer) as (call, doubles, audit):
+            stored = _retired_location()
+            _seed(doubles, stored)
+            status, body = call(event("POST", "/buckets/register", body=REGISTER))
+            items = _items(doubles)
+        assert (status, body["message"]) == (400, service.MSG_CANNOT_REGISTER)
+        assert items[PRIMARY_ID] == stored[0] and items[DUPLICATE_ID] == stored[1]
+
+    def test_a_caller_who_may_read_but_not_change_a_stored_row_gets_403(self):
+        rules = {**allow_all(), ("bucket", "PUT"): lambda obj: obj.get("bucketId") != DUPLICATE_ID}
+        enforcer = RuleEnforcer(rules)
+        with world(service, enforcer) as (call, doubles, audit):
+            stored = _retired_location()
+            _seed(doubles, stored)
+            status, body = call(event("POST", "/buckets/register", body=REGISTER))
+            items = _items(doubles)
+        assert status == 403
+        assert items[PRIMARY_ID] == stored[0] and items[DUPLICATE_ID] == stored[1]
+        # The decision was taken on the stored row (its own bucketId and source), not the requested object.
+        refused = [call for call in enforcer.denials() if call[0] == "bucket"]
+        assert [(call[1], call[2]["bucketId"], call[2]["source"]) for call in refused] == [
+            ("PUT", DUPLICATE_ID, "static")]
+
+    def test_a_caller_allowed_on_every_stored_row_revives_it(self):
+        enforcer = RuleEnforcer(allow_all())
+        with world(service, enforcer) as (call, doubles, audit):
+            _seed(doubles, _retired_location())
+            status, body = call(event("POST", "/buckets/register", body=REGISTER))
+        assert status == 200 and body["revived"] is True
+        checked = {(call[1], call[2]["bucketId"]) for call in enforcer.calls if call[0] == "bucket"}
+        for bucket_id in (PRIMARY_ID, DUPLICATE_ID):
+            assert ("GET", bucket_id) in checked and ("PUT", bucket_id) in checked

@@ -18,7 +18,8 @@ The listing stays ``GET /buckets`` (``handlers/databases/databaseService.py``).
 Authorization: Tier 1 is the route. Tier 2 is the ``bucket`` object of the registration
 (``common.bucketRegistrations.bucket_authorization_object``): a caller who may not read a registration
 gets the same ``404 Bucket not found`` as for one that does not exist; one who may read it but not act
-on it gets 403. Registering is a ``bucket`` POST on the requested location (source ``runtime``), and the
+on it gets 403. Registering is a ``bucket`` POST on the requested location (source ``runtime``); bringing
+a removed registration back also needs GET and PUT on every stored row of the location; and the
 fallback database is authorized when it is saved (``database`` GET and an asset create there). A row of
 the deployment configuration is read-only to every write route. A location stored as more than one row
 (``duplicateOfBucketId``, #1899) is one registration: the write routes act on every row of it, whichever
@@ -486,13 +487,21 @@ def register_bucket(event, enforcer, claims_and_roles):
             raise BucketRefusal(MSG_STATIC)
         raise BucketRefusal(MSG_OVERLAP)
     for row in exact:
-        if is_retired(row):
-            continue
+        # A stored row of the location the caller may not read answers as if the location could not
+        # be registered at all, whether it is live or removed.
         if not _readable(enforcer, row):
             raise BucketRefusal(MSG_CANNOT_REGISTER)
+        if is_retired(row):
+            continue
         if registration_source(row) == SOURCE_STATIC:
             raise BucketRefusal(MSG_STATIC)
         raise BucketRefusal(MSG_ALREADY_REGISTERED, status_code=409)
+    # A revive rewrites the stored rows (their source, state and settings) and keeps their ids, databases
+    # and assets, so the caller must be allowed to change each row as it is stored, not only to register
+    # the requested location.
+    for row in exact:
+        if not enforcer.enforce(bucket_authorization_object(row), "PUT"):
+            return authorization_error()
 
     if _active_runtime_count() >= RUNTIME_BUCKET_MAX_COUNT:
         raise BucketRefusal(MSG_LIMIT)
