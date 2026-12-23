@@ -1,0 +1,243 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""ROS 2 bags stored as SQLite (``.db3``, the rosbag2 ``sqlite3`` storage) for the catalog pipeline.
+
+A bag file holds the tables ``topics`` (id, name, type, serialization_format), ``messages`` (id, topic_id, timestamp,
+data) and, in schema version 4 and later, ``message_definitions``; ``schema`` names the schema version and, in newer
+files, the ROS distro. This module reads them with ``catalogSqlite`` (a bounded reader that never runs SQL) and
+decides which message definition each topic gets, in this order:
+
+1. the bag's own ``message_definitions`` row with encoding ``ros2msg``;
+2. the producer's sidecar definitions file beside the bag (``ros2-message-definitions.txt``), when the caller passes
+   its text (slice 2);
+3. the definitions shipped with the pipeline (``ros2Definitions/<distro>.json``): the bag's ``ros_distro`` picks the
+   file when it names a shipped distro, and a type whose text is identical in every shipped distro resolves without
+   a hint;
+4. none: the topic gets an envelope-only table (its ``payload_bytes`` and time columns), as an MCAP topic whose
+   definition does not parse.
+
+A topic whose ``serialization_format`` is not ``cdr``, or whose in-file definition is not ``ros2msg`` text, is
+envelope-only. Per-message zstd compression (``--compression-mode message``) is detected by the zstd frame magic of
+each message: plain CDR starts with a zero byte, so the two cannot be mistaken for each other.
+"""
+
+import json
+import os
+from dataclasses import dataclass
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
+
+import catalogSqlite as sqlite
+
+# Topic rows and definition rows read from one file, and the bytes of one definition and of all of them. Equal to the
+# MCAP bounds of catalogInference.
+TOPIC_ROWS_LIMIT = 4096
+DEFINITION_ROWS_LIMIT = 4096
+DEFINITION_BYTES_LIMIT = 1024 * 1024
+DEFINITION_TOTAL_LIMIT = 8 * 1024 * 1024
+# A message and its decompressed form (equal to the MCAP record bound).
+MESSAGE_BYTES_LIMIT = 64 * 1024 * 1024
+# A topic name, type name and the text of the schema table are text from the file: bounded before use.
+TEXT_LIMIT = 4096
+
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+DEFINITIONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ros2Definitions")
+SHIPPED_DISTROS = ("humble", "jazzy")
+SIDECAR_NAME = "ros2-message-definitions.txt"
+
+
+class Db3Unsupported(sqlite.SqliteUnsupported):
+    """A SQLite file that is not a rosbag2 bag this reader supports (a table or column is missing)."""
+
+
+@dataclass
+class Db3Topic:
+    id: int
+    name: str
+    type: str
+    serialization_format: str
+
+
+def _text(value, limit: int = TEXT_LIMIT) -> str:
+    if not isinstance(value, str) or len(value) > limit:
+        raise sqlite.SqliteUnreadable("a text value is not a bounded string")
+    return value
+
+
+class Db3Bag:
+    """One ``.db3`` file. ``topics`` and ``definitions`` are read when the bag is opened; ``messages`` streams."""
+
+    def __init__(self, source: sqlite.PageSource, size: int, check: Optional[Callable[[], None]] = None):
+        self.database = sqlite.SqliteDatabase(source, size, check)
+        self.wal_mode = self.database.wal_mode
+        topics = self.database.table("topics")
+        messages = self.database.table("messages")
+        if topics is None or messages is None:
+            raise Db3Unsupported("the database has no topics or messages table")
+        self._messages_info = messages
+        self._message_columns = [messages.index(name) for name in ("topic_id", "timestamp", "data")]
+        if None in self._message_columns:
+            raise Db3Unsupported("the messages table does not have its columns")
+        columns = [topics.index(name) for name in ("id", "name", "type", "serialization_format")]
+        if None in columns:
+            raise Db3Unsupported("the topics table does not have its columns")
+        self.topics: List[Db3Topic] = []
+        for count, (rowid, values) in enumerate(self.database.rows(topics, TEXT_LIMIT * 8)):
+            if count >= TOPIC_ROWS_LIMIT:
+                raise sqlite.SqliteLimit("the bag has more topics than its bound")
+            identifier = values[columns[0]]
+            identifier = rowid if identifier is None else identifier
+            if not isinstance(identifier, int):
+                raise sqlite.SqliteUnreadable("a topic id is not an integer")
+            self.topics.append(Db3Topic(identifier, _text(values[columns[1]]), _text(values[columns[2]]),
+                                        _text(values[columns[3]])))
+        self.schema_version, self.ros_distro = self._schema()
+        self.definitions: Dict[str, Tuple[str, bytes]] = self._definitions()
+
+    def _schema(self) -> Tuple[Optional[int], Optional[str]]:
+        info = self.database.table("schema")
+        if info is None:
+            return None, None
+        version_at, distro_at = info.index("schema_version"), info.index("ros_distro")
+        for _rowid, values in self.database.rows(info, TEXT_LIMIT * 4):
+            version = values[version_at] if version_at is not None else None
+            distro = values[distro_at] if distro_at is not None else None
+            return (version if isinstance(version, int) else None,
+                    distro if isinstance(distro, str) and len(distro) <= 64 else None)
+        return None, None
+
+    def _definitions(self) -> Dict[str, Tuple[str, bytes]]:
+        """``{type: (encoding, definition bytes)}`` of the bag's ``message_definitions`` table; the first row of a
+        type stands. An absent table (schema version below 4) gives none."""
+        info = self.database.table("message_definitions")
+        if info is None:
+            return {}
+        columns = [info.index(name) for name in ("topic_type", "encoding", "encoded_message_definition")]
+        if None in columns:
+            return {}
+        found: Dict[str, Tuple[str, bytes]] = {}
+        total = 0
+        for count, (_rowid, values) in enumerate(self.database.rows(info, DEFINITION_BYTES_LIMIT + 2 * TEXT_LIMIT)):
+            if count >= DEFINITION_ROWS_LIMIT:
+                raise sqlite.SqliteLimit("the bag has more definitions than its bound")
+            name = _text(values[columns[0]])
+            encoding = _text(values[columns[1]], 64)
+            body = values[columns[2]]
+            if isinstance(body, str):
+                body = body.encode("utf-8")
+            if not isinstance(body, bytes):
+                body = b""
+            if name in found:
+                continue
+            total += len(body)
+            if len(body) > DEFINITION_BYTES_LIMIT or total > DEFINITION_TOTAL_LIMIT:
+                raise sqlite.SqliteLimit("the bag's definitions pass their bound")
+            found[name] = (encoding, body)
+        return found
+
+    def messages(self, payload_limit: int = MESSAGE_BYTES_LIMIT) -> Iterator[Tuple[int, int, bytes]]:
+        """``(topic id, timestamp ns, data)`` of every message in file order. The data of a message-compressed bag is
+        returned decompressed, within ``payload_limit``."""
+        topic_at, time_at, data_at = self._message_columns
+        for _rowid, values in self.database.rows(self._messages_info, payload_limit + 4096):
+            topic_id, timestamp, data = values[topic_at], values[time_at], values[data_at]
+            if not isinstance(topic_id, int) or not isinstance(timestamp, int):
+                raise sqlite.SqliteUnreadable("a message row has no topic id or timestamp")
+            if isinstance(data, str):
+                data = data.encode("utf-8")
+            if not isinstance(data, bytes):
+                data = b""
+            yield topic_id, timestamp, decompress_message(data, payload_limit)
+
+
+def decompress_message(data: bytes, limit: int = MESSAGE_BYTES_LIMIT) -> bytes:
+    """The message bytes: a zstd frame (per-message compression) is decompressed within ``limit``; anything else is
+    returned as it is. A frame that declares or reaches more than ``limit`` bytes is refused."""
+    if len(data) > limit:
+        raise sqlite.SqliteLimit("a message is larger than its bound")
+    if data[:4] != ZSTD_MAGIC:
+        return data
+    import zstandard
+    try:
+        declared = zstandard.frame_content_size(data)
+        if declared > limit:
+            raise sqlite.SqliteLimit("a message declares more bytes than its bound")
+        out = zstandard.ZstdDecompressor().decompress(data, max_output_size=limit + 1)
+    except sqlite.SqliteError:
+        raise
+    except (zstandard.ZstdError, ValueError) as exc:
+        # A frame that does not state its size and passes the output cap fails the same way a damaged frame does:
+        # a bounded streamed read of the first ``limit + 1`` bytes tells the two apart.
+        try:
+            import io
+            reader = zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data))
+            if len(reader.read(limit + 1)) > limit:
+                raise sqlite.SqliteLimit("a message decompresses past its bound") from exc
+        except (zstandard.ZstdError, ValueError):
+            pass
+        raise sqlite.SqliteUnreadable("a compressed message does not decompress") from exc
+    if len(out) > limit:
+        raise sqlite.SqliteLimit("a message decompresses past its bound")
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Shipped definitions
+# ---------------------------------------------------------------------------------------------------------------
+
+_SHIPPED: Dict[str, Dict[str, str]] = {}
+
+
+def shipped_types(distro: str) -> Dict[str, str]:
+    """The shipped ``{type: definition text}`` of one shipped distro (cached)."""
+    if distro not in SHIPPED_DISTROS:
+        return {}
+    loaded = _SHIPPED.get(distro)
+    if loaded is None:
+        with open(os.path.join(DEFINITIONS_DIR, distro + ".json"), encoding="utf-8") as handle:
+            document = json.load(handle)
+        loaded = _SHIPPED[distro] = {name: text for name, text in document["types"].items()}
+    return loaded
+
+
+def shipped_definition(type_name: str, distro: Optional[str]) -> Optional[bytes]:
+    """The shipped definition of ``type_name``. With a ``distro`` that is shipped, that distro's text (absent when
+    the distro does not have the type). Without one (or an unknown one), the text every shipped distro agrees on."""
+    hint = distro.lower() if isinstance(distro, str) else None
+    if hint in SHIPPED_DISTROS:
+        text = shipped_types(hint).get(type_name)
+        return text.encode("utf-8") if text is not None else None
+    texts = [shipped_types(name).get(type_name) for name in SHIPPED_DISTROS]
+    if texts and all(text is not None and text == texts[0] for text in texts):
+        return texts[0].encode("utf-8")
+    return None
+
+
+def resolve_definition(type_name: str, in_file: Dict[str, Tuple[str, bytes]], sidecar: Dict[str, bytes],
+                       distro: Optional[str]) -> bytes:
+    """The ``ros2msg`` text for ``type_name``, or ``b""`` when none applies (the topic is envelope-only)."""
+    found = in_file.get(type_name)
+    if found is not None:
+        encoding, body = found
+        return body if encoding == "ros2msg" else b""
+    if type_name in sidecar:
+        return sidecar[type_name]
+    return shipped_definition(type_name, distro) or b""
+
+
+def topic_definition(bag: Db3Bag, topic: Db3Topic, sidecar: Optional[Dict[str, bytes]] = None) -> Tuple[str, bytes]:
+    """``(encoding, definition)`` for a topic: ``("ros2msg", text)`` or ``("", b"")`` for an envelope-only topic."""
+    if topic.serialization_format != "cdr":
+        return "", b""
+    body = resolve_definition(topic.type, bag.definitions, sidecar or {}, bag.ros_distro)
+    return ("ros2msg", body) if body else ("", b"")
+
+
+def topic_entries(bag: Db3Bag, sidecar: Optional[Dict[str, bytes]] = None) -> List[Tuple[str, str, str, bytes]]:
+    """The topics of a bag as ``(topic, type, encoding, definition)`` entries in topic id order, as the MCAP reader
+    of schema inference gives its channels."""
+    entries = []
+    for topic in sorted(bag.topics, key=lambda item: (item.id, item.name)):
+        encoding, body = topic_definition(bag, topic, sidecar)
+        entries.append((topic.name, topic.type, encoding, body))
+    return entries
