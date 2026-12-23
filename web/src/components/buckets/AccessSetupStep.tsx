@@ -20,10 +20,6 @@ import { BucketAccessPolicy, BucketRegistration, REVIVE_MESSAGE } from "./bucket
 export const EXTERNAL_BUCKET_SETUP_DOCS =
     "https://awslabs.github.io/visual-asset-management-system/deployment/external-s3-setup";
 
-/** What the generated policy leaves open, by design (the API's notes say it in full; the guide too). */
-export const ACCESS_POLICY_RESIDUALS =
-    "By design the policy still lets this deployment's roles list the names of uploads in progress anywhere in the bucket, refuses them HeadBucket, and keeps its access until you remove the Vams statements.";
-
 const codeStyle: React.CSSProperties = {
     whiteSpace: "pre-wrap",
     overflowWrap: "anywhere",
@@ -63,6 +59,29 @@ const Steps: React.FC<{ steps?: string[]; testId: string }> = ({ steps, testId }
 
 const json = (value: unknown): string => JSON.stringify(value, null, 4);
 
+/**
+ * The API's notes on the generated access, as it words them: what the statements leave open by design, the
+ * safety advice (reserve the vams: tag keys) and what the administrator must add or remove by hand. The page
+ * adds no note of its own, so a note the API leaves out (HeadBucket for a bucket-root registration) is not shown.
+ */
+const AccessPolicyNotes: React.FC<{ notes?: string[] }> = ({ notes }) =>
+    notes && notes.length > 0 ? (
+        <Alert
+            type="info"
+            statusIconAriaLabel="Info"
+            header="Notes"
+            data-testid="access-policy-notes"
+        >
+            <ul style={{ margin: 0, paddingLeft: "20px" }}>
+                {notes.map((note) => (
+                    <li key={note} style={{ overflowWrap: "anywhere" }}>
+                        {note}
+                    </li>
+                ))}
+            </ul>
+        </Alert>
+    ) : null;
+
 const bytes = (value: number): string => value.toLocaleString("en-US");
 
 /**
@@ -81,7 +100,7 @@ export const AccessPolicyDetails: React.FC<{ policy: BucketAccessPolicy }> = ({ 
                 header={
                     <Header
                         variant="h3"
-                        description="Lets this deployment's roles read and write the prefix, and nothing else."
+                        description="Lets this deployment's roles reach the registered bucket and prefix."
                     >
                         Bucket policy
                     </Header>
@@ -116,9 +135,7 @@ export const AccessPolicyDetails: React.FC<{ policy: BucketAccessPolicy }> = ({ 
                         testId="bucket-policy"
                     />
                     <Steps steps={policy.bucketPolicySteps} testId="bucket-policy-steps" />
-                    <Box variant="small" data-testid="access-policy-residuals">
-                        {ACCESS_POLICY_RESIDUALS}
-                    </Box>
+                    <AccessPolicyNotes notes={policy.notes} />
                 </SpaceBetween>
             </Container>
             {keyStatements.length > 0 && (

@@ -17,7 +17,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RuntimeConfigContext } from "../context/RuntimeConfigContext";
 import BucketManagement from "./BucketManagement";
-import { REVIVE_MESSAGE } from "../components/buckets/bucketRegistrations";
+import { BucketAccessPolicy, REVIVE_MESSAGE } from "../components/buckets/bucketRegistrations";
+import { AccessPolicyDetails } from "../components/buckets/AccessSetupStep";
 
 jest.mock("../services/APIService", () => ({
     fetchBucketRegistrations: jest.fn(),
@@ -397,6 +398,42 @@ describe("Delete", () => {
     });
 });
 
+describe("Access policy notes", () => {
+    const OMITTED =
+        "This deployment's additional bucket policy statement (infra/config/policy/s3AdditionalBucketPolicyConfig.json) is too large to include; add it to the bucket policy yourself.";
+    const NO_PREFIX =
+        "This deployment sets no IAM role name prefix, so the statements admit any role of the account that carries this deployment's tags. Reserve the vams: tag keys with a service control policy so only VAMS can set them.";
+    const REMOVE =
+        "Disabling or deleting the registration stops VAMS from using the bucket; the bucket policy keeps its access until these statements are removed.";
+
+    it("shows every note the API answers, as the API words them", () => {
+        render(
+            <AccessPolicyDetails
+                policy={
+                    accessPolicyOf("photos", {
+                        notes: [NO_PREFIX, OMITTED, REMOVE],
+                    }) as unknown as BucketAccessPolicy
+                }
+            />
+        );
+        const notes = screen.getByTestId("access-policy-notes");
+        for (const note of [NO_PREFIX, OMITTED, REMOVE]) {
+            expect(within(notes).getByText(note)).toBeInTheDocument();
+        }
+        expect(within(notes).getAllByRole("listitem")).toHaveLength(3);
+        expect(screen.getByTestId("access-policy-panel")).not.toHaveTextContent("nothing else");
+    });
+
+    it("shows no notes panel when the answer has none", () => {
+        render(
+            <AccessPolicyDetails
+                policy={accessPolicyOf("photos") as unknown as BucketAccessPolicy}
+            />
+        );
+        expect(screen.queryByTestId("access-policy-notes")).not.toBeInTheDocument();
+    });
+});
+
 describe("Register wizard", () => {
     it("registers, then shows the revive message when the location came back", async () => {
         api.registerBucket.mockResolvedValue([
@@ -433,7 +470,11 @@ describe("Register wizard", () => {
         expect(screen.getByTestId("access-policy-panel")).toBeInTheDocument();
         expect(screen.getByTestId("bucket-policy")).toHaveTextContent("arn:aws:s3:::photos/*");
         expect(screen.getByTestId("bucket-policy-size")).toHaveTextContent("2,944 of 20,480 bytes");
-        expect(screen.getByTestId("access-policy-residuals")).toHaveTextContent("HeadBucket");
+        // An answer with no notes shows none: the page adds no fixed text of its own (a bucket-root
+        // registration has no HeadBucket note).
+        expect(screen.queryByTestId("access-policy-notes")).not.toBeInTheDocument();
+        expect(screen.getByTestId("access-policy-panel")).not.toHaveTextContent("HeadBucket");
+        expect(screen.getByTestId("access-policy-panel")).not.toHaveTextContent("nothing else");
         expect(screen.getByTestId("eventbridge-entry")).toHaveTextContent(
             "EventBridgeConfiguration"
         );
