@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional
 from catalogInference import serialise_schema, validated_schema_bytes  # noqa: F401 - re-exported for the schema writer
 from catalogSchema import MAX_SCHEMA_BYTES, CatalogSchemaInvalid, parse_catalog_schema
 from dataCatalogKeys import schema_hash
+from s3MetadataEncoding import decode_metadata
 
 SCHEMA_RELATIVE_KEY = "catalog/schema.json"
 CATALOG_WORKFLOW_ID = "system-asset-data-catalog"
@@ -38,11 +39,13 @@ REASON_REPROCESS = "reprocess"
 
 @dataclass(frozen=True)
 class SchemaFile:
-    """The current version of ``catalog/schema.json``: its bytes, S3 version id and user metadata."""
+    """The current version of ``catalog/schema.json``: its bytes, S3 version id, user metadata and ETag (the
+    schema step writes over this version only with ``If-Match`` on it)."""
 
     raw: bytes
     version_id: str
     metadata: Dict[str, str]
+    etag: str = ""
 
 
 @dataclass(frozen=True)
@@ -74,7 +77,8 @@ def read_schema_file(s3, bucket: str, asset_root: str) -> Optional[SchemaFile]:
         raise
     body = response["Body"].read()
     return SchemaFile(raw=body, version_id=response.get("VersionId") or "",
-                      metadata={str(k).lower(): str(v) for k, v in (response.get("Metadata") or {}).items()})
+                      metadata=decode_metadata({str(k).lower(): str(v) for k, v in (response.get("Metadata") or {}).items()}),
+                      etag=str(response.get("ETag") or ""))
 
 
 def is_catalog_provenanced(metadata: Optional[Dict[str, str]]) -> bool:

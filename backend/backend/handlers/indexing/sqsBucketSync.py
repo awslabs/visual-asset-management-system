@@ -34,7 +34,7 @@ from common.s3MetadataKeys import (
     normalize_history_file_path,
 )
 from common.s3PathPatterns import (
-    AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS, key_has_reserved_segment,
+    AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS, is_init_marker, key_has_reserved_segment,
 )
 from common.s3 import is_object_version_archived, region_routing_s3_client
 from common.bucketRegistrations import (
@@ -1747,15 +1747,6 @@ def is_vams_metadata_stamp_echo(record: Dict) -> bool:
     # would also match a different function whose name merely contains this one's.
     return self_function_name in principal_id.split(':')
 
-
-def is_init_marker(object_key: str) -> bool:
-    """
-    Whether the key is an import marker: an object named exactly `init`, or a folder
-    marker named `init/`, at any depth. Matching is case-sensitive.
-    """
-    return (object_key in ('init', 'init/')
-            or object_key.endswith('/init')
-            or object_key.endswith('/init/'))
 
 def delete_s3_object(bucket_name: str, object_key: str, versioning_enabled: bool) -> bool:
     """

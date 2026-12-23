@@ -18,8 +18,7 @@ PACKAGE = "backend.backend.handlers.addon.assetDataCatalog"
 SECRET_BODY = "record-body-that-must-not-be-logged"
 
 
-SHELLS = ["assetDataCatalogService", "dataCatalogQueryService", "assetDataCatalogFileSync",
-          "assetDataCatalogAssetSync", "assetDataCatalogReconcileSweep"]
+SHELLS = ["assetDataCatalogService", "dataCatalogQueryService", "assetDataCatalogAssetSync"]
 # Imported at collection, while handlers.auth and handlers.authz are still the repo-wide stand-ins; the
 # permission tests that follow import the real authorization module and replace them.
 _MODULES = {name: importlib.import_module(f"{PACKAGE}.{name}") for name in SHELLS}
@@ -56,20 +55,8 @@ def test_api_shells_answer_403_before_any_404_when_tier_1_denies_or_no_token(mod
     never.assert_not_called()
 
 
-@pytest.mark.parametrize("module", ["assetDataCatalogFileSync", "assetDataCatalogAssetSync"])
-def test_sqs_shells_fail_every_record(module):
-    response = _module(module).lambda_handler(_sqs_event(), None)
-    assert response == {"batchItemFailures": [{"itemIdentifier": "m1"}, {"itemIdentifier": "m2"}]}
-
-
-def test_sweep_shell_returns_not_implemented():
-    response = _module("assetDataCatalogReconcileSweep").lambda_handler({"operation": "both"}, None)
-    assert response == {"status": "notImplemented"}
-
-
 @pytest.mark.parametrize("module", [
-    "assetDataCatalogService", "dataCatalogQueryService", "assetDataCatalogFileSync",
-    "assetDataCatalogAssetSync", "assetDataCatalogReconcileSweep"])
+    "assetDataCatalogService", "dataCatalogQueryService", "assetDataCatalogAssetSync"])
 def test_shells_log_only_the_event_summary(module):
     event = _sqs_event()
     mod = _module(module)

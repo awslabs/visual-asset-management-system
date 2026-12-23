@@ -2436,6 +2436,22 @@ const CORE_RULES: Rule[] = [
             "app.assetBuckets.externalAssetBuckets bucketAccountId must be a 12-digit AWS account ID.",
     },
     {
+        // config.ts assertRegistrationPrefixShape: the prefix goes into IAM resource ARNs.
+        id: "externalbucket-prefix-iam-characters",
+        severity: "error",
+        fieldPaths: ["app.assetBuckets.externalAssetBuckets"],
+        appliesWhen: (c) =>
+            externalBuckets(c).some(
+                (b) =>
+                    b &&
+                    !isUnset(b.baseAssetsPrefix) &&
+                    // eslint-disable-next-line no-control-regex
+                    /[*?]|\$\{|[\u0000-\u001f\u007f]/.test(String(b.baseAssetsPrefix))
+            ),
+        message:
+            "An app.assetBuckets.externalAssetBuckets baseAssetsPrefix is not valid. It is used in IAM resource ARNs, so it may not contain '*', '?', '${' (an IAM policy variable) or a control character.",
+    },
+    {
         id: "externalbucket-prefix-trailing-slash",
         severity: "error",
         fieldPaths: ["app.assetBuckets.externalAssetBuckets"],

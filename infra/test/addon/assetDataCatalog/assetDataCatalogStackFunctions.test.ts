@@ -45,6 +45,11 @@ const fn = (s: SynthResult, name: string): Resource =>
     );
 const refsTo = (value: unknown, logicalId: string): boolean =>
     JSON.stringify(value ?? null).includes(`"${logicalId}"`);
+const BACKLOG_SUFFIXES = [
+    "assetDataCatalogLaunchBacklog",
+    "assetDataCatalogLaunchAge",
+    "assetDataCatalogLag",
+];
 const alarms = (s: SynthResult): Resource[] => inAddon(s.ofType("AWS::CloudWatch::Alarm"));
 const env = (r: Resource): Record<string, any> => r.properties.Environment?.Variables ?? {};
 const dimension = (r: Resource, name: string): any =>
@@ -85,7 +90,8 @@ describe("the functions", () => {
     test("functions carry the synth-time configuration", () => {
         const s = assetDataCatalogSynth("commercial");
         const expected = dataCatalogConfigEnvironment(configOf("commercial"));
-        expect(Object.keys(expected)).toHaveLength(13);
+        expect(Object.keys(expected)).toHaveLength(15);
+        expect(expected.DATA_CATALOG_LAUNCHER_BATCHING_WINDOW_SECONDS).toBe("60");
         expect(expected.DATA_CATALOG_QUERY_MAX_QUERY_RUNTIME_SECONDS).toBe("600");
         expect(expected.DATA_CATALOG_CATALOG_USE_FARGATE_EXTRACTOR).toBe("false");
         const glueName = only(s.ofType("AWS::Glue::Database")).properties.DatabaseInput.Name;
@@ -213,9 +219,82 @@ describe("the subscriber queues", () => {
                 expect(m.properties.BatchSize).toBe(10);
                 expect(m.properties.MaximumBatchingWindowInSeconds).toBe(3);
                 expect(m.properties.FunctionResponseTypes).toEqual(["ReportBatchItemFailures"]);
-                // Shells until the subscriber slice: the mappings exist but read nothing.
-                expect(m.properties.Enabled).toBe(false);
+                // The subscriber mappings read their queues by default (SUBSCRIBER_MAPPINGS_ENABLED = true).
+                expect(m.properties.Enabled).not.toBe(false);
             }
+        }
+    );
+});
+
+describe("the reconcile storm is bounded", () => {
+    // The sweep sends one reconcile body per asset when the add-on is switched on over existing assets. Asset
+    // sync calls Glue, S3 and DynamoDB for each, so its mapping caps the concurrent invocations; file sync, which
+    // follows user uploads, is not capped. Lambda's ScalingConfig on an SQS mapping is unconfirmed in GovCloud and
+    // EU Sovereign, so the launcher and asset-sync mappings carry none there and the same number is the function's
+    // reserved concurrency instead (the restricted-partition validation decides whether ScalingConfig works there).
+    test.each(ALL_TEMPLATES)("the asset sync mapping's cap on %s", (name) => {
+        const s = assetDataCatalogSynth(name);
+        const mappingOf = (f: string) =>
+            only(
+                inAddon(s.ofType("AWS::Lambda::EventSourceMapping")).filter((m) =>
+                    refsTo(m.properties.FunctionName, fn(s, f).logicalId)
+                )
+            );
+        const restricted = configOf(name).app.govCloud.enabled;
+        const cap = mappingOf("assetDataCatalogAssetSync").properties.ScalingConfig;
+        const reserved = (f: string) => fn(s, f).raw.Properties.ReservedConcurrentExecutions;
+        if (restricted) {
+            expect(cap).toBeUndefined();
+            expect(reserved("assetDataCatalogAssetSync")).toBe(5);
+        } else {
+            expect(cap.MaximumConcurrency).toBe(5);
+            expect(reserved("assetDataCatalogAssetSync")).toBeUndefined();
+        }
+        expect(mappingOf("assetDataCatalogFileSync").properties.ScalingConfig).toBeUndefined();
+        expect(reserved("assetDataCatalogFileSync")).toBeUndefined();
+    });
+
+    test.each(ALL_TEMPLATES)(
+        "the launcher mapping and function carry the same cap rule on %s",
+        (name) => {
+            const s = assetDataCatalogSynth(name);
+            const launcher = only(
+                inAddon(s.ofType("AWS::Lambda::Function")).filter(
+                    (r) =>
+                        r.properties.Handler === `${HANDLER_PREFIX}catalogLauncher.lambda_handler`
+                )
+            );
+            const esm = only(
+                inAddon(s.ofType("AWS::Lambda::EventSourceMapping")).filter((m) =>
+                    refsTo(m.properties.FunctionName, launcher.logicalId)
+                )
+            );
+            if (configOf(name).app.govCloud.enabled) {
+                expect(esm.properties.ScalingConfig).toBeUndefined();
+                expect(launcher.properties.ReservedConcurrentExecutions).toBe(5);
+            } else {
+                expect(esm.properties.ScalingConfig.MaximumConcurrency).toBe(5);
+                expect(launcher.properties.ReservedConcurrentExecutions).toBeUndefined();
+            }
+        }
+    );
+
+    test("control: the restricted templates are among the ones synthesized", () => {
+        expect(
+            ALL_TEMPLATES.filter((n) => configOf(n).app.govCloud.enabled).length
+        ).toBeGreaterThan(1);
+        expect(
+            ALL_TEMPLATES.filter((n) => !configOf(n).app.govCloud.enabled).length
+        ).toBeGreaterThan(0);
+    });
+
+    test.each(ALL_TEMPLATES)(
+        "the sweep is told whether the subscriber mappings are on, on %s",
+        (name) => {
+            const s = assetDataCatalogSynth(name);
+            expect(
+                env(fn(s, "assetDataCatalogReconcileSweep")).ASSET_DATA_CATALOG_SUBSCRIBERS_ENABLED
+            ).toBe("true");
         }
     );
 });
@@ -294,8 +373,8 @@ describe("the launcher instance", () => {
                 refsTo(m.properties.FunctionName, launcher.logicalId)
             )
         );
-        expect(esm.properties.ScalingConfig.MaximumConcurrency).toBe(5);
-        // The launcher mapping stays enabled while the subscriber mappings are not.
+        expect(esm.properties.ScalingConfig.MaximumConcurrency).toBe(5); // commercial template
+        // The launcher mapping is always enabled.
         expect(esm.properties.Enabled).not.toBe(false);
     });
 });
@@ -365,10 +444,12 @@ describe("the alarms", () => {
         "assetDataCatalogReconcileSweepErrors",
     ];
 
-    test.each(ALL_TEMPLATES)("five named alarms with no action on %s", (name) => {
+    test.each(ALL_TEMPLATES)("five named DLQ and function alarms with no action on %s", (name) => {
         const s = assetDataCatalogSynth(name);
         const config = configOf(name);
-        const found = alarms(s);
+        const found = alarms(s).filter(
+            (a) => !BACKLOG_SUFFIXES.some((x) => a.properties.AlarmName.endsWith(x))
+        );
         expect(found.map((a) => a.properties.AlarmName).sort()).toEqual(
             SUFFIXES.map((x) => `${config.name}-${config.app.baseStackName}-${x}`).sort()
         );
@@ -383,6 +464,64 @@ describe("the alarms", () => {
             expect(a.properties.AlarmDescription).toMatch(/redrive|Redrive/);
         }
     });
+
+    // Throughput item 6: the launch backlog (delayed + visible), the oldest visible launch and the catalog lag.
+    test.each(ALL_TEMPLATES)(
+        "the launch backlog, launch age and catalog lag alarms on %s",
+        (name) => {
+            const s = assetDataCatalogSynth(name);
+            const config = configOf(name);
+            const named = (suffix: string) => {
+                const found = alarms(s).filter(
+                    (a) =>
+                        a.properties.AlarmName ===
+                        `${config.name}-${config.app.baseStackName}-${suffix}`
+                );
+                expect(found).toHaveLength(1);
+                return found[0];
+            };
+            const backlog = named("assetDataCatalogLaunchBacklog");
+            expect(backlog.properties.Threshold).toBe(500);
+            const expressions = (backlog.properties.Metrics as any[])
+                .map((m) => m.Expression)
+                .filter(Boolean);
+            expect(expressions).toEqual(["delayed + visible"]);
+            const metricNames = (backlog.properties.Metrics as any[])
+                .filter((m) => m.MetricStat)
+                .map((m) => m.MetricStat.Metric.MetricName)
+                .sort();
+            expect(metricNames).toEqual([
+                "ApproximateNumberOfMessagesDelayed",
+                "ApproximateNumberOfMessagesVisible",
+            ]);
+            const age = named("assetDataCatalogLaunchAge");
+            expect([age.properties.MetricName, age.properties.Threshold]).toEqual([
+                "ApproximateAgeOfOldestMessage",
+                900,
+            ]);
+            const lag = named("assetDataCatalogLag");
+            expect([
+                lag.properties.Namespace,
+                lag.properties.MetricName,
+                lag.properties.Threshold,
+            ]).toEqual(["VAMS/AssetDataCatalog", "CatalogLagSeconds", 3600]);
+            expect(
+                refsTo(
+                    dimension(lag, "FunctionName"),
+                    only(
+                        inAddon(s.ofType("AWS::Lambda::Function")).filter((r) =>
+                            r.logicalId.includes("AssetDataCatalogCommitCatalog")
+                        )
+                    ).logicalId
+                )
+            ).toBe(true);
+            for (const a of [backlog, age, lag]) {
+                expect(a.properties.EvaluationPeriods).toBe(3);
+                expect(a.properties.AlarmActions).toBeUndefined();
+                expect(a.properties.TreatMissingData).toBe("notBreaching");
+            }
+        }
+    );
 
     test.each(ALL_TEMPLATES)("every add-on DLQ has exactly one depth alarm on %s", (name) => {
         const s = assetDataCatalogSynth(name);

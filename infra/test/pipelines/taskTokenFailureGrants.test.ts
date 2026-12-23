@@ -45,12 +45,7 @@ const ADDON_PIPELINE_BUILDERS: Record<string, string> = Object.fromEntries(
  * builder directory that will hold the grants; the stale-entry test below fails as soon as that directory
  * grants SendTaskFailure to a handler of the pipeline, which is the moment to delete the entry.
  */
-const PIPELINES_AWAITING_BUILDER: Record<string, { builderDir: string; reason: string }> = {
-    "system/assetDataCatalog": {
-        builderDir: path.join(REPO, "infra", "lib", "nestedStacks", "addon", "assetDataCatalog"),
-        reason: "The catalog pipeline's functions and their grants are built by the catalog pipeline construct (#2837).",
-    },
-};
+const PIPELINES_AWAITING_BUILDER: Record<string, { builderDir: string; reason: string }> = {};
 
 /** Recursively collect files matching a predicate, skipping build and cache directories. */
 function walk(dir: string, keep: (name: string) => boolean): string[] {
@@ -275,7 +270,7 @@ export function buildTemplatedFunction(scope) {
     });
 
     it("a pipeline awaiting its builder still has no builder that grants its handlers", () => {
-        expect(Object.keys(PIPELINES_AWAITING_BUILDER).length).toBeGreaterThan(0);
+        // The map is empty once every pipeline's builder exists; each entry it holds is checked below.
         for (const [pipeline, { builderDir }] of Object.entries(PIPELINES_AWAITING_BUILDER)) {
             const stems = reporting.get(pipeline);
             expect(stems).toBeDefined();

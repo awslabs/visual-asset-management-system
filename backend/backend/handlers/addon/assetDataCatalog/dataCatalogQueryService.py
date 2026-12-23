@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Asset Data Catalog query lifecycle: start, list-free status, cancel, and the
-scheduled reaper. A8 (results) and the resolve route (file identities) answer 404 until their handler replaces the shell.
+scheduled reaper, and the two reads of a finished query: the results route (results, paged) and the resolve route (file identities). The pure
+parts of the results and resolve routes are in ``dataCatalogQueryResults``.
 
 A query runs as the CALLER's scope, never the Lambda's: Athena reads the asset buckets with this function's role,
 so the scope written into the SQL and the page filter of the results and resolve routes are the only fences. Everything that decides
@@ -31,9 +32,12 @@ Raw Athena, Glue, S3 and DynamoDB text is never returned. Athena's failure reaso
 echo a literal of the query): only its error category and type are.
 """
 
+import base64
+import binascii
 import concurrent.futures
 import contextlib
 import contextvars
+import json
 import os
 import random
 import re
@@ -53,6 +57,8 @@ from common.addonApiRoutes import (
     API_ADDON_DATA_CATALOG_ASSET_QUERIES,
     API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
     API_ADDON_DATA_CATALOG_QUERY,
+    API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
+    API_ADDON_DATA_CATALOG_QUERY_RESULTS,
 )
 from common.auditSearchText import search_text_parameters
 from common.auth.apiEvent import normalize_event
@@ -61,6 +67,7 @@ from common.compliance.quarantineGuard import QuarantineBlockedResponse, quarant
 from common.downloadEligibility import MSG_ASSET_NOT_DISTRIBUTABLE
 from common.dynamodb import batch_get_items, get_asset_record
 from common.eventLogSummary import event_log_summary
+from common.fileAttribution import nested_locations_of_asset
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import s3_client_for_bucket
 from common.validators import validate
@@ -76,18 +83,26 @@ from models.addon.assetDataCatalog import (
     ERROR_CODE_DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED,
     ERROR_CODE_DATA_CATALOG_CONCURRENCY_LIMIT,
     ERROR_CODE_DATA_CATALOG_NOT_ENABLED_FOR_ASSET,
+    ERROR_CODE_DATA_CATALOG_TABLES_NOT_REGISTERED,
     ERROR_CODE_DATA_CATALOG_QUERY_INVALID,
     ERROR_CODE_DATA_CATALOG_QUERY_NOT_FOUND,
     ERROR_CODE_DATA_CATALOG_SCOPE_TOO_LARGE,
     FILE_INDEX_TABLE,
     MAX_WARNINGS,
+    NESTED_ASSET_LOCATION_MESSAGE,
     DataCatalogQueryBodyError,
     DataCatalogQueryCancelResponseModel,
     DataCatalogQueryRequestModel,
+    DataCatalogQueryResultsRequestModel,
+    DataCatalogQueryResultsResponseModel,
     DataCatalogQueryScopeModel,
     DataCatalogQueryStartResponseModel,
     DataCatalogQueryStatusResponseModel,
+    DataCatalogResolveRequestModel,
+    DataCatalogResolveResponseModel,
     DataCatalogSchemaError,
+    decode_paging_token,
+    format_validation_error,
     parse_catalog_schema_bytes,
     parse_query_body,
     request_audit_shape,
@@ -108,6 +123,7 @@ from models.common import (
     validation_error_message,
 )
 
+from . import dataCatalogQueryResults as results
 from . import dataCatalogQuerySlots as slots
 from .dataCatalogAuthzScope import (
     QUARANTINE_QUERY_BLOCK_MESSAGE,
@@ -115,6 +131,7 @@ from .dataCatalogAuthzScope import (
     DataCatalogScopeUnavailable,
     ScopeResult,
     authorize_asset,
+    authorize_page,
     build_asset_scope,
     build_database_scope,
     has_data_catalog_capability,
@@ -396,6 +413,17 @@ _ASSET_TABLE_NAME = asset_table.name
 
 
 UpstreamUnavailable = slots.UpstreamUnavailable  # a dependency could not answer within the request's budget: 503
+
+
+class _TablesNotRegistered(Exception):
+    """The asset keeps a record of the table the request names, but AWS Glue holds no such table: the catalog was
+    deregistered for the asset (an unarchive without files re-enables it with nothing to register). Answered as
+    400 ``DATA_CATALOG_TABLES_NOT_REGISTERED``, after Tier 2."""
+
+
+class _NestedAssetLocation(Exception):
+    """A table that reads files in place covers a folder that another asset's location lies in: the rows would
+    include that asset's data, so the table is not queried (400 ``DATA_CATALOG_QUERY_INVALID``)."""
 
 
 class _StartRefused(Exception):
@@ -902,6 +930,36 @@ def _live_time_columns(row: Dict[str, Any], details: Dict[str, Any], logical_tab
     return frozenset()
 
 
+def _nested_locations_of(asset_row: Dict[str, Any], bucket_name: str):
+    """The locations of other assets nested in the asset's location: the files they hold are theirs. The lookup the
+    download route makes (``nested_locations_of_asset``: the location index, once it is ready), through the gated
+    clients. A read that fails is a 503, never an empty answer."""
+    try:
+        return nested_locations_of_asset(asset_table, buckets_table, asset_row, bucket_name,
+                                         asset_table_name=_ASSET_TABLE_NAME)
+    except _AWS_ERRORS as error:
+        logger.warning("The nested locations of an asset could not be read", extra={"errorCode": _code(error)})
+        raise UpstreamUnavailable("nested") from error
+
+
+def _asset_row_of(database_id: str, asset_id: str) -> Optional[Dict[str, Any]]:
+    """The live asset row; a read that fails is a 503, not a 500."""
+    try:
+        return get_asset_record(asset_table, database_id, asset_id)
+    except _AWS_ERRORS as error:
+        logger.warning("The asset row could not be read", extra={"errorCode": _code(error)})
+        raise UpstreamUnavailable("asset") from error
+
+
+def _bucket_details_of(asset_row: Dict[str, Any]) -> Dict[str, Any]:
+    """The asset's bucket registration (the core 409 for one that is not connected); a failed read is a 503."""
+    try:
+        return asset_bucket_details(asset_row, buckets_table=buckets_table)
+    except _AWS_ERRORS as error:
+        logger.warning("The bucket registration could not be read", extra={"errorCode": _code(error)})
+        raise UpstreamUnavailable("bucket") from error
+
+
 def _resolve_asset_table(database_id: str, asset_id: str, asset_key_text: str, logical_table: str,
                          row: Dict[str, Any], details: Dict[str, Any]) -> ResolvedTable:
     """The ``TABLE#`` row of the asset names the Glue table; a table with no row, or one Glue no longer holds, is
@@ -918,8 +976,14 @@ def _resolve_asset_table(database_id: str, asset_id: str, asset_key_text: str, l
     expected = FILE_INDEX_TABLE if logical_table == FILE_INDEX_TABLE else f"a_{asset_key_text}_{logical_table}"
     time_columns = (frozenset() if logical_table == FILE_INDEX_TABLE
                     else _live_time_columns(row, details, logical_table))
-    return _resolve_glue(logical_table, record["glueTableName"], str(record.get("source") or ABSENT_SOURCE),
-                         expected, time_columns)
+    try:
+        return _resolve_glue(logical_table, record["glueTableName"], str(record.get("source") or ABSENT_SOURCE),
+                             expected, time_columns)
+    except DataCatalogQueryInvalid as error:
+        if logical_table != FILE_INDEX_TABLE and str(error) == UNKNOWN_TABLE_MESSAGE:
+            # The table has a record and Glue no longer holds it: not unknown, not registered.
+            raise _TablesNotRegistered() from error
+        raise
 
 
 def _resolve_glue(logical_table: str, glue_table_name: str, source: str, expected: Optional[str],
@@ -1162,6 +1226,10 @@ def _start_asset_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], 
     scope_result = build_asset_scope(database_id, asset_id, generation=_generation(state_record))
     deadline.check()
     table = _resolve_asset_table(database_id, asset_id, scope_result.scope.asset_key, request.table, row, details)
+    if table.source != ABSENT_SOURCE and _nested_locations_of(row, details["bucketName"]):
+        # A table that reads a folder in place reads every object under it, those of an asset nested in this one
+        # included, and the compiled scope has no way to leave a prefix out. Refused before a slot is taken.
+        raise _NestedAssetLocation()
     compiled = compile_query(request, table, scope_result.scope, reuse_max_age_minutes=RESULT_REUSE_MAX_AGE_MINUTES)
     warnings = _dedupe(warnings + list(scope_result.warnings) + list(compiled.warnings))
     return _launch(
@@ -1230,7 +1298,7 @@ def _start_database_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Status and cancel (A7)
+# Status and cancel
 # --------------------------------------------------------------------------------------------------------------
 
 def _query_not_found(event: Dict[str, Any]) -> APIGatewayProxyResponseV2:
@@ -1299,6 +1367,229 @@ def _cancel_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query
 
 
 # --------------------------------------------------------------------------------------------------------------
+# Results and file resolution
+# --------------------------------------------------------------------------------------------------------------
+
+MAX_RESOLVE_BODY_BYTES = 8192
+
+
+def _refuse_json_constant(constant: str) -> Any:
+    raise ValueError(constant)
+
+
+def _parse_results_request(event: Dict[str, Any]) -> DataCatalogQueryResultsRequestModel:
+    try:
+        return DataCatalogQueryResultsRequestModel.parse_obj(event.get("queryStringParameters") or {})
+    except ValidationError as exc:
+        raise DataCatalogQueryBodyError(format_validation_error(exc)) from None
+
+
+def _parse_resolve_request(event: Dict[str, Any]) -> DataCatalogResolveRequestModel:
+    body = event.get("body")
+    body = body if body is not None else ""
+    if event.get("isBase64Encoded"):
+        try:
+            body = base64.b64decode(body, validate=True).decode("utf-8")
+        except (binascii.Error, ValueError):
+            raise DataCatalogQueryBodyError("Request body is not valid base64") from None
+    if not isinstance(body, str):
+        raise DataCatalogQueryBodyError("Request body must be a JSON object")
+    if len(body.encode("utf-8", errors="surrogatepass")) > MAX_RESOLVE_BODY_BYTES:
+        raise DataCatalogQueryBodyError(f"Request body exceeds {MAX_RESOLVE_BODY_BYTES} bytes")
+    if not body.strip():
+        document: Any = {}
+    else:
+        try:
+            document = json.loads(body, parse_constant=_refuse_json_constant)
+        except (ValueError, RecursionError):
+            raise DataCatalogQueryBodyError("Request body is not valid JSON") from None
+    if not isinstance(document, dict):
+        raise DataCatalogQueryBodyError("Request body must be a JSON object")
+    try:
+        return DataCatalogResolveRequestModel.parse_obj(document)
+    except ValidationError as exc:
+        raise DataCatalogQueryBodyError(format_validation_error(exc)) from None
+
+
+def _with_row_counts(record: Dict[str, Any], deadline: _Deadline) -> Dict[str, Any]:
+    """A finished query's ``chunkOutputRows``. The terminal write does not hold the observation back for them, so a
+    record can lack them; the results route then reads them from Athena, inside its budget, and keeps them (a conditional write that
+    only fills an absent attribute). Counts that cannot be had leave the record as it is and ``truncated`` is true."""
+    if isinstance(record.get("chunkOutputRows"), list):
+        return record
+    ids = [str(item) for item in (record.get("athenaQueryExecutionIds") or [])]
+    absent_query_id = record["queryId"]
+    logger.warning("A query's row counts were absent when its results were read",
+                   extra={"queryId": absent_query_id, "chunks": len(ids)})
+    counts: List[Optional[int]] = []
+    for execution_id in ids:
+        if deadline.expired():
+            break
+        counts.append(_output_rows_when_ready(athena, execution_id, deadline))
+    if len(counts) != len(ids) or any(count is None for count in counts):
+        logger.warning("The row counts of a finished query could not be read", extra={"queryId": absent_query_id})
+        return record
+    try:
+        query_table.update_item(
+            Key={"queryKey": slots.query_key(record["queryId"])}, UpdateExpression="SET chunkOutputRows = :rows",
+            ConditionExpression="attribute_exists(queryKey) AND attribute_not_exists(chunkOutputRows)",
+            ExpressionAttributeValues={":rows": counts})
+    except (*_AWS_ERRORS, UpstreamUnavailable) as error:
+        logger.info("The row counts were not stored", extra={"errorType": type(error).__name__})
+    return {**record, "chunkOutputRows": counts}
+
+
+def _page_filter(record: Dict[str, Any], claims_and_roles: Dict[str, Any]) -> results.PostFilter:
+    """The page filter of the results and resolve routes, on every page: ``authorize_page`` is the one entry point. It re-runs Tier 2 on
+    the stored scope, takes the caller's CURRENT class, and for a database scope keeps a row only while its asset is
+    live, not archived, capable, allowed and not quarantined. An aggregate over a database carries no asset column,
+    so it is returned as computed (its scope was fixed at start)."""
+
+    def run(rows: List[List[Any]]) -> Tuple[List[bool], bool, bool]:
+        if record.get("assetId") is None and record.get("mode") == "aggregate":
+            return [True] * len(rows), False, False
+        candidates = []
+        for index, row in enumerate(rows):
+            database_id, asset_id = results.row_asset(record, row)
+            candidates.append({"database_id": database_id, "asset_id": asset_id, "_i": index})
+        page = authorize_page(record, candidates, claims_and_roles, asset_table=asset_table,
+                              asset_table_name=_ASSET_TABLE_NAME, dynamodb=dynamodb, strip_hidden=False)
+        kept = {row["_i"] for row in page.rows}
+        mask = [index in kept for index in range(len(rows))]
+        dropped = page.dropped
+        if record.get("assetId") is not None and (record.get("hidden") or {}).get("path"):
+            # An in-place files query: keep a row only when the asset can name its file, as the resolve route does.
+            asset_row = _asset_row_of(record["databaseId"], record["assetId"])
+            if not asset_row:
+                return [False] * len(rows), True, page.quarantine_dropped
+            try:
+                registration = _bucket_details_of(asset_row)
+            except BucketNotConnectedError:
+                registration = None  # results are still served; the rows of such a query name no file
+            nested = _nested_locations_of(asset_row, registration["bucketName"]) if registration else None
+            by_path = results.in_place_path_mask(record, rows, asset_row, registration, nested)
+            # No warning for these drops: a table over another asset's folder must answer exactly as an empty
+            # table does, so the page says nothing about files the caller cannot name. Logged, ids and a count only.
+            unnamed = sum(1 for keep, ok in zip(mask, by_path) if keep and not ok)
+            if unnamed:
+                unnamed_query_id = record["queryId"]
+                logger.info("Rows of an in-place files query name files the asset cannot name",
+                            extra={"queryId": unnamed_query_id, "rows": unnamed})
+            mask = [keep and ok for keep, ok in zip(mask, by_path)]
+        return mask, dropped, page.quarantine_dropped
+
+    return run
+
+
+def _finished_record(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query_id: str, deadline: _Deadline,
+                     *, resolve: bool) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]],
+                                                Optional[Dict[str, Any]], Optional[APIGatewayProxyResponseV2]]:
+    """The checks the results and resolve routes share, in this order: the caller's own live record, Tier 2 on its stored scope
+    (``_owned_record``), the quarantine refusal of an asset scope, for the resolve route on an asset scope the asset's bucket
+    registration (the core 409), then the observation of the query and the state checks. Returns the observed record,
+    the asset row and the registration (the resolve route on an asset scope only), or a response."""
+    record, refusal = _owned_record(event, claims_and_roles, query_id)
+    if refusal:
+        return None, None, None, refusal
+    asset_row: Optional[Dict[str, Any]] = None
+    registration: Optional[Dict[str, Any]] = None
+    if record.get("assetId") is not None:
+        if quarantined_among(record["databaseId"], [record["assetId"]]):
+            raise QuarantineBlockedResponse(record["databaseId"], record["assetId"], QUARANTINE_QUERY_BLOCK_MESSAGE)
+        if resolve:
+            asset_row = _asset_row_of(record["databaseId"], record["assetId"])
+            if not asset_row:
+                return None, None, None, _query_not_found(event)
+            registration = _bucket_details_of(asset_row)
+    observed = _observe(record, None, deadline)
+    if observed.get("status") != STATUS_SUCCEEDED:
+        raise DataCatalogQueryBodyError(results.RESULTS_NOT_READY_MESSAGE)
+    if resolve and observed.get("mode") != "files":
+        raise DataCatalogQueryBodyError(results.RESOLVE_NOT_FILES_MESSAGE)
+    return observed, asset_row, registration, None
+
+
+def _read_page(record: Dict[str, Any], starting_token: Optional[str], page_size: int) -> results.ResultsPage:
+    token = (decode_paging_token(starting_token, record["queryId"], _number(record.get("chunkCount")))
+             if starting_token is not None else None)
+    try:
+        return results.read_results_page(athena, record, token, page_size)
+    except _AWS_ERRORS as error:
+        logger.warning("Athena results could not be read", extra={"errorCode": _code(error)})
+        raise UpstreamUnavailable("athena") from error
+
+
+# An in-place files query over a table registered over another asset's folder returns rows the caller cannot name, so
+# its pages come back empty. A page with no rows that still carries a token would tell the caller how many objects
+# the folder holds (the token chain is as long as the folder), so the handler keeps reading, inside the request's
+# budget, until a page has rows or the chain ends, and answers as an empty table does. Past the bound (or the budget)
+# the token is returned as it stands: the caller then learns only that the folder holds more than the bound.
+MAX_EMPTY_PAGE_WALKS = 8
+EMPTY_PAGE_WALK_MARGIN_SECONDS = 3.5
+
+
+def _walk_has_room(record: Dict[str, Any], deadline: _Deadline) -> bool:
+    """Whether to read one more page on behalf of an empty one: only for an in-place files query over one asset, and
+    only while the request's budget leaves room for another Athena read."""
+    return (record.get("assetId") is not None and bool((record.get("hidden") or {}).get("path"))
+            and deadline.remaining() > EMPTY_PAGE_WALK_MARGIN_SECONDS)
+
+
+def _results_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query_id: str,
+                   deadline: _Deadline) -> APIGatewayProxyResponseV2:
+    request = _parse_results_request(event)
+    record, _asset_row, _registration, refusal = _finished_record(event, claims_and_roles, query_id, deadline,
+                                                                  resolve=False)
+    if refusal:
+        return refusal
+    page = _read_page(record, request.startingToken, request.pageSize)
+    counted = _with_row_counts(record, deadline)
+    page_filter = _page_filter(counted, claims_and_roles)
+    body = results.results_response(counted, page, post_filter=page_filter)
+    for _ in range(MAX_EMPTY_PAGE_WALKS):
+        if body["rows"] or not body["NextToken"] or not _walk_has_room(counted, deadline):
+            break
+        page = _read_page(counted, body["NextToken"], request.pageSize)
+        body = results.results_response(counted, page, post_filter=page_filter)
+    log_action(event, "dataCatalogQueryResultsGet", entity_id=query_id, database_id=record["databaseId"],
+               asset_id=record.get("assetId"),
+               request_parameters={"queryId": query_id, "pageSize": request.pageSize,
+                                   "continued": request.startingToken is not None},
+               item_count=len(body["rows"]))
+    return success(body=DataCatalogQueryResultsResponseModel(**body).dict())
+
+
+def _resolve_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query_id: str,
+                   deadline: _Deadline) -> APIGatewayProxyResponseV2:
+    request = _parse_resolve_request(event)
+    record, asset_row, registration, refusal = _finished_record(event, claims_and_roles, query_id, deadline,
+                                                                resolve=True)
+    if refusal:
+        return refusal
+    page = _read_page(record, request.startingToken, request.pageSize)
+    keep = _page_filter(record, claims_and_roles)(page.rows)[0] if page.rows else []
+    identity = (record["databaseId"], record.get("assetId"))
+    asset_rows = {identity: asset_row} if asset_row is not None else {}
+    registrations = {identity: registration} if registration is not None else {}
+    nested = _nested_locations_of(asset_row, registration["bucketName"]) if registration is not None else None
+    resolved = results.resolve_rows(record, page, keep, asset_rows, registrations, nested)
+    body = results.resolve_response(record, page, resolved)
+    for _ in range(MAX_EMPTY_PAGE_WALKS):
+        if body["files"] or not body["NextToken"] or not _walk_has_room(record, deadline):
+            break
+        page = _read_page(record, body["NextToken"], request.pageSize)
+        keep = _page_filter(record, claims_and_roles)(page.rows)[0] if page.rows else []
+        resolved = results.resolve_rows(record, page, keep, asset_rows, registrations, nested)
+        body = results.resolve_response(record, page, resolved)
+    log_action(event, "dataCatalogQueryResolve", entity_id=query_id, database_id=record["databaseId"],
+               asset_id=record.get("assetId"),
+               request_parameters={"queryId": query_id, "pageSize": request.pageSize,
+                                   "continued": request.startingToken is not None},
+               item_count=len(body["files"]))
+    return success(body=DataCatalogResolveResponseModel(**body).dict())
+
+
+# --------------------------------------------------------------------------------------------------------------
 # Entrypoint
 # --------------------------------------------------------------------------------------------------------------
 
@@ -1353,7 +1644,10 @@ def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyRespon
             return _get_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
         if API_ADDON_DATA_CATALOG_QUERY.matches(path) and method == "DELETE":
             return _cancel_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
-        # A8 and A9 answer as the shell did until their handler replaces it.
+        if API_ADDON_DATA_CATALOG_QUERY_RESULTS.matches(path) and method == "GET":
+            return _results_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
+        if API_ADDON_DATA_CATALOG_QUERY_RESOLVE.matches(path) and method == "POST":
+            return _resolve_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
         return general_error(status_code=404, body={"message": "Not Found"}, event=event)
     except ValidationError as error:
         return validation_error(body={"message": validation_error_message(error)}, event=event)
@@ -1361,6 +1655,8 @@ def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyRespon
         return quarantine_refusal(refusal, event)
     except BucketNotConnectedError as error:
         return bucket_not_connected_error(error, event)
+    except results.ResultsUnavailable:
+        return _query_not_found(event)  # the results expired from the results bucket
     except DataCatalogQueryBodyError as error:
         return validation_error(body={"message": str(error), "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID},
                                 event=event)
@@ -1371,6 +1667,14 @@ def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyRespon
                   "code": ERROR_CODE_DATA_CATALOG_SCOPE_TOO_LARGE}, event=event)
     except DataCatalogScopeForbidden:
         return authorization_error(event=event)
+    except _NestedAssetLocation:
+        return validation_error(
+            body={"message": NESTED_ASSET_LOCATION_MESSAGE, "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID},
+            event=event)
+    except _TablesNotRegistered:
+        return validation_error(
+            body={"message": DATA_CATALOG_ERROR_MESSAGES[ERROR_CODE_DATA_CATALOG_TABLES_NOT_REGISTERED],
+                  "code": ERROR_CODE_DATA_CATALOG_TABLES_NOT_REGISTERED}, event=event)
     except _StartRefused:
         return _concurrency_refusal()
     except _StartFailed:

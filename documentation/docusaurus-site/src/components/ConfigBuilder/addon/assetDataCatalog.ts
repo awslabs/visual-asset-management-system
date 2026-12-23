@@ -31,12 +31,13 @@ export const ASSET_DATA_CATALOG_JSON_ONLY_PATHS: readonly string[] = [
 export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
     useAssetDataCatalog: {
         enabled: true,
-        launcher: { maxConcurrency: 5 },
+        launcher: { maxConcurrency: 5, batchingWindowSeconds: 60 },
         catalog: {
             distributedMapMaxConcurrency: 10,
             maxLambdaExtractFileSizeMb: 2048,
             useFargateExtractor: false,
             reconcileSweepIntervalHours: 24,
+            useCodeBuild: false,
         },
         query: {
             bytesScannedCutoffPerQuery: 10737418240,
@@ -78,6 +79,14 @@ const RANGES: ReadonlyArray<{
         min: 2,
         max: 1000,
         help: "Whole number from 2 to 1000. The most catalog runs that hold a concurrency slot at once; a launch with none free waits in the launcher queue. Also the launcher's SQS event source maximum concurrency.",
+    },
+    {
+        ruleId: "data-catalog-launcher-batching-window",
+        key: "launcher.batchingWindowSeconds",
+        label: "Data Catalog: batching window (seconds)",
+        min: 0,
+        max: 900,
+        help: "Whole number from 0 to 900. How long the first upload of an asset's waiting catalog run is delayed, so the uploads that follow join that one run. Each asset has at most one catalog run in flight and one waiting.",
     },
     {
         ruleId: "data-catalog-distributed-map-max-concurrency",
@@ -200,6 +209,15 @@ export const ASSET_DATA_CATALOG_FIELDS: FieldMeta[] = [
         help: "Not available in this release: the Fargate extractor is not supported. Leave this off. Files above the Lambda size limit are skipped.",
         visibleWhen: enabled,
     },
+    {
+        path: `${BLOCK}.catalog.useCodeBuild`,
+        label: "Data Catalog: build the image in CodeBuild",
+        input: "boolean",
+        section: "addons",
+        advanced: true,
+        help: "Build the catalog pipeline's container image in AWS CodeBuild instead of with local Docker.",
+        visibleWhen: enabled,
+    },
 ];
 
 /** The add-on's entry in the enabled features that require a VPC (assetDataCatalogConfig.ts: `assetDataCatalogVpcRequiringFeatures`). */
@@ -278,6 +296,18 @@ export const ASSET_DATA_CATALOG_RULES: Rule[] = [
         },
         message:
             "addons.useAssetDataCatalog.query.maxConcurrentQueries is above 20, the default Amazon Athena active DML query quota per account and Region. Queries over the quota fail until the quota is raised.",
+    },
+    {
+        // assetDataCatalogConfig.ts: "must be at least 5 when app.govCloud.enabled is true"
+        id: "data-catalog-restricted-launcher-min-concurrency",
+        severity: "error",
+        fieldPaths: [`${BLOCK}.launcher.maxConcurrency`, "app.govCloud.enabled"],
+        appliesWhen: (c) => {
+            const v = num(c, "launcher.maxConcurrency");
+            return enabled(c) && g(c, "app.govCloud.enabled") === true && v !== undefined && v < 5;
+        },
+        message:
+            "addons.useAssetDataCatalog.launcher.maxConcurrency must be at least 5 when app.govCloud.enabled is true: there it is the launcher function's reserved concurrency, and Lambda runs up to five pollers on an SQS source. The account's unreserved concurrency must stay at least 100 after the launcher's and asset sync's (5) reservations.",
     },
     {
         // assetDataCatalogConfig.ts: "is not available in the '...' partition"

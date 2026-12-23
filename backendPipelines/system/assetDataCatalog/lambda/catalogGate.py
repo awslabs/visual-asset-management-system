@@ -16,7 +16,6 @@ to ``openRuns``; that append fails with ``OpenRunsFull``, which is raised and no
 The reason codes echo no key, no value and no table name: a cause is a fixed sentence.
 """
 
-import json
 import os
 import time
 from datetime import datetime, timezone
@@ -36,7 +35,7 @@ from catalogConstants import (
     ERROR_ASSET_LOCATION_NOT_SUPPORTED, ERROR_ASSET_LOCATION_SHARED, ERROR_ASSET_NOT_SET_FOR_DATA_CATALOG,
     ERROR_BUCKET_KEY_NOT_CONFIGURED, ERROR_CATALOG_FOLDER_CONFLICT, ERROR_TEMPLATE_VALUE_INVALID,
     HIDDEN_ROOT_SEGMENTS_SUPPORTED, LOCATION_BUCKET_ATTRIBUTE, LOCATION_KEY_ATTRIBUTE, NOT_SET_CAUSE,
-    SKIP_BUCKET_NOT_CONNECTED, STATE_DEREGISTERED, STATE_DEREGISTERING,
+    SKIP_ALREADY_CATALOGUED, SKIP_BUCKET_NOT_CONNECTED, STATE_DEREGISTERED, STATE_DEREGISTERING,
 )
 from catalogOutcome import recorded_failure, recorded_skip
 from catalogSchema import CatalogSchemaInvalid, parse_catalog_schema
@@ -48,9 +47,6 @@ logger = safeLogger(service="CatalogGate")
 ASSET_TABLE_NAME = os.environ["ASSET_STORAGE_TABLE_NAME"]
 BUCKETS_TABLE_NAME = os.environ["S3_ASSET_BUCKETS_STORAGE_TABLE_NAME"]
 STATE_TABLE_NAME = os.environ["ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME"]
-# {bucketName: kmsKeyArn} of every eligible bucket; a KMS-encrypted bucket not in it is refused. The
-# state's ``bucketKmsKeyArns`` takes its place when the state machine passes one (see ``_key_map``).
-BUCKET_KMS_KEY_ARNS = json.loads(os.environ.get("DATA_CATALOG_BUCKET_KMS_KEY_ARNS") or "{}")
 
 s3 = catalogClients.client("s3")
 asset_table = catalogClients.table(ASSET_TABLE_NAME)
@@ -114,12 +110,11 @@ def _bucket_algorithm(bucket: str) -> str:
     return default.get("SSEAlgorithm", "")
 
 
-def _key_map(state: Dict[str, Any]) -> Dict[str, str]:
-    """``{bucketName: kmsKeyArn}``: the map the state machine's definition passes in ``bucketKmsKeyArns`` (it has no
-    size limit that matters at hundreds of buckets), else the ``DATA_CATALOG_BUCKET_KMS_KEY_ARNS`` environment value
-    (Lambda's 4 KB environment limit caps that near 30 buckets)."""
-    passed = state.get("bucketKmsKeyArns")
-    return passed if isinstance(passed, dict) else BUCKET_KMS_KEY_ARNS
+def _key_configured(bucket_row: Optional[Dict[str, Any]]) -> bool:
+    """Whether the deployment holds a key for the bucket: its registration row carries ``bucketKmsKeyArn`` (the
+    populator writes ``kmsKeyArn || registrationKmsKeyArn`` there). The row is the one the gate already read, so
+    no map travels in an environment value or in the state machine definition."""
+    return bool((bucket_row or {}).get("bucketKmsKeyArn"))
 
 
 def _schema_is_valid(raw: bytes) -> bool:
@@ -149,6 +144,29 @@ def _shares_location(asset_row: Dict[str, Any], database_id: str, asset_id: str)
         if not page.get("LastEvaluatedKey"):
             return False
         arguments["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+# The launch reasons whose single-file run only catalogs the named version: a run for a version already catalogued
+# has nothing to do (the extra launch a permanent delete of an older version sends).
+SKIPPABLE_FILE_REASONS = ("upload", "coalesced")
+
+
+def _version_already_catalogued(state: Dict[str, Any], reason: str, record: Dict[str, Any]) -> bool:
+    """Whether a single-file launch names a version that has a ``current`` ``FILE#`` row written under the schema
+    the asset holds now. A reprocess, a catalog edit or a schema change never skips, and neither does a launch
+    without a version, a whole-asset launch or a version with no row (a failed or removed one)."""
+    key, version = state.get("relativeFileKey") or "/", state.get("inputVersionId") or ""
+    schema_hash = record.get("schemaHash")
+    if reason not in SKIPPABLE_FILE_REASONS or key == "/" or not version or not schema_hash:
+        return False
+    try:
+        record_key = dataCatalogKeys.file_record_key(key, version)
+    except (ValueError, dataCatalogKeys.NonCanonicalKeyError):
+        return False
+    row = state_table.get_item(
+        Key={catalogState.PARTITION_ATTRIBUTE: catalogState.partition_key(state["databaseId"], state["assetId"]),
+             catalogState.SORT_ATTRIBUTE: record_key}, ConsistentRead=True).get("Item")
+    return bool(row) and row.get("state", "current") == "current" and row.get("schemaHash") == schema_hash
 
 
 def lambda_handler(state, context=None):
@@ -200,7 +218,7 @@ def lambda_handler(state, context=None):
         root = None
 
     # The encryption configuration is read before any object, so a KMS bucket with no key in the map is known first.
-    key_unconfigured = _bucket_algorithm(bucket) in KMS_ALGORITHMS and bucket not in _key_map(state)
+    key_unconfigured = _bucket_algorithm(bucket) in KMS_ALGORITHMS and not _key_configured(bucket_row)
 
     if root is not None:
         if catalogLayout.nested_location_in_catalog_folder(root, state.get("excludeLocations")):
@@ -229,6 +247,10 @@ def lambda_handler(state, context=None):
     if ((not HIDDEN_ROOT_SEGMENTS_SUPPORTED and catalogLayout.has_hidden_segment(root))
             or catalogLayout.has_unsupported_location_character(root)):
         return _fail(state, ERROR_ASSET_LOCATION_NOT_SUPPORTED, CAUSE_LOCATION_UNSUPPORTED)
+
+    if _version_already_catalogued(state, values.reason, record):
+        logger.info("The launched version is already catalogued; nothing to do")
+        return dict(state, outcome=recorded_skip(SKIP_ALREADY_CATALOGUED))
 
     workflow_execution_id = state.get("workflowExecutionId", "") or ""
     run_key = dataCatalogKeys.run_key(workflow_execution_id)

@@ -126,6 +126,8 @@ DATA_CATALOG_ERROR_MESSAGES: Dict[str, str] = {
 }
 DATA_CATALOG_RUNTIME_CAP_MESSAGE = "The query exceeded the maximum runtime."
 DATA_CATALOG_QUERY_FAILED_MESSAGE = "The query failed."
+NESTED_ASSET_LOCATION_MESSAGE = (
+    "This table reads a folder that another asset also holds, so it cannot be queried.")
 RELATIVE_FILE_KEY_EMPTY_SEGMENT_MESSAGE = "path has an empty folder name (emptySegment)"
 RELATIVE_FILE_KEY_NOT_IN_ASSET_MESSAGE = "relativeFileKey names no file in this asset"
 
@@ -1256,9 +1258,73 @@ class DataCatalogResolvedFileModel(BaseModel, extra="ignore"):
     databaseId: StrictStr
     assetId: StrictStr
     relativeFileKey: StrictStr
-    versionId: StrictStr
+    versionId: Optional[StrictStr] = None
 
 
 class DataCatalogResolveResponseModel(BaseModel, extra="ignore"):
     files: conlist(DataCatalogResolvedFileModel, max_items=MAX_RESULTS_PAGE_SIZE)
     NextToken: Optional[StrictStr] = None
+
+
+# --------------------------------------------------------------------------------------------------------------
+# The reconcile sweep's request
+# --------------------------------------------------------------------------------------------------------------
+
+SWEEP_PHASES = ("assetScan", "catalogedAssets", "deregisteredRecords", "orphans")
+_SWEEP_POSITION = re.compile(r"^[A-Za-z0-9_-]+\Z")
+
+
+def encode_start_after(phase: str, last_key: Optional[dict]) -> str:
+    """The resume position of a sweep pass: the base64url form, without padding, of ``{"phase", "lastKey"}``.
+    ``lastKey`` is the key of the last item the phase finished, ``None`` at a phase start. Raises ``ValueError``
+    for a phase outside ``SWEEP_PHASES``."""
+    if phase not in SWEEP_PHASES:
+        raise ValueError("unknown sweep phase")
+    raw = json.dumps({"phase": phase, "lastKey": last_key}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def decode_start_after(position: str) -> Tuple[str, Optional[dict]]:
+    """``(phase, last key)`` of a resume position. Raises ``ValueError`` for text outside ``^[A-Za-z0-9_-]+$``, a
+    body that is not that JSON object and an unknown phase."""
+    if not isinstance(position, str) or not _SWEEP_POSITION.match(position):
+        raise ValueError("the start-after value is not base64url text")
+    try:
+        document = json.loads(base64.urlsafe_b64decode(position + "=" * (-len(position) % 4)).decode("utf-8"))
+    except (binascii.Error, ValueError, UnicodeDecodeError, RecursionError):
+        raise ValueError("the start-after value is not readable") from None
+    if (not isinstance(document, dict) or set(document) != {"phase", "lastKey"}
+            or document["phase"] not in SWEEP_PHASES
+            or not (document["lastKey"] is None or isinstance(document["lastKey"], dict))):
+        raise ValueError("the start-after value is not a sweep position")
+    return document["phase"], document["lastKey"]
+
+
+class ReconcileSweepRequestModel(BaseModel, extra="ignore"):
+    """The sweep's event: the schedule's ``{"operation": "both"}``, an operator's invoke, or the sweep's own
+    continuation (``startAfter`` and ``invocation``). An event without ``operation`` runs ``both``."""
+    operation: Literal["enqueue", "purgeOrphans", "both"] = "both"
+    databaseId: Optional[StrictStr] = None
+    dryRun: StrictBool = False
+    limit: Optional[StrictInt] = None
+    startAfter: Optional[StrictStr] = None
+    invocation: StrictInt = 1
+    backfillDeregistered: StrictBool = False
+
+    @validator("limit")
+    def _limit_in_range(cls, value):
+        if value is not None and not 1 <= value <= 1000:
+            raise ValueError("limit must be from 1 to 1000")
+        return value
+
+    @validator("startAfter")
+    def _start_after_is_a_position(cls, value):
+        if value is not None:
+            decode_start_after(value)
+        return value
+
+    @validator("invocation")
+    def _invocation_at_least_one(cls, value):
+        if value < 1:
+            raise ValueError("invocation must be at least 1")
+        return value

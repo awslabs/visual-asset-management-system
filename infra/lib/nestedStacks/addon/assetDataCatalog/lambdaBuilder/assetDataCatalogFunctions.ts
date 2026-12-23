@@ -7,8 +7,9 @@
  */
 
 import * as path from "path";
-import { Duration, Names, Stack } from "aws-cdk-lib";
+import { Duration, Names, Size, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
+import * as ecr_assets from "aws-cdk-lib/aws-ecr-assets";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
@@ -26,18 +27,21 @@ import {
     globalLambdaEnvironmentsAndPermissions,
     grantAuditLogWritePermissions,
     grantCatalogAccessToAllAssetBuckets,
-    kmsKeyLambdaPermissionAddToResourcePolicy,
-    setupSecurityAndLoggingEnvironmentAndPermissions,
     suppressCdkNagErrorsByGrantReadWrite,
     suppressCdkNagLambda,
 } from "../../../../helper/security";
 import { IAMArn } from "../../../../helper/service-helper";
 import {
     ASSET_LOCATION_INDEX,
-    CATALOGED_ASSETS_BY_DATABASE_INDEX,
-    CATALOGED_ASSETS_INDEX,
     storageResources,
 } from "../../../storage/storageBuilder-nestedStack";
+import {
+    CATALOGED_ASSETS_BY_DATABASE_INDEX,
+    CATALOGED_ASSETS_INDEX,
+    CatalogStorageResources,
+    DEREGISTERED_ASSETS_INDEX,
+} from "../assetDataCatalogTables";
+import { ASSET_DATA_CATALOG_FILE_INDEX_TABLE } from "../assetDataCatalogNames";
 import { dataCatalogRecursiveLoop } from "./catalogLauncherFunctions";
 
 /** The AWS services an Asset Data Catalog principal reaches data encrypted with the deployment key through. */
@@ -251,7 +255,7 @@ export function grantCatalogAuthorizationTables(
 /** What every builder takes. `environment` is merged over the configuration environment. */
 export interface AssetDataCatalogFunctionProps {
     config: Config.Config;
-    storageResources: storageResources;
+    storageResources: CatalogStorageResources;
     lambdaCommonBaseLayer: LayerVersion;
     vpc?: ec2.IVpc;
     subnets?: ec2.ISubnet[];
@@ -269,7 +273,7 @@ function upperSnake(keyPath: string): string {
 
 /**
  * One `DATA_CATALOG_{UPPER_SNAKE(path)}` entry per configuration key of the add-on except `enabled`
- * (13 entries). Booleans are `"true"` or `"false"`.
+ * (14 entries). Booleans are `"true"` or `"false"`.
  */
 export function dataCatalogConfigEnvironment(config: Config.Config): Record<string, string> {
     const block = config.app.addons.useAssetDataCatalog as unknown as Record<string, unknown>;
@@ -292,7 +296,7 @@ export function dataCatalogConfigEnvironment(config: Config.Config): Record<stri
  */
 export function quarantineEnvironment(
     config: Config.Config,
-    storageResources: storageResources
+    storageResources: CatalogStorageResources
 ): Record<string, string> {
     const on = config.app.compliance.quarantineBlocksDownload;
     return {
@@ -342,8 +346,17 @@ function buildBackendFunction(
             ...props.environment,
         },
     });
-    kmsKeyLambdaPermissionAddToResourcePolicy(fn, props.storageResources.encryption.kmsKey);
-    setupSecurityAndLoggingEnvironmentAndPermissions(fn, props.storageResources);
+    // The tables and the asset buckets; the query function also reads and writes Athena's SSE_KMS results (Athena
+    // reaches S3 with the caller's credentials, so S3 calls the key for it) and sends to no queue; the others send
+    // to or consume the add-on queues. No handler calls AWS KMS itself.
+    grantCatalogKms(
+        fn,
+        props.storageResources.encryption.kmsKey,
+        name === "dataCatalogQueryService"
+            ? ["dynamodb", "s3", "athena"]
+            : ["dynamodb", "s3", "sqs"]
+    );
+    grantCatalogAuthorizationTables(fn, props.storageResources);
     globalLambdaEnvironmentsAndPermissions(fn, config);
     // Covers the AWSLambdaVPCAccessExecutionRole managed policy the VPC ENI aspect adds.
     suppressCdkNagLambda(fn);
@@ -481,7 +494,53 @@ export function grantAssetDataCatalogGlue(
     ]);
 }
 
-const dynamoStatement = (actions: string[], resources: string[]) =>
+/**
+ * Asset sync's Glue actions (the removal half and the enable half, which re-registers tables and the partition). On the
+ * per-asset tables `a_*`: read, create and delete. On the shared `file_index` table only: read and the partition calls
+ * (`DeletePartition` is the action Glue also checks for the batch delete, `CATALOG_GLUE_DEPENDENT_ACTIONS`). So
+ * `DeleteTable` cannot reach `file_index`. `GetTables` lists the database (the second pass finds a table by prefix) and
+ * `GetDatabase` reads the instance id. `GetPartitions` is not granted: nothing calls it.
+ */
+export const ASSET_SYNC_GLUE_A_TABLE_ACTIONS = ["GetTable", "CreateTable", "DeleteTable"];
+export const ASSET_SYNC_GLUE_FILE_INDEX_ACTIONS = [
+    "GetTable",
+    "BatchCreatePartition",
+    "BatchDeletePartition",
+    "DeletePartition",
+];
+export const ASSET_SYNC_GLUE_DATABASE_ACTIONS = ["GetDatabase", "GetTables"];
+
+function grantAssetSyncGlue(fn: lambda.Function, databaseName: string): void {
+    const stack = Stack.of(fn);
+    const arn = (resource: string, resourceName?: string) =>
+        stack.formatArn({ service: "glue", resource, resourceName });
+    const base = [arn("catalog"), arn("database", databaseName)];
+    const statement = (actions: string[], tables: string[]) =>
+        fn.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: actions.map((a) => `glue:${a}`),
+                resources: [...base, ...tables.map((t) => arn("table", `${databaseName}/${t}`))],
+            })
+        );
+    statement(ASSET_SYNC_GLUE_DATABASE_ACTIONS, ["*"]);
+    statement(ASSET_SYNC_GLUE_A_TABLE_ACTIONS, ["a_*"]);
+    statement(ASSET_SYNC_GLUE_FILE_INDEX_ACTIONS, [ASSET_DATA_CATALOG_FILE_INDEX_TABLE]);
+    addIamNagSuppressions(fn, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: DATA_CATALOG_GLUE_TABLE_NAG_REASON,
+            appliesTo: [
+                { regex: DATA_CATALOG_GLUE_TABLE_APPLIES_TO(databaseName) },
+                {
+                    regex: `/^Resource::arn:<AWS::Partition>:glue:[^:]+:(?:[^:]+|<AWS::AccountId>):table\\/${databaseName}\\/a_\\*$/g`,
+                },
+            ],
+        },
+    ]);
+}
+
+export const dynamoStatement = (actions: string[], resources: string[]) =>
     new iam.PolicyStatement({ effect: iam.Effect.ALLOW, actions, resources });
 
 /** What `dataCatalogQueryService` calls on the query-state table. */
@@ -493,7 +552,7 @@ const QUERY_FUNCTION_QUERY_TABLE_CALLS = [
     "dynamodb:BatchGetItem",
 ];
 
-const DYNAMO_STATE_WRITE_CALLS = [
+export const DYNAMO_STATE_WRITE_CALLS = [
     "dynamodb:GetItem",
     "dynamodb:Query",
     "dynamodb:PutItem",
@@ -515,18 +574,31 @@ export const ASSET_SYNC_DYNAMO_CALLS = {
     workflowExecutionInputsByAsset: ["dynamodb:Query"],
 };
 
-/** Every DynamoDB call the reconcile sweep makes (the sweep's `SWEEP_GRANTS` mirrors it). */
+/**
+ * Every DynamoDB call the reconcile sweep makes (the sweep's `SWEEP_GRANTS` mirrors it). The state table takes
+ * no `PutItem` or `BatchWriteItem`: the sweep and the coverage diff read, update and delete rows, and the burst
+ * markers that `launch_single_file` puts are written only for a queue message, which the sweep has none of. The
+ * state table's `Scan` is the `backfillDeregistered` request's; the three state indexes are only queried; the
+ * buckets table is read by key and by `bucketId`, never scanned.
+ */
 export const RECONCILE_SWEEP_DYNAMO_CALLS = {
-    assetDataCatalogState: [...DYNAMO_STATE_WRITE_CALLS, "dynamodb:Scan"],
+    assetDataCatalogState: [
+        "dynamodb:GetItem",
+        "dynamodb:Query",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:Scan",
+    ],
+    assetDataCatalogStateIndexes: ["dynamodb:Query"],
     asset: ["dynamodb:GetItem", "dynamodb:Scan"],
     assetLocationIndex: ["dynamodb:Query"],
-    s3AssetBuckets: ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan"],
+    s3AssetBuckets: ["dynamodb:GetItem", "dynamodb:Query"],
     s3AssetBucketsByName: ["dynamodb:Query"],
 };
 
 /** Asset sync's statements: one per table or index, in the order of `ASSET_SYNC_DYNAMO_CALLS`. */
 export function assetSyncDynamoStatements(
-    storageResources: storageResources
+    storageResources: CatalogStorageResources
 ): iam.PolicyStatement[] {
     const dynamo = storageResources.dynamo;
     return [
@@ -551,15 +623,16 @@ export function assetSyncDynamoStatements(
 
 /** The reconcile sweep's statements, in the order of `RECONCILE_SWEEP_DYNAMO_CALLS`. */
 export function reconcileSweepDynamoStatements(
-    storageResources: storageResources
+    storageResources: CatalogStorageResources
 ): iam.PolicyStatement[] {
     const dynamo = storageResources.dynamo;
     const state = dynamo.assetDataCatalogStateStorageTable.tableArn;
     return [
-        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.assetDataCatalogState, [
-            state,
+        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.assetDataCatalogState, [state]),
+        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.assetDataCatalogStateIndexes, [
             `${state}/index/${CATALOGED_ASSETS_INDEX}`,
             `${state}/index/${CATALOGED_ASSETS_BY_DATABASE_INDEX}`,
+            `${state}/index/${DEREGISTERED_ASSETS_INDEX}`,
         ]),
         dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.asset, [dynamo.assetStorageTable.tableArn]),
         dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.assetLocationIndex, [
@@ -576,12 +649,13 @@ export function reconcileSweepDynamoStatements(
 
 /**
  * What `grantAssetDataCatalogFunctions` needs: the stack's resources and the five functions. Every function
- * already holds the core shared-key statement (`kmsKeyLambdaPermissionAddToResourcePolicy`), so no KMS grant
- * is added here.
+ * already holds the deployment key through the services it uses (`grantCatalogKms`), so no KMS grant
+ * is added here, and the table and queue grants are the key-less forms (`grantCatalogTable`,
+ * `grantCatalogQueueSend`).
  */
 export interface AssetDataCatalogGrantProps {
     config: Config.Config;
-    storageResources: storageResources;
+    storageResources: CatalogStorageResources;
     glueDatabaseName: string;
     workGroupName: string;
     resultsBucket: s3.IBucket;
@@ -641,28 +715,25 @@ export function grantAssetDataCatalogFunctions(
             fns.dataCatalogQueryService,
             ["GetDatabase", "GetTable", "GetPartitions", "GetPartition", "BatchGetPartition"],
         ],
-        [fns.assetDataCatalogService, ["GetTable"]],
-        [
-            fns.assetDataCatalogAssetSync,
-            [
-                "GetTable",
-                "GetTables",
-                "CreateTable",
-                "DeleteTable",
-                "GetPartitions",
-                "BatchCreatePartition",
-                "BatchDeletePartition",
-                "GetDatabase",
-            ],
-        ],
+        // The status route reads the database's creation time (`GetDatabase`) to tell a record of a replaced database (add-on
+        // switched off and on) from a current one; the asset and database schema routes read `GetTable`.
+        [fns.assetDataCatalogService, ["GetTable", "GetDatabase"]],
         [
             fns.assetDataCatalogReconcileSweep,
-            ["GetDatabase", "GetTables", "GetPartitions", "DeleteTable", "BatchDeletePartition"],
+            [
+                "GetDatabase",
+                "GetTables",
+                "GetPartitions",
+                "DeleteTable",
+                "BatchDeletePartition",
+                "DeletePartition",
+            ],
         ],
     ];
     for (const [fn, actions] of glueGrants) {
         grantAssetDataCatalogGlue(fn, config, props.glueDatabaseName, actions);
     }
+    grantAssetSyncGlue(fns.assetDataCatalogAssetSync, props.glueDatabaseName);
 
     // Athena, on the add-on's workgroup only, and the results bucket.
     fns.dataCatalogQueryService.addToRolePolicy(
@@ -692,7 +763,7 @@ export function grantAssetDataCatalogFunctions(
         })
     );
 
-    // DynamoDB.
+    // DynamoDB, without the tables' key (the key comes through `grantCatalogKms`, conditioned on kms:ViaService).
     // The query-state table holds the records, slots and counters: point reads, writes and deletes of known keys,
     // the reaper's BatchGetItem and the terminal transaction's UpdateItem. No Query, no Scan, no BatchWriteItem,
     // and the table has no index. Exact statements, so no wildcard needs a justification.
@@ -701,11 +772,16 @@ export function grantAssetDataCatalogFunctions(
             dynamo.assetDataCatalogQueryStorageTable.tableArn,
         ])
     );
-    dynamo.assetDataCatalogStateStorageTable.grantReadData(fns.dataCatalogQueryService);
-    dynamo.assetStorageTable.grantReadData(fns.dataCatalogQueryService);
+    grantCatalogTable(
+        fns.dataCatalogQueryService,
+        dynamo.assetDataCatalogStateStorageTable.tableArn,
+        { indexes: true }
+    );
+    grantCatalogTable(fns.dataCatalogQueryService, dynamo.assetStorageTable.tableArn, {
+        indexes: true,
+    });
     // The asset query start route reads the asset's bucket registration (`asset_bucket_details`, before a slot is taken) and the database query start route and the
     // stored-scope re-check of the query status route read the database record (`DatabaseAccessManager.get_accessible_database`).
-    // Reads only: `grantReadData` covers the tables' indexes.
     // Exact calls on the table ARNs, no index: `asset_bucket_details` queries the buckets table by its key, and
     // `get_accessible_database` gets one database row.
     fns.dataCatalogQueryService.addToRolePolicy(
@@ -715,19 +791,31 @@ export function grantAssetDataCatalogFunctions(
         dynamoStatement(["dynamodb:GetItem"], [dynamo.databaseStorageTable.tableArn])
     );
 
-    dynamo.assetDataCatalogStateStorageTable.grantReadData(fns.assetDataCatalogService);
+    grantCatalogTable(
+        fns.assetDataCatalogService,
+        dynamo.assetDataCatalogStateStorageTable.tableArn,
+        {
+            indexes: true,
+        }
+    );
     fns.assetDataCatalogService.addToRolePolicy(
         dynamoStatement(
             ["dynamodb:UpdateItem"],
             [dynamo.assetDataCatalogStateStorageTable.tableArn]
         )
     );
-    dynamo.assetStorageTable.grantReadData(fns.assetDataCatalogService);
+    grantCatalogTable(fns.assetDataCatalogService, dynamo.assetStorageTable.tableArn, {
+        indexes: true,
+    });
     // The asset schema route and the reprocess route read the asset's bucket registration (`asset_bucket_details`, and the registrations the nested
-    // location lookup of a single-file reprocess reads); `grantReadData` covers the table's indexes.
-    dynamo.s3AssetBucketsStorageTable.grantReadData(fns.assetDataCatalogService);
+    // location lookup of a single-file reprocess reads); the grant covers the table's indexes.
+    grantCatalogTable(fns.assetDataCatalogService, dynamo.s3AssetBucketsStorageTable.tableArn, {
+        indexes: true,
+    });
     // The database schema route reads the database record for its Tier 2 check (`DatabaseAccessManager.get_accessible_database`).
-    dynamo.databaseStorageTable.grantReadData(fns.assetDataCatalogService);
+    grantCatalogTable(fns.assetDataCatalogService, dynamo.databaseStorageTable.tableArn, {
+        indexes: false,
+    });
 
     // The quarantine state the query scope reads (`dataCatalogAuthzScope.quarantined_among`): one
     // `BatchGetItem` on the page's keys, with no query and no index. The statement is skipped while the block
@@ -743,9 +831,17 @@ export function grantAssetDataCatalogFunctions(
         }
     }
 
-    dynamo.assetDataCatalogStateStorageTable.grantReadWriteData(fns.assetDataCatalogFileSync);
-    dynamo.assetStorageTable.grantReadData(fns.assetDataCatalogFileSync);
-    dynamo.s3AssetBucketsStorageTable.grantReadData(fns.assetDataCatalogFileSync);
+    grantCatalogTable(
+        fns.assetDataCatalogFileSync,
+        dynamo.assetDataCatalogStateStorageTable.tableArn,
+        { indexes: true, write: true }
+    );
+    grantCatalogTable(fns.assetDataCatalogFileSync, dynamo.assetStorageTable.tableArn, {
+        indexes: true,
+    });
+    grantCatalogTable(fns.assetDataCatalogFileSync, dynamo.s3AssetBucketsStorageTable.tableArn, {
+        indexes: true,
+    });
 
     for (const statement of assetSyncDynamoStatements(storage)) {
         fns.assetDataCatalogAssetSync.addToRolePolicy(statement);
@@ -754,17 +850,17 @@ export function grantAssetDataCatalogFunctions(
         fns.assetDataCatalogReconcileSweep.addToRolePolicy(statement);
     }
 
-    // SQS sends. Consumption is the event source mapping's.
+    // SQS sends, without the queues' key. Consumption is the event source mapping's.
     for (const fn of [
         fns.assetDataCatalogService,
         fns.assetDataCatalogFileSync,
         fns.assetDataCatalogAssetSync,
         fns.assetDataCatalogReconcileSweep,
     ]) {
-        props.launcherQueue.grantSendMessages(fn);
+        grantCatalogQueueSend(fn, props.launcherQueue);
     }
-    props.assetSyncQueue.grantSendMessages(fns.assetDataCatalogAssetSync);
-    props.assetSyncQueue.grantSendMessages(fns.assetDataCatalogReconcileSweep);
+    grantCatalogQueueSend(fns.assetDataCatalogAssetSync, props.assetSyncQueue);
+    grantCatalogQueueSend(fns.assetDataCatalogReconcileSweep, props.assetSyncQueue);
 
     // Cross-calls: asset sync may abort a run, the sweep may read a run's details.
     fns.assetDataCatalogAssetSync.addToRolePolicy(
@@ -794,4 +890,252 @@ export function grantAssetDataCatalogFunctions(
         ],
     });
     (fns.assetDataCatalogReconcileSweep.role as iam.IRole).attachInlinePolicy(selfInvoke);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The catalog pipeline's container-image functions
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The catalog pipeline's source directory: the zip functions' code and the one container image's build context. */
+export const CATALOG_LAMBDA_DIR = path.join(
+    __dirname,
+    "../../../../../../backendPipelines/system/assetDataCatalog/lambda"
+);
+
+/**
+ * The ten catalog functions' handlers, by the state each one runs (`vamsExecute` and `OpenPipeline` are not
+ * states). The zip handlers run from `CATALOG_LAMBDA_DIR` with the common base layer; the image handlers are the
+ * image's `CMD`. The state names are the ASL state names, which `openPipeline.py` registers as log sources.
+ */
+export const CATALOG_HANDLERS = {
+    vamsExecute: "vamsExecuteAssetDataCatalogPipeline.lambda_handler",
+    OpenPipeline: "openPipeline.lambda_handler",
+    ClaimAndRouteTask: "claimAndRoute.lambda_handler",
+    CollectFargateResultTask: "collectFargateResult.lambda_handler",
+    WriteReportTask: "writeReport.lambda_handler",
+    PipelineEndTask: "pipelineEnd.lambda_handler",
+    CatalogGateTask: "catalogGate.lambda_handler",
+    ResolveSchemaTask: "resolveSchema.lambda_handler",
+    ExtractFileTask: "extractFile.lambda_handler",
+    CommitTask: "commitCatalog.lambda_handler",
+} as const;
+
+/** What `buildCatalogImageFunction` takes. */
+export interface CatalogImageFunctionProps {
+    config: Config.Config;
+    vpc: ec2.IVpc;
+    isolatedSubnets: ec2.ISubnet[];
+    /** The image `CMD`, for example `catalogGate.lambda_handler`. */
+    handler: string;
+    /** The image; by default the local image asset of `CATALOG_LAMBDA_DIR` with `cmd: [handler]`. */
+    code?: lambda.DockerImageCode;
+    memorySize: number;
+    timeout: Duration;
+    ephemeralStorage?: Size;
+    environment: Record<string, string>;
+    recursiveLoop?: lambda.RecursiveLoop;
+}
+
+/**
+ * One catalog container-image function. Every catalog image function is built from the one image asset in
+ * `CATALOG_LAMBDA_DIR` (so they share one image hash), with its own `CMD`, on `linux/amd64`. No `functionName` is
+ * set: CloudFormation derives it from the stack name, which carries the deployment name, so the workflow role's
+ * `*{config.name}*` invoke grant covers it.
+ *
+ * Grants, the deployment-key statement and the nag entries stay with the caller (`catalogPipelineFunctions.ts`):
+ * the pipeline reads no Parameter Store value, so the function carries no resource-name grant. The function is
+ * placed in the isolated subnets only when every Lambda is (`useGlobalVpc.enabled && useForAllLambdas`).
+ */
+export function buildCatalogImageFunction(
+    scope: Construct,
+    id: string,
+    props: CatalogImageFunctionProps
+): lambda.DockerImageFunction {
+    const { config } = props;
+    const inVpc = config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas;
+    const fn = new lambda.DockerImageFunction(scope, id, {
+        code:
+            props.code ??
+            lambda.DockerImageCode.fromImageAsset(CATALOG_LAMBDA_DIR, {
+                cmd: [props.handler],
+                platform: ecr_assets.Platform.LINUX_AMD64,
+            }),
+        architecture: lambda.Architecture.X86_64,
+        memorySize: props.memorySize,
+        timeout: props.timeout,
+        ephemeralStorageSize: props.ephemeralStorage,
+        vpc: inVpc ? props.vpc : undefined,
+        vpcSubnets: inVpc ? { subnets: props.isolatedSubnets } : undefined,
+        recursiveLoop: props.recursiveLoop,
+        environment: props.environment,
+    });
+    return fn;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The prune function
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * The Glue table actions of the prune function: exactly the calls `prune_handler.py` and `glueRegistration.py` make
+ * on the per-asset tables (`GetTable` for the Location and the version to swap against, `UpdateTable` for the swap,
+ * `DeleteTable` for the first build of an abandoned run folder). It creates no table and lists none.
+ */
+export const CATALOG_PRUNE_GLUE_TABLE_ACTIONS = ["GetTable", "UpdateTable", "DeleteTable"];
+/**
+ * The partition actions, on the shared `file_index` table only: `GetPartition` to compare an abandoned folder with
+ * the partition, the batch calls of `swap_file_index_partition` and `delete_partition`, and the actions Glue also
+ * authorises for the batch update and delete (`CATALOG_GLUE_DEPENDENT_ACTIONS`).
+ */
+export const CATALOG_PRUNE_GLUE_PARTITION_ACTIONS = [
+    "GetPartition",
+    "BatchCreatePartition",
+    "BatchUpdatePartition",
+    "BatchDeletePartition",
+    "UpdatePartition",
+    "DeletePartition",
+];
+/** Every Glue action of the prune role (the pipeline test compares this list with the calls in the code). */
+export const CATALOG_PRUNE_GLUE_ACTIONS = [
+    ...CATALOG_PRUNE_GLUE_TABLE_ACTIONS,
+    ...CATALOG_PRUNE_GLUE_PARTITION_ACTIONS,
+];
+
+/** The prune function's catalog-state calls: point reads, the `FILE#` and `TABLE#` queries, and conditional updates. */
+export const CATALOG_PRUNE_STATE_CALLS = [
+    "dynamodb:GetItem",
+    "dynamodb:Query",
+    "dynamodb:UpdateItem",
+];
+
+/** What `buildAssetDataCatalogPruneFunction` takes. */
+export interface CatalogPruneFunctionProps {
+    storageResources: CatalogStorageResources;
+    vpc: ec2.IVpc;
+    isolatedSubnets: ec2.ISubnet[];
+    kmsKey?: kms.IKey;
+    glueDatabaseName: string;
+    assetSyncQueue: sqs.IQueue;
+    /** The image of one handler; the pipeline's, so the function runs the same build (CodeBuild or local asset). */
+    imageCode?: (handler: string) => lambda.DockerImageCode;
+}
+
+/** The environment variable the three callers read the prune function's name from. */
+export const PRUNE_FUNCTION_NAME_ENV = "ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME";
+
+/**
+ * The prune function: the catalog image with `prune_handler.lambda_handler`, 3,008 MB, 900 s. It sets no
+ * `recursiveLoop` (it does not continue itself, so detection stays on), takes no Parameter Store grant and queries
+ * no asset-table index: the asset row is read by its key and the bucket registration by its hash key.
+ *
+ * Grants are exact statements. Catalog state: get, query and update. Asset table: `GetItem`. Bucket table: `Query`.
+ * Asset buckets: the `catalogWrite` form (reads, lists versions, writes and deletes versions below `catalog/`).
+ * Glue: table calls on `a_*` tables and partition calls on `file_index` only. SQS: `SendMessage` on the asset sync
+ * queue. The deployment key only through DynamoDB, S3 and SQS (`kms:ViaService`).
+ */
+export function buildAssetDataCatalogPruneFunction(
+    scope: Construct,
+    config: Config.Config,
+    props: CatalogPruneFunctionProps
+): lambda.DockerImageFunction {
+    const dynamo = props.storageResources.dynamo;
+    const handler = "prune_handler.lambda_handler";
+    const fn = buildCatalogImageFunction(scope, "assetDataCatalogPrune", {
+        config,
+        vpc: props.vpc,
+        isolatedSubnets: props.isolatedSubnets,
+        handler,
+        code: props.imageCode?.(handler),
+        memorySize: 3008,
+        timeout: Duration.seconds(900),
+        environment: {
+            ...dataCatalogConfigEnvironment(config),
+            ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME:
+                dynamo.assetDataCatalogStateStorageTable.tableName,
+            ASSET_STORAGE_TABLE_NAME: dynamo.assetStorageTable.tableName,
+            S3_ASSET_BUCKETS_STORAGE_TABLE_NAME: dynamo.s3AssetBucketsStorageTable.tableName,
+            ASSET_DATA_CATALOG_GLUE_DATABASE: props.glueDatabaseName,
+            ASSET_DATA_CATALOG_ASSET_SYNC_QUEUE_URL: props.assetSyncQueue.queueUrl,
+        },
+    });
+
+    grantCatalogAccessToAllAssetBuckets(
+        fn,
+        "catalogWrite",
+        config.env.region,
+        DATA_CATALOG_CATALOG_WRITE_NAG_REASON
+    );
+    fn.addToRolePolicy(
+        dynamoStatement(CATALOG_PRUNE_STATE_CALLS, [
+            dynamo.assetDataCatalogStateStorageTable.tableArn,
+        ])
+    );
+    fn.addToRolePolicy(dynamoStatement(["dynamodb:GetItem"], [dynamo.assetStorageTable.tableArn]));
+    fn.addToRolePolicy(
+        dynamoStatement(["dynamodb:Query"], [dynamo.s3AssetBucketsStorageTable.tableArn])
+    );
+    grantPruneGlue(fn, props.glueDatabaseName);
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["sqs:SendMessage"],
+            resources: [props.assetSyncQueue.queueArn],
+        })
+    );
+    grantCatalogKms(fn, props.kmsKey, ["dynamodb", "s3", "sqs"]);
+    suppressCdkNagErrorsByGrantReadWrite(fn);
+    suppressCdkNagLambda(fn);
+    return fn;
+}
+
+/**
+ * The prune role's Glue statements: table calls on the per-asset tables (`table/<db>/a_*`, the prefix
+ * `glue_table_name` gives every name) and partition calls on the shared `file_index` table, so no single statement
+ * can both replace a per-asset table and every asset's partitions.
+ */
+function grantPruneGlue(fn: lambda.Function, databaseName: string): void {
+    const stack = Stack.of(fn);
+    const arn = (resource: string, resourceName?: string) =>
+        stack.formatArn({ service: "glue", resource, resourceName });
+    const base = [arn("catalog"), arn("database", databaseName)];
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: CATALOG_PRUNE_GLUE_TABLE_ACTIONS.map((a) => `glue:${a}`),
+            resources: [...base, arn("table", `${databaseName}/a_*`)],
+        })
+    );
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: CATALOG_PRUNE_GLUE_PARTITION_ACTIONS.map((a) => `glue:${a}`),
+            resources: [
+                ...base,
+                arn("table", `${databaseName}/${ASSET_DATA_CATALOG_FILE_INDEX_TABLE}`),
+            ],
+        })
+    );
+    addIamNagSuppressions(fn, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: DATA_CATALOG_GLUE_TABLE_NAG_REASON,
+            appliesTo: [
+                {
+                    regex: `/^Resource::arn:<AWS::Partition>:glue:[^:]+:(?:[^:]+|<AWS::AccountId>):table\\/${databaseName}\\/a_\\*$/g`,
+                },
+            ],
+        },
+    ]);
+}
+
+/** An exact invoke grant on the prune function, and its name in the caller's environment. */
+export function grantPruneInvoke(caller: lambda.Function, prune: lambda.IFunction): void {
+    caller.addEnvironment(PRUNE_FUNCTION_NAME_ENV, prune.functionName);
+    caller.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["lambda:InvokeFunction"],
+            resources: [prune.functionArn],
+        })
+    );
 }

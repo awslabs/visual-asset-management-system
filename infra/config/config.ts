@@ -568,6 +568,14 @@ export const AWS_REGION_NAME_PATTERN = /^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$/;
 export const EXTERNAL_BUCKET_ARN_PATTERN =
     /^arn:[a-z-]+:s3:::(?!\d{1,3}(\.\d{1,3}){3}$)(?!.*(\.\.|\.-|-\.))[A-Za-z0-9][A-Za-z0-9._-]{1,61}[A-Za-z0-9]$/;
 
+/**
+ * Characters an asset bucket registration's `baseAssetsPrefix` may not hold. The prefix is written verbatim
+ * into IAM resource ARNs (the catalog folder and schema-file grants, the bucket object grants), where `*` and
+ * `?` are wildcards and `${...}` is a policy variable (`${aws:username}`, and the `${*}`, `${?}`, `${$}`
+ * escapes), and control characters cannot be listed in a policy. Exported for unit testing.
+ */
+export const REGISTRATION_PREFIX_FORBIDDEN = /[*?]|\$\{|[\u0000-\u001f\u007f]/;
+
 // Partitions in which VAMS creates a Regional API Gateway custom domain name for the REST API
 // (`app.api.apiGatewayRest.customDomain`). Amazon API Gateway offers Regional custom domain names in
 // the commercial and AWS GovCloud (US) partitions; any other partition is rejected until its support
@@ -6503,6 +6511,23 @@ export function assertExternalBucketArnShape(bucketArn: unknown): void {
 }
 
 /**
+ * Throws a Configuration Error naming `baseAssetsPrefix` when the prefix is not a string or holds a character
+ * of `REGISTRATION_PREFIX_FORBIDDEN`. An unset or empty prefix is the bucket root. Exported for unit testing.
+ */
+export function assertRegistrationPrefixShape(prefix: unknown, bucketArn: string): void {
+    if (prefix === undefined || prefix === null || prefix === "") {
+        return;
+    }
+    if (typeof prefix !== "string" || REGISTRATION_PREFIX_FORBIDDEN.test(prefix)) {
+        throw new Error(
+            `Configuration Error: external bucket ${bucketArn} baseAssetsPrefix ${String(
+                JSON.stringify(prefix)
+            )} is not valid. It is used in IAM resource ARNs, so it may not contain '*', '?', '\${' (an IAM policy variable) or a control character.`
+        );
+    }
+}
+
+/**
  * Validates the externalAssetBuckets configuration. A single bucket ARN may be
  * registered under multiple prefixes, but the prefixes must not overlap (S3 permits
  * only one notification configuration per bucket and cannot route an object to an
@@ -6556,6 +6581,7 @@ export function validateExternalAssetBuckets(
         // The external bucket ARN must name exactly one bucket: no wildcard, no key prefix. The
         // grants and the CDK Nag suppression on the bucket's objects are built from this value.
         assertExternalBucketArnShape(bucketConfig.bucketArn);
+        assertRegistrationPrefixShape(bucketConfig.baseAssetsPrefix, bucketConfig.bucketArn);
 
         // The external bucket ARN must use the same partition as the deployment.
         const arnPartition = bucketConfig.bucketArn.split(":")[1];

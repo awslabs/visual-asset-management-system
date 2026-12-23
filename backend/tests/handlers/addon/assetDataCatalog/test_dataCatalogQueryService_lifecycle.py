@@ -24,7 +24,7 @@ from backend.backend.handlers.addon.assetDataCatalog import dataCatalogQueryServ
 from common.bucketRegistrations import BUCKET_NOT_CONNECTED_MESSAGE
 
 from .query_lifecycle_world import (
-    A, AGG_BODY, CLAIMS, D, NOW, OTHER_CLAIMS, Q1, ROWS_BODY, SENSOR_COLUMNS, USER, a4, a6, a7_delete, a7_get, a8,
+    A, AGG_BODY, CLAIMS, D, NOW, OTHER_CLAIMS, Q1, ROWS_BODY, SENSOR_COLUMNS, USER, a4, a6, a7_delete, a7_get, a8, a9,
     body_of, client_error, event, make_world, rest_event)
 
 pytestmark = pytest.mark.unit
@@ -116,9 +116,10 @@ def test_invalid_path_ids_answer_400(world):
     assert response["statusCode"] == 400 and world.athena.started == []
 
 
-def test_a8_and_a9_still_answer_the_shell_404(world):
-    response = world.run(a8(Q1))
-    assert response["statusCode"] == 404 and body_of(response) == {"message": "Not Found"}
+def test_a8_and_a9_answer_an_unknown_query_with_the_query_404(world):
+    for request_event in (a8(Q1), a9(Q1)):
+        response = world.run(request_event)
+        assert response["statusCode"] == 404 and body_of(response) == NOT_FOUND
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -1284,3 +1285,24 @@ def test_a_condition_failure_beside_a_conflict_is_a_lost_race_not_a_retry(world)
                       side_effect=_canceled("ConditionalCheckFailed", "TransactionConflict")) as spy:
         assert svc._terminal_transaction(world.queries, record, {"status": "SUCCEEDED"}, 40) is False
     assert spy.call_count == 1
+
+TABLES_NOT_REGISTERED = {
+    "message": "The asset's tables are not registered yet. Restore the asset's files so that the catalog is rebuilt.",
+    "code": "DATA_CATALOG_TABLES_NOT_REGISTERED"}
+
+
+def test_a4_a_recorded_table_that_glue_does_not_hold_answers_tables_not_registered(world):
+    glue_name = "a_" + keys.asset_key(D, A) + "_sensor"
+    world.catalog.put_item(Item={**state_module.catalog_state_key(D, A, "TABLE#sensor"),
+                                 "glueTableName": glue_name, "source": "extract"})
+    assert glue_name not in world.glue.tables
+    body = {"table": "sensor", "select": [{"kind": "column", "ref": {"column": "file_name"}}]}
+    response = world.run(a4(body))
+    assert response["statusCode"] == 400 and body_of(response) == TABLES_NOT_REGISTERED
+    assert world.athena.started == [] and world.rows("SLOT#") == []
+
+
+def test_a4_a_table_with_no_record_is_still_unknown(world):
+    body = {"table": "sensor", "select": [{"kind": "column", "ref": {"column": "file_name"}}]}
+    response = world.run(a4(body))
+    assert response["statusCode"] == 400 and body_of(response) == UNKNOWN_TABLE

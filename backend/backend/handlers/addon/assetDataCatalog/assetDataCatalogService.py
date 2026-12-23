@@ -84,11 +84,14 @@ from .dataCatalogQueryCompiler import allow_list_from_glue_table
 from .dataCatalogState import (
     ASSET_RECORD_KEY,
     REPROCESS_FILE_RECORD_PREFIX,
+    STATE_ENABLED,
     STATUS_READY,
     asset_bucket_details,
     catalog_state_key,
     catalog_state_table_name,
+    current_catalog_instance_id,
     derive_catalog_status,
+    tables_are_registered,
     iso_at,
     marker_is_live,
     stale_marker_cutoff,
@@ -223,14 +226,46 @@ def _root_data_file_count(row: Dict[str, Any]) -> int:
     return count
 
 
+_DATABASE_CACHE_SECONDS = 60
+_database_cache: Dict[str, Tuple[float, str]] = {}
+
+
+def _database_created_at() -> str:
+    """The Glue database's creation time, cached for ``_DATABASE_CACHE_SECONDS`` in this container (one ``GetDatabase``
+    a minute at most, however many status reads). A failure is not cached and raises."""
+    name = _env("ASSET_DATA_CATALOG_GLUE_DATABASE")
+    now = _now_epoch()
+    cached = _database_cache.get(name)
+    if cached and now - cached[0] < _DATABASE_CACHE_SECONDS:
+        return cached[1]
+    created = current_catalog_instance_id(glue_client, name)
+    _database_cache[name] = (now, created)
+    return created
+
+
+def _database_check(record: Optional[dict]) -> Tuple[Optional[str], bool]:
+    """``(created_at, unreadable)`` for an ``enabled`` record that has a commit; ``(None, False)`` otherwise, so a
+    status that cannot depend on the database makes no Glue call. A read that fails reports ``unreadable``: the status
+    is then ``building``, not a ``ready`` nobody checked."""
+    if not record or record.get("state") != STATE_ENABLED or not record.get("lastCatalogCompletedAt"):
+        return None, False
+    try:
+        return _database_created_at(), False
+    except Exception as error:  # noqa: BLE001 - reported as an unconfirmed status
+        logger.warning(f"The Glue database could not be read for the status: {exception_log_summary(error)}")
+        return None, True
+
+
 def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str, asset_id: str):
     row, refusal = _read_asset(event, claims_and_roles, database_id, asset_id, "GET")
     if refusal:
         return refusal
     capability = has_data_catalog_capability(row)
     record = get_catalog_asset_record(catalog_state_table, database_id, asset_id)
-    status, failure_reason = derive_catalog_status(record, capability, _now_epoch())
-    tables = _table_summaries(query_table_records(catalog_state_table, database_id, asset_id)) if record else []
+    created_at, unreadable = _database_check(record)
+    status, failure_reason = derive_catalog_status(record, capability, _now_epoch(), created_at, unreadable)
+    tables = (_table_summaries(query_table_records(catalog_state_table, database_id, asset_id))
+              if record and tables_are_registered(record) else [])
     generation = (record or {}).get("generation")
     root_files = (_root_data_file_count(row)
                   if status == STATUS_READY and capability and tables and all(t["table"] == FILE_INDEX_TABLE for t in tables)
