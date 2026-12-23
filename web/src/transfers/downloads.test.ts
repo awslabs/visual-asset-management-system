@@ -166,6 +166,28 @@ describe("DownloadQueue", () => {
         expect(queue.get(noRun.id)?.canRetry).toBe(false);
     });
 
+    it("keeps a running row as it was when the page unloads, so a failure from the aborted request is not stored (W6B-D2)", async () => {
+        const { queue, storage } = make();
+        const running = queue.begin(request("running.bin"));
+        await running.acquire();
+        running.progress(30, 100);
+        // The page is going away: the browser aborts the request, and the abort reaches the row as a failure.
+        queue.freeze();
+        running.fail("The first request was not readable.");
+        expect([...storage.data.values()].join("\n")).not.toContain("not readable");
+
+        const reloaded = new DownloadQueue({
+            scheduler: () => new StreamScheduler(2),
+            userId: () => "user-1",
+            storage: () => storage,
+        });
+        reloaded.load();
+        const row = reloaded.getSnapshot().items[0];
+        expect(row.state).toBe("interrupted");
+        expect(row.message).toBeUndefined();
+        expect(row.canRetry).toBe(false);
+    });
+
     it("stores no URL or token, and a reload turns an unfinished row into Interrupted", async () => {
         const { queue, storage } = make();
         const done = queue.begin(request("done.bin"));

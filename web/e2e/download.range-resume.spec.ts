@@ -45,6 +45,13 @@ test.beforeEach(async ({ page, browserName }) => {
         };
     }, FOLDER);
     await gotoFresh(page, "/#/");
+    // The app writes the deployment's config to the cache after its first load; read it once it is there.
+    await expect
+        .poll(() => readFeaturesEnabled(page), {
+            message: "the app's config cache is written after the first load",
+            timeout: 30_000,
+        })
+        .not.toBeNull();
     const features = (await readFeaturesEnabled(page)) ?? [];
     test.skip(
         !features.includes("UPLOADSESSIONS"),
@@ -101,7 +108,16 @@ test("a dropped connection resumes with Range and If-Match and the file is intac
     await page.getByRole("menuitem", { name: "Download Folder" }).click();
     await page.getByRole("button", { name: /Start Download|Restart Download/ }).click();
 
-    await expect(page.getByText("Completed").first()).toBeVisible({ timeout: 60_000 });
+    // The download starts first (the object request goes out), then it finishes: the row in the
+    // panel is the one source for both, so the Range assertions below never run before the request.
+    await expect.poll(() => rangeHeaders.length, { timeout: 60_000 }).toBeGreaterThan(0);
+    await page.getByRole("button", { name: /^Transfers/ }).click();
+    const startedRow = page.getByTestId("transfer-panel").getByTestId("download-row");
+    await expect(startedRow).toHaveCount(1, { timeout: 60_000 });
+    await expect(startedRow).toHaveAttribute("data-download-state", "succeeded", {
+        timeout: 60_000,
+    });
+    await page.keyboard.press("Escape");
 
     // The probe was readable, so the bucket allows both headers from this origin.
     test.skip(
@@ -143,6 +159,58 @@ test("a dropped connection resumes with Range and If-Match and the file is intac
     }, FOLDER);
     expect(written).toBe(content);
 
+    await page.evaluate(async (folder: string) => {
+        const root = await navigator.storage.getDirectory();
+        await root.removeEntry(folder, { recursive: true }).catch(() => undefined);
+    }, FOLDER);
+});
+
+test("a reload during a download shows the row as Interrupted, not Failed (W6B-D2)", async ({
+    page,
+    scratch,
+}) => {
+    const content = `reload-me ${uniqueSuffix()}\n`.repeat(40000);
+    const id = await scratch.createAssetViaSession(`e2e-reload-${uniqueSuffix()}`, {
+        files: [{ key: "folder/reload-me.txt", content }],
+    });
+
+    // The object request starts and then never answers, so the download is running when the page reloads.
+    let started = false;
+    await page.route(/https:\/\/[^/]*s3[^/]*\/.*reload-me\.txt/, async (route) => {
+        const headers = route.request().headers();
+        if (route.request().method() !== "GET" || !headers["range"]) {
+            await route.continue();
+            return;
+        }
+        if (headers["range"] === "bytes=0-0") {
+            await route.continue();
+            return;
+        }
+        started = true;
+        // Held open until the page goes away.
+        await new Promise(() => undefined);
+    });
+
+    await openFileManager(page, scratch.databaseId, id);
+    await selectTreePath(page, "folder");
+    await page.getByRole("button", { name: "Export" }).click();
+    await page.getByRole("menuitem", { name: "Download Folder" }).click();
+    await page.getByRole("button", { name: /Start Download|Restart Download/ }).click();
+    await expect.poll(() => started, { timeout: 60_000 }).toBe(true);
+
+    await page.unroute(/https:\/\/[^/]*s3[^/]*\/.*reload-me\.txt/);
+    await page.reload();
+    await page.evaluate(() => {
+        window.location.hash = "#/transfers";
+    });
+    await page.getByRole("tab", { name: "Downloads" }).click();
+    const row = page.getByTestId("download-row");
+    await expect(row).toHaveCount(1, { timeout: 30_000 });
+    await expect(row).toHaveAttribute("data-download-state", "interrupted");
+    await expect(row).toContainText("Interrupted");
+    await expect(row).not.toContainText("not readable");
+    // Nothing starts on load: the row is a finished one the user downloads again.
+    await expect(row.getByRole("button", { name: /Cancel/ })).toHaveCount(0);
     await page.evaluate(async (folder: string) => {
         const root = await navigator.storage.getDirectory();
         await root.removeEntry(folder, { recursive: true }).catch(() => undefined);

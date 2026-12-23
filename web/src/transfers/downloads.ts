@@ -143,6 +143,8 @@ export class DownloadQueue {
     private listeners = new Set<() => void>();
     private snapshot: DownloadSnapshot = emptyDownloadSnapshot();
     private loadedFor: string | null = null;
+    /** True from `pagehide` on: the page is going away, so what it stored stays as it was. */
+    private frozen = false;
 
     constructor(private deps: DownloadQueueDeps) {}
 
@@ -307,6 +309,23 @@ export class DownloadQueue {
         this.publish(true, false);
     }
 
+    /**
+     * The page is being unloaded (a reload or close). The browser aborts the requests of a download that is
+     * still running, and that abort reaches the item as a failure; storing it would make a row that was
+     * running come back as Failed. The stored copy is written once as it stands and then frozen, so the
+     * next page session reads the running row and shows it as Interrupted.
+     */
+    freeze(): void {
+        if (this.frozen) return;
+        this.persist();
+        this.frozen = true;
+    }
+
+    /** The page came back from the back/forward cache with its downloads still aborted but its state live. */
+    thaw(): void {
+        this.frozen = false;
+    }
+
     private releaseStream(id: string): void {
         const release = this.releases.get(id);
         if (release) {
@@ -334,6 +353,7 @@ export class DownloadQueue {
     }
 
     private persist(): void {
+        if (this.frozen) return;
         const user = this.loadedFor ?? this.deps.userId();
         const storage = this.storage();
         if (!user || !storage) return;
@@ -433,6 +453,12 @@ export function getDownloadQueue(): DownloadQueue {
             userId: currentUserKey,
         });
         registerSignOutHook(async () => created.purge());
+        if (typeof window !== "undefined") {
+            window.addEventListener("pagehide", () => created.freeze());
+            window.addEventListener("pageshow", (event) => {
+                if ((event as PageTransitionEvent).persisted) created.thaw();
+            });
+        }
         queue = created;
     }
     return queue;
