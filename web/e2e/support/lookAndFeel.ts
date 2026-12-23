@@ -20,7 +20,10 @@ export interface TextScale {
 
 /** Type scale (size / line height / weight). */
 export const TYPE = {
+    /** The panel's heading. A page title is `pageTitle`. */
     title: { fontSize: "20px", lineHeight: "28px", fontWeight: "600" },
+    /** The H1 of a page (Transfers, Executions, Pipelines, Workflows and Databases all measure this). */
+    pageTitle: { fontSize: "24px", lineHeight: "30px", fontWeight: "700" },
     body: { fontSize: "14px", lineHeight: "20px", fontWeight: "400" },
     rowTitle: { fontSize: "14px", lineHeight: "20px", fontWeight: "600" },
     button: { fontSize: "14px", lineHeight: "20px", fontWeight: "700" },

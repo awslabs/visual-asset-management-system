@@ -13,6 +13,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Alert, Box, SpaceBetween, StatusIndicator } from "@cloudscape-design/components";
+import Synonyms from "../../synonyms";
 import AssetUploadService, { UploadStatusResponse } from "../../services/AssetUploadService";
 import { ApiError } from "../../services/APIService";
 
@@ -56,7 +57,7 @@ const isPending = (view: UploadView) =>
 
 const FILE_INDICATOR = {
     PENDING: { type: "in-progress", text: "Processing" },
-    SUCCEEDED: { type: "success", text: "In the asset" },
+    SUCCEEDED: { type: "success", text: `In the ${Synonyms.asset}` },
     FAILED: { type: "error", text: "Failed" },
 } as const;
 
@@ -143,7 +144,10 @@ export default function AsyncUploadOutcome({
         <div data-testid="async-upload-outcome">
             <SpaceBetween direction="vertical" size="s">
                 {failed.length > 0 && (
-                    <Alert type="error" header="Large files that did not reach the asset">
+                    <Alert
+                        type="error"
+                        header={`Large files that did not reach the ${Synonyms.asset}`}
+                    >
                         <ul>
                             {failed.map((f) => (
                                 <li key={`${f.uploadId}:${f.relativeKey}`}>

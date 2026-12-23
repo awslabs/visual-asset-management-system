@@ -4,7 +4,7 @@
  */
 
 import React from "react";
-import { PANEL_COPY } from "../../../transfers/copy";
+import { PANEL_COPY, assetDisplayName } from "../../../transfers/copy";
 import type { TransferItem } from "../../../transfers/types";
 import GroupHeader from "./GroupHeader";
 import { TRANSFER_WIDE_COLUMNS } from "./TransferRow";
@@ -50,7 +50,7 @@ const UploadsList: React.FC<{
                 ) : (
                     <li key={group[0].id} className="list-none">
                         <GroupHeader
-                            title={group[0].assetLabel || group[0].assetId}
+                            title={assetDisplayName(group[0])}
                             count={PANEL_COPY.uploadCount(group.length)}
                         />
                         <ul className="m-0 p-0">
