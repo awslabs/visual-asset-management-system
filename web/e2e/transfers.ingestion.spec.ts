@@ -154,4 +154,45 @@ test.describe("Asset Ingestion with upload sessions", () => {
             timeout: 60_000,
         });
     });
+
+    test("a refused session create names the empty asset, then deletes it on request", async ({
+        page,
+        scratch,
+    }) => {
+        const name = `e2e-ing-${uniqueSuffix()}`;
+        // The session create is refused (stubbed) after the asset was created for real.
+        await page.route(/\/uploads\/sessions$/, async (route: Route) => {
+            if (route.request().method() !== "POST") return route.fallback();
+            await route.fulfill({
+                status: 503,
+                contentType: "application/json",
+                body: JSON.stringify({ message: "Service unavailable" }),
+            });
+        });
+        await gotoFresh(page, "/#/assetIngestion");
+        await page.locator('input[type="file"]').setInputFiles({
+            name: "orphan.bin",
+            mimeType: "application/octet-stream",
+            buffer: Buffer.from("orphan", "utf8"),
+        });
+        await page.locator("textarea").fill(
+            JSON.stringify({
+                databaseId: scratch.databaseId,
+                assetName: name,
+                description: "Playwright orphan asset",
+            })
+        );
+        await page.getByRole("button", { name: /^Upload Asset/ }).click();
+        const alert = page.getByTestId("orphan-asset-alert");
+        await expect(alert).toContainText("It has no files", { timeout: 90_000 });
+        await expect(alert.getByRole("link", { name })).toBeVisible();
+        await expect(alert.getByRole("link", { name: "Upload files now" })).toBeVisible();
+        // The delete shows only when the role's route listing allows it; an admin's does.
+        const remove = alert.getByRole("button", { name: /Delete empty/ });
+        test.skip((await remove.count()) === 0, "This role may not delete the asset");
+        await remove.click();
+        await alert.getByRole("button", { name: "Confirm delete" }).click();
+        await expect(page.getByText("Empty asset deleted")).toBeVisible({ timeout: 60_000 });
+        await expect.poll(() => findAsset(scratch.api, scratch.databaseId, name)).toBeFalsy();
+    });
 });

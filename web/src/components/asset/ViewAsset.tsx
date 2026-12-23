@@ -436,6 +436,7 @@ export default function ViewAsset() {
                                     <UploadIncompleteAlert
                                         databaseId={databaseId || ""}
                                         assetId={assetId || ""}
+                                        currentVersionAt={asset?.currentVersion?.DateModified}
                                     />
                                 )}
 

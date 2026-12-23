@@ -11,7 +11,13 @@ import AssetUploadServiceDefault from "../../services/AssetUploadService";
 import { handOverToQueue as handOverService } from "../../transfers/handover";
 import { uploadSessionsEnabled as enabledService } from "../../transfers";
 
-jest.mock("../../services/APIService", () => ({ ingestAsset: jest.fn() }));
+jest.mock("../../services/APIService", () => ({
+    ingestAsset: jest.fn(),
+    deleteAssetPermanentDelete: jest.fn(),
+}));
+jest.mock("../../features/orchestration/permissions/useAllowedRoutes", () => ({
+    useAllowedRoutes: () => ({ loading: false, failed: false, can: () => false }),
+}));
 jest.mock("../../services/AssetUploadService", () => ({
     __esModule: true,
     default: { uploadPart: jest.fn(), createAsset: jest.fn() },
@@ -83,9 +89,15 @@ describe("AssetIngestion with upload sessions", () => {
 
         submit(new File(["x"], "model.glb"));
 
-        expect(
-            await screen.findByText(/was created \(iasset-1\) but its file/)
-        ).toBeInTheDocument();
+        expect(await screen.findByText("Asset created without its file")).toBeInTheDocument();
+        expect(screen.getByRole("link", { name: "Model" })).toHaveAttribute(
+            "href",
+            "#/databases/db-1/assets/iasset-1"
+        );
+        expect(screen.getByRole("link", { name: "Upload files now" })).toHaveAttribute(
+            "href",
+            "#/databases/db-1/assets/iasset-1/uploads"
+        );
     });
 
     it("keeps /ingest-asset when upload sessions are off", async () => {

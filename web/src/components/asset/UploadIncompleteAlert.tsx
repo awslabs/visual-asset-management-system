@@ -10,16 +10,21 @@ import { uploadSessionsEnabled, useTransferSnapshot } from "../../transfers";
 import {
     fetchUploadIncomplete,
     uploadIncompleteText,
+    dismissUploadIncomplete,
+    filesLandedAfter,
+    isUploadIncompleteDismissed,
     type UploadIncomplete,
 } from "../../transfers/uploadIncomplete";
 
 interface Props {
     databaseId: string;
     assetId: string;
+    /** The asset record's current version time (`currentVersion.DateModified`), when the asset has one. */
+    currentVersionAt?: string;
 }
 
 /** Shows "Upload incomplete" when the newest upload session of the signed-in user for this asset did not finish. */
-function UploadIncompleteAlertInner({ databaseId, assetId }: Props) {
+function UploadIncompleteAlertInner({ databaseId, assetId, currentVersionAt }: Props) {
     const snapshot = useTransferSnapshot();
     // Re-read the API when a queue item of this asset changes state (cancel, expiry, completion).
     const queueKey = snapshot.items
@@ -27,6 +32,7 @@ function UploadIncompleteAlertInner({ databaseId, assetId }: Props) {
         .map((item) => `${item.id}:${item.state}`)
         .join("|");
     const [incomplete, setIncomplete] = useState<UploadIncomplete | null>(null);
+    const [dismissed, setDismissed] = useState<string | null>(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -39,11 +45,21 @@ function UploadIncompleteAlertInner({ databaseId, assetId }: Props) {
     }, [databaseId, assetId, queueKey]);
 
     if (!incomplete) return null;
+    if (dismissed === incomplete.uploadId || isUploadIncompleteDismissed(incomplete.uploadId)) {
+        return null;
+    }
+    if (filesLandedAfter(incomplete, currentVersionAt)) return null;
     return (
         <Alert
             type="warning"
             statusIconAriaLabel="Warning"
             header="Upload incomplete"
+            dismissible
+            dismissAriaLabel="Dismiss"
+            onDismiss={() => {
+                dismissUploadIncomplete(incomplete.uploadId);
+                setDismissed(incomplete.uploadId);
+            }}
             data-testid="upload-incomplete-alert"
         >
             {uploadIncompleteText(incomplete, Synonyms.asset)}

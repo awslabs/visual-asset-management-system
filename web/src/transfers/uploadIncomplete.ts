@@ -21,6 +21,48 @@ export interface UploadIncomplete {
     status: IncompleteStatus;
     /** Set by the API when the requester cancelled the session. */
     cancelledReason?: string;
+    /** When the session ended, as the API reports it (cancelled, completed, last updated or expiry time). */
+    endedAt?: string;
+}
+
+const DISMISSED_KEY = "vams.uploadIncomplete.dismissed";
+const MAX_DISMISSED = 100;
+
+function readDismissed(): string[] {
+    try {
+        const parsed = JSON.parse(window.localStorage.getItem(DISMISSED_KEY) || "[]");
+        return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
+    } catch {
+        return [];
+    }
+}
+
+/** Whether the user dismissed the warning for this session id. Only session ids are stored. */
+export function isUploadIncompleteDismissed(uploadId: string): boolean {
+    return !!uploadId && readDismissed().includes(uploadId);
+}
+
+/** Remember, in this browser, that the user dismissed the warning for this session id. */
+export function dismissUploadIncomplete(uploadId: string): void {
+    if (!uploadId) return;
+    try {
+        const ids = readDismissed().filter((id) => id !== uploadId);
+        ids.push(uploadId);
+        window.localStorage.setItem(DISMISSED_KEY, JSON.stringify(ids.slice(-MAX_DISMISSED)));
+    } catch {
+        // Storage can be unavailable; the warning then returns on the next visit.
+    }
+}
+
+/**
+ * True when the asset's current version was created after the session ended, so files landed since:
+ * the warning no longer applies. Both times come from the API (the session view and the asset record).
+ * An unreadable time never hides the warning.
+ */
+export function filesLandedAfter(incomplete: UploadIncomplete, currentVersionAt?: string): boolean {
+    const landed = Date.parse(currentVersionAt ?? "");
+    const ended = Date.parse(incomplete.endedAt ?? "");
+    return Number.isFinite(landed) && Number.isFinite(ended) && landed > ended;
 }
 
 /**
@@ -49,6 +91,8 @@ export async function fetchUploadIncomplete(
             uploadId: String(newest.uploadId ?? ""),
             status: newest.status,
             cancelledReason: newest.cancelledReason,
+            endedAt:
+                newest.cancelledAt || newest.completedAt || newest.updatedAt || newest.expiresAt,
         };
     } catch {
         return null;

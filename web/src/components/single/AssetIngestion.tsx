@@ -15,6 +15,7 @@ import { ingestAsset } from "../../services/APIService";
 import AssetUploadService from "../../services/AssetUploadService";
 import { uploadSessionsEnabled } from "../../transfers";
 import { handOverToQueue } from "../../transfers/handover";
+import OrphanAssetAlert from "./OrphanAssetAlert";
 import { useState } from "react";
 import { generateUUID } from "../../common/utils/utils";
 import { usePageTitle } from "../../hooks/usePageTitle";
@@ -62,6 +63,7 @@ interface UploadedAsset {
 type UploadStatus =
     | { kind: "progress"; text: string }
     | { kind: "error"; text: string }
+    | { kind: "orphan"; databaseId: string; assetId: string; assetName: string; reason: string }
     | { kind: "queued"; databaseId: string; assetId: string; assetName: string }
     | { kind: "success"; asset: UploadedAsset };
 
@@ -206,16 +208,19 @@ export default function AssetIngestion() {
                 });
                 return;
             }
-            throw new Error("the transfer queue did not take the file");
+            throw new Error(
+                result.reason === "disabled"
+                    ? "upload sessions are not available."
+                    : "the server did not accept an upload session."
+            );
         } catch (error) {
-            // The asset exists and has no file. Say so; the asset page shows "Upload incomplete".
+            // The asset exists and has no file: name it, link it, offer upload now or delete.
             setStatus({
-                kind: "error",
-                text: `The ${
-                    Synonyms.asset
-                } was created (${assetId}) but its file was not uploaded: ${describeError(
-                    error
-                )} Add the file from the ${Synonyms.asset} page.`,
+                kind: "orphan",
+                databaseId: assetFields.databaseId,
+                assetId,
+                assetName: assetFields.assetName,
+                reason: describeError(error),
             });
         }
     };
@@ -417,6 +422,14 @@ export default function AssetIngestion() {
                                     {status.text}
                                 </span>
                             </Alert>
+                        )}
+                        {status?.kind === "orphan" && (
+                            <OrphanAssetAlert
+                                databaseId={status.databaseId}
+                                assetId={status.assetId}
+                                assetName={status.assetName}
+                                reason={status.reason}
+                            />
                         )}
                         {status?.kind === "queued" && (
                             <Alert type="info" header={`${Synonyms.Asset} created, upload queued`}>
