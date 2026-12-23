@@ -47,7 +47,7 @@ export const ADDON_ASSET_CAPABILITIES: AssetCapabilityLaneEntry[] = [
             "JSON Lines (.jsonl, .ndjson)",
             "MCAP (.mcap)",
             "ROS 1 bag (.bag)",
-            "ROS 2 bag (.db3)",
+            "ROS 2 bag (.db3, .db3.zstd)",
             "catalog/schema.json",
             "Every other file, for the file index",
         ],

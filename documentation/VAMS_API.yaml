@@ -16969,7 +16969,7 @@ components:
                     nullable: true
                     enum:
                         - dataFilesAtAssetRoot
-                    description: "Set only when the catalog is `ready`, no table beyond `file_index` formed and data files (`.csv`, `.parquet`, `.jsonl`, `.ndjson`, `.mcap`, `.bag`, `.db3`) sit directly at the asset root. A file at the asset root never forms a table; put data files in a sub-folder."
+                    description: "Set only when the catalog is `ready`, no table beyond `file_index` formed and data files (`.csv`, `.parquet`, `.jsonl`, `.ndjson`, `.mcap`, `.bag`, `.db3`, `.db3.zstd`) sit directly at the asset root. A file at the asset root never forms a table; put data files in a sub-folder."
                 rootDataFileCount:
                     type: integer
                     nullable: true
