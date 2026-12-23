@@ -26,6 +26,7 @@ EXPECTED = {
     "S5": {"vams_status", "list_databases"},
     "S6": {"move_file"},
     "S7": {"list_features"},
+    "S8": {"get_asset_data_catalog_status", "get_asset_data_catalog_schema"},
 }
 
 # Client tools that touch neither the shell nor the file system, so they break no rule. ToolSearch is

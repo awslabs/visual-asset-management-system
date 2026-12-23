@@ -2290,38 +2290,38 @@ global_settings:
           reason: S3 ETag (MD5 of an empty object) in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1060
-          line_end: 1060
+          line_start: 1063
+          line_end: 1063
           value_sha1_prefix: "0f8789da"
           reason: example execution identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1389
-          line_end: 1389
+          line_start: 1392
+          line_end: 1392
           value_sha1_prefix: "cd093950"
           reason: example execution identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1588
-          line_end: 1588
+          line_start: 1591
+          line_end: 1591
           value_sha1_prefix: "b9c8722f"
           reason: example pipeline execution identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1616
-          line_end: 1616
+          line_start: 1619
+          line_end: 1619
           value_sha1_prefix: "5fd4241f"
           reason: example log identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1626
-          line_end: 1626
+          line_start: 1629
+          line_end: 1629
           value_sha1_prefix: "355c049b"
           reason: example log identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 2251
-          line_end: 2251
+          line_start: 2254
+          line_end: 2254
           value_sha1_prefix: "eafd21fe"
           reason: example log identifier in a response example, not a secret
         - rule_id: SECRET-BASIC-AUTH-CREDENTIALS

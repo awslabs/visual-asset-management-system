@@ -60,7 +60,7 @@ Three load phases wrote small CSV files (1 to 20 KB) into bucket-synced assets o
 
 The commit errors column counts different things before and after. Before: in the 4 s and 2-per-second streams, retried commits that lost the commit lease to a concurrent run; in the 50-asset stream, errors of the commit function (13 in 3,138 invocations), where the share caused by the lease was not separated out. After: commit invocations that found the lease held (`CommitLeaseHeld`), 0 in every phase.
 
-The cost per file is everything the deployment spent in the measurement window (the catalog's Lambda functions and state machines, DynamoDB, and the share of core functions that the same files triggered), divided by the files written. Before 2026-12-18 it included a metadata-generation run per file; the after figures include none because the catalogued assets are excluded from those triggers (see workflow trigger dispatch).
+The cost per file is everything the deployment spent in the measurement window (the catalog's Lambda functions and state machines, DynamoDB, and the share of core functions that the same files triggered), divided by the files written. Before 2026-12-18 it included a metadata-generation run per file; the after figures include none because the catalogued assets are excluded from those triggers (see [workflow trigger dispatch](../../../architecture/workflow-trigger-dispatch.md)).
 
 More from the 2026-12-18 run:
 

@@ -32,6 +32,7 @@ import * as events from "aws-cdk-lib/aws-events";
 import * as eventsTargets from "aws-cdk-lib/aws-events-targets";
 import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as sqs from "aws-cdk-lib/aws-sqs";
+import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
 import { recordPassedRole } from "../helper/iamRoleBundle";
 import { RuleScopedSqsTarget } from "../helper/eventRuleSqsTarget";
@@ -1515,6 +1516,42 @@ export function buildWorkflowTriggerDispatchFunction(
         encryptionMasterKey: kmsEncryptionKey,
         enforceSSL: true,
         deadLetterQueue: { queue: dispatchDlq, maxReceiveCount: 3 },
+    });
+
+    // Backlog alarms. They send no notification themselves (no SNS topic is created); they show in the
+    // CloudWatch console and compose into the operator's own alarm actions. A quiet queue reports no data,
+    // which counts as healthy.
+    // Oldest message: a launch waits in this queue for at most a few seconds when the dispatcher keeps up.
+    // The lambda's own timeout is 15 minutes, so an oldest message past 15 minutes for two checks in a row
+    // means launches are behind, not slow.
+    new cloudwatch.Alarm(scope, "WorkflowTriggerDispatchQueueAgeAlarm", {
+        alarmName: `${config.env.coreStackName}-workflowTriggerDispatchQueueAge`,
+        alarmDescription:
+            "File-upload workflow launches are falling behind: the oldest message in the trigger dispatch " +
+            "queue is older than 15 minutes. See the file-upload trigger capacity page in the VAMS documentation.",
+        metric: dispatchQueue.metricApproximateAgeOfOldestMessage({
+            period: Duration.minutes(5),
+            statistic: cloudwatch.Stats.MAXIMUM,
+        }),
+        threshold: 900,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        evaluationPeriods: 2,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    // Dead-letter queue: a batch the dispatcher could not process after three receives.
+    new cloudwatch.Alarm(scope, "WorkflowTriggerDispatchDlqAlarm", {
+        alarmName: `${config.env.coreStackName}-workflowTriggerDispatchDlq`,
+        alarmDescription:
+            "File-upload workflow triggers were dropped: messages are in the trigger dispatch dead-letter " +
+            "queue. Read the dispatcher's logs, fix the cause, then redrive the messages.",
+        metric: dispatchDlq.metricApproximateNumberOfMessagesVisible({
+            period: Duration.minutes(5),
+            statistic: cloudwatch.Stats.MAXIMUM,
+        }),
+        threshold: 0,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        evaluationPeriods: 1,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
 
     const name = "workflowTriggerDispatch";

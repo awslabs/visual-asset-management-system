@@ -44,6 +44,7 @@ const sidebars: SidebarsConfig = {
                 "architecture/aws-resources",
                 "architecture/security",
                 "architecture/networking",
+                "architecture/workflow-trigger-dispatch",
                 "architecture/data-model",
             ],
         },
