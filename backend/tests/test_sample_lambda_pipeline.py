@@ -37,7 +37,7 @@ class SamplePipelineTest(unittest.TestCase):
         manifest = {
             "schemaVersion": 1,
             "inputFiles": [
-                {"bucket": "assets", "key": "models/a #1.obj", "versionId": "v1"},
+                {"bucket": "assets", "key": "models/a #1.obj", "relativePath": "/models/a #1.obj", "versionId": "v1"},
                 {"bucket": "assets", "key": "models/b.obj"},
             ],
             "outputs": {"bucket": "runs", "files": "run/outputs/files/"},
@@ -49,8 +49,38 @@ class SamplePipelineTest(unittest.TestCase):
         self.client.get_object.assert_called_once_with(Bucket="runs", Key="run/manifest.json")
         self.client.copy.assert_called_once_with(
             {"Bucket": "assets", "Key": "models/a #1.obj", "VersionId": "v1"},
-            "runs", "run/outputs/files/a #1.obj"
+            "runs", "run/outputs/files/models/a #1.obj"
         )
+
+    def test_folder_keeps_relative_path_and_excludes_nested_assets_and_generated_files(self):
+        entry = {
+            "bucket": "assets", "key": "a/scans/", "relativePath": "/scans/",
+            "excludeLocations": ["a/scans/b/", "a/scans/other.obj"],
+        }
+        self.copy_folder(entry, ["", "b/", "b/hidden.obj", "other.obj", "other.obj/hidden",
+                                 "other.obj.previewFile.png", "preview.previewFile.jpg",
+                                 "sub/", "sub/keep.obj", "other.obj.bak", "bc/data"])
+        self.assertEqual(
+            [call.args[2] for call in self.client.copy.call_args_list],
+            ["run/files/scans/sub/keep.obj", "run/files/scans/other.obj.bak", "run/files/scans/bc/data"],
+        )
+
+    def test_whole_asset_does_not_flatten_or_include_excluded_files(self):
+        entry = {"bucket": "assets", "key": "a/", "relativePath": "/",
+                 "excludeLocations": ["a/private/", "a/shared//"]}
+        self.copy_folder(entry, ["private/excluded", "shared//excluded", "shared/item"])
+        self.client.copy.assert_called_once_with(
+            {"Bucket": "assets", "Key": "a/shared/item"}, "runs", "run/files/shared/item"
+        )
+
+    def copy_folder(self, entry, suffixes):
+        self.bucket.objects.filter.return_value = [
+            SimpleNamespace(key=entry["key"] + suffix) for suffix in suffixes
+        ]
+        manifest = {"inputFiles": [entry], "outputs": {"bucket": "runs", "files": "run/files/"}}
+        self.client.get_object.return_value = {"Body": io.BytesIO(json.dumps(manifest).encode())}
+        self.handler({"body": {"inputManifestS3Location": "s3://runs/run/manifest.json"}}, None)
+        self.bucket.objects.filter.assert_called_once_with(Prefix=entry["key"])
 
     def test_empty_manifest_does_not_fall_back_to_inline_paths(self):
         self.client.get_object.return_value = {"Body": io.BytesIO(b'{"inputFiles": []}')}

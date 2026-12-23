@@ -28,23 +28,31 @@ def split_s3_uri(uri):
     return bucket, key
 
 
-def write_input_output(input_bucket, input_key, output_bucket, output_key, version_id=None):
+def write_input_output(input_bucket, input_key, output_bucket, output_key, version_id=None,
+                       relative_path=None, exclude_locations=None):
     if not all((input_bucket, input_key, output_bucket, output_key)):
         raise ValueError("Missing input file or output location")
     if not output_key.endswith("/"):
         output_key += "/"
 
+    relative_path = (relative_path or "").removeprefix("/")
     if input_key.endswith("/"):
+        if relative_path and not relative_path.endswith("/"):
+            relative_path += "/"
         for obj in s3.Bucket(input_bucket).objects.filter(Prefix=input_key):
+            if obj.key.endswith("/") or ".previewFile." in obj.key:
+                continue
+            if any(obj.key == location or obj.key.startswith(location if location.endswith("/") else location + "/")
+                   for location in exclude_locations or ()):
+                continue
             relative_key = obj.key[len(input_key):]
-            if relative_key:
-                s3_client.copy({"Bucket": input_bucket, "Key": obj.key},
-                               output_bucket, output_key + relative_key)
+            s3_client.copy({"Bucket": input_bucket, "Key": obj.key},
+                           output_bucket, output_key + relative_path + relative_key)
     else:
         source = {"Bucket": input_bucket, "Key": input_key}
         if version_id:
             source["VersionId"] = version_id
-        s3_client.copy(source, output_bucket, output_key + input_key.rsplit("/", 1)[-1])
+        s3_client.copy(source, output_bucket, output_key + (relative_path or input_key.rsplit("/", 1)[-1]))
 
 
 def lambda_handler(event, context):
@@ -84,7 +92,8 @@ def lambda_handler(event, context):
         first = manifest["inputFiles"][0]
         outputs = manifest["outputs"]
         write_input_output(first["bucket"], first["key"], outputs["bucket"], outputs["files"],
-                           first.get("versionId"))
+                           first.get("versionId"), relative_path=first.get("relativePath"),
+                           exclude_locations=first.get("excludeLocations"))
     else:
         # Before v2.6 the task supplied both paths inline.
         write_input_output(*split_s3_uri(data["inputS3AssetFilePath"]),
