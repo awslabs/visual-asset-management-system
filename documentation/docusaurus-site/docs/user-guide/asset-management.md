@@ -372,6 +372,8 @@ For distributable assets, you can generate shareable download URLs:
 
 ![Share files modal for generating presigned URLs](/img/share_files_modal_20261109_v2.7.png)
 
+**Download Folder** writes the folder's files into a folder on your computer. In Chrome and Edge, each file streams straight into its file, and a dropped connection or an expired download link is picked up where it stopped instead of starting the file again. If the file changed in the bucket while it downloaded, that file starts again from the beginning. Other browsers, and asset buckets that were not created by VAMS and do not allow `Range` and `If-Match` in their CORS rules, download each file whole as before. Nothing changes in how you use the page.
+
 Large uploads and downloads can be faster when your administrator has turned on Amazon S3 Transfer Acceleration for the asset bucket. Nothing changes in how you use VAMS.
 
 ### Downloading a Folder

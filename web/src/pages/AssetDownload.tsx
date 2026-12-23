@@ -1,5 +1,10 @@
 import { useLocation, useNavigate } from "react-router";
 import { downloadAsset, fetchAsset } from "../services/APIService";
+import {
+    RangeDownloadUnsupportedError,
+    isRangeDownloadSupported,
+    rangeDownload,
+} from "../utils/rangeDownload";
 import { generateBulkDownloadUrlMap } from "../services/FileOperationsService";
 import { FileTree } from "../components/filemanager/types/FileManagerTypes";
 import { FileUploadTable, FileUploadTableItem } from "./AssetUpload/FileUploadTable";
@@ -137,6 +142,9 @@ const describeDownloadError = (error: unknown): string => {
     return "the file could not be downloaded";
 };
 
+// Streaming Range download needs the File System Access API (feature detection, no UA sniffing)
+const rangeDownloadAllowed = (): boolean => isRangeDownloadSupported();
+
 // Download a single file
 const downloadSingleFile = async (
     assetId: string,
@@ -159,13 +167,8 @@ const downloadSingleFile = async (
                 payload: { relativePath: file.relativePath, status: "In Progress" },
             });
 
-            // Use the bulk-prefetched URL on the first attempt; retries (and
-            // files without a prefetched URL) request a fresh one per file
-            let downloadUrl: string;
-            if (prefetchedUrl && retries === 0) {
-                downloadUrl = prefetchedUrl;
-            } else {
-                // Get download URL — use assetVersionId if provided, otherwise fall back to versionId
+            // Requests a presigned URL from the API. The streaming path calls it again when a link expires.
+            const requestUrl = async (): Promise<string> => {
                 const response = await downloadAsset({
                     databaseId,
                     assetId,
@@ -188,61 +191,100 @@ const downloadSingleFile = async (
                         ? new PermanentDownloadRefusal(`API Error: ${response[1]}`)
                         : new Error(`API Error: ${response[1]}`);
                 }
-                downloadUrl = response[1];
+                return response[1];
+            };
+
+            // Use the bulk-prefetched URL on the first attempt; retries (and
+            // files without a prefetched URL) request a fresh one per file
+            const downloadUrl: string =
+                prefetchedUrl && retries === 0 ? prefetchedUrl : await requestUrl();
+
+            // The target file handle, creating the folders of the path in keep-paths mode
+            const openTargetHandle = async () => {
+                let fileName: string;
+                let fileDirectoryHandle: any;
+                if (flattenHierarchy) {
+                    fileName = file.name;
+                    fileDirectoryHandle = directoryHandle;
+                } else {
+                    const pathParts = file.relativePath.split("/");
+                    fileName = pathParts.pop() || file.name;
+                    const directoryPath = pathParts.join("/");
+                    fileDirectoryHandle = directoryPath
+                        ? await createDirectoryStructure(directoryHandle, directoryPath)
+                        : directoryHandle;
+                }
+                return fileDirectoryHandle.getFileHandle(fileName, { create: true });
+            };
+            let firstUrl: string | undefined = downloadUrl;
+
+            // Chromium streams to the file handle with Range and If-Match and resumes a dropped
+            // connection (#2938). A bucket that refuses them, or another engine, keeps the whole-file
+            // download below.
+            let streamedSize: number | undefined;
+            if (rangeDownloadAllowed()) {
+                const fileHandle = await openTargetHandle();
+                const writable = await fileHandle.createWritable();
+                try {
+                    streamedSize = await rangeDownload({
+                        getUrl: async () => {
+                            if (firstUrl) {
+                                const u = firstUrl;
+                                firstUrl = undefined;
+                                return u;
+                            }
+                            return requestUrl();
+                        },
+                        writable,
+                        onProgress: (loaded, total) =>
+                            dispatch({
+                                type: "UPDATE_PROGRESS",
+                                payload: {
+                                    status: "In Progress",
+                                    relativePath: file.relativePath,
+                                    progress: loaded,
+                                    loaded,
+                                    total,
+                                },
+                            }),
+                    });
+                } catch (error) {
+                    if (!(error instanceof RangeDownloadUnsupportedError)) throw error;
+                    // Nothing was written; the writable was aborted. Use the whole-file download.
+                    firstUrl = downloadUrl;
+                }
             }
 
-            // Download the file
-            const responseFile = await axios({
-                url: downloadUrl,
-                method: "GET",
-                responseType: "blob",
-                onDownloadProgress: (progressEvent) => {
-                    // Only update progress if we have valid progress data
-                    if (progressEvent.total && progressEvent.loaded !== undefined) {
-                        dispatch({
-                            type: "UPDATE_PROGRESS",
-                            payload: {
-                                status: "In Progress",
-                                relativePath: file.relativePath,
-                                progress: progressEvent.loaded,
-                                loaded: progressEvent.loaded,
-                                total: progressEvent.total,
-                            },
-                        });
-                    }
-                },
-            });
-
-            // Handle path based on flatten mode
-            let fileName: string;
-            let fileDirectoryHandle: any;
-
-            if (flattenHierarchy) {
-                // Flatten mode: use only the filename, ignore directory structure
-                fileName = file.name;
-                fileDirectoryHandle = directoryHandle;
-            } else {
-                // Preserve mode: maintain original directory structure
-                const pathParts = file.relativePath.split("/");
-                fileName = pathParts.pop() || file.name;
-                const directoryPath = pathParts.join("/");
-
-                // Create directory structure if needed
-                fileDirectoryHandle = directoryPath
-                    ? await createDirectoryStructure(directoryHandle, directoryPath)
-                    : directoryHandle;
+            if (streamedSize === undefined) {
+                const responseFile = await axios({
+                    url: downloadUrl,
+                    method: "GET",
+                    responseType: "blob",
+                    onDownloadProgress: (progressEvent) => {
+                        // Only update progress if we have valid progress data
+                        if (progressEvent.total && progressEvent.loaded !== undefined) {
+                            dispatch({
+                                type: "UPDATE_PROGRESS",
+                                payload: {
+                                    status: "In Progress",
+                                    relativePath: file.relativePath,
+                                    progress: progressEvent.loaded,
+                                    loaded: progressEvent.loaded,
+                                    total: progressEvent.total,
+                                },
+                            });
+                        }
+                    },
+                });
+                const fileHandle = await openTargetHandle();
+                const writable = await fileHandle.createWritable();
+                await writable.write(responseFile.data);
+                await writable.close();
+                streamedSize = responseFile.data.size;
             }
-
-            // Get file handle and writable
-            const fileHandle = await fileDirectoryHandle.getFileHandle(fileName, { create: true });
-            const writable = await fileHandle.createWritable();
-
-            // Write the file and close
-            await writable.write(responseFile.data);
-            await writable.close();
 
             // Update status to "Completed" with 100% progress
-            const fileSize = responseFile.data.size;
+            const fileSize = streamedSize;
             console.log(
                 `File ${file.relativePath} downloaded successfully, size: ${fileSize} bytes`
             );
