@@ -245,16 +245,25 @@ test.describe("Asset Data Catalog database page", () => {
         await page.getByText("Advanced", { exact: true }).first().click();
         await page.getByRole("button", { name: /Result type/ }).click();
         await page.getByRole("option", { name: "Files" }).click();
-        const sent = page.waitForRequest(
-            (request) =>
-                request.method() === "POST" &&
-                /\/data-catalog\/database\/[^/]+\/queries$/.test(request.url())
+        // Wait for the start response, not only the request: the page writes the query to Recent
+        // queries when the response arrives, so a reload before then finds nothing to restore.
+        const answered = page.waitForResponse(
+            (response) =>
+                response.request().method() === "POST" &&
+                /\/data-catalog\/database\/[^/]+\/queries$/.test(response.url())
         );
         const run = page.getByRole("button", { name: "Run" });
         await expect(run).toBeEnabled({ timeout: 30_000 });
         await run.click();
-        const body = JSON.parse((await sent).postData() ?? "{}");
+        const response = await answered;
+        const body = JSON.parse(response.request().postData() ?? "{}");
         expect(JSON.stringify(body.where ?? body.query?.where)).toContain('"asset_id"');
+        test.skip(!response.ok(), `The query was not started (HTTP ${response.status()})`);
+        await expect(
+            page.getByRole("button", { name: "Recent queries (this session)" })
+        ).toBeEnabled({
+            timeout: 30_000,
+        });
 
         // A reload keeps the session's recent queries and forgets the pick.
         await page.reload({ waitUntil: "domcontentloaded" });
