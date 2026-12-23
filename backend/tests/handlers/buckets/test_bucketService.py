@@ -301,6 +301,24 @@ class TestGet:
             status, body = call(event("GET", f"/buckets/{RUNTIME_ID}", RUNTIME_ID))
         assert status == 200
         assert body["bucketId"] == RUNTIME_ID and body["validation"]["current"] is True
+        assert body["permissions"] == {"update": True, "validate": True, "delete": True}
+        assert body["deleteAction"] == "remove"
+
+    def test_the_answer_carries_the_callers_allowed_actions_on_the_registration(self):
+        # A role that may read and delete the registration but not change it.
+        rules = allow_all()
+        rules[("bucket", "PUT")] = lambda obj: False
+        with world(service, RuleEnforcer(rules)) as (call, doubles, _audit):
+            doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
+                RUNTIME_ID, "team-data", "projects/", source="runtime", status="disabled",
+                activatedAt="2026-02-02T00:00:00+00:00"))
+            status, body = call(event("GET", f"/buckets/{RUNTIME_ID}", RUNTIME_ID))
+            refused = call(event("PUT", f"/buckets/{RUNTIME_ID}", RUNTIME_ID, body={"description": "x"}))
+        assert status == 200
+        assert body["permissions"] == {"update": False, "validate": False, "delete": True}
+        assert body["deleteAction"] == "disconnect"
+        # Advisory: the route still decides the call the same way.
+        assert refused[0] == 403
 
     def test_unreadable_and_missing_answer_the_same(self):
         rules = allow_all()

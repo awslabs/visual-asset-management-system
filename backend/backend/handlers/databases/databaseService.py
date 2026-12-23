@@ -18,6 +18,7 @@ from common.bucketRegistrations import (
     RESERVED_DATABASE_ID_MESSAGE,
     bucket_authorization_object,
     bucket_listing_fields,
+    bucket_row_permissions,
     choosable_registration,
     database_id_reserved_on,
     layout_of,
@@ -28,6 +29,7 @@ from common.bucketRegistrations import (
     registration_source,
     registration_state,
 )
+from common.runtimeBucketEvents import runtime_registration_enabled
 from handlers.auth import request_to_claims
 from common.auth.apiEvent import normalize_event
 from handlers.authz import CasbinEnforcer
@@ -722,7 +724,12 @@ def get_buckets(query_params, claims_and_roles=None):
                     and casbin_enforcer.enforce(bucket_authorization_object(deserialized_document), "GET")):
                 continue
 
-            bucket_model = BucketModel(**bucket_listing_fields(deserialized_document))
+            # The caller's allowed actions on the row, computed server-side by the run-time routes' own
+            # Tier 2 decisions (deny by default; advisory, each route still decides its call).
+            bucket_model = BucketModel(
+                **bucket_listing_fields(deserialized_document),
+                permissions=bucket_row_permissions(casbin_enforcer, deserialized_document,
+                                                   runtime_registration_enabled()))
             items.append(bucket_model)
 
         # Build response with nextToken

@@ -121,4 +121,7 @@ class TestBucketsListingIsAccelerated:
             "adoptedAt": None,
             "retiredAt": None,
             "transitions": [],
+            # A configuration row: the run-time routes refuse it, so no delete outcome and no action (#1735)
+            "deleteAction": None,
+            "permissions": {"update": False, "validate": False, "delete": False},
         }

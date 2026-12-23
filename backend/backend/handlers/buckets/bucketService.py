@@ -59,7 +59,9 @@ from common.bucketRegistrations import (
     STATE_PENDING,
     bucket_authorization_object,
     bucket_listing_fields,
+    bucket_row_permissions,
     database_id_reserved_on,
+    ever_active,
     is_retired,
     layout_of,
     location_prefix,
@@ -343,8 +345,11 @@ def _validation_answer(row: Dict[str, Any]) -> Optional[BucketValidationModel]:
     )
 
 
-def _detail(row: Dict[str, Any]) -> BucketDetailModel:
-    return BucketDetailModel(**bucket_listing_fields(row), validation=_validation_answer(row))
+def _detail(row: Dict[str, Any], enforcer: CasbinEnforcer) -> BucketDetailModel:
+    """A registration answer: the listing fields, the latest validation and the caller's allowed actions
+    on it (these routes exist only with run-time registration on)."""
+    return BucketDetailModel(**bucket_listing_fields(row), validation=_validation_answer(row),
+                             permissions=bucket_row_permissions(enforcer, row, True))
 
 
 def _validation_enables(row: Dict[str, Any]) -> bool:
@@ -361,12 +366,6 @@ def _validation_enables(row: Dict[str, Any]) -> bool:
     if finished.tzinfo is None:
         finished = finished.replace(tzinfo=timezone.utc)
     return datetime.now(timezone.utc) - finished <= VALIDATION_VALID_FOR
-
-
-def _ever_active(row: Dict[str, Any]) -> bool:
-    """Whether the registration ever answered lookups: enabled once at run time, or a configuration row
-    brought back (its assets and databases name it)."""
-    return bool(row.get("activatedAt") or row.get("revivedFrom") or row.get("adoptedAt"))
 
 
 def _runtime_condition(row: Dict[str, Any]):
@@ -474,7 +473,7 @@ def _registration_for_route(event: Dict[str, Any], enforcer: CasbinEnforcer, act
 def get_bucket(event, enforcer):
     row = _registration_for_route(event, enforcer, "GET")
     log_action(event, "bucketGet", entity_type="bucket", entity_id=row["bucketId"])
-    return success(body=_detail(row).dict())
+    return success(body=_detail(row, enforcer).dict())
 
 
 def register_bucket(event, enforcer, claims_and_roles):
@@ -546,7 +545,7 @@ def register_bucket(event, enforcer, claims_and_roles):
                details={"rulesReconcileRequested": reconciled})
     answer = RegisterBucketResponseModel(
         message="Bucket registration brought back as pending" if revived else "Bucket registered as pending",
-        revived=revived, bucket=_detail(primary), nextSteps=NEXT_STEPS)
+        revived=revived, bucket=_detail(primary, enforcer), nextSteps=NEXT_STEPS)
     return success(status_code=200 if revived else 201, body=answer.dict())
 
 
@@ -801,7 +800,7 @@ def update_bucket(event, enforcer, claims_and_roles):
         previous[REGISTRATION_STATUS_FIELD] = current
         changes[REGISTRATION_STATUS_FIELD] = target
     if not sets and not removes:
-        return success(body=UpdateBucketResponseModel(message="No change", bucket=_detail(row)).dict())
+        return success(body=UpdateBucketResponseModel(message="No change", bucket=_detail(row, enforcer)).dict())
     sets["modifiedAt"] = at
     sets["modifiedBy"] = user_id
 
@@ -816,7 +815,7 @@ def update_bucket(event, enforcer, claims_and_roles):
     log_action(event, "bucketUpdate", entity_type="bucket", entity_id=row["bucketId"],
                changes=changes, previous=previous, details=details or None)
     return success(body=UpdateBucketResponseModel(message="Bucket registration updated",
-                                                  bucket=_detail(updated)).dict())
+                                                  bucket=_detail(updated, enforcer)).dict())
 
 
 def _update_entry(member: Dict[str, Any], sets: Dict[str, Any], removes: List[str], transition: bool,
@@ -859,7 +858,7 @@ def delete_bucket(event, enforcer, claims_and_roles):
     at = _now()
 
     entries = []
-    if not any(_ever_active(member) for member in group):
+    if not any(ever_active(member) for member in group):
         # Nothing ever named this registration (a database or asset can only use an active one), so
         # its rows go.
         for member in group:

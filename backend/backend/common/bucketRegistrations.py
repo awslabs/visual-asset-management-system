@@ -198,6 +198,44 @@ def bucket_authorization_object(row: Optional[Dict[str, Any]]) -> Dict[str, Any]
     }
 
 
+# What DELETE /buckets/{bucketId} does to a run-time registration: a registration nothing ever named is
+# removed (its rows deleted), one that was ever active is disconnected (its rows kept).
+DELETE_ACTION_REMOVE = "remove"
+DELETE_ACTION_DISCONNECT = "disconnect"
+
+
+def ever_active(row: Optional[Dict[str, Any]]) -> bool:
+    """Whether the registration ever answered lookups: enabled once at run time, or a configuration row
+    brought back (its assets and databases name it)."""
+    row = row or {}
+    return bool(row.get("activatedAt") or row.get("revivedFrom") or row.get("adoptedAt"))
+
+
+def delete_action(row: Optional[Dict[str, Any]]) -> Optional[str]:
+    """What a DELETE of the registration does (`DELETE_ACTION_REMOVE` or `DELETE_ACTION_DISCONNECT`), by
+    the rule the route applies; None for a row the route refuses whatever its state (a configuration row,
+    a disconnected one)."""
+    if registration_source(row) != SOURCE_RUNTIME or is_retired(row):
+        return None
+    return DELETE_ACTION_DISCONNECT if ever_active(row) else DELETE_ACTION_REMOVE
+
+
+def bucket_row_permissions(enforcer: Any, row: Optional[Dict[str, Any]], routes_enabled: bool) -> Dict[str, bool]:
+    """The caller's allowed actions on one registration, computed server-side so a client shows only the
+    controls the API would accept: `update` and `validate` (the routes' Tier 2 `bucket` PUT) and `delete`
+    (`bucket` DELETE), decided on the row as the routes decide it. Deny by default: all false for a
+    configuration row (the routes refuse it), without the run-time routes (`routes_enabled` false) and
+    without an enforcer. Advisory: each route still decides its own call, on every row of the location
+    and on the row's state. Each refused decision writes the authorization audit record."""
+    denied = {"update": False, "validate": False, "delete": False}
+    if not routes_enabled or enforcer is None or registration_source(row) != SOURCE_RUNTIME:
+        return denied
+    obj = bucket_authorization_object(row)
+    may_put = enforcer.enforce(obj, "PUT") is True
+    may_delete = enforcer.enforce(obj, "DELETE") is True
+    return {"update": may_put, "validate": may_put, "delete": may_delete}
+
+
 def choosable_registration(rows: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The row of a `bucketId` a database may be put on: the first active one, or None when the id has
     no row or every row is retired (or, for a runtime registration, not active)."""
@@ -326,4 +364,5 @@ def bucket_listing_fields(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "retiredAt": row.get("retiredAt") or None,
         "transitions": [dict(entry) for entry in transitions[:MAX_TRANSITIONS]]
         if isinstance(transitions, list) else [],
+        "deleteAction": delete_action(row),
     }

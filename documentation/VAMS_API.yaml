@@ -20120,6 +20120,22 @@ components:
                     description: "The latest changes of the registration's kind or state, newest first."
                     items:
                         $ref: "#/components/schemas/bucketTransition"
+                deleteAction:
+                    type: string
+                    nullable: true
+                    enum: [remove, disconnect, null]
+                    description: "What DELETE /buckets/{bucketId} does to a run-time registration: remove (it was never active, so its rows are deleted) or disconnect (it was active, or a configuration registration brought back, so its rows stay). Null for a configuration row and a disconnected one, which the route refuses. Advisory: the DELETE response's action says what was done."
+                permissions:
+                    type: object
+                    nullable: true
+                    description: "Advisory, for a client that shows only the controls the API would accept: your role's allowed actions on the registration, decided on the server by the run-time routes' own `bucket` checks (update and validate: PUT, delete: DELETE). Deny by default: all false on a configuration row and when run-time registration is off. Answered by GET /buckets and the /buckets/{bucketId} routes; each route still decides its own call, on every row of the location and on the registration's state."
+                    properties:
+                        update:
+                            type: boolean
+                        validate:
+                            type: boolean
+                        delete:
+                            type: boolean
             required:
                 - bucketId
                 - bucketName

@@ -61,7 +61,11 @@ const STATIC_ROW = {
     assetLayout: "{assetId}",
     defaultSyncDatabaseId: "default",
     transitions: [],
+    deleteAction: null,
+    permissions: { update: false, validate: false, delete: false },
 };
+/** The per-row decisions GET /buckets answers to a role that may take every action. */
+const ALL_ALLOWED = { update: true, validate: true, delete: true };
 const PENDING_ROW = {
     bucketId: "bbbbbbbb-2222-4222-8222-222222222222",
     bucketName: "scans",
@@ -73,6 +77,8 @@ const PENDING_ROW = {
     defaultSyncDatabaseId: "lidar",
     registeredAt: "2027-01-05T09:00:00Z",
     transitions: [],
+    deleteAction: "remove",
+    permissions: ALL_ALLOWED,
 };
 const DISABLED_ROW = {
     ...PENDING_ROW,
@@ -81,6 +87,7 @@ const DISABLED_ROW = {
     baseAssetsPrefix: "/",
     status: "disabled",
     activatedAt: "2027-01-06T09:00:00Z",
+    deleteAction: "disconnect",
 };
 
 const renderPage = (featuresEnabled: string[]) =>
@@ -155,6 +162,34 @@ describe("Bucket Management list", () => {
             "aria-disabled",
             "true"
         );
+    });
+
+    it("shows a restricted role only the actions the API allows on each row", async () => {
+        // A read-only role: the API lists the rows and allows no action on them.
+        const NONE = { update: false, validate: false, delete: false };
+        api.fetchBucketRegistrations.mockResolvedValue([
+            true,
+            {
+                Items: [
+                    { ...PENDING_ROW, permissions: NONE },
+                    { ...DISABLED_ROW, permissions: { ...NONE, delete: true } },
+                    // A row answered without per-row decisions offers nothing either.
+                    {
+                        ...PENDING_ROW,
+                        bucketId: "dddddddd-4444-4444-8444-444444444444",
+                        bucketName: "drafts",
+                        permissions: undefined,
+                    },
+                ],
+            },
+        ]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        expect(screen.queryByLabelText("Actions for scans/lidar/")).not.toBeInTheDocument();
+        expect(screen.queryByLabelText("Actions for drafts/lidar/")).not.toBeInTheDocument();
+        await openActionsFor(user, "photos/");
+        expect(menuLabels()).toEqual(["Delete"]);
     });
 
     it("hides a row action only when the API's per-row decision refuses it", async () => {

@@ -233,7 +233,7 @@ backend/
 │   │   ├── assetLocationConversion.py              # A v2.6 to v2.7 move's record on the asset row and the
 │   │   │                                           #   delete of the old versions it left outside the
 │   │   │                                           #   location (legacy, with the single-file rules)
-│   │   ├── bucketRegistrations.py                  # A bucket registration row's state: disconnected (stored retired), require_connected, bucket_status, duplicateOfBucketId, source
+│   │   ├── bucketRegistrations.py                  # A bucket registration row's state: disconnected (stored retired), require_connected, bucket_status, duplicateOfBucketId, source; delete_action and bucket_row_permissions (the advisory per-row `deleteAction` and `permissions` of every bucket answer)
 │   │   │                                           #   (registration_state, active_registrations, primary_registrations,
 │   │   │                                           #   same_registration, find_registration, location_registration,
 │   │   │                                           #   bucket_authorization_object)

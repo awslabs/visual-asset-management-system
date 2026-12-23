@@ -134,7 +134,7 @@ export const EditBucketModal: React.FC<BucketModalProps> = ({ bucket, onDismiss,
 
 /**
  * Delete a run-time registration. The user types the bucket name to confirm; the dialog says, from
- * the row's state as the API answered it, whether the registration is removed or disconnected.
+ * the row's `deleteAction` as the API answered it, whether the registration is removed or disconnected.
  */
 export const DeleteBucketModal: React.FC<BucketModalProps> = ({ bucket, onDismiss, onDone }) => {
     const [typed, setTyped] = useState("");
@@ -203,7 +203,9 @@ export const DeleteBucketModal: React.FC<BucketModalProps> = ({ bucket, onDismis
                 <Box variant="p" data-testid="delete-bucket-outcome">
                     {outcome === "disconnected"
                         ? `This registration was enabled before, so it is disconnected, not removed: it keeps its ID, and its ${Synonyms.databases} and ${Synonyms.assets} stay but cannot read or write files until the same bucket and prefix are registered again. Nothing in Amazon S3 changes.`
-                        : `This registration was never enabled, so it is removed. Nothing in Amazon S3 changes.`}
+                        : outcome === "removed"
+                        ? `This registration was never enabled, so it is removed. Nothing in Amazon S3 changes.`
+                        : `A registration that was never enabled is removed; one that was enabled before is disconnected and keeps its ID. Nothing in Amazon S3 changes.`}
                 </Box>
                 <Box variant="p" color="text-body-secondary">
                     The bucket policy statements you added for VAMS stay until you remove them.

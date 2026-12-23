@@ -5,9 +5,9 @@
 
 /**
  * The Bucket Management page's rules, as pure functions the page and its tests share. Nothing here
- * decides a permission: an action is offered from the deployment's feature switches and the API's
- * route listing, a row's state as the API answered it, and the per-row `permissions` when the API
- * sends them. The API still authorizes every call, and its refusal (403, 409) is shown as it answers.
+ * decides a permission: an action is offered from the deployment's feature switches, the API's
+ * route listing, the per-row `permissions` the API answers and the row's state as the API answered
+ * it. The API still authorizes every call, and its refusal (403, 409) is shown as it answers.
  */
 
 import { featuresEnabled } from "../../common/constants/featuresEnabled";
@@ -58,7 +58,7 @@ export interface BucketValidation {
     checks?: BucketValidationCheck[];
 }
 
-/** The caller's allowed actions on one row, when the API computes them. */
+/** The caller's allowed actions on one row (`update`, `validate`, `delete`), as the API computes them. */
 export interface BucketRowPermissions {
     [permission: string]: boolean | undefined;
 }
@@ -87,6 +87,8 @@ export interface BucketRegistration {
     adoptedAt?: string | null;
     retiredAt?: string | null;
     transitions?: BucketTransition[];
+    /** What a delete does, as the API answers it: `remove` (never enabled) or `disconnect`. */
+    deleteAction?: string | null;
     permissions?: BucketRowPermissions;
     validation?: BucketValidation | null;
 }
@@ -148,16 +150,15 @@ export const historyLine = (row: BucketRegistration): string | null => {
 };
 
 /**
- * What `DELETE` does to the row, from its state as the API answered it: a registration
- * that ever answered lookups (enabled once, adopted, or a configuration row brought back) is
- * disconnected and keeps its ID; one that never did is removed.
+ * What `DELETE` does to the row, as the API answers it in `deleteAction`: `disconnected` (it keeps
+ * its ID) or `removed`; undefined when the API sent no answer, and the dialog then names both.
  */
-export const deleteOutcome = (row: BucketRegistration): "removed" | "disconnected" => {
-    if (row.activatedAt || row.adoptedAt) return "disconnected";
-    const fromConfiguration = (row.transitions ?? []).some((transition) =>
-        String(transition?.from ?? "").startsWith(`${SOURCE_STATIC}:`)
-    );
-    return fromConfiguration ? "disconnected" : "removed";
+export const deleteOutcome = (
+    row: Pick<BucketRegistration, "deleteAction">
+): "removed" | "disconnected" | undefined => {
+    if (row.deleteAction === "disconnect") return "disconnected";
+    if (row.deleteAction === "remove") return "removed";
+    return undefined;
 };
 
 /** The KMS key id (the ARN's last segment), for a narrow column; the full ARN is its title. */
@@ -168,10 +169,10 @@ export const kmsKeyId = (arn: string | null | undefined): string | null => {
 };
 
 /**
- * The strict per-row reader. `permissions` is the API's per-row decision: when the
- * row carries it, only an explicit `true` allows the action, and a value that is not a plain object
- * allows nothing. A row without `permissions` carries no per-row decision, so it hides nothing and
- * the route listing and the API decide. The page never derives a permission itself.
+ * The strict per-row reader. `permissions` is the API's per-row decision: only an explicit `true`
+ * allows the action. A row without `permissions`, a value that is not a plain object and a missing
+ * key allow nothing, so an action shows only where the API said it would accept it. The page never
+ * derives a permission itself.
  */
 export const bucketRowAllows = (
     row: Pick<BucketRegistration, "permissions"> | null | undefined,
@@ -179,8 +180,9 @@ export const bucketRowAllows = (
 ): boolean => {
     if (!row) return false;
     const permissions = (row as { permissions?: unknown }).permissions;
-    if (permissions === undefined || permissions === null) return true;
-    if (typeof permissions !== "object" || Array.isArray(permissions)) return false;
+    if (typeof permissions !== "object" || permissions === null || Array.isArray(permissions)) {
+        return false;
+    }
     return (permissions as BucketRowPermissions)[permission] === true;
 };
 
@@ -193,7 +195,7 @@ export interface BucketActionDefinition<Id extends string = BucketActionId> {
     featuresEnabledRestriction: string[];
     /** The route the action calls; the API's route listing must allow it. */
     requiresApiRoute: { method: string; path: string };
-    /** The key of the row's `permissions` that decides it, when the API sends them. */
+    /** The key of the row's `permissions` that decides it. */
     permission: string;
     deniedReason: string;
 }
@@ -312,8 +314,7 @@ export interface RowActionState {
 
 /**
  * The actions a row's menu lists: those whose feature switches are on and that the row's per-row
- * decision (when the API sent one) does not refuse, each greyed with the route listing's or the
- * state's reason.
+ * decision allows, each greyed with the route listing's or the state's reason.
  */
 export const rowActionStates = (
     row: BucketRegistration,

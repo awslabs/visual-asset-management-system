@@ -19,6 +19,8 @@ A run-time registration moves through these states:
 4. `bucket disable` turns it `disabled`, and `bucket enable` turns it back on.
 5. `bucket delete` deletes a `pending` or `disabled` registration: one that was never active is **removed**; one that was active is **disconnected** (kept, so its databases and assets still resolve).
 
+A location stored as two rows (an earlier release wrote a second row when only the prefix's spelling changed; `Duplicate Of:` names the first) is one registration: `bucket update`, `enable`, `disable`, `validate` and `delete` act on every row of it, whichever of its `bucketId`s you give, and need your role's permission on every row (otherwise `Not Authorized`, 403).
+
 Every command below takes `--json-output`; the JSON is the API response unchanged (`bucket validate --wait` adds the run's `validation`).
 
 ---
@@ -40,7 +42,7 @@ vamscli bucket list [OPTIONS]
 | `--show-inactive`  | Flag    | No       | List every registration your role may read, whatever its status: also `pending`, `disabled` and `disconnected` ones |
 | `--json-output`    | Flag    | No       | Output raw JSON response                                                                                            |
 
-Without `--show-inactive` only `active` registrations are listed. The paging works as for [`database list-buckets`](database.md#database-list-buckets), which lists the same rows; `bucket list` adds the fallback database (`defaultSyncDatabaseId`), whether synced objects are tagged, the description, the times a registration was registered, first enabled, adopted by the deployment or disconnected, and its latest change (`transitions`). This command works whether or not run-time registration is on.
+Without `--show-inactive` only `active` registrations are listed. The paging works as for [`database list-buckets`](database.md#database-list-buckets), which lists the same rows; `bucket list` adds the fallback database (`defaultSyncDatabaseId`), whether synced objects are tagged, the description, the times a registration was registered, first enabled, adopted by the deployment or disconnected, and its latest change (`transitions`). Each row also shows its KMS key (`KMS Key:`, `bucketKmsKeyArn`) and, on a second row of a location, the row it duplicates (`Duplicate Of:`, `duplicateOfBucketId`). `--json-output` also carries what a delete would do (`deleteAction`: `remove` or `disconnect`) and your role's allowed actions on the row (`permissions`: `update`, `validate`, `delete`), which the API decides and still checks on each request. This command works whether or not run-time registration is on.
 
 ```bash
 vamscli bucket list
@@ -64,7 +66,7 @@ vamscli bucket get [OPTIONS]
 | `-b`, `--bucket-id` | TEXT | Yes      | The registration's `bucketId` (from `bucket list --show-inactive`) |
 | `--json-output`     | Flag | No       | Output raw JSON response                                           |
 
-The validation part shows the run ID, its state (`running`, `passed` or `failed`), when it started and finished, and each check with its result (`✓` pass, `✗` fail, `!` warn) and reason. `Current: No` means the registration's settings changed after the run, so the run no longer enables it. Works for registrations of both sources.
+The validation part shows the run ID, its state (`running`, `passed` or `failed`), when it started and finished, and each check with its result (`✓` pass, `✗` fail, `!` warn) and reason. `Current: No` means the registration's settings changed after the run, so the run no longer enables it. The output also shows `KMS Key:` and, on a second row of a location, `Duplicate Of:`; `--json-output` carries `deleteAction` and `permissions` as in `bucket list`. Works for registrations of both sources.
 
 ```bash
 vamscli bucket get -b a1b2c3d4-e5f6-7890-abcd-ef1234567890

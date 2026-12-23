@@ -35,12 +35,17 @@ import { changedSettings, settingsOf } from "./BucketModals";
 const ON = ["RUNTIMEBUCKETS"];
 const allowAll: RouteGate = { loading: false, failed: false, can: () => true };
 
+const ALL_ALLOWED = { update: true, validate: true, delete: true };
+
+/** A run-time row as GET /buckets answers it to a role that may take every action. */
 const runtimeRow = (patch: Partial<BucketRegistration> = {}): BucketRegistration => ({
     bucketId: "11111111-2222-4333-8444-555555555555",
     bucketName: "scans",
     baseAssetsPrefix: "lidar/",
     source: "runtime",
     status: "pending",
+    deleteAction: "remove",
+    permissions: ALL_ALLOWED,
     ...patch,
 });
 
@@ -60,11 +65,12 @@ const reasonOf = (row: BucketRegistration, id: string, routes = allowAll) =>
     rowActionStates(row, ON, routes).find((state) => state.action.id === id)?.disabledReason;
 
 describe("bucketRowAllows (the strict per-row reader)", () => {
-    it("hides nothing when the API sent no per-row decision", () => {
-        expect(bucketRowAllows(runtimeRow(), "delete")).toBe(true);
+    it("allows nothing when the API sent no per-row decision", () => {
+        expect(bucketRowAllows(runtimeRow({ permissions: undefined }), "delete")).toBe(false);
+        expect(bucketRowAllows({ permissions: null } as any, "update")).toBe(false);
     });
 
-    it("allows only an explicit true when the API sent per-row permissions", () => {
+    it("allows only an explicit true in the API's per-row permissions", () => {
         const row = runtimeRow({ permissions: { update: true, delete: false } });
         expect(bucketRowAllows(row, "update")).toBe(true);
         expect(bucketRowAllows(row, "delete")).toBe(false);
@@ -83,8 +89,21 @@ describe("rowActionStates", () => {
         expect(listed(runtimeRow(), [])).toEqual([]);
     });
 
-    it("lists every action with the switch on and no per-row decision", () => {
+    it("lists every action the API allows on the row with the switch on", () => {
         expect(listed(runtimeRow())).toEqual(["edit", "validate", "enable", "disable", "delete"]);
+    });
+
+    it("lists no action on a row the API answered without per-row permissions", () => {
+        expect(listed(runtimeRow({ permissions: undefined }))).toEqual([]);
+    });
+
+    it("lists only what a restricted role may do: a read-only role gets no action", () => {
+        expect(
+            listed(runtimeRow({ permissions: { update: false, validate: false, delete: false } }))
+        ).toEqual([]);
+        expect(
+            listed(runtimeRow({ permissions: { update: false, validate: false, delete: true } }))
+        ).toEqual(["delete"]);
     });
 
     it("drops an action only on the server's per-row decision", () => {
@@ -123,7 +142,14 @@ describe("rowActionStates", () => {
     });
 
     it("keeps a configuration row read-only", () => {
-        expect(reasonOf(staticRow(), "edit")).toBe(CONFIGURATION_ROW_TEXT);
+        // The API answers a configuration row with no action allowed.
+        expect(
+            listed(staticRow({ permissions: { update: false, validate: false, delete: false } }))
+        ).toEqual([]);
+        // A row that claimed otherwise is still greyed with the API's refusal.
+        expect(reasonOf(staticRow({ permissions: ALL_ALLOWED }), "edit")).toBe(
+            CONFIGURATION_ROW_TEXT
+        );
     });
 });
 
@@ -160,24 +186,27 @@ describe("historyLine", () => {
 });
 
 describe("deleteOutcome", () => {
-    it("removes a registration that was never enabled", () => {
-        expect(deleteOutcome(runtimeRow())).toBe("removed");
+    it("follows the API's deleteAction", () => {
+        expect(deleteOutcome(runtimeRow({ deleteAction: "remove" }))).toBe("removed");
+        expect(deleteOutcome(runtimeRow({ deleteAction: "disconnect" }))).toBe("disconnected");
     });
 
-    it("disconnects one that was enabled, adopted or brought back from the configuration", () => {
-        expect(deleteOutcome(runtimeRow({ activatedAt: "2027-01-06T00:00:00Z" }))).toBe(
-            "disconnected"
-        );
-        expect(deleteOutcome(runtimeRow({ adoptedAt: "2027-01-06T00:00:00Z" }))).toBe(
-            "disconnected"
+    it("infers nothing from the row's history when the API sent no deleteAction", () => {
+        // A revived configuration row whose `static:` transition dropped out of the list, and an
+        // enabled-before row: the page no longer guesses from the timestamps or transitions.
+        expect(deleteOutcome(runtimeRow({ deleteAction: undefined, transitions: [] }))).toBe(
+            undefined
         );
         expect(
             deleteOutcome(
-                runtimeRow({
-                    transitions: [{ from: "static:disconnected", to: "runtime:pending" }],
-                })
+                runtimeRow({ deleteAction: undefined, activatedAt: "2027-01-06T00:00:00Z" })
             )
-        ).toBe("disconnected");
+        ).toBe(undefined);
+        expect(
+            deleteOutcome(
+                runtimeRow({ deleteAction: "remove", activatedAt: "2027-01-06T00:00:00Z" })
+            )
+        ).toBe("removed");
     });
 });
 
