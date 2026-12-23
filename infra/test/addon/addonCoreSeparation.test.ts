@@ -50,6 +50,10 @@ const CORE_AND_ADDON_FILES: Array<{ core: string; addon: string }> = [
         addon: "infra/lib/nestedStacks/addon/addonDefaultRoutes.ts",
     },
     {
+        core: "backend/backend/common/auth/scopedListingChecks.py",
+        addon: "backend/backend/common/addonScopedListingChecks.py",
+    },
+    {
         core: "web/src/services/APIService.ts",
         addon: "web/src/services/addons/physnaAPIService.ts",
     },
@@ -99,6 +103,11 @@ const CORE_AND_ADDON_FILES: Array<{ core: string; addon: string }> = [
         addon: "tools/VamsCLI/vamscli/utils/addon_api_client.py",
     },
     { core: "tools/VamsMCP/vams_mcp/server.py", addon: "tools/VamsMCP/vams_mcp/addon_tools/" },
+    { core: "infra/common/assetCapabilities.ts", addon: "infra/common/addonAssetCapabilities.ts" },
+    {
+        core: "backend/backend/common/assetCapabilities.py",
+        addon: "backend/backend/common/addonAssetCapabilities.py",
+    },
     { core: "infra/common/systemPipelines.ts", addon: "infra/common/addonSystemPipelines.ts" },
 ];
 
@@ -174,6 +183,8 @@ const CORE_FILES_WITHOUT_ADDON_LANE: string[] = [
     "backend/backend/common/workflows/workflowProvenance.py",
     "backend/backend/common/indexing/envelopeWalker.py",
     "backend/backend/common/assetScopeClassification.py",
+    // Where an asset's catalog folder sits and the asset-relative path of a key: pure key arithmetic.
+    "backend/backend/common/catalogPaths.py",
     // The generic asset capability mechanism: the registry's core file and its availability helper
     // name no capability and no add-on. An entry lives in a lane file, never here.
     "infra/common/assetCapabilities.ts",

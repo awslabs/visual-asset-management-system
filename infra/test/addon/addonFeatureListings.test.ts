@@ -76,10 +76,14 @@ const vectorSearchOff = (c: any) => {
 // natural-language search (app.vectorSearch.enabled), both on there.
 const COMMERCIAL_CORE = [CORE_FEATURES.AUDITLOGSEARCH, CORE_FEATURES.VECTORSEARCH];
 
+// The Asset Data Catalog add-on ships on in the commercial template (and off in the other two), so
+// its switch is part of what the commercial template publishes; the other add-ons stay off.
+const COMMERCIAL_ADDON = [ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON];
+
 // What each shipped template publishes with no add-on: GovCloud has audit log search but ships
 // vector search off, and EU Sovereign ships both off.
 const SHIPPED: Record<TemplateName, string> = {
-    commercial: COMMERCIAL_CORE.join(","),
+    commercial: [...COMMERCIAL_ADDON, ...COMMERCIAL_CORE].join(","),
     govcloud: CORE_FEATURES.AUDITLOGSEARCH,
     eusovereign: "",
 };
@@ -95,7 +99,7 @@ describe("the add-on switches reach the listing Lambdas", () => {
     // templates and off in the EU Sovereign one, where Logs Insights is not available. Natural-language
     // search, the other one, is on in the commercial template only.
     test.each(ALL_TEMPLATES)(
-        "%s as shipped: each of the three carries the variable, with no add-on",
+        "%s as shipped: each of the three carries the variable, with no add-on but the shipped one",
         (name: TemplateName) => {
             expectEveryListingLambda(synthTemplate(name), SHIPPED[name]);
         }
@@ -104,21 +108,21 @@ describe("the add-on switches reach the listing Lambdas", () => {
     test("audit log search switched off: the variable leaves out its switch only", () => {
         expectEveryListingLambda(
             synthTemplate("commercial", { mutate: auditSearchOff, mutateKey: "auditSearchOff" }),
-            CORE_FEATURES.VECTORSEARCH
+            [...COMMERCIAL_ADDON, CORE_FEATURES.VECTORSEARCH].join(",")
         );
     });
 
     test("natural-language search switched off: the variable leaves out VECTORSEARCH only", () => {
         expectEveryListingLambda(
             synthTemplate("commercial", { mutate: vectorSearchOff, mutateKey: "vectorSearchOff" }),
-            CORE_FEATURES.AUDITLOGSEARCH
+            [...COMMERCIAL_ADDON, CORE_FEATURES.AUDITLOGSEARCH].join(",")
         );
     });
 
     test("with EDH Workstations on: its switch", () => {
         expectEveryListingLambda(
             synthTemplate("commercial", { mutate: enableEdh, mutateKey: "edhWorkstationsEnabled" }),
-            [ADDON_APP_FEATURES.EDH_WORKSTATIONS, ...COMMERCIAL_CORE].join(",")
+            [ADDON_APP_FEATURES.EDH_WORKSTATIONS, ...COMMERCIAL_ADDON, ...COMMERCIAL_CORE].join(",")
         );
     });
 
@@ -134,6 +138,7 @@ describe("the add-on switches reach the listing Lambdas", () => {
                 ADDON_APP_FEATURES.EDH_CONTAINERS,
                 ADDON_APP_FEATURES.EDH_AMI_RECIPES,
                 ADDON_APP_FEATURES.MIRIS_ADDON,
+                ...COMMERCIAL_ADDON,
                 ...COMMERCIAL_CORE,
             ].join(",")
         );

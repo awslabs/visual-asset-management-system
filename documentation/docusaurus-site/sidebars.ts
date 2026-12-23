@@ -143,6 +143,19 @@ const sidebars: SidebarsConfig = {
                         },
                         {
                             type: "category",
+                            label: "Asset Data Catalog",
+                            collapsed: true,
+                            items: [
+                                "developer/addon/asset-data-catalog/overview",
+                                "developer/addon/asset-data-catalog/enable",
+                                "developer/addon/asset-data-catalog/user-guide",
+                                "developer/addon/asset-data-catalog/resources",
+                                "developer/addon/asset-data-catalog/networking",
+                                "developer/addon/asset-data-catalog/uninstall",
+                            ],
+                        },
+                        {
+                            type: "category",
                             label: "Miris Spatial Streaming",
                             collapsed: true,
                             items: [

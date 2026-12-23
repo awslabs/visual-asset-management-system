@@ -1,0 +1,329 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * The ConfigBuilder mirror of the Asset Data Catalog add-on block, `app.addons.useAssetDataCatalog`:
+ * its form fields, its entry in the VPC-requiring features, the rules ported from
+ * infra/config/addon/assetDataCatalogConfig.ts, its template defaults, and the paths edited only in
+ * the downloaded config.json. `index.ts` joins each into the core tables.
+ *
+ * Each rule section names the check it mirrors by the `validateAssetDataCatalogConfig()` error or
+ * warning text it ports; search assetDataCatalogConfig.ts for the quoted string to find it.
+ */
+
+import type { ConfigShape, DerivedChange, FieldMeta, Rule } from "../types";
+import { getByPath } from "../pathUtils";
+import { g, isAbsent, partitionForRegionName } from "../ruleHelpers";
+import type { VpcRequiringFeature } from "../ruleHelpers";
+
+const BLOCK = "app.addons.useAssetDataCatalog";
+
+/** Add-on paths with no field of their own: the named-interface block, which the sync test's walker records. */
+export const ASSET_DATA_CATALOG_JSON_ONLY_PATHS: readonly string[] = [
+    // The block is a named interface, which configBuilderSync.test.ts records as a path of its own;
+    // `launcher`, `catalog` and `query` are inline type literals it walks into.
+    "app.addons.useAssetDataCatalog",
+];
+
+/** The add-on block of the template JSONs (the commercial values; the restricted presets turn `enabled` off). */
+export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
+    useAssetDataCatalog: {
+        enabled: true,
+        launcher: { maxConcurrency: 5 },
+        catalog: {
+            distributedMapMaxConcurrency: 10,
+            maxLambdaExtractFileSizeMb: 2048,
+            useFargateExtractor: false,
+            reconcileSweepIntervalHours: 24,
+        },
+        query: {
+            bytesScannedCutoffPerQuery: 10737418240,
+            maxConcurrentQueries: 5,
+            maxConcurrentQueriesPerUser: 2,
+            maxQueryRuntimeSeconds: 600,
+            resultReuseMaxAgeMinutes: 0,
+            resultsRetentionDays: 7,
+            maxAssetsPerDatabaseQuery: 5000,
+            maxBytesScannedPerUserPerHour: 107374182400,
+        },
+    },
+};
+
+/**
+ * Turns the add-on off in a restricted-partition preset (GovCloud, EU Sovereign): the presets turn it on
+ * in the commercial partition only. `getConfig()` treats a configuration with no block as off.
+ */
+export function applyAssetDataCatalogRestrictedPartitionDefaults(cfg: ConfigShape): void {
+    const block = getByPath(cfg, BLOCK);
+    if (block && typeof block === "object") block.enabled = false;
+}
+
+const enabled = (c: ConfigShape): boolean => !!g(c, `${BLOCK}.enabled`);
+
+/** Range checks: key, label, minimum, maximum (null: no fixed maximum), help. */
+const RANGES: ReadonlyArray<{
+    ruleId: string;
+    key: string;
+    label: string;
+    min: number;
+    max: number | null;
+    help: string;
+}> = [
+    {
+        ruleId: "data-catalog-launcher-max-concurrency",
+        key: "launcher.maxConcurrency",
+        label: "Data Catalog: launcher concurrency",
+        min: 2,
+        max: 1000,
+        help: "Whole number from 2 to 1000. The most catalog runs that hold a concurrency slot at once; a launch with none free waits in the launcher queue. Also the launcher's SQS event source maximum concurrency.",
+    },
+    {
+        ruleId: "data-catalog-distributed-map-max-concurrency",
+        key: "catalog.distributedMapMaxConcurrency",
+        label: "Data Catalog: parallel file extractions",
+        min: 1,
+        max: 100,
+        help: "Whole number from 1 to 100. Files one catalog run extracts in parallel.",
+    },
+    {
+        ruleId: "data-catalog-max-lambda-extract-file-size",
+        key: "catalog.maxLambdaExtractFileSizeMb",
+        label: "Data Catalog: largest file extracted by Lambda (MB)",
+        min: 1,
+        max: 8192,
+        help: "Whole number from 1 to 8192. Files above this size are skipped by the Lambda extractor, or go to the Fargate extractor when it is on.",
+    },
+    {
+        ruleId: "data-catalog-reconcile-sweep-interval",
+        key: "catalog.reconcileSweepIntervalHours",
+        label: "Data Catalog: reconcile sweep interval (hours)",
+        min: 1,
+        max: 168,
+        help: "Whole number from 1 to 168. How often the sweep compares the catalog with the asset buckets.",
+    },
+    {
+        ruleId: "data-catalog-bytes-scanned-cutoff",
+        key: "query.bytesScannedCutoffPerQuery",
+        label: "Data Catalog: bytes scanned limit per query",
+        min: 10000000,
+        max: null,
+        help: "Whole number of bytes, at least 10000000 (10 MB). A query scanning more is cancelled.",
+    },
+    {
+        ruleId: "data-catalog-max-concurrent-queries",
+        key: "query.maxConcurrentQueries",
+        label: "Data Catalog: concurrent queries",
+        min: 1,
+        max: 200,
+        help: "Whole number from 1 to 200. Queries the deployment runs at once. More than 20 can exceed the default Amazon Athena active DML query quota.",
+    },
+    {
+        ruleId: "data-catalog-max-concurrent-queries-per-user",
+        key: "query.maxConcurrentQueriesPerUser",
+        label: "Data Catalog: concurrent queries per user",
+        min: 1,
+        max: null,
+        help: "Whole number, at least 1 and at most the deployment's concurrent queries.",
+    },
+    {
+        ruleId: "data-catalog-max-query-runtime",
+        key: "query.maxQueryRuntimeSeconds",
+        label: "Data Catalog: query runtime limit (seconds)",
+        min: 30,
+        max: 1800,
+        help: "Whole number from 30 to 1800.",
+    },
+    {
+        ruleId: "data-catalog-result-reuse-max-age",
+        key: "query.resultReuseMaxAgeMinutes",
+        label: "Data Catalog: result reuse age (minutes)",
+        min: 0,
+        max: 60,
+        help: "Whole number from 0 to 60. 0 turns result reuse off.",
+    },
+    {
+        ruleId: "data-catalog-results-retention",
+        key: "query.resultsRetentionDays",
+        label: "Data Catalog: results retention (days)",
+        min: 1,
+        max: null,
+        help: "Whole number, at least 1. How long query results stay in the results bucket.",
+    },
+    {
+        ruleId: "data-catalog-max-assets-per-database-query",
+        key: "query.maxAssetsPerDatabaseQuery",
+        label: "Data Catalog: assets per database query",
+        min: 1,
+        max: 5000,
+        help: "Whole number from 1 to 5000. Assets one database-wide query may span.",
+    },
+    {
+        ruleId: "data-catalog-max-bytes-scanned-per-user-per-hour",
+        key: "query.maxBytesScannedPerUserPerHour",
+        label: "Data Catalog: bytes scanned per user per hour",
+        min: 0,
+        max: null,
+        help: "Whole number of bytes: 0 (off) or at least the bytes scanned limit per query.",
+    },
+];
+
+/** The add-on's form fields, rendered at the end of the Add-ons section. */
+export const ASSET_DATA_CATALOG_FIELDS: FieldMeta[] = [
+    {
+        path: `${BLOCK}.enabled`,
+        label: "Asset Data Catalog",
+        input: "boolean",
+        section: "addons",
+        advanced: true,
+        help: "Query tabular and structured data in assets with Amazon Athena. On by default in the commercial partition; off in GovCloud and EU Sovereign, where it needs the operator's export-control review.",
+    },
+    ...RANGES.map(
+        (r): FieldMeta => ({
+            path: `${BLOCK}.${r.key}`,
+            label: r.label,
+            input: "number",
+            section: "addons",
+            advanced: true,
+            min: r.min,
+            help: r.help,
+            visibleWhen: enabled,
+        })
+    ),
+    {
+        path: `${BLOCK}.catalog.useFargateExtractor`,
+        label: "Data Catalog: Fargate extractor",
+        input: "boolean",
+        section: "addons",
+        advanced: true,
+        help: "Not available in this release: the Fargate extractor is not supported. Leave this off. Files above the Lambda size limit are skipped.",
+        visibleWhen: enabled,
+    },
+];
+
+/** The add-on's entry in the enabled features that require a VPC (assetDataCatalogConfig.ts: `assetDataCatalogVpcRequiringFeatures`). */
+export const ASSET_DATA_CATALOG_VPC_REQUIRING_FEATURES: VpcRequiringFeature[] = [
+    {
+        id: "vpc-required-asset-data-catalog-fargate-extractor",
+        label: "addons.useAssetDataCatalog.catalog.useFargateExtractor",
+        fieldPaths: [`${BLOCK}.catalog.useFargateExtractor`],
+        appliesWhen: (c) => enabled(c) && !!g(c, `${BLOCK}.catalog.useFargateExtractor`),
+    },
+];
+
+/** True when a present value is not an integer in the range (an absent value is backfilled). */
+function outOfRange(c: ConfigShape, key: string, min: number, max: number | null): boolean {
+    const v = g(c, `${BLOCK}.${key}`);
+    if (isAbsent(v)) return false;
+    return typeof v !== "number" || !Number.isInteger(v) || v < min || (max !== null && v > max);
+}
+
+/** The value of a key when it is a number, else undefined. */
+function num(c: ConfigShape, key: string): number | undefined {
+    const v = g(c, `${BLOCK}.${key}`);
+    return typeof v === "number" ? v : undefined;
+}
+
+export const ASSET_DATA_CATALOG_RULES: Rule[] = [
+    // ----- Fargate extractor (assetDataCatalogConfig.ts: "cannot be true in this release") -----
+    {
+        id: "data-catalog-fargate-extractor-unavailable",
+        severity: "error",
+        fieldPaths: [`${BLOCK}.catalog.useFargateExtractor`],
+        appliesWhen: (c) => enabled(c) && g(c, `${BLOCK}.catalog.useFargateExtractor`) === true,
+        message:
+            "addons.useAssetDataCatalog.catalog.useFargateExtractor cannot be true in this release: the Fargate extractor is not supported. Set it to false.",
+    },
+    // ----- Ranges (assetDataCatalogConfig.ts: "must be a whole number from ... to ...") -----
+    ...RANGES.map((r): Rule => {
+        const range = r.max === null ? `at least ${r.min}` : `from ${r.min} to ${r.max}`;
+        let extra: (c: ConfigShape) => boolean = () => false;
+        let tail = "";
+        if (r.key === "query.maxConcurrentQueriesPerUser") {
+            // assetDataCatalogConfig.ts: "must be at least 1 and at most query.maxConcurrentQueries"
+            extra = (c) => {
+                const user = num(c, r.key);
+                const all = num(c, "query.maxConcurrentQueries") ?? 5;
+                return user !== undefined && user > all;
+            };
+            tail = " and at most query.maxConcurrentQueries";
+        } else if (r.key === "query.maxBytesScannedPerUserPerHour") {
+            // assetDataCatalogConfig.ts: "must be 0 (off) or at least query.bytesScannedCutoffPerQuery"
+            extra = (c) => {
+                const hour = num(c, r.key);
+                const cutoff = num(c, "query.bytesScannedCutoffPerQuery") ?? 10737418240;
+                return hour !== undefined && hour !== 0 && hour < cutoff;
+            };
+            tail = ", and either 0 (off) or at least query.bytesScannedCutoffPerQuery";
+        }
+        return {
+            id: r.ruleId,
+            severity: "error",
+            fieldPaths: [`${BLOCK}.${r.key}`],
+            appliesWhen: (c) => enabled(c) && (outOfRange(c, r.key, r.min, r.max) || extra(c)),
+            message: `addons.useAssetDataCatalog.${r.key} must be a whole number ${range}${tail}.`,
+        };
+    }),
+
+    // ----- Warnings -----
+    {
+        // assetDataCatalogConfig.ts: "is above 20, the default Amazon Athena active DML query quota"
+        id: "data-catalog-max-concurrent-queries-quota",
+        severity: "warning",
+        fieldPaths: [`${BLOCK}.query.maxConcurrentQueries`],
+        appliesWhen: (c) => {
+            const v = num(c, "query.maxConcurrentQueries");
+            return enabled(c) && v !== undefined && v > 20;
+        },
+        message:
+            "addons.useAssetDataCatalog.query.maxConcurrentQueries is above 20, the default Amazon Athena active DML query quota per account and Region. Queries over the quota fail until the quota is raised.",
+    },
+    {
+        // assetDataCatalogConfig.ts: "is not available in the '...' partition"
+        id: "data-catalog-partition",
+        severity: "error",
+        fieldPaths: [`${BLOCK}.enabled`, "env.region"],
+        appliesWhen: (c) => {
+            const partition = partitionForRegionName(g(c, "env.region"));
+            return (
+                enabled(c) &&
+                partition !== undefined &&
+                !["aws", "aws-us-gov", "aws-eusc"].includes(partition)
+            );
+        },
+        message:
+            "addons.useAssetDataCatalog is not available in this deployment Region's partition; it is offered in aws, aws-us-gov and aws-eusc. Set app.addons.useAssetDataCatalog.enabled to false.",
+    },
+    {
+        // assetDataCatalogConfig.ts: "is enabled in aws-eusc. The add-on is synth-verified only"
+        id: "data-catalog-synth-verified-eusc",
+        severity: "warning",
+        fieldPaths: [`${BLOCK}.enabled`, "env.region"],
+        appliesWhen: (c) => enabled(c) && partitionForRegionName(g(c, "env.region")) === "aws-eusc",
+        message:
+            "addons.useAssetDataCatalog is enabled in aws-eusc. The add-on is synth-verified only in this partition; its services have not been validated there.",
+    },
+    {
+        // assetDataCatalogConfig.ts: "is enabled in aws-us-gov. Athena database names ..."
+        // Keys on the Region's partition, not on app.govCloud.enabled.
+        id: "data-catalog-export-control-govcloud",
+        severity: "warning",
+        fieldPaths: [`${BLOCK}.enabled`, "env.region"],
+        appliesWhen: (c) =>
+            enabled(c) && partitionForRegionName(g(c, "env.region")) === "aws-us-gov",
+        message:
+            "addons.useAssetDataCatalog is enabled in aws-us-gov. Athena database names, partition values and query strings must not contain export-controlled data, and asset ids and folder names appear in AWS Glue table Locations.",
+    },
+];
+
+/**
+ * `getConfig()` performs no normalization on the block, so there is nothing to mirror
+ * (assetDataCatalogConfig.ts: `applyAssetDataCatalogDefaults` only backfills absent keys).
+ */
+export function applyAssetDataCatalogDerived(
+    input: ConfigShape,
+    _changes: DerivedChange[]
+): ConfigShape {
+    return input;
+}

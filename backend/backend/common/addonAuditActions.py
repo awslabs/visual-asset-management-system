@@ -12,6 +12,15 @@ deployed, as its route is.
 from typing import Dict, Tuple
 
 from common.addonApiRoutes import (
+    API_ADDON_DATA_CATALOG_ASSET_QUERIES,
+    API_ADDON_DATA_CATALOG_ASSET_REPROCESS,
+    API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
+    API_ADDON_DATA_CATALOG_ASSET_STATUS,
+    API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
+    API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
+    API_ADDON_DATA_CATALOG_QUERY,
+    API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
+    API_ADDON_DATA_CATALOG_QUERY_RESULTS,
     API_ADDON_MIRIS_ASSET_STATUS,
     API_ADDON_MIRIS_VIEWER_KEY,
     API_ADDON_PHYSNA_VIEWER,
@@ -165,7 +174,22 @@ ADDON_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
     }),
 }
 
-ADDON_AUDIT_EXEMPT: Dict[RouteMethod, str] = {}
+# Asset Data Catalog route-methods: handler shells until the tasks that implement each handler move the
+# entries into ADDON_AUDIT_ROUTE_ACTIONS.
+_DATA_CATALOG_SHELL_REASON = "handler shell; the task that implements the handler records it"
+
+ADDON_AUDIT_EXEMPT: Dict[RouteMethod, str] = {
+    (API_ADDON_DATA_CATALOG_ASSET_STATUS.path, GET): _DATA_CATALOG_SHELL_REASON,
+    (API_ADDON_DATA_CATALOG_ASSET_SCHEMA.path, GET): _DATA_CATALOG_SHELL_REASON,
+    (API_ADDON_DATA_CATALOG_ASSET_REPROCESS.path, POST): _DATA_CATALOG_SHELL_REASON,
+    (API_ADDON_DATA_CATALOG_ASSET_QUERIES.path, POST): _DATA_CATALOG_SHELL_REASON,
+    (API_ADDON_DATA_CATALOG_DATABASE_SCHEMA.path, GET): _DATA_CATALOG_SHELL_REASON,
+    (API_ADDON_DATA_CATALOG_DATABASE_QUERIES.path, POST): _DATA_CATALOG_SHELL_REASON,
+    (API_ADDON_DATA_CATALOG_QUERY.path, GET): _DATA_CATALOG_SHELL_REASON,
+    (API_ADDON_DATA_CATALOG_QUERY.path, DELETE): _DATA_CATALOG_SHELL_REASON,
+    (API_ADDON_DATA_CATALOG_QUERY_RESULTS.path, GET): _DATA_CATALOG_SHELL_REASON,
+    (API_ADDON_DATA_CATALOG_QUERY_RESOLVE.path, POST): _DATA_CATALOG_SHELL_REASON,
+}
 
 # Actions an add-on handler records inside a request in addition to the route's own action.
 ADDON_AUDIT_SECONDARY_ACTIONS: Tuple[AuditSpec, ...] = (
@@ -183,6 +207,8 @@ ADDON_AUDIT_SYSTEM_ACTIONS: Tuple[SystemAction, ...] = (
     SystemAction("handlers.addon.garnetFramework.garnetDataIndexFile", spec("garnetFileSync", "file")),
     SystemAction("handlers.addon.edh.edhLaunchWorker", spec("edhWorkstationLaunch", "workstation")),
     SystemAction("handlers.addon.edh.edhSessionReconciler", spec("edhSessionReconcile", "workstation")),
+    # Asset Data Catalog
+    SystemAction("handlers.addon.assetDataCatalog.catalogLauncher", spec("assetDataCatalogLaunch", "execution")),
 )
 
 # Audit log groups an add-on adds to the registry in ``common/auditLogGroups.py``. Empty today: no

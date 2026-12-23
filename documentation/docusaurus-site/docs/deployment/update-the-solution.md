@@ -1525,8 +1525,7 @@ The notes in this section apply only to a stack deployed from a `development` bu
 
 ### v2.7 to v2.8
 
--   `execution.outputs.json` directly under a pipeline's results prefix is now read as the run's list of direct writes, so a pipeline that already writes a results file of that name renames it.
-    No data migration step is needed. A v2.7 deployment deploys v2.8 directly.
+No data migration step is needed. A v2.7 deployment deploys v2.8 directly.
 
 **Breaking changes:**
 
@@ -1535,7 +1534,7 @@ The notes in this section apply only to a stack deployed from a `development` bu
 -   **The SYSTEM GenAI metadata pipeline, its asset summary, their workflows and the upload trigger skip `/catalog/schema.json` and `/catalog/tables/*` at the asset root, in any letter case.** A file of your own at those paths no longer gets a GenAI run, whether or not the add-on is on. Move such a file out of the asset's `catalog/` folder if it should keep its GenAI run.
 -   **`.parquet` files are no longer analyzed by the SYSTEM GenAI metadata pipeline.** The pipeline has no extractor for a columnar table, so an existing `.parquet` file keeps the attributes it already has and a new one gets none from that pipeline.
 
-**The Asset Data Catalog add-on stays off for a configuration that has no block for it.** A configuration from 2.7 deploys none of the add-on at 2.8. To turn it on, set the add-on's `enabled` setting to `true` before you deploy; it adds a nested stack and new API routes, and with `app.useGlobalVpc.useForAllLambdas` also Amazon Athena and AWS Glue interface endpoints. A new installation from the commercial template or `config.json` has it on. An existing deployment that copies the new shipped `config.json`, or merges its `app.addons` block, turns the Asset Data Catalog on. Keep your own configuration, or set `enabled` to `false`, to keep it off. The key and the other settings are in the [Asset Data Catalog configuration reference](configuration-reference.md).
+**The Asset Data Catalog add-on stays off for a configuration that has no block for it.** A configuration from 2.7 deploys none of the add-on at 2.8. To turn it on, set the add-on's `enabled` setting to `true` before you deploy; it adds a nested stack and new API routes, and with `app.useGlobalVpc.useForAllLambdas` also Amazon Athena and AWS Glue interface endpoints. A new installation from the commercial template or `config.json` has it on. An existing deployment that copies the new shipped `config.json`, or merges its `app.addons` block, turns the Asset Data Catalog on. Keep your own configuration, or set `enabled` to `false`, to keep it off. The key and the other settings are in the [Asset Data Catalog configuration reference](configuration-reference.md#asset-data-catalog-appaddonsuseassetdatacatalog).
 
 With the add-on on, the deployment creates:
 

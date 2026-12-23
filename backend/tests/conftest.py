@@ -217,6 +217,18 @@ _alcv_module = _s3mk_importlib_util.module_from_spec(_alcv_spec)
 _alcv_spec.loader.exec_module(_alcv_module)
 sys.modules['common.assetLocationConversion'] = _alcv_module
 sys.modules['common'].assetLocationConversion = _alcv_module
+# catalogPaths composes the key of an asset's catalog folder and the asset-relative path of an object key from
+# the asset's row and its registration (pure; it imports common.assetLocations and common.fileAttribution,
+# registered above), so load the REAL module by path. test_catalog_layout_root_agreement.py imports
+# it at module level, before the autouse fixture of backend/conftest.py runs.
+_cpt_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.catalogPaths',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'catalogPaths.py')
+)
+_cpt_module = _s3mk_importlib_util.module_from_spec(_cpt_spec)
+_cpt_spec.loader.exec_module(_cpt_module)
+sys.modules['common.catalogPaths'] = _cpt_module
+sys.modules['common'].catalogPaths = _cpt_module
 # vamsObjectTags writes the two VAMS object tags through the S3 client its caller passes and builds no
 # client of its own, so load the REAL module by path.
 _vot_spec = _s3mk_importlib_util.spec_from_file_location(

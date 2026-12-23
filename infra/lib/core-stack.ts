@@ -398,6 +398,10 @@ export class CoreVAMSStack extends cdk.Stack {
                 apiKeyServiceFunction: apiBuilderNestedStack.apiKeyServiceFunction,
                 importGlobalPipelineWorkflowV2FunctionName:
                     apiBuilder2NestedStack.importGlobalPipelineWorkflowV2FunctionName,
+                // Names of the ApiBuilder2 functions an add-on launches, aborts and reads executions through.
+                executeWorkflowV2FunctionName: apiBuilder2NestedStack.executeWorkflowV2FunctionName,
+                executionAbortFunctionName: apiBuilder2NestedStack.executionServiceFunctionName,
+                executionDetailsFunctionName: apiBuilder2NestedStack.executionDetailsFunctionName,
             });
             addonBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
             addonBuilderNestedStack.addStackDependency(resourceNamesNestedStack);
@@ -407,8 +411,9 @@ export class CoreVAMSStack extends cdk.Stack {
             if (addonBuilderNestedStack.usesApiKeyService) {
                 addonBuilderNestedStack.addStackDependency(apiBuilderNestedStack);
             }
-            // An add-on pipeline's V2 vamsSchema registration CRs invoke the import lambda built in
-            // ApiBuilder2.
+            // An add-on that invokes a function built in ApiBuilder2 by name (its pipeline's vamsSchema
+            // registration CRs invoke the import lambda; the execute, execution service and details
+            // functions) deploys after it.
             if (addonBuilderNestedStack.invokesVamsSchemaImportFunction) {
                 addonBuilderNestedStack.addStackDependency(apiBuilder2NestedStack);
             }

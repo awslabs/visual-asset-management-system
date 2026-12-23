@@ -10,6 +10,7 @@
  */
 
 import { SynthResult, synthTemplate } from "../support/templateSynth";
+import { disableAssetDataCatalog } from "./assetDataCatalog/support/assetDataCatalogSynth";
 import { mirisWithUpload } from "./mirisUploadHarness";
 
 /** The logical IDs the root template's add-on nested stack resource lists in its DependsOn. */
@@ -77,7 +78,11 @@ describe("the Miris upload pipeline runs Fargate in private subnets", () => {
 });
 
 test("with the Miris add-on off, the add-on stack does not depend on ApiBuilder2", () => {
-    const synth = synthTemplate("commercial");
+    // The Asset Data Catalog add-on ships on in the commercial template and does invoke ApiBuilder2.
+    const synth = synthTemplate("commercial", {
+        mutate: disableAssetDataCatalog,
+        mutateKey: "mirisOffCatalogOff",
+    });
     // Control: the add-on stack's other dependencies are read from the same DependsOn.
     expect(
         addonStackDependsOn(synth).some((id) => id.startsWith("StorageResourcesBuilderNestedStack"))

@@ -41,8 +41,14 @@ from tests.handlers.auth.test_permission_templates_web_action_routes import (  #
 )
 
 TEMPLATES = sorted(path.name for path in TEMPLATES_DIR.glob("*.json"))
-# deny-tagged-assets only takes access away, so on its own it grants no GET on the listing route.
-TEMPLATES_WITHOUT_LISTING_ACCESS = {"deny-tagged-assets.json"}
+# deny-tagged-assets only takes access away, so on its own it grants no GET on the listing route. The
+# Asset Data Catalog templates add only their own routes and are imported beside a core template, which
+# supplies the listing route.
+TEMPLATES_WITHOUT_LISTING_ACCESS = {
+    "deny-tagged-assets.json",
+    "asset-data-catalog-readonly.json",
+    "asset-data-catalog-user.json",
+}
 CLAIMS = {"tokens": [USER_ID], "roles": [ROLE_NAME], "externalAttributes": [], "mfaEnabled": True}
 LISTING_PATH = "/auth/routes/api/allowed"
 _ABSENT = object()
@@ -756,7 +762,10 @@ class TestScopedCheckTable:
         module."""
         routes = [(case.template, case.method) for case in HANDLER_CASES]
         assert len(routes) == len(set(routes))
-        assert set(routes) == set(sc.SCOPED_TIER_TWO_CHECKS) | BODY_DATABASE_ROUTES
+        # An add-on route's entry is driven by the add-on's own test module.
+        assert set(routes) == set(sc.CORE_SCOPED_TIER_TWO_CHECKS) | BODY_DATABASE_ROUTES
+        assert set(sc.SCOPED_TIER_TWO_CHECKS) == set(sc.CORE_SCOPED_TIER_TWO_CHECKS) | set(
+            sc.ADDON_SCOPED_TIER_TWO_CHECKS)
 
     def test_every_body_database_entry_is_a_route_whose_path_names_no_database(self):
         from common.apiRoutes import ALL_API_ROUTES

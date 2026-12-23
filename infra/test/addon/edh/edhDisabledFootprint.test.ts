@@ -25,6 +25,7 @@ import {
     TemplateName,
     synthTemplate,
 } from "../../support/templateSynth";
+import { disableAssetDataCatalog } from "../assetDataCatalog/support/assetDataCatalogSynth";
 import { enableEdh } from "./support/edhSynth";
 
 // Up to eight full-app synths, most shared with other suites through the per-run cache.
@@ -42,11 +43,23 @@ const vpcOnly = (): SynthResult =>
         mutateKey: "edhFootprintVpcOnly",
     });
 
-/** Physna Sync and Garnet on, EDH off. */
+/**
+ * A shipped template with the Asset Data Catalog add-on off (the commercial template ships it on; it
+ * invokes ApiBuilder2 functions, so it changes the order the nested stacks deploy in), the baseline of
+ * the deploy-order checks below.
+ */
+const catalogOff = (name: TemplateName): SynthResult =>
+    synthTemplate(name, {
+        mutate: disableAssetDataCatalog,
+        mutateKey: "edhFootprintCatalogOff",
+    });
+
+/** Physna Sync and Garnet on, EDH off, the Asset Data Catalog add-on off. */
 const otherAddons = (): SynthResult =>
     synthTemplate("commercial", {
         mutateKey: "routing-client-grants-addons-on",
         mutate: (c) => {
+            disableAssetDataCatalog(c);
             c.app.addons.usePhysnaSync.enabled = true;
             c.app.addons.usePhysnaSync.tenantId = "11111111-2222-3333-4444-555555555555";
             c.app.addons.useGarnetFramework.enabled = true;
@@ -129,9 +142,9 @@ describe("a shipped template carries nothing of the add-on", () => {
 
 describe("with EDH off the nested stacks deploy in the order they have without the add-on", () => {
     test.each(ALL_TEMPLATES)(
-        "%s as shipped: AddonBuilder depends on the storage and resource-name stacks only",
+        "%s with the Asset Data Catalog add-on off: AddonBuilder depends on the storage and resource-name stacks only",
         (name) => {
-            const dependencies = addonDependencies(rootGraph(synthTemplate(name)));
+            const dependencies = addonDependencies(rootGraph(catalogOff(name)));
             expect(dependencies.length).toBe(2);
             expect(dependencies.every(isCoreBuilderOfEveryStack)).toBe(true);
         }
@@ -140,7 +153,7 @@ describe("with EDH off the nested stacks deploy in the order they have without t
     test("Physna Sync and Garnet on: the same two, and the same root graph as with no add-on", () => {
         const graph = rootGraph(otherAddons());
         expect(addonDependencies(graph).every(isCoreBuilderOfEveryStack)).toBe(true);
-        expect(graph).toEqual(rootGraph(synthTemplate("commercial")));
+        expect(graph).toEqual(rootGraph(catalogOff("commercial")));
     });
 
     test("EDH on: AddonBuilder alone gains dependencies, on ApiBuilder and on the VPC stack its Lambdas use", () => {

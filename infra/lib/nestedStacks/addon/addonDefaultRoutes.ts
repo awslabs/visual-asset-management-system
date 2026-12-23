@@ -88,6 +88,26 @@ export function addonReadOnlyApiRouteCriteria(config: Config.Config, roleIdClean
                   },
               ]
             : []),
+        ...(config.app.addons?.useAssetDataCatalog?.enabled
+            ? [
+                  {
+                      M: {
+                          field: {
+                              S: "route__path",
+                          },
+                          id: {
+                              S: `20_${roleIdClean}_api_paths`,
+                          },
+                          operator: {
+                              S: "starts_with",
+                          },
+                          value: {
+                              S: "/addon/data-catalog/", //Asset Data Catalog reads (every route re-checks the asset or database server-side)
+                          },
+                      },
+                  },
+              ]
+            : []),
     ];
 }
 
@@ -116,6 +136,58 @@ export function addonReadOnlyApiPostRouteCriteria(
                           },
                           value: {
                               S: "/addon/miris/viewer-key", //Miris viewer key for one asset file (per-asset authorization is enforced server-side)
+                          },
+                      },
+                  },
+              ]
+            : []),
+        ...(config.app.addons?.useAssetDataCatalog?.enabled
+            ? [
+                  {
+                      M: {
+                          field: {
+                              S: "route__path",
+                          },
+                          id: {
+                              S: `18_${roleIdClean}_api_paths_post`,
+                          },
+                          operator: {
+                              S: "equals",
+                          },
+                          value: {
+                              S: "/addon/data-catalog/database/[^/]+/assets/[^/]+/queries", //Asset Data Catalog asset query (a read through a POST body)
+                          },
+                      },
+                  },
+                  {
+                      M: {
+                          field: {
+                              S: "route__path",
+                          },
+                          id: {
+                              S: `19_${roleIdClean}_api_paths_post`,
+                          },
+                          operator: {
+                              S: "equals",
+                          },
+                          value: {
+                              S: "/addon/data-catalog/database/[^/]+/queries", //Asset Data Catalog database query (a read through a POST body)
+                          },
+                      },
+                  },
+                  {
+                      M: {
+                          field: {
+                              S: "route__path",
+                          },
+                          id: {
+                              S: `20_${roleIdClean}_api_paths_post`,
+                          },
+                          operator: {
+                              S: "equals",
+                          },
+                          value: {
+                              S: "/addon/data-catalog/queries/[^/]+/resolve", //Asset Data Catalog query resolve (a read through a POST body)
                           },
                       },
                   },

@@ -97,7 +97,9 @@ interface Cell {
 }
 
 const everyLateKey = LATE_KEYS;
+// AddonBuilder is read from in every commercial cell: the Asset Data Catalog add-on ships on there.
 const DEFAULT_READ = [
+    "AddonBuilder",
     "ApiBuilder2",
     "LocationService",
     "SearchBuilder",
@@ -111,7 +113,7 @@ const CELLS: Cell[] = [
         template: "commercial",
         late: everyLateKey,
         readFrom: DEFAULT_READ,
-        layout: [13, 13, 13, 13, 11, 8, 15],
+        layout: [13, 13, 13, 13, 11, 8, 15, 1],
     },
     {
         label: "minimal: CloudFront, no VPC, no CMK, no WAF, OpenSearch off",
@@ -126,8 +128,14 @@ const CELLS: Cell[] = [
             c.app.openSearch.useProvisioned.enabled = false;
         },
         late: [ENGINE, WEB, LOCATION],
-        readFrom: ["ApiBuilder2", "LocationService", "StaticWeb", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 11, 8, 12],
+        readFrom: [
+            "AddonBuilder",
+            "ApiBuilder2",
+            "LocationService",
+            "StaticWeb",
+            "StorageResourcesBuilder",
+        ],
+        layout: [13, 13, 13, 13, 11, 8, 12, 1],
     },
     {
         label: "hardened: KMS CMK, global VPC for all Lambdas with endpoints, WAF",
@@ -142,7 +150,7 @@ const CELLS: Cell[] = [
         },
         late: everyLateKey,
         readFrom: DEFAULT_READ,
-        layout: [13, 13, 13, 13, 11, 8, 15],
+        layout: [13, 13, 13, 13, 11, 8, 15, 1],
     },
     {
         label: "OpenSearch provisioned",
@@ -155,7 +163,7 @@ const CELLS: Cell[] = [
         },
         late: everyLateKey,
         readFrom: DEFAULT_READ,
-        layout: [13, 13, 13, 13, 11, 8, 15],
+        layout: [13, 13, 13, 13, 11, 8, 15, 1],
     },
     {
         label: "OpenSearch Serverless private NEXTGEN, deferred index schema",
@@ -170,7 +178,7 @@ const CELLS: Cell[] = [
         },
         late: everyLateKey,
         readFrom: DEFAULT_READ,
-        layout: [13, 13, 13, 13, 11, 8, 15],
+        layout: [13, 13, 13, 13, 11, 8, 15, 1],
     },
     {
         label: "Location Service off",
@@ -180,8 +188,14 @@ const CELLS: Cell[] = [
             c.app.useLocationService.enabled = false;
         },
         late: [ENGINE, ...OPENSEARCH, WEB],
-        readFrom: ["ApiBuilder2", "SearchBuilder", "StaticWeb", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 11, 8, 14],
+        readFrom: [
+            "AddonBuilder",
+            "ApiBuilder2",
+            "SearchBuilder",
+            "StaticWeb",
+            "StorageResourcesBuilder",
+        ],
+        layout: [13, 13, 13, 13, 11, 8, 14, 1],
     },
     {
         label: "CloudFront custom domain (a literal web URL)",
@@ -195,8 +209,14 @@ const CELLS: Cell[] = [
             c.app.useCloudFront.customDomain.optionalHostedZoneId = "";
         },
         late: everyLateKey,
-        readFrom: ["ApiBuilder2", "LocationService", "SearchBuilder", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 11, 8, 15],
+        readFrom: [
+            "AddonBuilder",
+            "ApiBuilder2",
+            "LocationService",
+            "SearchBuilder",
+            "StorageResourcesBuilder",
+        ],
+        layout: [13, 13, 13, 13, 11, 8, 15, 1],
     },
     {
         label: "ALB with a configured domain (a literal web URL)",
@@ -204,8 +224,14 @@ const CELLS: Cell[] = [
         key: "dtv-alb",
         mutate: alb,
         late: everyLateKey,
-        readFrom: ["ApiBuilder2", "LocationService", "SearchBuilder", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 11, 8, 15],
+        readFrom: [
+            "AddonBuilder",
+            "ApiBuilder2",
+            "LocationService",
+            "SearchBuilder",
+            "StorageResourcesBuilder",
+        ],
+        layout: [13, 13, 13, 13, 11, 8, 15, 1],
     },
     {
         label: "API only: no web distribution (neither CloudFront nor an ALB)",
@@ -213,8 +239,14 @@ const CELLS: Cell[] = [
         key: "dtv-api-only",
         mutate: apiOnly,
         late: [ENGINE, ...OPENSEARCH, LOCATION],
-        readFrom: ["ApiBuilder2", "LocationService", "SearchBuilder", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 11, 8, 14],
+        readFrom: [
+            "AddonBuilder",
+            "ApiBuilder2",
+            "LocationService",
+            "SearchBuilder",
+            "StorageResourcesBuilder",
+        ],
+        layout: [13, 13, 13, 13, 11, 8, 14, 1],
     },
     {
         label: "every add-on on",
@@ -222,8 +254,8 @@ const CELLS: Cell[] = [
         key: "resourceNameChunksAllAddonsOn",
         mutate: allAddonsOn,
         late: everyLateKey,
-        readFrom: ["AddonBuilder", ...DEFAULT_READ],
-        layout: [13, 13, 13, 13, 11, 8, 15, 2],
+        readFrom: DEFAULT_READ,
+        layout: [13, 13, 13, 13, 11, 8, 15, 2, 1],
     },
     {
         label: "GovCloud template",
