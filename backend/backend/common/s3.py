@@ -1367,9 +1367,19 @@ def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str)
     if mediaType in UNALLOWED_MIME_LIST:
         logger.warning(f"Unallowed file content type detected in asset: {keyPath}")
         return False
-    
-    #Check if the file extension of the keyPath is in the list of unallowed file extensions. The
-    #extension is everything from the last dot of the key's final non-empty segment, read after
+
+    if unallowedFileExtension(keyPath):
+        logger.warning(f"Unallowed file extension detected in asset: {keyPath}")
+        return False
+    return True
+
+
+def unallowedFileExtension(keyPath: str) -> str:
+    """The entry of the unallowed file extension list that keyPath's extension matches, or "" when
+    none does. The value returned is the list's own entry, never text taken from keyPath, so a
+    refusal can name it without echoing request input. validateUnallowedFileExtensionAndContentType
+    refuses a key on its extension exactly when this returns a non-empty value."""
+    #The extension is everything from the last dot of the key's final non-empty segment, read after
     #trailing dots and whitespace are removed: "payload.exe.", "payload.exe/", "..exe" -> ".exe".
     #The segment is split on ':' and EVERY piece is checked, since a Windows client materializes
     #whichever piece survives: on NTFS a ':' opens a stream name, so "payload.exe::$DATA" writes
@@ -1381,9 +1391,8 @@ def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str)
             name = name[:-1]
         extension = name[name.rfind('.'):].lower() if '.' in name else ''
         if extension and extension in UNALLOWED_FILE_EXTENSION_LIST:
-            logger.warning(f"Unallowed file extension detected in asset: {keyPath}")
-            return False
-    return True
+            return UNALLOWED_FILE_EXTENSION_LIST[UNALLOWED_FILE_EXTENSION_LIST.index(extension)]
+    return ""
 
 # Leading bytes of native executables. A stored object is always typed application/octet-stream by
 # VAMS, so the blocked MIME list cannot refuse an upload; upload completion reads the first bytes
