@@ -173,6 +173,25 @@ def _api_error_code(response) -> Optional[str]:
     return code if isinstance(code, str) and code else None
 
 
+def _with_capability_code(http_error: "requests.exceptions.HTTPError", error: Exception) -> Exception:
+    """Keep the `code` of a capability refusal (a 400 body's `code`, one of CAPABILITY_ERROR_CODES) on `error`.
+
+    The code is appended to the message in brackets, so the text output names the reason, and set as
+    `json_fields["code"]`, so the --json-output error document and the MCP tools carry it. Any other
+    body, or a missing or unknown code, leaves `error` unchanged. Never raises.
+    """
+    try:
+        code = _api_error_code(http_error.response)
+        if code in CAPABILITY_ERROR_CODES:
+            if f"[{code}]" not in str(error):
+                error.args = (f"{error} [{code}]",)
+            fields = getattr(error, "json_fields", None)
+            error.json_fields = {**(fields if isinstance(fields, dict) else {}), "code": code}
+    except Exception:
+        pass
+    return error
+
+
 def _api_error_message(response, fallback: str) -> str:
     """The server's error text from an HTTP error response, or `fallback` when it carries none.
 
@@ -412,7 +431,7 @@ def _redirect_target_response_summary(response) -> str:
         f"; Amazon S3 error code {code})" if code else ")")
 
 from ..constants import (
-    ERROR_CODE_EXECUTION_LOCK_CONFLICT,
+    ERROR_CODE_EXECUTION_LOCK_CONFLICT, CAPABILITY_ERROR_CODES,
     AUDIT_SEARCH_UNAVAILABLE_MESSAGE, API_AUDIT_LOG_GROUPS, API_AUDIT_QUERIES, API_AUDIT_QUERY, API_AUDIT_QUERY_EXPORT,
     API_VERSION, API_AMPLIFY_CONFIG, DEFAULT_TIMEOUT, DEFAULT_READ_TIMEOUT, MAX_AUTH_RETRIES,
     MINIMUM_API_VERSION,
@@ -1329,6 +1348,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
+                # A capability refusal is told apart by its `code`, ahead of any wording match below
+                if _api_error_code(e.response) in CAPABILITY_ERROR_CODES:
+                    raise _with_capability_code(e, _json_as_api_error(e, InvalidAssetDataError(f"Invalid asset data: {error_message}")))
                 
                 if 'already exists' in error_message.lower():
                     raise _json_as_api_error(e, AssetAlreadyExistsError(f"Asset already exists: {error_message}"))
@@ -1372,6 +1394,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
+                # A capability refusal is told apart by its `code`, ahead of any wording match below
+                if _api_error_code(e.response) in CAPABILITY_ERROR_CODES:
+                    raise _with_capability_code(e, _json_as_api_error(e, InvalidAssetDataError(f"Invalid update data: {error_message}")))
                 raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid update data: {error_message}"))
                 
             elif e.response.status_code == 404:
@@ -2090,6 +2115,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
+                # A capability refusal is told apart by its `code`, ahead of any wording match below
+                if _api_error_code(e.response) in CAPABILITY_ERROR_CODES:
+                    raise _with_capability_code(e, _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid database data: {error_message}")))
                 
                 if 'already exists' in error_message.lower():
                     raise _json_as_api_error(e, DatabaseAlreadyExistsError(f"Database already exists: {error_message}"))
@@ -2144,6 +2172,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
+                # A capability refusal is told apart by its `code`, ahead of any wording match below
+                if _api_error_code(e.response) in CAPABILITY_ERROR_CODES:
+                    raise _with_capability_code(e, _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid database data: {error_message}")))
                 
                 if 'bucket' in error_message.lower() and 'not found' in error_message.lower():
                     raise _json_as_api_error(e, BucketNotFoundError(f"Bucket not found: {error_message}"))

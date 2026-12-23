@@ -2,9 +2,13 @@
 
 import json
 import click
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
 
-from ..constants import API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS, BUCKET_STATUS_ACTIVE, BUCKET_QUERY_SHOW_DISCONNECTED
+from ..constants import (
+    API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS, BUCKET_STATUS_ACTIVE, BUCKET_QUERY_SHOW_DISCONNECTED,
+    ERROR_CODE_CAPABILITY_NOT_AVAILABLE, ERROR_CODE_CAPABILITY_NOT_AVAILABLE_FOR_DATABASE,
+    ERROR_CODE_CAPABILITY_DEFAULT_NOT_ALLOWED,
+)
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
 from ..utils.json_output import output_status, output_result, output_error
@@ -50,6 +54,41 @@ def _append_bucket_status(lines: List[str], data: Dict[str, Any], indent: str) -
         lines.append(f"{indent}Bucket Status: {status} (file and workflow actions are refused until the bucket is registered again)")
 
 
+CAPABILITY_CODES_HELP = (f"Refusals carry a code: {ERROR_CODE_CAPABILITY_NOT_AVAILABLE}, "
+                         f"{ERROR_CODE_CAPABILITY_NOT_AVAILABLE_FOR_DATABASE} or "
+                         f"{ERROR_CODE_CAPABILITY_DEFAULT_NOT_ALLOWED} (HTTP 400)")
+
+
+def _capability_list_conflicts(allowed, clear_allowed, default, clear_default) -> None:
+    """Refuse a list option given together with the flag that clears the same list (exit code 2)."""
+    if allowed and clear_allowed:
+        raise click.BadParameter("Cannot use both --allowed-capability and --clear-allowed-capabilities")
+    if default and clear_default:
+        raise click.BadParameter("Cannot use both --default-capability and --clear-default-capabilities")
+
+
+def _apply_capability_lists(database_data: Dict[str, Any], allowed, clear_allowed, default, clear_default) -> None:
+    """Put the capability list options into the payload; a given option overrides a --json-input value.
+    A list option sends its ids, its clear flag sends []; neither leaves the key out."""
+    if allowed:
+        database_data['allowedAssetCapabilities'] = [*allowed]
+    elif clear_allowed:
+        database_data['allowedAssetCapabilities'] = []
+    if default:
+        database_data['defaultAssetCapabilities'] = [*default]
+    elif clear_default:
+        database_data['defaultAssetCapabilities'] = []
+
+
+def _append_capability_lines(lines: List[str], data: Dict[str, Any], indent: str) -> None:
+    """The two capability lists of a database; absent keys (an older API) print as None."""
+    for label, key in (("Allowed Capabilities", "allowedAssetCapabilities"),
+                       ("Default Capabilities", "defaultAssetCapabilities")):
+        value = data.get(key)
+        text = ', '.join(str(v) for v in value) if value and not isinstance(value, str) else "None"  # 'list' is shadowed by the list command
+        lines.append(f"{indent}{label}: {text}")
+
+
 def format_database_output(database_data: Dict[str, Any], json_output: bool = False) -> str:
     """Format database data for CLI output."""
     if json_output:
@@ -88,6 +127,8 @@ def format_database_output(database_data: Dict[str, Any], json_output: bool = Fa
         output_lines.append(f"  Compliance Schema: {database_data['complianceSchemaName']}")
     if database_data.get('complianceAutoEval') is not None:
         output_lines.append(f"  Compliance Auto-Eval: {database_data['complianceAutoEval']}")
+
+    _append_capability_lines(output_lines, database_data, "  ")
 
     return '\n'.join(output_lines)
 
@@ -317,6 +358,8 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
                 lines.append(f"Restrict File Uploads To Extensions: {file_extensions}")
             else:
                 lines.append(f"Restrict File Uploads To Extensions: (none)")
+
+            _append_capability_lines(lines, database, "")
             
             lines.append("-" * 80)
         
@@ -337,12 +380,22 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
 @click.option('--default-bucket-id', help='Default bucket ID (optional - will prompt if not provided)')
 @click.option('--restrict-metadata-outside-schemas', is_flag=True, help='Restrict metadata to defined schemas only')
 @click.option('--restrict-file-uploads-to-extensions', help='Comma-separated list of allowed file extensions (e.g., ".pdf,.docx,.jpg")')
+@click.option('--allowed-capability', 'allowed_capabilities', multiple=True,
+              help='Capability ID assets in this database may turn on (can be used multiple times). '
+                   + CAPABILITY_CODES_HELP)
+@click.option('--default-capability', 'default_capabilities', multiple=True,
+              help='Capability ID turned on for each new asset in this database (can be used multiple times; '
+                   'must also be allowed)')
+@click.option('--clear-allowed-capabilities', is_flag=True, help='Allow no capabilities (sends an empty list)')
+@click.option('--clear-default-capabilities', is_flag=True, help='Turn on no capability by default (sends an empty list)')
 @click.option('--json-input', help='JSON input file path or JSON string with all database data')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
 def create(ctx: click.Context, database_id: str, description: Optional[str], default_bucket_id: Optional[str],
            restrict_metadata_outside_schemas: bool, restrict_file_uploads_to_extensions: Optional[str],
+           allowed_capabilities: Tuple[str, ...], default_capabilities: Tuple[str, ...],
+           clear_allowed_capabilities: bool, clear_default_capabilities: bool,
            json_input: Optional[str], json_output: bool):
     """
     Create a new database.
@@ -357,12 +410,16 @@ def create(ctx: click.Context, database_id: str, description: Optional[str], def
         vamscli database create -d my-database --description "My Database" --default-bucket-id "bucket-uuid"
         vamscli database create -d my-database --description "My Database" --restrict-metadata-outside-schemas
         vamscli database create -d my-database --description "My Database" --restrict-file-uploads-to-extensions ".pdf,.docx"
+        vamscli database create -d my-database --description "My Database" --allowed-capability capA --default-capability capA
         vamscli database create --json-input '{"databaseId":"test","description":"Test","defaultBucketId":"uuid"}'
     """
     # Get profile manager and API client (setup/auth already validated by decorator)
     profile_manager = get_profile_manager_from_context(ctx)
     config = profile_manager.load_config()
     api_client = APIClient(config['api_gateway_url'], profile_manager)
+
+    _capability_list_conflicts(allowed_capabilities, clear_allowed_capabilities,
+                               default_capabilities, clear_default_capabilities)
     
     try:
         # Build database data
@@ -406,6 +463,9 @@ def create(ctx: click.Context, database_id: str, description: Optional[str], def
             
             if restrict_file_uploads_to_extensions:
                 database_data['restrictFileUploadsToExtensions'] = restrict_file_uploads_to_extensions
+
+        _apply_capability_lists(database_data, allowed_capabilities, clear_allowed_capabilities,
+                                default_capabilities, clear_default_capabilities)
         
         output_status(f"Creating database '{database_id}'...", json_output)
         
@@ -460,6 +520,14 @@ def create(ctx: click.Context, database_id: str, description: Optional[str], def
 @click.option('--no-restrict-metadata-outside-schemas', is_flag=True, help='Disable metadata restriction')
 @click.option('--restrict-file-uploads-to-extensions', help='Set allowed file extensions (e.g., ".pdf,.docx,.jpg")')
 @click.option('--clear-file-extensions', is_flag=True, help='Clear file extension restrictions')
+@click.option('--allowed-capability', 'allowed_capabilities', multiple=True,
+              help='Capability ID assets in this database may turn on (can be used multiple times). '
+                   + CAPABILITY_CODES_HELP)
+@click.option('--default-capability', 'default_capabilities', multiple=True,
+              help='Capability ID turned on for each new asset in this database (can be used multiple times; '
+                   'must also be allowed)')
+@click.option('--clear-allowed-capabilities', is_flag=True, help='Allow no capabilities (sends an empty list)')
+@click.option('--clear-default-capabilities', is_flag=True, help='Turn on no capability by default (sends an empty list)')
 @click.option('--json-input', help='JSON input file path or JSON string with update data')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
@@ -467,6 +535,8 @@ def create(ctx: click.Context, database_id: str, description: Optional[str], def
 def update(ctx: click.Context, database_id: str, description: Optional[str], default_bucket_id: Optional[str],
            restrict_metadata_outside_schemas: bool, no_restrict_metadata_outside_schemas: bool,
            restrict_file_uploads_to_extensions: Optional[str], clear_file_extensions: bool,
+           allowed_capabilities: Tuple[str, ...], default_capabilities: Tuple[str, ...],
+           clear_allowed_capabilities: bool, clear_default_capabilities: bool,
            json_input: Optional[str], json_output: bool):
     """
     Update an existing database.
@@ -481,12 +551,17 @@ def update(ctx: click.Context, database_id: str, description: Optional[str], def
         vamscli database update -d my-database --no-restrict-metadata-outside-schemas
         vamscli database update -d my-database --restrict-file-uploads-to-extensions ".pdf,.png"
         vamscli database update -d my-database --clear-file-extensions
+        vamscli database update -d my-database --allowed-capability capA --allowed-capability capB
+        vamscli database update -d my-database --clear-default-capabilities
         vamscli database update --json-input '{"databaseId":"test","description":"Updated","defaultBucketId":"uuid"}'
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
     config = profile_manager.load_config()
     api_client = APIClient(config['api_gateway_url'], profile_manager)
+
+    _capability_list_conflicts(allowed_capabilities, clear_allowed_capabilities,
+                               default_capabilities, clear_default_capabilities)
     
     try:
         # Build update data
@@ -495,6 +570,8 @@ def update(ctx: click.Context, database_id: str, description: Optional[str], def
             database_data = parse_json_input(json_input)
             # Override database_id from command line
             database_data['databaseId'] = database_id
+            _apply_capability_lists(database_data, allowed_capabilities, clear_allowed_capabilities,
+                                    default_capabilities, clear_default_capabilities)
         else:
             # Build from individual options
             database_data = {
@@ -529,6 +606,9 @@ def update(ctx: click.Context, database_id: str, description: Optional[str], def
                 database_data['restrictFileUploadsToExtensions'] = restrict_file_uploads_to_extensions
             elif clear_file_extensions:
                 database_data['restrictFileUploadsToExtensions'] = ''
+
+            _apply_capability_lists(database_data, allowed_capabilities, clear_allowed_capabilities,
+                                    default_capabilities, clear_default_capabilities)
             
             # Ensure at least one field is being updated
             if len(database_data) == 1:  # Only databaseId
@@ -536,7 +616,8 @@ def update(ctx: click.Context, database_id: str, description: Optional[str], def
                     "At least one field must be provided for update. "
                     "Use --description, --default-bucket-id, --restrict-metadata-outside-schemas, "
                     "--no-restrict-metadata-outside-schemas, --restrict-file-uploads-to-extensions, "
-                    "--clear-file-extensions, or --json-input."
+                    "--clear-file-extensions, --allowed-capability, --default-capability, "
+                    "--clear-allowed-capabilities, --clear-default-capabilities, or --json-input."
                 )
         
         output_status(f"Updating database '{database_id}'...", json_output)
