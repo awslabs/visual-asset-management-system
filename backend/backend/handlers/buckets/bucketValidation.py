@@ -183,6 +183,9 @@ CORS_NO_WEB = "This deployment has no web app; no CORS rule is needed"
 CORS_FAIL = ("The bucket has no CORS rule that allows the web app's origin for GET, PUT and HEAD and exposes "
              "ETag")
 CORS_DENIED = "The bucket policy does not let this deployment read the CORS rules"
+CORS_EVERY_ORIGIN = "A CORS rule allows every origin; list the VAMS web origin"
+# An allowed origin that matches every origin: '*', or a scheme followed by '*' alone ('https://*').
+_EVERY_ORIGIN = re.compile(r"^(\*|[a-z][a-z0-9+.-]*://\*)$")
 LOCATION_PASS = "No other registration covers this location"
 LOCATION_OVERLAP = "This prefix overlaps another registration of this bucket"
 LOCATION_STATIC = "This bucket and prefix are defined in the deployment configuration"
@@ -532,12 +535,18 @@ def wait_for_probe_event(members: List[Dict[str, Any]], run_id: str) -> bool:
         _sleep(EVENT_POLL_SECONDS)
 
 
-def _origin_allowed(origin: str, allowed: List[str]) -> bool:
+def _origin_allowed(origin: str, allowed: List[str]) -> Optional[str]:
+    """How a rule's allowed origins admit the web app's origin: PASS when one names it (exactly, or by a
+    pattern narrower than every origin), WARN when only a pattern that admits every origin does, None
+    when none does."""
+    every_origin = False
     for pattern in allowed or []:
         pattern = str(pattern or "").strip().lower()
-        if pattern == "*" or pattern == origin or ("*" in pattern and fnmatch.fnmatchcase(origin, pattern)):
-            return True
-    return False
+        if _EVERY_ORIGIN.match(pattern):
+            every_origin = True
+        elif pattern == origin or ("*" in pattern and fnmatch.fnmatchcase(origin, pattern)):
+            return PASS
+    return WARN if every_origin else None
 
 
 def check_cors(s3, bucket: str) -> Dict[str, str]:
@@ -554,12 +563,20 @@ def check_cors(s3, bucket: str) -> Dict[str, str]:
         if _error_code(error) == "NoSuchCORSConfiguration":
             return _entry(CHECK_CORS, FAIL, CORS_FAIL)
         return _entry(CHECK_CORS, FAIL, CORS_DENIED if _denied(error) else RETRY)
+    # A rule that names the web origin passes. One that admits every origin also lets any other web page
+    # read the responses of a presigned URL in a browser that holds one: it works, but is reported.
+    every_origin = False
     for rule in response.get("CORSRules") or []:
         methods = {str(method).upper() for method in rule.get("AllowedMethods") or []}
         exposed = {str(header).lower() for header in rule.get("ExposeHeaders") or []}
-        if _origin_allowed(origin, rule.get("AllowedOrigins") or []) and set(_CORS_METHODS) <= methods \
-                and "etag" in exposed:
+        if not (set(_CORS_METHODS) <= methods and "etag" in exposed):
+            continue
+        admitted = _origin_allowed(origin, rule.get("AllowedOrigins") or [])
+        if admitted == PASS:
             return _entry(CHECK_CORS, PASS, CORS_PASS)
+        every_origin = every_origin or admitted == WARN
+    if every_origin:
+        return _entry(CHECK_CORS, WARN, CORS_EVERY_ORIGIN)
     return _entry(CHECK_CORS, FAIL, CORS_FAIL)
 
 

@@ -383,6 +383,30 @@ class TestChecks:
         assert checks["cors"]["reason"] == validation.CORS_NO_WEB
         assert "get_bucket_cors" not in s3.ops()
 
+    @pytest.mark.parametrize("origins", [["*"], ["https://*"], ["HTTPS://*"], ["http://*", "https://*"]])
+    def test_a_rule_that_allows_every_origin_is_a_warning_that_does_not_fail_the_run(self, origins):
+        rule = {**CORS_RULE, "AllowedOrigins": origins}
+        with run_world(FakeS3(cors=[rule])) as (run, table, s3, canary, audit, clock):
+            _ready(table)
+            run()
+            stored = _stored(table)
+        assert _checks(stored)["cors"] == {"check": "cors", "result": "warn", "reason": validation.CORS_EVERY_ORIGIN}
+        assert stored["validation"]["state"] == "passed"
+
+    def test_a_rule_that_names_the_web_origin_passes_beside_one_that_allows_every_origin(self):
+        rules = [{**CORS_RULE, "AllowedOrigins": ["*"]}, CORS_RULE]
+        with run_world(FakeS3(cors=rules)) as (run, table, s3, canary, audit, clock):
+            _ready(table)
+            run()
+            assert _checks(_stored(table))["cors"]["result"] == "pass"
+
+    def test_the_web_origin_beside_every_origin_in_one_rule_passes(self):
+        rule = {**CORS_RULE, "AllowedOrigins": ["*", WEB_ORIGIN]}
+        with run_world(FakeS3(cors=[rule])) as (run, table, s3, canary, audit, clock):
+            _ready(table)
+            run()
+            assert _checks(_stored(table))["cors"]["result"] == "pass"
+
     def test_a_wildcard_origin_rule_allows_the_web_app(self):
         rule = {**CORS_RULE, "AllowedOrigins": ["https://*.example.com"]}
         with run_world(FakeS3(cors=[rule])) as (run, table, s3, canary, audit, clock):

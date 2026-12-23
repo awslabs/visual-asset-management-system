@@ -304,20 +304,20 @@ Needs `GET` and `PUT` on the registration's `bucket` object. Starts a validation
 
 The checks, in the order they run (what each failed check means and how to fix it: [External Amazon S3 bucket setup](../deployment/external-s3-setup.md#validating-a-bucket-registered-at-run-time)):
 
-| Check            | Passes when                                                                                                                                      |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ownerAndRegion` | The bucket belongs to the deployment account and is in the registration's `bucketRegion`                                                         |
-| `versioning`     | Versioning is `Enabled`                                                                                                                          |
-| `encryption`     | Default encryption is set; with `bucketKmsKeyArn`, it is SSE-KMS with that key                                                                   |
-| `notPublic`      | The bucket policy does not make the bucket public                                                                                                |
-| `layout`         | The registration was given an `assetLayout`, was brought back with its stored layout, or its prefix holds no object version and no delete marker |
-| `probeReadWrite` | A test object `<prefix>.vams-validation/<runId>` is written, read back and listed, and every version and delete marker of it is removed          |
-| `prefixScope`    | A list under a prefix outside the registration is refused (a whole-bucket registration passes)                                                   |
-| `canaryDenied`   | A role of the account with no permissions and none of the deployment's access tags is refused when it reads the test object                      |
-| `events`         | The bucket sends events to Amazon EventBridge and the test object's event reaches VAMS within 90 seconds                                         |
-| `cors`           | A CORS rule allows the web app's origin for `GET`, `PUT` and `HEAD` and exposes `ETag` (a deployment with no web app passes)                     |
-| `location`       | No other registration overlaps the bucket and prefix, it is not in the deployment configuration, and it is not a bucket VAMS keeps other data in |
-| `accessLogging`  | Server access logging is on. Advisory: `warn` when it is off, which does not fail the run                                                        |
+| Check            | Passes when                                                                                                                                                                                                |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ownerAndRegion` | The bucket belongs to the deployment account and is in the registration's `bucketRegion`                                                                                                                   |
+| `versioning`     | Versioning is `Enabled`                                                                                                                                                                                    |
+| `encryption`     | Default encryption is set; with `bucketKmsKeyArn`, it is SSE-KMS with that key                                                                                                                             |
+| `notPublic`      | The bucket policy does not make the bucket public                                                                                                                                                          |
+| `layout`         | The registration was given an `assetLayout`, was brought back with its stored layout, or its prefix holds no object version and no delete marker                                                           |
+| `probeReadWrite` | A test object `<prefix>.vams-validation/<runId>` is written, read back and listed, and every version and delete marker of it is removed                                                                    |
+| `prefixScope`    | A list under a prefix outside the registration is refused (a whole-bucket registration passes)                                                                                                             |
+| `canaryDenied`   | A role of the account with no permissions and none of the deployment's access tags is refused when it reads the test object                                                                                |
+| `events`         | The bucket sends events to Amazon EventBridge and the test object's event reaches VAMS within 90 seconds                                                                                                   |
+| `cors`           | A CORS rule allows the web app's origin for `GET`, `PUT` and `HEAD` and exposes `ETag` (a deployment with no web app passes). A rule that allows every origin (`*`) is `warn`, which does not fail the run |
+| `location`       | No other registration overlaps the bucket and prefix, it is not in the deployment configuration, and it is not a bucket VAMS keeps other data in                                                           |
+| `accessLogging`  | Server access logging is on. Advisory: `warn` when it is off, which does not fail the run                                                                                                                  |
 
 The run writes a test object only after `ownerAndRegion`, `layout` and `location` passed, and removes it whatever a later check does. Every Amazon S3 call names the deployment account as the expected bucket owner. The run is audited as `bucketValidationRun`, on behalf of the user who requested it.
 
