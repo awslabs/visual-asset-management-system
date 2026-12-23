@@ -447,6 +447,17 @@ describe("regions cell: two other Regions, VPC on", () => {
         expect(s.errors).toEqual([]);
     });
 
+    test("the secure config service carries the other Regions for the web app's Region list", () => {
+        const config = s.where(
+            "AWS::Lambda::Function",
+            (r) => r.properties.Handler === "handlers.config.configService.lambda_handler"
+        );
+        expect(config).toHaveLength(1);
+        const environment = config[0].properties.Environment.Variables;
+        expect(environment.RUNTIME_BUCKET_REGISTRATION_ENABLED).toBe("true");
+        expect(environment.RUNTIME_BUCKET_REGIONS).toBe(OTHERS.join(","));
+    });
+
     test.each(OTHERS)(
         "the cross-Region stack of %s holds its rule pairs, sent to the deployment bus",
         (region) => {

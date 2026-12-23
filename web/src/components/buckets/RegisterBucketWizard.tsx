@@ -12,8 +12,10 @@ import Header from "@cloudscape-design/components/header";
 import Input from "@cloudscape-design/components/input";
 import KeyValuePairs from "@cloudscape-design/components/key-value-pairs";
 import RadioGroup from "@cloudscape-design/components/radio-group";
+import Select from "@cloudscape-design/components/select";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import Wizard from "@cloudscape-design/components/wizard";
+import { useRuntimeConfig } from "../../context/RuntimeConfigContext";
 import { registerBucket, updateBucketRegistration } from "../../services/APIService";
 import Synonyms from "../../synonyms";
 import AccessSetupStep from "./AccessSetupStep";
@@ -22,6 +24,7 @@ import { locationText } from "./BucketModals";
 import ValidationPanel from "./ValidationPanel";
 import { useValidationRun } from "./useValidationRun";
 import {
+    allowedBucketRegions,
     BUCKET_ROW_ACTIONS,
     BucketRegistration,
     bucketNameError,
@@ -60,11 +63,14 @@ export const EMPTY_DETAILS: RegisterDetails = {
     },
 };
 
-/** The first inline error of the details step, or undefined. */
-export const detailsError = (details: RegisterDetails): string | undefined =>
+/** The first inline error of the details step, or undefined. `regions`: the deployment's Regions. */
+export const detailsError = (
+    details: RegisterDetails,
+    regions: readonly string[] = []
+): string | undefined =>
     bucketNameError(details.bucketName) ||
     prefixError(details.baseAssetsPrefix) ||
-    regionError(details.bucketRegion) ||
+    regionError(details.bucketRegion, regions) ||
     settingsError(details.settings);
 
 /** The `POST /buckets/register` body; optional fields that are empty are left out. */
@@ -107,7 +113,9 @@ const DetailsStep: React.FC<{
     registered: BucketRegistration | null;
     revived: boolean;
     error: string | null;
-}> = ({ details, onChange, showErrors, registered, revived, error }) => {
+    /** The Regions the deployment allows (`GET /secure-config`); empty when not known. */
+    regions: readonly string[];
+}> = ({ details, onChange, showErrors, registered, revived, error, regions }) => {
     if (registered) {
         // The name, prefix, Region and layout never change once registered.
         return (
@@ -182,15 +190,41 @@ const DetailsStep: React.FC<{
                     <FormField
                         label="Region"
                         description="The bucket's AWS Region: the deployment Region or one the deployment allows for run-time buckets."
-                        errorText={showErrors ? regionError(details.bucketRegion) : undefined}
+                        errorText={
+                            showErrors ? regionError(details.bucketRegion, regions) : undefined
+                        }
                     >
-                        <Input
-                            value={details.bucketRegion}
-                            onChange={({ detail }) => set({ bucketRegion: detail.value })}
-                            placeholder="us-east-1"
-                            ariaLabel="Region"
-                            data-testid="register-bucket-region"
-                        />
+                        {regions.length > 0 ? (
+                            <Select
+                                selectedOption={
+                                    details.bucketRegion
+                                        ? {
+                                              label: details.bucketRegion,
+                                              value: details.bucketRegion,
+                                          }
+                                        : null
+                                }
+                                onChange={({ detail }) =>
+                                    set({ bucketRegion: detail.selectedOption.value ?? "" })
+                                }
+                                options={regions.map((region, index) => ({
+                                    label: region,
+                                    value: region,
+                                    description: index === 0 ? "Deployment Region" : undefined,
+                                }))}
+                                placeholder="Choose a Region"
+                                ariaLabel="Region"
+                                data-testid="register-bucket-region"
+                            />
+                        ) : (
+                            <Input
+                                value={details.bucketRegion}
+                                onChange={({ detail }) => set({ bucketRegion: detail.value })}
+                                placeholder="us-east-1"
+                                ariaLabel="Region"
+                                data-testid="register-bucket-region"
+                            />
+                        )}
                     </FormField>
                     <FormField
                         label="Layout"
@@ -269,7 +303,12 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
     onFinished,
 }) => {
     const [activeStepIndex, setActiveStepIndex] = useState(0);
-    const [details, setDetails] = useState<RegisterDetails>(EMPTY_DETAILS);
+    // The Regions the deployment allows, from the secure config; the deployment Region is preselected.
+    const regions = allowedBucketRegions(useRuntimeConfig());
+    const [details, setDetails] = useState<RegisterDetails>(() => ({
+        ...EMPTY_DETAILS,
+        bucketRegion: regions[0] ?? "",
+    }));
     const [showErrors, setShowErrors] = useState(false);
     const [registered, setRegistered] = useState<BucketRegistration | null>(null);
     const [revived, setRevived] = useState(false);
@@ -279,7 +318,7 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
 
     const register = async (): Promise<boolean> => {
         setShowErrors(true);
-        if (detailsError(details)) return false;
+        if (detailsError(details, regions)) return false;
         setBusy(true);
         setRegisterError(null);
         const result = await registerBucket(registerBody(details));
@@ -354,6 +393,7 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
                             registered={registered}
                             revived={revived}
                             error={registerError}
+                            regions={regions}
                         />
                     ),
                 },

@@ -67,6 +67,16 @@ export function buildConfigService(
             ...(Config.webDistributionEnabled(config)
                 ? { WEB_DEPLOYED_URL_SSM_PARAM: config.webUrlDeploymentSSMParam }
                 : {}),
+            // With run-time bucket registration on, the secure config answers the Regions a run-time
+            // bucket may be in (the function's own Region and these), for the web app's Region list.
+            ...(Config.isRuntimeBucketsEnabled(config)
+                ? {
+                      RUNTIME_BUCKET_REGISTRATION_ENABLED: "true",
+                      RUNTIME_BUCKET_REGIONS: (
+                          config.app.assetBuckets.runtimeRegistration?.regions ?? []
+                      ).join(","),
+                  }
+                : {}),
         },
     });
 

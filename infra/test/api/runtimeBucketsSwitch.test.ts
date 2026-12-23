@@ -20,6 +20,8 @@ jest.setTimeout(900_000);
 
 const PARTITIONS: TemplateName[] = ["commercial", "govcloud", "eusovereign"];
 const HANDLER = "handlers.buckets.bucketService.lambda_handler";
+const CONFIG_HANDLER = "handlers.config.configService.lambda_handler";
+const DATABASE_HANDLER = "handlers.databases.databaseService.lambda_handler";
 const MANAGED_PATHS = ["/buckets/register", "/buckets/{bucketId}", "/buckets/{bucketId}/validate"];
 
 const setRegistration = (enabled: boolean) => (c: any) => {
@@ -54,6 +56,18 @@ describe.each(PARTITIONS)(
         test("control: GET /buckets is still deployed", () => {
             expect(apiPaths(s)).toContain("/buckets");
         });
+
+        test("the secure config and database services answer no run-time Region and no action", () => {
+            for (const handler of [CONFIG_HANDLER, DATABASE_HANDLER]) {
+                const [fn] = s.where(
+                    "AWS::Lambda::Function",
+                    (r) => r.properties.Handler === handler
+                );
+                const environment = fn.properties.Environment?.Variables ?? {};
+                expect(environment.RUNTIME_BUCKET_REGISTRATION_ENABLED).toBeUndefined();
+                expect(environment.RUNTIME_BUCKET_REGIONS).toBeUndefined();
+            }
+        });
     }
 );
 
@@ -71,6 +85,24 @@ describe.each(PARTITIONS)("run-time bucket registration switched on (%s)", (temp
         expect(environment.DEPLOYMENT_PARTITION).toBeDefined();
         for (const path of MANAGED_PATHS) expect(apiPaths(s)).toContain(path);
         expect(apiPaths(s)).toContain("/buckets");
+    });
+
+    test("the secure config service answers the Regions and GET /buckets the per-row actions", () => {
+        const [config] = s.where(
+            "AWS::Lambda::Function",
+            (r) => r.properties.Handler === CONFIG_HANDLER
+        );
+        expect(config.properties.Environment.Variables.RUNTIME_BUCKET_REGISTRATION_ENABLED).toBe(
+            "true"
+        );
+        expect(config.properties.Environment.Variables.RUNTIME_BUCKET_REGIONS).toBe("");
+        const [database] = s.where(
+            "AWS::Lambda::Function",
+            (r) => r.properties.Handler === DATABASE_HANDLER
+        );
+        expect(database.properties.Environment.Variables.RUNTIME_BUCKET_REGISTRATION_ENABLED).toBe(
+            "true"
+        );
     });
 
     test("the switch is in the feature list and the listing Lambdas", () => {

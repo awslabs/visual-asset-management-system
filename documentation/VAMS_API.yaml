@@ -130,6 +130,12 @@ paths:
                                     webDeployedUrl:
                                         type: string
                                         description: "Deployed web application URL; empty when the deployment has no web distribution (neither CloudFront nor an Application Load Balancer)"
+                                    runtimeBucketRegions:
+                                        type: array
+                                        items:
+                                            type: string
+                                        description: "The AWS Regions a bucket registered at run time may be in: the deployment Region first, then app.assetBuckets.runtimeRegistration.regions. Empty when run-time bucket registration is off. POST /buckets/register still refuses any other Region."
+                                        example: ["us-east-1", "eu-west-1"]
                                 required:
                                     - featuresEnabled
                                     - locationServiceApiUrl

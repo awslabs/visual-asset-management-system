@@ -11,6 +11,7 @@
  */
 
 import {
+    allowedBucketRegions,
     BucketRegistration,
     bucketNameError,
     bucketRowAllows,
@@ -185,6 +186,24 @@ describe("historyLine", () => {
     });
 });
 
+describe("allowedBucketRegions", () => {
+    it("reads the secure config's runtimeBucketRegions as answered, in order", () => {
+        expect(allowedBucketRegions({ runtimeBucketRegions: ["us-east-1", "eu-west-1"] })).toEqual([
+            "us-east-1",
+            "eu-west-1",
+        ]);
+    });
+
+    it("is empty without the field, for a malformed one, and drops non-string entries", () => {
+        expect(allowedBucketRegions({})).toEqual([]);
+        expect(allowedBucketRegions(null)).toEqual([]);
+        expect(allowedBucketRegions({ runtimeBucketRegions: "us-east-1" })).toEqual([]);
+        expect(allowedBucketRegions({ runtimeBucketRegions: ["us-east-1", 3, ""] })).toEqual([
+            "us-east-1",
+        ]);
+    });
+});
+
 describe("deleteOutcome", () => {
     it("follows the API's deleteAction", () => {
         expect(deleteOutcome(runtimeRow({ deleteAction: "remove" }))).toBe("removed");
@@ -257,6 +276,11 @@ describe("inline checks", () => {
         expect(prefixError("scans/2027/")).toBeUndefined();
         expect(regionError("us-east-1")).toBeUndefined();
         expect(regionError("east")).toBeDefined();
+        // With the deployment's Regions known, only one of them passes.
+        expect(regionError("us-east-1", ["us-east-1", "eu-west-1"])).toBeUndefined();
+        expect(regionError("ap-south-1", ["us-east-1", "eu-west-1"])).toBe(
+            "Choose one of the Regions this deployment allows for run-time buckets."
+        );
         expect(kmsKeyArnError("")).toBeUndefined();
         expect(kmsKeyArnError("arn:aws:kms:us-east-1:123456789012:alias/x")).toBeDefined();
         expect(databaseIdError("ab")).toBeDefined();

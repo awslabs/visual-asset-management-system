@@ -382,6 +382,41 @@ describe("Register wizard", () => {
         expect(screen.getByLabelText("Bucket name")).toBeInTheDocument();
     });
 
+    it("offers the deployment's Regions as a list, the deployment Region chosen first", async () => {
+        api.registerBucket.mockResolvedValue([
+            true,
+            {
+                message: "Bucket registered",
+                revived: false,
+                bucket: { ...PENDING_ROW, bucketName: "photos", bucketRegion: "eu-west-1" },
+                nextSteps: [],
+            },
+        ]);
+        const user = userEvent.setup();
+        render(
+            <RuntimeConfigContext.Provider
+                value={{ featuresEnabled: ON, runtimeBucketRegions: ["us-east-1", "eu-west-1"] }}
+            >
+                <BucketManagement />
+            </RuntimeConfigContext.Provider>
+        );
+        await screen.findByText("scans");
+        await user.click(screen.getByTestId("register-bucket-button"));
+        // A select, not a text field: the deployment Region is chosen, the other one is offered.
+        expect(screen.queryByRole("textbox", { name: "Region" })).not.toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: /Region/ }));
+        expect(await screen.findByRole("option", { name: /us-east-1/ })).toBeInTheDocument();
+        await user.click(screen.getByRole("option", { name: /eu-west-1/ }));
+        await user.type(screen.getByLabelText("Bucket name"), "photos");
+        await user.type(screen.getByLabelText("Fallback database"), "lidar");
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        await waitFor(() =>
+            expect(api.registerBucket).toHaveBeenCalledWith(
+                expect.objectContaining({ bucketName: "photos", bucketRegion: "eu-west-1" })
+            )
+        );
+    });
+
     it("shows inline errors and sends nothing for invalid details", async () => {
         const user = userEvent.setup();
         renderPage(ON);

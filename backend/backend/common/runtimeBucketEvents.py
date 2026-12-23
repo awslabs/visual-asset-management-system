@@ -53,6 +53,25 @@ def runtime_registration_enabled() -> bool:
     return os.environ.get(RUNTIME_REGISTRATION_ENV, "").strip().lower() == "true"
 
 
+# app.assetBuckets.runtimeRegistration.regions, comma-separated, set with the switch on the functions
+# that act on it.
+RUNTIME_REGIONS_ENV = "RUNTIME_BUCKET_REGIONS"
+
+
+def runtime_bucket_regions() -> List[str]:
+    """The Regions a run-time registration may name, as the bucket routes allow them: the deployment
+    Region (the function's own) first, then app.assetBuckets.runtimeRegistration.regions, each once.
+    Empty with the switch off. The routes still refuse any other Region."""
+    if not runtime_registration_enabled():
+        return []
+    regions: List[str] = []
+    for region in [os.environ.get("AWS_REGION", "")] + os.environ.get(RUNTIME_REGIONS_ENV, "").split(","):
+        region = region.strip()
+        if region and region not in regions:
+            regions.append(region)
+    return regions
+
+
 INGEST_PATH_FIELD = "ingestPath"
 INGEST_PATH_STATIC = "static"
 INGEST_PATH_RUNTIME = "runtime"

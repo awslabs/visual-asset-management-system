@@ -393,8 +393,34 @@ export const prefixError = (prefix: string): string | undefined => {
     return undefined;
 };
 
-export const regionError = (region: string): string | undefined => {
+/**
+ * The Regions a run-time bucket may be in, as `GET /secure-config` answers them
+ * (`runtimeBucketRegions`: the deployment Region first). Empty when the answer has none (run-time
+ * registration off, or an API from before the field), and the wizard then takes a typed Region.
+ */
+export const allowedBucketRegions = (config: unknown): string[] => {
+    const regions = (config as { runtimeBucketRegions?: unknown } | null | undefined)
+        ?.runtimeBucketRegions;
+    if (!Array.isArray(regions)) return [];
+    return regions.filter(
+        (region): region is string => typeof region === "string" && region.trim() !== ""
+    );
+};
+
+/**
+ * The Region field's error. With the deployment's Regions known (`allowed`), only one of them is
+ * accepted; the API refuses any other Region either way.
+ */
+export const regionError = (
+    region: string,
+    allowed: readonly string[] = []
+): string | undefined => {
     if (!region.trim()) return "Enter the bucket's AWS Region.";
+    if (allowed.length > 0) {
+        return allowed.includes(region.trim())
+            ? undefined
+            : "Choose one of the Regions this deployment allows for run-time buckets.";
+    }
     return REGION_PATTERN.test(region.trim())
         ? undefined
         : "An AWS Region name, such as us-east-1.";
