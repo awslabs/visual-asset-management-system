@@ -53,6 +53,60 @@ describe("resolveConversion3dBasicNvidiaCadConverter", () => {
         });
     });
 
+    test.each([
+        ["aws", [...Config.DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES]],
+        ["aws-us-gov", ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge"]],
+        ["aws-eusc", ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge"]],
+    ])(
+        "in the %s partition, an absent or null instanceTypes takes the partition's default",
+        (partition, expected) => {
+            for (const block of [{}, { nvidiaCadConverter: { instanceTypes: null } }]) {
+                const config = { ...appWith(block), env: { partition } };
+                config.app.pipelines.useConversion3dBasic.nvidiaCadConverter = {
+                    ...(block as any).nvidiaCadConverter,
+                    enabled: true,
+                };
+                const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+                try {
+                    resolve(config);
+                    expect(warn).not.toHaveBeenCalled();
+                } finally {
+                    warn.mockRestore();
+                }
+                expect(
+                    config.app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes
+                ).toEqual(expected);
+            }
+        }
+    );
+
+    test("the restricted-partition default is the list the GovCloud and EU Sovereign templates ship", () => {
+        expect([...Config.RESTRICTED_PARTITION_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES]).toEqual(
+            (govcloudTemplate as any).app.pipelines.useConversion3dBasic.nvidiaCadConverter
+                .instanceTypes
+        );
+        expect([...Config.RESTRICTED_PARTITION_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES]).toEqual(
+            (eusovereignTemplate as any).app.pipelines.useConversion3dBasic.nvidiaCadConverter
+                .instanceTypes
+        );
+        expect(Config.defaultNvidiaCadConverterInstanceTypes(undefined)).toEqual([
+            ...Config.DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES,
+        ]);
+    });
+
+    test("a list the config names is kept as written in every partition", () => {
+        for (const partition of ["aws", "aws-us-gov", "aws-eusc"]) {
+            const config = {
+                ...appWith({ nvidiaCadConverter: { instanceTypes: ["g5.8xlarge"] } }),
+                env: { partition },
+            };
+            resolve(config);
+            expect(
+                config.app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes
+            ).toEqual(["g5.8xlarge"]);
+        }
+    });
+
     test("null counts as absent, for the block and for each key", () => {
         const config = appWith(
             {
