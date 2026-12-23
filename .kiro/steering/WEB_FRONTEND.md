@@ -106,7 +106,12 @@ web/
                             #   railSteps.ts reviewBlockers.ts InputFileSelector, MetadataSourceSelector,
                             #   SelectedInputFilesList + BulkFilePicker + selectedInputFiles.ts (the
                             #   multi-file selection: windowed list, bulk/paste picker, dedupe, 1000 cap),
-                            #   RestrictionSummary, resolveRestrictions.ts resolveTemplate.ts
+                            #   RestrictionSummary, resolveRestrictions.ts (resolveStepConfig /
+                            #   resolveCandidateFilters: until a step's template is chosen the file
+                            #   filters are the union over every template of the pipeline; fed by
+                            #   usePipelineTemplateOverrides in api/queries.ts; WorkflowPicker.selectionErrorsFor, which gates
+                            #   Continue for files already selected, uses the same resolver and reads the
+                            #   template lists of the offered require-template pipelines) resolveTemplate.ts
       types.ts reservedTagKeys.ts
 
     FedAuth/                # Authentication orchestrator

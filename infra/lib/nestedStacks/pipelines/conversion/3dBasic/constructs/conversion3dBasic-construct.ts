@@ -29,6 +29,31 @@ export interface Conversion3dBasicConstructProps extends cdk.StackProps {
 }
 
 /**
+ * The templates of the bundle that need a deployment switch (backendPipelines/conversion/3dBasic/vamsSchema/templates),
+ * by file name. A template whose switch is off is not uploaded and not registered, and a CAD input is refused
+ * with or without it (the bundle's pipeline-level input filter holds no CAD extension, so only a CAD template
+ * accepts one). A later change adds the AutoCAD and Revit template here, gated on `nvidiaCadConverter.enableAutoCadRevitInput`.
+ */
+export const CONVERSION_3D_BASIC_GATED_TEMPLATES: ReadonlyArray<{
+    file: string;
+    enabled: (block: Config.Config["app"]["pipelines"]["useConversion3dBasic"]) => boolean;
+}> = [
+    {
+        file: "convert-native-cad-to-usd.json",
+        enabled: (block) => block.nvidiaCadConverter?.enabled === true,
+    },
+];
+
+/** The template files this deployment does not register. */
+export function unregisteredConversion3dBasicTemplates(
+    block: Config.Config["app"]["pipelines"]["useConversion3dBasic"]
+): string[] {
+    return CONVERSION_3D_BASIC_GATED_TEMPLATES.filter((template) => !template.enabled(block)).map(
+        (template) => template.file
+    );
+}
+
+/**
  * Default input properties
  */
 const defaultProps: Partial<Conversion3dBasicConstructProps> = {
@@ -111,6 +136,9 @@ export class Conversion3dBasicConstruct extends NestedStack {
                 resourceOverrides: {
                     lambdaName: registeredFunctionName,
                 },
+                excludeTemplateFiles: unregisteredConversion3dBasicTemplates(
+                    props.config.app.pipelines.useConversion3dBasic
+                ),
                 // The launcher answers through a task token, so the pipeline is registered to wait for
                 // the callback, for as long as the Batch tier's state machine may run.
                 executionConfigOverrides: batchTierEnabled

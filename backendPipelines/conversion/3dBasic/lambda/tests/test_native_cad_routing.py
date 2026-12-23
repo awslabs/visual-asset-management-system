@@ -57,6 +57,10 @@ def _open(native, autocad, size_bytes=5 * MB, allowed=None, token="TOKEN-123"):
     module.s3_client.head_object.return_value = {"ContentLength": size_bytes}
     module.events_client = MagicMock()
     module.forced_tier = lambda event: (computeTier.TIER_AUTO, None)
+    module.real_native_cad_configuration = module.native_cad_configuration
+    # The run's configuration comes from the template written for the file's format, unless a test says otherwise.
+    module.native_cad_configuration = lambda event: {
+        "cadTemplate": cadFormats.required_template(cadFormats.cad_extension(event["inputS3AssetFilePath"]))}
     return module
 
 
@@ -288,3 +292,70 @@ class TestConstructPipelineRegistersTheCadContainerLog:
         event["externalSfnTaskToken"] = "secret"
         result = module.lambda_handler(event, MagicMock())
         assert "secret" not in result["conversionEvent"]
+
+
+@pytest.mark.unit
+class TestOpenPipelineRefusesACadFileUnderAnotherTemplate:
+    """The core's execute check refuses a CAD file under a mesh template before a run exists (the bundle's
+    pipeline filter holds no CAD extension). A run can still reach the launcher by another route, for example a
+    custom template body or a direct invocation, and the launcher names the template that converts the format."""
+
+    @pytest.mark.parametrize("configuration", [None, {}, {"outputType": ".stl"}, {"cadTemplate": "autocad-revit"},
+                                               {"cadTemplate": ""}, {"cadTemplate": "NATIVE"}, ["native"]])
+    def test_a_native_cad_file_without_the_native_template_marker_is_refused_naming_the_template(self, configuration):
+        module = _open("true", "false")
+        module.native_cad_configuration = lambda event: configuration
+        response = module.lambda_handler(_event("a.sldprt"), MagicMock())
+        assert response["statusCode"] == 400
+        message = response["body"]["message"]
+        assert "'Native CAD to USD' template" in message and ".sldprt" in message and "a.sldprt" in message
+        module.sfn.start_execution.assert_not_called()
+        assert module.sfn.send_task_failure.call_args.kwargs["cause"] == message
+
+    def test_a_native_cad_file_with_the_marker_starts(self):
+        module = _open("true", "false")
+        module.native_cad_configuration = lambda event: {"cadTemplate": "native"}
+        assert module.lambda_handler(_event("a.sldprt"), MagicMock())["statusCode"] == 200
+
+    @pytest.mark.parametrize("name", ["a.dwg", "a.rvt"])
+    def test_an_autocad_or_revit_file_needs_its_own_template(self, name):
+        module = _open("true", "true")
+        module.native_cad_configuration = lambda event: {"cadTemplate": "native"}
+        response = module.lambda_handler(_event(name), MagicMock())
+        assert response["statusCode"] == 400 and "'AutoCAD and Revit to USD' template" in response["body"]["message"]
+        module.sfn.start_execution.assert_not_called()
+
+    def test_the_refusal_of_a_disabled_switch_comes_first(self):
+        module = _open("false", "false")
+        module.native_cad_configuration = lambda event: None
+        message = module.lambda_handler(_event("a.sldprt"), MagicMock())["body"]["message"]
+        assert "nvidiaCadConverter.enabled" in message
+
+    def test_a_mesh_or_step_input_is_not_checked(self):
+        for name in ("m.stl", "p.step"):
+            module = _open("true", "false")
+            module.native_cad_configuration = lambda event: pytest.fail("a mesh input reads no configuration")
+            assert module.lambda_handler(_event(name), MagicMock())["statusCode"] == 200
+
+    def test_the_configuration_is_read_from_the_location_the_run_names(self):
+        module = _open("true", "false")
+        module.native_cad_configuration = module.real_native_cad_configuration
+        event = _event("a.sldprt")
+        event["inputConfigurationS3Location"] = "s3://aux/config.json"
+        with patch.object(module.manifestHelper, "fetch_input_configuration",
+                          return_value={"cadTemplate": "native"}) as fetch:
+            assert module.lambda_handler(event, MagicMock())["statusCode"] == 200
+        fetch.assert_called_once_with(module.s3_client, "s3://aux/config.json")
+
+    def test_an_unreadable_configuration_is_reported_as_unreadable_not_as_a_wrong_template(self):
+        module = _open("true", "false")
+        module.native_cad_configuration = module.real_native_cad_configuration
+        event = _event("a.sldprt")
+        event["inputConfigurationS3Location"] = "s3://aux/config.json"
+        with patch.object(module.manifestHelper, "fetch_input_configuration", side_effect=RuntimeError("denied")):
+            response = module.lambda_handler(event, MagicMock())
+        assert response["statusCode"] == 500
+        assert "could not be read" in response["body"]["message"]
+        assert "template" not in response["body"]["message"]
+        module.sfn.start_execution.assert_not_called()
+        module.sfn.send_task_failure.assert_called_once()
