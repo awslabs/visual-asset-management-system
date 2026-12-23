@@ -105,6 +105,8 @@ class TestBucketsListingIsAccelerated:
             "isAccelerated": True,
             "source": "static",
             "status": "active",
+            # Not a second row of its location (#1735)
+            "duplicateOfBucketId": None,
             # A row from an earlier version: the {assetId} layout, creating assets and not databases (#1979)
             "assetLayout": "{assetId}",
             "autoCreateAssets": True,

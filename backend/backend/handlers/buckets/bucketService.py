@@ -20,7 +20,9 @@ Authorization: Tier 1 is the route. Tier 2 is the ``bucket`` object of the regis
 gets the same ``404 Bucket not found`` as for one that does not exist; one who may read it but not act
 on it gets 403. Registering is a ``bucket`` POST on the requested location (source ``runtime``), and the
 fallback database is authorized when it is saved (``database`` GET and an asset create there). A row of
-the deployment configuration is read-only to every write route. Every refusal is a fixed text; no S3,
+the deployment configuration is read-only to every write route. A location stored as more than one row
+(``duplicateOfBucketId``, #1899) is one registration: the write routes act on every row of it, whichever
+id names it, in one transaction, and need the action on every row's ``bucket`` object. Every refusal is a fixed text; no S3,
 policy or row content is echoed.
 """
 
@@ -356,6 +358,61 @@ def _runtime_condition(row: Dict[str, Any]):
     return condition & Attr(REGISTRATION_STATUS_FIELD).eq(status)
 
 
+def _member_condition(member: Dict[str, Any]) -> Tuple[str, Dict[str, str], Dict[str, Any]]:
+    """`_runtime_condition` as the expression text, names and values a TransactWriteItems entry carries
+    (placeholders of their own, so they never collide with the entry's update placeholders)."""
+    names = {"#cSource": REGISTRATION_SOURCE_FIELD, "#cRetired": REGISTRATION_RETIRED_FIELD,
+             "#cStatus": REGISTRATION_STATUS_FIELD}
+    values: Dict[str, Any] = {":cRuntime": SOURCE_RUNTIME}
+    expression = "#cSource = :cRuntime AND attribute_not_exists(#cRetired)"
+    status = member.get(REGISTRATION_STATUS_FIELD)
+    if status is None:
+        expression += " AND attribute_not_exists(#cStatus)"
+    else:
+        expression += " AND #cStatus = :cStatus"
+        values[":cStatus"] = status
+    return expression, names, values
+
+
+def _location_group(row: Dict[str, Any], enforcer: CasbinEnforcer, action: str) -> List[Dict[str, Any]]:
+    """The rows a `{bucketId}` route changes: every row of the named row's location (a revived static
+    location keeps its #1899 duplicate rows), the named row as the route read it first. Whichever id
+    names the location, the route acts on all of it, so its rows never drift into different states.
+
+    409 when the rows are not in one state (something changed them while the request ran) or are more
+    than one transaction writes; 403 when the caller may not read or act on every row."""
+    group = [row] + [member for member in _group_of(row) if member.get("bucketId") != row.get("bucketId")]
+    if len(group) > TRANSACT_MAX_ROWS:
+        raise BucketRefusal(MSG_TOO_MANY_ROWS, status_code=409)
+    label = _state_label(row)
+    for member in group[1:]:
+        if _state_label(member) != label:
+            raise BucketRefusal(MSG_CHANGED, status_code=409)
+        if not _readable(enforcer, member) or not enforcer.enforce(bucket_authorization_object(member), action):
+            raise BucketRefusal("Not Authorized", status_code=403)
+    return group
+
+
+def _transact(items: List[Dict[str, Any]]) -> None:
+    """One TransactWriteItems call; a cancelled one (a row changed since it was read) answers 409."""
+    try:
+        buckets_table.meta.client.transact_write_items(TransactItems=items)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in ("TransactionCanceledException",
+                                                           "ConditionalCheckFailedException"):
+            raise BucketRefusal(MSG_CHANGED, status_code=409)
+        raise
+
+
+def _member_key(member: Dict[str, Any]) -> Dict[str, Any]:
+    return {"bucketId": member["bucketId"], SORT_KEY: member[SORT_KEY]}
+
+
+def _read_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """The row as stored now (a strongly consistent read), or the given row when it is gone."""
+    return buckets_table.get_item(Key=_member_key(row), ConsistentRead=True).get("Item") or row
+
+
 def _parse_body(event: Dict[str, Any]) -> Dict[str, Any]:
     body = event.get('body')
     if not body:
@@ -641,6 +698,7 @@ def update_bucket(event, enforcer, claims_and_roles):
     row = _registration_for_route(event, enforcer, "PUT")
     if is_retired(row):
         raise BucketRefusal(MSG_DISCONNECTED, status_code=409)
+    group = _location_group(row, enforcer, "PUT")
     user_id = _user_id(claims_and_roles)
 
     immutable = {
@@ -692,7 +750,8 @@ def update_bucket(event, enforcer, claims_and_roles):
         allowed = {(STATE_PENDING, STATE_ACTIVE), (STATE_DISABLED, STATE_ACTIVE), (STATE_ACTIVE, STATE_DISABLED)}
         if (current, request.status) not in allowed:
             raise BucketRefusal(MSG_TRANSITION.format(current=current, target=request.status), status_code=409)
-        if request.status == STATE_ACTIVE and not _validation_enables(row):
+        # Every row of the location must have passed: an asset may name any of them.
+        if request.status == STATE_ACTIVE and not all(_validation_enables(member) for member in group):
             raise BucketRefusal(MSG_NOT_VALIDATED, status_code=409)
         target = request.status
 
@@ -702,88 +761,93 @@ def update_bucket(event, enforcer, claims_and_roles):
         sets[REGISTRATION_STATUS_FIELD] = target
         previous[REGISTRATION_STATUS_FIELD] = current
         changes[REGISTRATION_STATUS_FIELD] = target
-        sets["transitions"] = _with_transition(row, f"{SOURCE_RUNTIME}:{target}", user_id, at)
-        if target == STATE_ACTIVE and not row.get("activatedAt"):
-            sets["activatedAt"] = at
     if not sets and not removes:
         return success(body=UpdateBucketResponseModel(message="No change", bucket=_detail(row)).dict())
     sets["modifiedAt"] = at
     sets["modifiedBy"] = user_id
 
-    # Placeholders of their own: boto3's condition builder names its own `#n<i>` and `:v<i>`.
-    names = {f"#u{index}": field for index, field in enumerate(list(sets) + removes)}
-    by_field = {field: name for name, field in names.items()}
-    expression = "SET " + ", ".join(f"{by_field[field]} = :u{index}" for index, field in enumerate(sets))
-    if removes:
-        expression += " REMOVE " + ", ".join(by_field[field] for field in removes)
-    try:
-        response = buckets_table.update_item(
-            Key={"bucketId": row["bucketId"], SORT_KEY: row[SORT_KEY]},
-            UpdateExpression=expression,
-            ConditionExpression=_runtime_condition(row),
-            ExpressionAttributeNames=names,
-            ExpressionAttributeValues={f":u{index}": value for index, value in enumerate(sets.values())},
-            ReturnValues="ALL_NEW",
-        )
-    except ClientError as error:
-        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
-            raise BucketRefusal(MSG_CHANGED, status_code=409)
-        raise
-    updated = response.get("Attributes") or {**row, **sets}
-    details = None
+    # The same change on every row of the location, in one transaction, each row on the condition that
+    # it is still in the state it was read in.
+    _transact([{"Update": _update_entry(member, sets, removes, target != current, target, user_id, at)}
+               for member in group])
+    updated = _read_row(row)
+    details = {"bucketIds": sorted(member["bucketId"] for member in group)} if len(group) > 1 else {}
     if target != current:
-        details = {"rulesReconcileRequested": _request_rules_reconcile("update")}
+        details["rulesReconcileRequested"] = _request_rules_reconcile("update")
     log_action(event, "bucketUpdate", entity_type="bucket", entity_id=row["bucketId"],
-               changes=changes, previous=previous, details=details)
+               changes=changes, previous=previous, details=details or None)
     return success(body=UpdateBucketResponseModel(message="Bucket registration updated",
                                                   bucket=_detail(updated)).dict())
+
+
+def _update_entry(member: Dict[str, Any], sets: Dict[str, Any], removes: List[str], transition: bool,
+                  target: str, user_id: str, at: str) -> Dict[str, Any]:
+    """The TransactWriteItems `Update` of one row of the location: `sets` and `removes`, the row's own
+    history entry and first activation time when the status changes."""
+    member_sets = dict(sets)
+    if transition:
+        member_sets["transitions"] = _with_transition(member, f"{SOURCE_RUNTIME}:{target}", user_id, at)
+        if target == STATE_ACTIVE and not member.get("activatedAt"):
+            member_sets["activatedAt"] = at
+    condition, names, values = _member_condition(member)
+    fields = list(member_sets) + removes
+    names.update({f"#u{index}": field for index, field in enumerate(fields)})
+    expression = "SET " + ", ".join(f"#u{index} = :u{index}" for index in range(len(member_sets)))
+    if removes:
+        expression += " REMOVE " + ", ".join(f"#u{len(member_sets) + index}" for index in range(len(removes)))
+    values.update({f":u{index}": value for index, value in enumerate(member_sets.values())})
+    return {"TableName": buckets_table.name, "Key": _member_key(member), "UpdateExpression": expression,
+            "ConditionExpression": condition, "ExpressionAttributeNames": names,
+            "ExpressionAttributeValues": values}
 
 
 def delete_bucket(event, enforcer, claims_and_roles):
     row = _registration_for_route(event, enforcer, "DELETE")
     if is_retired(row):
         raise BucketRefusal(MSG_DISCONNECTED, status_code=409)
+    # The location's rows are in one state (`_location_group`), so "disable first" holds for all of them.
+    group = _location_group(row, enforcer, "DELETE")
     current = registration_state(row)
     if current == STATE_ACTIVE:
         raise BucketRefusal(MSG_DELETE_ACTIVE, status_code=409)
     user_id = _user_id(claims_and_roles)
     at = _now()
-    group = [member for member in _group_of(row) if registration_source(member) == SOURCE_RUNTIME
-             and not is_retired(member)]
 
-    try:
-        if not any(_ever_active(member) for member in group):
-            # Nothing ever named this registration (a database or asset can only use an active one), so
-            # its rows go.
-            for member in group:
-                buckets_table.delete_item(
-                    Key={"bucketId": member["bucketId"], SORT_KEY: member[SORT_KEY]},
-                    ConditionExpression=_runtime_condition(member) & Attr("activatedAt").not_exists())
-            action = "removed"
-        else:
-            # Its databases and assets still name it: keep the rows, disconnected; S3 is not touched.
-            for member in group:
-                buckets_table.update_item(
-                    Key={"bucketId": member["bucketId"], SORT_KEY: member[SORT_KEY]},
-                    UpdateExpression="SET #retired = :true, retiredAt = :at, retiredBy = :by, "
-                                     "transitions = :transitions",
-                    ConditionExpression=_runtime_condition(member),
-                    ExpressionAttributeNames={"#retired": REGISTRATION_RETIRED_FIELD},
-                    ExpressionAttributeValues={
-                        ":true": True, ":at": at, ":by": user_id,
-                        ":transitions": _with_transition(member, f"{SOURCE_RUNTIME}:{STATE_DISCONNECTED}",
-                                                         user_id, at)},
-                )
-            action = "disconnected"
-    except ClientError as error:
-        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
-            raise BucketRefusal(MSG_CHANGED, status_code=409)
-        raise
+    entries = []
+    if not any(_ever_active(member) for member in group):
+        # Nothing ever named this registration (a database or asset can only use an active one), so
+        # its rows go.
+        for member in group:
+            condition, names, values = _member_condition(member)
+            names["#cActivated"] = "activatedAt"
+            entries.append({"Delete": {
+                "TableName": buckets_table.name, "Key": _member_key(member),
+                "ConditionExpression": condition + " AND attribute_not_exists(#cActivated)",
+                "ExpressionAttributeNames": names, "ExpressionAttributeValues": values}})
+        action = "removed"
+    else:
+        # Its databases and assets still name it: keep the rows, disconnected; S3 is not touched.
+        for member in group:
+            condition, names, values = _member_condition(member)
+            values.update({":true": True, ":at": at, ":by": user_id,
+                           ":transitions": _with_transition(member, f"{SOURCE_RUNTIME}:{STATE_DISCONNECTED}",
+                                                            user_id, at)})
+            entries.append({"Update": {
+                "TableName": buckets_table.name, "Key": _member_key(member),
+                "UpdateExpression": "SET #cRetired = :true, retiredAt = :at, retiredBy = :by, "
+                                    "transitions = :transitions",
+                "ConditionExpression": condition, "ExpressionAttributeNames": names,
+                "ExpressionAttributeValues": values}})
+        action = "disconnected"
+    _transact(entries)
 
     reconciled = _request_rules_reconcile("delete")
+    details = {"rulesReconcileRequested": reconciled}
+    if len(group) > 1:
+        details["bucketIds"] = sorted(member["bucketId"] for member in group)
     log_action(event, "bucketDelete", entity_type="bucket", entity_id=row["bucketId"],
                changes={"action": action}, previous={REGISTRATION_STATUS_FIELD: current},
-               details={"rulesReconcileRequested": reconciled})
+               details=details)
     message = ("Bucket registration removed" if action == "removed"
                else "Bucket registration disconnected; its databases and assets keep it")
     return success(body=DeleteBucketResponseModel(message=message, bucketId=row["bucketId"],
@@ -825,20 +889,25 @@ def _mark_run_not_started(members: List[Dict[str, Any]], run_id: str) -> None:
                 logger.warning(f"A run that did not start could not be marked failed ({type(error).__name__})")
 
 
-def request_validation_run(row: Dict[str, Any], run_id: str, user_id: str, at: str) -> bool:
+def request_validation_run(row: Dict[str, Any], run_id: str, user_id: str, at: str,
+                           members: Optional[List[Dict[str, Any]]] = None) -> bool:
     """Record a requested validation run on every run-time row of the location (`validation.state`
-    `running`, the settings it checks), then start the validation function for it (an asynchronous
-    invoke). Returns whether the run started; one that did not is marked `failed` with a fixed reason."""
-    members = _runtime_members(row)
+    `running`, the settings it checks) in one transaction, each row on the condition that it is still in
+    the state it was read in, then start the validation function for it (an asynchronous invoke).
+    `members` are the rows the route read (`_location_group`); without them the location is read here.
+    Returns whether the run started; one that did not is marked `failed` with a fixed reason."""
+    members = members if members is not None else _runtime_members(row)
+    entries = []
     for member in members:
-        buckets_table.update_item(
-            Key={"bucketId": member["bucketId"], SORT_KEY: member[SORT_KEY]},
-            UpdateExpression="SET validation = :validation",
-            ConditionExpression=_runtime_condition(member),
-            ExpressionAttributeValues={":validation": {
-                "runId": run_id, "state": VALIDATION_RUNNING, "startedAt": at, "requestedBy": user_id,
-                "settingsHash": validation_settings_hash(member), "checks": []}},
-        )
+        condition, names, values = _member_condition(member)
+        values[":validation"] = {
+            "runId": run_id, "state": VALIDATION_RUNNING, "startedAt": at, "requestedBy": user_id,
+            "settingsHash": validation_settings_hash(member), "checks": []}
+        entries.append({"Update": {
+            "TableName": buckets_table.name, "Key": _member_key(member),
+            "UpdateExpression": "SET validation = :validation", "ConditionExpression": condition,
+            "ExpressionAttributeNames": names, "ExpressionAttributeValues": values}})
+    _transact(entries)
     started = request_validation(lambda_client, _validation_function_name(), row["bucketId"], run_id, logger)
     if not started:
         _mark_run_not_started(members, run_id)
@@ -849,6 +918,7 @@ def validate_bucket(event, enforcer, claims_and_roles):
     row = _registration_for_route(event, enforcer, "PUT")
     if is_retired(row):
         raise BucketRefusal(MSG_DISCONNECTED, status_code=409)
+    group = _location_group(row, enforcer, "PUT")
     validation = row.get("validation") if isinstance(row.get("validation"), dict) else {}
     if validation.get("state") == VALIDATION_RUNNING:
         try:
@@ -860,12 +930,7 @@ def validate_bucket(event, enforcer, claims_and_roles):
         except ValueError:
             pass
     run_id = str(uuid.uuid4())
-    try:
-        started = request_validation_run(row, run_id, _user_id(claims_and_roles), _now())
-    except ClientError as error:
-        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
-            raise BucketRefusal(MSG_CHANGED, status_code=409)
-        raise
+    started = request_validation_run(row, run_id, _user_id(claims_and_roles), _now(), members=group)
     log_action(event, "bucketValidate", entity_type="bucket", entity_id=row["bucketId"],
                details={"runId": run_id, "started": started})
     # 202 either way: the run's result (here `failed`, with the reason the run did not start) is read with

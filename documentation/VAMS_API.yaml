@@ -1976,7 +1976,7 @@ paths:
               - DefaultCognitoAuthorizer: []
         put:
             summary: "Enable, disable or change a bucket registered at run time."
-            description: "Needs GET and PUT on the registration's `bucket` object. status active needs a validation that passed for the registration's current settings within the last 24 hours; active and disabled switch both ways, and pending moves only to active. A new bucketKmsKeyArn sets the registration back to pending. A new defaultSyncDatabaseId needs GET on that database and an asset create there. bucketName, baseAssetsPrefix, bucketRegion and assetLayout never change. A registration of the deployment configuration answers 400."
+            description: "Needs GET and PUT on the registration's `bucket` object. status active needs a validation that passed for the registration's current settings within the last 24 hours (on every row of the location); active and disabled switch both ways, and pending moves only to active. A new bucketKmsKeyArn sets the registration back to pending. A new defaultSyncDatabaseId needs GET on that database and an asset create there. bucketName, baseAssetsPrefix, bucketRegion and assetLayout never change. A registration of the deployment configuration answers 400. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
             requestBody:
                 required: true
                 content:
@@ -2024,7 +2024,7 @@ paths:
               - DefaultCognitoAuthorizer: []
         delete:
             summary: "Delete a bucket registered at run time."
-            description: "Needs GET and DELETE on the registration's `bucket` object, and status pending or disabled. A registration that was never active is removed (action removed). One that was active is disconnected (action disconnected): its row stays, so its databases and assets still resolve and answer 409 for file actions; its bucketId comes back when the same bucket and prefix are registered again or added to the deployment configuration. Nothing in S3 changes."
+            description: "Needs GET and DELETE on the registration's `bucket` object, and status pending or disabled. A registration that was never active is removed (action removed). One that was active is disconnected (action disconnected): its row stays, so its databases and assets still resolve and answer 409 for file actions; its bucketId comes back when the same bucket and prefix are registered again or added to the deployment configuration. Nothing in S3 changes. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
             responses:
                 "200":
                     description: "OK"
@@ -2075,7 +2075,7 @@ paths:
     /buckets/{bucketId}/validate:
         post:
             summary: "Request a validation run of a bucket registered at run time."
-            description: "Needs GET and PUT on the registration's `bucket` object. Starts a validation run of the registration's current settings (asynchronous, up to about two minutes) and answers 202 with its runId; GET /buckets/{bucketId} shows the run's state, startedAt, finishedAt and checks. The checks, in order: ownerAndRegion, versioning, encryption, notPublic, layout, probeReadWrite, prefixScope, canaryDenied, events, cors, location and accessLogging (advisory: warn does not fail the run). A second request while a run started in the last 15 minutes is running answers 409; a newer run replaces an older one. A run that could not be started is failed at once with the one check start. Enabling needs a passed run of the current settings that finished in the last 24 hours."
+            description: "Needs GET and PUT on the registration's `bucket` object. Starts a validation run of the registration's current settings (asynchronous, up to about two minutes) and answers 202 with its runId; GET /buckets/{bucketId} shows the run's state, startedAt, finishedAt and checks. The checks, in order: ownerAndRegion, versioning, encryption, notPublic, layout, probeReadWrite, prefixScope, canaryDenied, events, cors, location and accessLogging (advisory: warn does not fail the run). A second request while a run started in the last 15 minutes is running answers 409; a newer run replaces an older one. A run that could not be started is failed at once with the one check start. Enabling needs a passed run of the current settings that finished in the last 24 hours. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
             responses:
                 "202":
                     description: "Accepted"
@@ -20065,6 +20065,10 @@ components:
                     enum: [active, disconnected, pending, disabled]
                     description: "The state of the configuration. The default listing holds active configurations only, so the value is active. With showDisconnected=true the configurations that left the deployment's configuration (or a run-time registration that was deleted) are listed too, with status disconnected (stored as retired). With showInactive=true buckets registered at run time that are pending or disabled are listed too."
                     default: active
+                duplicateOfBucketId:
+                    type: string
+                    nullable: true
+                    description: "Set on a second row of the same bucket and prefix (an earlier release stored one when only the prefix's spelling changed): the bucketId of the row it duplicates. Both ids are one location, and a change through either applies to every row of it. Null otherwise."
                 assetLayout:
                     type: string
                     enum: ["{assetId}", "{databaseId}/{assetId}"]

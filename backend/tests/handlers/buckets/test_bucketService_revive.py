@@ -12,10 +12,12 @@ What each class pins:
   409.
 """
 
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
 
+from backend.backend.common.bucketRegistrations import find_registration, require_connected, validation_settings_hash
 from backend.backend.handlers.buckets import bucketService as service
 from backend.tests.handlers.buckets._world import RuleEnforcer, allow_all, bucket_row, event, world
 
@@ -143,3 +145,176 @@ class TestReviveRecheck:
             items = _items(doubles)
         assert status == 200 and body["revived"] is True
         assert items[PRIMARY_ID]["status"] == "pending"
+
+
+#######################
+# The {bucketId} routes act on the whole location (spec 3.1: duplicate rows follow their primary)
+#######################
+
+def _pass_validation(doubles, bucket_ids=None):
+    """What a passed validation run writes on the run-time rows of the location (all of them unless named)."""
+    table = doubles["s3AssetBucketsStorage"]
+    for item in _items(doubles).values():
+        if bucket_ids is not None and item["bucketId"] not in bucket_ids:
+            continue
+        table.update_item(
+            Key={"bucketId": item["bucketId"], "bucketName:baseAssetsPrefix": item["bucketName:baseAssetsPrefix"]},
+            UpdateExpression="SET validation = :v",
+            ExpressionAttributeValues={":v": {
+                "runId": "r", "state": "passed", "settingsHash": validation_settings_hash(item),
+                "startedAt": datetime.now(timezone.utc).isoformat(),
+                "finishedAt": datetime.now(timezone.utc).isoformat(), "checks": []}})
+
+
+def _revived(call, doubles):
+    _seed(doubles, _retired_location())
+    status, body = call(event("POST", "/buckets/register", body=REGISTER))
+    assert status == 200 and body["revived"] is True
+
+
+def _put(call, bucket_id, body):
+    return call(event("PUT", f"/buckets/{bucket_id}", bucket_id, body=body))
+
+
+@pytest.mark.unit
+class TestLocationGroupTransitions:
+    def test_enable_of_a_revived_location_enables_every_row_of_the_group(self):
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
+            _revived(call, doubles)
+            _pass_validation(doubles)
+            status, body = _put(call, PRIMARY_ID, {"status": "active"})
+            items = _items(doubles)
+        assert status == 200, body
+        assert body["bucket"]["bucketId"] == PRIMARY_ID and body["bucket"]["status"] == "active"
+        # An asset that names the duplicate's bucketId resolves that row and is served only when it is active.
+        for bucket_id in (PRIMARY_ID, DUPLICATE_ID):
+            assert require_connected(items[bucket_id])["status"] == "active"
+            assert items[bucket_id]["activatedAt"] and items[bucket_id]["transitions"][0]["to"] == "runtime:active"
+
+    def test_disable_of_the_primary_stops_lookups_for_the_whole_location(self):
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
+            _revived(call, doubles)
+            _pass_validation(doubles)
+            assert _put(call, PRIMARY_ID, {"status": "active"})[0] == 200
+            # Enabling the duplicate's id afterwards changes nothing: the location is already active.
+            assert _put(call, DUPLICATE_ID, {"status": "active"})[1]["message"] == "No change"
+            assert _put(call, PRIMARY_ID, {"status": "disabled"})[0] == 200
+            rows = list(_items(doubles).values())
+        assert find_registration("team-data", "projects/a/file.glb", rows) is None
+        assert {row["status"] for row in rows} == {"disabled"}
+
+    def test_the_duplicate_id_acts_on_the_whole_location_too(self):
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
+            _revived(call, doubles)
+            _pass_validation(doubles)
+            status, body = _put(call, DUPLICATE_ID, {"status": "active", "description": "Team data"})
+            items = _items(doubles)
+        assert status == 200 and body["bucket"]["bucketId"] == DUPLICATE_ID
+        assert body["bucket"]["duplicateOfBucketId"] == PRIMARY_ID
+        for bucket_id in (PRIMARY_ID, DUPLICATE_ID):
+            assert items[bucket_id]["status"] == "active" and items[bucket_id]["description"] == "Team data"
+
+    def test_every_row_is_written_in_one_transaction(self):
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
+            _revived(call, doubles)
+            _pass_validation(doubles)
+            client = doubles["s3AssetBucketsStorage"].meta.client
+            with patch.object(client, "transact_write_items", wraps=client.transact_write_items) as spy:
+                assert _put(call, PRIMARY_ID, {"status": "active"})[0] == 200
+        assert spy.call_count == 1
+        entries = spy.call_args.kwargs["TransactItems"]
+        assert sorted(entry["Update"]["Key"]["bucketId"] for entry in entries) == sorted([PRIMARY_ID, DUPLICATE_ID])
+        for entry in entries:
+            assert "#cStatus = :cStatus" in entry["Update"]["ConditionExpression"]
+            assert entry["Update"]["ExpressionAttributeValues"][":cStatus"] == "pending"
+
+    def test_enable_needs_a_passed_validation_on_every_row(self):
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
+            _revived(call, doubles)
+            _pass_validation(doubles, bucket_ids={PRIMARY_ID})
+            status, body = _put(call, PRIMARY_ID, {"status": "active"})
+            items = _items(doubles)
+        assert (status, body["message"]) == (409, service.MSG_NOT_VALIDATED)
+        assert {items[PRIMARY_ID]["status"], items[DUPLICATE_ID]["status"]} == {"pending"}
+
+    @pytest.mark.parametrize("method", ["PUT", "DELETE", "VALIDATE"])
+    def test_rows_of_one_location_in_different_states_are_refused(self, method):
+        # Something wrote one row of the location after the request read the other (or an earlier
+        # version left them apart): the route changes neither.
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
+            _revived(call, doubles)
+            table = doubles["s3AssetBucketsStorage"]
+            table.update_item(Key={"bucketId": PRIMARY_ID, "bucketName:baseAssetsPrefix": "team-data:projects/"},
+                              UpdateExpression="SET #s = :d", ExpressionAttributeNames={"#s": "status"},
+                              ExpressionAttributeValues={":d": "disabled"})
+            table.update_item(Key={"bucketId": DUPLICATE_ID, "bucketName:baseAssetsPrefix": "team-data:projects"},
+                              UpdateExpression="SET #s = :a, activatedAt = :t", ExpressionAttributeNames={"#s": "status"},
+                              ExpressionAttributeValues={":a": "active", ":t": "2026-12-20T00:00:00Z"})
+            before = _items(doubles)
+            if method == "PUT":
+                status, body = _put(call, PRIMARY_ID, {"status": "active"})
+            elif method == "DELETE":
+                # "Disable first" read only on the disabled primary would disconnect the active duplicate.
+                status, body = call(event("DELETE", f"/buckets/{PRIMARY_ID}", PRIMARY_ID))
+            else:
+                status, body = call(event("POST", f"/buckets/{PRIMARY_ID}/validate", PRIMARY_ID))
+            after = _items(doubles)
+        assert (status, body["message"]) == (409, service.MSG_CHANGED)
+        assert after == before
+
+    @pytest.mark.parametrize("method", ["PUT", "DELETE", "VALIDATE"])
+    def test_a_caller_refused_on_one_row_of_the_location_changes_none(self, method):
+        rules = {**allow_all(), ("bucket", "PUT"): lambda obj: obj.get("bucketId") != DUPLICATE_ID,
+                 ("bucket", "DELETE"): lambda obj: obj.get("bucketId") != DUPLICATE_ID}
+        with world(service, RuleEnforcer(rules)) as (call, doubles, audit):
+            _revived(call, doubles)
+            _pass_validation(doubles)
+            before = _items(doubles)
+            if method == "PUT":
+                status, body = _put(call, PRIMARY_ID, {"status": "active"})
+            elif method == "DELETE":
+                status, body = call(event("DELETE", f"/buckets/{PRIMARY_ID}", PRIMARY_ID))
+            else:
+                status, body = call(event("POST", f"/buckets/{PRIMARY_ID}/validate", PRIMARY_ID))
+            after = _items(doubles)
+        assert status == 403
+        assert after == before
+
+    def test_delete_disconnects_every_row_in_one_transaction(self):
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
+            _revived(call, doubles)
+            _pass_validation(doubles)
+            assert _put(call, PRIMARY_ID, {"status": "active"})[0] == 200
+            assert _put(call, PRIMARY_ID, {"status": "disabled"})[0] == 200
+            client = doubles["s3AssetBucketsStorage"].meta.client
+            with patch.object(client, "transact_write_items", wraps=client.transact_write_items) as spy:
+                status, body = call(event("DELETE", f"/buckets/{DUPLICATE_ID}", DUPLICATE_ID))
+            items = _items(doubles)
+        assert status == 200 and body["action"] == "disconnected"
+        assert spy.call_count == 1
+        for bucket_id in (PRIMARY_ID, DUPLICATE_ID):
+            assert items[bucket_id]["retired"] is True
+
+    def test_validate_marks_every_row_running_in_one_transaction(self):
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
+            _revived(call, doubles)
+            client = doubles["s3AssetBucketsStorage"].meta.client
+            with patch.object(client, "transact_write_items", wraps=client.transact_write_items) as spy:
+                status, body = call(event("POST", f"/buckets/{PRIMARY_ID}/validate", PRIMARY_ID))
+            items = _items(doubles)
+        assert status == 202
+        assert spy.call_count == 1
+        for bucket_id in (PRIMARY_ID, DUPLICATE_ID):
+            assert items[bucket_id]["validation"]["runId"] == body["runId"]
+            assert items[bucket_id]["validation"]["state"] == "running"
+
+    def test_a_location_with_more_rows_than_one_transaction_is_refused(self):
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
+            _revived(call, doubles)
+            _pass_validation(doubles)
+            before = _items(doubles)
+            with patch.object(service, "TRANSACT_MAX_ROWS", 1):
+                status, body = _put(call, PRIMARY_ID, {"status": "active"})
+            after = _items(doubles)
+        assert (status, body["message"]) == (409, service.MSG_TOO_MANY_ROWS)
+        assert after == before

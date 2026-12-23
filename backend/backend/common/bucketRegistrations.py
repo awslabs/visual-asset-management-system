@@ -310,6 +310,7 @@ def bucket_listing_fields(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "isAccelerated": row.get("isAccelerated") is True,
         "source": registration_source(row),
         "status": registration_state(row),
+        "duplicateOfBucketId": row.get(REGISTRATION_DUPLICATE_OF_FIELD) or None,
         "assetLayout": layout_of(row),
         "autoCreateAssets": row.get("autoCreateAssets") is not False,
         # Bucket sync creates databases only on a `{databaseId}/{assetId}` registration; on a row whose
