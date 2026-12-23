@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [2.6.10] (2027-01-05)
+
+### Major Change Summary:
+
+-   The CI workflow runs on pushes and pull requests for `support/**` branches, the branches that carry fixes for an older supported release line ([#2808](https://github.com/awslabs/visual-asset-management-system/issues/2808)).
+-   `vamscli assets download --shareable-links-only` honors `--version-id` ([#2063](https://github.com/awslabs/visual-asset-management-system/issues/2063)).
+-   `vamscli asset-version create` takes its comment from `--comment` or `--json-input` ([#2222](https://github.com/awslabs/visual-asset-management-system/pull/2222)).
+-   Updated libraries: patch updates of `semver`, `fast-xml-parser`, `ws` and `react-router` ([#2804](https://github.com/awslabs/visual-asset-management-system/pull/2804), [#1549](https://github.com/awslabs/visual-asset-management-system/pull/1549), [#2248](https://github.com/awslabs/visual-asset-management-system/pull/2248), [#2160](https://github.com/awslabs/visual-asset-management-system/pull/2160)).
+-   VamsCLI writes its profile files whole, so an interrupted write leaves no partial file ([#544](https://github.com/awslabs/visual-asset-management-system/issues/544)).
+-   VamsCLI saves downloaded files whose name is close to the 255-byte limit ([#2058](https://github.com/awslabs/visual-asset-management-system/issues/2058)).
+-   A long file name wraps in the file view heading without overlap ([#1360](https://github.com/awslabs/visual-asset-management-system/issues/1360)).
+-   The file list stops loading when the file manager closes ([#2228](https://github.com/awslabs/visual-asset-management-system/pull/2228)).
+-   The Three.js viewer canvas resizes after a switch to fullscreen or wide ([#2346](https://github.com/awslabs/visual-asset-management-system/pull/2346)).
+-   The Actions column of the Versions table has a minimum width ([#1242](https://github.com/awslabs/visual-asset-management-system/pull/1242)).
+-   The home-page carousel works from the keyboard ([#1619](https://github.com/awslabs/visual-asset-management-system/pull/1619)).
+-   Updated operating system packages in the 3D Basic and 3D Preview Thumbnail pipeline images ([#2633](https://github.com/awslabs/visual-asset-management-system/pull/2633), [#2739](https://github.com/awslabs/visual-asset-management-system/pull/2739), [#716](https://github.com/awslabs/visual-asset-management-system/pull/716)).
+-   `engines.npm` is limited to `>=11.10.0 <12` in the root, `web/`, `infra/` and documentation site packages, and the README and deployment pages state the supported npm range ([#439](https://github.com/awslabs/visual-asset-management-system/issues/439), [#1956](https://github.com/awslabs/visual-asset-management-system/pull/1956)).
+-   Creating an API key or changing its expiration is refused for callers that sign in with an API key ([#433](https://github.com/awslabs/visual-asset-management-system/issues/433)).
+-   Creating a `fileAttribute` metadata schema whose nested fields fail validation answers `400` with a validation message instead of `500` ([#857](https://github.com/awslabs/visual-asset-management-system/pull/857)).
+-   The API exposes the `Location` and `ETag` headers to cross-origin clients ([#847](https://github.com/awslabs/visual-asset-management-system/issues/847)).
+-   Describing a bucket sync database no longer returns the bucket ID ([#2116](https://github.com/awslabs/visual-asset-management-system/issues/2116)).
+-   Security update of a development tool: patch updates of `vite`, `webpack-dev-middleware` and `http-proxy-middleware` ([#2819](https://github.com/awslabs/visual-asset-management-system/issues/2819), [#2822](https://github.com/awslabs/visual-asset-management-system/pull/2822)).
+-   The Potree viewer does not fail when an annotation title is clicked ([#2699](https://github.com/awslabs/visual-asset-management-system/issues/2699)).
+-   The RapidPipeline EKS token is signed with a service ID ([#1645](https://github.com/awslabs/visual-asset-management-system/issues/1645)).
+-   An archived asset's preview gets no second delete marker ([#2194](https://github.com/awslabs/visual-asset-management-system/issues/2194)).
+-   Permanent delete and unarchive authorize an asset that does not exist the same way as an archived asset ([#2035](https://github.com/awslabs/visual-asset-management-system/pull/2035), [#2071](https://github.com/awslabs/visual-asset-management-system/pull/2071)).
+-   The 3D thumbnail keeps every corner of the model in frame ([#1447](https://github.com/awslabs/visual-asset-management-system/issues/1447)).
+-   The bucket sync log of a message that is not JSON shows only its length ([#1529](https://github.com/awslabs/visual-asset-management-system/issues/1529)).
+-   Updated operating system packages in the GR00T and Isaac Lab pipeline images ([#2946](https://github.com/awslabs/visual-asset-management-system/pull/2946)).
+
 ## [2.6.9] (2026-12-11)
 
 ### Major Change Summary:
