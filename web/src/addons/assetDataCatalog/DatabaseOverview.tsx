@@ -21,8 +21,27 @@ import { assetDataCatalogTabHref } from "./constants";
 import { INCLUDED_ASSETS_ROW_LIMIT, listedSentence, type IncludedAsset } from "./includedAssets";
 import type { AssetNameEntry } from "./useAssetNames";
 import type { IncludedAssetsPhase } from "./useIncludedAssets";
+import { useMinWidth } from "./useMinWidth";
 
 export const HOW_COUNTED_ID = "data-catalog-how-counted";
+/** Below this viewport width the Assets included table leaves out the id column. */
+export const NARROW_TABLE_BREAKPOINT_PX = 688;
+
+/**
+ * The "Files that form data tables" cell. When the per-file read stopped at its row limit, an
+ * asset's count is a lower bound: a zero is "Not counted" (its files may be past the limit), any
+ * other count reads "at least".
+ */
+export function tableFilesText(
+    item: IncludedAsset,
+    formatsMissing: boolean,
+    partial: boolean
+): string {
+    if (formatsMissing) return "-";
+    if (item.tableFileCount === 0) return partial ? "Not counted" : "None";
+    const count = `${partial ? "at least " : ""}${item.tableFileCount}`;
+    return item.tableFormats.length > 0 ? `${count} (${item.tableFormats.join(", ")})` : count;
+}
 const PAGE_SIZE = 10;
 
 /** What a database query reads, in words (shown on Overview). */
@@ -94,6 +113,9 @@ export default function DatabaseOverview({
     }, [shown]);
 
     const withTables = assets.filter((asset) => asset.tableFileCount > 0).length;
+    // Below this width the id column is left out (each name carries the id as its title), so the
+    // name, files, data table files and last catalogued fit without a row of 7 to 9 lines.
+    const wide = useMinWidth(NARROW_TABLE_BREAKPOINT_PX);
 
     return (
         <SpaceBetween size="l" data-testid="data-catalog-database-overview">
@@ -104,12 +126,14 @@ export default function DatabaseOverview({
                         truncated ? "at least " : ""
                     }${count} ${
                         count === 1 && !truncated ? Synonyms.asset : Synonyms.assets
-                    } in ${databaseId} that have a Data Catalog and that you may read.`}
+                    } in ${databaseId} that ${
+                        count === 1 && !truncated ? "has" : "have"
+                    } a Data Catalog and that you may read.`}
                 </Box>
                 <Box color="text-body-secondary">{FILE_INDEX_EXPLANATION}</Box>
                 {truncated && (
                     <Alert type="info" statusIconAriaLabel="Info" data-testid="data-catalog-cut">
-                        {`The count stopped at the limit this deployment sets for one query, so more ${Synonyms.assets} may exist. A query reads only the ${Synonyms.assets} inside that limit.`}
+                        {`More ${Synonyms.assets} exist than the limit this deployment sets for one query, so the count stops there. A rows or files query reads only the ${Synonyms.assets} inside that limit; a summary query, and so the ${Synonyms.Assets} included list below, is refused for this ${Synonyms.database}.`}
                     </Alert>
                 )}
             </SpaceBetween>
@@ -154,6 +178,13 @@ export default function DatabaseOverview({
                     wrapLines
                     trackBy="assetId"
                     items={items}
+                    columnDisplay={[
+                        { id: "name", visible: true },
+                        { id: "assetId", visible: wide },
+                        { id: "files", visible: true },
+                        { id: "tableFiles", visible: true },
+                        { id: "cataloged", visible: true },
+                    ]}
                     loading={phase === "loading"}
                     loadingText="Reading the file index"
                     header={
@@ -162,7 +193,9 @@ export default function DatabaseOverview({
                             counter={phase === "ready" ? `(${assets.length})` : undefined}
                             description={
                                 phase === "ready"
-                                    ? `${withTables} with files that form data tables.`
+                                    ? `${
+                                          tableFilesPartial ? "At least " : ""
+                                      }${withTables} with files that form data tables.`
                                     : undefined
                             }
                             actions={
@@ -221,17 +254,33 @@ export default function DatabaseOverview({
                             cell: (item: IncludedAsset) => {
                                 const entry = names[item.assetId];
                                 return (
-                                    <Link href={assetDataCatalogTabHref(databaseId, item.assetId)}>
-                                        {entry?.name ?? item.assetId}
-                                    </Link>
+                                    <span title={item.assetId}>
+                                        <Link
+                                            href={assetDataCatalogTabHref(databaseId, item.assetId)}
+                                        >
+                                            {entry?.name ?? item.assetId}
+                                        </Link>
+                                    </span>
                                 );
                             },
                         },
                         {
                             id: "assetId",
                             header: `${Synonyms.Asset} id`,
+                            maxWidth: 200,
                             cell: (item: IncludedAsset) => (
-                                <span style={{ overflowWrap: "anywhere" }}>{item.assetId}</span>
+                                <span
+                                    title={item.assetId}
+                                    data-testid="data-catalog-included-asset-id"
+                                    style={{
+                                        display: "block",
+                                        whiteSpace: "nowrap",
+                                        overflow: "hidden",
+                                        textOverflow: "ellipsis",
+                                    }}
+                                >
+                                    {item.assetId}
+                                </span>
                             ),
                         },
                         {
@@ -243,13 +292,7 @@ export default function DatabaseOverview({
                             id: "tableFiles",
                             header: "Files that form data tables",
                             cell: (item: IncludedAsset) =>
-                                formatsMissing
-                                    ? "-"
-                                    : item.tableFileCount === 0
-                                    ? "None"
-                                    : item.tableFormats.length > 0
-                                    ? `${item.tableFileCount} (${item.tableFormats.join(", ")})`
-                                    : item.tableFileCount,
+                                tableFilesText(item, formatsMissing, tableFilesPartial),
                         },
                         {
                             id: "cataloged",
