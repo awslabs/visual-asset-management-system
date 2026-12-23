@@ -195,8 +195,11 @@ export interface BucketValidationResources {
  *   key policy that admits every principal of the account, which the `canaryDenied` check reports.
  * - The table: `GetItem` and `Query` (the table and its indexes), and `UpdateItem` limited by
  *   `dynamodb:Attributes` to the key and the attributes a run writes.
- * - Outside the VPC, as the rules reconcile: it calls Amazon S3 in every Region of
- *   app.assetBuckets.runtimeRegistration.regions, and AWS STS.
+ * - In the VPC under the Lambda builder rule (`useGlobalVpc.enabled && useForAllLambdas`), like the
+ *   bucket sync functions whose access it checks, so a bucket policy scoped to the VPC or its endpoints,
+ *   or a missing cross-Region Amazon S3 endpoint, fails the run instead of every later ingest. It calls
+ *   AWS STS in the deployment Region, DynamoDB, and Amazon S3 in the bucket's Region; the VPC builder's
+ *   cross-Region S3 endpoints include app.assetBuckets.runtimeRegistration.regions.
  * - Its name is published under the resource-name prefix (`lambdaFunctions/bucketValidation`); the
  *   bucket routes also get it as an environment variable.
  */
@@ -204,7 +207,9 @@ export function buildBucketValidationFunction(
     scope: Construct,
     lambdaCommonBaseLayer: LayerVersion,
     storageResources: storageResources,
-    config: Config.Config
+    config: Config.Config,
+    vpc: ec2.IVpc,
+    subnets: ec2.ISubnet[]
 ): BucketValidationResources {
     const fun = new lambda.Function(scope, "bucketValidation", {
         code: lambda.Code.fromAsset(path.join(__dirname, `../../../backend/backend`)),
@@ -214,6 +219,14 @@ export function buildBucketValidationFunction(
         timeout: Duration.minutes(15),
         memorySize: Config.LAMBDA_MEMORY_SIZE,
         reservedConcurrentExecutions: BUCKET_VALIDATION_CONCURRENCY,
+        vpc:
+            config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
+                ? vpc
+                : undefined, //Use VPC when flagged to use for all lambdas
+        vpcSubnets:
+            config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
+                ? { subnets: subnets }
+                : undefined,
         environment: {
             DEPLOYMENT_ACCOUNT_ID: Stack.of(scope).account,
             [VAMS_ACCESS_LOGS_BUCKET_ENV]: storageResources.s3.accessLogsBucket.bucketName,
@@ -281,8 +294,10 @@ export const RUNTIME_BUCKET_RULES_FUNCTION_ENV = "RUNTIME_BUCKET_RULES_FUNCTION_
  * - `events:DescribeRule` and `events:PutRule` on the fixed rule ARNs of every Region only; `dynamodb:Scan`
  *   on the bucket table only. No grant on any bucket: it reads a bucket's notification configuration
  *   through the bucket policy that admits the deployment's read tag (the caller tags the role).
- * - Outside the VPC, as the bucket table populator: it calls EventBridge and Amazon S3 in every Region of
- *   app.assetBuckets.runtimeRegistration.regions.
+ * - Outside the VPC whatever useForAllLambdas says (an exception to the Lambda builder rule, listed in
+ *   infra/CLAUDE.md): it calls the EventBridge API in every Region of
+ *   app.assetBuckets.runtimeRegistration.regions, and the VPC builder creates an EventBridge interface
+ *   endpoint in the deployment Region only, so from the VPC there is no path to another Region's API.
  * - The bucket table's name is given in its environment: the populator requests a run at the end of the
  *   storage deploy, before the resource-name parameters are published.
  */

@@ -39,6 +39,7 @@ jest.setTimeout(1_800_000);
 
 const VALIDATION = "handlers.buckets.bucketValidation.lambda_handler";
 const BUCKET_SERVICE = "handlers.buckets.bucketService.lambda_handler";
+const RULES_RECONCILE = "handlers.buckets.runtimeBucketRules.lambda_handler";
 const WRITE_ATTRIBUTES = [
     "bucketId",
     "bucketName:baseAssetsPrefix",
@@ -90,9 +91,18 @@ describe.each(ALL_TEMPLATES)("switch off: no validation resource (%s)", (name) =
     });
 });
 
+// Synth only: every Lambda in the VPC (owner rule: no deployed cell uses it), the one cell where the
+// validation function goes into the VPC, beside the bucket sync functions whose access it checks.
+const allLambdasVpc = (c: any) => {
+    hardened(c);
+    c.app.useGlobalVpc.useForAllLambdas = true;
+};
+const IN_VPC_CELLS = ["commercial-allLambdasVpc"];
+
 const cells: [string, TemplateName, (c: any) => void][] = [
     ...ALL_TEMPLATES.map((t): [string, TemplateName, (c: any) => void] => [t, t, switchOn]),
     ["commercial-hardened", "commercial", hardened],
+    ["commercial-allLambdasVpc", "commercial", allLambdasVpc],
 ];
 
 describe.each(cells)("switch on (%s)", (cell, name, mutate) => {
@@ -112,11 +122,21 @@ describe.each(cells)("switch on (%s)", (cell, name, mutate) => {
         expect(findings.filter((f) => !/COG8/.test(f))).toEqual([]);
     });
 
-    test("the function: ApiBuilder3, 15 minutes, concurrency 2, outside the VPC, its environment", () => {
+    test("the function: ApiBuilder3, 15 minutes, concurrency 2, in the VPC only with useForAllLambdas, its environment", () => {
         expect(fn.stack).toMatch(/ApiBuilder3/);
         expect(fn.properties.Timeout).toBe(900);
         expect(fn.properties.ReservedConcurrentExecutions).toBe(2);
-        expect(fn.properties.VpcConfig).toBeUndefined();
+        if (IN_VPC_CELLS.includes(cell)) {
+            // The bucket service and the validation run where the shared bucket sync functions run.
+            expect(fn.properties.VpcConfig?.SubnetIds?.length).toBeGreaterThan(0);
+            expect(flat(fn.properties.VpcConfig.SubnetIds)).toBe(
+                flat(lambdaByHandler(s, BUCKET_SERVICE).properties.VpcConfig.SubnetIds)
+            );
+            // The rules reconcile stays outside: it calls the EventBridge API of other Regions.
+            expect(lambdaByHandler(s, RULES_RECONCILE).properties.VpcConfig).toBeUndefined();
+        } else {
+            expect(fn.properties.VpcConfig).toBeUndefined();
+        }
         const vars = env(fn);
         expect(vars.DEPLOYMENT_ACCOUNT_ID).toBe(ACCOUNT);
         const canary = canaryOf(s);

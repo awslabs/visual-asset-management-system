@@ -89,7 +89,9 @@ export class ApiBuilder3NestedStack extends NestedStack {
                 this,
                 lambdaCommonBaseLayer,
                 storageResources,
-                config
+                config,
+                vpc,
+                subnets
             );
             const bucketService = buildBucketService(
                 this,
