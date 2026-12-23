@@ -340,7 +340,7 @@ POST /database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}
     "assetVersionId": "v-abc123",
     "operation": "revert",
     "timestamp": "2026-03-15T10:30:00Z",
-    "skippedFiles": []
+    "skippedFiles": null
 }
 ```
 
