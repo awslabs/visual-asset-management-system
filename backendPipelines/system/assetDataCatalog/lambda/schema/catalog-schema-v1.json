@@ -133,6 +133,10 @@
                 "timeUnit": {
                     "enum": ["ns", "us", "ms", "s", "timestamp"]
                 },
+                "definitionsSha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                },
                 "topics": {
                     "type": "array",
                     "minItems": 1,
@@ -249,6 +253,22 @@
                     },
                     "then": {
                         "required": ["timeUnit"]
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "format": {
+                                "not": {
+                                    "const": "db3"
+                                }
+                            }
+                        }
+                    },
+                    "then": {
+                        "not": {
+                            "required": ["definitionsSha256"]
+                        }
                     }
                 }
             ]

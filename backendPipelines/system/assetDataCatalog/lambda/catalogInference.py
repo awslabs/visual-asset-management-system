@@ -1321,6 +1321,7 @@ DB3_CHUNK_BYTES = 256 * 1024                # read-ahead of the ranged page sour
 DB3_READ_BYTES_LIMIT = 64 * 1024 * 1024     # bytes read to get the topics and definitions of one file
 DB3_ZSTD_SUFFIX = ".db3.zstd"               # a file-compressed ROS 2 bag (rosbag2 --compression-mode file)
 DB3_SIDECAR_NAME = "ros2-message-definitions.txt"    # equal to catalogRosDb3.SIDECAR_NAME (a test compares them)
+DB3_TEMP_PREFIX = "catalog-db3-"                 # the temporary directory of a decompressed bag
 DB3_ZSTD_FILES_LIMIT = 3                    # file-compressed bags read per folder (each is decompressed to disk)
 DB3_ZSTD_INPUT_LIMIT = 1024 * 1024 * 1024   # compressed bytes read of one such file
 DB3_ZSTD_OUTPUT_LIMIT = 1024 * 1024 * 1024  # bytes it may decompress to (the schema step's /tmp holds 10 GiB)
@@ -1345,7 +1346,7 @@ def _read_db3(file: ListedFile, read_range, sidecar: Optional[Any] = None) -> _T
                                            DB3_CHUNK_BYTES, DB3_READ_BYTES_LIMIT)
     try:
         bag = catalogRosDb3.Db3Bag(source, file.size, deadline.check)
-        entries = catalogRosDb3.topic_entries(bag, sidecar)
+        entries = catalogRosDb3.topic_entries(bag, sidecar, deadline.check)
     except catalogSqlite.SqliteError as exc:
         raise _db3_skip(exc) from exc
     return _topics_from_definitions(entries, deadline)
@@ -1363,13 +1364,15 @@ def _read_db3_zstd(file: ListedFile, read_range, sidecar: Optional[Any] = None) 
     if file.size == 0:
         raise _Skip(REASON_EMPTY_FILE)
     raw = io.BufferedReader(_RangeFile(file, read_range, DB3_ZSTD_INPUT_LIMIT), buffer_size=1 << 20)
-    with tempfile.TemporaryDirectory(prefix="catalog-db3-") as directory:
+    # A previous invocation stopped at its time limit may have left its decompressed bag in this /tmp.
+    catalogRosDb3.remove_stale_directories(tempfile.gettempdir(), DB3_TEMP_PREFIX)
+    with tempfile.TemporaryDirectory(prefix=catalogRosDb3.work_directory_prefix(DB3_TEMP_PREFIX)) as directory:
         path = os.path.join(directory, "bag.db3")
         try:
             written = catalogRosDb3.zstd_to_file(raw, path, DB3_ZSTD_OUTPUT_LIMIT, deadline.check)
             with catalogSqlite.FilePageSource(path) as source:
                 bag = catalogRosDb3.Db3Bag(source, written, deadline.check)
-                entries = catalogRosDb3.topic_entries(bag, sidecar)
+                entries = catalogRosDb3.topic_entries(bag, sidecar, deadline.check)
         except catalogSqlite.SqliteError as exc:
             raise _db3_skip(exc) from exc
     return _topics_from_definitions(entries, deadline)
@@ -1670,6 +1673,9 @@ def _container_tables(kind: str, folder: str, kind_files: List[ListedFile], read
         columns.extend({"name": name, "type": type_text} for name, type_text in ENVELOPE_COLUMNS)
         table = {"name": "", "source": "extract", "format": kind, "location": folder, "match": [],
                  "columns": columns, "topics": [topic], "timeColumn": CONTAINER_TIME_COLUMN, "timeUnit": "ns"}
+        if kind == "db3" and sidecar:
+            # The extractor reads the sidecar only when it is the file inference saw (it compares this digest).
+            table["definitionsSha256"] = sidecar.digest
         result.append((topic, _Candidate(table, False)))
     return result, beyond
 

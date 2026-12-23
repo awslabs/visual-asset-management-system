@@ -22,6 +22,7 @@ envelope-only. Per-message zstd compression (``--compression-mode message``) is 
 each message: plain CDR starts with a zero byte, so the two cannot be mistaken for each other.
 """
 
+import hashlib
 import json
 import os
 from dataclasses import dataclass
@@ -214,31 +215,35 @@ def shipped_definition(type_name: str, distro: Optional[str]) -> Optional[bytes]
 
 
 def resolve_definition(type_name: str, in_file: Dict[str, Tuple[str, bytes]], sidecar: Any,
-                       distro: Optional[str]) -> bytes:
+                       distro: Optional[str], check: Optional[Callable[[], None]] = None) -> bytes:
     """The ``ros2msg`` text for ``type_name``, or ``b""`` when none applies (the topic is envelope-only)."""
     found = in_file.get(type_name)
     if found is not None:
         encoding, body = found
         return body if encoding == "ros2msg" else b""
     if sidecar and type_name in sidecar:
-        return sidecar[type_name]
+        return sidecar.get(type_name, None, check) or b""   # a refused definition is envelope-only
     return shipped_definition(type_name, distro) or b""
 
 
-def topic_definition(bag: Db3Bag, topic: Db3Topic, sidecar: Optional[Any] = None) -> Tuple[str, bytes]:
+def topic_definition(bag: Db3Bag, topic: Db3Topic, sidecar: Optional[Any] = None,
+                     check: Optional[Callable[[], None]] = None) -> Tuple[str, bytes]:
     """``(encoding, definition)`` for a topic: ``("ros2msg", text)`` or ``("", b"")`` for an envelope-only topic."""
     if topic.serialization_format != "cdr":
         return "", b""
-    body = resolve_definition(topic.type, bag.definitions, sidecar, bag.ros_distro)
+    body = resolve_definition(topic.type, bag.definitions, sidecar, bag.ros_distro, check)
     return ("ros2msg", body) if body else ("", b"")
 
 
-def topic_entries(bag: Db3Bag, sidecar: Optional[Any] = None) -> List[Tuple[str, str, str, bytes]]:
+def topic_entries(bag: Db3Bag, sidecar: Optional[Any] = None,
+                  check: Optional[Callable[[], None]] = None) -> List[Tuple[str, str, str, bytes]]:
     """The topics of a bag as ``(topic, type, encoding, definition)`` entries in topic id order, as the MCAP reader
     of schema inference gives its channels."""
     entries = []
     for topic in sorted(bag.topics, key=lambda item: (item.id, item.name)):
-        encoding, body = topic_definition(bag, topic, sidecar)
+        if check is not None:
+            check()
+        encoding, body = topic_definition(bag, topic, sidecar, check)
         entries.append((topic.name, topic.type, encoding, body))
     return entries
 
@@ -255,13 +260,34 @@ _PRIMITIVE_TYPES = frozenset(("bool", "byte", "char", "float32", "float64", "int
                               "int32", "uint32", "int64", "uint64", "string", "wstring", "time", "duration", "octet"))
 
 
+# One built definition (a type and the sections it reaches), the sections one closure may hold, the bytes all the
+# definitions built from one sidecar may add up to, and how often the caller's guard runs while a closure is walked.
+SIDECAR_DEFINITION_BYTES_LIMIT = DEFINITION_BYTES_LIMIT
+SIDECAR_CLOSURE_SECTIONS_LIMIT = 256
+SIDECAR_BUILT_TOTAL_LIMIT = DEFINITION_TOTAL_LIMIT
+SIDECAR_CHECK_EVERY_SECTIONS = 16
+# Returned by ``Sidecar.get`` for a type whose definition passes a bound: the topic is envelope-only.
+REFUSED = b""
+
+
 class Sidecar:
     """The types of a sidecar file. ``get(type)`` gives the definition text of one type (its section followed by the
-    sections it needs), built on first use, so a file of thousands of types costs only the types a bag uses."""
+    sections it needs), built on first use, so a file of thousands of types costs only the types a bag uses.
 
-    def __init__(self, bodies: Dict[str, str]):
+    A sidecar is untrusted, and a few KiB of references can reach megabytes of definition, so three bounds hold: one
+    definition is at most ``SIDECAR_DEFINITION_BYTES_LIMIT`` bytes and ``SIDECAR_CLOSURE_SECTIONS_LIMIT`` sections,
+    and every definition built from one sidecar together at most ``SIDECAR_BUILT_TOTAL_LIMIT`` bytes (what is built is
+    kept, so the memory is that bound). A type over a bound, or asked for after the total is spent, gets ``REFUSED``
+    (an empty definition: the topic keeps its envelope columns; the shipped definitions do not take its place).
+    ``digest`` is the SHA-256 of the file the sidecar was parsed from."""
+
+    def __init__(self, bodies: Dict[str, str], digest: str = ""):
         self._bodies = bodies
+        self.digest = digest
         self._built: Dict[str, bytes] = {}
+        self._dependency_cache: Dict[str, List[str]] = {}
+        self._built_bytes = 0
+        self.refused = 0
 
     def __bool__(self):
         return bool(self._bodies)
@@ -278,8 +304,12 @@ class Sidecar:
         return isinstance(type_name, str) and self._key(type_name) in self._bodies
 
     def _dependencies(self, name: str) -> List[str]:
+        cached = self._dependency_cache.get(name)
+        if cached is not None:
+            return cached
         package = name.split("/")[0]
-        found = []
+        found: List[str] = []
+        seen = set()
         for raw in self._bodies[name].splitlines():
             line = raw.split("#", 1)[0].strip()
             if not line:
@@ -294,26 +324,53 @@ class Sidecar:
                 candidate = package + "/" + base
                 if candidate not in self._bodies and "std_msgs/" + base in self._bodies:
                     candidate = "std_msgs/" + base
-            if candidate in self._bodies:
+            if candidate in self._bodies and candidate not in seen:
+                seen.add(candidate)
                 found.append(candidate)
+        self._dependency_cache[name] = found
         return found
 
-    def get(self, type_name: str, default=None):
+    def get(self, type_name: str, default=None, check: Optional[Callable[[], None]] = None):
+        """The definition bytes of ``type_name``; ``default`` for a type the sidecar does not have; ``REFUSED`` for one
+        over a bound. ``check`` is the caller's deadline and memory guard, run while a closure is walked."""
         if type_name not in self:
             return default
         name = self._key(type_name)
         built = self._built.get(name)
-        if built is None:
-            order, seen, stack = [], {name}, [name]
-            while stack:
-                for dependency in self._dependencies(stack.pop()):
-                    if dependency not in seen:
-                        seen.add(dependency)
-                        order.append(dependency)
-                        stack.append(dependency)
-            built = self._built[name] = (self._bodies[name] + "".join(
-                _SEPARATOR + "\nMSG: " + dependency + "\n" + self._bodies[dependency]
-                for dependency in order)).encode("utf-8")
+        if built is not None:
+            return built
+        if self._built_bytes >= SIDECAR_BUILT_TOTAL_LIMIT:
+            self.refused += 1
+            return REFUSED
+        order, seen, queue = [], {name}, [name]
+        size = len(self._bodies[name])
+        if size > SIDECAR_DEFINITION_BYTES_LIMIT:
+            self.refused += 1
+            self._built[name] = REFUSED
+            return REFUSED
+        steps = 0
+        while queue:
+            steps += 1
+            if check is not None and steps % SIDECAR_CHECK_EVERY_SECTIONS == 0:
+                check()
+            for dependency in self._dependencies(queue.pop()):
+                if dependency in seen:
+                    continue
+                seen.add(dependency)
+                size += len(self._bodies[dependency]) + len(_SEPARATOR) + len(dependency) + 7
+                if size > SIDECAR_DEFINITION_BYTES_LIMIT or len(seen) > SIDECAR_CLOSURE_SECTIONS_LIMIT:
+                    self.refused += 1
+                    self._built[name] = REFUSED
+                    return REFUSED
+                order.append(dependency)
+                queue.append(dependency)
+        if self._built_bytes + size > SIDECAR_BUILT_TOTAL_LIMIT:
+            self.refused += 1
+            return REFUSED
+        built = (self._bodies[name] + "".join(_SEPARATOR + "\nMSG: " + dependency + "\n" + self._bodies[dependency]
+                                              for dependency in order)).encode("utf-8")
+        self._built[name] = built
+        self._built_bytes += len(built)
         return built
 
     def __getitem__(self, type_name: str) -> bytes:
@@ -328,13 +385,15 @@ def parse_sidecar(data: bytes) -> Sidecar:
     ``ros2msg`` form with several types: sections that start with a ``MSG: <package>/<Type>`` line (a
     ``<package>/msg/<Type>`` name is accepted), separated by lines of ``=``. Each section is the definition of one
     type. A file that is over ``SIDECAR_BYTES_LIMIT``, is not UTF-8, has more than ``SIDECAR_SECTIONS_LIMIT``
-    sections or has none gives an empty result: the topics fall back to the shipped definitions."""
+    sections or has none gives an empty result: the topics fall back to the shipped definitions. The result carries
+    the SHA-256 of ``data`` (``digest``)."""
+    digest = hashlib.sha256(data).hexdigest()
     if len(data) > SIDECAR_BYTES_LIMIT:
-        return Sidecar({})
+        return Sidecar({}, digest)
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        return Sidecar({})
+        return Sidecar({}, digest)
     sections: Dict[str, List[str]] = {}
     current: Optional[str] = None
     for line in text.splitlines():
@@ -353,11 +412,12 @@ def parse_sidecar(data: bytes) -> Sidecar:
             current = name
             sections.setdefault(current, [])
             if len(sections) > SIDECAR_SECTIONS_LIMIT:
-                return Sidecar({})
+                return Sidecar({}, digest)
             continue
         if current is not None:
             sections[current].append(line)
-    return Sidecar({name: "\n".join(lines).strip("\n") + "\n" for name, lines in sections.items()})
+    return Sidecar({name: "\n".join(lines).strip("\n") + "\n" for name, lines in sections.items()},
+                   digest)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -427,3 +487,45 @@ def zstd_to_file(source, target_path: str, output_limit: int, check: Optional[Ca
     except (zstandard.ZstdError, ValueError) as exc:
         raise sqlite.SqliteUnreadable("the zstd stream does not decompress") from exc
     return total
+
+
+def work_directory_prefix(prefix: str) -> str:
+    """``<prefix><pid>-``: the name a work directory starts with, so a later sweep can tell whose it is."""
+    return "%s%d-" % (prefix, os.getpid())
+
+
+def _process_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True      # the process exists but is not ours to signal
+    return True
+
+
+def remove_stale_directories(root: str, prefix: str) -> int:
+    """Remove the work directories (``work_directory_prefix(prefix)`` names) of ``root`` that no running invocation
+    owns: what an invocation stopped at its time limit left in the ``/tmp`` of a warm execution environment (up to a
+    decompressed bag). A directory is stale when the process that created it is gone, or is this process (one
+    invocation runs at a time in a process, and the callers run this before they create their own directory). A
+    directory of another running process is left alone, so tests that share a ``/tmp`` do not remove each other's.
+    Symbolic links and files are left alone; errors are ignored. Returns how many were removed."""
+    import shutil
+    removed = 0
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return 0
+    for name in names:
+        if not name.startswith(prefix):
+            continue
+        digits = name[len(prefix):].split("-", 1)[0]
+        path = os.path.join(root, name)
+        if not digits.isdigit() or "-" not in name[len(prefix):] or os.path.islink(path) or not os.path.isdir(path):
+            continue
+        pid = int(digits)
+        if pid == os.getpid() or not _process_alive(pid):
+            shutil.rmtree(path, ignore_errors=True)
+            removed += 1
+    return removed
