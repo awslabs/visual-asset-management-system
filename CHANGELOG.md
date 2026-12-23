@@ -48,7 +48,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
--   **Web** The metadata date picker keeps the selected day in time zones west of UTC (issue #3055).
+-   **Web** The metadata date editor now shows the correct calendar day when opening or selecting a date west of UTC (issue #3055).
 -   **Web** The Three.js viewer opens binary USD (`.usdc`) files that store a small double-precision vector inline, such as a `xformOp:translate` of `(0, 0, 5)`, which failed with "Cannot read properties of undefined (reading 'isVector3')" (#2901). The viewer bundle patches three.js 0.187.0 at build time and the build fails if three.js is upgraded without reviewing the patch.
 -   **Web** Pipeline, workflow and upload trigger file filter examples now use `/models/*` and `/drafts/*` to match files inside folders (#2851)
 -   **Tools** `vams-iam-roles` refuses `iam:PassRole` and `sts:AssumeRole` on every pattern that matches a role outside the plan (`arn:aws:iam::<account>:*`, `role*`, `r*`, `role/?*`, `arn:aws:*`, or a list holding one), and gates a sensitive action on any scope that names no resource of its own (`key/???`, `domain/*/*`, a Region or account wildcard, `Action *`) and Secrets Manager or Amazon S3 actions on `secret:*` and `arn:aws:s3:::*`: `validate --approve` and `apply` refuse them until `--accept-type-wide` records them.
