@@ -140,8 +140,12 @@ def format_resume_lines(result: Dict[str, Any]) -> List[str]:
     if result.get("upload_session_id") and status and status not in ("OPEN", "COMPLETED", "COMPLETING"):
         reason = result.get("session_status_reason")
         lines.append("")
-        lines.append(f"The upload session {result['upload_session_id']} is {status}"
-                     + (f" (reason: {reason})." if reason else ".") + " It cannot be resumed.")
+        if status == "NOT_FOUND":
+            lines.append(f"The upload session {result['upload_session_id']} was not found. Its asset may have been "
+                         "archived or deleted, or you can no longer read it. It cannot be resumed.")
+        else:
+            lines.append(f"The upload session {result['upload_session_id']} is {status}"
+                         + (f" (reason: {reason})." if reason else ".") + " It cannot be resumed.")
     if result.get("session_note"):
         lines.append(result["session_note"])
     return lines

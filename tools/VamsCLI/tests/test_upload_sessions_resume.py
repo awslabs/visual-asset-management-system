@@ -470,15 +470,15 @@ def _not_open_error():
     return UploadSessionError("The upload session is not open", status_code=409, code="SESSION_NOT_OPEN")
 
 
-def test_a_session_cancelled_by_asset_removal_is_reported_with_its_status_and_reason(env):
+def test_a_session_cancelled_by_cancellation_is_reported_with_its_status_and_reason(env):
     api, profile, root = env
     _write(root, "a.bin", 2500)
     api.status = "CANCELLED"
-    api.cancelled_reason = "assetRemoved"
+    api.cancelled_reason = "userCancelled"
     api.raise_on["urls"] = _not_open_error()
     result = _uploader(api, profile).upload_new(_infos(root, ["a.bin"]), "db1", "a1", root)
     assert result["session_status"] == "CANCELLED"
-    assert result["session_status_reason"] == "assetRemoved"
+    assert result["session_status_reason"] == "userCancelled"
     assert result["resumable"] is False and "resume_command" not in result
     assert result["overall_success"] is False and result["failed_files"] == 1
     assert api.calls.count("get") == 1                  # the session is read once
@@ -508,6 +508,9 @@ def test_an_open_session_with_a_failed_file_still_reads_open(env, s3):
 def test_the_summary_text_names_the_status_and_reason():
     from vamscli.utils.upload_session_cli import format_resume_lines
     lines = format_resume_lines({"upload_session_id": "s1", "session_status": "CANCELLED",
-                                 "session_status_reason": "assetRemoved", "resumable": False})
-    assert any("s1 is CANCELLED (reason: assetRemoved)" in line for line in lines)
+                                 "session_status_reason": "userCancelled", "resumable": False})
+    assert any("s1 is CANCELLED (reason: userCancelled)" in line for line in lines)
+    gone = format_resume_lines({"upload_session_id": "s1", "session_status": "NOT_FOUND",
+                                "session_status_reason": "sessionNotFound", "resumable": False})
+    assert any("s1 was not found" in line and "archived or deleted" in line for line in gone)
     assert format_resume_lines({"upload_session_id": "s1", "session_status": "COMPLETED"}) == []
