@@ -34,9 +34,13 @@ stack), `vams:assetBucketsRead` and, for a writer, `vams:assetBucketsWrite`
 
   Every Allow carries `Principal "*"` with `StringEquals aws:PrincipalAccount` (the deployment account),
   `aws:PrincipalTag/vams:stackname` and the read or write tag, and `ArnLike aws:PrincipalArn
-  role/<IamRoleNamePrefix>*` when that prefix is set (never with pre-created roles, whose names the
+  arn:<partition>:iam::<account>:role/*` (only IAM roles, never an IAM user that tags itself), narrowed to
+  `role/<IamRoleNamePrefix>*` when that prefix is set (never with pre-created roles, whose names the
   owner chooses). `<h>` is 8 hex characters of the deployment, bucket and prefix, `<d>` of the deployment
-  and bucket, so two registrations of one bucket (or two deployments) merge without a clash.
+  and bucket, so two registrations of one bucket (or two deployments) merge without a clash. The `<h>`
+  statements (and the key-policy statements) belong to one registration; `VamsDenyInsecureTransport`, the
+  `<d>` statements and the CORS rule are shared by every registration of the bucket and are removed only
+  with its last one (NOTE_REMOVE).
 
 * the key-policy statements for a registration with `bucketKmsKeyArn`: `kms:Decrypt` for the read tag and
   `kms:GenerateDataKey*` for the write tag, each with `kms:CallerAccount`, `kms:ViaService
@@ -119,7 +123,12 @@ NOTE_UPLOADS = ("Listing in-progress multipart uploads cannot be limited to a pr
 NOTE_HEAD_BUCKET = ("Listing is limited to the registered prefix, so S3 refuses this deployment a HeadBucket on "
                     "the bucket; VAMS does not need it for a bucket registered at run time.")
 NOTE_REMOVE = ("Disabling or deleting the registration stops VAMS from using the bucket; the bucket policy keeps "
-               "its access until these statements are removed.")
+               "its access until these statements are removed. The prefix statements (VamsList, "
+               "VamsReadObjects, VamsWriteObjects, VamsDenyPresignedUrlOutsideAllowedNetworks, VamsAdditional "
+               "and the key-policy statements) belong to this registration. The bucket statements "
+               "(VamsDenyInsecureTransport, VamsBucketRead, VamsValidationInspect, VamsRulesInspect) and the "
+               "CORS rule are shared by every registration of the bucket: remove them only with its last "
+               "registration.")
 NOTE_NO_VALIDATION_ROLE = ("The validation function's role is not known to this API, so the bucket settings "
                            "statement is left out and validation cannot read them.")
 NOTE_ADDITIONAL_OMITTED = ("This deployment's additional bucket policy statement "
@@ -304,11 +313,14 @@ def _principal_conditions(deployment: AccessPolicyDeployment, tag: str) -> Dict[
             f"aws:PrincipalTag/{tag}": "true",
         }
     }
-    if deployment.role_name_prefix and not deployment.precreated_roles:
-        conditions["ArnLike"] = {
-            "aws:PrincipalArn": f"arn:{deployment.partition}:iam::{deployment.account_id}:role/"
-                                f"{deployment.role_name_prefix}*"
-        }
+    # Every VAMS caller is an IAM role session (presigned URLs are signed by one too), so a tag grant admits
+    # roles of the account only, never an IAM user that tags itself; with a role name prefix (and roles VAMS
+    # names), only the roles of that prefix.
+    name_pattern = (f"{deployment.role_name_prefix}*"
+                    if deployment.role_name_prefix and not deployment.precreated_roles else "*")
+    conditions["ArnLike"] = {
+        "aws:PrincipalArn": f"arn:{deployment.partition}:iam::{deployment.account_id}:role/{name_pattern}"
+    }
     return conditions
 
 

@@ -97,7 +97,10 @@ class TestBucketPolicy:
     def test_uploads_are_listed_bucket_wide_on_the_read_tag_only(self):
         uploads = by_sid(bap.bucket_policy_statements(row(), deployment()), "VamsBucketRead")
         assert uploads["Action"] == ["s3:GetBucketLocation", "s3:ListBucketMultipartUploads"]
-        assert set(uploads["Condition"]) == {"StringEquals"}
+        # No prefix condition (S3 does not support s3:prefix on ListBucketMultipartUploads): the tags, the
+        # account and the role pattern only.
+        assert set(uploads["Condition"]) == {"StringEquals", "ArnLike"}
+        assert "s3:prefix" not in str(uploads["Condition"])
         assert uploads["Condition"]["StringEquals"]["aws:PrincipalTag/vams:assetBucketsRead"] == "true"
 
     def test_inspect_actions_name_the_two_role_arns_and_no_tag(self):
@@ -125,14 +128,35 @@ class TestBucketPolicy:
             tagged = equals.get("aws:PrincipalTag/vams:stackname") == STACK and (
                 "aws:PrincipalTag/vams:assetBucketsRead" in equals or "aws:PrincipalTag/vams:assetBucketsWrite" in equals)
             assert tagged or equals.get("aws:PrincipalArn") in (VALIDATION_ROLE, RULES_ROLE), statement["Sid"]
+            # A tag grant admits IAM roles of the account only, never an IAM user that tags itself.
+            if tagged:
+                assert statement["Condition"]["ArnLike"] == {"aws:PrincipalArn": f"arn:aws:iam::{ACCOUNT}:role/*"}, \
+                    statement["Sid"]
 
-    def test_the_role_name_prefix_is_a_condition_only_when_set_and_never_with_precreated_roles(self):
+    def test_the_role_name_prefix_narrows_the_role_condition_unless_the_roles_are_precreated(self):
         with_prefix = bap.bucket_policy_statements(row(), deployment(role_name_prefix="vamsprod"))
         tagged = [s for s in with_prefix if s["Effect"] == "Allow" and "Inspect" not in s["Sid"]]
         assert tagged and all(s["Condition"]["ArnLike"] == {"aws:PrincipalArn": f"arn:aws:iam::{ACCOUNT}:role/vamsprod*"}
                               for s in tagged)
         for d in (deployment(), deployment(role_name_prefix="vamsprod", precreated_roles=True)):
-            assert not any("ArnLike" in s.get("Condition", {}) for s in bap.bucket_policy_statements(row(), d))
+            tagged = [s for s in bap.bucket_policy_statements(row(), d)
+                      if s["Effect"] == "Allow" and "Inspect" not in s["Sid"]]
+            assert tagged and all(s["Condition"]["ArnLike"] == {"aws:PrincipalArn": f"arn:aws:iam::{ACCOUNT}:role/*"}
+                                  for s in tagged)
+        # The exact-role statements and the denies carry no role pattern.
+        for s in bap.bucket_policy_statements(row(), deployment()):
+            if s["Effect"] == "Deny" or "Inspect" in s["Sid"]:
+                assert "ArnLike" not in s["Condition"], s["Sid"]
+
+    def test_the_role_condition_names_the_partition(self):
+        d = deployment(partition="aws-us-gov",
+                       validation_role_arn=f"arn:aws-us-gov:iam::{ACCOUNT}:role/v",
+                       rules_role_arn=f"arn:aws-us-gov:iam::{ACCOUNT}:role/r")
+        gov_key = f"arn:aws-us-gov:kms:us-east-1:{ACCOUNT}:key/{KEY_ID}"
+        statements = bap.bucket_policy_statements(row(), d) + bap.key_policy_statements(row(key=gov_key), d)
+        patterns = [s["Condition"]["ArnLike"] for s in statements if "ArnLike" in s["Condition"]]
+        assert len(patterns) == 6  # List, BucketRead, ReadObjects, WriteObjects, KeyRead, KeyWrite
+        assert all(p == {"aws:PrincipalArn": f"arn:aws-us-gov:iam::{ACCOUNT}:role/*"} for p in patterns)
 
     def test_sids_are_unique_alphanumeric_and_differ_between_prefixes_of_one_bucket(self):
         first = [s["Sid"] for s in bap.bucket_policy_statements(row("a/"), deployment())]
@@ -156,6 +180,28 @@ class TestBucketPolicy:
                 "Condition": {"NotIpAddress": {"aws:SourceIp": [f"10.{i // 250}.{i % 250}.0/24" for i in range(1500)]}}}
         answer = bap.generate_access_policy(row(), deployment(additional_statement=huge))
         assert answer["bucketPolicyFits"] is False and bap.NOTE_TOO_LARGE in answer["notes"]
+
+    def test_the_remove_note_names_the_statements_two_registrations_share(self):
+        """The statements whose Sid differs between two registrations of one bucket are the ones the note calls
+        this registration's; the ones that are equal are the ones it says to keep until the last one goes."""
+        d = deployment(presigned_allowed_ip_ranges=("192.0.2.0/24",),
+                       additional_statement={"Effect": "Deny", "Principal": "*", "Action": "s3:PutObject"})
+        first = bap.generate_access_policy(row("a/", key=KEY), d)
+        second = bap.generate_access_policy(row("b/", key=KEY), d)
+        sids = lambda answer: set(answer["bucketPolicyStatementIds"]) | {
+            s["Sid"] for s in answer["keyPolicyStatements"]}
+        own = sids(first) - sids(second)
+        shared = sids(first) & sids(second)
+        # Every Sid but the TLS deny ends with an 8-character hash.
+        name = lambda sid: sid if sid == "VamsDenyInsecureTransport" else sid[:-8]
+        note = bap.NOTE_REMOVE
+        own_part, shared_part = note.split("The bucket statements", 1)
+        for sid in own:
+            assert name(sid) in own_part or (sid.startswith("VamsKey") and "key-policy statements" in own_part), sid
+        for sid in shared:
+            assert name(sid) in shared_part, sid
+        assert "last registration" in shared_part and "CORS rule" in shared_part
+        assert first["cors"]["corsRule"]["ID"] == second["cors"]["corsRule"]["ID"]
 
     def test_notes_name_the_residuals(self):
         answer = bap.generate_access_policy(row(), deployment())
@@ -229,6 +275,9 @@ class TestKeyPolicy:
             "aws:PrincipalTag/vams:assetBucketsRead": "true"}
         assert write["Condition"]["StringEquals"]["aws:PrincipalTag/vams:assetBucketsWrite"] == "true"
         assert read["Condition"]["ArnLike"] == {"aws:PrincipalArn": f"arn:aws:iam::{ACCOUNT}:role/vamsprod*"}
+        # Without a prefix the key statements admit roles of the account only.
+        for s in bap.key_policy_statements(row(key=KEY), deployment()):
+            assert s["Condition"]["ArnLike"] == {"aws:PrincipalArn": f"arn:aws:iam::{ACCOUNT}:role/*"}
         # No encryption context condition: its value depends on S3 Bucket Keys.
         assert not any("EncryptionContext" in key for s in statements for op in s["Condition"].values() for key in op)
 
