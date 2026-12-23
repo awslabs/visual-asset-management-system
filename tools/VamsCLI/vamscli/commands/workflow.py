@@ -26,7 +26,7 @@ from ..utils.asset_paths import AssetPathResolver
 from ..utils.json_output import output_status, output_result, output_error, output_warning
 from ..utils.system_records import system_runs_hidden_hint
 from ..utils.exceptions import (
-    WorkflowNotFoundError, WorkflowExecutionError, WorkflowAlreadyRunningError,
+    WorkflowNotFoundError, WorkflowExecutionError, WorkflowAlreadyRunningError, WorkflowQueueFullError,
     InvalidWorkflowDataError, WorkflowTriggerNotFoundError, InvalidWorkflowTriggerDataError,
     AssetNotFoundError, DatabaseNotFoundError,
 )
@@ -916,6 +916,12 @@ def execute(ctx: click.Context, workflow_database_id: str, workflow_id: str, inp
     except WorkflowAlreadyRunningError as e:
         output_error(e, json_output, error_type="Conflicting Execution Running",
                      helpful_message="Use 'vamscli execution list -w " + workflow_id + "' to check status.")
+        raise click.ClickException(str(e))
+    except WorkflowQueueFullError as e:
+        output_error(e, json_output, error_type="Workflow Queue Full",
+                     helpful_message="Runs over the deployment's limit wait in the workflow execution queue, "
+                                     "and the queue is at its maximum, so this run was not recorded. Try again "
+                                     "later; 'vamscli execution queue-status' shows how many runs are waiting.")
         raise click.ClickException(str(e))
     except WorkflowExecutionError as e:
         output_error(e, json_output, error_type="Workflow Execution Error",

@@ -295,6 +295,8 @@ vamscli workflow execute --workflow-database-id global -w my-workflow     --inpu
 
 The command prints the new `executionId`. Track it with the [Executions](executions.md) commands.
 
+When the deployment's workflow execution queue is full, the API refuses the launch with `429` and the error code `WORKFLOW_EXECUTION_QUEUE_FULL`. The command does not retry it and reports **Workflow Queue Full**: nothing was recorded, and `vamscli execution queue-status` shows how many runs are waiting. Try again later. A `429` that is throttling keeps the usual retries with backoff.
+
 ---
 
 ## workflow list-executions

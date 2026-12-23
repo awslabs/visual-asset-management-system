@@ -544,6 +544,11 @@ class WorkflowAlreadyRunningError(WorkflowError):
     pass
 
 
+class WorkflowQueueFullError(WorkflowError):
+    """Raised when the workflow execution queue is full (HTTP 429 with WORKFLOW_EXECUTION_QUEUE_FULL)."""
+    pass
+
+
 class InvalidWorkflowDataError(WorkflowError):
     """Raised when workflow data is invalid."""
     pass
