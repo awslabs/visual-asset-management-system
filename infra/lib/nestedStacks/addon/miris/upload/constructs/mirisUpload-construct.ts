@@ -31,6 +31,7 @@ import {
     generateUniqueNameHash,
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import {
     MIRIS_DEPENDENCY_MANIFEST_PREFIX,
@@ -207,6 +208,7 @@ export class MirisUploadConstruct extends Construct {
 
         // Customer managed keys of external asset buckets (no-op when none are configured).
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         // The container's stdout/stderr. A named vended group under the /aws/vendedlogs/Pipelines/
         // prefix the execution-service role is granted to read; KMS-encrypted and retained for a year.

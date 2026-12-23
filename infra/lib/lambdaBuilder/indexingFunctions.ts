@@ -140,7 +140,7 @@ export function buildSqsBucketSyncFunction(
     );
 
     if (staticPath) {
-        grantReadWritePermissionsToAllAssetBuckets(fun);
+        grantReadWritePermissionsToAllAssetBuckets(fun, "readWrite");
     }
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     globalLambdaEnvironmentsAndPermissions(fun, config);

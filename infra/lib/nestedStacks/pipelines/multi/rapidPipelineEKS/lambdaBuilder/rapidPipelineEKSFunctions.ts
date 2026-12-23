@@ -25,6 +25,7 @@ import {
     globalLambdaEnvironmentsAndPermissions,
     grantExternalAssetBucketKmsKeys,
     suppressCdkNagErrorsByGrantReadWrite,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import { suppressCdkNagLambda } from "../../../../../helper/security";
 import * as s3AssetBuckets from "../../../../../helper/s3AssetBuckets";
@@ -101,6 +102,7 @@ export function buildVamsExecuteRapidPipelineEKSFunction(
     storageResources.s3.assetAuxiliaryBucket.grantReadWrite(fun);
 
     grantExternalAssetBucketKmsKeys(fun);
+    tagRuntimeBucketAccess(fun.role, "read");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
 
     // Apply global environment and permissions
@@ -203,6 +205,7 @@ export function buildOpenPipelineEKSFunction(
     storageResources.s3.assetAuxiliaryBucket.grantReadWrite(fun);
 
     grantExternalAssetBucketKmsKeys(fun);
+    tagRuntimeBucketAccess(fun.role, "read");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
 
     // Apply global environment and permissions
@@ -373,6 +376,7 @@ export function buildConsolidatedHandlerFunction(
     storageResources.s3.assetAuxiliaryBucket.grantReadWrite(fun);
 
     grantExternalAssetBucketKmsKeys(fun);
+    tagRuntimeBucketAccess(fun.role, "read");
 
     // Grant KMS permissions
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);

@@ -27,6 +27,7 @@ import {
     grantReadWritePermissionsToAllAssetBuckets,
     grantReadPermissionsToAllAssetBuckets,
     grantPagingTokenSecretRead,
+    tagRuntimeBucketAccess,
 } from "../helper/security";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
 import * as sfn from "aws-cdk-lib/aws-stepfunctions";
@@ -91,7 +92,7 @@ export function buildCreateAssetFunction(
     storageResources.dynamo.assetVersionsStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.assetHistoryStorageTable.grantReadWriteData(fun);
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "readWrite");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -213,7 +214,7 @@ export function buildAssetService(
 
     grantZipDownloadCleanupOnAssetDelete(fun, storageResources, config);
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "readWrite");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     grantPagingTokenSecretRead(fun, storageResources);
@@ -332,7 +333,7 @@ export function buildAssetFiles(
     storageResources.dynamo.fileAttributeStorageTable.grantReadWriteData(fun);
     sendEmailFunction.grantInvoke(fun);
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "readWrite");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -388,7 +389,7 @@ export function buildUploadFileFunction(
     storageResources.dynamo.assetFileVersionHistoryStorageTable.grant(fun, "dynamodb:PutItem");
     sendEmailFunction.grantInvoke(fun);
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "readWrite");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -544,7 +545,7 @@ export function buildAssetVersionsFunction(
     storageResources.s3.assetAuxiliaryBucket.grantReadWrite(fun);
     sendEmailFunction.grantInvoke(fun);
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "readWrite");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -645,7 +646,7 @@ export function buildSqsUploadFileLargeFunction(
     storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
     sendEmailFunction.grantInvoke(fun);
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "readWrite");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -705,7 +706,7 @@ export function buildIngestAssetFunction(
     uploadFileLambdaFunction.grantInvoke(fun);
     createAssetLambdaFunction.grantInvoke(fun);
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "readWrite");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -1022,6 +1023,9 @@ export function grantLargeObjectCopyCoordination(
             })
         );
     }
+    // A copy into a bucket registered at run time is aborted through that bucket's policy, which admits
+    // the abort to the write tag only.
+    tagRuntimeBucketAccess(fun.role, "readWrite", config);
     // The abort is signed for the asset bucket's Region. A job row carries destRegion; a row written
     // without it resolves the Region through the asset buckets table's bucketNameGSI (backend
     // common/s3.py _lookup_bucket_region), so every stopper may query that index (#1123 D6).
@@ -1300,7 +1304,7 @@ export function buildLargeObjectCopyEngine(
     );
 
     // Read staged sources, write the destination multipart upload, delete the staged object.
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "readWrite");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storage.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storage);
     globalLambdaEnvironmentsAndPermissions(fun, config);

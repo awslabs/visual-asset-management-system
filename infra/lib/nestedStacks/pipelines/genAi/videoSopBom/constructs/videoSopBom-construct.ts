@@ -32,6 +32,7 @@ import {
     kmsKeyPolicyStatementGenerator,
     suppressCdkNagEcrAuthTokenWildcard,
     addRoleDefaultPolicySuppressionsByPath,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import {
     buildConstructPipelineFunction,
@@ -274,6 +275,7 @@ export class VideoSopBomConstruct extends Construct {
 
         // Customer managed keys of externally registered asset buckets (no-op when there are none).
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         // The container's stdout/stderr. A named vended group under /aws/vendedlogs/Pipelines/, which
         // the execution-service Lambdas already hold read grants for, so the execution log viewer can

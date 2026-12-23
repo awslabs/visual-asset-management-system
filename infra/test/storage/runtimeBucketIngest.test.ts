@@ -19,7 +19,7 @@
  *   only, a Scan of the bucket table only, the read tag only, its name published;
  * - the callers: the bucket service and the table populator invoke that one function and are given its
  *   name; the populator runs after the rules; createAsset sends to the run-time created queue;
- * - every bucket sync function is told the switch is on;
+ * - every bucket sync function is told the switch is on, and the static ones carry both access tags;
  * - per other Region of `regions`: the cross-Region stack holds that Region's rule pairs, sent to the
  *   deployment Region's default bus through a role that trusts only EventBridge acting for those rules of
  *   this account; the VPC's cross-Region S3 endpoints include the Region (WP1.6).
@@ -278,7 +278,7 @@ describe.each(ALL_TEMPLATES)("switch on (%s)", (name: TemplateName) => {
         }
     });
 
-    test("every static bucket sync function is told the switch is on", () => {
+    test("every static bucket sync function is told the switch is on and carries both access tags", () => {
         const statics = s.where(
             "AWS::Lambda::Function",
             (r) =>
@@ -288,7 +288,12 @@ describe.each(ALL_TEMPLATES)("switch on (%s)", (name: TemplateName) => {
         expect(statics.length).toBeGreaterThan(0);
         for (const fn of statics) {
             expect(env(fn).RUNTIME_BUCKET_REGISTRATION_ENABLED).toBe("true");
-            expect(tagsOf(roleOf(s, fn))["vams:assetBucketsRead"]).toBeUndefined();
+            // It writes the VAMS object tags, so it reads and writes a bucket registered at run time.
+            const tags = tagsOf(roleOf(s, fn));
+            expect([tags["vams:assetBucketsRead"], tags["vams:assetBucketsWrite"]]).toEqual([
+                "true",
+                "true",
+            ]);
         }
     });
 

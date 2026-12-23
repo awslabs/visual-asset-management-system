@@ -42,7 +42,11 @@ import { StateMachineRoleSourceAccountInjector } from "./aspects/state-machine-r
 import * as s3AssetBuckets from "./helper/s3AssetBuckets";
 import { Aspects } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
-import { generateUniqueNameHash, suppressCdkNagLambdaFrameworkResources } from "./helper/security";
+import {
+    generateUniqueNameHash,
+    recordRuntimeBucketSwitch,
+    suppressCdkNagLambdaFrameworkResources,
+} from "./helper/security";
 import { ApiOriginVerifySecretRef } from "./helper/apiOriginVerify";
 import { CfnStack } from "aws-cdk-lib";
 
@@ -84,6 +88,10 @@ export class CoreVAMSStack extends cdk.Stack {
         // Every state machine role built by CDK keeps aws:SourceAccount beside its wildcard aws:SourceArn.
         // Registered before any construct is built: it acts when each role is constructed.
         cdk.PropertyInjectors.of(this).add(new StateMachineRoleSourceAccountInjector());
+
+        // The asset-bucket grant helpers take no configuration: they read the run-time bucket switch from
+        // here to decide whether to give a role the access tags (#1735). Recorded before anything is built.
+        recordRuntimeBucketSwitch(this, props.config);
 
         //Add tags to stack with cdk.json "environment" settings (if defined)
         //Modify roles with cdk.json "aws" settings (if defined)
