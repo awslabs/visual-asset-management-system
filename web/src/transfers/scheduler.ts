@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export const DEFAULT_STREAMS = 6;
-export const MIN_STREAMS = 2;
-export const MAX_STREAMS = 8;
+import { DEFAULT_STREAMS, MAX_STREAMS, MIN_STREAMS } from "../common/constants/transfers";
+
+export { DEFAULT_STREAMS, MAX_STREAMS, MIN_STREAMS };
 /** Consecutive successful parts that earn one more stream. */
 export const GROW_AFTER_SUCCESSES = 8;
 

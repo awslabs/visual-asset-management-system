@@ -3,7 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export const DB_NAME = "vams-transfers";
+import { TRANSFERS_DB_NAME } from "../common/constants/transfers";
+
+export const DB_NAME = TRANSFERS_DB_NAME;
 export const ITEM_STORE = "items";
 /** Saved file-system handles, one record per transfer (handleStore.ts). Version 2 of the database. */
 export const HANDLE_STORE = "handles";
@@ -15,7 +17,7 @@ const DB_VERSION = 2;
  */
 export class TransferDbBlockedError extends Error {
     constructor() {
-        super("The transfer database upgrade is blocked by another tab.");
+        super("The transfer storage upgrade is blocked by another tab.");
         this.name = "TransferDbBlockedError";
     }
 }
@@ -45,6 +47,12 @@ function markBlocked(): void {
 
 let openDb: IDBDatabase | null = null;
 let pending: Promise<IDBDatabase> | null = null;
+
+/** @internal Test only: show or clear the blocked state (the Playwright harness shows the notice). */
+export function __setStorageBlockedForTests(value: boolean): void {
+    blocked = value;
+    listeners.forEach((listener) => listener());
+}
 
 /** Forget the connection and the blocked state. Test only. */
 export function __resetTransfersDbForTests(): void {

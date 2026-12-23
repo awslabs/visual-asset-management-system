@@ -478,7 +478,9 @@ test.describe("Transfer queue: a file that changed", () => {
             await expect(failed.getByTestId("transfer-failed-file")).toContainText(
                 "changed.bin: This file changed since the upload started."
             );
-            await failed.getByRole("button", { name: "Upload changed.bin again" }).click();
+            // Upload again is an item of the row's "More actions" menu.
+            await failed.getByRole("button", { name: /^More actions for / }).click();
+            await page.getByRole("menuitem", { name: "Upload changed.bin again" }).click();
             await expect(row(page, "succeeded").first()).toBeVisible({ timeout: 120_000 });
             await expectStored(scratch.api, scratch.databaseId, name, "changed.bin");
             await expectStored(scratch.api, scratch.databaseId, name, "steady.bin");

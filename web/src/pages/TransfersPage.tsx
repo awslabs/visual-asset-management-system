@@ -4,22 +4,22 @@
  */
 
 import React, { useEffect, useState } from "react";
-import Alert from "@cloudscape-design/components/alert";
-import Box from "@cloudscape-design/components/box";
-import Container from "@cloudscape-design/components/container";
-import Grid from "@cloudscape-design/components/grid";
 import LiveRegion from "@cloudscape-design/components/live-region";
-import SpaceBetween from "@cloudscape-design/components/space-between";
-import Tabs from "@cloudscape-design/components/tabs";
-import TextContent from "@cloudscape-design/components/text-content";
 import ZipDownloadsTable from "../components/zipDownloads/ZipDownloadsTable";
 import { isZipDownloadsEnabled, ZIP_ROUTES } from "../components/zipDownloads/zipDownloads";
 import { useAllowedRoutes } from "../features/orchestration/permissions/useAllowedRoutes";
+import { EmptyState, NoticeBanner } from "../features/transfers";
+import SegmentTabs from "../features/transfers/components/SegmentTabs";
+import UploadsList from "../features/transfers/components/UploadsList";
 import { usePageTitle } from "../hooks/usePageTitle";
-import { STATE_COPY, TRANSFERS_PAGE_COPY, TRANSFERS_PAGE_TITLE } from "../transfers/copy";
-import { initTransfers, uploadSessionsEnabled, useTransferSnapshot } from "../transfers";
-import { TransferRow } from "../transfers/TransferPanel";
 import { StorageBlockedNotice } from "../transfers/StorageNotice";
+import { STATE_COPY, TRANSFERS_PAGE_COPY, TRANSFERS_PAGE_TITLE } from "../transfers/copy";
+import {
+    initTransfers,
+    uploadSessionsEnabled,
+    useTransferSnapshot,
+    useTransfersLoadState,
+} from "../transfers";
 
 type SegmentId = "uploads" | "downloads" | "archive";
 
@@ -38,53 +38,79 @@ export function uploadsSummary(
     return needsAttention ? `${base} Some need your attention.` : base;
 }
 
+/** The bordered frame that holds a list, in the style of the orchestration tables. */
+const Frame: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+    <div className="orch-outline overflow-hidden rounded-lg border border-border-default bg-surface-container">
+        {children}
+    </div>
+);
+
 function UploadsSegment() {
     const snapshot = useTransferSnapshot();
+    const loadState = useTransfersLoadState();
     useEffect(() => {
         void initTransfers().catch(() => undefined);
     }, []);
     return (
-        <SpaceBetween size="s">
-            <StorageBlockedNotice />
-            {/* With no uploads the empty-state text is the visible message, so the summary is only announced. */}
+        <div className="flex flex-col gap-3">
+            {/* With no uploads the empty state is the visible message, so the summary is only announced. */}
             <LiveRegion hidden={snapshot.items.length === 0}>
                 {uploadsSummary(snapshot.items, snapshot.needsAttention)}
             </LiveRegion>
-            {snapshot.items.length === 0 ? (
-                <Box color="text-body-secondary" data-testid="transfers-uploads-empty">
-                    {TRANSFERS_PAGE_COPY.uploadsEmpty}
-                </Box>
-            ) : (
-                <ul style={{ margin: 0, padding: 0 }} aria-label="Uploads">
-                    {snapshot.items.map((item) => (
-                        <TransferRow key={item.id} item={item} />
-                    ))}
-                </ul>
+            <StorageBlockedNotice className="" />
+            {snapshot.needsAttention && (
+                <NoticeBanner tone="warning" title="Some uploads need you" announce={false}>
+                    Open the rows marked Needs files or Sign in required to continue them.
+                </NoticeBanner>
             )}
-        </SpaceBetween>
+            <Frame>
+                {loadState === "loading" ? (
+                    <EmptyState kind="loading" title="Loading uploads" />
+                ) : loadState === "error" ? (
+                    <EmptyState kind="error" title="Uploads could not be loaded">
+                        Your uploads could not be read from this browser. Reload the page to try
+                        again.
+                    </EmptyState>
+                ) : snapshot.items.length === 0 ? (
+                    <div data-testid="transfers-uploads-empty">
+                        <EmptyState kind="empty" title={TRANSFERS_PAGE_COPY.uploadsEmptyTitle}>
+                            {TRANSFERS_PAGE_COPY.uploadsEmpty}
+                        </EmptyState>
+                    </div>
+                ) : (
+                    <UploadsList
+                        items={snapshot.items}
+                        variant="wide"
+                        ariaLabel={TRANSFERS_PAGE_COPY.uploadsLabel}
+                    />
+                )}
+            </Frame>
+        </div>
     );
 }
 
 function DownloadsSegment() {
     // The client tracks no downloads of its own yet (streaming Range downloads are #2938), so the
-    // segment says so instead of showing an empty table that looks broken.
+    // segment says so instead of showing an empty list that looks broken.
     return (
-        <SpaceBetween size="s">
-            <Box color="text-body-secondary" data-testid="transfers-downloads-empty">
-                {TRANSFERS_PAGE_COPY.downloadsEmpty}
-            </Box>
-            <Box variant="small" color="text-body-secondary">
-                {TRANSFERS_PAGE_COPY.downloadsLimited}
-            </Box>
-        </SpaceBetween>
+        <div className="flex flex-col gap-3">
+            <Frame>
+                <div data-testid="transfers-downloads-empty">
+                    <EmptyState kind="empty" title={TRANSFERS_PAGE_COPY.downloadsEmptyTitle}>
+                        {TRANSFERS_PAGE_COPY.downloadsEmpty}
+                    </EmptyState>
+                </div>
+            </Frame>
+            <p className="text-xs text-text-secondary">{TRANSFERS_PAGE_COPY.downloadsLimited}</p>
+        </div>
     );
 }
 
 /**
- * Global "Transfers" page (#/transfers, #2931 of #1528): Uploads (the transfer queue), Downloads
- * and Archive (the zip download queue). The Archive segment exists only when the deployment has
- * Download as Zip on and the API's route listing allows the caller's job list; no role or ownership
- * rule lives here.
+ * Global "Transfers" page (#/transfers, #2931 of #1528), in the orchestration page style: Uploads (the
+ * transfer queue), Downloads and Archive (the zip download queue). The Archive segment exists only
+ * when the deployment has Download as Zip on and the API's route listing allows the caller's job
+ * list; no role or ownership rule lives here.
  */
 const TransfersPage: React.FC = () => {
     usePageTitle(TRANSFERS_PAGE_TITLE);
@@ -98,22 +124,18 @@ const TransfersPage: React.FC = () => {
         if (segment === "archive" && !archiveVisible && !loading) setSegment("uploads");
     }, [segment, archiveVisible, loading]);
 
-    const tabs = [
-        {
-            id: "uploads",
-            label: "Uploads",
-            content: <UploadsSegment />,
-        },
+    const segments = [
+        { id: "uploads", label: TRANSFERS_PAGE_COPY.uploadsLabel, content: <UploadsSegment /> },
         {
             id: "downloads",
-            label: "Downloads",
+            label: TRANSFERS_PAGE_COPY.downloadsLabel,
             content: <DownloadsSegment />,
         },
         ...(archiveVisible
             ? [
                   {
                       id: "archive",
-                      label: "Archive",
+                      label: TRANSFERS_PAGE_COPY.archiveLabel,
                       content: <ZipDownloadsTable headerVariant="h2" />,
                   },
               ]
@@ -121,36 +143,29 @@ const TransfersPage: React.FC = () => {
     ];
 
     return (
-        <Box padding={{ top: "m", horizontal: "l" }}>
-            <Grid gridDefinition={[{ colspan: 12 }]}>
-                <div>
-                    <TextContent>
-                        <h1>{TRANSFERS_PAGE_TITLE}</h1>
-                    </TextContent>
-                </div>
-            </Grid>
-            <Grid gridDefinition={[{ colspan: 12 }]}>
-                {enabled ? (
-                    <Container>
-                        <Tabs
-                            ariaLabel="Transfer types"
-                            activeTabId={segment}
-                            onChange={({ detail }) => setSegment(detail.activeTabId as SegmentId)}
-                            tabs={tabs}
-                        />
-                    </Container>
-                ) : (
-                    <Alert
-                        type="info"
-                        statusIconAriaLabel="Info"
-                        header="Transfers are not available"
-                    >
-                        {TRANSFERS_PAGE_COPY.disabled}
-                    </Alert>
-                )}
-            </Grid>
-            <div style={{ paddingBottom: "20px" }} />
-        </Box>
+        <div
+            data-testid="transfers-page"
+            className="orchestration-root orchestration-page space-y-4 bg-surface"
+        >
+            <div>
+                <h1 className="text-text-primary">{TRANSFERS_PAGE_TITLE}</h1>
+                <p className="mt-1 text-sm text-text-secondary">
+                    {TRANSFERS_PAGE_COPY.description}
+                </p>
+            </div>
+            {enabled ? (
+                <SegmentTabs
+                    segments={segments}
+                    value={segment}
+                    onChange={(id) => setSegment(id as SegmentId)}
+                    ariaLabel={TRANSFERS_PAGE_COPY.segmentsLabel}
+                />
+            ) : (
+                <NoticeBanner tone="info" title={TRANSFERS_PAGE_COPY.disabledTitle}>
+                    {TRANSFERS_PAGE_COPY.disabled}
+                </NoticeBanner>
+            )}
+        </div>
     );
 };
 
