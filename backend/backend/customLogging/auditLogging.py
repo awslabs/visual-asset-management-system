@@ -128,7 +128,8 @@ _created_log_streams: Dict[str, str] = {}
 # the keys after the first are refused at once for the resolver's back-off window rather than each
 # sweeping again, so the loop costs at most one bounded sweep. `_audit_log_group()` retries a name
 # that did not resolve on a later write, so a transient SSM failure at import does not silence the
-# container's audit trail for its whole lifetime.
+# container's audit trail for its whole lifetime. A deploy-time function without the resource-name
+# parameter prefix that names its groups in its environment resolves only those (`_import_time_keys`).
 _AUDIT_LOG_GROUP_KEYS = audit_log_group_resource_keys()
 
 _audit_log_group_names: Dict[str, Optional[str]] = {}
@@ -163,8 +164,28 @@ def _resolve_audit_log_group(key) -> Optional[str]:
     return name
 
 
-for _key in _AUDIT_LOG_GROUP_KEYS:
-    _audit_log_group_names[_key.param_key] = _resolve_audit_log_group(_key)
+def _import_time_keys(keys):
+    """The audit log groups the import-time pass resolves.
+
+    Every group, except in a function that has no resource-name parameter prefix and names its audit
+    groups in its own environment: a deploy-time function that runs before the deployment publishes
+    those parameters (the asset buckets table populator sets ``AUDIT_LOG_ACTIONS`` only). It resolves
+    the groups it names; the others it never writes, so looking them up would only log an error per
+    group on every cold start. A group left out is still resolved on its first write
+    (``_audit_log_group``)."""
+    if os.environ.get("VAMS_RESOURCE_PARAM_PREFIX"):
+        return list(keys)
+    named = [key for key in keys if any(os.environ.get(name) for name in key.env_var_names)]
+    return named if named else list(keys)
+
+
+def _resolve_audit_log_groups_at_start() -> None:
+    """The import-time pass: resolve the groups `_import_time_keys` names, once per container."""
+    for key in _import_time_keys(_AUDIT_LOG_GROUP_KEYS):
+        _audit_log_group_names[key.param_key] = _resolve_audit_log_group(key)
+
+
+_resolve_audit_log_groups_at_start()
 
 
 def _audit_log_group(key) -> Optional[str]:
