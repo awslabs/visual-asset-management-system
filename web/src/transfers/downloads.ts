@@ -5,6 +5,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { DOWNLOADS_MAX_STORED, DOWNLOADS_STORAGE_KEY } from "../common/constants/transfers";
+import { fetchAsset } from "../services/APIService";
 import { registerSignOutHook } from "../utils/sessionManager";
 import { currentUserKey, getStreamScheduler } from "./index";
 import type { StreamScheduler } from "./scheduler";
@@ -128,6 +129,11 @@ export interface DownloadQueueDeps {
     storage?: () => Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
     online?: () => boolean;
     now?: () => number;
+    /**
+     * The asset's name for a download whose surface did not know it. A row shows the name, never the bare id;
+     * the id stays the fallback while no name is known. A lookup that fails leaves the id.
+     */
+    assetName?: (databaseId: string, assetId: string) => Promise<string | undefined>;
 }
 
 const STORAGE_KEY = DOWNLOADS_STORAGE_KEY;
@@ -205,6 +211,7 @@ export class DownloadQueue {
         };
         this.items.set(id, item);
         this.controllers.set(id, controller);
+        if (!request.assetLabel) void this.resolveName(id, request.databaseId, request.assetId);
         if (request.retry) this.retries.set(id, request.retry);
         this.publish(true);
 
@@ -261,6 +268,19 @@ export class DownloadQueue {
             },
         };
         return handle;
+    }
+
+    private async resolveName(id: string, databaseId: string, assetId: string): Promise<void> {
+        const lookup = this.deps.assetName;
+        if (!lookup) return;
+        try {
+            const name = await lookup(databaseId, assetId);
+            if (name && this.items.get(id) && !this.items.get(id)!.assetLabel) {
+                this.update(id, { assetLabel: name });
+            }
+        } catch {
+            // The row keeps the id.
+        }
     }
 
     /** Stops the download. A queued item never takes a stream. */
@@ -451,6 +471,12 @@ export function getDownloadQueue(): DownloadQueue {
         const created = new DownloadQueue({
             scheduler: getStreamScheduler,
             userId: currentUserKey,
+            assetName: async (databaseId, assetId) => {
+                const asset: any = await fetchAsset({ databaseId, assetId });
+                return typeof asset?.assetName === "string" && asset.assetName
+                    ? asset.assetName
+                    : undefined;
+            },
         });
         registerSignOutHook(async () => created.purge());
         if (typeof window !== "undefined") {

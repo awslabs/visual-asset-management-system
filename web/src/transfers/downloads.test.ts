@@ -188,6 +188,38 @@ describe("DownloadQueue", () => {
         expect(row.canRetry).toBe(false);
     });
 
+    it("looks the asset's name up for a download whose surface gave none, and keeps the id when it cannot (W6B-D4)", async () => {
+        const storage = new Map<string, string>();
+        const lookup = jest.fn(async (_db: string, id: string) =>
+            id === "a1" ? "Boom Box" : undefined
+        );
+        const queue = new DownloadQueue({
+            scheduler: () => new StreamScheduler(2),
+            userId: () => "user-1",
+            storage: () => ({
+                getItem: (k: string) => storage.get(k) ?? null,
+                setItem: (k: string, v: string) => void storage.set(k, v),
+                removeItem: (k: string) => void storage.delete(k),
+            }),
+            assetName: lookup,
+        });
+        const named = queue.begin({ databaseId: "db", assetId: "a1", fileName: "x", sizeBytes: 1 });
+        const unknown = queue.begin({ databaseId: "db", assetId: "a2", fileName: "y", sizeBytes: 1 });
+        const given = queue.begin({
+            databaseId: "db",
+            assetId: "a3",
+            assetLabel: "Given",
+            fileName: "z",
+            sizeBytes: 1,
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(queue.get(named.id)?.assetLabel).toBe("Boom Box");
+        expect(queue.get(unknown.id)?.assetLabel).toBeUndefined();
+        expect(queue.get(given.id)?.assetLabel).toBe("Given");
+        expect(lookup).not.toHaveBeenCalledWith("db", "a3");
+    });
+
     it("stores no URL or token, and a reload turns an unfinished row into Interrupted", async () => {
         const { queue, storage } = make();
         const done = queue.begin(request("done.bin"));
