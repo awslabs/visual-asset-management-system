@@ -53,6 +53,11 @@ COMPLIANCE_TOOLS = {
 # part of `all`), core tools with a total of their own, so they take no room from the other core tools.
 MAX_AUDIT_TOTAL_CHARS = 4000
 AUDIT_TOOLS = {"vams_audit_groups", "vams_audit_search", "vams_audit_results", "vams_audit_stop"}
+# The asset bucket registration tools (#1735; `vams_mcp/server.py` get_bucket and the destructive
+# register/update/validate/delete): administrator tools (the `admin` tool set) with a total of their own,
+# as the compliance tools have, because the core total had no room left when they were added.
+MAX_BUCKET_REGISTRATION_TOTAL_CHARS = 700
+BUCKET_REGISTRATION_TOOLS = {"get_bucket", "register_bucket", "update_bucket", "validate_bucket", "delete_bucket"}
 # The only tools allowed past MAX_DESCRIPTION_CHARS, each with its own ceiling and the reason. Keep
 # this list short: a long description is read on every session by every connected agent.
 DESCRIPTION_EXCEPTIONS = {
@@ -188,7 +193,7 @@ async def test_the_exceptions_are_still_needed_and_still_exist(every_tool):
 
 
 async def test_the_core_descriptions_stay_within_the_total_budget(every_tool):
-    core = _core_names() - COMPLIANCE_TOOLS - AUDIT_TOOLS
+    core = _core_names() - COMPLIANCE_TOOLS - AUDIT_TOOLS - BUCKET_REGISTRATION_TOOLS
     assert len(core) > 90
     total = sum(len(every_tool[name].description or "") for name in core)
     assert total <= MAX_CORE_TOTAL_CHARS, total
@@ -198,6 +203,12 @@ async def test_the_compliance_descriptions_stay_within_their_total_budget(every_
     assert COMPLIANCE_TOOLS <= _core_names(), sorted(COMPLIANCE_TOOLS - _core_names())
     total = sum(len(every_tool[name].description or "") for name in COMPLIANCE_TOOLS)
     assert total <= MAX_COMPLIANCE_TOTAL_CHARS, total
+
+
+async def test_the_bucket_registration_descriptions_stay_within_their_total_budget(every_tool):
+    assert BUCKET_REGISTRATION_TOOLS <= _core_names(), sorted(BUCKET_REGISTRATION_TOOLS - _core_names())
+    total = sum(len(every_tool[name].description or "") for name in BUCKET_REGISTRATION_TOOLS)
+    assert 0 < total <= MAX_BUCKET_REGISTRATION_TOTAL_CHARS, total
 
 
 async def test_every_core_description_opens_with_when_to_use_the_tool(every_tool):

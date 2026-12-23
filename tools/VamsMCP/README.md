@@ -232,6 +232,7 @@ secrets** — just the command:
                 "list_databases",
                 "get_database",
                 "list_buckets",
+                "get_bucket",
                 "list_assets",
                 "get_asset",
                 "list_asset_files",
@@ -313,7 +314,7 @@ call it, or why none does, or that it is not exposed yet.
 ### Read / search (always available)
 
 `vams_status`, `list_features`, `list_allowed_api_routes`, `list_api_routes`,
-`list_constraint_permission_objects`, `list_databases`, `get_database`, `list_buckets`,
+`list_constraint_permission_objects`, `list_databases`, `get_database`, `list_buckets`, `get_bucket`,
 `list_assets`, `get_asset`, `list_asset_files`, `get_file_info`, `get_file_metadata`,
 `get_asset_metadata`, `get_database_metadata`, `list_asset_versions`, `get_asset_version`,
 `get_asset_history`, `get_asset_links`, `get_asset_link_metadata`, `export_asset`,
@@ -647,12 +648,21 @@ paginated request per hit, so its `size` is clamped to 25; use
 `search_assets(from_offset=...)` to page a larger result set.
 
 `list_buckets` hides disconnected buckets (registrations that left the configuration) unless
-`show_disconnected` is `true`; a listed row's `status` then reads `disconnected`. Each row carries
+`show_disconnected` is `true`; a listed row's `status` then reads `disconnected`. `show_inactive`
+lists every registration the role may read whatever its `status`, also the run-time registrations
+that are `pending` or `disabled`. Each row carries
 `bucketRegion`, `bucketAccountId` for another account's bucket, and `isAccelerated`: `true` when
 S3 Transfer Acceleration is on for the bucket, and a row without the field is not accelerated (the
 `Accelerated` line of `vamscli database list-buckets`). `get_database` and
 `get_asset` return `bucketStatus` (`disconnected`: files and workflows answer 409), and `get_asset`
 also `bucketId` and `bucketName`.
+
+`get_bucket` reads one registration by `bucket_id`: its `source` (`static` from the deployment
+configuration, `runtime` registered at run time), `status`, settings and `validation`, the latest
+validation run (`state` `running`, `passed` or `failed`, each check with its result and reason,
+and `current`, false once the settings changed after the run). It needs run-time bucket
+registration on the deployment (the `RUNTIMEBUCKETS` feature switch; without it the tool answers
+that the feature is off and sends nothing). `Bucket not found` also means the role may not read it.
 
 `search_nlp` is the natural-language search: the query is embedded with the
 deployment's Amazon Bedrock model and ranked against the vector index, with or
@@ -926,6 +936,18 @@ pending, but `create_compliance_cascade` always opens a new one.
 ### Destructive (require `VAMS_ENABLE_DESTRUCTIVE=true`)
 
 `archive_asset`, `unarchive_asset`, `delete_asset`, `delete_database`.
+
+Asset bucket registrations (with the `RUNTIMEBUCKETS` feature switch): `register_bucket`,
+`update_bucket`, `validate_bucket`, `delete_bucket`. They change which Amazon S3 locations VAMS
+reads, writes and syncs, so all four are in this tier. `register_bucket` adds a bucket and prefix
+of the deployment account as `pending` (or brings back a deleted one with its `bucketId`:
+`revived`); `validate_bucket` starts a validation run, which writes and removes a test object in
+the bucket and takes up to about two minutes (poll `get_bucket` until `validation.state` is
+`passed` or `failed`); `update_bucket` changes the settings, and with `status` `active` (after a
+passed run of the current settings) or `disabled` turns the registration on or off;
+`delete_bucket` deletes a `pending` or `disabled` registration and answers `action` `removed`
+(it was never active) or `disconnected` (kept, so its databases and assets still resolve). None
+of them changes data in the bucket beyond the validation's test object.
 
 Files, links, metadata and tags: `archive_file`, `unarchive_file`, `delete_file`,
 `delete_asset_link`, `delete_asset_metadata`, `delete_tag`, `delete_tag_type`.

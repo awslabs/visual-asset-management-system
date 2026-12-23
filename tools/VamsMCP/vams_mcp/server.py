@@ -72,7 +72,8 @@ ensure_vamscli_importable("vamscli.utils.audit_search", "vamscli.utils.zip_downl
 
 # The CLI's own audit filter building, so a tool and `vamscli audit search` send the same body.
 from vamscli.constants import AUDIT_SEARCH_DISABLED_MESSAGE, FEATURE_AUDITLOGSEARCH  # noqa: E402
-from vamscli.constants import BUCKET_QUERY_SHOW_DISCONNECTED  # noqa: E402
+from vamscli.constants import BUCKET_QUERY_SHOW_DISCONNECTED, BUCKET_QUERY_SHOW_INACTIVE  # noqa: E402
+from vamscli.constants import FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE  # noqa: E402
 from vamscli.constants import FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE  # noqa: E402
 from vamscli.utils import audit_search  # noqa: E402
 from vamscli.utils.exceptions import VamsCLIError, error_type_name  # noqa: E402
@@ -209,6 +210,15 @@ def _require_audit_search() -> None:
     must carry AUDITLOGSEARCH. An unread snapshot is let through so the API answers."""
     if CLIENT.feature_switches()["has_feature_switches"]:
         CLIENT.require_feature(FEATURE_AUDITLOGSEARCH, AUDIT_SEARCH_DISABLED_MESSAGE)
+
+
+def _require_runtime_buckets() -> None:
+    """Pre-flight of the bucket registration tools (the CLI's ``@requires_feature`` on the ``bucket``
+    commands): the routes exist only when the deployment's feature list carries RUNTIMEBUCKETS. An
+    unread snapshot is let through so the API answers. The tools stay registered either way, so a
+    sign-in after the switch is turned on needs no restart."""
+    if CLIENT.feature_switches()["has_feature_switches"]:
+        CLIENT.require_feature(FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE)
 
 # Tool name -> whether it carries readOnlyHint (a tool without annotations counts as not read-only).
 _READ_ONLY_TOOLS: Dict[str, bool] = {}
@@ -416,6 +426,8 @@ _CORE_OUTCOME_CHECKS: Tuple[Tuple[str, str], ...] = (
     ("subscri", "check_subscription"),
     ("user_api_key", "list_user_api_keys"),
     ("api_key", "list_api_keys"),
+    # Before "database": register_bucket names a fallback database but is checked with the bucket read.
+    ("bucket", "get_bucket"),
     ("database", "get_database"),
     ("asset", "get_asset"),
 )
@@ -966,15 +978,18 @@ def list_buckets(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
     show_disconnected: bool = False,
+    show_inactive: bool = False,
 ) -> Dict[str, Any]:
     """Use before create_database to pick a default_bucket_id; lists only readable buckets.
-    Disconnected ones are hidden unless show_disconnected=True (`status` "disconnected").
+    Disconnected ones are hidden unless show_disconnected=True; show_inactive=True: every status.
     Rows: id, name, `bucketRegion`, `isAccelerated`, `source`, `status`, `assetLayout`, `autoCreateAssets`, `autoCreateDatabases`, cross-account `bucketAccountId`.
     BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
 
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         if show_disconnected:
             params = {**params, BUCKET_QUERY_SHOW_DISCONNECTED: "true"}
+        if show_inactive:
+            params = {**params, BUCKET_QUERY_SHOW_INACTIVE: "true"}
         return CLIENT.api.list_buckets(params=params)
 
     return CLIENT.paginate(
@@ -982,6 +997,15 @@ def list_buckets(
         max_items=max_items,
         starting_token=starting_token,
     )
+
+
+@mcp.tool(title="Get asset bucket", annotations=READ)
+@tool_result
+def get_bucket(bucket_id: str) -> Dict[str, Any]:
+    """Use to read one bucket registration: status, settings and `validation` (latest run's `state`,
+    `checks`)."""
+    _require_runtime_buckets()
+    return CLIENT.api.get_bucket(bucket_id)
 
 
 @mcp.tool(title="List assets", annotations=READ)
@@ -3745,6 +3769,87 @@ if CONFIG.enable_destructive:
         """Use only when asked to PERMANENTLY delete a database. Irreversible; refused while it holds
         assets, workflows or pipelines."""
         return CLIENT.api.delete_database(database_id)
+
+    # The bucket registration tools change which Amazon S3 locations VAMS reads, writes and syncs, so the
+    # whole family sits in the destructive tier (spec #1735 section 12), including register and validate.
+    # An option left as None is not sent, so the API's default (or a revived registration's stored
+    # value) applies.
+
+    @mcp.tool(title="Register asset bucket", annotations=DESTRUCTIVE)
+    @tool_result
+    def register_bucket(
+        bucket_name: str,
+        bucket_region: str,
+        default_sync_database_id: str,
+        base_assets_prefix: Optional[str] = None,
+        bucket_kms_key_arn: Optional[str] = None,
+        asset_layout: Optional[str] = None,
+        auto_create_assets: Optional[bool] = None,
+        auto_create_databases: Optional[bool] = None,
+        tag_synced_objects: Optional[bool] = None,
+        description: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Use only when asked to register an S3 bucket; it starts `pending`. Then validate_bucket and
+        update_bucket(status="active")."""
+        _require_runtime_buckets()
+        body: Dict[str, Any] = {
+            "bucketName": bucket_name,
+            "bucketRegion": bucket_region,
+            "defaultSyncDatabaseId": default_sync_database_id,
+        }
+        optional = {
+            "baseAssetsPrefix": base_assets_prefix,
+            "bucketKmsKeyArn": bucket_kms_key_arn,
+            "assetLayout": asset_layout,
+            "autoCreateAssets": auto_create_assets,
+            "autoCreateDatabases": auto_create_databases,
+            "tagSyncedObjects": tag_synced_objects,
+            "description": description,
+        }
+        body.update({key: value for key, value in optional.items() if value is not None})
+        return CLIENT.api.register_bucket(body)
+
+    @mcp.tool(title="Update asset bucket", annotations=DESTRUCTIVE)
+    @tool_result
+    def update_bucket(
+        bucket_id: str,
+        status: Optional[str] = None,
+        default_sync_database_id: Optional[str] = None,
+        auto_create_assets: Optional[bool] = None,
+        auto_create_databases: Optional[bool] = None,
+        tag_synced_objects: Optional[bool] = None,
+        description: Optional[str] = None,
+        bucket_kms_key_arn: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Use to change a bucket registration; status "active" (after a passed validation) or
+        "disabled"."""
+        _require_runtime_buckets()
+        changes = {
+            "status": status,
+            "defaultSyncDatabaseId": default_sync_database_id,
+            "autoCreateAssets": auto_create_assets,
+            "autoCreateDatabases": auto_create_databases,
+            "tagSyncedObjects": tag_synced_objects,
+            "description": description,
+            "bucketKmsKeyArn": bucket_kms_key_arn,
+        }
+        return CLIENT.api.update_bucket(bucket_id, {key: value for key, value in changes.items() if value is not None})
+
+    @mcp.tool(title="Validate asset bucket", annotations=DESTRUCTIVE)
+    @tool_result
+    def validate_bucket(bucket_id: str) -> Dict[str, Any]:
+        """Use to start a bucket validation run; poll get_bucket until `validation.state` is not
+        running."""
+        _require_runtime_buckets()
+        return CLIENT.api.validate_bucket(bucket_id)
+
+    @mcp.tool(title="Delete asset bucket", annotations=DESTRUCTIVE)
+    @tool_result
+    def delete_bucket(bucket_id: str) -> Dict[str, Any]:
+        """Use only when asked to delete a pending or disabled bucket registration: `action` removed or
+        disconnected."""
+        _require_runtime_buckets()
+        return CLIENT.api.delete_bucket(bucket_id)
 
     @mcp.tool(title="Archive file", annotations=DESTRUCTIVE)
     @tool_result

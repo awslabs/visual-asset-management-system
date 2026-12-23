@@ -92,6 +92,10 @@ DESTRUCTIVE_TOOLS = (
     "unarchive_asset",
     "delete_asset",
     "delete_database",
+    "register_bucket",
+    "update_bucket",
+    "validate_bucket",
+    "delete_bucket",
     "archive_file",
     "unarchive_file",
     "delete_file",
@@ -772,3 +776,64 @@ def test_api_key_tool_docstrings_state_the_exposure_and_the_reversible_alternati
     docstring = getattr(enabled_server, tool).__doc__ or ""
     assert docstring, f"{tool} has no docstring, so this assertion would be vacuous"
     assert fragment in docstring, f"{tool} docstring does not say {fragment!r}"
+
+
+# --- Asset bucket registration (#1735): the destructive tier ------------------------------------------
+
+BUCKET_ID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+
+
+def test_register_bucket_sends_the_required_fields_and_only_the_options_given(gated):
+    server, client = gated
+    server.register_bucket("site-scans", "us-east-1", "scans")
+    assert client.api.register_bucket.call_args.args[0] == {
+        "bucketName": "site-scans", "bucketRegion": "us-east-1", "defaultSyncDatabaseId": "scans"}
+
+    server.register_bucket("site-scans", "us-west-2", "scans", base_assets_prefix="p/",
+                           bucket_kms_key_arn="arn:aws:kms:us-west-2:111122223333:key/k",
+                           asset_layout="{assetId}", auto_create_assets=False, auto_create_databases=True,
+                           tag_synced_objects=False, description="d")
+    assert client.api.register_bucket.call_args.args[0] == {
+        "bucketName": "site-scans", "bucketRegion": "us-west-2", "defaultSyncDatabaseId": "scans",
+        "baseAssetsPrefix": "p/", "bucketKmsKeyArn": "arn:aws:kms:us-west-2:111122223333:key/k",
+        "assetLayout": "{assetId}", "autoCreateAssets": False, "autoCreateDatabases": True,
+        "tagSyncedObjects": False, "description": "d"}
+
+
+def test_update_bucket_sends_the_status_and_settings_given(gated):
+    server, client = gated
+    server.update_bucket(BUCKET_ID, status="active")
+    assert client.api.update_bucket.call_args.args == (BUCKET_ID, {"status": "active"})
+
+    server.update_bucket(BUCKET_ID, default_sync_database_id="db2", auto_create_assets=True,
+                         auto_create_databases=False, tag_synced_objects=True, description="n",
+                         bucket_kms_key_arn="")
+    assert client.api.update_bucket.call_args.args == (BUCKET_ID, {
+        "defaultSyncDatabaseId": "db2", "autoCreateAssets": True, "autoCreateDatabases": False,
+        "tagSyncedObjects": True, "description": "n", "bucketKmsKeyArn": ""})
+
+
+def test_validate_and_delete_bucket_forward_the_id(gated):
+    server, client = gated
+    client.api.validate_bucket.return_value = {"message": "m", "bucketId": BUCKET_ID, "runId": "r1"}
+    client.api.delete_bucket.return_value = {"message": "m", "bucketId": BUCKET_ID, "action": "removed"}
+    assert server.validate_bucket(BUCKET_ID)["runId"] == "r1"
+    assert server.delete_bucket(BUCKET_ID)["action"] == "removed"
+    client.api.validate_bucket.assert_called_once_with(BUCKET_ID)
+    client.api.delete_bucket.assert_called_once_with(BUCKET_ID)
+
+
+def test_a_refused_bucket_change_is_returned_as_data_with_the_apis_reason(gated):
+    from vamscli.utils.exceptions import BucketRegistrationConflictError
+
+    server, client = gated
+    error = BucketRegistrationConflictError("Bucket registration conflict: Disable this registration before deleting it")
+    error.json_error_type = "APIError"
+    client.api.delete_bucket.side_effect = error
+    result = server.delete_bucket(BUCKET_ID)
+    assert result == {"error": str(error), "error_type": "APIError"}
+
+
+def test_each_bucket_change_is_checked_with_the_bucket_read(enabled_server):
+    for name in ("register_bucket", "update_bucket", "validate_bucket", "delete_bucket"):
+        assert enabled_server.outcome_check_tool(name) == "get_bucket", name
