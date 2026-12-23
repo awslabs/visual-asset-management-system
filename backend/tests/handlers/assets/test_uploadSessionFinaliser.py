@@ -217,7 +217,7 @@ class TestMoveTimeRechecks:
         sid = env.create()
         fid = env.upload_file(sid, "a.txt")
         checks = fin.check_file.__globals__
-        monkeypatch.setitem(checks, "validateUnallowedFileExtensionAndContentType", lambda key, ctype: False)
+        monkeypatch.setitem(checks, "validateUnallowedFileExtensionAndContentType", lambda key, ctype, label=None: False)
         env.run(env.message("moveFiles", sid, fileIds=[fid]))
         item = env.file_item(sid, fid)
         assert item["state"] == "FAILED" and item["error"]["code"] == "blockedFileType"

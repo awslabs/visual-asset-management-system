@@ -5,6 +5,7 @@
 
 import os
 import sys
+from unittest.mock import MagicMock
 
 import pytest
 from moto import mock_aws
@@ -30,6 +31,22 @@ def _session(env, **overrides):
 
 def _file_id(registered, index=0):
     return registered[index]["fileId"]
+
+
+_S3_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "..", "backend", "common", "s3.py")
+
+
+def _real_blocklist_validator(logger):
+    """The real blocklist validator, read from common/s3.py source, logging to the given logger."""
+    from backend.backend.common.constants import UNALLOWED_FILE_EXTENSION_LIST, UNALLOWED_MIME_LIST
+    with open(_S3_PATH, encoding="utf-8") as f:
+        source = f.read()
+    start = source.index("def validateUnallowedFileExtensionAndContentType(")
+    end = source.index("\ndef validateS3AssetExtensionsAndContentType(", start)
+    namespace = {"os": os, "logger": logger, "UNALLOWED_MIME_LIST": UNALLOWED_MIME_LIST,
+                 "UNALLOWED_FILE_EXTENSION_LIST": UNALLOWED_FILE_EXTENSION_LIST}
+    exec(compile(source[start:end], _S3_PATH, "exec"), namespace)
+    return namespace["validateUnallowedFileExtensionAndContentType"]
 
 
 @pytest.mark.unit
@@ -79,10 +96,27 @@ class TestRegister:
 
     def test_a_blocked_file_type_is_rejected(self, env, monkeypatch):
         checks = sys.modules[svc.check_session_file.__module__]
-        monkeypatch.setattr(checks, "validateUnallowedFileExtensionAndContentType", lambda key, ctype: False)
+        monkeypatch.setattr(checks, "validateUnallowedFileExtensionAndContentType", lambda key, ctype, label=None: False)
         session = _session(env)
         result = env.register(session, [small_file("a.txt")])
         assert result[0]["status"] == "rejected" and result[0]["reason"] == "blockedFileType"
+
+    def test_a_blocked_register_logs_no_key_or_file_name(self, env, monkeypatch):
+        logger = MagicMock()
+        checks = sys.modules[svc.check_session_file.__module__]
+        monkeypatch.setattr(checks, "validateUnallowedFileExtensionAndContentType", _real_blocklist_validator(logger))
+        session = _session(env)
+        result = env.register(session, [{"relativeKey": "/secret-dir/tool.exe", "sizeBytes": 5,
+                                         "clientFileId": "cf-1"},
+                                        {"relativeKey": "/other/run.bat", "sizeBytes": 5}])
+        assert [r["reason"] for r in result] == ["blockedFileType", "blockedFileType"]
+        lines = [str(call) for call in logger.method_calls]
+        assert len(lines) == 2
+        text = " ".join(lines)
+        for fragment in ("secret-dir", "tool", "other", "run"):
+            assert fragment not in text
+        assert ".exe" in lines[0] and "cf-1" in lines[0]
+        assert ".bat" in lines[1]
 
     def test_the_database_extension_restriction_applies(self, env):
         env.databases.put_item(Item={"databaseId": DATABASE_ID, "restrictFileUploadsToExtensions": ".glb"})

@@ -23,15 +23,17 @@ from common.validators import exceeds_s3_object_key_limit
 
 
 def check_file(relative_key: str, content_type: str, database: Optional[dict], asset_base_key: str, nested: Any,
-               max_key_bytes: int) -> Tuple[Optional[str], Optional[str]]:
+               max_key_bytes: int, log_label: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
     """The reason code a file is refused for, or ``(None, final key)``.
 
     ``nested`` is the asset's nested-location view (``holder`` and ``is_shared_key``). Reason codes:
     blockedFileType, previewExtension, extensionNotAllowed, reservedPath, invalidPath, sharedLocation,
-    nestedAssetPath, keyTooLong.
+    nestedAssetPath, keyTooLong. ``log_label`` names the file in a refusal log line instead of its key
+    (the session callers pass the client file id or a fixed phrase, so no key or file name is logged).
     """
     key = relative_key
-    if not validateUnallowedFileExtensionAndContentType(key, content_type or ""):
+    label = log_label or "an upload session file"
+    if not validateUnallowedFileExtensionAndContentType(key, content_type or "", label):
         return "blockedFileType", None
     is_preview = PREVIEW_FILE_PATTERN in key
     if is_preview and not preview_file_has_allowed_extension(key):

@@ -658,9 +658,11 @@ class _FilePlan:
 def _check_file(model, asset: dict, database: dict, bucket: dict, asset_base_key: str, nested, session: Session,
                 max_key_bytes: int) -> Tuple[Optional[str], Optional[str]]:
     """The reason code a file is rejected for, or (None, final key). The checks live in
-    common/uploadSessionChecks.py, where the finaliser repeats them when it moves the file."""
+    common/uploadSessionChecks.py, where the finaliser repeats them when it moves the file. The refusal
+    log names the client file id (or a fixed phrase), never the key or the file name."""
+    label = f"upload session file {model.clientFileId}" if model.clientFileId else "an upload session file"
     return check_session_file(model.relativeKey, model.contentType or "", database, asset_base_key, nested,
-                              max_key_bytes)
+                              max_key_bytes, label)
 
 
 def register_files(req: Request, session_id: str, body: dict):
@@ -1378,7 +1380,8 @@ def cancel_session(req: Request, session_id: str):
         return success(status_code=202, body={"uploadId": session_id, "status": status})
     if status in (us.SESSION_OPEN, us.SESSION_COMPLETING):
         changed = us.set_head_status(uploads_table, head, us.SESSION_CANCELLED, (us.SESSION_OPEN, us.SESSION_COMPLETING),
-                                     {"cancelledAt": us.iso(), "cancelledEpoch": us.now_epoch()})
+                                     {"cancelledAt": us.iso(), "cancelledEpoch": us.now_epoch(),
+                                      "cancelledReason": us.CANCEL_REASON_USER})
         if changed is None:
             head = us.get_head(uploads_table, session_id) or head
     deadline = min(req.deadline, time.monotonic() + 14)
