@@ -202,6 +202,10 @@ MAX_METADATA_NOTICE_ENTITIES_LISTED = 5
 # ListObjectsV2 omits), and folder markers and generated preview files (*.previewFile.*) are skipped.
 MAX_ASSET_FILE_EXPANSION_PER_SELECTION = 500
 MAX_ASSET_FILE_EXPANSION_SCAN_KEYS = 10000
+# A key the workflow's exclude list names is not a file of the expansion: it uses no per-selection, scan or
+# execution budget. Its own bound keeps the listing finite when the exclude cannot be skipped by prefix (a
+# '/prefix/*' exclude is skipped in one call per prefix with StartAfter, any other pattern key by key).
+MAX_ASSET_FILE_EXPANSION_EXCLUDED_KEYS = 100000
 
 # metadataInputs.metadataSchema: the envelope carries the aggregated metadata schema (the database's own
 # schemas plus the GLOBAL ones) of at most this many involved databases, in first-seen order. Each one
@@ -757,16 +761,39 @@ def _collapse_selections(selections):
     return [s for s in distinct if s in kept]
 
 
-def _list_selection_files(bucket, prefix, asset_root_prefix, limit, location=None, folder=None):
+# Sorts after every key that starts with a given prefix (the highest code point; S3 orders keys by UTF-8 bytes).
+_AFTER_EVERY_KEY = "\U0010ffff"
+
+
+def _exclude_skip_prefixes(exclude_patterns):
+    """The literal prefixes of the exclude patterns shaped '/literal/prefix/*' (no other wildcard), whose keys
+    the listing can skip past in one call. Matching is case-insensitive, so a key in another letter case still
+    matches the pattern but is not under this exact-case prefix: it is excluded key by key."""
+    prefixes = []
+    for pattern in exclude_patterns or []:
+        if (isinstance(pattern, str) and len(pattern) > 2 and pattern.startswith("/") and pattern.endswith("*")
+                and not any(c in pattern[:-1] for c in "*?[")):
+            prefixes.append(pattern[:-1])
+    return prefixes
+
+
+def _list_selection_files(bucket, prefix, asset_root_prefix, limit, location=None, folder=None,
+                          exclude_patterns=None):
     """The current files under one whole-asset or folder selection: (files, omitted, exact).
 
     `files` are asset-relative keys ('/sub/m.glb') in S3 key order, at most `limit` of them; `omitted`
     counts the eligible files past the limit; `exact` is False when the listing stopped at
-    MAX_ASSET_FILE_EXPANSION_SCAN_KEYS with keys still unread, which makes `omitted` a lower bound.
+    MAX_ASSET_FILE_EXPANSION_SCAN_KEYS (or an excluded-key run at MAX_ASSET_FILE_EXPANSION_EXCLUDED_KEYS)
+    with keys still unread, which makes `omitted` a lower bound.
 
     ListObjectsV2 returns current objects only, so an archived file (whose current version is a delete
     marker) is never listed. Folder markers (keys ending in '/') and generated preview files
-    (PREVIEW_FILE_PATTERN) are skipped; neither is a file of the asset a pipeline should describe.
+    (PREVIEW_FILE_PATTERN) are skipped; neither is a file of the asset a pipeline should describe. A file
+    whose asset-relative path matches `exclude_patterns` (the workflow's inputFileFilters.exclude) is
+    skipped the same way: not returned, not counted in `omitted` and not counted toward the scan cap. An
+    exclude of the form '/literal/prefix/*' is skipped past in one call with StartAfter (the listing
+    resumes after the last key under the prefix) instead of paging every key under it; any other exclude
+    pattern is applied key by key, bounded by MAX_ASSET_FILE_EXPANSION_EXCLUDED_KEYS.
 
     For a folder of a single-file `location`, `prefix` is `folder_listing_prefix(location, folder)`: a key is
     kept when `in_folder` places it in `folder`, and its path is `relative_path_in`, so the copy named like the
@@ -774,22 +801,38 @@ def _list_selection_files(bucket, prefix, asset_root_prefix, limit, location=Non
     files = []
     omitted = 0
     scanned = 0
+    excluded = 0
+    skip_prefixes = _exclude_skip_prefixes(exclude_patterns) if location is None else []
     request = {"Bucket": bucket, "Prefix": prefix}
     while True:
         response = s3c.list_objects_v2(**request)
+        jump = None
+        last_key = ""
         for obj in response.get("Contents", []) or []:
-            scanned += 1
             key = obj.get("Key", "") or ""
+            last_key = key
             if key.endswith("/") or PREVIEW_FILE_PATTERN in key:
+                scanned += 1
                 continue
             if location is not None:
                 if not in_folder(location, folder, key):
+                    scanned += 1
                     continue
                 relative = relative_path_in(location, key)
             elif key.startswith(asset_root_prefix):
                 relative = "/" + key[len(asset_root_prefix):]
             else:
+                scanned += 1
                 continue
+            if exclude_patterns and ev._matches_any(relative, exclude_patterns):
+                # Not a file of the expansion: no budget, and not the scan cap, is spent on it.
+                excluded += 1
+                for skip in skip_prefixes:
+                    if relative.startswith(skip):
+                        jump = asset_root_prefix + skip[1:] + _AFTER_EVERY_KEY
+                        break
+                continue
+            scanned += 1
             if len(files) < limit:
                 files.append(relative)
             else:
@@ -797,12 +840,18 @@ def _list_selection_files(bucket, prefix, asset_root_prefix, limit, location=Non
         token = response.get("NextContinuationToken")
         if not response.get("IsTruncated") or not token:
             return files, omitted, True
-        if scanned >= MAX_ASSET_FILE_EXPANSION_SCAN_KEYS:
+        if scanned >= MAX_ASSET_FILE_EXPANSION_SCAN_KEYS or excluded >= MAX_ASSET_FILE_EXPANSION_EXCLUDED_KEYS:
             return files, omitted, False
-        request["ContinuationToken"] = token
+        if jump and last_key < jump:
+            # The page ended inside an excluded prefix: resume after the last key under it.
+            request.pop("ContinuationToken", None)
+            request["StartAfter"] = jump
+        else:
+            request.pop("StartAfter", None)
+            request["ContinuationToken"] = token
 
 
-def _expand_asset_selections(order, grouped, asset_records):
+def _expand_asset_selections(order, grouped, asset_records, exclude_patterns=None):
     """The file records metadataInputs.assetFileMetadata adds, per asset group.
 
     Returns ({(databaseId, assetId): {selections, files, omitted, exact}}, truncated) where `files` are
@@ -864,11 +913,12 @@ def _expand_asset_selections(order, grouped, asset_records):
                 # Exactly one leading '/' marks the path, so '//' is the folder of the keys with an empty
                 # segment after the location ('A1//'), not the whole asset (#1977)
                 files, omitted, exact = _list_selection_files(
-                    bucket, root_prefix + selection[1:], root_prefix, limit)
+                    bucket, root_prefix + selection[1:], root_prefix, limit,
+                    exclude_patterns=exclude_patterns)
             else:
                 files, omitted, exact = _list_selection_files(
                     bucket, folder_listing_prefix(root, selection), root_prefix, limit, location=root,
-                    folder=selection)
+                    folder=selection, exclude_patterns=exclude_patterns)
             files = [f for f in files if f not in explicit]
             budget -= len(files)
             expansion["files"].extend(files)
@@ -891,7 +941,10 @@ def _expansion_truncation_warnings(truncated):
             described.append(f"{label} (not expanded)")
         else:
             noun = "file" if omitted == 1 and exact else "files"
-            described.append(f"{label} ({'' if exact else 'at least '}{omitted} {noun} left out)")
+            if not exact and omitted == 0:
+                described.append(f"{label} (the listing stopped at its key limit; later files were not read)")
+            else:
+                described.append(f"{label} ({'' if exact else 'at least '}{omitted} {noun} left out)")
     listed = described[:MAX_METADATA_NOTICE_ENTITIES_LISTED]
     names = ", ".join(listed)
     if len(described) > len(listed):
@@ -1095,7 +1148,7 @@ def _intake_metadata_inputs(workflow_metadata_inputs, pipeline_records, resolved
 
 def _build_grouped_metadata(selected_inputs, asset_records, metadata_inputs, event,
                             metadata_source_assets=None, metadata_source_databases=None,
-                            notices=None):
+                            notices=None, exclude_patterns=None):
     """Build the v2 grouped metadata envelope for the selected inputs plus any named metadata-source
     entities, honoring the workflow's metadataInputs gate (asset/file/attribute/database toggles). One
     assets[] entry per unique involved asset; per-file records for file metadata/attributes.
@@ -1163,7 +1216,8 @@ def _build_grouped_metadata(selected_inputs, asset_records, metadata_inputs, eve
     # before the reads so the expanded files' metadata joins the same bounded worker pool.
     expansions, truncated_expansions = ({}, [])
     if want_expansion:
-        expansions, truncated_expansions = _expand_asset_selections(order, grouped, asset_records)
+        expansions, truncated_expansions = _expand_asset_selections(
+            order, grouped, asset_records, exclude_patterns=exclude_patterns)
 
     # Collect every metadata read as a job keyed by what it populates, then run them together.
     jobs = []
@@ -3519,7 +3573,8 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
         selected_inputs, asset_records,
         _intake_metadata_inputs(metadata_inputs, pipeline_records, resolved_configs), event,
         metadata_source_assets=metadata_source_assets,
-        metadata_source_databases=metadata_source_databases, notices=capture_notices)
+        metadata_source_databases=metadata_source_databases, notices=capture_notices,
+        exclude_patterns=((workflow.get("systemConfig", {}) or {}).get("inputFileFilters") or {}).get("exclude") or [])
 
     # 12) Launch + persist.
     trigger_type_stored = TRIGGER_TYPE_TO_STORED.get(request_model.triggerType, "Manual")

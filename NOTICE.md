@@ -464,6 +464,32 @@ All rights reserved.
 | botocore                 | 1.43.45 | Apache-2.0 | Low-level AWS SDK for Python                                                                                |
 | python (slim base image) | 3.11    | PSF-2.0    | Container base image; the zip, tar and gzip writers use only the Python standard library (`zlib`, `struct`) |
 
+### System Asset Data Catalog Pipeline
+
+**System Asset Data Catalog Pipeline Dependencies** (`backendPipelines/system/assetDataCatalog/lambda/requirements.txt`, the hashed export of `uv.lock`; the direct dependencies come first, then the packages they install)
+
+| Name                      | Version     | License                    | Notes                                           |
+| :------------------------ | :---------- | :------------------------- | :---------------------------------------------- |
+| aws-lambda-powertools     | 3.2.0       | MIT-0                      | Lambda logging                                  |
+| boto3                     | 1.43.126    | Apache-2.0                 | AWS SDK for Python                              |
+| botocore                  | 1.43.126    | Apache-2.0                 | Low-level AWS SDK for Python                    |
+| jsonschema                | 4.26.0      | MIT                        | Validates `schema.json` against its JSON Schema |
+| pyarrow                   | 26.0.1      | Apache-2.0                 | Reads Parquet footers to infer column types     |
+| mcap                      | 1.7.0       | MIT                        | Reads MCAP summaries and records                |
+| protobuf                  | 7.36.2      | BSD-3-Clause               | Parses protobuf descriptors in MCAP schemas     |
+| zstandard                 | 0.26.0      | BSD-3-Clause               | Bounded decompression of zstd MCAP chunks       |
+| lz4                       | 4.4.5       | BSD-3-Clause               | Bounded decompression of lz4 MCAP chunks        |
+| attrs                     | 26.1.0      | MIT                        | Dependency of jsonschema                        |
+| jsonschema-specifications | 2025.9.1    | MIT                        | Dependency of jsonschema                        |
+| referencing               | 0.37.0      | MIT                        | Dependency of jsonschema                        |
+| rpds-py                   | 2026.9.1    | MIT                        | Dependency of jsonschema and referencing        |
+| jmespath                  | 1.1.0       | MIT                        | Dependency of boto3                             |
+| s3transfer                | 0.19.3      | Apache-2.0                 | Dependency of boto3                             |
+| python-dateutil           | 2.9.0.post0 | Apache-2.0 or BSD-3-Clause | Dependency of botocore                          |
+| six                       | 1.17.0      | MIT                        | Dependency of python-dateutil                   |
+| urllib3                   | 2.8.0       | MIT                        | Dependency of botocore                          |
+| typing-extensions         | 4.16.0      | PSF-2.0                    | Dependency of aws-lambda-powertools             |
+
 ### GenAI CAD STEP Agent Pipeline
 
 **GenAI CAD STEP Agent Pipeline Dependencies**

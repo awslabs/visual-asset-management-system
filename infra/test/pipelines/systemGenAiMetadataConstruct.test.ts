@@ -840,14 +840,15 @@ describe("SYSTEM GenAI metadata pipeline construct", () => {
         expect(open.Properties.Environment.Variables.ALLOWED_INPUT_FILEEXTENSIONS).toBe("*");
     });
 
-    test("openPipeline's allow list is the pipeline bundle's filter: any file, preview thumbnails excluded", () => {
+    test("openPipeline's allow list is the pipeline bundle's filter: any file, preview thumbnails and catalog paths excluded", () => {
         // The bundle's allow list is the same wildcard (pinned against the workflow and trigger lists in
         // backendPipelines/system/genAiMetadata/lambda/tests/test_sysgenai_bundle.py); its exclude list
-        // keeps the thumbnails the preview pipelines write beside a file from starting a run.
+        // keeps the thumbnails the preview pipelines write beside a file, and a dataset catalog's own
+        // files (/catalog/schema.json, /catalog/tables/*), from starting a run.
         const bundle = JSON.parse(fs.readFileSync(PIPELINE_BUNDLE, "utf-8"));
         expect(bundle.systemConfig.inputFileFilters).toEqual({
             allow: [allowedInputFileExtensions],
-            exclude: ["*.previewFile.*"],
+            exclude: ["*.previewFile.*", "/catalog/schema.json", "/catalog/tables/*"],
         });
     });
 

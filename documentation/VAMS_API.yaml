@@ -11866,6 +11866,397 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: "#/components/schemas/edhError"
             security:
                 - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/database/{databaseId}/assets/{assetId}/status:
+        parameters:
+            - name: databaseId
+              in: path
+              required: true
+              description: "The database id."
+              schema:
+                  $ref: "#/components/schemas/id_regex"
+            - name: assetId
+              in: path
+              required: true
+              description: "The asset id."
+              schema:
+                  $ref: "#/components/schemas/asset_id_regex"
+        get:
+            summary: "Read the Data Catalog status of an asset."
+            description: "Returns whether the asset carries the Data Catalog capability and the state of its catalog, derived from the catalog-state record: `notEnabled`, `building`, `ready`, `deregistered` or `failed`. A caller with asset GET always receives 200, including when the capability is absent, so the web app can show the status after removal. `failureReason` is the pipeline code (for example `DataCatalogFolderConflict`), never an error `code`. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            responses:
+                "200":
+                    description: "The status of the asset's catalog."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogAssetStatusResponse"
+                "400":
+                    description: "A path identifier is malformed."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "403":
+                    description: "Caller lacks API-tier or object-tier access, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "The asset does not exist or is archived (`Asset not found`), answered only to a caller with asset GET."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/database/{databaseId}/assets/{assetId}/schema:
+        parameters:
+            - name: databaseId
+              in: path
+              required: true
+              description: "The database id."
+              schema:
+                  $ref: "#/components/schemas/id_regex"
+            - name: assetId
+              in: path
+              required: true
+              description: "The asset id."
+              schema:
+                  $ref: "#/components/schemas/asset_id_regex"
+        get:
+            summary: "Read the effective schema of an asset's catalog."
+            description: "Returns each registered table with its source and columns. Column types come from the AWS Glue table; `nullable` and `description` come from the asset's live `catalog/schema.json` and fall back to `true` and an empty text when the file is missing or invalid. Partition keys are never listed. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            responses:
+                "200":
+                    description: "The tables and columns."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogAssetSchemaResponse"
+                "400":
+                    description: "The asset is not set for Data Catalog (`DATA_CATALOG_NOT_ENABLED_FOR_ASSET`), or a path identifier is malformed."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "403":
+                    description: "Caller lacks API-tier or object-tier access, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "The asset does not exist or is archived (`Asset not found`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "409":
+                    $ref: "#/components/responses/BucketNotConnected"
+            security:
+              - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess:
+        parameters:
+            - name: databaseId
+              in: path
+              required: true
+              description: "The database id."
+              schema:
+                  $ref: "#/components/schemas/id_regex"
+            - name: assetId
+              in: path
+              required: true
+              description: "The asset id."
+              schema:
+                  $ref: "#/components/schemas/asset_id_regex"
+        post:
+            summary: "Queue a catalog run for an asset or one of its files."
+            description: "Queues a reprocess of the whole asset (`relativeFileKey` omitted or `/`) or of one file. A whole-asset request while one is already pending returns the pending `runId` with status `alreadyQueued` and sends nothing. `relativeFileKey` is a path in the asset (one leading `/`) or the file's full key; a path with an empty folder name is refused with a 400 whose message names `emptySegment`, a value that names no file in the asset is a 400 with the message `relativeFileKey names no file in this asset`, and a file that belongs to an asset nested in this one is a 404. The asset's `catalog/` folder must be empty or hold a valid `catalog/schema.json` with everything else under `catalog/tables/` (`DATA_CATALOG_CATALOG_FOLDER_CONFLICT`). This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            requestBody:
+                required: false
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/DataCatalogReprocessRequest"
+            responses:
+                "200":
+                    description: "The run was queued, or one is already pending."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogReprocessResponse"
+                "400":
+                    description: "The asset is not set for Data Catalog, its `catalog/` folder conflicts, the body is invalid, or `relativeFileKey` has an empty folder name (`emptySegment`) or names no file in the asset."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "403":
+                    description: "Caller lacks API-tier or object-tier access (asset POST), or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "The asset does not exist (`Asset not found`), or the file does not exist or belongs to a nested asset (`File not found`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "409":
+                    $ref: "#/components/responses/BucketNotConnected"
+                "500":
+                    description: "The run could not be queued; nothing is left pending."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/database/{databaseId}/schema:
+        parameters:
+            - name: databaseId
+              in: path
+              required: true
+              description: "The database id."
+              schema:
+                  $ref: "#/components/schemas/id_regex"
+        get:
+            summary: "Read the unified schema of a database's catalog."
+            description: "Returns the columns of the `file_index` table and `catalogedAssetCount`, the number of catalogued assets the caller may read (counted up to the deployment's per-query asset cap when the caller reads only some of them). `catalogedAssetCountTruncated` is `true` when the cap or the time budget stopped the count. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            responses:
+                "200":
+                    description: "The `file_index` columns and the count."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogDatabaseSchemaResponse"
+                "400":
+                    description: "A path identifier is malformed."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "403":
+                    description: "Caller lacks API-tier access, database GET, or any asset GET in the database, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "503":
+                    description: "The caller's readable assets could not be decided in full; retry."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/database/{databaseId}/assets/{assetId}/queries:
+        parameters:
+            - name: databaseId
+              in: path
+              required: true
+              description: "The database id."
+              schema:
+                  $ref: "#/components/schemas/id_regex"
+            - name: assetId
+              in: path
+              required: true
+              description: "The asset id."
+              schema:
+                  $ref: "#/components/schemas/asset_id_regex"
+        post:
+            summary: "Start a query on one asset's catalog."
+            description: "Compiles the JSON query (never SQL) for one table of the asset or for `file_index`, takes a user slot and a deployment slot, and starts the query in the background; the call returns at once with the `queryId` and does not wait for Athena. Poll `GET /addon/data-catalog/queries/{queryId}`. Needs `GET` on the asset and the Data Catalog capability on the live asset record. An asset whose catalog is still being built is queried with the warning `catalog:building`. A table the asset has not registered answers 400 `DATA_CATALOG_QUERY_INVALID` with the message `Unknown table`. An asset whose `isDistributable` flag is not true answers 400 `{message: Asset not distributable}` with no `code`, as the download routes do, and a database query leaves such assets out of every page. While the compliance quarantine block is on, a quarantined asset without a granted exception answers 400 `{message: Asset is quarantined and cannot be queried}` with no `code`. An asset whose bucket registration is disconnected answers the 409 of the other asset routes before any slot is taken. A start with no free slot answers 429 `DATA_CATALOG_CONCURRENCY_LIMIT` (`Retry-After: 5`), and a user whose queries scanned `query.maxBytesScannedPerUserPerHour` bytes in the current clock hour answers 429 `DATA_CATALOG_BYTES_BUDGET_EXCEEDED` (`Retry-After` is the seconds to the next hour). This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/DataCatalogQueryRequest"
+            responses:
+                "200":
+                    description: "The query was started."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogQueryStartResponse"
+                "400":
+                    description: "A path identifier is malformed, the asset is not set for Data Catalog (`DATA_CATALOG_NOT_ENABLED_FOR_ASSET`, also for a deregistered catalog), the table is unknown or the body is invalid (`DATA_CATALOG_QUERY_INVALID`), the compiled statement is too large (`DATA_CATALOG_SCOPE_TOO_LARGE`), or the asset is quarantined."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "403":
+                    description: "Caller lacks API-tier or object-tier access (asset GET), or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "The asset does not exist or is archived (`Asset not found`), after the object-tier check."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "409":
+                    $ref: "#/components/responses/BucketNotConnected"
+                "429":
+                    description: "No slot is free (`DATA_CATALOG_CONCURRENCY_LIMIT`, `Retry-After: 5`), or the hourly scan budget is used up (`DATA_CATALOG_BYTES_BUDGET_EXCEEDED`, `Retry-After` in seconds). The body carries `message`, `code` and `retryAfterSeconds`."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before the request is repeated."
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "500":
+                    description: "The query could not be started; every slot and record taken was released."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "503":
+                    description: "The query table, Athena, Glue or the quarantine state could not be used, or the request ran out of time; nothing is left held, except that a start whose request reached Athena but whose answer was lost keeps its record and slots until the runtime cap. Repeat the call."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/database/{databaseId}/queries:
+        parameters:
+            - name: databaseId
+              in: path
+              required: true
+              description: "The database id."
+              schema:
+                  $ref: "#/components/schemas/id_regex"
+        post:
+            summary: "Start a query over the readable assets of a database."
+            description: "Compiles the JSON query for the unified `file_index` table (any other table answers 400 `DATA_CATALOG_QUERY_INVALID`, `Unknown table`) over the catalogued assets the caller may read, and starts it in the background. Needs `GET` on the database; the caller's asset `GET` permissions are then classified (`FULL`, `PARTIAL` or `NONE`, which is a 403) and each candidate asset is checked. A database query over no readable asset answers 200 with the status `SUCCEEDED` and no rows: no slot is taken and no Athena query runs. An `aggregate` query over more assets than `query.maxAssetsPerDatabaseQuery` answers 400 `DATA_CATALOG_SCOPE_TOO_LARGE`; a `rows` or `files` query is truncated with the warning `truncated:assets` for a partial caller. While the compliance quarantine block is on, quarantined assets are left out with the warning `excluded:quarantined`. The slot and budget answers (429) and the 503 are those of the asset query route. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/DataCatalogQueryRequest"
+            responses:
+                "200":
+                    description: "The query was started (or, with no readable asset, is already finished)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogQueryStartResponse"
+                "400":
+                    description: "A path identifier is malformed, the table is unknown or the body is invalid (`DATA_CATALOG_QUERY_INVALID`), or the scope is too large (`DATA_CATALOG_SCOPE_TOO_LARGE`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "403":
+                    description: "Caller lacks API-tier access, database GET, or any asset GET in the database, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "429":
+                    description: "No slot is free (`DATA_CATALOG_CONCURRENCY_LIMIT`, `Retry-After: 5`), or the hourly scan budget is used up (`DATA_CATALOG_BYTES_BUDGET_EXCEEDED`, `Retry-After` in seconds)."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before the request is repeated."
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "500":
+                    description: "The query could not be started; every slot and record taken was released."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "503":
+                    description: "The caller's readable assets, the query table, Athena or Glue could not be used in full, or the request ran out of time; nothing is left held, except that a start whose request reached Athena but whose answer was lost keeps its record and slots until the runtime cap. Repeat the call."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/queries/{queryId}:
+        parameters:
+            - name: queryId
+              in: path
+              required: true
+              description: "The query id (32 lower-case hexadecimal characters)."
+              schema:
+                  type: string
+                  pattern: "^[0-9a-f]{32}$"
+        get:
+            summary: "Read the status of a query."
+            description: "Returns the status of a query the caller started, observing Athena: `RUNNING` (also while Athena still queues it), `SUCCEEDED`, `FAILED` or `CANCELLED`. The first call that sees the query finished records the end state and the bytes it scanned (counted once toward the hourly budget) and frees its slots. A query running longer than `query.maxQueryRuntimeSeconds` is stopped and reported `CANCELLED` with the message `The query exceeded the maximum runtime.`; a query the workgroup cut off at the bytes-scanned limit is `FAILED` with the code `DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED`. Any other failure has `code: null` and the message `The query failed.`; Athena's own reason is never returned. Only the user who started the query can read it: another user, an unknown id and an expired record all answer 404. The caller's permissions on the stored scope are checked again on every call. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            responses:
+                "200":
+                    description: "The query's status."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogQueryStatusResponse"
+                "403":
+                    description: "Caller lacks API-tier access, or no longer has access to the query's asset or database, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "No such query for this caller (`DATA_CATALOG_QUERY_NOT_FOUND`): unknown, expired, or started by another user."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "503":
+                    description: "The query table or Athena could not be used, or the request ran out of time; nothing was recorded. Repeat the call."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
+        delete:
+            summary: "Cancel a query."
+            description: "Stops every running part of a query the caller started and records it `CANCELLED`, freeing its slots. A query that already finished keeps its result and its status is returned as recorded. A cancelled query is still billed by Athena for the data it scanned, and counts toward the caller's hourly scan budget. The ownership and permission checks are those of the status route. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            responses:
+                "200":
+                    description: "The query's status after the cancel."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogQueryCancelResponse"
+                "403":
+                    description: "Caller lacks API-tier access, or no longer has access to the query's asset or database, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "No such query for this caller (`DATA_CATALOG_QUERY_NOT_FOUND`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "503":
+                    description: "The query table or Athena could not be used, or the request ran out of time; nothing was recorded. Repeat the call."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
     /compliance/schemas:
         get:
             summary: "List compliance schemas."
@@ -16380,6 +16771,304 @@ components:
                     maxItems: 10
                     items:
                         type: string
+        DataCatalogErrorResponse:
+            type: object
+            description: "An Asset Data Catalog error body. `code` is an UPPER_SNAKE value; the catalog pipeline's `failureReason` codes are not API codes."
+            properties:
+                message:
+                    type: string
+                code:
+                    type: string
+                    enum:
+                        - DATA_CATALOG_NOT_ENABLED_FOR_ASSET
+                        - DATA_CATALOG_CATALOG_FOLDER_CONFLICT
+                        - DATA_CATALOG_TABLES_NOT_REGISTERED
+                        - DATA_CATALOG_QUERY_INVALID
+                        - DATA_CATALOG_SCOPE_TOO_LARGE
+                        - DATA_CATALOG_QUERY_NOT_FOUND
+                        - DATA_CATALOG_CONCURRENCY_LIMIT
+                        - DATA_CATALOG_BYTES_BUDGET_EXCEEDED
+                        - DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED
+                retryAfterSeconds:
+                    type: integer
+            required:
+                - message
+        DataCatalogTableSummary:
+            type: object
+            properties:
+                table:
+                    type: string
+                source:
+                    type: string
+                    description: "`extract`, `inPlace` or `catalog`."
+        DataCatalogAssetStatusResponse:
+            type: object
+            properties:
+                databaseId:
+                    type: string
+                assetId:
+                    type: string
+                capabilityEnabled:
+                    type: boolean
+                catalogStatus:
+                    type: string
+                    enum:
+                        - notEnabled
+                        - building
+                        - ready
+                        - deregistered
+                        - failed
+                generation:
+                    type: integer
+                    nullable: true
+                schemaHash:
+                    type: string
+                    nullable: true
+                schemaSource:
+                    type: string
+                    nullable: true
+                lastCatalogExecutionId:
+                    type: string
+                    nullable: true
+                lastCatalogCompletedAt:
+                    type: string
+                    nullable: true
+                tables:
+                    type: array
+                    maxItems: 65
+                    items:
+                        $ref: "#/components/schemas/DataCatalogTableSummary"
+                failureReason:
+                    type: string
+                    nullable: true
+                    description: "The catalog pipeline code (PascalCase) that failed the last run, never an error `code`."
+                noTableReason:
+                    type: string
+                    nullable: true
+                    enum:
+                        - dataFilesAtAssetRoot
+                    description: "Set only when the catalog is `ready`, no table beyond `file_index` formed and data files (`.csv`, `.parquet`, `.jsonl`, `.ndjson`, `.mcap`, `.bag`) sit directly at the asset root. A file at the asset root never forms a table; put data files in a sub-folder."
+                rootDataFileCount:
+                    type: integer
+                    nullable: true
+                    maximum: 1000
+                    description: "The number of data files directly at the asset root when `noTableReason` is set (counted in the first 1,000 root entries); otherwise null."
+        DataCatalogColumn:
+            type: object
+            properties:
+                name:
+                    type: string
+                type:
+                    type: string
+                    description: "The Hive type of the column in the AWS Glue table."
+                nullable:
+                    type: boolean
+                description:
+                    type: string
+        DataCatalogAssetSchemaTable:
+            type: object
+            properties:
+                table:
+                    type: string
+                source:
+                    type: string
+                columns:
+                    type: array
+                    maxItems: 517
+                    items:
+                        $ref: "#/components/schemas/DataCatalogColumn"
+        DataCatalogAssetSchemaResponse:
+            type: object
+            properties:
+                databaseId:
+                    type: string
+                assetId:
+                    type: string
+                schemaHash:
+                    type: string
+                    nullable: true
+                tables:
+                    type: array
+                    maxItems: 65
+                    items:
+                        $ref: "#/components/schemas/DataCatalogAssetSchemaTable"
+        DataCatalogReprocessRequest:
+            type: object
+            properties:
+                relativeFileKey:
+                    type: string
+                    default: "/"
+                    description: "`/` for the whole asset, a path in the asset with one leading `/`, or the file's full key."
+        DataCatalogReprocessResponse:
+            type: object
+            properties:
+                runId:
+                    type: string
+                executionGroupId:
+                    type: string
+                    description: "Absent when `status` is `alreadyQueued`."
+                status:
+                    type: string
+                    enum:
+                        - queued
+                        - alreadyQueued
+        DataCatalogDatabaseSchemaTable:
+            type: object
+            properties:
+                table:
+                    type: string
+                columns:
+                    type: array
+                    maxItems: 517
+                    items:
+                        $ref: "#/components/schemas/DataCatalogColumn"
+        DataCatalogDatabaseSchemaResponse:
+            type: object
+            properties:
+                databaseId:
+                    type: string
+                tables:
+                    type: array
+                    maxItems: 65
+                    items:
+                        $ref: "#/components/schemas/DataCatalogDatabaseSchemaTable"
+                catalogedAssetCount:
+                    type: integer
+                catalogedAssetCountTruncated:
+                    type: boolean
+                    description: "Present and `true` only when more readable assets exist than the per-query asset cap (the count is then the cap) or the time budget stopped the count, so `catalogedAssetCount` is a lower bound. Exactly the cap is not flagged. Absent otherwise."
+        DataCatalogQueryRequest:
+            type: object
+            description: "A query in the Data Catalog DSL: a JSON document, never SQL. Literals live only under `literal`, `literals`, `from` and `to`. The full grammar is in the Asset Data Catalog user guide."
+            required:
+                - table
+            properties:
+                table:
+                    type: string
+                    description: "`file_index`, or (asset queries) a table of the asset's catalog."
+                select:
+                    type: array
+                    maxItems: 64
+                    description: "Column and aggregate projections (`kind`: `column` or `aggregate`). Ignored in `files` mode."
+                    items:
+                        type: object
+                where:
+                    type: object
+                    description: "A predicate tree (`and`, `or`, `not`, `cmp`, `in`, `between`, `null`, `text`, `arrayContains`, `timeRange`): at most 200 nodes, depth 8 and 200 literals."
+                groupBy:
+                    type: array
+                    maxItems: 8
+                    items:
+                        type: object
+                orderBy:
+                    type: array
+                    maxItems: 4
+                    items:
+                        type: object
+                limit:
+                    type: integer
+                    minimum: 1
+                    maximum: 10000
+                    default: 1000
+                    description: "At most 1,500 in `files` mode."
+                mode:
+                    type: string
+                    default: rows
+                    enum:
+                        - rows
+                        - aggregate
+                        - files
+        DataCatalogQueryStartResponse:
+            type: object
+            properties:
+                queryId:
+                    type: string
+                    description: "32 lower-case hexadecimal characters."
+                status:
+                    type: string
+                    enum:
+                        - QUEUED
+                        - SUCCEEDED
+                    description: "`SUCCEEDED` only for a database query over no readable asset."
+                catalogStatus:
+                    type: string
+                    description: "The asset's catalog status (asset queries only): `ready`, `building` or `failed`."
+                warnings:
+                    type: array
+                    maxItems: 20
+                    items:
+                        type: string
+            required:
+                - queryId
+                - status
+                - warnings
+        DataCatalogQueryScope:
+            type: object
+            properties:
+                databaseId:
+                    type: string
+                assetId:
+                    type: string
+                    nullable: true
+                    description: "`null` for a database scope."
+                assetCount:
+                    type: integer
+        DataCatalogQueryStatusResponse:
+            type: object
+            properties:
+                queryId:
+                    type: string
+                status:
+                    type: string
+                    enum:
+                        - QUEUED
+                        - RUNNING
+                        - SUCCEEDED
+                        - FAILED
+                        - CANCELLED
+                scope:
+                    $ref: "#/components/schemas/DataCatalogQueryScope"
+                mode:
+                    type: string
+                    enum:
+                        - rows
+                        - aggregate
+                        - files
+                dataScannedInBytes:
+                    type: integer
+                    nullable: true
+                    description: "Set once the query has ended."
+                code:
+                    type: string
+                    nullable: true
+                    description: "`DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED` for a bytes-cutoff failure; `null` for every other failure, a cancel and a runtime-cap cancel."
+                message:
+                    type: string
+                    nullable: true
+                    description: "A fixed text for a failed or runtime-capped query; Athena's reason is never returned."
+                createdAt:
+                    type: string
+                    nullable: true
+                completedAt:
+                    type: string
+                    nullable: true
+            required:
+                - queryId
+                - status
+                - scope
+                - mode
+        DataCatalogQueryCancelResponse:
+            type: object
+            properties:
+                queryId:
+                    type: string
+                status:
+                    type: string
+                    description: "The status after the cancel, or the recorded end state of a query that had already finished."
+                    enum:
+                        - SUCCEEDED
+                        - FAILED
+                        - CANCELLED
         error:
             type: object
             properties:
@@ -17553,8 +18242,13 @@ components:
                         the expanded records with no metadata or attributes), and the asset group
                         gains a fileExpansion block {selections,
                         expandedFileCount, omittedFileCount, omittedFileCountExact}. Archived files,
-                        folder markers and generated preview files (*.previewFile.*) are not
-                        expanded. At most 500 files are expanded per selection, in key order, and
+                        folder markers, generated preview files (*.previewFile.*) and the files
+                        the workflow's systemConfig.inputFileFilters.exclude names are not
+                        expanded; they use no part of the file or scan limits. The exclude list is
+                        matched against the file's path inside the asset in any letter case, and a
+                        nested asset's files are listed under the containing asset, so its own
+                        root-level paths are not matched. A workflow with an exclude list
+                        therefore gets fewer expanded records than before the list was honored. At most 500 files are expanded per selection, in key order, and
                         explicit and expanded file records together stay within the 1000-file input
                         limit of one execution; a cut is returned as an execute warning naming how
                         many files were left out. Each file's metadata is read with the identity the

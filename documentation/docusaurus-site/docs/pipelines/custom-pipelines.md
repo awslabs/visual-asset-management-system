@@ -650,7 +650,7 @@ template turns on or off.
     }
     ```
 
-    Archived files, folder markers, and generated preview files (`*.previewFile.*`) are not listed.
+    Archived files, folder markers, generated preview files (`*.previewFile.*`), and files the workflow's `inputFileFilters.exclude` names are not listed (the list is matched against the path inside the asset, in any letter case; a workflow with an exclude list gets fewer records than it did before the list was honored).
     At most 500 files are expanded per selection, the first ones in key order, and the selected and
     expanded file records of one execution together stay within its 1,000-file input limit. A cut is
     also returned to the caller as an execute warning. `file_metadata_for` and `file_attributes_for`

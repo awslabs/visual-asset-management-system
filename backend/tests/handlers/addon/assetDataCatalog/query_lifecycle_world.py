@@ -1,0 +1,411 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The world the query lifecycle tests share: moto tables, a fake Athena, Glue and S3, a patched clock, and a
+patched enforcer (the real one is used by ``test_dataCatalogQueryService_real_casbin.py``).
+
+This is not a test module."""
+
+import json
+import os
+from contextlib import contextmanager
+from unittest.mock import MagicMock
+
+import boto3
+from botocore.exceptions import ClientError
+from moto import mock_aws
+
+from backend.backend.handlers.addon.assetDataCatalog import dataCatalogAuthzScope as scope
+from backend.backend.handlers.addon.assetDataCatalog import dataCatalogKeys
+from backend.backend.handlers.addon.assetDataCatalog import dataCatalogQueryCompiler as compiler
+from backend.backend.handlers.addon.assetDataCatalog import dataCatalogQueryService as svc
+from backend.backend.handlers.addon.assetDataCatalog import dataCatalogState as st
+
+REGION = os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
+D, A, BUCKET = "db1", "a1", "vams-assets"
+CAP = "dataCatalogued"
+USER, OTHER = "u1", "u2"
+CLAIMS = {"tokens": [USER], "roles": ["r"], "username": USER}
+OTHER_CLAIMS = {"tokens": [OTHER], "roles": ["r"], "username": OTHER}
+NOW = 1_800_000_000
+GLUE_DB = os.environ["ASSET_DATA_CATALOG_GLUE_DATABASE"]
+WORKGROUP = os.environ["ASSET_DATA_CATALOG_WORKGROUP"]
+Q1 = "1" * 32
+
+FILE_INDEX_COLUMNS = [("database_id", "string"), ("asset_id", "string"), ("relative_key", "string"),
+                      ("version_id", "string"), ("file_name", "string"), ("extension", "string"),
+                      ("size_bytes", "bigint"), ("last_modified", "timestamp"), ("table_names", "array<string>"),
+                      ("record_count", "bigint")]
+SENSOR_COLUMNS = [("i", "bigint"), ("s", "string"), ("m", "map<string,string>")]
+
+ROWS_BODY = {"table": "file_index", "select": [{"kind": "column", "ref": {"column": "file_name"}}], "limit": 10}
+AGG_BODY = {"table": "file_index", "mode": "aggregate",
+            "select": [{"kind": "aggregate", "fn": "count", "as": "n"}]}
+
+
+def client_error(code, operation="Op", message="raw text naming vams-assets and s3://secret-bucket-7/x"):
+    return ClientError({"Error": {"Code": code, "Message": message}}, operation)
+
+
+def glue_table(name, columns):
+    return {"Name": name, "VersionId": "1",
+            "StorageDescriptor": {"Columns": [{"Name": n, "Type": t} for n, t in columns]},
+            "PartitionKeys": [{"Name": "db_key", "Type": "string"}, {"Name": "asset_key", "Type": "string"}]}
+
+
+class FakeEnforcer:
+    def __init__(self, tier1=True, tier2=True, classes=None, denied=()):
+        self.tier1, self.tier2, self.classes = tier1, tier2, classes or {}
+        self.denied = set(denied)
+        self.enforce_calls = []
+
+    def enforceAPI(self, event):
+        return self.tier1
+
+    def enforce(self, obj, act):
+        self.enforce_calls.append((obj, act))
+        return self.tier2 and obj.get("assetId") not in self.denied
+
+    def classify(self, object_type, act, database_ids):
+        return {d: self.classes.get(d, "FULL") for d in database_ids}
+
+    def policy_unavailable(self):
+        return False
+
+    def effective_object_policies(self, object_type, action):
+        return None
+
+
+class FakeBody:
+    def __init__(self, data):
+        self._data = data
+
+    def read(self, amount=None):
+        return self._data if amount is None else self._data[:amount]
+
+
+class FakeS3:
+    def __init__(self, objects=None):
+        self.objects = dict(objects or {})
+        self.calls = []
+
+    def get_object(self, **kwargs):
+        self.calls.append(kwargs)
+        if kwargs["Key"] not in self.objects:
+            raise client_error("NoSuchKey", "GetObject")
+        data = self.objects[kwargs["Key"]]
+        if isinstance(data, str):
+            raise client_error(data, "GetObject")
+        return {"Body": FakeBody(data[: int(kwargs["Range"].rsplit("-", 1)[1]) + 1])}
+
+
+class FakeGlue:
+    def __init__(self):
+        self.tables = {}
+        self.calls = []
+        self.error = None
+
+    def get_table(self, DatabaseName, Name):
+        self.calls.append((DatabaseName, Name))
+        if self.error:
+            raise client_error(self.error, "GetTable")
+        if Name not in self.tables:
+            raise client_error("EntityNotFoundException", "GetTable")
+        return {"Table": self.tables[Name]}
+
+
+class FakeAthena:
+    """Athena for both clients, behaving as the real service does where it matters here: ``DataScannedInBytes`` is
+    reported only once a query is terminal (a running query reports none), a stopped query reports what it scanned
+    (``will_scan``) only after ``stop_lag`` further reads, and runtime statistics can lag (``stats_missing``).
+    ``inject`` maps a method name to a list of exceptions raised by the next calls (``None`` lets a call through);
+    ``start_errors`` maps a start index to an error code; every call is recorded."""
+
+    TERMINAL = ("SUCCEEDED", "FAILED", "CANCELLED")
+
+    def __init__(self):
+        self.executions = {}
+        self.started, self.stopped, self.reads, self.stats_reads = [], [], 0, 0
+        self.start_calls = 0
+        self.start_errors = {}
+        self.inject = {}
+        self.fail_reads = None
+        self.fail_stop = None
+        self.fail_stats = False
+        self.stats_missing = 0
+        self.stop_lag = 0
+        self.output_rows = 7
+
+    def _maybe_raise(self, name):
+        pending = self.inject.get(name)
+        if pending:
+            error = pending.pop(0)
+            if error is not None:
+                raise error
+
+    def start_query_execution(self, **kwargs):
+        self.start_calls += 1
+        self._maybe_raise("start")
+        index = len(self.started)
+        if index in self.start_errors:
+            raise client_error(self.start_errors[index], "StartQueryExecution")
+        token = kwargs["ClientRequestToken"]
+        for execution_id, item in self.executions.items():  # the same token answers the same execution
+            if item.get("token") == token:
+                return {"QueryExecutionId": execution_id}
+        self.started.append(kwargs)
+        execution_id = f"ex-{index}-{token[:8]}"
+        self.executions[execution_id] = {"state": "RUNNING", "reason": "", "scanned": 0, "will_scan": 0, "token": token}
+        return {"QueryExecutionId": execution_id}
+
+    def accept_without_answering(self, error):
+        """The next start is accepted by Athena but its answer is lost: ``error`` is raised to the caller."""
+        real = self.start_query_execution
+
+        def lost(**kwargs):
+            self.start_query_execution = real
+            real(**kwargs)
+            raise error
+
+        self.start_query_execution = lost
+
+    def set_state(self, execution_id, state, reason="", scanned=0):
+        self.executions[execution_id].update(state=state, reason=reason, scanned=scanned)
+
+    def set_all(self, state, reason="", scanned=0):
+        for execution_id in self.executions:
+            self.set_state(execution_id, state, reason, scanned)
+
+    def will_scan(self, execution_id, scanned):
+        """What a still running chunk has scanned so far: it is not reported until the query ends."""
+        self.executions[execution_id]["will_scan"] = scanned
+
+    def get_query_execution(self, QueryExecutionId):
+        self.reads += 1
+        self._maybe_raise("get")
+        if self.fail_reads:
+            raise client_error(self.fail_reads, "GetQueryExecution")
+        if QueryExecutionId not in self.executions:
+            raise client_error("InvalidRequestException", "GetQueryExecution")
+        item = self.executions[QueryExecutionId]
+        if item.get("lag"):
+            item["lag"] -= 1
+            if not item["lag"]:
+                item.update(state="CANCELLED", scanned=item["will_scan"])
+        state = item["state"]
+        statistics = {"DataScannedInBytes": item["scanned"]} if state in self.TERMINAL else {}
+        return {"QueryExecution": {"Status": {"State": state, "StateChangeReason": item["reason"]},
+                                   "Statistics": statistics}}
+
+    def stop_query_execution(self, QueryExecutionId):
+        self._maybe_raise("stop")
+        if self.fail_stop:
+            raise client_error(self.fail_stop, "StopQueryExecution")
+        item = self.executions.get(QueryExecutionId)
+        if item is None or item["state"] in self.TERMINAL:
+            raise client_error("InvalidRequestException", "StopQueryExecution")
+        self.stopped.append(QueryExecutionId)
+        item["reason"] = "Query was cancelled by the user"
+        if self.stop_lag:
+            item["lag"] = self.stop_lag  # still reported RUNNING for this many reads
+        else:
+            item.update(state="CANCELLED", scanned=item["will_scan"])
+
+    def get_query_runtime_statistics(self, QueryExecutionId):
+        self.stats_reads += 1
+        self._maybe_raise("stats")
+        if self.fail_stats:
+            raise client_error("InvalidRequestException", "GetQueryRuntimeStatistics")
+        if self.stats_missing > 0:
+            self.stats_missing -= 1
+            return {"QueryRuntimeStatistics": {}}
+        return {"QueryRuntimeStatistics": {"Rows": {"OutputRows": self.output_rows}}}
+
+
+def event(method, path, path_parameters, body=None, query=None):
+    return {"version": "2.0", "rawPath": path, "pathParameters": path_parameters, "queryStringParameters": query,
+            "body": None if body is None else json.dumps(body),
+            "requestContext": {"http": {"method": method, "path": path}, "requestId": "r1"}}
+
+
+def rest_event(method, path, path_parameters, body=None):
+    return {"httpMethod": method, "path": path, "pathParameters": path_parameters, "queryStringParameters": None,
+            "body": None if body is None else json.dumps(body),
+            "requestContext": {"requestId": "r1", "identity": {"sourceIp": "1.2.3.4"}}}
+
+
+def a4(body=ROWS_BODY, database=D, asset=A):
+    return event("POST", f"/addon/data-catalog/database/{database}/assets/{asset}/queries",
+                 {"databaseId": database, "assetId": asset}, body)
+
+
+def a6(body=ROWS_BODY, database=D):
+    return event("POST", f"/addon/data-catalog/database/{database}/queries", {"databaseId": database}, body)
+
+
+def a7_get(query_id):
+    return event("GET", f"/addon/data-catalog/queries/{query_id}", {"queryId": query_id})
+
+
+def a7_delete(query_id):
+    return event("DELETE", f"/addon/data-catalog/queries/{query_id}", {"queryId": query_id})
+
+
+def a8(query_id):
+    return event("GET", f"/addon/data-catalog/queries/{query_id}/results", {"queryId": query_id})
+
+
+def body_of(response):
+    return json.loads(response["body"])
+
+
+class World:
+    def __init__(self):
+        ddb = boto3.resource("dynamodb", region_name=REGION)
+        self.ddb = ddb
+        self.now = NOW
+        self.assets = ddb.create_table(
+            TableName="t-assets", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "databaseId", "KeyType": "HASH"},
+                       {"AttributeName": "assetId", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "databaseId", "AttributeType": "S"},
+                                  {"AttributeName": "assetId", "AttributeType": "S"}])
+        self.buckets = ddb.create_table(
+            TableName="t-buckets", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "bucketId", "KeyType": "HASH"},
+                       {"AttributeName": "bucketName:baseAssetsPrefix", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "bucketId", "AttributeType": "S"},
+                                  {"AttributeName": "bucketName:baseAssetsPrefix", "AttributeType": "S"}])
+        self.catalog = ddb.create_table(
+            TableName="t-catalog", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "databaseId:assetId", "KeyType": "HASH"},
+                       {"AttributeName": "recordKey", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "databaseId:assetId", "AttributeType": "S"},
+                                  {"AttributeName": "recordKey", "AttributeType": "S"},
+                                  {"AttributeName": "catalogedDatabaseId", "AttributeType": "S"},
+                                  {"AttributeName": "assetId", "AttributeType": "S"}],
+            GlobalSecondaryIndexes=[{"IndexName": "CatalogedAssetsByDatabaseGSI",
+                                     "KeySchema": [{"AttributeName": "catalogedDatabaseId", "KeyType": "HASH"},
+                                                   {"AttributeName": "assetId", "KeyType": "RANGE"}],
+                                     "Projection": {"ProjectionType": "ALL"}}])
+        self.queries = ddb.create_table(
+            TableName="t-query", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "queryKey", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "queryKey", "AttributeType": "S"}])
+        self.compliance = ddb.create_table(
+            TableName="t-compliance", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "databaseId", "KeyType": "HASH"},
+                       {"AttributeName": "assetId", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "databaseId", "AttributeType": "S"},
+                                  {"AttributeName": "assetId", "AttributeType": "S"}])
+        self.enforcer = FakeEnforcer()
+        self.s3 = FakeS3()
+        self.glue = FakeGlue()
+        self.glue.tables["file_index"] = glue_table("file_index", FILE_INDEX_COLUMNS)
+        self.athena = FakeAthena()
+        self.claims = CLAIMS
+        self.register()
+
+    def gate(self, target):
+        """What the handler holds in production: every call checks the request's deadline first."""
+        return svc.gated(target)
+
+    def register(self, bucket_id="b1", **extra):
+        self.buckets.put_item(Item={"bucketId": bucket_id, "bucketName:baseAssetsPrefix": f"{BUCKET}:/",
+                                    "bucketName": BUCKET, "baseAssetsPrefix": "/", **extra})
+
+    def asset(self, asset_id=A, database_id=D, caps=(CAP,), status=None, catalogued=True, table_row=True, **fields):
+        row = {"databaseId": database_id, "assetId": asset_id, "assetCapabilities": list(caps), "isDistributable": True, "bucketId": "b1",
+               "assetLocation": {"Key": f"{asset_id}/"}, **fields}
+        if status:
+            row["status"] = status
+        self.assets.put_item(Item=row)
+        if catalogued:
+            self.catalog.put_item(Item={**st.catalog_state_key(database_id, asset_id, "ASSET"),
+                                        "databaseId": database_id, "assetId": asset_id, "state": "enabled",
+                                        "generation": 3, "catalogedDatabaseId": database_id})
+        if table_row:
+            self.table(asset_id, "file_index", database_id=database_id)
+        return row
+
+    def record(self, asset_id=A, database_id=D, **fields):
+        self.catalog.put_item(Item={**st.catalog_state_key(database_id, asset_id, "ASSET"), "databaseId": database_id,
+                                    "assetId": asset_id, "state": "enabled", "generation": 3,
+                                    "catalogedDatabaseId": database_id, **fields})
+
+    def table(self, asset_id, name, source="extract", database_id=D, columns=None):
+        glue_name = name if name == "file_index" else f"a_{dataCatalogKeys.asset_key(database_id, asset_id)}_{name}"
+        self.catalog.put_item(Item={**st.catalog_state_key(database_id, asset_id, f"TABLE#{name}"),
+                                    "glueTableName": glue_name, "source": source})
+        if name != "file_index":
+            self.glue.tables[glue_name] = glue_table(glue_name, columns or SENSOR_COLUMNS)
+
+    def quarantine(self, asset_id=A, database_id=D, state="quarantined", exception=False):
+        item = {"databaseId": database_id, "assetId": asset_id, "complianceState": state}
+        if exception:
+            item["exceptionGranted"] = True
+        self.compliance.put_item(Item=item)
+
+    def query_row(self, query_id=Q1):
+        return self.queries.get_item(Key={"queryKey": f"QUERY#{query_id}"}).get("Item")
+
+    def rows(self, prefix):
+        return [item for item in self.queries.scan()["Items"] if item["queryKey"].startswith(prefix)]
+
+    def query_ids(self):
+        return [item["queryId"] for item in self.rows("QUERY#")]
+
+    def run(self, request):
+        return svc.lambda_handler(request, None)
+
+    def start(self, request=None):
+        """Start a query and return ``(response, queryId)``."""
+        response = self.run(request or a4())
+        assert response["statusCode"] == 200, response["body"]
+        return response, body_of(response)["queryId"]
+
+
+@contextmanager
+def make_world(monkeypatch):
+    with mock_aws():
+        w = World()
+        compiler._TABLE_CACHE.clear()
+        monkeypatch.setattr(scope.DatabaseAccessManager, "get_accessible_database",
+                            staticmethod(lambda database_id, claims: database_id))
+        monkeypatch.setattr(scope, "classify_database_asset_access",
+                            lambda enforcer, ids, act="GET": {i: w.enforcer.classes.get(i, "FULL") for i in ids})
+        monkeypatch.setenv(scope.QUARANTINE_SETTING_ENV, "false")
+        monkeypatch.setattr(scope.quarantineGuard, "compliance_asset_state_table_name", "t-compliance")
+        monkeypatch.setattr(scope.quarantineGuard, "dynamodb", w.ddb)
+        monkeypatch.setattr(scope, "asset_authorization_object", _real_authorization_object())
+        # Every patch goes through monkeypatch, which undoes them in reverse order at teardown. With patch.object
+        # here, a test or fixture that monkeypatched the same attribute on top (the timing harness, the connect-phase
+        # blackhole tests) was undone AFTER this context exited and put the world's fakes back into the module for
+        # every later test in the process.
+        audit = MagicMock()
+        for target, name, value in (
+                (svc, "asset_table", w.gate(w.assets)), (svc, "buckets_table", w.gate(w.buckets)),
+                (svc, "catalog_state_table", w.gate(w.catalog)), (svc, "query_table", w.gate(w.queries)),
+                (svc, "dynamodb", w.gate(w.ddb)), (svc, "_ASSET_TABLE_NAME", w.assets.name),
+                (svc, "glue_client", w.gate(w.glue)), (svc, "athena", w.gate(w.athena)),
+                (svc, "athena_start", w.gate(w.athena)), (svc, "s3_client_for_bucket", lambda details: w.s3),
+                (svc, "request_to_claims", MagicMock(side_effect=lambda event: w.claims)),
+                (svc, "CasbinEnforcer", MagicMock(side_effect=lambda claims: w.enforcer)),
+                (scope, "CasbinEnforcer", MagicMock(side_effect=lambda claims: w.enforcer)),
+                (svc, "_now_epoch", MagicMock(side_effect=lambda: w.now)), (svc, "log_action", audit)):
+            monkeypatch.setattr(target, name, value)
+        w.audit = audit
+        yield w
+
+
+def _real_authorization_object():
+    import importlib.util
+
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "backend", "common", "dynamodb.py")
+    spec = importlib.util.spec_from_file_location("p7c_real_common_dynamodb", os.path.abspath(path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.asset_authorization_object
+
+
+__all__ = [name for name in dir() if not name.startswith("_")] + ["_real_authorization_object", "MagicMock"]

@@ -29,6 +29,8 @@ _FUNCTION = "validate_asset_file_path"
 # (class, field) pairs that call the function for a key that ALREADY EXISTS, with the reason. Each
 # entry must still be a read site (the test fails on a stale one), and every read site must be here.
 READ_PATHS = {
+    "models/addon/assetDataCatalog.py::DataCatalogReprocessRequestModel.relativeFileKey":
+        "an existing file of the asset that is cataloged again",
     "models/assetsV3.py::ExternalFileModel.tempKey": "temp object the completion copies from",
     "models/assetsV3.py::FileInfoRequestModel.filePath": "describes a stored object",
     "models/assetsV3.py::MoveFileRequestModel.sourcePath": "object being moved; destinationPath is created",
