@@ -11,7 +11,8 @@ It runs on every deployment (a synth timestamp property) and:
 - adopts a registration added at run time whose location the configuration now names: the run-time rows
   of that location join the configured pair, keep their `bucketId`s and become configuration rows
   (`source` static, `adoptedAt`, a `transitions` entry, the system audit action
-  `bucketAdoptedByDeployment`), so their databases and assets stay connected;
+  `bucketAdoptedByDeployment`), so their databases and assets stay connected; a rollback of that
+  deployment puts them back as they were at run time (`revert_adoptions`, `bucketAdoptionRolledBack`);
 - refuses a configured prefix that overlaps a stored registration the configuration does not include, a
   new default-layout registration on a prefix that holds objects, and, with
   `app.assetBuckets.runtimeRegistration.enabled` false, a deployment while a run-time registration is
@@ -23,12 +24,14 @@ A Delete leaves the table as it is. The run-time registrations themselves are wr
 `handlers/buckets/bucketService.py`.
 """
 
+import hashlib
 import json
 import os
 import uuid
 from datetime import datetime, timezone
 
 import boto3
+from boto3.dynamodb.conditions import Attr
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
@@ -98,6 +101,12 @@ ADOPTED_AT_FIELD = 'adoptedAt'
 TRANSITIONS_FIELD = 'transitions'
 ADOPTED_BY = 'deployment'
 ADOPTED_TO = SOURCE_STATIC + ':' + STATE_ACTIVE
+# What an adoption records so that a rollback of the deployment that made it can put the registration back
+# as it was at run time: the identity of that deployment (`deployment_identity`) and, for every attribute
+# the adoption writes or removes, the value the run-time row had (`values`) or that it had none (`absent`).
+ADOPTED_BY_DEPLOYMENT_FIELD = 'adoptedByDeployment'
+ADOPTION_UNDO_FIELD = 'adoptionUndo'
+ADOPTION_UNDO_FIELDS = OWNED_FIELDS + (STATUS_FIELD, VALIDATION_FIELD, RETIRED_BY_FIELD, ADOPTED_AT_FIELD)
 # app.assetBuckets.runtimeRegistration.enabled, set on this function by the construct.
 RUNTIME_REGISTRATION_ENV = 'RUNTIME_BUCKET_REGISTRATION_ENABLED'
 
@@ -339,6 +348,74 @@ def adoption_transitions(row, adopted_at):
     entry = {'at': adopted_at, 'from': state_label(row), 'to': ADOPTED_TO, 'by': ADOPTED_BY}
     return [entry] + list(previous)[:MAX_TRANSITIONS - 1]
 
+def deployment_identity(properties):
+    """The identity of one deployment of this custom resource: a hash of its resource properties. They
+    carry a timestamp written at every synth, so each deployment has its own. A rollback Update carries
+    the failed deployment's properties as OldResourceProperties, so it computes the same identity."""
+    return hashlib.sha256(json.dumps(properties or {}, sort_keys=True, default=str).encode('utf-8')).hexdigest()
+
+def adoption_undo(read_row):
+    """What an adoption replaces on the run-time row it adopts, from the row as read."""
+    return {'values': {field: read_row[field] for field in ADOPTION_UNDO_FIELDS if field in read_row},
+            'absent': [field for field in ADOPTION_UNDO_FIELDS if field not in read_row]}
+
+def revert_adoptions(table_name, failed_identity, configured_pairs, reverted_at):
+    """On a rollback: put back as it was at run time every row the failed deployment adopted, with its
+    bucketId, so a deployment that failed on an unrelated resource does not disconnect it. Each write is
+    conditional on the row still being as the adoption wrote it (still a configuration row of that
+    deployment, not retired, the same adoptedAt). A row whose location the configuration being restored
+    names is left alone (that configuration owns it). Returns the reverted rows as read."""
+    table = dynamodb.Table(table_name)
+    configured_locations = {(str(bucket_name or ''), location_prefix(prefix)) for bucket_name, prefix in configured_pairs}
+    rows, scan_kwargs = [], {'FilterExpression': Attr(ADOPTED_BY_DEPLOYMENT_FIELD).eq(failed_identity)}
+    while True:
+        response = table.scan(**scan_kwargs)
+        rows.extend(response.get('Items') or [])
+        if 'LastEvaluatedKey' not in response:
+            break
+        scan_kwargs['ExclusiveStartKey'] = response['LastEvaluatedKey']
+    reverted = []
+    for row in rows:
+        undo = row.get(ADOPTION_UNDO_FIELD)
+        if not isinstance(undo, dict) or runtime_registration_pair(row) in configured_locations:
+            continue
+        values = dict(undo.get('values') or {})
+        absent = [field for field in undo.get('absent') or [] if field not in values]
+        restored = {**row, **values}
+        for field in absent:
+            restored.pop(field, None)
+        history = row.get(TRANSITIONS_FIELD) if isinstance(row.get(TRANSITIONS_FIELD), list) else []
+        values[TRANSITIONS_FIELD] = [{'at': reverted_at, 'from': ADOPTED_TO, 'to': state_label(restored),
+                                      'by': ADOPTED_BY}] + list(history)[:MAX_TRANSITIONS - 1]
+        names = {'#c0': ADOPTED_BY_DEPLOYMENT_FIELD, '#c1': ADOPTED_AT_FIELD, '#c2': SOURCE_FIELD,
+                 '#c3': RETIRED_FIELD}
+        placeholders = {':c0': failed_identity, ':c1': row.get(ADOPTED_AT_FIELD), ':c2': SOURCE_STATIC}
+        sets, removes = [], []
+        for index, (field, value) in enumerate(sorted(values.items())):
+            names['#s' + str(index)] = field
+            placeholders[':s' + str(index)] = value
+            sets.append('#s' + str(index) + ' = :s' + str(index))
+        for index, field in enumerate(absent + [ADOPTED_BY_DEPLOYMENT_FIELD, ADOPTION_UNDO_FIELD]):
+            names['#r' + str(index)] = field
+            removes.append('#r' + str(index))
+        try:
+            table.update_item(
+                Key={'bucketId': row['bucketId'], SORT_KEY: row[SORT_KEY]},
+                UpdateExpression='SET ' + ', '.join(sets) + ' REMOVE ' + ', '.join(removes),
+                ConditionExpression='#c0 = :c0 AND #c1 = :c1 AND #c2 = :c2 AND attribute_not_exists(#c3)',
+                ExpressionAttributeNames=names, ExpressionAttributeValues=placeholders)
+        except ClientError as e:
+            if e.response.get('Error', {}).get('Code') != 'ConditionalCheckFailedException':
+                raise
+            logger.warning("Adopted registration " + str(row['bucketId']) + " changed after its adoption; "
+                           "the rollback leaves it as it is")
+            continue
+        reverted.append(row)
+        logger.info("Rolled back the adoption of registration " + str(row['bucketId']) + " (" +
+                    str(row.get('bucketName')) + " prefix " + runtime_registration_pair(row)[1] + "): it is " +
+                    state_label(restored) + " again")
+    return reverted
+
 def adoption_differences(read_row, fields):
     """The settings the configuration replaces on an adopted row that the operator should notice."""
     notes = []
@@ -403,16 +480,19 @@ def write_owned_fields(table, key, item, write_if_absent=None, extra_sets=None, 
     table.update_item(Key=key, UpdateExpression=expression, ExpressionAttributeNames=names,
                       ExpressionAttributeValues=values, **kwargs)
 
-def adopt_row(table, key, fields, write_if_absent, read_row, adopted_at):
+def adopt_row(table, key, fields, write_if_absent, read_row, adopted_at, identity):
     """Write a configured row over the run-time row it adopts: the owned fields as for any stored row,
     `status`, `validation` and `retiredBy` removed (`retired` and `retiredAt` are owned, so removed too),
-    `adoptedAt` and the `transitions` entry set. Conditional on the row still existing; False when a
+    `adoptedAt` and the `transitions` entry set, and what a rollback of this deployment (`identity`) needs
+    to put the run-time row back (`revert_adoptions`). Conditional on the row still existing; False when a
     route removed it while the deployment ran."""
     try:
         write_owned_fields(
             table, key, fields, write_if_absent,
             extra_sets={ADOPTED_AT_FIELD: adopted_at,
-                        TRANSITIONS_FIELD: adoption_transitions(read_row, adopted_at)},
+                        TRANSITIONS_FIELD: adoption_transitions(read_row, adopted_at),
+                        ADOPTED_BY_DEPLOYMENT_FIELD: identity,
+                        ADOPTION_UNDO_FIELD: adoption_undo(read_row)},
             extra_removes=(STATUS_FIELD, VALIDATION_FIELD, RETIRED_BY_FIELD),
             condition='attribute_exists(bucketId)')
     except ClientError as e:
@@ -691,6 +771,23 @@ def lambda_handler(event, context):
                 }
             }
 
+        rolling_back = is_rollback(event)
+        # A rollback first puts back as they were at run time the registrations the failed deployment
+        # adopted (that deployment's identity comes from the properties it ran with), so the configuration
+        # being restored, which does not name them, does not retire them below.
+        reverted = []
+        if rolling_back:
+            reverted = revert_adoptions(
+                table_name, deployment_identity(event.get('OldResourceProperties')),
+                {(b.get('bucketName'), canonical_prefix(b.get('prefix'))) for b in buckets},
+                datetime.now(timezone.utc).isoformat())
+            for row in reverted:
+                log_action(event, "bucketAdoptionRolledBack", entity_type="bucket", entity_id=row['bucketId'],
+                           changes={SOURCE_FIELD: SOURCE_RUNTIME},
+                           previous={SOURCE_FIELD: SOURCE_STATIC, ADOPTED_AT_FIELD: row.get(ADOPTED_AT_FIELD)},
+                           details={'bucketName': row.get('bucketName'),
+                                    'baseAssetsPrefix': runtime_registration_pair(row)[1]})
+
         # A registration is matched on its bucket name and canonical prefix, read from the stored
         # rows, so a prefix whose spelling changed ('assets' to 'assets/') keeps its bucketId.
         logger.info(f"Scanning table {table_name} for existing entries...")
@@ -703,13 +800,13 @@ def lambda_handler(event, context):
         # same bucket that the configuration does not include. Checked before any row is written, on
         # Create and Update only, so a Delete (and the cleanup after a rollback) is never blocked, and
         # not on a rollback, which restores the configuration of the last successful deployment.
-        rolling_back = is_rollback(event)
         if rolling_back:
             logger.info("Rolling back to the previous configuration; overlaps are reported, not refused")
 
         # A run-time registration whose location the configuration names is adopted: its rows join the
         # configured pair before the checks, so they see it as a stored row of the pair. Not on a
-        # rollback, which restores the previous configuration as it was written.
+        # rollback, which restores the previous configuration as it was written (and has put back the
+        # failed deployment's adoptions above).
         adopted = {}
         if request_type in ('Create', 'Update') and not rolling_back:
             existing_groups, runtime_rows, adopted = adopt_runtime_rows(
@@ -911,7 +1008,8 @@ def lambda_handler(event, context):
                 if read_row is None:
                     write_owned_fields(table, key, fields, write_if_absent)
                     continue
-                if not adopt_row(table, key, fields, write_if_absent, read_row, adopted_at):
+                if not adopt_row(table, key, fields, write_if_absent, read_row, adopted_at,
+                                 deployment_identity(resource_properties)):
                     logger.warning("Run-time registration " + row_key['bucketId'] + " was removed while the "
                                    "deployment ran; it is not adopted")
                     gone.append(row_key['bucketId'])
@@ -963,7 +1061,7 @@ def lambda_handler(event, context):
                     logger.info(f"Retired bucketId {row['bucketId']} ({pair[0]} prefix {pair[1]}): the "
                                 "registration is no longer configured; its row is kept")
 
-        request_rules_reconcile_after_deploy(adopted)
+        request_rules_reconcile_after_deploy(adopted or reverted)
 
         # A custom resource response is limited to 4 KB, so the report fields are capped; the log
         # lines above carry every id.
@@ -975,6 +1073,9 @@ def lambda_handler(event, context):
                 # The run-time registrations the configuration took over, each with its previous state and
                 # the settings the configuration replaced.
                 'AdoptedRegistrations': '; '.join(adoption_reports)[:REPORT_FIELD_MAX_CHARS],
+                # On a rollback, the run-time registrations the failed deployment had adopted and that are
+                # run-time registrations again.
+                'RevertedAdoptions': ', '.join(sorted(row['bucketId'] for row in reverted))[:REPORT_FIELD_MAX_CHARS],
                 'DuplicateRegistrations': '; '.join(duplicate_reports)[:REPORT_FIELD_MAX_CHARS],
                 'StoredOverlaps': '; '.join(stored_overlaps)[:REPORT_FIELD_MAX_CHARS],
                 # Published as the AssetBucketLayoutWarnings stack output, which cdk deploy prints.
