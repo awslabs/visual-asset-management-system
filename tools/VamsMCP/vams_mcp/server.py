@@ -11,6 +11,7 @@ import contextvars
 import functools
 import inspect
 import json
+import re
 import logging
 import sys
 import threading
@@ -1328,6 +1329,7 @@ def _build_search_request(
     from_offset: int = 0,
     sort_field: Optional[str] = None,
     sort_desc: bool = True,
+    asset_capabilities: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     request: Dict[str, Any] = {
         "entityTypes": entity_types,
@@ -1364,7 +1366,30 @@ def _build_search_request(
         request["filters"] = [{"query_string": {"query": f'str_databaseid.keyword:"{escaped}"'}}]
     if geo_search:
         request["geoSearch"] = geo_search
+    if asset_capabilities:
+        request["assetCapabilities"] = list(asset_capabilities)
     return request
+
+
+# The id shape and list bound of the API's `assetCapabilities` search filter
+# (backend/backend/common/assetCapabilities.py). Checked before the call so a bad value is refused with the
+# rule; whether an id is known is the server's decision (an unknown id is its generic 400).
+_CAPABILITY_ID_PATTERN = re.compile(r"^[a-z][a-zA-Z0-9]{2,63}$")
+_MAX_CAPABILITY_FILTER_IDS = 32
+
+
+def _check_asset_capabilities(asset_capabilities: Optional[List[str]]) -> None:
+    if not asset_capabilities:
+        return
+    if len(asset_capabilities) > _MAX_CAPABILITY_FILTER_IDS:
+        raise ValueError(f"asset_capabilities takes at most {_MAX_CAPABILITY_FILTER_IDS} ids")
+    if len(set(asset_capabilities)) != len(asset_capabilities):
+        raise ValueError("asset_capabilities must not repeat an id")
+    for item in asset_capabilities:
+        if not isinstance(item, str) or _CAPABILITY_ID_PATTERN.fullmatch(item) is None:
+            raise ValueError(
+                "each asset_capabilities id starts with a lower-case letter and holds 3 to 64 letters and digits"
+            )
 
 
 def _require_search() -> None:
@@ -1385,6 +1410,7 @@ def search_assets(
     from_offset: int = 0,
     sort_field: Optional[str] = None,
     sort_desc: bool = True,
+    asset_capabilities: Optional[List[str]] = None,
 ) -> results.SearchResult:
     """Use to find assets by name, text, metadata or location (OpenSearch).
 
@@ -1395,14 +1421,17 @@ def search_assets(
     - size / from_offset: one page of hits; advance from_offset to page.
     - sort_field / sort_desc: an index field (get_search_fields() lists them), e.g.
       "date_asset_version_createdate" for the newest.
+    - asset_capabilities: any-of ids
 
     Returns `total`, `returned` and `results`. `total_is_lower_bound` true: the count is at least
     `total`; report `total_display` (e.g. "120+"). Without OpenSearch (NOOPENSEARCH) it returns an
     error; use list_assets there."""
     _require_search()
+    _check_asset_capabilities(asset_capabilities)
     request = _build_search_request(
         ["asset"], query, database_id, metadata_query, size, include_archived, geo_search,
         from_offset=from_offset, sort_field=sort_field, sort_desc=sort_desc,
+        asset_capabilities=asset_capabilities,
     )
     raw = CLIENT.api.search_query(request)
     # Trimmed with the same clamp the request carries: a size of 0 or a negative asks OpenSearch for
