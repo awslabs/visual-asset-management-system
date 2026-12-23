@@ -193,6 +193,33 @@ describe("CreateDatabase bucket option labels", () => {
         ]);
         expect(texts[0]).toContain("fast - / (us-east-1) (VAMS default) (accelerated)");
     });
+
+    // #1735: GET /buckets lists the active buckets added at run time as it lists the others; the
+    // label marks them and names their layout, and the form filters nothing out.
+    it("marks a bucket added at run time and names its layout", async () => {
+        const texts = await optionTexts([
+            {
+                bucketId: "bucket-one",
+                bucketName: "scans",
+                baseAssetsPrefix: "lidar/",
+                bucketRegion: "us-east-1",
+                source: "runtime",
+                assetLayout: "{databaseId}/{assetId}",
+            },
+            {
+                bucketId: "bucket-two",
+                bucketName: "vams-assets",
+                baseAssetsPrefix: "/",
+                source: "static",
+                assetLayout: "{assetId}",
+            },
+        ]);
+        expect(texts).toHaveLength(2);
+        expect(texts[0]).toContain(
+            "scans - lidar/ (us-east-1) (added at run time, layout {databaseId}/{assetId})"
+        );
+        expect(texts[1]).not.toContain("added at run time");
+    });
 });
 
 // GET /buckets lists only the buckets the role may read (#1978). The form reflects that answer: it
