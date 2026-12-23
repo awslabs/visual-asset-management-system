@@ -5,10 +5,10 @@
 
 import React, { useEffect, useState } from "react";
 import LiveRegion from "@cloudscape-design/components/live-region";
-import ZipDownloadsTable from "../components/zipDownloads/ZipDownloadsTable";
 import { isZipDownloadsEnabled, ZIP_ROUTES } from "../components/zipDownloads/zipDownloads";
 import { useAllowedRoutes } from "../features/orchestration/permissions/useAllowedRoutes";
 import { EmptyState, NoticeBanner } from "../features/transfers";
+import ArchiveView from "../features/transfers/components/ArchiveView";
 import SegmentTabs from "../features/transfers/components/SegmentTabs";
 import UploadsList from "../features/transfers/components/UploadsList";
 import { usePageTitle } from "../hooks/usePageTitle";
@@ -134,7 +134,7 @@ const TransfersPage: React.FC = () => {
                   {
                       id: "archive",
                       label: TRANSFERS_PAGE_COPY.archiveLabel,
-                      content: <ZipDownloadsTable headerVariant="h2" />,
+                      content: <ArchiveView />,
                   },
               ]
             : []),

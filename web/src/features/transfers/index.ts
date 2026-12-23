@@ -15,3 +15,4 @@ export { default as TransferActions } from "./components/TransferActions";
 export type { TransferAction, TransferActionIcon } from "./components/TransferActions";
 export { default as TransferRow } from "./components/TransferRow";
 export { formatBytes, formatEta, formatRate, percentOf } from "./format";
+export { default as ArchiveView } from "./components/ArchiveView";
