@@ -1438,7 +1438,8 @@ def cancel_session(req: Request, session_id: str):
         return success(status_code=202, body={"uploadId": session_id, "status": status})
     if status in (us.SESSION_OPEN, us.SESSION_COMPLETING):
         changed = us.set_head_status(uploads_table, head, us.SESSION_CANCELLED, (us.SESSION_OPEN, us.SESSION_COMPLETING),
-                                     {"cancelledAt": us.iso(), "cancelledEpoch": us.now_epoch()})
+                                     {"cancelledAt": us.iso(), "cancelledEpoch": us.now_epoch(),
+                                      "cancelledReason": us.CANCEL_REASON_USER})
         if changed is None:
             head = us.get_head(uploads_table, session_id) or head
     deadline = min(req.deadline, time.monotonic() + 14)
