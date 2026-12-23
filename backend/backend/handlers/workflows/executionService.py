@@ -25,6 +25,8 @@ from common.auditSearchText import search_text_parameters
 from common.dynamodb import validate_pagination_info, batch_get_items, asset_authorization_object
 from common.pagingToken import bind_request, issue_token, read_token
 from common.logRedaction import redact_log_text, redact_log_events
+# The wire-size measures (shared with other handlers) keep their private names here.
+from common.responseBudget import wire_bytes as _wire_bytes, text_wire_bytes as _text_wire_bytes
 from common.workflows import executionRecords as er
 from common.workflows import executionOutputs as eo
 from common.workflows import executionLocks as el
@@ -2653,36 +2655,6 @@ def _query_capped(table_name, key_condition, max_items):
             return items, False
         kwargs['ExclusiveStartKey'] = resp['LastEvaluatedKey']
         resp = table.query(**kwargs)
-
-
-def _wire_bytes(value):
-    """UTF-8 size `value` occupies in the response as it is actually SENT.
-
-    The response carries its body as a JSON *string* (models.common.success serializes the body, and the
-    integration returns that object verbatim), so every quote and backslash inside a row is escaped a
-    SECOND time on the way out. Measuring the plain serialization therefore under-counts: 1.4x on
-    escape-heavy values and close to 2x on quote-dense ones, enough for a payload assembled inside a
-    5 MiB budget to breach the 6 MB Lambda synchronous-response limit — which fails the request with a
-    502 carrying no body, losing the rows and the truncation flags together. Every byte budget in the
-    detail and paged-metadata views is counted in these units.
-
-    An unserializable value measures as 0 rather than raising — the response serializer is where that
-    failure belongs."""
-    try:
-        return len(json.dumps(json.dumps(value, default=str)).encode("utf-8"))
-    except Exception:
-        return 0
-
-
-# What an empty string occupies on the wire: its two quotes, escaped once more by the body's own
-# serialization. Subtracted so a text's measure is the bytes its characters add inside a string value.
-_EMPTY_STRING_WIRE_BYTES = len(json.dumps(json.dumps("")).encode("utf-8"))
-
-
-def _text_wire_bytes(text):
-    """Bytes `text` adds to the response as it is SENT, in _wire_bytes units, when it is (part of) a
-    string value: a CJK character costs 7 (`\\\\uXXXX`), a quote or backslash 4, plain ASCII 1."""
-    return max(0, _wire_bytes(text or "") - _EMPTY_STRING_WIRE_BYTES)
 
 
 def _cut_text_to_wire_budget(text, budget):

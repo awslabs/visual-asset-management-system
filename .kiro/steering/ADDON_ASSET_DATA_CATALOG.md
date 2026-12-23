@@ -70,7 +70,7 @@ Nothing is recorded here yet. The task that builds the first entry adds it.
 
 This section records where the add-on's tests live and the invariant each pins.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+The add-on (`handlers/addon/assetDataCatalog`, `models/addon/assetDataCatalog.py`) is a feature-gated family. Its row in `backend/tests/common/test_indexer_families_import_boundary.py` fails an import between it and core indexing or a search family, in either direction, and `backend/tests/handlers/addon/assetDataCatalog/test_import_boundary.py` checks that its modules and the shared envelope walker (`common/indexing/envelopeWalker.py`) import no search family.
 
 ## CDK
 
@@ -145,8 +145,9 @@ Nothing is recorded here yet. The task that builds the first entry adds it.
 
 This section records the stack's resources, their removal policy and naming.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
 The add-on's two tables, `AssetDataCatalogStateStorageTable` and `AssetDataCatalogQueryStorageTable`, are created by the core storage stack (`storageBuilder-nestedStack.ts`), not by this stack: a documented exception (`infra/CLAUDE.md`, "Add-on state tables in core") so the catalog state survives an add-on off and on. They exist with the add-on off, are retained and auto-named, and core only creates them and names them through the core resource-name keys `dynamoTables/assetDataCatalogStateStorage` and `dynamoTables/assetDataCatalogQueryStorage`; no core code reads them. This stack receives them in `storageResources.dynamo` and passes the names to its functions as environment variables. After an off and on, the state rows are found again and asset sync registers each asset's tables in the new Glue database from them (`tablesRegisteredAt`).
+
+Nothing else is recorded here yet. The task that builds the first entry adds it.
 
 -   **Glue database** `vams_data_catalog_{h}` (`databaseInput.name` only, never `databaseName`; DESTROY; custom name) and table `file_index` (external Parquet, partition keys `db_key` and `asset_key`, `partition_filtering.enabled`, no table location; DESTROY) with the `db_asset_idx` partition index created by `FileIndexPartitionIndex`.
 -   **Athena workgroup** `vams-data-catalog-{h}` (engine version 3, enforced configuration, `SSE_KMS` with the shared key or `SSE_S3`, `bytesScannedCutoffPerQuery`, CloudWatch metrics, recursive delete; DESTROY; custom name).

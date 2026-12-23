@@ -91,8 +91,9 @@ from common.s3 import (
 )
 from models.common import BucketNotConnectedError, UnsupportedFileExtensionError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
+from common.workflows.workflowProvenance import workflow_change_keys
 from common.storageAccessDenied import StorageAccessDeniedError, STORAGE_ACCESS_DENIED_MESSAGE, raise_if_storage_access_denied
-from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, commonHeaders, validation_error_message
+from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, commonHeaders, too_many_requests, validation_error_message
 from models.assetsV3 import (
     InitializeUploadRequestModel, InitializeUploadResponseModel, UploadPartModel, UploadFileResponseModel,
     CompleteUploadRequestModel, CompleteUploadResponseModel, FileCompletionResult,
@@ -933,12 +934,7 @@ def build_workflow_change_metadata(change_user_id, workflow_id, execution_id):
     """
     if not workflow_id and not execution_id:
         return {}
-    return {
-        VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION,
-        VAMS_CHANGE_USER_ID_METADATA_KEY: change_user_id or SYSTEM_USER_ID,
-        VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY: workflow_id or "",
-        VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY: execution_id or "",
-    }
+    return workflow_change_keys(change_user_id, workflow_id, execution_id)
 
 # A single-file asset's own object is the key its location names. A user upload at its path writes a new
 # version of it, as for any other file; a workflow output never replaces it.
@@ -3584,14 +3580,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         
         # Check if this is a rate limit error
         if "Rate limit exceeded" in str(v):
-            return {
-                'statusCode': 429,
-                'headers': {
-                    **commonHeaders(),
-                    'Retry-After': '60'  # Suggest retry after 60 seconds
-                },
-                'body': json.dumps({'message': str(v)})
-            }
+            return too_many_requests(body={'message': str(v)}, retry_after_seconds=60)
         body = {'message': str(v)}
         if isinstance(v, UnsupportedFileExtensionError):
             # Positions in the request's files list, so a client names its own refused files.

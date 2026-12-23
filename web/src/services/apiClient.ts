@@ -33,6 +33,8 @@ interface ApiClientOptions {
     headers?: Record<string, string>;
     /** Aborts the request in flight. */
     signal?: AbortSignal;
+    /** false: a 429 throws its ApiError at once instead of being retried once after Retry-After. */
+    retryOnThrottle?: boolean;
     /**
      * How many times a 503 is asked again, each time after the server's Retry-After (default 2s).
      * Only a request that names it waits: other 503s are surfaced at once.
@@ -216,7 +218,7 @@ class ApiClient {
             // the session. Retry once after the server's Retry-After (or a short default),
             // then surface a clear, retryable error so the UI can tell the user to slow down.
             if (response.status === 429) {
-                if (!retried) {
+                if (!retried && options?.retryOnThrottle !== false) {
                     const retryAfterMs = parseRetryAfterMs(response.headers.get("Retry-After"));
                     await delay(retryAfterMs);
                     return this.request(method, path, options, true, unavailableRetries);

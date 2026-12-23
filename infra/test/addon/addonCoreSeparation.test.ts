@@ -131,6 +131,30 @@ const CORE_FILES_WITHOUT_EDH: string[] = [
 ];
 
 /**
+ * Core files that hold tables an add-on keeps across a disable. They name the Garnet and Physna
+ * consumers of a core table, so they are scanned for the asset data catalog name alone. Empty: the one
+ * documented exception (the two catalog state tables, `infra/CLAUDE.md` "Add-on state tables in core")
+ * is pinned by `CORE_STORAGE_CATALOG_TABLE_LINES` below.
+ */
+const CORE_FILES_WITHOUT_ASSET_DATA_CATALOG: string[] = [];
+// (kept so a core file that holds a table an add-on keeps can be listed here; none today)
+
+/**
+ * The storage stack creates the two Asset Data Catalog state tables so their state survives an add-on off
+ * and on. Every line in it that names the catalog must match one of these patterns: the two tables, the
+ * three index names and the two resource-name keys. Anything else (a handler, a function, a wiring line)
+ * belongs in the add-on.
+ */
+const CORE_STORAGE_FILE = "infra/lib/nestedStacks/storage/storageBuilder-nestedStack.ts";
+const CORE_STORAGE_CATALOG_TABLE_LINES: RegExp[] = [
+    /^\s*\/\/ .*(Asset Data Catalog|asset data catalog)/,
+    /^\s*\/\/ .*Asset Data Catalog state/,
+    /assetDataCatalog(State|Query)StorageTable\b/,
+    /^\s*"AssetDataCatalog(State|Query)StorageTable",?$/,
+    /RESOURCE_PARAM_KEYS\.dynamoTables\.assetDataCatalog(State|Query)Storage\]?:?,?$/,
+];
+
+/**
  * Core files with no add-on lane that hold an add-on line by necessity, and those lines. Tailwind
  * scans only the files its content globs list, so an add-on module built with Tailwind is listed
  * there by path.
@@ -138,6 +162,18 @@ const CORE_FILES_WITHOUT_EDH: string[] = [
 const CORE_FILES_WITH_ADDON_LINES: Record<string, string[]> = {
     "web/tailwind.config.js": ['"./src/addons/edh/**/*.{ts,tsx}",'],
 };
+
+/**
+ * Core modules that have no add-on counterpart and no add-on line: shared helpers an add-on calls, which
+ * must stay generic. Each is scanned for every add-on name. A new core-only module is appended here by the
+ * change that creates it.
+ */
+const CORE_FILES_WITHOUT_ADDON_LANE: string[] = [
+    "infra/lib/helper/operationalAlarms.ts",
+    "backend/backend/common/responseBudget.py",
+    "backend/backend/common/workflows/workflowProvenance.py",
+    "backend/backend/common/indexing/envelopeWalker.py",
+];
 
 /**
  * The add-ons VAMS ships: the stacks under `infra/lib/nestedStacks/addon/<name>` (Garnet Framework,
@@ -156,12 +192,19 @@ const ADDON_NAME = /physna|garnet|miris|vntana|veerum|workstation|data.?catalog/
  */
 const EDH_NAME = /(?<![A-Za-z])edh|Edh|EDH/;
 
+/**
+ * The asset data catalog add-on, for core files that name other add-ons by necessity and are
+ * therefore not scanned with `ADDON_NAME`.
+ */
+const DATA_CATALOG_NAME = /data.?catalog/i;
+
 const ADDON_DETECTORS = [ADDON_NAME, EDH_NAME];
 
 /** A line each detector reports, for the controls that place one in a scanned file. */
 const SAMPLE_LINES = new Map<RegExp, string>([
     [ADDON_NAME, "ADDON_APP_FEATURES.PHYSNA_ADDON,"],
     [EDH_NAME, "ADDON_APP_FEATURES.EDH_WORKSTATIONS,"],
+    [DATA_CATALOG_NAME, "ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON,"],
 ]);
 
 /** One check: the core file, the detectors it runs and the lines it allows. */
@@ -171,10 +214,25 @@ interface Scan {
     allowed: string[];
 }
 
+/**
+ * The resource-name keys of the two Asset Data Catalog state tables the core storage stack creates (the documented
+ * exception, infra/CLAUDE.md "Add-on state tables in core"): the only add-on lines the key registries hold.
+ */
+const CORE_AGGREGATOR_ADDON_LINES: Record<string, string[]> = {
+    "infra/common/resourceParamKeys.ts": [
+        'assetDataCatalogStateStorage: "dynamoTables/assetDataCatalogStateStorage",',
+        'assetDataCatalogQueryStorage: "dynamoTables/assetDataCatalogQueryStorage",',
+    ],
+    "backend/backend/common/resourceNames.py": [
+        'ASSET_DATA_CATALOG_STATE_STORAGE_TABLE = ResourceParamKey("dynamoTables/assetDataCatalogStateStorage", ("ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME",))',
+        'ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE = ResourceParamKey("dynamoTables/assetDataCatalogQueryStorage", ("ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE_NAME",))',
+    ],
+};
+
 const AGGREGATOR_SCANS: Scan[] = CORE_AND_ADDON_FILES.map(({ core }) => ({
     relative: core,
     detectors: ADDON_DETECTORS,
-    allowed: [],
+    allowed: CORE_AGGREGATOR_ADDON_LINES[core] ?? [],
 }));
 
 const SEAM_SCANS: Scan[] = CORE_FILES_WITHOUT_EDH.map((relative) => ({
@@ -183,11 +241,29 @@ const SEAM_SCANS: Scan[] = CORE_FILES_WITHOUT_EDH.map((relative) => ({
     allowed: [],
 }));
 
+const DATA_CATALOG_SEAM_SCANS: Scan[] = CORE_FILES_WITHOUT_ASSET_DATA_CATALOG.map((relative) => ({
+    relative,
+    detectors: [DATA_CATALOG_NAME],
+    allowed: [],
+}));
+
 const ALLOWED_LINE_SCANS: Scan[] = Object.entries(CORE_FILES_WITH_ADDON_LINES).map(
     ([relative, allowed]) => ({ relative, detectors: ADDON_DETECTORS, allowed })
 );
 
-const SCANS: Scan[] = [...AGGREGATOR_SCANS, ...SEAM_SCANS, ...ALLOWED_LINE_SCANS];
+const LANELESS_SCANS: Scan[] = CORE_FILES_WITHOUT_ADDON_LANE.map((relative) => ({
+    relative,
+    detectors: ADDON_DETECTORS,
+    allowed: [],
+}));
+
+const SCANS: Scan[] = [
+    ...AGGREGATOR_SCANS,
+    ...SEAM_SCANS,
+    ...DATA_CATALOG_SEAM_SCANS,
+    ...ALLOWED_LINE_SCANS,
+    ...LANELESS_SCANS,
+];
 
 const read = (relative: string): string => fs.readFileSync(path.join(REPO_ROOT, relative), "utf8");
 
@@ -249,6 +325,19 @@ describe("core aggregator files name no add-on", () => {
     });
 });
 
+describe("core files without an add-on lane name no add-on", () => {
+    test.each(rows(LANELESS_SCANS))("%s", (_relative, entry) => {
+        // Reword the core module so it names no add-on; never widen this guard.
+        expect(scan(entry)).toEqual([]);
+    });
+
+    test("[control] every file exists and is non-trivial", () => {
+        for (const relative of CORE_FILES_WITHOUT_ADDON_LANE) {
+            expect(read(relative).length).toBeGreaterThan(500);
+        }
+    });
+});
+
 describe("core files behind a generic add-on seam name no EDH identifier", () => {
     test.each(rows(SEAM_SCANS))("%s", (_relative, entry) => {
         // Move the EDH part into the add-on module behind the seam this file exposes.
@@ -259,6 +348,22 @@ describe("core files behind a generic add-on seam name no EDH identifier", () =>
         for (const relative of CORE_FILES_WITHOUT_EDH) {
             expect(read(relative).length).toBeGreaterThan(500);
         }
+    });
+});
+
+describe("core files that hold an add-on's tables name no asset data catalog identifier", () => {
+    test("the storage stack names the catalog only on the lines of its two state tables", () => {
+        const offending = read(CORE_STORAGE_FILE)
+            .split("\n")
+            .filter((line) => DATA_CATALOG_NAME.test(line))
+            .filter((line) => !CORE_STORAGE_CATALOG_TABLE_LINES.some((rx) => rx.test(line)));
+        expect(offending).toEqual([]);
+    });
+
+    test("[control] the storage stack does name the two tables", () => {
+        const text = read(CORE_STORAGE_FILE);
+        expect(text).toContain('"AssetDataCatalogStateStorageTable"');
+        expect(text).toContain('"AssetDataCatalogQueryStorageTable"');
     });
 });
 
@@ -324,6 +429,24 @@ describe("[control] the detectors", () => {
             expect(EDH_NAME.test(text)).toBe(false);
         }
     );
+
+    test.each(["CatalogedAssetsByDatabaseGSI"])(
+        "the asset data catalog detector passes over %s",
+        (text) => {
+            expect(DATA_CATALOG_NAME.test(text)).toBe(false);
+        }
+    );
+
+    test.each(["AssetDataCatalogStateStorageTable", "AssetDataCatalogQueryStorageTable"])(
+        "the asset data catalog detector finds the add-on table %s",
+        (text) => {
+            expect(DATA_CATALOG_NAME.test(text)).toBe(true);
+        }
+    );
+
+    test("the asset data catalog detector finds useAssetDataCatalog", () => {
+        expect(DATA_CATALOG_NAME.test("useAssetDataCatalog")).toBe(true);
+    });
 
     test.each(rows(SCANS))("an add-on line placed in %s is reported", (relative, entry) => {
         // Proves each check reads its file through a scan that can report a line, for every

@@ -238,9 +238,15 @@ class TestIdentityCannotBeCreated:
 class TestNoRepeatedLiteral:
     def test_backend_code_imports_the_constant_instead_of_repeating_the_literal(self):
         root = pathlib.Path(__file__).resolve().parents[3] / "backend"
+        # The one other definition: a standard-library-only module a pipeline vendors byte-identical, so it
+        # cannot import common.constants. Its literal is pinned equal to SYSTEM_USER_ID by
+        # tests/common/test_workflowProvenance.py.
+        vendorable = {root / "common" / "workflows" / "workflowProvenance.py"}
         offenders = []
         for path in root.rglob("*.py"):
             if path.name == "constants.py" and path.parent.name == "common":
+                continue
+            if path in vendorable:
                 continue
             source = path.read_text(encoding="utf-8")
             if "SYSTEM_USER" not in source:
