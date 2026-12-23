@@ -6,6 +6,7 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
+import Link from "@cloudscape-design/components/link";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 import Table from "@cloudscape-design/components/table";
@@ -21,7 +22,8 @@ import {
     type DataCatalogApiFailure,
     type DataCatalogResultsPage,
 } from "./api/assetDataCatalogAPIService";
-import { DATA_CATALOG_API_ROUTES } from "./constants";
+import Synonyms from "../../synonyms";
+import { DATA_CATALOG_API_ROUTES, assetDataCatalogTabHref } from "./constants";
 import { formatCellText, toCsv } from "./csvExport";
 import type { DataCatalogQueryRequest } from "./dslTypes";
 import { lazyWithRetry } from "../../utils/chunkLoadRecovery";
@@ -117,6 +119,9 @@ interface Props {
     /** The warnings of the start response (the asset or database query start route). */
     startWarnings?: string[];
     dataScannedInBytes?: number;
+    /** Names of the assets in a database query's rows; an id without a name shows as the id. */
+    assetNames?: Record<string, { name?: string }>;
+    requestAssetNames?: (assetIds: string[]) => void;
 }
 
 export default function QueryResultsTable({
@@ -126,6 +131,8 @@ export default function QueryResultsTable({
     scope,
     startWarnings,
     dataScannedInBytes,
+    assetNames,
+    requestAssetNames,
 }: Props): JSX.Element {
     const bucketDisconnected = useBucketDisconnected();
     const { loading, failed, can } = useAllowedRoutes({
@@ -203,6 +210,45 @@ export default function QueryResultsTable({
     const rows = page?.rows ?? [];
     const warningCodes = Array.from(new Set([...(startWarnings ?? []), ...(page?.warnings ?? [])]));
     const hasNext = Boolean(page?.NextToken);
+
+    // A database query (no asset in its scope) names each asset beside its id.
+    const assetColumn = scope.assetId ? -1 : columns.findIndex((c) => c.name === "asset_id");
+    const pageAssetIds =
+        assetColumn < 0 ? [] : rows.map((cells) => String(cells[assetColumn] ?? ""));
+    const pageAssetKey = pageAssetIds.join("|");
+    useEffect(() => {
+        if (pageAssetIds.length > 0) requestAssetNames?.(pageAssetIds);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pageAssetKey]);
+    const columnDefinitions = columns.flatMap((column, position) => {
+        const plain = {
+            id: `c${position}`,
+            header: column.name,
+            cell: (item: { cells: unknown[] }) => (
+                <span style={{ wordBreak: "break-word" }}>
+                    {formatCellText(item.cells[position])}
+                </span>
+            ),
+        };
+        if (position !== assetColumn) return [plain];
+        return [
+            plain,
+            {
+                id: `c${position}-name`,
+                header: `${Synonyms.asset} name`,
+                cell: (item: { cells: unknown[] }) => {
+                    const assetId = String(item.cells[position] ?? "");
+                    return assetId ? (
+                        <Link href={assetDataCatalogTabHref(scope.databaseId, assetId)}>
+                            {assetNames?.[assetId]?.name ?? assetId}
+                        </Link>
+                    ) : (
+                        "-"
+                    );
+                },
+            },
+        ];
+    });
 
     /**
      * Reads the whole result for the chart. A one-page result is already loaded. Otherwise the
@@ -405,15 +451,7 @@ export default function QueryResultsTable({
                 loadingText="Loading results"
                 items={rows.map((cells, index) => ({ index, cells }))}
                 trackBy="index"
-                columnDefinitions={columns.map((column, position) => ({
-                    id: `c${position}`,
-                    header: column.name,
-                    cell: (item: { cells: unknown[] }) => (
-                        <span style={{ wordBreak: "break-word" }}>
-                            {formatCellText(item.cells[position])}
-                        </span>
-                    ),
-                }))}
+                columnDefinitions={columnDefinitions}
                 empty={
                     <Box textAlign="center">
                         {failure ? "No results." : "The query returned no rows."}

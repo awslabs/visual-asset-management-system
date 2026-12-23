@@ -58,6 +58,12 @@ export default function DataCatalogPanel({
     view,
     onViewChange,
     schemaVersion,
+    queryHeader,
+    transformRequest,
+    onRestoreRequest,
+    runBlockedReason,
+    assetNames,
+    requestAssetNames,
 }: {
     scope: DataCatalogScope;
     tables: DataCatalogSchemaTable[];
@@ -74,6 +80,20 @@ export default function DataCatalogPanel({
      * schema again only when this changes (a rebuild), not on every render of the host.
      */
     schemaVersion?: string | number | null;
+    /** Shown above the query form (the database page's Assets filter). */
+    queryHeader?: React.ReactNode;
+    /** Changes the request just before it starts (the Assets filter adds its condition). */
+    transformRequest?: (request: DataCatalogQueryRequest) => DataCatalogQueryRequest;
+    /**
+     * Takes a recent query before it is loaded into the form and returns what the form gets (the
+     * database page takes back its Assets filter, the reverse of `transformRequest`).
+     */
+    onRestoreRequest?: (request: DataCatalogQueryRequest) => DataCatalogQueryRequest;
+    /** A reason that greys Run. */
+    runBlockedReason?: string;
+    /** Asset names for the result rows of a database query (the page resolves them). */
+    assetNames?: Record<string, { name?: string }>;
+    requestAssetNames?: (assetIds: string[]) => void;
 }): JSX.Element {
     const assetId = scope.kind === "asset" ? scope.assetId : undefined;
     const [schemaTables, setSchemaTables] = useState<DataCatalogSchemaTable[] | undefined>(
@@ -111,7 +131,9 @@ export default function DataCatalogPanel({
     );
     const restoreEntry = (requestJson: string) => {
         const parsed = parseQueryJson(requestJson);
-        if (parsed.request) setRestore({ key: (restore?.key ?? 0) + 1, request: parsed.request });
+        if (!parsed.request) return;
+        const request = onRestoreRequest ? onRestoreRequest(parsed.request) : parsed.request;
+        setRestore({ key: (restore?.key ?? 0) + 1, request });
     };
 
     const loadSchema = useCallback(async () => {
@@ -150,10 +172,16 @@ export default function DataCatalogPanel({
         <SchemaExplorer
             tables={schemaTables}
             selectedTable={table}
-            onSelectTable={(name) => {
-                setTable(name);
-                if (view) onViewChange?.("query");
-            }}
+            // Only an asset has several tables; the database has the one file_index, so a
+            // "Query this table" button there would do nothing.
+            onSelectTable={
+                scope.kind === "asset"
+                    ? (name) => {
+                          setTable(name);
+                          if (view) onViewChange?.("query");
+                      }
+                    : undefined
+            }
         />
     );
 
@@ -178,6 +206,7 @@ export default function DataCatalogPanel({
 
     const queryNode = (
         <SpaceBetween size="m">
+            {queryHeader}
             <QueryBuilder
                 scope={scope}
                 tables={schemaTables}
@@ -186,7 +215,10 @@ export default function DataCatalogPanel({
                 catalogStatus={scope.kind === "asset" ? scope.catalogStatus : undefined}
                 running={active}
                 restore={restore}
-                onSubmit={start}
+                onSubmit={(request) =>
+                    start(transformRequest ? transformRequest(request) : request)
+                }
+                runBlockedReason={runBlockedReason}
                 headerActions={recentNode}
             />
             {state.phase !== "idle" && (
@@ -253,6 +285,8 @@ export default function DataCatalogPanel({
                             scope={queryScope}
                             startWarnings={state.warnings}
                             dataScannedInBytes={state.dataScannedInBytes}
+                            assetNames={assetNames}
+                            requestAssetNames={requestAssetNames}
                         />
                     )}
                 </SpaceBetween>

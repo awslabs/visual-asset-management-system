@@ -339,25 +339,32 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
 
     const overview = (
         <SpaceBetween size="s" data-testid="data-catalog-view-overview">
-            <SpaceBetween direction="horizontal" size="xs">
-                {databasePageAllowed && (
-                    <Link href={databasePageHref(databaseId)}>
-                        {`Search files across this ${Synonyms.database}`}
-                    </Link>
-                )}
-                {bucketDisconnected ? (
-                    <Box color="text-status-inactive">{BUCKET_DISCONNECTED_REASON}</Box>
-                ) : (
-                    <Button
-                        onClick={onReprocess}
-                        loading={reprocessing}
-                        disabled={reprocessDisabledReason !== undefined}
-                        disabledReason={reprocessDisabledReason}
-                    >
-                        Reprocess
-                    </Button>
-                )}
-            </SpaceBetween>
+            <Header
+                variant="h3"
+                actions={
+                    <SpaceBetween direction="horizontal" size="xs">
+                        {databasePageAllowed && (
+                            <Button href={databasePageHref(databaseId)}>
+                                {`Search files across this ${Synonyms.database}`}
+                            </Button>
+                        )}
+                        {bucketDisconnected ? (
+                            <Box color="text-status-inactive">{BUCKET_DISCONNECTED_REASON}</Box>
+                        ) : (
+                            <Button
+                                onClick={onReprocess}
+                                loading={reprocessing}
+                                disabled={reprocessDisabledReason !== undefined}
+                                disabledReason={reprocessDisabledReason}
+                            >
+                                Reprocess
+                            </Button>
+                        )}
+                    </SpaceBetween>
+                }
+            >
+                Overview
+            </Header>
             <ColumnLayout columns={4} variant="text-grid">
                 <div>
                     <Box variant="awsui-key-label">Status</Box>
