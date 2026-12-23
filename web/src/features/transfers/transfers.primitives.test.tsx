@@ -93,10 +93,11 @@ describe("TransferActions", () => {
         render(
             <TransferActions
                 actions={[
-                    { key: "go", label: "Go", onClick: go },
+                    { key: "go", label: "Go", icon: "resume", onClick: go },
                     {
                         key: "no",
                         label: "No",
+                        icon: "cancel",
                         onClick: go,
                         disabled: true,
                         disabledReason: "Not allowed here.",
@@ -114,25 +115,50 @@ describe("TransferActions", () => {
 });
 
 describe("TransferRow, EmptyState, NoticeBanner", () => {
+    it("shows the sentence as a line when the state needs the user", () => {
+        render(
+            <ul>
+                <TransferRow
+                    state="paused"
+                    stateLabel="Paused"
+                    stateDetail="You paused this."
+                    detailShown
+                    title="Scan"
+                    caption="1 B"
+                    actions={[]}
+                />
+            </ul>
+        );
+        expect(screen.getByText("You paused this.", { selector: "p" })).toBeInTheDocument();
+    });
+
     it("renders a row with its pill, detail, progress and actions", () => {
         render(
             <ul>
                 <TransferRow
                     state="active"
                     stateLabel="Uploading"
+                    stateDetail="Sending."
                     title="Scan"
-                    subtitle="2 files"
-                    detail="Sending."
-                    progress={{ percent: 40, label: "Sent", caption: "40 B of 100 B" }}
-                    actions={[{ key: "p", label: "Pause", onClick: jest.fn() }]}
+                    caption="40 B of 100 B · 2 files"
+                    progress={{ percent: 40, label: "Sent", valueText: "40 percent" }}
+                    actions={[{ key: "p", label: "Pause", icon: "pause", onClick: jest.fn() }]}
                 />
             </ul>
         );
         expect(screen.getByTestId("transfer-row").getAttribute("data-transfer-state")).toBe(
             "active"
         );
-        expect(screen.getByText("Sending.")).toBeInTheDocument();
+        // Not a state that needs the user: the sentence is the pill's tooltip, not a line.
+        expect(screen.queryByText("Sending.")).toBeNull();
+        expect(screen.getByTestId("transfer-state-pill").getAttribute("title")).toBe("Sending.");
+        expect(screen.getByText("40 B of 100 B · 2 files")).toBeInTheDocument();
         expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("40");
+        // Icon button with an accessible name and a tooltip.
+        expect(screen.getByRole("button", { name: "Pause" }).closest("span")).toHaveAttribute(
+            "title",
+            "Pause"
+        );
     });
 
     it("announces the error state and leaves the empty state quiet", () => {

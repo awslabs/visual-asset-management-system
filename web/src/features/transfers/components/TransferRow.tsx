@@ -12,34 +12,39 @@ import TransferActions, { TransferAction } from "./TransferActions";
 interface TransferRowProps {
     state: TransferState;
     stateLabel: string;
-    /** The target's name, with the count line under it. */
+    /** The full sentence for the state. It is the pill's tooltip, and the row's own line when `detailShown`. */
+    stateDetail: string;
+    /** Show the sentence as a muted line: only for states that need the user. */
+    detailShown?: boolean;
+    /** The target's name (one line, truncated with a tooltip). */
     title: string;
-    subtitle?: string;
-    /** One sentence naming the cause and the action. */
-    detail?: string;
+    /** "82 MB of 202 MB · 2 files": one line under the bar. */
+    caption: string;
     /** Absent for a finished transfer. */
     progress?: {
         percent: number;
         indeterminate?: boolean;
         tone?: ProgressTone;
         label: string;
-        /** "80 MB of 200 MB" */
-        caption: string;
+        valueText: string;
     };
-    /** Content between the progress and the actions, for example the failed files. */
+    /** Content between the bar and the caption line, for example the failed files. */
     children?: React.ReactNode;
     actions: TransferAction[];
-    /** Extra data attributes for tests and styling hooks. */
     testId?: string;
 }
 
-/** One transfer in a list: title, state pill, detail, progress, extra content and actions. */
+/**
+ * One transfer in a list, three lines: name and state pill; a 4 px progress bar; the caption and the
+ * quiet icon actions. A line of explanation appears only when the state needs the user.
+ */
 const TransferRow: React.FC<TransferRowProps> = ({
     state,
     stateLabel,
+    stateDetail,
+    detailShown = false,
     title,
-    subtitle,
-    detail,
+    caption,
     progress,
     children,
     actions,
@@ -48,32 +53,35 @@ const TransferRow: React.FC<TransferRowProps> = ({
     <li
         data-testid={testId}
         data-transfer-state={state}
-        className="orch-outline list-none flex flex-col gap-2 px-4 py-3 border-b border-border-default last:border-b-0"
+        className="orch-outline list-none flex flex-col gap-1 px-4 py-1.5 border-b border-border-default last:border-b-0"
     >
-        <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-                <p className="text-sm font-semibold text-text-primary truncate" title={title}>
-                    {title}
-                </p>
-                {subtitle && <p className="text-xs text-text-secondary">{subtitle}</p>}
-            </div>
-            <StatePill state={state} label={stateLabel} />
+        <div className="flex items-center justify-between gap-2">
+            <p className="min-w-0 truncate text-sm font-semibold text-text-primary" title={title}>
+                {title}
+            </p>
+            <StatePill state={state} label={stateLabel} detail={stateDetail} />
         </div>
-        {detail && <p className="text-xs text-text-secondary">{detail}</p>}
         {progress && (
-            <div className="flex flex-col gap-1">
-                <ProgressBar
-                    value={progress.percent}
-                    indeterminate={progress.indeterminate}
-                    tone={progress.tone}
-                    label={progress.label}
-                    valueText={`${progress.percent} percent, ${progress.caption}`}
-                />
-                <p className="text-xs text-text-secondary">{progress.caption}</p>
-            </div>
+            <ProgressBar
+                size="sm"
+                value={progress.percent}
+                indeterminate={progress.indeterminate}
+                tone={progress.tone}
+                label={progress.label}
+                valueText={progress.valueText}
+            />
         )}
+        {detailShown && <p className="text-xs text-text-secondary">{stateDetail}</p>}
         {children}
-        <TransferActions actions={actions} />
+        <div className="flex items-center justify-between gap-2">
+            <p
+                className="min-w-0 truncate whitespace-nowrap text-xs text-text-secondary"
+                title={caption}
+            >
+                {caption}
+            </p>
+            <TransferActions actions={actions} />
+        </div>
     </li>
 );
 

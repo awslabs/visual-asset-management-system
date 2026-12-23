@@ -5,12 +5,29 @@
 
 import React, { useEffect, useRef } from "react";
 import LiveRegion from "@cloudscape-design/components/live-region";
-import { EmptyState, ProgressBar, formatBytes, formatEta, formatRate } from "../features/transfers";
+import {
+    EmptyState,
+    GroupHeader,
+    ProgressBar,
+    formatBytes,
+    formatEta,
+    formatRate,
+} from "../features/transfers";
 import { useAggregateProgress, useTransferToasts } from "../features/transfers/hooks";
 import UploadRow from "../features/transfers/components/UploadRow";
-import { PANEL_COPY, STATE_COPY } from "./copy";
+import { PANEL_COPY, STATE_COPY, detailFor } from "./copy";
 import { useTransferSnapshot, useTransfersLoadState } from "./index";
-import { TransferSnapshot } from "./types";
+import { TransferItem, TransferSnapshot } from "./types";
+
+/** Uploads to one target sit under one header when there is more than one. */
+function groupByTarget(items: TransferItem[]): TransferItem[][] {
+    const groups = new Map<string, TransferItem[]>();
+    for (const item of items) {
+        const key = `${item.databaseId}/${item.assetId}`;
+        groups.set(key, [...(groups.get(key) ?? []), item]);
+    }
+    return Array.from(groups.values());
+}
 
 /** The Cloudscape TopNavigation utility that opens the panel. Absent when there is nothing to show. */
 export function transferUtility(snapshot: TransferSnapshot, open: boolean, onToggle: () => void) {
@@ -77,8 +94,13 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
 
     // A short sentence for assistive technology when the set of states changes, not on every byte.
     const summary = snapshot.items
-        .map((item) => `${item.assetLabel || item.assetId}: ${STATE_COPY[item.state].label}`)
-        .join(". ");
+        .map(
+            (item) =>
+                `${item.assetLabel || item.assetId}: ${STATE_COPY[item.state].label}. ${detailFor(
+                    item
+                )}`
+        )
+        .join(" ");
     const announce = summary !== lastAnnounced.current ? summary : lastAnnounced.current;
     lastAnnounced.current = summary;
 
@@ -126,7 +148,7 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                     {busy && (
                         <div
                             data-testid="transfer-aggregate"
-                            className="flex flex-col gap-1 px-4 py-3 border-b border-border-default"
+                            className="flex flex-col gap-1 px-4 py-2 border-b border-border-default"
                         >
                             <ProgressBar
                                 value={aggregate.percent}
@@ -161,9 +183,23 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                             </EmptyState>
                         ) : (
                             <ul className="m-0 p-0">
-                                {snapshot.items.map((item) => (
-                                    <UploadRow key={item.id} item={item} />
-                                ))}
+                                {groupByTarget(snapshot.items).map((group) =>
+                                    group.length === 1 ? (
+                                        <UploadRow key={group[0].id} item={group[0]} />
+                                    ) : (
+                                        <li key={group[0].id} className="list-none">
+                                            <GroupHeader
+                                                title={group[0].assetLabel || group[0].assetId}
+                                                count={PANEL_COPY.uploadCount(group.length)}
+                                            />
+                                            <ul className="m-0 p-0">
+                                                {group.map((item) => (
+                                                    <UploadRow key={item.id} item={item} grouped />
+                                                ))}
+                                            </ul>
+                                        </li>
+                                    )
+                                )}
                             </ul>
                         )}
                     </div>

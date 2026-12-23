@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type { TransferState } from "../../transfers/types";
+
 /** Names and limits of the transfer queue (#1528), kept here with the app's other constants. */
 
 /** The BroadcastChannel and IndexedDB database the tabs of one browser share. */
@@ -19,3 +21,18 @@ export const TRANSFER_ROW_FAILED_FILES_SHOWN = 3;
 
 /** Window the panel averages byte progress over to show the speed and the time left. */
 export const TRANSFER_SPEED_WINDOW_MS = 10_000;
+
+/**
+ * States whose explanation a row shows as its own line, because the user can or must act. The other
+ * states rely on the pill; their full sentence is the pill's tooltip and the live region text.
+ * A transfer interrupted by a reload is in `needsFiles`.
+ */
+export const TRANSFER_STATES_NEEDING_USER: readonly TransferState[] = [
+    "retrying",
+    "paused",
+    "offline",
+    "needsFiles",
+    "signInRequired",
+    "failed",
+    "expired",
+];

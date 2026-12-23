@@ -20,6 +20,10 @@ import * as fs from "fs";
 import * as path from "path";
 import {
     TYPE,
+    contrastRatio,
+    expectHeightBetween,
+    expectSingleLine,
+    expectTargetSize,
     computed,
     expectClippedTextHasTitle,
     expectNoHorizontalOverflow,
@@ -53,6 +57,17 @@ const STATES = [
     "cancelled",
     "expired",
 ] as const;
+
+/** States whose sentence the row shows as a line (the others carry it in the pill tooltip). */
+const NEEDS_USER: readonly string[] = [
+    "retrying",
+    "paused",
+    "offline",
+    "needsFiles",
+    "signInRequired",
+    "failed",
+    "expired",
+];
 
 async function open(page: Page, theme: "light" | "dark" = "light") {
     await page.goto(URL);
@@ -92,16 +107,10 @@ test.describe("Transfers panel look and feel", () => {
 
                 // Type scale.
                 await expectTextScale(panel.locator("h2"), TYPE.title);
-                await expectTextScale(rowFor(page, "active").locator("p").first(), TYPE.rowTitle);
-                await expectTextScale(
-                    rowFor(page, "active").getByTestId("transfer-state-pill"),
-                    TYPE.pill
-                );
-                await expectTextScale(
-                    rowFor(page, "active").getByRole("button", { name: "Pause" }),
-                    TYPE.button
-                );
-                await expectTextScale(rowFor(page, "active").locator("p").nth(1), TYPE.caption);
+                const active = rowFor(page, "active");
+                await expectTextScale(active.locator("p").first(), TYPE.rowTitle);
+                await expectTextScale(active.getByTestId("transfer-state-pill"), TYPE.pillSm);
+                await expectTextScale(active.locator("p").nth(1), TYPE.caption);
 
                 // Spacing scale of panel header, rows and their parts.
                 await expectOnSpacingScale(panel.locator("h2").locator(".."), "header");
@@ -114,6 +123,67 @@ test.describe("Transfers panel look and feel", () => {
                         `pill ${i}`
                     );
                 }
+
+                // Row anatomy: compact rows, one-line pill and caption, 32 px icon buttons.
+                for (const state of STATES) {
+                    const row = rowFor(page, state);
+                    const needsUser = NEEDS_USER.includes(state);
+                    await expectHeightBetween(
+                        row,
+                        56,
+                        needsUser ? 120 : 80,
+                        `${state} row at ${viewport.name}px`
+                    );
+                    await expectSingleLine(row.getByTestId("transfer-state-pill"), `${state} pill`);
+                    const caption = row
+                        .locator("p")
+                        .filter({ hasText: /\d+ (files?)/ })
+                        .first();
+                    await expectSingleLine(caption, `${state} caption`);
+                    const buttons = row.getByRole("button");
+                    const n = await buttons.count();
+                    expect(n).toBeGreaterThan(0);
+                    for (let b = 0; b < n; b++) {
+                        await expectTargetSize(buttons.nth(b), 32, `${state} button ${b}`);
+                        expect(await buttons.nth(b).getAttribute("aria-label")).toBeTruthy();
+                    }
+                    // The sentence is a line for the states that need the user, a tooltip otherwise.
+                    const pillTitle = await row
+                        .getByTestId("transfer-state-pill")
+                        .getAttribute("title");
+                    expect((pillTitle ?? "").length).toBeGreaterThan(20);
+                    const sentenceLines = await row
+                        .locator("p")
+                        .filter({ hasText: pillTitle! })
+                        .count();
+                    expect(sentenceLines).toBe(needsUser ? 1 : 0);
+                    // Pill contrast on the panel surface.
+                    const ratio = await contrastRatio(
+                        row.getByTestId("transfer-state-pill"),
+                        panel
+                    );
+                    expect(
+                        ratio,
+                        `${state} pill contrast ${ratio.toFixed(2)}`
+                    ).toBeGreaterThanOrEqual(4.5);
+                }
+
+                // The aggregate header stays put while the list scrolls.
+                const aggregate = panel.getByTestId("transfer-aggregate");
+                const before = (await aggregate.boundingBox())!.y;
+                await panel
+                    .locator("ul")
+                    .first()
+                    .evaluate((el) => {
+                        el.parentElement!.scrollTop = 400;
+                    });
+                expect((await aggregate.boundingBox())!.y).toBe(before);
+                await panel
+                    .locator("ul")
+                    .first()
+                    .evaluate((el) => {
+                        el.parentElement!.scrollTop = 0;
+                    });
 
                 // Layout.
                 await expectNoHorizontalOverflow(page, panel);
@@ -154,33 +224,97 @@ test.describe("Transfers panel look and feel", () => {
         }
     }
 
-    test("matches the orchestration module: same pill, button and font", async ({ page }) => {
+    test("matches the orchestration module: pill family, weight and radius, same font", async ({
+        page,
+    }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
         await open(page);
         await page.evaluate(() => (window as any).__harness.seed([{ state: "active" }]));
         await openPanel(page);
-        const props = ["fontFamily", "fontSize", "lineHeight", "fontWeight", "borderRadius"];
-        const pill = await computed(page.getByTestId("transfer-state-pill"), [
-            ...props,
-            "paddingTop",
-            "paddingLeft",
-        ]);
-        const reference = await computed(page.getByTestId("ref-badge").locator("span").first(), [
-            ...props,
-            "paddingTop",
-            "paddingLeft",
-        ]);
-        expect(pill).toEqual(reference);
-        const button = await computed(
-            rowFor(page, "active").getByRole("button", { name: "Pause" }),
+        const props = ["fontFamily", "fontWeight", "borderRadius"];
+        const pill = await computed(page.getByTestId("transfer-state-pill"), props);
+        const reference = await computed(
+            page.getByTestId("ref-badge").locator("span").first(),
             props
         );
-        const referenceButton = await computed(page.getByTestId("ref-secondary"), props);
-        expect(button).toEqual(referenceButton);
+        expect(pill).toEqual(reference);
         const body = await computed(page.getByTestId("ref-body"), ["fontFamily"]);
         expect(
             (await computed(page.getByTestId("transfer-panel"), ["fontFamily"])).fontFamily
         ).toBe(body.fontFamily);
+        // The panel title is on the same step as the orchestration drawer and dialog titles.
+        await expectTextScale(page.getByTestId("transfer-panel").locator("h2"), TYPE.title);
+    });
+
+    test("icon buttons are quiet until hover, show a ring on focus, and Cancel turns red only then", async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await open(page);
+        await page.evaluate(() => (window as any).__harness.seed([{ state: "active" }]));
+        await openPanel(page);
+        const row = rowFor(page, "active");
+        const cancel = row.getByRole("button", { name: "Cancel" });
+        const quiet = await computed(cancel, ["color", "backgroundColor", "borderTopWidth"]);
+        expect(quiet.borderTopWidth).toBe("0px");
+        expect(quiet.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+        await cancel.hover();
+        const hovered = await computed(cancel, ["color"]);
+        expect(hovered.color).not.toBe(quiet.color);
+        const [r, g, b] = hovered.color.match(/\d+/g)!.map(Number);
+        expect(r).toBeGreaterThan(g + 40);
+        expect(r).toBeGreaterThan(b + 40);
+        await page.mouse.move(0, 0);
+        await expectVisibleFocus(page, cancel);
+        // Tooltip on the button.
+        await expect(cancel.locator("xpath=..")).toHaveAttribute("title", "Cancel");
+    });
+
+    test("uploads to one target share a header; a single upload has none", async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await open(page);
+        await page.evaluate(() =>
+            (window as any).__harness.seed([
+                { state: "active", extra: { assetId: "same", assetLabel: "Shared scan" } },
+                { state: "paused", extra: { assetId: "same", assetLabel: "Shared scan" } },
+                { state: "queued", extra: { assetId: "alone", assetLabel: "Lone scan" } },
+            ])
+        );
+        const panel = await openPanel(page);
+        await expect(panel.getByTestId("transfer-group-header")).toHaveCount(1);
+        await expectTextScale(
+            panel.getByTestId("transfer-group-header").locator("p").first(),
+            TYPE.groupHeader
+        );
+        await expect(panel.getByTestId("transfer-row")).toHaveCount(3);
+        await expectNoHorizontalOverflow(page, panel);
+        await expectNoSeriousA11yViolations(page, "[data-testid=transfer-panel]");
+    });
+
+    test("with an orchestration page behind it, in each theme", async ({ page }, info) => {
+        for (const viewport of VIEWPORTS.filter((v) => v.width !== 768)) {
+            for (const theme of THEMES) {
+                await page.setViewportSize({ width: viewport.width, height: viewport.height });
+                await open(page, theme);
+                await page.evaluate(() =>
+                    (window as any).__harness.seed(
+                        ["active", "queued", "paused", "failed", "succeeded"].map((state) => ({
+                            state,
+                        }))
+                    )
+                );
+                await openPanel(page);
+                if (SHOT_DIR) {
+                    fs.mkdirSync(SHOT_DIR, { recursive: true });
+                    await page.screenshot({
+                        path: path.join(
+                            SHOT_DIR,
+                            `${info.project.name}-${viewport.name}-${theme}-with-orchestration-page.png`
+                        ),
+                    });
+                }
+            }
+        }
     });
 
     test("focus is visible and Escape returns it to the Transfers button", async ({ page }) => {

@@ -87,15 +87,22 @@ interface StatePillProps {
     state: TransferState;
     /** The state's label, from the transfers copy module. */
     label: string;
+    /** The full sentence for the state, shown as the tooltip. */
+    detail?: string;
+    /** `sm` (12 px, rows of a list) or `md` (14 px, the orchestration `StatusBadge` size). */
+    size?: "sm" | "md";
 }
 
 /** The state of a transfer as a pill: tint, mark and label, never colour alone. */
-const StatePill: React.FC<StatePillProps> = ({ state, label }) => {
+const StatePill: React.FC<StatePillProps> = ({ state, label, detail, size = "sm" }) => {
     const style = PILL_STYLES[state];
     return (
         <span
             data-testid="transfer-state-pill"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-sm font-medium ${style.tone}`}
+            title={detail}
+            className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full font-medium ${
+                size === "sm" ? "gap-1 px-2 py-0.5 text-xs" : "gap-1.5 px-2.5 py-1 text-sm"
+            } ${style.tone}`}
         >
             <MarkView mark={style.mark} />
             <span>{label}</span>

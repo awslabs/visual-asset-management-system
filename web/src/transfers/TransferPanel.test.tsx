@@ -5,6 +5,7 @@
 
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
+import { TRANSFER_STATES_NEEDING_USER } from "../common/constants/transfers";
 import { STATE_COPY } from "./copy";
 import { buildSnapshot } from "./store";
 import { TransferPanel, transferUtility } from "./TransferPanel";
@@ -81,8 +82,34 @@ describe("TransferPanel", () => {
         for (const state of ALL_STATES) {
             const row = document.querySelector(`[data-transfer-state="${state}"]`)!;
             expect(row.textContent).toContain(STATE_COPY[state].label);
-            expect(row.textContent).toContain(STATE_COPY[state].detail);
+            // Every state keeps its full sentence as the pill's tooltip.
+            expect(
+                row.querySelector('[data-testid="transfer-state-pill"]')!.getAttribute("title")
+            ).toBe(STATE_COPY[state].detail);
+            // The states that need the user also show it as a line; the others rely on the pill.
+            const shown = row.textContent!.includes(STATE_COPY[state].detail);
+            expect(shown).toBe(TRANSFER_STATES_NEEDING_USER.includes(state));
         }
+    });
+
+    it("puts the sentence of every state in the live region text", () => {
+        mockSnapshot = buildSnapshot(ALL_STATES.map((state) => item(state, { id: `i-${state}` })));
+        render(<TransferPanel open={false} onClose={() => undefined} />);
+        const live = document.querySelector("[hidden]")!.textContent!;
+        for (const state of ALL_STATES) expect(live).toContain(STATE_COPY[state].detail);
+    });
+
+    it("groups uploads to one target under a header, and only then", () => {
+        mockSnapshot = buildSnapshot([
+            item("active", { id: "a1", assetId: "same" }),
+            item("paused", { id: "a2", assetId: "same" }),
+            item("active", { id: "b1", assetId: "other" }),
+        ]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        const headers = screen.getAllByTestId("transfer-group-header");
+        expect(headers).toHaveLength(1);
+        expect(headers[0].textContent).toContain("2 uploads");
+        expect(screen.getAllByTestId("transfer-row")).toHaveLength(3);
     });
 
     it("enables Resume and Cancel only from the API flags", () => {

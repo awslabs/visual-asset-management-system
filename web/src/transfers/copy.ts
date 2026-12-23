@@ -113,6 +113,7 @@ export const PANEL_COPY = {
     retry: "Reload",
     aggregateLabel: "All transfers in progress",
     inProgress: (count: number) => `${count} in progress`,
+    uploadCount: (count: number) => `${count} uploads`,
     fileCount: (count: number) => `${count} ${count === 1 ? "file" : "files"}`,
     sentLabel: "Sent",
     andMore: (count: number) => `and ${count} more`,

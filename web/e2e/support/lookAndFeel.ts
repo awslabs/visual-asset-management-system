@@ -25,6 +25,8 @@ export const TYPE = {
     rowTitle: { fontSize: "14px", lineHeight: "20px", fontWeight: "600" },
     button: { fontSize: "14px", lineHeight: "20px", fontWeight: "700" },
     pill: { fontSize: "14px", lineHeight: "20px", fontWeight: "500" },
+    pillSm: { fontSize: "12px", lineHeight: "16px", fontWeight: "500" },
+    groupHeader: { fontSize: "12px", lineHeight: "16px", fontWeight: "600" },
     caption: { fontSize: "12px", lineHeight: "16px", fontWeight: "400" },
 } as const satisfies Record<string, TextScale>;
 
@@ -134,6 +136,63 @@ export async function expectVisibleFocus(page: Page, control: Locator): Promise<
         };
     });
     expect(style.outline || style.shadow, "no visible focus indicator").toBe(true);
+}
+
+/** The element's box height is within [min, max] px. */
+export async function expectHeightBetween(
+    locator: Locator,
+    min: number,
+    max: number,
+    label: string
+) {
+    const box = (await locator.boundingBox())!;
+    expect(box.height, `${label} is ${box.height}px high`).toBeGreaterThanOrEqual(min);
+    expect(box.height, `${label} is ${box.height}px high`).toBeLessThanOrEqual(max);
+}
+
+/** The control is at least `size` px wide and high (a touch and pointer target). */
+export async function expectTargetSize(locator: Locator, size: number, label: string) {
+    const box = (await locator.boundingBox())!;
+    expect(
+        Math.min(box.width, box.height),
+        `${label} target is ${box.width}x${box.height}`
+    ).toBeGreaterThanOrEqual(size);
+}
+
+/** The text sits on one line: its box is no taller than one line of its own line height. */
+export async function expectSingleLine(locator: Locator, label: string) {
+    const fits = await locator.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const line = parseFloat(cs.lineHeight);
+        const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+        return el.getBoundingClientRect().height <= line + pad + 1;
+    });
+    expect(fits, `${label} wraps onto a second line`).toBe(true);
+}
+
+/** WCAG contrast ratio of the element's text over its own background blended onto `under`. */
+export async function contrastRatio(locator: Locator, under: Locator): Promise<number> {
+    return locator.evaluate((el, underSelectorHandle) => {
+        const parse = (value: string): [number, number, number, number] => {
+            const m = value.match(/[\d.]+/g)!.map(Number);
+            return [m[0], m[1], m[2], m.length > 3 ? m[3] : 1];
+        };
+        const lum = ([r, g, b]: number[]) => {
+            const f = (c: number) => {
+                const s = c / 255;
+                return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const base = parse(getComputedStyle(underSelectorHandle as Element).backgroundColor);
+        const bg = parse(getComputedStyle(el).backgroundColor);
+        const a = bg[3];
+        const blended = [0, 1, 2].map((i) => bg[i] * a + base[i] * (1 - a));
+        const fg = parse(getComputedStyle(el).color);
+        const l1 = lum(fg);
+        const l2 = lum(blended);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    }, await under.elementHandle());
 }
 
 /** An axe scan of the element: no serious or critical violation. */
