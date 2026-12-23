@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import Synonyms from "../synonyms";
 import type { CrossTabCoordinator } from "./crossTab";
 import { fingerprintOf } from "./fingerprint";
 import { matchesStored, TransferPersistence } from "./persistence";
@@ -1212,8 +1213,7 @@ export class TransferEngine {
 
     private finish(item: TransferItem, state: TransferState): void {
         if (state === "failed" && !item.message) {
-            item.message =
-                "The server finished the upload, but some files were not added to the asset.";
+            item.message = `The server finished the upload, but some files were not added to the ${Synonyms.asset}.`;
         }
         item.canResume = false;
         item.canAbort = false;

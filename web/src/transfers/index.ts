@@ -67,6 +67,11 @@ export function getStreamScheduler(): StreamScheduler {
     return scheduler;
 }
 
+/** @internal Test-only: install a handle store built elsewhere (the Playwright harness). */
+export function __setHandleStoreForTests(theStore: HandleStore): void {
+    handleStore = theStore;
+}
+
 /** The tab's one engine, created on first use. */
 export function getTransferEngine(): TransferEngine {
     if (engine) return engine;
@@ -129,7 +134,38 @@ let initialised = false;
 export async function initTransfers(): Promise<void> {
     if (initialised || !uploadSessionsEnabled() || !currentUserKey()) return;
     initialised = true;
-    await getTransferEngine().init();
+    setLoadState("loading");
+    try {
+        await getTransferEngine().init();
+        setLoadState("ready");
+    } catch {
+        setLoadState("error");
+    }
+}
+
+export type TransfersLoadState = "loading" | "ready" | "error";
+let loadState: TransfersLoadState = "ready";
+const loadListeners = new Set<() => void>();
+function setLoadState(next: TransfersLoadState): void {
+    loadState = next;
+    loadListeners.forEach((listener) => listener());
+}
+
+/** @internal Test-only: the Playwright harness shows the panel's loading and error states. */
+export function __setLoadStateForTests(next: TransfersLoadState): void {
+    setLoadState(next);
+}
+
+/** Whether the stored transfers are being read from this browser, were read, or could not be read. */
+export function useTransfersLoadState(): TransfersLoadState {
+    return useSyncExternalStore(
+        (listener) => {
+            loadListeners.add(listener);
+            return () => loadListeners.delete(listener);
+        },
+        () => loadState,
+        () => loadState
+    );
 }
 
 /** The queue's items and totals, re-rendered when they change. */
@@ -147,4 +183,18 @@ export function __resetTransfersForTests(): void {
     handleBackend = null;
     handleStore = null;
     initialised = false;
+    loadState = "ready";
+}
+
+/**
+ * @internal Test-only: install a store and an engine built elsewhere (the Playwright harness, which
+ * wires the engine to an in-memory server), so the panel runs the real engine without a sign-in.
+ */
+export function __installTransfersForTests(
+    theStore: TransferStore,
+    theEngine: TransferEngine
+): void {
+    store = theStore;
+    engine = theEngine;
+    initialised = true;
 }

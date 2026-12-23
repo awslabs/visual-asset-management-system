@@ -5,6 +5,7 @@
 
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { appCache } from "../services/appCache";
 import TransfersPage from "./TransfersPage";
 
@@ -30,6 +31,7 @@ jest.mock("../transfers", () => ({
     initTransfers: jest.fn().mockResolvedValue(undefined),
     uploadSessionsEnabled: () => true,
     useTransferSnapshot: () => mockSnapshot,
+    useTransfersLoadState: () => "ready",
     getTransferEngine: () => mockEngine,
     getHandleStore: () => mockHandleStore,
 }));
@@ -87,7 +89,7 @@ describe("TransfersPage Uploads segment with saved handles (#2932)", () => {
         expect(mockEngine.reselect.mock.calls[0][0]).toBe("t1");
     });
 
-    it("keeps Choose files and says so when access is denied", async () => {
+    it("keeps Choose files in the menu and says so when access is denied", async () => {
         mockHandleStore.get.mockResolvedValue({
             id: "t1",
             userId: "u",
@@ -98,7 +100,10 @@ describe("TransfersPage Uploads segment with saved handles (#2932)", () => {
         render(<TransfersPage />);
         fireEvent.click(await screen.findByRole("button", { name: /Allow access and continue/ }));
         expect(await screen.findByText(/Access was not allowed/)).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Choose files" })).toBeInTheDocument();
+        // Choosing the files again is in the row's menu.
+        screen.getByRole("button", { name: /^More actions for / }).focus();
+        await userEvent.keyboard("{Enter}");
+        expect(await screen.findByRole("menuitem", { name: "Choose files" })).toBeInTheDocument();
     });
 
     it("offers only Choose files when nothing was saved", async () => {

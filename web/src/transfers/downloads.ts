@@ -4,6 +4,7 @@
  */
 
 import { useSyncExternalStore } from "react";
+import { DOWNLOADS_MAX_STORED, DOWNLOADS_STORAGE_KEY } from "../common/constants/transfers";
 import { registerSignOutHook } from "../utils/sessionManager";
 import { currentUserKey, getStreamScheduler } from "./index";
 import type { StreamScheduler } from "./scheduler";
@@ -129,8 +130,8 @@ export interface DownloadQueueDeps {
     now?: () => number;
 }
 
-const STORAGE_KEY = "vams.transfers.downloads";
-const MAX_STORED = 50;
+const STORAGE_KEY = DOWNLOADS_STORAGE_KEY;
+const MAX_STORED = DOWNLOADS_MAX_STORED;
 
 let counter = 0;
 

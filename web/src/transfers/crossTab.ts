@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { TRANSFERS_CHANNEL_NAME } from "../common/constants/transfers";
 import { MAX_STREAMS } from "./scheduler";
 
-export const CHANNEL_NAME = "vams-transfers";
+export const CHANNEL_NAME = TRANSFERS_CHANNEL_NAME;
 /** All tabs of the browser share this many PUT streams. */
 export const GLOBAL_STREAM_CEILING = MAX_STREAMS;
 const HEARTBEAT_MS = 2_000;

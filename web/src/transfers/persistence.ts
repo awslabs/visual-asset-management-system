@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { ORPHAN_HANDLE_MS } from "../common/constants/transfers";
 import type { TransferFile, TransferItem } from "./types";
 import type { HandleBackend } from "./handleStore";
 import { ITEM_STORE, withTransfersDb } from "./db";
@@ -10,8 +11,6 @@ import { ITEM_STORE, withTransfersDb } from "./db";
 export { DB_NAME } from "./db";
 const STORE = ITEM_STORE;
 export const FLUSH_INTERVAL_MS = 1_500;
-/** A saved handle with no stored item is removed once it is older than this. */
-const ORPHAN_HANDLE_MS = 10 * 60_000;
 
 /** What is written for a file. A fixed list of fields: nothing else reaches the store. */
 export interface PersistedFile {

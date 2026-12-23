@@ -4,10 +4,12 @@
  */
 
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { appCache } from "../services/appCache";
 import TransfersPage, { uploadsSummary } from "./TransfersPage";
 
+let mockLoadState: "loading" | "ready" | "error" = "ready";
 let mockAllowed = true;
 let mockRoutesLoading = false;
 jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
@@ -36,30 +38,65 @@ jest.mock("../transfers", () => ({
             require("../services/appCache").appCache.getItem("config")?.featuresEnabled ?? []
         ).includes("UPLOADSESSIONS"),
     useTransferSnapshot: () => mockSnapshot,
+    useTransfersLoadState: () => mockLoadState,
     getTransferEngine: () => ({}),
-}));
-jest.mock("../transfers/TransferPanel", () => ({
-    TransferRow: ({ item }: any) => <li data-testid="transfer-row">{item.id}</li>,
 }));
 const mockDownloads = { items: [] as any[] };
 jest.mock("../transfers/downloads", () => ({
     ...jest.requireActual("../transfers/downloads"),
     useDownloadSnapshot: () => mockDownloads,
 }));
-jest.mock("../transfers/DownloadRow", () => ({
-    DownloadRow: ({ item }: any) => (
-        <li data-testid="download-row" data-download-state={item.state}>
+jest.mock("../features/transfers/components/DownloadRow", () => ({
+    __esModule: true,
+    default: ({ item, variant }: any) => (
+        <li data-testid="download-row" data-download-state={item.state} data-variant={variant}>
             {item.fileName}
+        </li>
+    ),
+}));
+jest.mock("../features/transfers/components/UploadRow", () => ({
+    __esModule: true,
+    default: ({ item, variant }: any) => (
+        <li data-testid="transfer-row" data-variant={variant}>
+            {item.id}
         </li>
     ),
 }));
 
 const config = (features: string[]) => appCache.setItem("config", { featuresEnabled: features });
 
+describe("TransfersPage load states", () => {
+    afterEach(() => {
+        mockLoadState = "ready";
+        localStorage.clear();
+    });
+
+    it("shows a loading state, then an error state with an alert role", () => {
+        config(["UPLOADSESSIONS"]);
+        mockLoadState = "loading";
+        const { rerender } = render(<TransfersPage />);
+        expect(screen.getByRole("status")).toHaveTextContent("Loading uploads");
+        mockLoadState = "error";
+        rerender(<TransfersPage />);
+        expect(screen.getByRole("alert")).toHaveTextContent("could not be loaded");
+    });
+
+    it("warns when an upload waits for the user", () => {
+        config(["UPLOADSESSIONS"]);
+        mockSnapshot.items = [{ id: "a", state: "needsFiles" }];
+        mockSnapshot.needsAttention = true;
+        render(<TransfersPage />);
+        expect(screen.getByTestId("transfer-notice")).toHaveTextContent("Some uploads need you");
+        mockSnapshot.items = [];
+        mockSnapshot.needsAttention = false;
+    });
+});
+
 describe("TransfersPage", () => {
     beforeEach(() => {
         mockAllowed = true;
         mockRoutesLoading = false;
+        mockLoadState = "ready";
         mockSnapshot.items = [];
         mockSnapshot.needsAttention = false;
     });
@@ -71,8 +108,10 @@ describe("TransfersPage", () => {
         const heading = screen.getByRole("heading", { level: 1, name: "Transfers" });
         const shell = container.firstElementChild as HTMLElement;
         expect(shell).toContainElement(heading);
-        expect(shell.className).toMatch(/\bawsui_p-top-m_/);
-        expect(shell.className).toMatch(/\bawsui_p-horizontal-l_/);
+        // The orchestration page shell: Tailwind lane, same gutters as the other orchestration pages.
+        expect(shell.className).toContain("orchestration-root");
+        expect(shell.className).toContain("orchestration-page");
+        expect(screen.getByText(/Your uploads and downloads in this browser/)).toBeInTheDocument();
         expect(document.title).toBe("VAMS - Transfers");
     });
 
@@ -90,6 +129,9 @@ describe("TransfersPage", () => {
         mockSnapshot.items = [{ id: "a", state: "active" }];
         rerender(<TransfersPage />);
         expect(screen.getAllByTestId("transfer-row")).toHaveLength(1);
+        // The page uses the wide row and a column header.
+        expect(screen.getByTestId("transfer-row")).toHaveAttribute("data-variant", "wide");
+        expect(screen.getByTestId("transfer-columns")).toBeInTheDocument();
     });
 
     it("shows the summary on screen only when there are uploads, and announces it either way", () => {
@@ -97,10 +139,10 @@ describe("TransfersPage", () => {
         const { container, rerender } = render(<TransfersPage />);
         // Empty: the empty-state text is the one visible message; the summary is announced only.
         const shown = screen
-            .getAllByText(/^No uploads\./)
+            .getAllByText(/^No uploads$/)
             .filter((el) => el.checkVisibility?.() !== false && !el.closest("[hidden]"));
         expect(shown).toHaveLength(1);
-        expect(shown[0]).toHaveAttribute("data-testid", "transfers-uploads-empty");
+        expect(shown[0].closest('[data-testid="transfers-uploads-empty"]')).not.toBeNull();
         // The summary is still rendered (hidden), so the live region keeps announcing it.
         expect(container.querySelector("[hidden]")?.textContent).toBe("No uploads.");
 
@@ -109,37 +151,39 @@ describe("TransfersPage", () => {
         expect(screen.getAllByText("1 upload, 1 in progress.").length).toBeGreaterThan(0);
     });
 
-    it("shows the empty Downloads state and what a reload does to a download", () => {
+    it("shows the empty Downloads state and what a reload does to a download", async () => {
         config(["UPLOADSESSIONS"]);
         mockDownloads.items = [];
         render(<TransfersPage />);
-        fireEvent.click(screen.getByRole("tab", { name: "Downloads" }));
+        await userEvent.click(screen.getByRole("tab", { name: "Downloads" }));
         expect(screen.getByTestId("transfers-downloads-empty")).toBeInTheDocument();
         expect(screen.getByText(/shows as Interrupted/)).toBeInTheDocument();
     });
 
-    it("lists each download the queue tracks in the Downloads segment", () => {
+    it("lists each download the queue tracks in the Downloads segment, in the wide row", async () => {
         config(["UPLOADSESSIONS"]);
         mockDownloads.items = [
             { id: "a", fileName: "scene/a.bin", state: "active" },
             { id: "b", fileName: "scene/b.bin", state: "interrupted" },
         ];
         render(<TransfersPage />);
-        fireEvent.click(screen.getByRole("tab", { name: "Downloads" }));
+        await userEvent.click(screen.getByRole("tab", { name: "Downloads" }));
         const rows = screen.getAllByTestId("download-row");
         expect(rows.map((r) => r.getAttribute("data-download-state"))).toEqual([
             "active",
             "interrupted",
         ]);
+        expect(rows[0]).toHaveAttribute("data-variant", "wide");
+        expect(screen.getByTestId("transfer-columns")).toBeInTheDocument();
         expect(screen.queryByTestId("transfers-downloads-empty")).toBeNull();
         expect(screen.getAllByText("2 downloads, 1 in progress.").length).toBeGreaterThan(0);
         mockDownloads.items = [];
     });
 
-    it("offers Archive only with Download as Zip on and the API allowing the job list", () => {
+    it("offers Archive only with Download as Zip on and the API allowing the job list", async () => {
         config(["UPLOADSESSIONS", "ZIPDOWNLOADS"]);
         const { unmount } = render(<TransfersPage />);
-        fireEvent.click(screen.getByRole("tab", { name: "Archive" }));
+        await userEvent.click(screen.getByRole("tab", { name: "Archive" }));
         expect(screen.getByTestId("download-queue-table")).toBeInTheDocument();
         unmount();
 
