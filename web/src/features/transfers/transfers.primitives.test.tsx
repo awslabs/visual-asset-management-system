@@ -5,6 +5,7 @@
 
 import React from "react";
 import { fireEvent, render, renderHook, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {
     EmptyState,
     NoticeBanner,
@@ -72,6 +73,44 @@ describe("StatePill", () => {
     });
 });
 
+describe("StatePill marks", () => {
+    it("draws the paused mark and the others from one SVG icon set, not text glyphs", () => {
+        for (const state of [
+            "paused",
+            "failed",
+            "succeeded",
+            "cancelled",
+            "expired",
+            "needsFiles",
+        ] as const) {
+            const { unmount } = render(<StatePill state={state} label={STATE_COPY[state].label} />);
+            const pill = screen.getByTestId("transfer-state-pill");
+            expect(pill.querySelector("svg[data-mark]")).not.toBeNull();
+            expect(pill.textContent).toBe(STATE_COPY[state].label);
+            unmount();
+        }
+    });
+});
+
+describe("TransferActions overflow menu", () => {
+    it("puts the rest in a menu labelled for the row, destructive item in the menu", async () => {
+        const user = userEvent.setup();
+        const cancel = jest.fn();
+        render(
+            <TransferActions
+                actions={[{ key: "go", label: "Go", icon: "resume", onClick: jest.fn() }]}
+                menuLabel="More actions for Scan"
+                menu={[{ label: "Cancel", danger: true, onSelect: cancel }]}
+            />
+        );
+        expect(screen.getAllByRole("button")).toHaveLength(2);
+        screen.getByRole("button", { name: "More actions for Scan" }).focus();
+        await user.keyboard("{Enter}");
+        await user.click(await screen.findByRole("menuitem", { name: "Cancel" }));
+        expect(cancel).toHaveBeenCalled();
+    });
+});
+
 describe("ProgressBar", () => {
     it("is a determinate progressbar with a value, clamped to 0..100", () => {
         render(<ProgressBar value={140} label="Sent" valueText="all" />);
@@ -97,7 +136,7 @@ describe("TransferActions", () => {
                     {
                         key: "no",
                         label: "No",
-                        icon: "cancel",
+                        icon: "dismiss",
                         onClick: go,
                         disabled: true,
                         disabledReason: "Not allowed here.",

@@ -14,16 +14,22 @@ import { getTransferEngine } from "../../../transfers";
 import { itemBytes } from "../../../transfers/store";
 import { TERMINAL_STATES, TransferItem } from "../../../transfers/types";
 import { formatBytes, percentOf } from "../format";
+import type { ContextMenuItem } from "../../orchestration/components/ContextMenu";
 import type { TransferAction } from "./TransferActions";
 import TransferRow from "./TransferRow";
 
 const RUNNING_LIKE = ["preparing", "active", "retrying", "offline", "queued"];
 const INDETERMINATE = ["preparing", "finalizing"];
 
+/**
+ * What a row offers: at most two icon buttons (the state's primary action and, for a finished row,
+ * Dismiss) and an overflow menu with the rest, Cancel last.
+ */
 function actionsFor(item: TransferItem, pickFiles: () => void, pickFolder: () => void) {
     const engine = getTransferEngine();
     const terminal = TERMINAL_STATES.includes(item.state);
     const actions: TransferAction[] = [];
+    const menu: ContextMenuItem[] = [];
     if (RUNNING_LIKE.includes(item.state)) {
         actions.push({
             key: "pause",
@@ -51,31 +57,32 @@ function actionsFor(item: TransferItem, pickFiles: () => void, pickFolder: () =>
             tone: "primary",
             onClick: pickFiles,
         });
-        actions.push({
-            key: "folder",
-            label: "Choose a folder",
-            icon: "folder",
-            onClick: pickFolder,
-        });
+        menu.push({ label: "Choose a folder", onSelect: pickFolder });
     }
     if (item.state === "failed" && item.canResume) {
-        actions.push({
-            key: "finish",
-            label: "Finish without failed files",
-            icon: "finish",
-            onClick: () => void engine.finishWithoutFailed(item.id),
+        menu.push({
+            label: "Finish with the files that landed",
+            onSelect: () => void engine.finishWithoutFailed(item.id),
+        });
+    }
+    for (const file of item.files
+        .filter((entry) => entry.state === "failed" && entry.changed)
+        .slice(0, TRANSFER_ROW_FAILED_FILES_SHOWN)) {
+        menu.push({
+            label: `Upload ${displayPath(file.relativeKey)} again`,
+            disabled: !item.canResume,
+            disabledReason: item.canResume ? undefined : PANEL_COPY.noUploadAgain,
+            onSelect: () => void engine.uploadAgain(item.id, file.relativeKey),
         });
     }
     if (!terminal || (item.state === "failed" && !!item.sessionId)) {
         const blocked = !!item.sessionId && !item.canAbort;
-        actions.push({
-            key: "cancel",
+        menu.push({
             label: "Cancel",
-            icon: "cancel",
-            tone: "danger",
+            danger: true,
             disabled: blocked,
             disabledReason: blocked ? PANEL_COPY.noCancel : undefined,
-            onClick: () => void engine.cancel(item.id),
+            onSelect: () => void engine.cancel(item.id),
         });
     }
     if (terminal) {
@@ -86,7 +93,7 @@ function actionsFor(item: TransferItem, pickFiles: () => void, pickFolder: () =>
             onClick: () => engine.dismiss(item.id),
         });
     }
-    return actions;
+    return { actions, menu };
 }
 
 /** The first file's name, with the rest counted: the row's title when a header already names the target. */
@@ -112,6 +119,12 @@ const UploadRow: React.FC<{ item: TransferItem; grouped?: boolean }> = ({
         : `${formatBytes(done)} of ${formatBytes(total)} · ${PANEL_COPY.fileCount(
               item.files.length
           )}`;
+
+    const rowActions = actionsFor(
+        item,
+        () => input.current?.click(),
+        () => folderInput.current?.click()
+    );
 
     const choose = (event: React.ChangeEvent<HTMLInputElement>) => {
         const chosen = Array.from(event.target.files ?? []);
@@ -140,11 +153,9 @@ const UploadRow: React.FC<{ item: TransferItem; grouped?: boolean }> = ({
                           )}`,
                       }
             }
-            actions={actionsFor(
-                item,
-                () => input.current?.click(),
-                () => folderInput.current?.click()
-            )}
+            actions={rowActions.actions}
+            menu={rowActions.menu}
+            menuName={name}
         >
             {failedFiles.length > 0 && (
                 <div className="flex flex-col gap-1 text-xs text-vams-error">
@@ -155,24 +166,7 @@ const UploadRow: React.FC<{ item: TransferItem; grouped?: boolean }> = ({
                             className="break-words"
                         >
                             {displayPath(file.relativeKey)}:{" "}
-                            {file.error || PANEL_COPY.failedFallback}{" "}
-                            {file.changed && (
-                                <button
-                                    type="button"
-                                    disabled={!item.canResume}
-                                    title={item.canResume ? undefined : PANEL_COPY.noUploadAgain}
-                                    aria-label={`Upload ${displayPath(file.relativeKey)} again`}
-                                    onClick={() =>
-                                        void getTransferEngine().uploadAgain(
-                                            item.id,
-                                            file.relativeKey
-                                        )
-                                    }
-                                    className="font-bold underline text-blue-700 dark:text-blue-300 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded"
-                                >
-                                    Upload again
-                                </button>
-                            )}
+                            {file.error || PANEL_COPY.failedFallback}
                         </div>
                     ))}
                     {failedFiles.length > TRANSFER_ROW_FAILED_FILES_SHOWN && (

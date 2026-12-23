@@ -85,6 +85,8 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
     useEffect(() => {
         if (!open) return;
         const onKey = (event: KeyboardEvent) => {
+            // Escape inside a row's open menu closes the menu only, not the panel.
+            if ((event.target as Element | null)?.closest?.('[role="menu"]')) return;
             if (event.key === "Escape") onClose();
         };
         document.addEventListener("keydown", onKey);

@@ -5,6 +5,7 @@
 
 import React from "react";
 import type { TransferState } from "../../../transfers/types";
+import type { ContextMenuItem } from "../../orchestration/components/ContextMenu";
 import ProgressBar, { ProgressTone } from "./ProgressBar";
 import StatePill from "./StatePill";
 import TransferActions, { TransferAction } from "./TransferActions";
@@ -30,7 +31,12 @@ interface TransferRowProps {
     };
     /** Content between the bar and the caption line, for example the failed files. */
     children?: React.ReactNode;
+    /** At most two icon buttons: the primary action and, when finished, Dismiss. */
     actions: TransferAction[];
+    /** The overflow menu: every other action, Cancel last. */
+    menu?: ContextMenuItem[];
+    /** The name in "More actions for <name>"; the row title when absent. */
+    menuName?: string;
     testId?: string;
 }
 
@@ -48,6 +54,8 @@ const TransferRow: React.FC<TransferRowProps> = ({
     progress,
     children,
     actions,
+    menu,
+    menuName,
     testId = "transfer-row",
 }) => (
     <li
@@ -80,7 +88,11 @@ const TransferRow: React.FC<TransferRowProps> = ({
             >
                 {caption}
             </p>
-            <TransferActions actions={actions} />
+            <TransferActions
+                actions={actions}
+                menu={menu}
+                menuLabel={`More actions for ${menuName ?? title}`}
+            />
         </div>
     </li>
 );

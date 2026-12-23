@@ -551,7 +551,7 @@ describe("SimulationsTab", () => {
         expect(items.map((item) => item.textContent)).toEqual(["Kill"]);
         const kill = screen.getByRole("menuitem", { name: "Kill" });
         expect(kill).not.toHaveAttribute("aria-disabled", "true");
-        expect(kill).toHaveClass("text-red-600");
+        expect(kill).toHaveClass("text-red-700");
         await user.click(kill);
 
         const dialog = screen.getByRole("dialog", { name: "Kill container job" });

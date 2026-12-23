@@ -58,6 +58,23 @@ const STATES = [
     "expired",
 ] as const;
 
+/** The overflow menu of each state, in order (Cancel last, destructive). */
+const MENU_ITEMS: Record<string, string[]> = {
+    queued: ["Cancel"],
+    preparing: ["Cancel"],
+    active: ["Cancel"],
+    retrying: ["Cancel"],
+    paused: ["Cancel"],
+    offline: ["Cancel"],
+    needsFiles: ["Choose a folder", "Cancel"],
+    signInRequired: ["Cancel"],
+    finalizing: ["Cancel"],
+    succeeded: [],
+    failed: ["Finish with the files that landed", "Cancel"],
+    cancelled: [],
+    expired: [],
+};
+
 /** States whose sentence the row shows as a line (the others carry it in the pill tooltip). */
 const NEEDS_USER: readonly string[] = [
     "retrying",
@@ -147,6 +164,21 @@ test.describe("Transfers panel look and feel", () => {
                         await expectTargetSize(buttons.nth(b), 32, `${state} button ${b}`);
                         expect(await buttons.nth(b).getAttribute("aria-label")).toBeTruthy();
                     }
+                    // At most two icon actions; everything else is behind the overflow button.
+                    const icons = row.locator("button:not([data-action=more])");
+                    expect(await icons.count(), `${state} icon buttons`).toBeLessThanOrEqual(2);
+                    const more = row.locator("button[data-action=more]");
+                    expect(await more.count()).toBe(MENU_ITEMS[state].length > 0 ? 1 : 0);
+                    if (MENU_ITEMS[state].length > 0) {
+                        await expect(more).toHaveAttribute(
+                            "aria-label",
+                            /^More actions for Survey scan \d+$/
+                        );
+                    }
+                    // No two different X icons side by side: no circled-X action icon exists.
+                    expect(
+                        await row.locator("button:not([data-action=more]) svg circle").count()
+                    ).toBe(0);
                     // The sentence is a line for the states that need the user, a tooltip otherwise.
                     const pillTitle = await row
                         .getByTestId("transfer-state-pill")
@@ -246,7 +278,7 @@ test.describe("Transfers panel look and feel", () => {
         await expectTextScale(page.getByTestId("transfer-panel").locator("h2"), TYPE.title);
     });
 
-    test("icon buttons are quiet until hover, show a ring on focus, and Cancel turns red only then", async ({
+    test("icon buttons are quiet, show a ring on focus; Cancel is a red menu item", async ({
         page,
     }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
@@ -254,20 +286,95 @@ test.describe("Transfers panel look and feel", () => {
         await page.evaluate(() => (window as any).__harness.seed([{ state: "active" }]));
         await openPanel(page);
         const row = rowFor(page, "active");
-        const cancel = row.getByRole("button", { name: "Cancel" });
-        const quiet = await computed(cancel, ["color", "backgroundColor", "borderTopWidth"]);
+        const pause = row.getByRole("button", { name: "Pause" });
+        const quiet = await computed(pause, ["color", "backgroundColor", "borderTopWidth"]);
         expect(quiet.borderTopWidth).toBe("0px");
         expect(quiet.backgroundColor).toBe("rgba(0, 0, 0, 0)");
-        await cancel.hover();
-        const hovered = await computed(cancel, ["color"]);
-        expect(hovered.color).not.toBe(quiet.color);
-        const [r, g, b] = hovered.color.match(/\d+/g)!.map(Number);
+        await pause.hover();
+        expect((await computed(pause, ["backgroundColor"])).backgroundColor).not.toBe(
+            quiet.backgroundColor
+        );
+        await page.mouse.move(0, 0);
+        await expectVisibleFocus(page, pause);
+        await expect(pause.locator("xpath=..")).toHaveAttribute("title", "Pause");
+
+        // The menu opens by keyboard, is labelled, and Cancel is in the destructive colour.
+        const more = row.getByRole("button", { name: "More actions for Survey scan 1" });
+        await expectVisibleFocus(page, more);
+        await more.press("Enter");
+        const cancel = page.getByRole("menuitem", { name: "Cancel" });
+        await expect(cancel).toBeVisible();
+        const [r, g, b] = (await computed(cancel, ["color"])).color.match(/\d+/g)!.map(Number);
         expect(r).toBeGreaterThan(g + 40);
         expect(r).toBeGreaterThan(b + 40);
-        await page.mouse.move(0, 0);
-        await expectVisibleFocus(page, cancel);
-        // Tooltip on the button.
-        await expect(cancel.locator("xpath=..")).toHaveAttribute("title", "Cancel");
+        await expectNoSeriousA11yViolations(page, "[role=menu]");
+        await page.keyboard.press("Escape");
+        await expect(cancel).toHaveCount(0);
+        await expect(more).toBeFocused();
+    });
+
+    test("the overflow menu of every state holds the expected items", async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await open(page);
+        await page.evaluate(
+            (states) => (window as any).__harness.seed(states.map((state: string) => ({ state }))),
+            [...STATES]
+        );
+        await openPanel(page);
+        for (const state of STATES) {
+            const more = rowFor(page, state).locator("button[data-action=more]");
+            if (MENU_ITEMS[state].length === 0) {
+                await expect(more).toHaveCount(0);
+                continue;
+            }
+            await more.scrollIntoViewIfNeeded();
+            await more.click();
+            await expect(page.getByRole("menu")).toBeVisible();
+            const items = await page.getByRole("menuitem").allTextContents();
+            expect(items, `${state} menu`).toEqual(MENU_ITEMS[state]);
+            await page.keyboard.press("Escape");
+            await expect(page.getByRole("menu")).toHaveCount(0);
+        }
+    });
+
+    test("a changed file offers Upload again in the menu, not as a second button", async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await open(page);
+        await page.evaluate(() =>
+            (window as any).__harness.seed([
+                {
+                    state: "failed",
+                    extra: {
+                        files: [
+                            {
+                                relativeKey: "/scans/changed.laz",
+                                sizeBytes: 100,
+                                lastModified: 1,
+                                state: "failed",
+                                partsDone: 0,
+                                bytesDone: 0,
+                                changed: true,
+                                error: "This file changed since the upload started.",
+                            },
+                        ],
+                    },
+                },
+            ])
+        );
+        const panel = await openPanel(page);
+        const row = rowFor(page, "failed");
+        expect(await row.locator("button:not([data-action=more])").count()).toBeLessThanOrEqual(2);
+        await row.locator("button[data-action=more]").click();
+        const items = await page.getByRole("menuitem").allTextContents();
+        expect(items).toEqual([
+            "Finish with the files that landed",
+            "Upload scans/changed.laz again",
+            "Cancel",
+        ]);
+        await page.keyboard.press("Escape");
+        await expectNoHorizontalOverflow(page, panel);
     });
 
     test("uploads to one target share a header; a single upload has none", async ({ page }) => {
@@ -404,7 +511,8 @@ test.describe("Transfers panel function", () => {
         await openPanel(page);
         const row = page.getByTestId("transfer-row");
         await expect(row).toHaveAttribute("data-transfer-state", /active|preparing/);
-        await row.getByRole("button", { name: "Cancel" }).click();
+        await row.getByRole("button", { name: /^More actions for / }).click();
+        await page.getByRole("menuitem", { name: "Cancel" }).click();
         await expect(row).toHaveAttribute("data-transfer-state", "cancelled");
         await row.getByRole("button", { name: "Dismiss" }).click();
         await expect(page.getByTestId("transfer-empty")).toBeVisible();
@@ -471,6 +579,11 @@ test.describe("Transfers panel function", () => {
         await expect(
             page.getByText("The server does not allow resuming this upload.")
         ).toBeAttached();
+        await page.getByRole("button", { name: /^More actions for / }).click();
+        await expect(page.getByRole("menuitem", { name: "Cancel" })).toHaveAttribute(
+            "aria-disabled",
+            "true"
+        );
     });
 
     test("every finished state offers Dismiss and removes the row", async ({ page }) => {
@@ -491,7 +604,8 @@ test.describe("Transfers panel function", () => {
         await page.evaluate(() => (window as any).__harness.seed([{ state: "needsFiles" }]));
         await openPanel(page);
         await expect(page.getByRole("button", { name: "Choose files" })).toBeVisible();
-        await expect(page.getByRole("button", { name: "Choose a folder" })).toBeVisible();
+        await page.getByRole("button", { name: /^More actions for / }).click();
+        await expect(page.getByRole("menuitem", { name: "Choose a folder" })).toBeVisible();
     });
 
     test("the top-bar button shows the aggregate percent and an attention badge", async ({

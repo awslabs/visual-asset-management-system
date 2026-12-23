@@ -48,12 +48,23 @@ export const PILL_STYLES: Record<TransferState, PillStyle> = {
     },
 };
 
-const GLYPH: Partial<Record<Mark, string>> = {
-    alert: "!",
-    check: "✓",
-    cross: "✕",
-    slash: "⊘",
-    clock: "⏱",
+/** One icon set for every pill: 12 px inline SVGs painted in the pill's own colour. */
+const ICONS: Partial<Record<Mark, React.ReactNode>> = {
+    pause: (
+        <>
+            <rect x="3" y="2" width="2.5" height="8" rx="0.8" />
+            <rect x="6.5" y="2" width="2.5" height="8" rx="0.8" />
+        </>
+    ),
+    alert: <path d="M5.2 2h1.6l-.3 5H5.5L5.2 2zM6 8.2a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8z" />,
+    check: <path d="M2.2 6.3 3.3 5.2l1.7 1.7 3.7-3.7 1.1 1.1L5 9.1 2.2 6.3z" />,
+    cross: <path d="M3 2.1 6 5l3-2.9L9.9 3 7 6l2.9 3L9 9.9 6 7 3 9.9 2.1 9 5 6 2.1 3 3 2.1z" />,
+    slash: (
+        <path d="M6 1.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zm-3 4.5a3 3 0 0 1 4.9-2.3L3.7 7.9A3 3 0 0 1 3 6zm3 3a3 3 0 0 1-1.9-.7l4.2-4.2A3 3 0 0 1 6 9z" />
+    ),
+    clock: (
+        <path d="M6 1.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zm.6 2v2.4l1.7 1-.5.8-2.2-1.3V3.5h1z" />
+    ),
 };
 
 function MarkView({ mark }: { mark: Mark }) {
@@ -73,14 +84,19 @@ function MarkView({ mark }: { mark: Mark }) {
         );
     if (mark === "dot")
         return <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full bg-current" />;
-    if (mark === "pause")
-        return (
-            <span aria-hidden="true" className="inline-flex gap-0.5">
-                <span className="inline-block h-3 w-0.5 bg-current" />
-                <span className="inline-block h-3 w-0.5 bg-current" />
-            </span>
-        );
-    return <span aria-hidden="true">{GLYPH[mark]}</span>;
+    return (
+        <svg
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            fill="currentColor"
+            aria-hidden="true"
+            focusable="false"
+            data-mark={mark}
+        >
+            {ICONS[mark]}
+        </svg>
+    );
 }
 
 interface StatePillProps {
