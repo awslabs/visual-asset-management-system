@@ -71,14 +71,15 @@ archive from the URL route and never prints the URL (the `--verbose` echo shows 
 `cancel_zip_download` and `delete_zip_download` (destructive tier). Command file
 `vamscli/commands/zip_download.py`, helpers `vamscli/utils/zip_downloads.py`.
 
-`bucket` (`list`, `get`, `register`, `update`, `enable`, `disable`, `validate`, `delete`) drives the asset bucket
+`bucket` (`list`, `get`, `register`, `update`, `enable`, `disable`, `validate`, `delete`, `access-policy`) drives the asset bucket
 registration routes. `list` reads `GET /buckets` (every deployment; `--show-inactive` sends `showInactive`, the
 paging and text view shared with `database list-buckets` in `vamscli/utils/bucket_registrations.py`); every
 other command is gated on `FEATURE_RUNTIMEBUCKETS` (`RUNTIME_BUCKETS_DISABLED_MESSAGE`). The API's 400, 404
 and 409 are `InvalidBucketRegistrationError`, `BucketRegistrationNotFoundError` and
 `BucketRegistrationConflictError` with the API's reason; `validate --wait` reads the registration until the run
-ends (`wait_for_bucket_validation`) and exits 1 on `failed`, a replaced run or the timeout. MCP mirrors it as
-`get_bucket` (read) and `register_bucket`, `update_bucket`, `validate_bucket` and `delete_bucket` (destructive
+ends (`wait_for_bucket_validation`) and exits 1 on `failed`, a replaced run or the timeout; `access-policy`
+prints the generated bucket policy, key-policy statements, EventBridge entry and CORS rule
+(`GET /buckets/{bucketId}/accessPolicy`). MCP mirrors it as `get_bucket` and `get_bucket_access_policy` (read) and `register_bucket`, `update_bucket`, `validate_bucket` and `delete_bucket` (destructive
 tier). Command file `vamscli/commands/bucket.py`.
 
 The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations). See [Add-on Commands and MCP Tools](#add-on-commands-and-mcp-tools).

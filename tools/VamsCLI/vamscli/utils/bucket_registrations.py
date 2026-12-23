@@ -7,6 +7,7 @@ app.assetBuckets.runtimeRegistration.enabled is true. Every state shown here is 
 returned: the CLI never decides whether a registration may be read, changed or enabled.
 """
 
+import json
 import time
 from typing import Any, Callable, Dict, List, Optional
 
@@ -228,6 +229,45 @@ def format_bucket_detail(bucket: Dict[str, Any]) -> str:
     lines.extend(bucket_lines(bucket, indent="  ", detailed=True))
     lines.append("Validation:")
     lines.extend(validation_lines(bucket.get('validation'), indent="  "))
+    return '\n'.join(lines)
+
+
+def _json_block(value: Any, indent: str) -> List[str]:
+    return [indent + line for line in json.dumps(value, indent=2).splitlines()]
+
+
+def format_bucket_access_policy(data: Dict[str, Any]) -> str:
+    """The text view of GET /buckets/{bucketId}/accessPolicy: each document in full, so it can be copied, with
+    the steps that apply it and the notes. `--json-output` gives the same answer as JSON."""
+    location = f"{data.get('bucketName', '')}/{(data.get('baseAssetsPrefix') or '/').lstrip('/')}"
+    lines = [f"Access policy for {location} ({data.get('bucketRegion', '-')}), bucket ID {data.get('bucketId', '-')}",
+             "", "Bucket policy:"]
+    fits = "fits" if data.get('bucketPolicyFits') else "does NOT fit"
+    lines.append(f"  {data.get('bucketPolicySizeBytes', '?')} of {data.get('bucketPolicySizeLimitBytes', '?')} bytes "
+                 f"({fits} the bucket policy limit on its own; the bucket's other statements count too). "
+                 f"Statement ids start with {data.get('statementIdPrefix', 'Vams')}.")
+    lines.extend(_json_block(data.get('bucketPolicy') or {}, "  "))
+    lines.extend(f"  - {step}" for step in data.get('bucketPolicySteps') or [])
+    lines.extend(["", "Key policy statements:"])
+    key_statements = data.get('keyPolicyStatements') or []
+    if key_statements:
+        lines.extend(_json_block(key_statements, "  "))
+        lines.extend(f"  - {step}" for step in data.get('keyPolicySteps') or [])
+    else:
+        lines.append("  none (the registration names no customer managed key)")
+    event_bridge = data.get('eventBridge') or {}
+    lines.extend(["", "Amazon EventBridge:"])
+    lines.extend(_json_block(event_bridge.get('notificationConfigurationEntry') or {}, "  "))
+    lines.extend(f"  - {step}" for step in event_bridge.get('steps') or [])
+    cors = data.get('cors') or {}
+    lines.extend(["", "CORS rule:"])
+    if cors.get('corsRule'):
+        lines.extend(_json_block(cors['corsRule'], "  "))
+    lines.extend(f"  - {step}" for step in cors.get('steps') or [])
+    notes = data.get('notes') or []
+    if notes:
+        lines.extend(["", "Notes:"])
+        lines.extend(f"  - {note}" for note in notes)
     return '\n'.join(lines)
 
 

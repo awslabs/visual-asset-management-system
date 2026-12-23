@@ -5,16 +5,16 @@ title: Bucket Commands
 
 # Bucket Commands
 
-List the Amazon S3 bucket registrations of a deployment, and register, change, validate, enable, disable and delete the buckets an administrator adds at run time. A database stores its assets in one registration (its `defaultBucketId`).
+List the Amazon S3 bucket registrations of a deployment, and register, change, set up, validate, enable, disable and delete the buckets an administrator adds at run time. A database stores its assets in one registration (its `defaultBucketId`).
 
 A registration comes from one of two places: the deployment configuration (`source` `static`, `app.assetBuckets`), which these commands only read, or a registration made at run time (`source` `runtime`). Registering at run time needs `app.assetBuckets.runtimeRegistration.enabled` set to `true` (see the [configuration reference](../../deployment/configuration-reference.md)). The CLI reads the deployment's feature switch `RUNTIMEBUCKETS` at sign-in (`vamscli auth login`): when it is missing, every `bucket` command except `bucket list` prints `Run-time bucket registration is not enabled on this deployment (app.assetBuckets.runtimeRegistration.enabled is false)` and sends no request. Sign in again after an administrator turns the setting on.
 
-The API decides every permission. Each command needs its route grant and the registration's `bucket` permission (`GET` to see it, `PUT` to change or validate it, `DELETE` to delete it). A registration your role may not read answers `Bucket not found`, the same as one that does not exist; one it may read but not change answers `Permission Denied` with the API's reason. See [Bucket configurations](../../api/databases.md#bucket-configurations) in the API reference.
+The API decides every permission. Each command needs its route grant and the registration's `bucket` permission (`GET` to see it, `PUT` to change or validate it or read its access policy, `DELETE` to delete it). A registration your role may not read answers `Bucket not found`, the same as one that does not exist; one it may read but not change answers `Permission Denied` with the API's reason. See [Bucket configurations](../../api/databases.md#bucket-configurations) in the API reference.
 
 A run-time registration moves through these states:
 
 1. `bucket register` adds it as `pending`: no database can use it yet.
-2. Set up the bucket (bucket policy, key policy for a customer managed key, Amazon EventBridge notifications, CORS), then run `bucket validate --wait` until every check passes. See [External Amazon S3 bucket setup](../../deployment/external-s3-setup.md#validating-a-bucket-registered-at-run-time).
+2. Set up the bucket with what `bucket access-policy` prints (bucket policy, key policy for a customer managed key, Amazon EventBridge notifications, CORS), then run `bucket validate --wait` until every check passes. See [External Amazon S3 bucket setup](../../deployment/external-s3-setup.md#validating-a-bucket-registered-at-run-time).
 3. `bucket enable` turns it `active`. Databases can now be put on it.
 4. `bucket disable` turns it `disabled`, and `bucket enable` turns it back on.
 5. `bucket delete` deletes a `pending` or `disabled` registration: one that was never active is **removed**; one that was active is **disconnected** (kept, so its databases and assets still resolve).
@@ -42,7 +42,7 @@ vamscli bucket list [OPTIONS]
 | `--show-inactive`  | Flag    | No       | List every registration your role may read, whatever its status: also `pending`, `disabled` and `disconnected` ones |
 | `--json-output`    | Flag    | No       | Output raw JSON response                                                                                            |
 
-Without `--show-inactive` only `active` registrations are listed. The paging works as for [`database list-buckets`](database.md#database-list-buckets), which lists the same rows; `bucket list` adds the fallback database (`defaultSyncDatabaseId`), whether synced objects are tagged, the description, the times a registration was registered, first enabled, adopted by the deployment or disconnected, and its latest change (`transitions`). Each row also shows its KMS key (`KMS Key:`, `bucketKmsKeyArn`) and, on a second row of a location, the row it duplicates (`Duplicate Of:`, `duplicateOfBucketId`). `--json-output` also carries what a delete would do (`deleteAction`: `remove` or `disconnect`) and your role's allowed actions on the row (`permissions`: `update`, `validate`, `delete`), which the API decides and still checks on each request. This command works whether or not run-time registration is on.
+Without `--show-inactive` only `active` registrations are listed. The paging works as for [`database list-buckets`](database.md#database-list-buckets), which lists the same rows; `bucket list` adds the fallback database (`defaultSyncDatabaseId`), whether synced objects are tagged, the description, the times a registration was registered, first enabled, adopted by the deployment or disconnected, and its latest change (`transitions`). Each row also shows its KMS key (`KMS Key:`, `bucketKmsKeyArn`) and, on a second row of a location, the row it duplicates (`Duplicate Of:`, `duplicateOfBucketId`). `--json-output` also carries what a delete would do (`deleteAction`: `remove` or `disconnect`) and your role's allowed actions on the row (`permissions`: `update`, `validate`, `accessPolicy`, `delete`), which the API decides and still checks on each request. This command works whether or not run-time registration is on.
 
 ```bash
 vamscli bucket list
@@ -97,7 +97,7 @@ vamscli bucket register [OPTIONS]
 | `--description`                                          | TEXT   | No       | At most 256 characters                                                                                                            |
 | `--json-output`                                          | Flag   | No       | Output raw JSON response                                                                                                          |
 
-An option you leave out is not sent, so the API's default applies. The new registration is `pending`; the output lists the next steps and the `bucket validate` and `bucket enable` commands to run. When the same bucket and prefix were registered before and left (an entry removed from `app.assetBuckets`, or a run-time registration deleted after it was active), the registration comes back instead, with its `bucketId`, layout, databases and assets: the output says `This location was registered before; it keeps its ID, layout and assets.` (`revived: true` in `--json-output`).
+An option you leave out is not sent, so the API's default applies. The new registration is `pending`; the output lists the next steps and the `bucket access-policy`, `bucket validate` and `bucket enable` commands to run (`--json-output` also carries the generated access as `accessPolicy`). When the same bucket and prefix were registered before and left (an entry removed from `app.assetBuckets`, or a run-time registration deleted after it was active), the registration comes back instead, with its `bucketId`, layout, databases and assets: the output says `This location was registered before; it keeps its ID, layout and assets.` (`revived: true` in `--json-output`).
 
 The API refuses a prefix that equals, contains or sits inside another registration of the same bucket, a location of the deployment configuration, a Region, key or fallback database it does not allow, and a bucket VAMS keeps other data in (`Bucket registration refused: <reason>`), and a location already registered at run time (`Bucket registration conflict: This bucket and prefix are already registered`).
 
@@ -137,6 +137,28 @@ Give at least one setting. The bucket name, prefix, Region and layout never chan
 ```bash
 vamscli bucket update -b a1b2c3d4-e5f6-7890-abcd-ef1234567890 --default-sync-database-id other-db
 vamscli bucket update -b a1b2c3d4-e5f6-7890-abcd-ef1234567890 --no-auto-create-assets --json-output
+```
+
+---
+
+## bucket access-policy
+
+Show what a run-time registration's bucket needs so the deployment's roles can use it.
+
+```bash
+vamscli bucket access-policy [OPTIONS]
+```
+
+| Option              | Type | Required | Description                   |
+| ------------------- | ---- | -------- | ----------------------------- |
+| `-b`, `--bucket-id` | TEXT | Yes      | The registration's `bucketId` |
+| `--json-output`     | Flag | No       | Output raw JSON response      |
+
+Prints, each in full so it can be copied, the generated bucket policy (statement ids start with `Vams`, so they merge into the bucket's existing policy), its size against the 20 KB bucket policy limit, the key-policy statements for a registration with a customer managed key, the Amazon EventBridge entry, the CORS rule for the web app's origin, the commands that apply each, and notes on what the policy leaves open. Needs `PUT` on the registration's `bucket` object; a role that may only read registrations answers `Permission Denied`. A registration of the deployment configuration answers `Bucket registration refused` (its access comes from the deployment). How to apply and merge the statements: [The generated access policy](../../deployment/external-s3-setup.md#the-generated-access-policy).
+
+```bash
+vamscli bucket access-policy -b a1b2c3d4-e5f6-7890-abcd-ef1234567890
+vamscli bucket access-policy -b a1b2c3d4-e5f6-7890-abcd-ef1234567890 --json-output
 ```
 
 ---

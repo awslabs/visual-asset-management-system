@@ -575,11 +575,69 @@ class TestRequestsSent:
             assert heading in result.output and str(error) in result.output
 
 
+ACCESS_POLICY = {
+    "bucketId": BUCKET_ID, "bucketName": "site-scans", "baseAssetsPrefix": "projects/", "bucketRegion": "us-east-1",
+    "statementIdPrefix": "Vams",
+    "bucketPolicy": {"Version": "2012-10-17", "Statement": [
+        {"Sid": "VamsReadObjects0a1b2c3d", "Effect": "Allow", "Principal": "*", "Action": "s3:GetObject",
+         "Resource": "arn:aws:s3:::site-scans/projects/*"}]},
+    "bucketPolicyStatementIds": ["VamsReadObjects0a1b2c3d"], "bucketPolicySizeBytes": 2944,
+    "bucketPolicySizeLimitBytes": 20480, "bucketPolicyFits": True,
+    "bucketPolicySteps": ["Read the bucket policy: aws s3api get-bucket-policy --bucket site-scans"],
+    "keyPolicyStatements": [], "keyPolicySteps": [],
+    "eventBridge": {"notificationConfigurationEntry": {"EventBridgeConfiguration": {}},
+                    "steps": ["Read the bucket's current notification configuration"]},
+    "cors": {"corsRule": {"ID": "VamsWebApp0a1b2c3d", "AllowedOrigins": ["https://web.example.com"],
+                          "AllowedMethods": ["GET", "PUT", "HEAD"]}, "steps": ["Add the rule below"]},
+    "notes": ["Listing in-progress multipart uploads cannot be limited to a prefix"],
+}
+
+
+class TestAccessPolicy:
+    def test_prints_every_document_with_its_steps_and_notes(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks("bucket") as mocks:
+            mocks["api_client"].get_bucket_access_policy.return_value = ACCESS_POLICY
+            result = _invoke(cli_runner, "access-policy", "-b", BUCKET_ID)
+            assert result.exit_code == 0, result.output
+            mocks["api_client"].get_bucket_access_policy.assert_called_with(BUCKET_ID)
+            for text in ("Access policy for site-scans/projects/ (us-east-1)", "2944 of 20480 bytes (fits",
+                         '"Sid": "VamsReadObjects0a1b2c3d"', "aws s3api get-bucket-policy",
+                         "none (the registration names no customer managed key)", '"EventBridgeConfiguration": {}',
+                         '"https://web.example.com"', "Listing in-progress multipart uploads"):
+                assert text in result.output, text
+
+    def test_json_output_is_the_api_answer(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks("bucket") as mocks:
+            mocks["api_client"].get_bucket_access_policy.return_value = ACCESS_POLICY
+            result = _invoke(cli_runner, "access-policy", "-b", BUCKET_ID, "--json-output")
+            assert result.exit_code == 0, result.output
+            assert json.loads(result.stdout) == ACCESS_POLICY
+
+    def test_key_policy_statements_and_an_oversized_policy_are_shown(self, cli_runner, generic_command_mocks):
+        answer = dict(ACCESS_POLICY, bucketPolicyFits=False, bucketPolicySizeBytes=21000,
+                      keyPolicyStatements=[{"Sid": "VamsKeyRead0a1b2c3d", "Action": "kms:Decrypt"}],
+                      keyPolicySteps=["Read the key policy"], cors={"corsRule": None, "steps": ["No web app"]})
+        with generic_command_mocks("bucket") as mocks:
+            mocks["api_client"].get_bucket_access_policy.return_value = answer
+            result = _invoke(cli_runner, "access-policy", "-b", BUCKET_ID)
+            assert result.exit_code == 0, result.output
+            assert "does NOT fit" in result.output and '"Sid": "VamsKeyRead0a1b2c3d"' in result.output
+            assert "Read the key policy" in result.output and "No web app" in result.output
+
+    def test_not_found_names_the_listing(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks("bucket") as mocks:
+            mocks["api_client"].get_bucket_access_policy.side_effect = BucketRegistrationNotFoundError(
+                f"Bucket not found: '{BUCKET_ID}'")
+            result = _invoke(cli_runner, "access-policy", "-b", BUCKET_ID)
+            assert result.exit_code == 1
+            assert "vamscli bucket list --show-inactive" in result.output
+
+
 class TestFeatureGate:
     @pytest.mark.parametrize("argv", [
         ["get", "-b", BUCKET_ID], REGISTER, ["update", "-b", BUCKET_ID, "--description", "d"],
         ["enable", "-b", BUCKET_ID], ["disable", "-b", BUCKET_ID], ["validate", "-b", BUCKET_ID],
-        ["delete", "-b", BUCKET_ID, "--confirm"],
+        ["delete", "-b", BUCKET_ID, "--confirm"], ["access-policy", "-b", BUCKET_ID],
     ])
     def test_the_registration_commands_need_the_switch(self, cli_runner, generic_command_mocks, argv):
         with generic_command_mocks("bucket") as mocks:

@@ -1,7 +1,8 @@
 """Asset bucket registration commands for VamsCLI.
 
 `bucket list` reads GET /buckets, which every deployment has. The other commands use the registration
-routes (POST /buckets/register, GET/PUT/DELETE /buckets/{bucketId}, POST /buckets/{bucketId}/validate),
+routes (POST /buckets/register, GET/PUT/DELETE /buckets/{bucketId}, POST /buckets/{bucketId}/validate,
+GET /buckets/{bucketId}/accessPolicy),
 which exist only when app.assetBuckets.runtimeRegistration.enabled is true (the RUNTIMEBUCKETS feature
 switch). The API decides every permission: a role it refuses gets its 403 or 404 answer as sent.
 """
@@ -24,6 +25,7 @@ from ..utils.api_client import APIClient
 from ..utils.bucket_registrations import (
     bucket_lines,
     collect_bucket_listing,
+    format_bucket_access_policy,
     format_bucket_detail,
     format_bucket_listing,
     listing_params,
@@ -160,6 +162,38 @@ def get_registration(ctx: click.Context, bucket_id: str, json_output: bool):
     return result
 
 
+@bucket.command('access-policy')
+@click.option('-b', '--bucket-id', required=True, help=_BUCKET_ID_HELP)
+@click.option('--json-output', is_flag=True, help='Output raw JSON response')
+@click.pass_context
+@requires_setup_and_auth
+@requires_feature(FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE)
+def access_policy(ctx: click.Context, bucket_id: str, json_output: bool):
+    """
+    Show what a run-time registration's bucket needs so this deployment can use it.
+
+    Prints the generated bucket policy statements (their ids start with
+    Vams, so they can be merged into the bucket's policy), the key-policy
+    statements for a customer managed key, the Amazon EventBridge step and
+    the CORS rule, each with the commands that apply it. Apply them, then
+    run 'vamscli bucket validate'. Needs permission to change the
+    registration.
+
+    Examples:
+        vamscli bucket access-policy -b a1b2c3d4-e5f6-7890-abcd-ef1234567890
+        vamscli bucket access-policy -b a1b2c3d4-e5f6-7890-abcd-ef1234567890 --json-output
+    """
+    # Setup/auth already validated by decorator
+    api_client = _api_client(ctx)
+    output_status(f"Retrieving the access policy of bucket registration '{bucket_id}'...", json_output)
+    try:
+        result = api_client.get_bucket_access_policy(bucket_id)
+    except BucketRegistrationError as e:
+        _fail(e, json_output)
+    output_result(result, json_output, cli_formatter=format_bucket_access_policy)
+    return result
+
+
 @bucket.command('register')
 @click.option('--bucket-name', required=True, help='The Amazon S3 bucket of the deployment account')
 @click.option('--bucket-region', required=True,
@@ -239,8 +273,9 @@ def register(ctx: click.Context, bucket_name: str, bucket_region: str, default_s
             lines.extend(f"  {number}. {step}" for number, step in enumerate(steps, 1))
         bucket_id = (data.get('bucket') or {}).get('bucketId')
         if bucket_id:
-            lines.append(f"With the CLI: 'vamscli bucket validate -b {bucket_id} --wait', then "
-                         f"'vamscli bucket enable -b {bucket_id}'.")
+            lines.append(f"With the CLI: 'vamscli bucket access-policy -b {bucket_id}' for the bucket policy, "
+                         f"key policy, EventBridge and CORS settings, then 'vamscli bucket validate -b "
+                         f"{bucket_id} --wait' and 'vamscli bucket enable -b {bucket_id}'.")
         return '\n'.join(lines)
 
     output_result(result, json_output, cli_formatter=format_register)

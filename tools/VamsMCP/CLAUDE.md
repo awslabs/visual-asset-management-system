@@ -265,7 +265,8 @@ asymmetry other callers rely on):
    `delete_bucket`) are destructive tier, register and validate included: they change which Amazon S3
    locations VAMS reads, writes and syncs, and a validation writes and removes a test object in the
    bucket. Each opens with `_require_runtime_buckets()` (the `RUNTIMEBUCKETS` switch, as the CLI's
-   `bucket` commands) and is checked with `get_bucket` (`_CORE_OUTCOME_CHECKS`); the read `get_bucket`
+   `bucket` commands) and is checked with `get_bucket` (`_CORE_OUTCOME_CHECKS`); the reads `get_bucket`
+   and `get_bucket_access_policy` (the generated bucket policy, key policy, EventBridge and CORS settings)
    may be auto-approved.
 
     **A required-true request field is not a confirmation to re-expose.**
@@ -444,8 +445,8 @@ asymmetry other callers rely on):
     within 32,000), and the 25 compliance tools (`COMPLIANCE_TOOLS`, the `compliance` tool set) together
     within 18,700. The four audit tools (the opt-in `audit` set) keep a total of their own, within 4,000
     (`MAX_AUDIT_TOTAL_CHARS`), outside the core total. The asset bucket registration tools
-    (`BUCKET_REGISTRATION_TOOLS`: `get_bucket`, `register_bucket`, `update_bucket`, `validate_bucket`,
-    `delete_bucket`) keep one too, within 700 (`MAX_BUCKET_REGISTRATION_TOTAL_CHARS`), outside the core
+    (`BUCKET_REGISTRATION_TOOLS`: `get_bucket`, `get_bucket_access_policy`, `register_bucket`, `update_bucket`,
+    `validate_bucket`, `delete_bucket`) keep one too, within 700 (`MAX_BUCKET_REGISTRATION_TOTAL_CHARS`), outside the core
     total, so they take no room from the other core tools. Before
     adding text, cut text. Many older
     contract tests pin phrases in docstrings; keep the phrase, shorten around it. A release that

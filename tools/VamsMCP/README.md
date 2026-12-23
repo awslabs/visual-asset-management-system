@@ -233,6 +233,7 @@ secrets** — just the command:
                 "get_database",
                 "list_buckets",
                 "get_bucket",
+                "get_bucket_access_policy",
                 "list_assets",
                 "get_asset",
                 "list_asset_files",
@@ -314,7 +315,7 @@ call it, or why none does, or that it is not exposed yet.
 ### Read / search (always available)
 
 `vams_status`, `list_features`, `list_allowed_api_routes`, `list_api_routes`,
-`list_constraint_permission_objects`, `list_databases`, `get_database`, `list_buckets`, `get_bucket`,
+`list_constraint_permission_objects`, `list_databases`, `get_database`, `list_buckets`, `get_bucket`, `get_bucket_access_policy`,
 `list_assets`, `get_asset`, `list_asset_files`, `get_file_info`, `get_file_metadata`,
 `get_asset_metadata`, `get_database_metadata`, `list_asset_versions`, `get_asset_version`,
 `get_asset_history`, `get_asset_links`, `get_asset_link_metadata`, `export_asset`,
@@ -665,6 +666,13 @@ validation run (`state` `running`, `passed` or `failed`, each check with its res
 and `current`, false once the settings changed after the run). It needs run-time bucket
 registration on the deployment (the `RUNTIMEBUCKETS` feature switch; without it the tool answers
 that the feature is off and sends nothing). `Bucket not found` also means the role may not read it.
+
+`get_bucket_access_policy` reads what a run-time registration's bucket needs so the deployment's roles
+reach it (`GET /buckets/{bucketId}/accessPolicy`): the generated bucket policy (statement ids start with
+`Vams`, to merge into the bucket's policy) with its size against the 20 KB limit, the key-policy
+statements for a customer managed key, the Amazon EventBridge step, the CORS rule, the commands that
+apply each, and notes. It needs the same switch, and permission to change the registration (a role that
+may only read registrations is refused).
 
 `search_nlp` is the natural-language search: the query is embedded with the
 deployment's Amazon Bedrock model and ranked against the vector index, with or

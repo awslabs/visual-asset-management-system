@@ -81,6 +81,9 @@ BUCKET_STATUS_ACTIVE = "active"
 API_BUCKETS_REGISTER = "/buckets/register"
 API_BUCKET_BY_ID = "/buckets/{bucketId}"
 API_BUCKET_VALIDATE = "/buckets/{bucketId}/validate"
+# The bucket policy, key-policy statements, EventBridge step and CORS rule a run-time registration needs
+# (`bucket access-policy`; the route needs bucket PUT on the registration).
+API_BUCKET_ACCESS_POLICY = "/buckets/{bucketId}/accessPolicy"
 # The status values PUT /buckets/{bucketId} accepts (`bucket enable` / `bucket disable`).
 BUCKET_STATUS_DISABLED = "disabled"
 # The `state` of a registration's latest validation run (GET /buckets/{bucketId} `validation`).

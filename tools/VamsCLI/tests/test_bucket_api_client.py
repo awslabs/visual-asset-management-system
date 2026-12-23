@@ -59,6 +59,7 @@ CALLS = [
     ("update_bucket", (BUCKET_ID, {"status": "active"}), "PUT", f"/buckets/{BUCKET_ID}", {"status": "active"}),
     ("validate_bucket", (BUCKET_ID,), "POST", f"/buckets/{BUCKET_ID}/validate", None),
     ("delete_bucket", (BUCKET_ID,), "DELETE", f"/buckets/{BUCKET_ID}", None),
+    ("get_bucket_access_policy", (BUCKET_ID,), "GET", f"/buckets/{BUCKET_ID}/accessPolicy", None),
 ]
 IDS = [c[0] for c in CALLS]
 
@@ -80,6 +81,7 @@ def test_the_paths_are_the_constants_of_the_registered_routes():
     assert constants.API_BUCKETS_REGISTER == "/buckets/register"
     assert constants.API_BUCKET_BY_ID == "/buckets/{bucketId}"
     assert constants.API_BUCKET_VALIDATE == "/buckets/{bucketId}/validate"
+    assert constants.API_BUCKET_ACCESS_POLICY == "/buckets/{bucketId}/accessPolicy"
 
 
 def test_a_bucket_id_stays_one_path_segment(monkeypatch):

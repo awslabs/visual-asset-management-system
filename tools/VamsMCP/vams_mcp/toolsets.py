@@ -136,6 +136,7 @@ ADMIN: FrozenSet[str] = frozenset(
         "get_database",
         "list_buckets",
         "get_bucket",
+        "get_bucket_access_policy",
         "register_bucket",
         "update_bucket",
         "validate_bucket",

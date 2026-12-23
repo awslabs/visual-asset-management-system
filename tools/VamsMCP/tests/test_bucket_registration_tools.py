@@ -1,4 +1,5 @@
-"""The asset bucket registration tools (#1735) on the read side: `get_bucket`, `list_buckets(show_inactive)`
+"""The asset bucket registration tools (#1735) on the read side: `get_bucket`, `get_bucket_access_policy`,
+`list_buckets(show_inactive)`
 and the RUNTIMEBUCKETS pre-flight every bucket registration tool opens with."""
 
 from unittest.mock import MagicMock
@@ -38,6 +39,30 @@ def test_get_bucket_returns_the_registration_with_its_validation(switched_on):
     switched_on.api.get_bucket.assert_called_once_with(BUCKET_ID)
 
 
+def test_get_bucket_access_policy_returns_the_generated_access(switched_on):
+    answer = {"bucketId": BUCKET_ID, "bucketPolicy": {"Statement": [{"Sid": "VamsReadObjects0a1b2c3d"}]},
+              "keyPolicyStatements": [], "eventBridge": {}, "cors": {"corsRule": None}, "notes": []}
+    switched_on.api.get_bucket_access_policy.return_value = answer
+    assert server.get_bucket_access_policy(BUCKET_ID) == answer
+    switched_on.api.get_bucket_access_policy.assert_called_once_with(BUCKET_ID)
+
+
+def test_the_access_policy_refused_for_a_read_only_role_is_answered_as_data(switched_on):
+    from vamscli.utils.exceptions import PermissionDeniedError
+
+    switched_on.api.get_bucket_access_policy.side_effect = PermissionDeniedError("Not Authorized")
+    result = server.get_bucket_access_policy(BUCKET_ID)
+    assert "Not Authorized" in result["error"]
+
+
+def test_get_bucket_access_policy_is_in_every_tool_set_that_holds_get_bucket():
+    from vams_mcp import toolsets
+
+    holding = [name for name, tools in toolsets.TOOLSETS.items() if "get_bucket" in tools]
+    assert holding == ["admin"]
+    assert "get_bucket_access_policy" in toolsets.TOOLSETS["admin"]
+
+
 def test_a_bucket_the_role_cannot_read_is_answered_as_data(switched_on):
     from vamscli.utils.exceptions import BucketRegistrationNotFoundError
 
@@ -52,10 +77,12 @@ def test_without_the_switch_the_tools_answer_the_clis_sentence_and_send_nothing(
 
     client = _client({"AUTHPROVIDER_COGNITO"})
     monkeypatch.setattr(server, "CLIENT", client)
-    result = server.get_bucket(BUCKET_ID)
-    assert result["error"] == RUNTIME_BUCKETS_DISABLED_MESSAGE
-    assert result["error_type"] == "FeatureDisabledError"
-    client.api.get_bucket.assert_not_called()
+    for tool, api in ((server.get_bucket, client.api.get_bucket),
+                      (server.get_bucket_access_policy, client.api.get_bucket_access_policy)):
+        result = tool(BUCKET_ID)
+        assert result["error"] == RUNTIME_BUCKETS_DISABLED_MESSAGE
+        assert result["error_type"] == "FeatureDisabledError"
+        api.assert_not_called()
 
 
 def test_an_unread_feature_list_lets_the_api_answer(monkeypatch):

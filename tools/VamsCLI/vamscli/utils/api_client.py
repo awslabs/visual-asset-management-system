@@ -441,7 +441,7 @@ from ..constants import (
     API_ARCHIVE_FILE, API_UNARCHIVE_FILE, API_DELETE_ASSET_PREVIEW, 
     API_DELETE_AUXILIARY_PREVIEW, API_DELETE_FILE, API_REVERT_FILE_VERSION, API_SET_PRIMARY_FILE,
     API_ARCHIVE_ASSET, API_UNARCHIVE_ASSET, API_DELETE_ASSET, API_DOWNLOAD_ASSET, API_ASSET_EXPORT, API_GET_ASSET_HISTORY, API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS,
-    API_BUCKETS_REGISTER, API_BUCKET_BY_ID, API_BUCKET_VALIDATE,
+    API_BUCKETS_REGISTER, API_BUCKET_BY_ID, API_BUCKET_VALIDATE, API_BUCKET_ACCESS_POLICY,
     API_TAGS, API_TAG_DELETE, API_TAG_TYPES, API_TAG_TYPE_DELETE,
     API_CREATE_ASSET_VERSION, API_REVERT_ASSET_VERSION, API_GET_ASSET_VERSIONS, API_GET_ASSET_VERSION,
     API_ASSET_VERSION_BY_ID, API_ASSET_VERSION_ARCHIVE, API_ASSET_VERSION_UNARCHIVE,
@@ -2452,6 +2452,41 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except Exception as e:
             raise APIError(f"Failed to start bucket validation: {e}")
+
+    def get_bucket_access_policy(self, bucket_id: str) -> Dict[str, Any]:
+        """
+        Get what a run-time registration's bucket needs so the deployment's roles reach it
+        (GET /buckets/{bucketId}/accessPolicy).
+
+        Args:
+            bucket_id: The registration's bucketId
+
+        Returns:
+            `bucketPolicy` (the generated statements, ids starting with `Vams`), its size and the 20 KB limit,
+            `keyPolicyStatements` (for a customer managed key), `eventBridge`, `cors`, the `*Steps` that apply
+            them and `notes`
+
+        Raises:
+            BucketRegistrationNotFoundError: No such registration, or the role may not read it (404)
+            InvalidBucketRegistrationError: A registration of the deployment configuration (400)
+            APIError: When the API call fails (a 403 is PermissionDeniedError: the role may not change it)
+        """
+        try:
+            endpoint = route_path(API_BUCKET_ACCESS_POLICY, bucketId=bucket_id)
+            response = self.get(endpoint, include_auth=True, raise_http_errors=True)
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            mapped = _bucket_registration_error(e, bucket_id)
+            if mapped is not None:
+                raise mapped
+            raise _generic_api_error(e, "Failed to get the bucket access policy: ")
+
+        except GlobalInfrastructureError:
+            raise
+
+        except Exception as e:
+            raise APIError(f"Failed to get the bucket access policy: {e}")
 
     def delete_bucket(self, bucket_id: str) -> Dict[str, Any]:
         """

@@ -29,6 +29,7 @@ TOOLS = {
     "get_database": ("get_database",),
     "list_buckets": ("list_buckets",),
     "get_bucket": ("get_bucket",),
+    "get_bucket_access_policy": ("get_bucket_access_policy",),
     "register_bucket": ("register_bucket",),
     "update_bucket": ("update_bucket",),
     "validate_bucket": ("validate_bucket",),

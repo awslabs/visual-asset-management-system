@@ -53,11 +53,12 @@ COMPLIANCE_TOOLS = {
 # part of `all`), core tools with a total of their own, so they take no room from the other core tools.
 MAX_AUDIT_TOTAL_CHARS = 4000
 AUDIT_TOOLS = {"vams_audit_groups", "vams_audit_search", "vams_audit_results", "vams_audit_stop"}
-# The asset bucket registration tools (#1735; `vams_mcp/server.py` get_bucket and the destructive
+# The asset bucket registration tools (#1735; `vams_mcp/server.py` get_bucket, get_bucket_access_policy and the destructive
 # register/update/validate/delete): administrator tools (the `admin` tool set) with a total of their own,
 # as the compliance tools have, so they take no room from the other core tools.
 MAX_BUCKET_REGISTRATION_TOTAL_CHARS = 700
-BUCKET_REGISTRATION_TOOLS = {"get_bucket", "register_bucket", "update_bucket", "validate_bucket", "delete_bucket"}
+BUCKET_REGISTRATION_TOOLS = {"get_bucket", "get_bucket_access_policy", "register_bucket", "update_bucket",
+                             "validate_bucket", "delete_bucket"}
 # The only tools allowed past MAX_DESCRIPTION_CHARS, each with its own ceiling and the reason. Keep
 # this list short: a long description is read on every session by every connected agent.
 DESCRIPTION_EXCEPTIONS = {

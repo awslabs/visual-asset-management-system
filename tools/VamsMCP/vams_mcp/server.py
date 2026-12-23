@@ -1010,6 +1010,14 @@ def get_bucket(bucket_id: str) -> Dict[str, Any]:
     return CLIENT.api.get_bucket(bucket_id)
 
 
+@mcp.tool(title="Get asset bucket access policy", annotations=READ)
+@tool_result
+def get_bucket_access_policy(bucket_id: str) -> Dict[str, Any]:
+    """Use to get the bucket policy, key policy, EventBridge and CORS settings a run-time bucket needs."""
+    _require_runtime_buckets()
+    return CLIENT.api.get_bucket_access_policy(bucket_id)
+
+
 @mcp.tool(title="List assets", annotations=READ)
 @tool_result
 def list_assets(
