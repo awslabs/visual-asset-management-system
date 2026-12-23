@@ -357,6 +357,15 @@ backend/
 │   │   │                                           #   /buckets/register, GET/PUT/DELETE /buckets/{bucketId}, POST .../validate;
 │   │   │                                           #   Tier 2 `bucket` per row, one 404 for missing or unreadable, configuration
 │   │   │                                           #   rows read-only; models/buckets.py. GET /buckets stays in databaseService
+│   │   │                                           #   validate starts bucketValidation (async invoke); a failed start is
+│   │   │                                           #   written failed (check `start`) and audited, the route answers 202
+│   │   ├── buckets/bucketValidation.py             # validation run of a run-time registration (ApiBuilder3, async, 15 min,
+│   │   │                                           #   concurrency 2): spec-6 checks in order, fixed reasons, ExpectedBucketOwner
+│   │   │                                           #   on every S3 call; test object only after ownerAndRegion, layout and
+│   │   │                                           #   location pass, removed (every version and marker) in a finally;
+│   │   │                                           #   canary role (no policy, no access tag) must be refused; waits <=90 s
+│   │   │                                           #   for validation.probeCreated; result on every run-time row of the
+│   │   │                                           #   location, conditional on validation.runId; audit bucketValidationRun
 │   │   ├── buckets/crPopulateS3AssetBucketsTable.py # deploy-time custom resource (storage stack): writes the
 │   │   │                                           #   configured registration rows (matching, merge write, retire,
 │   │   │                                           #   overlap and non-empty guards); was inline Python in the construct;

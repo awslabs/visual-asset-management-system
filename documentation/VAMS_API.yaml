@@ -2075,7 +2075,7 @@ paths:
     /buckets/{bucketId}/validate:
         post:
             summary: "Request a validation run of a bucket registered at run time."
-            description: "Needs GET and PUT on the registration's `bucket` object. Records a validation run of the registration's current settings and answers 202 with its runId; GET /buckets/{bucketId} shows the run's state and checks. A second request while a run is in progress answers 409."
+            description: "Needs GET and PUT on the registration's `bucket` object. Starts a validation run of the registration's current settings (asynchronous, up to about two minutes) and answers 202 with its runId; GET /buckets/{bucketId} shows the run's state, startedAt, finishedAt and checks. The checks, in order: ownerAndRegion, versioning, encryption, notPublic, layout, probeReadWrite, prefixScope, canaryDenied, events, cors, location and accessLogging (advisory: warn does not fail the run). A second request while a run started in the last 15 minutes is running answers 409; a newer run replaces an older one. A run that could not be started is failed at once with the one check start. Enabling needs a passed run of the current settings that finished in the last 24 hours."
             responses:
                 "202":
                     description: "Accepted"
@@ -20151,11 +20151,13 @@ components:
                     description: "false when the registration's settings changed after the run, so the run no longer enables it."
                 checks:
                     type: array
+                    description: "The checks of the run in the order they ran, each with a fixed reason. A run that stopped on an error has the one check run; a run that could not be started the one check start."
                     items:
                         type: object
                         properties:
                             check:
                                 type: string
+                                enum: [ownerAndRegion, versioning, encryption, notPublic, layout, probeReadWrite, prefixScope, canaryDenied, events, cors, location, accessLogging, run, start]
                             result:
                                 type: string
                                 enum: [pass, fail, warn]

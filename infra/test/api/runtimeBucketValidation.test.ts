@@ -205,6 +205,9 @@ describe.each(cells)("switch on (%s)", (cell, name, mutate) => {
         const tags = tagsOf(canary);
         expect(tags["vams:assetBucketsRead"]).toBeUndefined();
         expect(tags["vams:assetBucketsWrite"]).toBeUndefined();
+        // It keeps the stack tag every core role carries, so a policy that admits the stack's roles by
+        // that tag alone (without the access tags) is caught too.
+        expect(tags["vams:stackname"]).toBeDefined();
     });
 
     test("the bucket service invokes that one function and is given its name", () => {

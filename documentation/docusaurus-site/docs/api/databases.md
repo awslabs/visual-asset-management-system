@@ -295,7 +295,26 @@ Changes a run-time registration. Needs `GET` and `PUT` on its `bucket` object. S
 POST /buckets/{bucketId}/validate
 ```
 
-Needs `GET` and `PUT` on the registration's `bucket` object. Records a validation run of the registration's current settings and answers `202` with `message`, `bucketId` and `runId`; `GET /buckets/{bucketId}` shows the run's state and checks. A second request while a run is in progress answers `409`.
+Needs `GET` and `PUT` on the registration's `bucket` object. Starts a validation run of the registration's current settings and answers `202` with `message`, `bucketId` and `runId`. The run takes up to about two minutes; `GET /buckets/{bucketId}` shows its `state` (`running`, then `passed` or `failed`), `startedAt`, `finishedAt` and `checks`, each `{check, result, reason}` with `result` `pass`, `fail` or `warn` and a fixed reason. A second request while a run started in the last 15 minutes is `running` answers `409`; a newer run replaces an older one, whose result is then not written. A run that could not be started is `failed` at once with the one check `start`, and a new run can be requested straight away. Enabling the registration needs a `passed` run of its current settings that finished in the last 24 hours.
+
+The checks, in the order they run (what each failed check means and how to fix it: [External Amazon S3 bucket setup](../deployment/external-s3-setup.md#validating-a-bucket-registered-at-run-time)):
+
+| Check            | Passes when                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ownerAndRegion` | The bucket belongs to the deployment account and is in the registration's `bucketRegion`                                                         |
+| `versioning`     | Versioning is `Enabled`                                                                                                                          |
+| `encryption`     | Default encryption is set; with `bucketKmsKeyArn`, it is SSE-KMS with that key                                                                   |
+| `notPublic`      | The bucket policy does not make the bucket public                                                                                                |
+| `layout`         | The registration was given an `assetLayout`, was brought back with its stored layout, or its prefix holds no object version and no delete marker |
+| `probeReadWrite` | A test object `<prefix>.vams-validation/<runId>` is written, read back and listed, and every version and delete marker of it is removed          |
+| `prefixScope`    | A list under a prefix outside the registration is refused (a whole-bucket registration passes)                                                   |
+| `canaryDenied`   | A role of the account with no permissions and none of the deployment's access tags is refused when it reads the test object                      |
+| `events`         | The bucket sends events to Amazon EventBridge and the test object's event reaches VAMS within 90 seconds                                         |
+| `cors`           | A CORS rule allows the web app's origin for `GET`, `PUT` and `HEAD` and exposes `ETag` (a deployment with no web app passes)                     |
+| `location`       | No other registration overlaps the bucket and prefix, it is not in the deployment configuration, and it is not a bucket VAMS keeps other data in |
+| `accessLogging`  | Server access logging is on. Advisory: `warn` when it is off, which does not fail the run                                                        |
+
+The run writes a test object only after `ownerAndRegion`, `layout` and `location` passed, and removes it whatever a later check does. Every Amazon S3 call names the deployment account as the expected bucket owner. The run is audited as `bucketValidationRun`, on behalf of the user who requested it.
 
 ### Delete a registration
 
