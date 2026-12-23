@@ -20165,8 +20165,8 @@ components:
                 skipFailed: {type: boolean}
                 cancelledReason:
                     type: string
-                    enum: [userCancelled, assetRemoved]
-                    description: "Present only on a CANCELLED session: userCancelled when the requester cancelled it, assetRemoved when its asset was archived or permanently deleted. Absent on every other status, and on a session cancelled before the reason was recorded."
+                    enum: [userCancelled]
+                    description: "Present only on a CANCELLED session the requester cancelled (userCancelled). Absent on every other status and on a session cancelled before the reason was recorded. A session whose asset was archived or permanently deleted is cancelled too, but its GET answers 404 like a missing session."
                 counters:
                     type: object
                     description: "Advisory per-state counters (uploaded, done, failed, skipped files); the finaliser reconciles them by counting file items."
