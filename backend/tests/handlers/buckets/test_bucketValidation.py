@@ -911,6 +911,24 @@ class TestCanaryWrite:
 
 
 @pytest.mark.unit
+class TestReasonsNameNoRoute:
+    """The reasons are shown to people in the web report and the CLI: none names an internal API route; a
+    reason that points somewhere names the Access policy panel and the vamscli command."""
+
+    def test_no_fixed_reason_names_an_api_route(self):
+        reasons = {name: value for name, value in vars(validation).items()
+                   if name.isupper() and isinstance(value, str) and " " in value}
+        assert "POLICY_MISSING" in reasons and "POLICY_DENIED" in reasons
+        for name, reason in reasons.items():
+            for marker in ("GET /", "PUT /", "POST /", "DELETE /", "/buckets/", "{bucketId}"):
+                assert marker not in reason, (name, reason)
+
+    def test_the_bucket_policy_reasons_point_to_the_access_policy(self):
+        for reason in (validation.POLICY_MISSING, validation.POLICY_DENIED):
+            assert "Access policy in Bucket Management" in reason and "vamscli bucket access-policy" in reason
+
+
+@pytest.mark.unit
 class TestBucketPolicyAdvisory:
     """Check 12: a warning when the bucket policy does not hold the generated statements, never a failure."""
 

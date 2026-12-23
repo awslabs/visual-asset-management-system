@@ -66,7 +66,7 @@ vamscli bucket get [OPTIONS]
 | `-b`, `--bucket-id` | TEXT | Yes      | The registration's `bucketId` (from `bucket list --show-inactive`) |
 | `--json-output`     | Flag | No       | Output raw JSON response                                           |
 
-The validation part shows the run ID, its state (`running`, `passed` or `failed`), when it started and finished, and each check with its result (`✓` pass, `✗` fail, `!` warn) and reason. `Current: No` means the registration's settings changed after the run, so the run no longer enables it. The output also shows `KMS Key:` and, on a second row of a location, `Duplicate Of:`; `--json-output` carries `deleteAction` and `permissions` as in `bucket list`. Works for registrations of both sources.
+The validation part shows the run ID, its state (`running`, `passed` or `failed`), when it started and finished, and each check by its name and id, as in `✓ Owner and Region (ownerAndRegion): pass`, with its result (`✓` pass, `✗` fail, `!` warn) and reason. `Current: No` means the registration's settings changed after the run, so the run no longer enables it. The output also shows `KMS Key:` and, on a second row of a location, `Duplicate Of:`; `--json-output` carries `deleteAction` and `permissions` as in `bucket list`. Works for registrations of both sources.
 
 ```bash
 vamscli bucket get -b a1b2c3d4-e5f6-7890-abcd-ef1234567890

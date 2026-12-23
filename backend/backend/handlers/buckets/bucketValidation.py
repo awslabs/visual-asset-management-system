@@ -208,9 +208,10 @@ LOGGING_OFF = "Server access logging is off"
 LOGGING_DENIED = "The server access logging setting could not be read"
 POLICY_PASS = "The bucket policy holds every statement VAMS generates for this registration"
 POLICY_MISSING = ("The bucket policy does not hold every statement VAMS generates for this registration; compare "
-                  "it with GET /buckets/{bucketId}/accessPolicy")
-POLICY_DENIED = ("The bucket policy could not be read; the generated statements let this deployment read it "
-                 "(GET /buckets/{bucketId}/accessPolicy)")
+                  "it with the registration's access policy (Access policy in Bucket Management, or vamscli "
+                  "bucket access-policy)")
+POLICY_DENIED = ("The bucket policy could not be read; apply the registration's access policy (Access policy in "
+                 "Bucket Management, or vamscli bucket access-policy), whose statements let this deployment read it")
 POLICY_UNKNOWN = "The statements VAMS generates for this registration could not be built"
 CANARY_WRITE_FAIL = ("The bucket policy or the key policy lets a role of this account without the deployment's "
                      "access tags write under the prefix")

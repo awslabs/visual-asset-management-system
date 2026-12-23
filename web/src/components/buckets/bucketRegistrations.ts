@@ -489,6 +489,7 @@ const CHECK_LABELS: Record<string, string> = {
     cors: "CORS",
     location: "Location",
     accessLogging: "Access logging",
+    bucketPolicy: "Bucket policy",
 };
 
 /** A check's name as the report shows it; an id the page does not know is shown as it is. */

@@ -271,8 +271,8 @@ class TestLifecycleAgainstTheFakeApi:
         result = _invoke(cli_runner, "validate", "-b", bucket_id, "--wait")
         assert result.exit_code == 0, result.output
         assert "passed" in result.output
-        assert "✓ ownerAndRegion: pass" in result.output
-        assert "! accessLogging: warn - Server access logging is off" in result.output
+        assert "✓ Owner and Region (ownerAndRegion): pass" in result.output
+        assert "! Access logging (accessLogging): warn - Server access logging is off" in result.output
 
         assert _invoke(cli_runner, "enable", "-b", bucket_id).exit_code == 0
         assert _invoke(cli_runner, "disable", "-b", bucket_id).exit_code == 0
@@ -385,7 +385,7 @@ class TestLifecycleAgainstTheFakeApi:
         deployment.rows[bucket_id]["validation"] = None
         result = _invoke(cli_runner, "validate", "-b", bucket_id, "--wait")
         assert result.exit_code == 1
-        assert "✗ versioning: fail - Versioning is not enabled" in result.output
+        assert "✗ Versioning (versioning): fail - Versioning is not enabled" in result.output
         assert "Fix every failed check" in result.output
 
     def test_a_wait_that_runs_out_exits_1_and_names_the_run(self, cli_runner, deployment):
@@ -687,3 +687,25 @@ class TestWaitHelper:
             bucket_registrations.wait_for_bucket_validation(
                 client, BUCKET_ID, "r1", 8, sleep=slept.append, clock=lambda: next(clock))
         assert slept == [5]
+
+
+class TestCheckNames:
+    """The text output names each check as the web report does, with its id; no check is shown by its
+    raw id alone."""
+
+    CHECK_IDS = ["ownerAndRegion", "versioning", "encryption", "notPublic", "layout", "probeReadWrite",
+                 "prefixScope", "canaryDenied", "events", "cors", "location", "accessLogging", "bucketPolicy"]
+
+    def test_every_check_the_api_runs_has_a_name(self):
+        for check_id in self.CHECK_IDS + ["start"]:
+            assert check_id in bucket_registrations.CHECK_LABELS, check_id
+
+    def test_the_bucket_policy_check_is_shown_by_its_name(self):
+        lines = bucket_registrations.validation_lines({"runId": "r1", "state": "passed", "checks": [
+            {"check": "bucketPolicy", "result": "warn", "reason": "The bucket policy could not be read"}]})
+        assert "    ! Bucket policy (bucketPolicy): warn - The bucket policy could not be read" in lines
+
+    def test_an_unknown_check_is_shown_by_its_id(self):
+        lines = bucket_registrations.validation_lines({"runId": "r1", "state": "failed", "checks": [
+            {"check": "newCheck", "result": "fail"}]})
+        assert "    ✗ newCheck: fail" in lines

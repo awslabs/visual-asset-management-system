@@ -192,6 +192,32 @@ def format_bucket_listing(data: Dict[str, Any], detailed: bool = False) -> str:
 
 _RESULT_MARKS = {"pass": "✓", "fail": "✗", "warn": "!"}
 
+# A check's name as the text output shows it, with its id (the JSON output and the docs use the id). The web
+# report uses the same names; an id the CLI does not know is shown as it is.
+CHECK_LABELS = {
+    "start": "Run start",
+    "ownerAndRegion": "Owner and Region",
+    "versioning": "Versioning",
+    "encryption": "Encryption",
+    "notPublic": "Not public",
+    "layout": "Layout",
+    "probeReadWrite": "Read and write test",
+    "prefixScope": "Prefix scope",
+    "canaryDenied": "Untagged role refused",
+    "events": "Events",
+    "cors": "CORS",
+    "location": "Location",
+    "accessLogging": "Access logging",
+    "bucketPolicy": "Bucket policy",
+}
+
+
+def check_name(check_id: Any) -> str:
+    """`<label> (<id>)` for a check the CLI knows, else the id."""
+    check_id = str(check_id) if check_id is not None else "?"
+    label = CHECK_LABELS.get(check_id)
+    return f"{label} ({check_id})" if label else check_id
+
 
 def validation_lines(validation: Optional[Dict[str, Any]], indent: str = "  ") -> List[str]:
     """The text lines of a registration's latest validation run (`validation`), checks in run order."""
@@ -216,7 +242,7 @@ def validation_lines(validation: Optional[Dict[str, Any]], indent: str = "  ") -
             continue
         result = check.get('result', '?')
         mark = _RESULT_MARKS.get(result, "?")
-        text = f"{indent}  {mark} {check.get('check', '?')}: {result}"
+        text = f"{indent}  {mark} {check_name(check.get('check'))}: {result}"
         if check.get('reason'):
             text += f" - {check.get('reason')}"
         lines.append(text)

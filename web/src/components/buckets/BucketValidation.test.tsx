@@ -50,6 +50,7 @@ const passed = {
     checks: [
         { check: "versioning", result: "pass", reason: null },
         { check: "accessLogging", result: "warn", reason: "Server access logging is off" },
+        { check: "bucketPolicy", result: "pass", reason: null },
     ],
 };
 
@@ -137,6 +138,9 @@ describe("ValidationPanel", () => {
         render(<ValidationPanel run={run()} />);
         expect(screen.getByText("Versioning")).toBeInTheDocument();
         expect(screen.getByText("Access logging")).toBeInTheDocument();
+        // Every check the API runs has a label; no raw id is shown.
+        expect(screen.getByText("Bucket policy")).toBeInTheDocument();
+        expect(screen.queryByText("bucketPolicy")).not.toBeInTheDocument();
         expect(screen.getByText("Server access logging is off")).toBeInTheDocument();
         expect(screen.getByText("Warning")).toBeInTheDocument();
         expect(screen.queryByTestId("validation-stale")).not.toBeInTheDocument();
