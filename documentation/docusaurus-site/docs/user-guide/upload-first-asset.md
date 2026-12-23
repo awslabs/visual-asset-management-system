@@ -239,8 +239,8 @@ If the page says **Close your other VAMS tabs**, another VAMS tab from an older 
 
 **Resume** and **Cancel** are available only when the server allows them for your role and the upload; a disabled button shows why. An upload keeps its place for the session's lifetime (7 days by default). If your role cannot use upload sessions, or the deployment does not have them, the wizard uploads as before and the files appear in the progress view of the page.
 
-:::note[Asset Ingestion stays on the direct upload]
-The Asset Ingestion page (create an asset and upload its file in one call, `/ingest-asset`) does not use the transfer queue in v2.8.0. It uploads directly and shows its own progress on the page, so keep that page open until it finishes. Resumable uploads for it are planned in [#2998](https://github.com/awslabs/visual-asset-management-system/issues/2998).
+:::note[Asset Ingestion uses the transfer queue]
+When upload sessions are on, the Asset Ingestion page (create an asset and upload its file in one step) first creates the asset, then hands the file to the transfer queue, so the upload resumes after a reload and shows in the transfers panel. If the upload is cancelled or expires, or the queue cannot take the file, the asset page shows an **Upload incomplete** warning; add the missing files from the File Manager. Without upload sessions the page uploads directly and shows its own progress, so keep it open until it finishes. The `/ingest-asset` API route is unchanged for API, CLI and connector callers.
 :::
 
 ---

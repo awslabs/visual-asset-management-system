@@ -29,6 +29,7 @@ import { StatusMessageProvider } from "../common/StatusMessage";
 import ErrorBoundary from "../common/ErrorBoundary";
 import AssetDetailsPane from "./AssetDetailsPane";
 import TabbedContainer from "./TabbedContainer";
+import UploadIncompleteAlert from "./UploadIncompleteAlert";
 import AssetDeleteModal from "../modals/AssetDeleteModal";
 import AssetUnarchiveModal from "../modals/AssetUnarchiveModal";
 import { UpdateAsset } from "../createupdate/UpdateAsset";
@@ -429,6 +430,13 @@ export default function ViewAsset() {
                                     >
                                         {BUCKET_DISCONNECTED_REASON}
                                     </Alert>
+                                )}
+
+                                {assetLoaded && !showApiError && !isArchived && (
+                                    <UploadIncompleteAlert
+                                        databaseId={databaseId || ""}
+                                        assetId={assetId || ""}
+                                    />
                                 )}
 
                                 {/* Asset Header - only shown on error, otherwise asset name is in the details
