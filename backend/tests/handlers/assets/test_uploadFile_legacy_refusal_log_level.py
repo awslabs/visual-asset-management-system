@@ -84,21 +84,24 @@ def run(monkeypatch):
 class TestRefusedFileTypeLogLevel:
     def test_a_refused_file_type_is_logged_at_warning_and_not_at_error(self, run, monkeypatch):
         call, log = run
-        monkeypatch.setattr(_uploadFile, "validateUnallowedFileExtensionAndContentType", lambda key, ctype: False)
+        # common.s3 is a stub in this module's harness, so the blocklist lookup is supplied here
+        monkeypatch.setattr(_uploadFile, "unallowedFileExtension",
+                            lambda key: ".exe" if key.endswith(".exe") else "")
 
-        response = call("/tool.exe")
+        response = call("tool.exe")
 
-        assert response["statusCode"] == 400
-        message = json.loads(response["body"])["message"]
-        assert message == "VAMS General Error: Files contain an unsupported file extension"
+        assert response["statusCode"] == 400, log.calls
+        body = json.loads(response["body"])
+        assert body["message"].startswith("VAMS General Error: Files contain an unsupported file extension: 1 file uses .exe")
+        # The refused file is named by its position, and the refusal offers no key
+        assert body["refusedFileIndexes"] == [0]
+        assert "tool.exe" not in body["message"]
         levels = [level for level, _ in log.calls]
         assert "warning" in levels, log.calls
         assert "error" not in levels, log.calls
 
     def test_another_vams_error_is_still_logged_at_error(self, run, monkeypatch):
         call, log = run
-        monkeypatch.setattr(_uploadFile, "validateUnallowedFileExtensionAndContentType", lambda key, ctype: True)
-
         def refuse(*args, **kwargs):
             raise _uploadFile.VAMSGeneralErrorResponse("Something else went wrong")
 
