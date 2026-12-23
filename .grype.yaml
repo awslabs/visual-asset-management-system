@@ -59,6 +59,12 @@ ignore:
     - { vulnerability: CVE-2026-111182, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1893" }
     - { vulnerability: CVE-2026-111186, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4404; reviewBy 2027-01-15; #1893" }
     - { vulnerability: CVE-2026-120506, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4406; reviewBy 2027-01-15; #1893" }
+    # The same three advisories under their GitHub ids, which grype reports as separate matches. Each rule
+    #   below has its CVE twin's scope, allowlist entry, reason and review date: GHSA-8w9h-qcf8-jg86 is
+    #   CVE-2026-111182, GHSA-gxwc-9pfr-x84p is CVE-2026-111186 and GHSA-x24x-6cph-g679 is CVE-2026-120506.
+    - { vulnerability: GHSA-8w9h-qcf8-jg86, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1893" }
+    - { vulnerability: GHSA-gxwc-9pfr-x84p, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4404; reviewBy 2027-01-15; #1893" }
+    - { vulnerability: GHSA-x24x-6cph-g679, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4406; reviewBy 2027-01-15; #1893" }
 
     # torch 2.7.1+cu128 (1 High)
     # reason: torch 2.7.1 is the version the Blender agent image installs today. #1726 locks the
@@ -276,6 +282,9 @@ ignore:
     #   entry is removed when the image moves to a fixed release.
     # reviewBy: 2027-01-15. Tracking: #1909.
     - { vulnerability: CVE-2026-111182, package: { name: orjson, version: "3.10.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1909" }
+    # The same advisory under its GitHub id, GHSA-8w9h-qcf8-jg86 (CVE-2026-111182), which grype reports as a
+    #   separate match. The rule below has its CVE twin's scope, allowlist entry, reason and review date.
+    - { vulnerability: GHSA-8w9h-qcf8-jg86, package: { name: orjson, version: "3.10.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1909" }
 
     # pymongo 4.6.3 (2 High)
     # reason: pymongo 4.6.3 is the version the SAM 3D image's lock holds: the resolution of the image's
