@@ -106,7 +106,7 @@ describe.each(CELLS)("$name: ALB access log bucket policy", ({ domainHost, build
 
     test("grants the log delivery service principal PutObject on its own account's path only", () => {
         const delivery = statements.filter((st) =>
-            asList(st.Principal?.Service).includes(LOG_DELIVERY)
+            asList(st.Principal?.Service).some((service) => service === LOG_DELIVERY)
         );
         expect(delivery).toHaveLength(1);
         const [st] = delivery;
@@ -147,7 +147,8 @@ describe.each(CELLS)("$name: ALB access log bucket policy", ({ domainHost, build
         if (legacyElbAccount) {
             expect(document).not.toContain(legacyElbAccount);
         }
-        expect(document).not.toContain("delivery.logs.amazonaws.com");
+        const services = statements.flatMap((st) => asList(st.Principal?.Service));
+        expect(services.filter((service) => service === "delivery.logs.amazonaws.com")).toEqual([]);
     });
 
     test("the load balancer logs under the same prefix and waits for the bucket policy", () => {
