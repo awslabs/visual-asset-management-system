@@ -128,7 +128,7 @@ describe("rowActionStates", () => {
 });
 
 describe("historyLine", () => {
-    it("joins the timestamps the API answered, oldest first (spec 3.7)", () => {
+    it("joins the timestamps the API answered, oldest first", () => {
         expect(
             historyLine(
                 staticRow({

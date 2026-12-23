@@ -4,7 +4,7 @@
  */
 
 /**
- * #1735 (D22): the Bucket Management page is mounted and linked on every deployment, under
+ * #1735: the Bucket Management page is mounted and linked on every deployment, under
  * "Admin - Data", and the web-route check decides who sees it. Only its actions carry the
  * RUNTIMEBUCKETS switch, so neither the route nor the link carries a restriction.
  */

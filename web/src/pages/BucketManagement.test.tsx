@@ -4,7 +4,7 @@
  */
 
 /**
- * Bucket Management (#1735, spec 13, D22). The page lists every registration GET /buckets answers
+ * Bucket Management (#1735). The page lists every registration GET /buckets answers
  * with showInactive=true. Without the RUNTIMEBUCKETS switch it is read-only and says so; with it the
  * register wizard and the row actions appear, each offered from the switch, the API's route listing
  * and the row's state, and hidden only by a per-row decision the API sent. A refusal (403, 409)

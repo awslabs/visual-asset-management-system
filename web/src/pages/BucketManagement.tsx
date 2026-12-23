@@ -79,7 +79,7 @@ const STATUS_OPTIONS: SelectProps.Option[] = [
 const breakAnywhere: React.CSSProperties = { overflowWrap: "anywhere" };
 
 /**
- * Bucket Management (spec 13, D22): every bucket registration the role may read, from the deployment
+ * Bucket Management: every bucket registration the role may read, from the deployment
  * configuration and added at run time, with the run-time registration actions. The list shows on
  * every deployment; without the RUNTIMEBUCKETS switch it is read-only and says so. Each action is
  * offered from the switch, the API's route listing and the row's state as the API answered it, and

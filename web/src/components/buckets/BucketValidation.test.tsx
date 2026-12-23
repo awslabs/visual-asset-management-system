@@ -4,7 +4,7 @@
  */
 
 /**
- * The validation report and the run the page starts (#1735, spec 6 and 13): a run is read again
+ * The validation report and the run the page starts (#1735): a run is read again
  * until it is passed or failed, a newer run replaced it, or the bound passed; the report shows each
  * check with the API's result and fixed reason. Edit sends only the changed settings and Disable
  * shows the API's refusal.

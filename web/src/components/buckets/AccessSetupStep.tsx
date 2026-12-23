@@ -82,7 +82,7 @@ const CodeBlock: React.FC<{ text: string; copyLabel: string; testId: string }> =
 
 /**
  * The bucket policy and key-policy statement panel. The generated statements come from
- * `GET /buckets/{bucketId}/accessPolicy`, which is not built yet (work package 1.3): until then the
+ * `GET /buckets/{bucketId}/accessPolicy`, which is not built yet: until then the
  * panel points to the setup guide and shows no policy text of its own. This is the seam that route
  * fills; it takes the registration so the fetch can be added here without changing the step.
  */
@@ -121,7 +121,7 @@ export interface AccessSetupStepProps {
 
 /**
  * The register wizard's access-setup step: what the bucket owner sets on the bucket before the
- * validation run (spec 13): the bucket and key policy, EventBridge notifications and the CORS rule.
+ * validation run: the bucket and key policy, EventBridge notifications and the CORS rule.
  */
 const AccessSetupStep: React.FC<AccessSetupStepProps> = ({ bucket, revived, origin }) => (
     <SpaceBetween size="l">
@@ -143,10 +143,11 @@ const AccessSetupStep: React.FC<AccessSetupStepProps> = ({ bucket, revived, orig
         >
             <SpaceBetween size="s">
                 <Box variant="p">
-                    Turn on Amazon EventBridge for the bucket in the Amazon S3 console (the bucket&apos;s
-                    Properties tab, Amazon EventBridge section), or with this command. The command
-                    replaces the bucket&apos;s notification configuration; when the bucket already sends
-                    other notifications, add <code>EventBridgeConfiguration</code> to them instead.
+                    Turn on Amazon EventBridge for the bucket in the Amazon S3 console (the
+                    bucket&apos;s Properties tab, Amazon EventBridge section), or with this command.
+                    The command replaces the bucket&apos;s notification configuration; when the
+                    bucket already sends other notifications, add{" "}
+                    <code>EventBridgeConfiguration</code> to them instead.
                 </Box>
                 <CodeBlock
                     text={eventBridgeCommand(bucket.bucketName)}
@@ -168,7 +169,8 @@ const AccessSetupStep: React.FC<AccessSetupStepProps> = ({ bucket, revived, orig
             <SpaceBetween size="s">
                 <Box variant="p">
                     Apply this CORS configuration to the bucket (Permissions, Cross-origin resource
-                    sharing). It allows this web app&apos;s origin and exposes the headers VAMS reads.
+                    sharing). It allows this web app&apos;s origin and exposes the headers VAMS
+                    reads.
                 </Box>
                 <CodeBlock text={corsRule(origin)} copyLabel="Copy CORS rule" testId="cors-rule" />
             </SpaceBetween>

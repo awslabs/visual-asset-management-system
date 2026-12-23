@@ -43,6 +43,8 @@ All notable changes to this project will be documented in this file. See [standa
     -   Note: buckets in the deployment configuration stay read-only to these routes.
 -   **CLI** New `vamscli bucket` command group: `list` (`--show-inactive`), `get`, `register`, `update`, `enable`, `disable`, `validate` (`--wait` follows the run and prints its checks) and `delete` (says whether the registration was removed or disconnected); `database list-buckets` gains `--show-inactive` ([#1735](https://github.com/awslabs/visual-asset-management-system/issues/1735))
 -   **MCP** New `get_bucket` read tool and `register_bucket`, `update_bucket`, `validate_bucket` and `delete_bucket` destructive-tier tools for run-time bucket registrations; `list_buckets` gains `show_inactive` ([#1735](https://github.com/awslabs/visual-asset-management-system/issues/1735))
+-   **Web** New **Bucket Management** page (`#/buckets`, Admin - Data) lists every bucket registration the role may read, with its source, status, layout, fallback database and history; with run-time registration on it registers a bucket in a wizard (details, access setup, validation report, enable) and edits, validates, enables, disables and deletes run-time registrations ([#1735](https://github.com/awslabs/visual-asset-management-system/issues/1735))
+    -   Note: Without `app.assetBuckets.runtimeRegistration.enabled` the page is read-only; the database bucket picker marks a bucket added at run time and its layout ([#1735](https://github.com/awslabs/visual-asset-management-system/issues/1735))
 
 ### Bug Fixes
 

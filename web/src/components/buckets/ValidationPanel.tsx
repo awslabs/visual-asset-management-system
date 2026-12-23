@@ -41,7 +41,7 @@ export interface ValidationPanelProps {
 
 /**
  * The validation report of one registration: the latest run's state and its checks, each with the
- * result and the fixed reason the API gives, and the button that starts a run (spec 6, 13). The page
+ * result and the fixed reason the API gives, and the button that starts a run. The page
  * reads the report from the API only; it judges no check itself.
  */
 const ValidationPanel: React.FC<ValidationPanelProps> = ({ run, runDisabledReason }) => {

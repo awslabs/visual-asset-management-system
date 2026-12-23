@@ -56,7 +56,7 @@ The **Databases** page displays all databases you have access to in a searchable
 
 **Create Database** is disabled, with the reason shown on hover or focus, unless the user's role may call `POST /database`. **Edit** and **Delete Selected** appear only to users whose role may call `PUT /database/{databaseId}` and `DELETE /database/{databaseId}`. A role that may only list databases, such as one built from the Compliance Admin template, sees the list with its **Compliance** links. The editor reads the bucket list (`GET /buckets`, an administrator route) only when it opens. A database name opens the database's assets page when the role may call the route that page lists from (`POST /search`, or `GET /database/{databaseId}/assets` in a deployment without OpenSearch); otherwise it opens the database's compliance page, or is not a link when that page is not allowed either. The **Metadata** link appears only when the role may call `GET /database/{databaseId}/metadata`. On the compliance pages the same rule applies: the database name in the database compliance page's breadcrumb opens the database's assets page only when the role may call the route that page lists from, and an asset name on the database compliance, Quarantine and Audit Log pages opens the asset's page only when the role may call `GET /database/{databaseId}/assets/{assetId}`; otherwise each is plain text.
 
-The **Default Bucket and Prefix** field lists the buckets the API returns for the user's role (a `bucket` permission). With none, the field says no bucket is available to the role. On **Edit**, a database whose bucket the role does not list shows that bucket's name and prefix as the current bucket; saving keeps it.
+The **Default Bucket and Prefix** field lists the buckets the API returns for the user's role (a `bucket` permission). A bucket an administrator added at run time (see [Bucket Management Page](#bucket-management-page)) is listed once it is enabled, marked "(added at run time, layout ...)" with its asset layout. With none, the field says no bucket is available to the role. On **Edit**, a database whose bucket the role does not list shows that bucket's name and prefix as the current bucket; saving keeps it.
 
 ### Database Properties
 
@@ -229,6 +229,23 @@ When the deployment enables Download as Zip, the **My Download Queue** page (`#/
 
 ---
 
+## Bucket Management Page
+
+The **Bucket Management** page (`#/buckets`, in **Admin - Data**) lists every Amazon S3 bucket and prefix the deployment keeps assets in that your role may read: those of the deployment configuration and those added at run time, whatever their status. The seeded `admin` role opens it; other roles need a web route permission for `/buckets`. Each row shows the bucket, prefix, Region, source (**Deployment configuration** or **Added at run time**), status (**Active**, **Pending**, **Disabled** or **Disconnected**), asset layout, fallback database, whether it is the VAMS default bucket, whether it uses Transfer Acceleration, its KMS key, a note when it is a second record of the same location, and a one-line history such as "Added at run time on 2027-01-05, adopted by the deployment on 2027-02-01". The search box finds rows by bucket, prefix, ID, Region, fallback database or description, the source and status filters narrow the list, and the refresh button reloads it. The API pages the list; the search, the filters and column sorting apply to the page shown.
+
+When run-time bucket registration is off for the deployment (`app.assetBuckets.runtimeRegistration.enabled` is `false`, the default), the page says it is read-only and offers no action. Buckets of the deployment configuration are always read-only here and show "Defined in the deployment configuration"; you change them in the configuration and deploy.
+
+With run-time registration on, **Register bucket** opens a wizard:
+
+1. **Details**: the bucket name, prefix (`/` is the whole bucket), Region, layout, fallback database, KMS key, the direct-write settings and a description. **Next** registers the bucket as **Pending**. When the same bucket and prefix were registered before (a configuration entry that was removed, or a run-time registration that was deleted after it was enabled), the registration comes back and the page says "This location was registered before; it keeps its ID, layout and assets".
+2. **Access setup**: what the bucket needs before validation: a bucket policy (and, with a customer managed key, a key-policy statement) for this deployment's roles, described in [External Amazon S3 bucket setup](../deployment/external-s3-setup.md); the command that turns on Amazon EventBridge notifications; and the CORS rule with this web app's origin, each with a copy button.
+3. **Validate**: **Run validation** checks the bucket and shows each check with its result and reason until the run finishes (up to about two minutes). [Validating a bucket registered at run time](../deployment/external-s3-setup.md#validating-a-bucket-registered-at-run-time) explains each check and its fix.
+4. **Enable**: **Enable bucket** needs a run of the current settings that passed in the last 24 hours. **Finish later** leaves the bucket pending in the list.
+
+The actions menu of a run-time row offers **Edit settings** (fallback database, KMS key, direct-write settings, description; a new key sets the bucket back to pending), **Validate**, **Enable**, **Disable** and **Delete**. An action the row's state does not take is greyed with the reason (for example, disable a bucket before you delete it), and so is one your role's API permissions do not allow. **Delete** asks you to type the bucket name and says what happens: a bucket that was never enabled is removed; one that was enabled is disconnected and keeps its ID, and its databases and assets stay but cannot read or write files until the same bucket and prefix are registered again. Nothing in Amazon S3 changes, and the bucket policy statements you added stay until you remove them. When the API refuses a request, the page shows the API's message.
+
+---
+
 ## Settings and Theme Toggle
 
 The **Settings** dropdown in the top navigation bar provides access to theme preferences. VAMS offers two themes:
@@ -260,6 +277,7 @@ VAMS uses hash-based routing (URLs contain `#/`), which ensures compatibility ac
 | Upload page               | `https://<VAMS_WEBSITE>/#/upload/`                                                                                      |
 | Upload to a database      | `https://<VAMS_WEBSITE>/#/upload/<databaseId>`                                                                          |
 | My Download Queue         | `https://<VAMS_WEBSITE>/#/zipdownloads`                                                                                 |
+| Bucket Management         | `https://<VAMS_WEBSITE>/#/buckets`                                                                                      |
 | Your API keys             | `https://<VAMS_WEBSITE>/#/auth/api-keys/?mode=user`                                                                     |
 | All users' API keys       | `https://<VAMS_WEBSITE>/#/auth/api-keys/?mode=admin`                                                                    |
 

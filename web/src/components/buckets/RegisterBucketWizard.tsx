@@ -258,7 +258,7 @@ const ValidateStep: React.FC<{ bucket: BucketRegistration; routes: RouteGate }> 
 };
 
 /**
- * Register a bucket at run time (spec 13): details (registers it as pending), access setup, validate
+ * Register a bucket at run time: details (registers it as pending), access setup, validate
  * (the report, read until the run finishes), then enable. Leaving before the last step keeps the
  * pending registration, which the list shows.
  */

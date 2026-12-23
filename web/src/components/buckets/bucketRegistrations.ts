@@ -58,7 +58,7 @@ export interface BucketValidation {
     checks?: BucketValidationCheck[];
 }
 
-/** The caller's allowed actions on one row, when the API computes them (B10). */
+/** The caller's allowed actions on one row, when the API computes them. */
 export interface BucketRowPermissions {
     [permission: string]: boolean | undefined;
 }
@@ -124,7 +124,7 @@ export const dateOnly = (value: string | null | undefined): string | null => {
 };
 
 /**
- * The row's history in one line (spec 3.7), oldest first, from the timestamps the API answers:
+ * The row's history in one line, oldest first, from the timestamps the API answers:
  * "Added at run time on 2027-01-05, adopted by the deployment on 2027-02-01". Null when the row
  * records none (a configuration row that never moved).
  */
@@ -148,7 +148,7 @@ export const historyLine = (row: BucketRegistration): string | null => {
 };
 
 /**
- * What `DELETE` does to the row, from its state as the API answered it (spec 10): a registration
+ * What `DELETE` does to the row, from its state as the API answered it: a registration
  * that ever answered lookups (enabled once, adopted, or a configuration row brought back) is
  * disconnected and keeps its ID; one that never did is removed.
  */
@@ -168,7 +168,7 @@ export const kmsKeyId = (arn: string | null | undefined): string | null => {
 };
 
 /**
- * The strict per-row reader (inventory B10). `permissions` is the API's per-row decision: when the
+ * The strict per-row reader. `permissions` is the API's per-row decision: when the
  * row carries it, only an explicit `true` allows the action, and a value that is not a plain object
  * allows nothing. A row without `permissions` carries no per-row decision, so it hides nothing and
  * the route listing and the API decide. The page never derives a permission itself.
