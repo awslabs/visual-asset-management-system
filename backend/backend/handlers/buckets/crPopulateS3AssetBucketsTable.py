@@ -65,7 +65,11 @@ RETIRED_AT_FIELD = 'retiredAt'
 # A second row for one bucket name and prefix, written by an earlier release when only the prefix's
 # spelling changed. It names the row that answers lookups by name and prefix (the primary).
 DUPLICATE_OF_FIELD = 'duplicateOfBucketId'
-REPORT_FIELD_MAX_CHARS = 1000
+# CloudFormation limits a custom resource response to 4,096 bytes for the whole body: Status, Reason,
+# the stack, request, physical and logical resource ids, and Data. The report fields of Data share one
+# budget, in the order the response lists them, so the body stays under the limit with every field full
+# and the longest stack and resource ids; the rest of the body takes well under 1,096 bytes.
+REPORT_DATA_MAX_BYTES = 3000
 # The CloudFormation failure reason is the exception text, so a refusal that names many registrations
 # is capped; the log names every one.
 REFUSAL_MAX_CHARS = 3000
@@ -736,6 +740,46 @@ def non_empty_prefix_refusal(new_registrations, deployment_account_id):
     return message
 
 @audited_handler
+def serialized_size(data):
+    """The bytes `data` takes in the response body, which the provider framework writes with
+    `JSON.stringify`: no spaces, characters outside ASCII as UTF-8."""
+    return len(json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+
+
+def left_out_note(count, shown):
+    """The note that ends a shortened report field. It holds no field separator (', ' or '; '), so a
+    reader that splits the field into entries finds the note as its last part."""
+    if shown:
+        return f"and {count} more (the function log names each)"
+    return f"{count} entries (the function log names each)"
+
+
+def bounded_report_data(message, fields):
+    """The response Data: `message`, then each report field of `fields` (name, entries, separator, the
+    value when there are no entries) with as many whole entries as fit in REPORT_DATA_MAX_BYTES, filled
+    in the order given. A field that leaves entries out says how many, and the log names every entry
+    of it. Each field holds at least its count before any field is filled, so a field late in the order
+    still says how many entries it has."""
+    data = {'Message': message}
+    for name, entries, _separator, empty in fields:
+        data[name] = left_out_note(len(entries), shown=False) if entries else empty
+    for name, entries, separator, _empty in fields:
+        for count in range(1, len(entries) + 1):
+            left = len(entries) - count
+            candidate = separator.join(entries[:count])
+            if left:
+                candidate += separator + left_out_note(left, shown=True)
+            previous = data[name]
+            data[name] = candidate
+            if serialized_size(data) > REPORT_DATA_MAX_BYTES:
+                data[name] = previous
+                break
+    for name, entries, separator, _empty in fields:
+        if entries and data[name] != separator.join(entries):
+            logger.info(f"{name} ({len(entries)}, shortened in the response): " + separator.join(entries))
+    return data
+
+
 def lambda_handler(event, context):
     """cr.Provider onEvent handler: write the configured registrations (Create, Update); a Delete leaves
     the table as it is."""
@@ -1063,24 +1107,23 @@ def lambda_handler(event, context):
 
         request_rules_reconcile_after_deploy(adopted or reverted)
 
-        # A custom resource response is limited to 4 KB, so the report fields are capped; the log
-        # lines above carry every id.
+        # The report fields share one budget (REPORT_DATA_MAX_BYTES); a shortened field says how many
+        # entries it left out, and the log names every one.
         return {
             'PhysicalResourceId': 'S3AssetBucketsTablePopulator',
-            'Data': {
-                'Message': f"Successfully processed {len(buckets)} buckets",
-                'RetiredRegistrations': ', '.join(sorted(retired))[:REPORT_FIELD_MAX_CHARS],
+            'Data': bounded_report_data(f"Successfully processed {len(buckets)} buckets", [
+                ('RetiredRegistrations', sorted(retired), ', ', ''),
                 # The run-time registrations the configuration took over, each with its previous state and
                 # the settings the configuration replaced.
-                'AdoptedRegistrations': '; '.join(adoption_reports)[:REPORT_FIELD_MAX_CHARS],
+                ('AdoptedRegistrations', adoption_reports, '; ', ''),
                 # On a rollback, the run-time registrations the failed deployment had adopted and that are
                 # run-time registrations again.
-                'RevertedAdoptions': ', '.join(sorted(row['bucketId'] for row in reverted))[:REPORT_FIELD_MAX_CHARS],
-                'DuplicateRegistrations': '; '.join(duplicate_reports)[:REPORT_FIELD_MAX_CHARS],
-                'StoredOverlaps': '; '.join(stored_overlaps)[:REPORT_FIELD_MAX_CHARS],
+                ('RevertedAdoptions', sorted(row['bucketId'] for row in reverted), ', ', ''),
+                ('DuplicateRegistrations', duplicate_reports, '; ', ''),
+                ('StoredOverlaps', stored_overlaps, '; ', ''),
                 # Published as the AssetBucketLayoutWarnings stack output, which cdk deploy prints.
-                'LayoutWarnings': ('; '.join(layout_warnings) or 'none')[:REPORT_FIELD_MAX_CHARS],
-            }
+                ('LayoutWarnings', layout_warnings, '; ', 'none'),
+            ]),
         }
     except Exception as e:
         logger.error(f"Error: {str(e)}")
