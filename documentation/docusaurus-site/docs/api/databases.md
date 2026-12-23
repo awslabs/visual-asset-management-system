@@ -240,7 +240,7 @@ Available when `app.assetBuckets.runtimeRegistration.enabled` is `true` (see the
 
 Bringing a registration back rewrites its stored rows, so it also needs `GET` and `PUT` on the `bucket` object of every stored row of the location, as the row is stored (its own `bucketId` and `source`, `static` for a configuration entry that was removed): a row your role may not read answers `400` `This bucket and prefix cannot be registered`, one it may read but not change answers `403`.
 
-A prefix that equals, contains or sits inside another registration of the same bucket is refused, and the bucket root overlaps every prefix. The most run-time registrations (deleted ones not counted) is `app.assetBuckets.runtimeRegistration.maxBuckets`.
+A prefix that equals, contains or sits inside another registration of the same bucket is refused, and the bucket root overlaps every prefix. The most run-time registrations is `app.assetBuckets.runtimeRegistration.maxBuckets`, counted by location: deleted ones are not counted, and a location stored as two rows counts once. After its write the route reads the table again with a strongly consistent read; when another registration of an overlapping prefix, or one that takes the count past the limit, was stored at the same time, it undoes its own write and answers `409` (or the limit message), so two requests at once never both register one location.
 
 #### Error responses
 

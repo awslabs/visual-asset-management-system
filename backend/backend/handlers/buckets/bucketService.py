@@ -46,6 +46,7 @@ from common.auth.apiEvent import normalize_event
 from common.bucketRegistrations import (
     ASSET_LAYOUT_DATABASE_ASSET_ID,
     MAX_TRANSITIONS,
+    REGISTRATION_DUPLICATE_OF_FIELD,
     REGISTRATION_RETIRED_FIELD,
     REGISTRATION_SOURCE_FIELD,
     REGISTRATION_STATUS_FIELD,
@@ -65,6 +66,7 @@ from common.bucketRegistrations import (
     prefixes_overlap,
     registration_source,
     registration_state,
+    runtime_registration_pair,
     validation_settings_hash,
 )
 from common.dynamodb import database_authorization_object, query_all_items
@@ -271,21 +273,39 @@ def _group_of(row: Dict[str, Any]) -> List[Dict[str, Any]]:
     return group
 
 
-def _active_runtime_count() -> int:
-    """The run-time registrations that are not deleted (a scan paged to the end; the table holds one
-    row per registration)."""
-    count = 0
-    scan_kwargs = {
-        "Select": "COUNT",
-        "FilterExpression": Attr(REGISTRATION_SOURCE_FIELD).eq(SOURCE_RUNTIME)
-        & Attr(REGISTRATION_RETIRED_FIELD).ne(True),
-    }
+def _consistent_rows() -> List[Dict[str, Any]]:
+    """Every row of the table, read with a strongly consistent scan paged to the end.
+
+    The registration routes' checks against concurrent writers read this, not bucketNameGSI: a global
+    secondary index answers eventually consistent reads only, so a row another request wrote a moment
+    ago can be missing from it, while a consistent read of the table sees every write that completed
+    before it. The table holds one row per registration (and per #1899 duplicate), a few hundred at
+    most, and the scan runs only when a registration is made."""
+    rows: List[Dict[str, Any]] = []
+    scan_kwargs: Dict[str, Any] = {"ConsistentRead": True}
     while True:
         response = buckets_table.scan(**scan_kwargs)
-        count += int(response.get("Count", 0))
+        rows.extend(response.get("Items", []))
         if "LastEvaluatedKey" not in response:
-            return count
+            return rows
         scan_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
+def _runtime_location_count(rows: List[Dict[str, Any]]) -> int:
+    """The run-time registrations that are not deleted, counted by location (bucket name and canonical
+    prefix): the rows that duplicate another row of their location are one registration with it."""
+    return len({runtime_registration_pair(row) for row in rows
+                if registration_source(row) == SOURCE_RUNTIME and not is_retired(row)
+                and not row.get(REGISTRATION_DUPLICATE_OF_FIELD)})
+
+
+def _live_overlap(rows: List[Dict[str, Any]], bucket_name: str, prefix: str, own_ids) -> bool:
+    """Whether a live row of the bucket that this request did not write covers a prefix overlapping
+    `prefix`."""
+    return any(other.get("bucketName") == bucket_name and other.get("bucketId") not in own_ids
+               and not is_retired(other)
+               and prefixes_overlap(location_prefix(other.get("baseAssetsPrefix")), prefix)
+               for other in rows)
 
 
 def _readable(enforcer: CasbinEnforcer, row: Dict[str, Any]) -> bool:
@@ -503,7 +523,7 @@ def register_bucket(event, enforcer, claims_and_roles):
         if not enforcer.enforce(bucket_authorization_object(row), "PUT"):
             return authorization_error()
 
-    if _active_runtime_count() >= RUNTIME_BUCKET_MAX_COUNT:
+    if _runtime_location_count(_consistent_rows()) >= RUNTIME_BUCKET_MAX_COUNT:
         raise BucketRefusal(MSG_LIMIT)
 
     at = _now()
@@ -564,21 +584,29 @@ def _create(request: RegisterBucketRequestModel, prefix: str, enforcer, user_id:
 
     buckets_table.put_item(Item=row, ConditionExpression=Attr("bucketId").not_exists())
 
-    # Two requests (or a request and a deployment) for one location at the same time: the one that
-    # finds another live row of an overlapping prefix that it did not write undoes its own row.
-    for other in _bucket_rows(request.bucketName):
-        if other.get("bucketId") == row["bucketId"] or is_retired(other):
-            continue
-        if prefixes_overlap(location_prefix(other.get("baseAssetsPrefix")), prefix):
-            try:
-                buckets_table.delete_item(
-                    Key={"bucketId": row["bucketId"], SORT_KEY: row[SORT_KEY]},
-                    ConditionExpression=_runtime_condition(row) & Attr("activatedAt").not_exists())
-            except ClientError as error:
-                if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
-                    raise
-            raise BucketRefusal(MSG_CONCURRENT, status_code=409)
+    # Two requests (or a request and a deployment) for one location, or for the last registration the
+    # limit allows, at the same time: each reads the table again with a consistent read after its write,
+    # so of two concurrent writers at least the later reader sees the other's row and undoes its own
+    # (both may, which answers both with a refusal and leaves nothing behind).
+    rows = _consistent_rows()
+    if _live_overlap(rows, request.bucketName, prefix, {row["bucketId"]}):
+        _undo_create(row)
+        raise BucketRefusal(MSG_CONCURRENT, status_code=409)
+    if _runtime_location_count(rows) > RUNTIME_BUCKET_MAX_COUNT:
+        _undo_create(row)
+        raise BucketRefusal(MSG_LIMIT)
     return row
+
+
+def _undo_create(row: Dict[str, Any]) -> None:
+    """Delete a row this request created, on the condition that it is still the pending row written."""
+    try:
+        buckets_table.delete_item(
+            Key={"bucketId": row["bucketId"], SORT_KEY: row[SORT_KEY]},
+            ConditionExpression=_runtime_condition(row) & Attr("activatedAt").not_exists())
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
 
 
 def _revive(request: RegisterBucketRequestModel, group: List[Dict[str, Any]], enforcer, user_id: str,
@@ -611,17 +639,19 @@ def _revive(request: RegisterBucketRequestModel, group: List[Dict[str, Any]], en
         raise
 
     # A deployment or another request may have written a live row of this location (or of a prefix that
-    # overlaps it) after the rows were read: the revive then puts every row back as it was read.
+    # overlaps it), or the last registration the limit allows, after the rows were read: the table is
+    # read again with a consistent read (as in `_create`), and the revive then puts every row back as it
+    # was read.
     prefix = location_prefix(request.baseAssetsPrefix)
     ids = {row["bucketId"] for row in group}
-    current = _bucket_rows(request.bucketName)
-    for other in current:
-        if other.get("bucketId") in ids or is_retired(other):
-            continue
-        if prefixes_overlap(location_prefix(other.get("baseAssetsPrefix")), prefix):
-            _undo_revive(group, at, user_id)
-            raise BucketRefusal(MSG_CONCURRENT, status_code=409)
-    return [row for row in current if row.get("bucketId") in ids] or group
+    rows = _consistent_rows()
+    if _live_overlap(rows, request.bucketName, prefix, ids):
+        _undo_revive(group, at, user_id)
+        raise BucketRefusal(MSG_CONCURRENT, status_code=409)
+    if _runtime_location_count(rows) > RUNTIME_BUCKET_MAX_COUNT:
+        _undo_revive(group, at, user_id)
+        raise BucketRefusal(MSG_LIMIT)
+    return [row for row in rows if row.get("bucketId") in ids] or group
 
 
 def _revive_update(request: RegisterBucketRequestModel, row: Dict[str, Any], user_id: str,
