@@ -40,6 +40,12 @@ def test_the_cli_constants_match():
     assert int(_first(r"MAX_CAPABILITY_FILTER_IDS = (\d+)", text)) == LIMIT
 
 
+def test_the_mcp_constants_match():
+    text = _read("tools/VamsMCP/vams_mcp/server.py")
+    assert _first(r'_CAPABILITY_ID_PATTERN = re\.compile\(r"(.+?)"\)', text) == PATTERN
+    assert int(_first(r"_MAX_CAPABILITY_FILTER_IDS = (\d+)", text)) == LIMIT
+
+
 def test_the_openapi_search_request_schemas_match():
     text = _read("documentation/VAMS_API.yaml")
     for schema in ("simpleSearchRequest", "searchRequest"):
