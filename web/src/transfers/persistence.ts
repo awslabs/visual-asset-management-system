@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { TRANSFERS_DB_NAME } from "../common/constants/transfers";
 import type { TransferFile, TransferItem } from "./types";
 
-export const DB_NAME = "vams-transfers";
+export const DB_NAME = TRANSFERS_DB_NAME;
 const STORE = "items";
 export const FLUSH_INTERVAL_MS = 1_500;
 

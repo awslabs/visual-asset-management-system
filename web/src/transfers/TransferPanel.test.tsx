@@ -5,10 +5,6 @@
 
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import {
-    colorBackgroundContainerContent,
-    colorTextBodyDefault,
-} from "@cloudscape-design/design-tokens";
 import { STATE_COPY } from "./copy";
 import { buildSnapshot } from "./store";
 import { TransferPanel, transferUtility } from "./TransferPanel";
@@ -24,10 +20,12 @@ const mockEngine = {
     uploadAgain: jest.fn(),
 };
 let mockSnapshot = buildSnapshot([]);
+let mockLoadState: "loading" | "ready" | "error" = "ready";
 
 jest.mock("./index", () => ({
     getTransferEngine: () => mockEngine,
     useTransferSnapshot: () => mockSnapshot,
+    useTransfersLoadState: () => mockLoadState,
 }));
 
 function item(state: TransferState, overrides: Partial<TransferItem> = {}): TransferItem {
@@ -147,14 +145,19 @@ describe("mockSnapshot totals", () => {
 });
 
 describe("TransferPanel theme and focus", () => {
-    it("takes its colours from the Cloudscape design tokens, so it follows the dark theme", () => {
+    beforeEach(() => {
+        mockLoadState = "ready";
+    });
+
+    it("takes its colours from the VAMS theme classes, so it follows the dark theme", () => {
         mockSnapshot = buildSnapshot([item("active")]);
         render(<TransferPanel open onClose={() => undefined} />);
         const panel = screen.getByTestId("transfer-panel");
-        expect(panel.style.background).toBe(colorBackgroundContainerContent);
-        expect(panel.style.color).toBe(colorTextBodyDefault);
-        // Not the unknown variable name that fell back to white (S6-D7).
-        expect(panel.getAttribute("style")).not.toContain("--color-background-container-content,");
+        // Tailwind classes bound to the theme variables; no inline colour.
+        expect(panel.className).toContain("bg-surface-container");
+        expect(panel.className).toContain("text-text-primary");
+        expect(panel.className).toContain("orchestration-root");
+        expect(panel.getAttribute("style")).toBeNull();
     });
 
     it("returns focus to the Transfers button when the panel closes", () => {
@@ -261,5 +264,44 @@ describe("TransferPanel live region", () => {
                 )
         );
         expect(visible).toHaveLength(0);
+    });
+});
+
+describe("TransferPanel states", () => {
+    beforeEach(() => {
+        mockLoadState = "ready";
+    });
+
+    it("shows the empty state with the Synonyms word", () => {
+        mockSnapshot = buildSnapshot([]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByTestId("transfer-empty").textContent).toContain("No transfers");
+    });
+
+    it("shows a loading state and an error state with an alert role", () => {
+        mockSnapshot = buildSnapshot([]);
+        mockLoadState = "loading";
+        const { rerender } = render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByRole("status").textContent).toContain("Loading transfers");
+        mockLoadState = "error";
+        rerender(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByRole("alert").textContent).toContain("could not be loaded");
+    });
+
+    it("shows the aggregate bar with a progressbar role while something is in progress", () => {
+        mockSnapshot = buildSnapshot([item("active"), item("paused", { id: "p" })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        const bars = screen.getAllByRole("progressbar");
+        // One aggregate bar and one per unfinished row.
+        expect(bars).toHaveLength(3);
+        expect(screen.getByTestId("transfer-aggregate").textContent).toContain("%");
+    });
+
+    it("gives a finished row no progress bar and a Dismiss action", () => {
+        mockSnapshot = buildSnapshot([item("succeeded")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.queryByRole("progressbar")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+        expect(mockEngine.dismiss).toHaveBeenCalledWith("i-succeeded");
     });
 });

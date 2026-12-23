@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import Synonyms from "../synonyms";
 import type { TransferItem, TransferState } from "./types";
 
 export interface StateCopy {
@@ -65,12 +66,12 @@ export const STATE_COPY: Record<TransferState, StateCopy> = {
     },
     finalizing: {
         label: "Finalizing",
-        detail: "All files are sent. The server is adding them to the asset.",
+        detail: `All files are sent. The server is adding them to the ${Synonyms.asset}.`,
         indicator: "loading",
     },
     succeeded: {
         label: "Complete",
-        detail: "All files were added to the asset.",
+        detail: `All files were added to the ${Synonyms.asset}.`,
         indicator: "success",
     },
     failed: {
@@ -80,7 +81,7 @@ export const STATE_COPY: Record<TransferState, StateCopy> = {
     },
     cancelled: {
         label: "Cancelled",
-        detail: "This upload was cancelled. Files already added stay in the asset. Upload again to retry.",
+        detail: `This upload was cancelled. Files already added stay in the ${Synonyms.asset}. Upload again to retry.`,
         indicator: "stopped",
     },
     expired: {
@@ -99,3 +100,30 @@ export function displayPath(relativeKey: string): string {
 export function detailFor(item: TransferItem): string {
     return item.message || STATE_COPY[item.state].detail;
 }
+
+/** Words of the Transfers panel and its toasts. Entity names come from Synonyms (web/CLAUDE.md 9.4). */
+export const PANEL_COPY = {
+    title: "Transfers",
+    close: "Close transfers",
+    emptyTitle: "No transfers",
+    emptyBody: `Files you upload to an ${Synonyms.asset} appear here while they send.`,
+    loadingTitle: "Loading transfers",
+    errorTitle: "Transfers could not be loaded",
+    errorBody: "Your transfers could not be read from this browser. Reload the page to try again.",
+    retry: "Reload",
+    aggregateLabel: "All transfers in progress",
+    inProgress: (count: number) => `${count} in progress`,
+    fileCount: (count: number) => `${count} ${count === 1 ? "file" : "files"}`,
+    sentLabel: "Sent",
+    andMore: (count: number) => `and ${count} more`,
+    failedFallback: "Failed",
+    noResume: "The server does not allow resuming this upload.",
+    noCancel: "The server does not allow cancelling this upload.",
+    noUploadAgain: `The server does not allow a new upload for this ${Synonyms.asset}.`,
+    toast: {
+        succeeded: "Upload complete",
+        failed: "Upload failed",
+        cancelled: "Upload cancelled",
+        expired: "Upload expired",
+    },
+} as const;

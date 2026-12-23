@@ -1,0 +1,45 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+// Guards for the web standards (web/CLAUDE.md Rule 3 and section 9.4) on the transfers surfaces.
+import * as fs from "fs";
+import * as path from "path";
+
+const SRC = path.resolve(__dirname, "..");
+
+function sourceFiles(dir: string): string[] {
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) return sourceFiles(full);
+        return /\.(ts|tsx)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [full] : [];
+    });
+}
+
+describe("transfers web standards", () => {
+    const files = [
+        ...sourceFiles(path.join(SRC, "transfers")),
+        ...sourceFiles(path.join(SRC, "features", "transfers")),
+    ];
+
+    it("finds the transfers sources", () => {
+        expect(files.length).toBeGreaterThan(10);
+    });
+
+    it("never imports apiClient: API calls live in src/services (Rule 3)", () => {
+        const offenders = files.filter((file) =>
+            /from\s+["'][^"']*services\/apiClient["']/.test(fs.readFileSync(file, "utf8"))
+        );
+        expect(offenders.map((file) => path.relative(SRC, file))).toEqual([]);
+    });
+
+    it("hard-codes no Asset or Database word in the copy module's strings (section 9.4)", () => {
+        const copy = fs.readFileSync(path.join(SRC, "transfers", "copy.ts"), "utf8");
+        const withoutComments = copy.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+        // Strip the Synonyms placeholders, then look for the bare words.
+        const literal = withoutComments.replace(/\$\{Synonyms\.[A-Za-z]+\}/g, "");
+        expect(literal).not.toMatch(/\b[Aa]ssets?\b|\b[Dd]atabases?\b/);
+    });
+});
