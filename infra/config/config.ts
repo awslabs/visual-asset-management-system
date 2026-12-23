@@ -466,8 +466,8 @@ export const CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES: ReadonlyArray<{
  * is a single-GPU NVIDIA instance whose memory covers one rung of the job ladder
  * (CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES): 32 GiB (2xlarge), 64 GiB (4xlarge), 128 GiB (8xlarge) and
  * 256 GiB (16xlarge, the fallback when an instance's usable memory falls just short of a rung). AWS
- * Batch picks the cheapest listed type that fits a job. The GovCloud and EU Sovereign templates list the 4xlarge and
- * larger types only.
+ * Batch picks the cheapest listed type that fits a job. The GovCloud and EU Sovereign templates list the g6 4xlarge
+ * and larger types only: AWS GovCloud (US-West) offers no G5 instances.
  */
 export const DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES: readonly string[] = [
     "g5.2xlarge",

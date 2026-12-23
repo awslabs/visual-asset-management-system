@@ -240,14 +240,57 @@ describe("the shipped config files and the ConfigBuilder", () => {
     test.each([
         ["GovCloud", govcloudTemplate],
         ["EU Sovereign", eusovereignTemplate],
-    ])("the %s template lists only 4xlarge and larger instance types", (_name, file: any) => {
+    ])("the %s template lists only g6 4xlarge and larger instance types", (_name, file: any) => {
+        // AWS GovCloud (US-West) offers no G5 instance type in any Availability Zone, and no source shows
+        // G5 in the EU Sovereign Cloud; G6 2xlarge to 16xlarge is offered in every GovCloud (US-West) AZ.
         const types: string[] =
             file.app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes;
-        expect(types.length).toBeGreaterThan(0);
-        for (const type of types) {
-            expect(type).toMatch(/^g[56]\.(4|8|16)xlarge$/);
-        }
+        expect(types).toEqual(["g6.4xlarge", "g6.8xlarge", "g6.16xlarge"]);
     });
+
+    test.each([
+        ["GovCloud", govcloudTemplate],
+        ["EU Sovereign", eusovereignTemplate],
+    ])(
+        "the %s template list passes the converter's checks with the converter on",
+        (_name, file: any) => {
+            const config = JSON.parse(JSON.stringify(file));
+            const block = config.app.pipelines.useConversion3dBasic;
+            block.batchTier.enabled = true;
+            block.nvidiaCadConverter.enabled = true;
+            const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+            try {
+                expect(() => resolve(config)).not.toThrow();
+                expect(warn).not.toHaveBeenCalled();
+            } finally {
+                warn.mockRestore();
+            }
+            expect(block.nvidiaCadConverter.instanceTypes).toEqual([
+                "g6.4xlarge",
+                "g6.8xlarge",
+                "g6.16xlarge",
+            ]);
+        }
+    );
+
+    test.each(["govcloud", "eusovereign"] as const)(
+        "the %s ConfigBuilder preset lists the same g6 instance types as its template",
+        (profile) => {
+            const cfg: any = makeDefaultConfig(profile);
+            const block = cfg.app.pipelines.useConversion3dBasic;
+            expect(block.nvidiaCadConverter.instanceTypes).toEqual([
+                "g6.4xlarge",
+                "g6.8xlarge",
+                "g6.16xlarge",
+            ]);
+            block.batchTier.enabled = true;
+            block.nvidiaCadConverter.enabled = true;
+            const fired = evaluateRules(cfg)
+                .map((rule: any) => rule.id)
+                .filter((id: string) => id.startsWith("conversion-3dbasic-native-cad"));
+            expect(fired).toEqual([]);
+        }
+    );
 
     test.each(["commercial", "govcloud", "eusovereign"] as const)(
         "the %s ConfigBuilder preset keeps the converter off",

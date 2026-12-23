@@ -627,12 +627,10 @@ function buildGovCloud(): ConfigShape {
     // The Stability AI image-editing models run only through their us. inference profiles, which exist
     // only in the commercial partition.
     cfg.app.pipelines.useImageTo3d.models.blenderagent.useStabilityImageEditing = false;
-    // The NVIDIA converter's GPU instance types start at 4xlarge here: the 2xlarge types are not verified
-    // in the restricted partitions.
+    // The NVIDIA converter's GPU instance types are g6 4xlarge and larger here: AWS GovCloud (US-West)
+    // offers no G5 instances, no source shows G5 in the EU Sovereign Cloud, and the 2xlarge types are
+    // not verified in the restricted partitions.
     cfg.app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes = [
-        "g5.4xlarge",
-        "g5.8xlarge",
-        "g5.16xlarge",
         "g6.4xlarge",
         "g6.8xlarge",
         "g6.16xlarge",
