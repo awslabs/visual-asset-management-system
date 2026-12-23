@@ -128,7 +128,7 @@ export const PANEL_COPY = {
     title: "Transfers",
     close: "Close transfers",
     emptyTitle: "No transfers",
-    emptyBody: `Files you upload to an ${Synonyms.asset} appear here while they send.`,
+    emptyBody: `Files you upload to or download from an ${Synonyms.asset} appear here while they run.`,
     loadingTitle: "Loading transfers",
     errorTitle: "Transfers could not be loaded",
     errorBody: "Your transfers could not be read from this browser. Reload the page to try again.",
@@ -157,3 +157,11 @@ export const PANEL_COPY = {
         expired: "Upload expired",
     },
 } as const;
+
+/**
+ * The name a row shows for its asset: the asset's name when it is known, else the id with the
+ * Synonyms word, so a bare id never reads as the name.
+ */
+export function assetDisplayName(item: { assetLabel?: string; assetId: string }): string {
+    return item.assetLabel || `${Synonyms.asset} ${item.assetId}`;
+}
