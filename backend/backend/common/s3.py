@@ -1355,7 +1355,9 @@ s3_asset_client = region_routing_s3_client()
 s3_asset_resource = region_routing_s3_resource()
 
 
-def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str):
+def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str, logLabel=None):
+    #logLabel: when given, a refusal logs only the matched blocklist entry and this label (the caller
+    #passes a position or client file id) and never keyPath. Without it the log line names keyPath.
     #Both comparisons are case-insensitive: file systems preserve ".EXE" and an uploader picks the
     #case freely, and a media type is case-insensitive by definition (RFC 2045). The blocklists in
     #common/constants.py are written lower-case, so the inputs are lower-cased to match them.
@@ -1365,11 +1367,18 @@ def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str)
     #type through.
     mediaType = (contentType or "").split(";", 1)[0].strip().lower()
     if mediaType in UNALLOWED_MIME_LIST:
-        logger.warning(f"Unallowed file content type detected in asset: {keyPath}")
+        if logLabel is not None:
+            logger.warning(f"Unallowed file content type detected ({mediaType}) in {logLabel}")
+        else:
+            logger.warning(f"Unallowed file content type detected in asset: {keyPath}")
         return False
 
-    if unallowedFileExtension(keyPath):
-        logger.warning(f"Unallowed file extension detected in asset: {keyPath}")
+    blockedExtension = unallowedFileExtension(keyPath)
+    if blockedExtension:
+        if logLabel is not None:
+            logger.warning(f"Unallowed file extension detected ({blockedExtension}) in {logLabel}")
+        else:
+            logger.warning(f"Unallowed file extension detected in asset: {keyPath}")
         return False
     return True
 
