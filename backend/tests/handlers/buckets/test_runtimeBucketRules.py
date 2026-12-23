@@ -3,9 +3,10 @@
 
 """The rules reconcile of the run-time ingest (#1735, spec 8).
 
-- Every pattern is rebuilt from the S3 asset buckets table: the buckets of run-time rows that are pending or
-  active; disabled, deleted, adopted and configuration rows are left out; a rule with no bucket lists a
-  sentinel name no bucket can have.
+- Every pattern is rebuilt from the S3 asset buckets table: the buckets of run-time rows that are pending,
+  active or disabled (a disabled bucket's events reach bucket sync, which drops and counts them as
+  `disabled`); deleted, adopted and configuration rows are left out; a rule with no bucket lists a sentinel
+  name no bucket can have.
 - At most 25 names a rule, which the longest legal bucket names fit into under the 2,048-character pattern
   limit; buckets past the rules' capacity, and buckets of a Region no rule group serves, are reported.
 - A rule is written only when its pattern changed, keeping its state, description and bus; a missing rule is
@@ -106,7 +107,7 @@ def _names(spies, region, name):
 
 @pytest.mark.unit
 class TestThePatternsComeFromTheTable:
-    def test_only_pending_and_active_runtime_buckets_are_listed(self, aws):
+    def test_pending_active_and_disabled_runtime_buckets_are_listed(self, aws):
         table, spies = aws
         _put(table,
              _runtime("p", "rt-pending", "pending"), _runtime("a", "rt-active", "active"),
@@ -118,11 +119,11 @@ class TestThePatternsComeFromTheTable:
 
         summary = rules.lambda_handler({"reason": "register"}, None)
 
-        assert _names(spies, HOME, "rt-created-0") == ["rt-active", "rt-pending", "rt-west"]
-        assert _names(spies, HOME, "rt-deleted-0") == ["rt-active", "rt-pending", "rt-west"]
+        assert _names(spies, HOME, "rt-created-0") == ["rt-active", "rt-disabled", "rt-pending", "rt-west"]
+        assert _names(spies, HOME, "rt-deleted-0") == ["rt-active", "rt-disabled", "rt-pending", "rt-west"]
         assert _pattern(spies, HOME, "rt-created-0") == {
             "source": ["aws.s3"], "detail-type": ["Object Created"],
-            "detail": {"bucket": {"name": ["rt-active", "rt-pending", "rt-west"]}}}
+            "detail": {"bucket": {"name": ["rt-active", "rt-disabled", "rt-pending", "rt-west"]}}}
         assert _pattern(spies, HOME, "rt-deleted-0")["detail-type"] == ["Object Deleted"]
         assert _names(spies, OTHER, "rt-created-0") == ["rt-west"]
         # The second pair of the deployment Region holds no bucket.
@@ -140,13 +141,25 @@ class TestThePatternsComeFromTheTable:
         assert not _BUCKET_NAME.match(rules.SENTINEL_BUCKET_NAME)
         assert rules.SENTINEL_BUCKET_NAME != rules.SENTINEL_BUCKET_NAME.lower()
 
-    def test_a_disabled_registration_leaves_the_patterns(self, aws):
+    def test_a_disabled_registration_stays_in_the_patterns_and_a_deleted_one_leaves(self, aws):
         table, spies = aws
         _put(table, _runtime("a", "rt-active", "active"))
         rules.lambda_handler({}, None)
+        writes = sum(len(spy.puts) for spy in spies.values())
         _put(table, _runtime("a", "rt-active", "disabled"))
         rules.lambda_handler({}, None)
+        # Disabling changes no pattern, so no rule is written.
+        assert _names(spies, HOME, "rt-created-0") == ["rt-active"]
+        assert _names(spies, HOME, "rt-deleted-0") == ["rt-active"]
+        assert sum(len(spy.puts) for spy in spies.values()) == writes
+        # [control] Deleted (retired) leaves the patterns.
+        _put(table, _runtime("a", "rt-active", "disabled", retired=True))
+        rules.lambda_handler({}, None)
         assert _names(spies, HOME, "rt-created-0") == [rules.SENTINEL_BUCKET_NAME]
+
+    def test_the_listed_states_are_the_ones_bucket_sync_drops_or_processes(self):
+        from common.bucketRegistrations import STATE_ACTIVE, STATE_DISABLED, STATE_PENDING
+        assert set(rules.LISTED_STATES) == {STATE_PENDING, STATE_ACTIVE, STATE_DISABLED}
 
     def test_the_payload_names_no_bucket_the_rebuild_reads(self, aws):
         _, spies = aws
@@ -178,6 +191,22 @@ class TestCapacity:
         table, _ = aws
         _put(table, _runtime("e", "rt-eu", "active", region="eu-west-1"))
         assert rules.lambda_handler({}, None)[rules.REASON_REGION_NOT_SERVED] == 1
+
+    def test_disabled_buckets_take_rule_places_and_a_full_rule_keeps_its_size(self, aws):
+        """A disabled registration still counts against maxBuckets (the register limit counts every
+        location that is not deleted), so the rule pairs ceil(maxBuckets / 25) already hold it; the pattern
+        of 25 names is the same text whatever the states of their registrations."""
+        table, spies = aws
+        _put(table, *[_runtime(f"id-{i:02d}", f"bucket-{i:02d}", "disabled" if i % 2 else "active")
+                      for i in range(25)])
+        summary = rules.lambda_handler({}, None)
+        names = _names(spies, HOME, "rt-created-0")
+        assert names == [f"bucket-{i:02d}" for i in range(25)]
+        assert summary.get(rules.REASON_OVER_CAPACITY, 0) == 0
+        assert _names(spies, HOME, "rt-created-1") == [rules.SENTINEL_BUCKET_NAME]
+        same = rules.pattern_text(rules.event_pattern("Object Created", [f"bucket-{i:02d}" for i in range(25)]))
+        assert json.loads(spies[HOME].client.describe_rule(Name="rt-created-0")["EventPattern"]) == json.loads(same)
+        assert len(same) <= rules.EVENT_PATTERN_MAX_CHARS
 
     def test_the_longest_legal_names_fit_the_pattern_limit(self):
         names = [f"{i:02d}" + "a" * 59 + f"{i:02d}" for i in range(rules.RULE_BUCKET_LIMIT)]

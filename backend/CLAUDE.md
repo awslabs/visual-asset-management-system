@@ -374,7 +374,8 @@ backend/
 │   │   │                                           #   and drops adopted buckets
 │   │   ├── buckets/runtimeBucketRules.py           # rules reconcile of the run-time ingest (storage stack, reserved
 │   │   │                                           #   concurrency 1): rebuilds the fixed EventBridge rules' bucket lists
-│   │   │                                           #   from the table (pending/active run-time rows, 25 a rule, sentinel
+│   │   │                                           #   from the table (pending/active/disabled run-time rows, so bucket
+│   │   │                                           #   sync drops a disabled bucket's events as `disabled`; 25 a rule, sentinel
 │   │   │                                           #   when empty); hourly also reports buckets whose events are off.
 │   │   │                                           #   Invoked async by bucketService on each status change
 │   │   ├── auth/                                   # apiGatewayAuthorizerRest, apiKeyService,

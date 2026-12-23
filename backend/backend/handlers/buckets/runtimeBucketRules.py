@@ -7,8 +7,9 @@ A bucket registered at run time reports its object changes to Amazon EventBridge
 fixed set of rules on the default event bus (spec 8): in each Region that serves run-time buckets, pairs of
 rules (`Object Created`, `Object Deleted`), each pattern listing at most RULE_BUCKET_LIMIT bucket names. This
 function rebuilds every pattern from the S3 asset buckets table: the buckets of the run-time rows that are
-`pending` (so the validation probe's event arrives) or `active`. Disabled, deleted (retired) and adopted rows
-(configuration rows) are left out. A rule is written (`DescribeRule`, then `PutRule` with the settings it
+`pending` (so the validation probe's event arrives), `active` or `disabled` (so a file written while a
+registration is disabled reaches bucket sync, which drops it and counts it under the reason `disabled`, rather
+than leaving no trace). Deleted (retired) and adopted rows (configuration rows) are left out. A rule is written (`DescribeRule`, then `PutRule` with the settings it
 had) only when its pattern changed; a rule with no bucket lists SENTINEL_BUCKET_NAME, a name no bucket can
 have. The rules are the deployment's: this function never creates or deletes one, and receives their names
 from its environment.
@@ -46,6 +47,7 @@ from common.bucketRegistrations import (
     REGISTRATION_SOURCE_FIELD,
     SOURCE_RUNTIME,
     STATE_ACTIVE,
+    STATE_DISABLED,
     STATE_PENDING,
     is_retired,
     registration_source,
@@ -70,7 +72,7 @@ EVENT_PATTERN_MAX_CHARS = 2048
 # Upper case is never part of a bucket name, so no bucket can have this one.
 SENTINEL_BUCKET_NAME = "VAMS-NO-RUNTIME-BUCKET"
 DETAIL_TYPES = {"created": DETAIL_TYPE_OBJECT_CREATED, "deleted": DETAIL_TYPE_OBJECT_DELETED}
-LISTED_STATES = (STATE_PENDING, STATE_ACTIVE)
+LISTED_STATES = (STATE_PENDING, STATE_ACTIVE, STATE_DISABLED)
 
 METRIC = "RuntimeBucketRules"
 REASON_RULE_UPDATED = "ruleUpdated"
@@ -182,8 +184,8 @@ def runtime_rows() -> List[Dict[str, Any]]:
 
 
 def listed_buckets(rows: List[Dict[str, Any]]) -> Dict[str, List[str]]:
-    """The bucket names the patterns list, by the bucket's Region: run-time rows that are pending or
-    active."""
+    """The bucket names the patterns list, by the bucket's Region: run-time rows that are pending, active or
+    disabled (LISTED_STATES)."""
     by_region: Dict[str, set] = {}
     for row in rows:
         if registration_source(row) != SOURCE_RUNTIME or is_retired(row):

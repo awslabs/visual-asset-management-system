@@ -627,3 +627,37 @@ class TestTheFolderImportOnTheRuntimePath:
         self._asset(m, "rt-active", "assets/a1/")
         _, reason = m.validate_import_request(self._request("rt-active", "rt-bucket", "assets/a1/"))
         assert "is not this function's registration" in reason
+
+
+@pytest.mark.unit
+class TestADisabledRegistrationsFilesAreCounted:
+    """A file written while its registration is disabled is not added: its event arrives (the rules reconcile
+    lists disabled buckets), is dropped under the reason `disabled` and counted in RecordsDropped with one
+    summary log line, and nothing is forwarded, created or recorded."""
+
+    def test_the_rules_list_the_bucket_whose_events_bucket_sync_drops_as_disabled(self, world, capsys):
+        from backend.backend.handlers.buckets import runtimeBucketRules as rules
+        m, buckets, ledger = world
+        _put(buckets, DISABLED)
+        # The reconcile lists the disabled registration's bucket, so its events reach this function.
+        assert rules.listed_buckets([DISABLED]) == {"us-east-1": ["rt-disabled-bucket"]}
+
+        batch = {"Records": [_sqs("d1", _created("rt-disabled-bucket", "a1/model.glb")),
+                             _sqs("d2", _created("rt-disabled-bucket", "a1/other.glb", version="v2"))]}
+        infos = []
+        real_info = m.logger.info
+        m.logger.info = lambda message, *a, **k: infos.append(str(message))
+        try:
+            response = m.lambda_handler_created(batch, MagicMock())
+        finally:
+            m.logger.info = real_info
+
+        assert response["batchItemFailures"] == []
+        assert _published(m) == []
+        assert _ledger_rows(ledger) == []
+        m.create_new_asset.assert_not_called()
+        output = capsys.readouterr().out
+        assert _dropped_metrics(output) == {"disabled": 2}
+        # The one summary line of the invocation.
+        assert infos.count(
+            "lambda_handler_created: dropped 2 record(s) on the runtime ingest path: disabled 2") == 1

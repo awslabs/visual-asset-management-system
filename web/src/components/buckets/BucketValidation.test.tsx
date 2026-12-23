@@ -199,6 +199,10 @@ describe("Edit and Disable", () => {
                 onDone={jest.fn()}
             />
         );
+        // The dialog says what happens to files written to the bucket while it is disabled.
+        expect(screen.getByTestId("disable-bucket-files-note")).toHaveTextContent(
+            "Files written to the bucket while it is disabled are not added to VAMS and stay in the bucket; enabling it again does not add them."
+        );
         await user.click(screen.getByTestId("confirm-disable-bucket-button"));
         expect(await screen.findByTestId("disable-bucket-error")).toHaveTextContent(
             "Not Authorized"

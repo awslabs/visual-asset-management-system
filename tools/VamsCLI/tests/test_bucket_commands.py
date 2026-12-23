@@ -274,8 +274,15 @@ class TestLifecycleAgainstTheFakeApi:
         assert "✓ Owner and Region (ownerAndRegion): pass" in result.output
         assert "! Access logging (accessLogging): warn - Server access logging is off" in result.output
 
-        assert _invoke(cli_runner, "enable", "-b", bucket_id).exit_code == 0
-        assert _invoke(cli_runner, "disable", "-b", bucket_id).exit_code == 0
+        result = _invoke(cli_runner, "enable", "-b", bucket_id)
+        assert result.exit_code == 0
+        # [control] Enable says nothing about files written while disabled.
+        assert "not added to VAMS" not in result.output
+        result = _invoke(cli_runner, "disable", "-b", bucket_id)
+        assert result.exit_code == 0
+        # Disable says what happens to files written while the registration is disabled.
+        assert ("Files written to the bucket while the registration is disabled are not added to VAMS and stay "
+                "in the bucket; enabling it again does not add them.") in result.output
         result = _invoke(cli_runner, "delete", "-b", bucket_id, "--confirm")
         assert result.exit_code == 0, result.output
         assert "Disconnected: the registration was active" in result.output

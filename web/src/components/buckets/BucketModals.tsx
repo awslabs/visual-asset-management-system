@@ -279,7 +279,10 @@ export const DisableBucketModal: React.FC<BucketModalProps> = ({ bucket, onDismi
                     </Alert>
                 )}
                 <Box variant="p">
-                    {`VAMS stops using the bucket: its ${Synonyms.assets} cannot read or write files, files written to it directly are not synced, and no ${Synonyms.database} can be put on it until it is enabled again. The bucket's access for VAMS stays until you remove the bucket policy statements.`}
+                    {`VAMS stops using the bucket: its ${Synonyms.assets} cannot read or write files, and no ${Synonyms.database} can be put on it until it is enabled again. The bucket's access for VAMS stays until you remove the bucket policy statements.`}
+                </Box>
+                <Box variant="p" data-testid="disable-bucket-files-note">
+                    {`Files written to the bucket while it is disabled are not added to VAMS and stay in the bucket; enabling it again does not add them.`}
                 </Box>
             </SpaceBetween>
         </Modal>

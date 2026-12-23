@@ -287,6 +287,8 @@ Changes a run-time registration. Needs `GET` and `PUT` on its `bucket` object. S
 | `description`           | string  |                                                                                                                                                                                                                                                                |
 | `bucketKmsKeyArn`       | string  | A new key sets the registration back to `pending` until it is validated again; an empty string removes the key.                                                                                                                                                |
 
+A `disabled` registration is not used by VAMS. Files written to its bucket meanwhile are not added to VAMS and stay in the bucket: bucket sync receives their events and drops them, counted in its `RecordsDropped` metric under the reason `disabled`, and enabling the registration again does not add them.
+
 `bucketName`, `baseAssetsPrefix`, `bucketRegion` and `assetLayout` never change; sending one with another value than the stored one is refused. A registration of the deployment configuration answers `400` (`This bucket and prefix are defined in the deployment configuration and cannot be changed here`). The response is `200` with `message` and `bucket`.
 
 | Status | Description                                                                                                                                |

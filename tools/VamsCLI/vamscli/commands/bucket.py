@@ -344,6 +344,16 @@ def update(ctx: click.Context, bucket_id: str, default_sync_database_id: Optiona
     return result
 
 
+# What `bucket disable` says about the files written while a registration is disabled (the run-time ingest drops
+# their events and counts them under the reason `disabled`; enabling again does not add them).
+DISABLED_FILES_NOTE = ("Files written to the bucket while the registration is disabled are not added to VAMS "
+                       "and stay in the bucket; enabling it again does not add them.")
+
+
+def _disabled_result(data: Dict[str, Any]) -> str:
+    return _change_result(data) + "\n" + DISABLED_FILES_NOTE
+
+
 def _set_status(ctx: click.Context, bucket_id: str, status: str, json_output: bool) -> Dict[str, Any]:
     api_client = _api_client(ctx)
     verb = "Enabling" if status == BUCKET_STATUS_ACTIVE else "Disabling"
@@ -358,7 +368,8 @@ def _set_status(ctx: click.Context, bucket_id: str, status: str, json_output: bo
                 and _NOT_VALIDATED_FRAGMENT in str(e).lower()):
             hint = f"Run 'vamscli bucket validate -b {bucket_id} --wait' and fix every failed check first."
         _fail(e, json_output, helpful_message=hint)
-    output_result(result, json_output, cli_formatter=_change_result)
+    output_result(result, json_output,
+                  cli_formatter=_disabled_result if status == BUCKET_STATUS_DISABLED else _change_result)
     return result
 
 
@@ -395,6 +406,8 @@ def disable(ctx: click.Context, bucket_id: str, json_output: bool):
 
     VAMS stops using the bucket: its databases and assets answer as
     disconnected until it is enabled again. Nothing in Amazon S3 changes.
+    Files written to the bucket while it is disabled are not added to VAMS
+    and stay in the bucket; enabling it again does not add them.
 
     Examples:
         vamscli bucket disable -b a1b2c3d4-e5f6-7890-abcd-ef1234567890

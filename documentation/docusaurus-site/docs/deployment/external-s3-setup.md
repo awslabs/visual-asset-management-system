@@ -906,6 +906,10 @@ The bucket policy trusts the tags. Any principal of the account that may tag a r
 
 When `ownerAndRegion` fails (the bucket does not exist, belongs to another account, is in another Region or refuses the deployment), every check that needs the bucket, all but `location`, is reported "Not run because an earlier check failed" (`warn` for the two advisory checks), and the run calls the bucket no further; fix `ownerAndRegion` first. A check that needs the test object is reported `fail` with "Not run because an earlier check failed" when the run could not write one. A check whose reason says "try again" could not be completed (for example a throttled call); request another run. The test object is `<prefix>.vams-validation/<runId>`, and the canary's write goes to `<prefix>.vams-validation/<runId>-canary`; the run removes both and every version and delete marker of them before it ends, and the run-time ingest never turns either into a file.
 
+## Disabling a bucket registered at run time
+
+`vamscli bucket disable -b <bucketId>`, **Disable** on the Bucket Management page, or `PUT /buckets/{bucketId}` with `status` `disabled` turns a run-time registration off: VAMS stops using the bucket, its databases and assets answer as disconnected, and nothing in Amazon S3 changes. Files written to the bucket while the registration is disabled are not added to VAMS and stay in the bucket. The ingest rules keep listing a disabled registration's bucket, so bucket sync receives each event, drops it and counts it in its `RecordsDropped` metric under the reason `disabled`, with one summary log line per invocation. Enabling the registration again does not add those files; upload them through VAMS, or write them again, once it is active.
+
 ## Moving a registration between run time and the configuration
 
 A bucket and prefix keep one `bucketId` whichever way they are registered, so the databases and assets on them stay connected when a registration moves.
