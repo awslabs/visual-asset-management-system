@@ -23,7 +23,6 @@ os.environ.setdefault("S3_ASSET_BUCKETS_STORAGE_TABLE_NAME", "t-buckets")
 os.environ.setdefault("EXECUTE_WORKFLOW_V2_LAMBDA_FUNCTION_NAME", "t-execv2")
 
 from backend.backend.common import uploadSessionEvents as use  # noqa: E402
-from backend.backend.common import uploadSessions as us  # noqa: E402
 from backend.backend.common.workflows import dispatchMetrics as dm  # noqa: E402
 from backend.backend.common.workflows import executionLocks as el  # noqa: E402
 from backend.backend.common.workflows import executionQueue as eq  # noqa: E402
