@@ -738,6 +738,11 @@ def test_the_count_is_never_larger_than_the_builders_scope_for_the_same_caller(w
         CLAIMS, D, max_assets=2, catalog_table=world.catalog, asset_table_name="t-assets", dynamodb=world.ddb,
         enforcer=FakeEnforcer(denied=["a2"]))
     assert (capped.count, capped.truncated) == (2, True)
+    # Exactly the cap (3 readable, cap 3) is not cut: a query accepts that many.
+    at_cap = scope.count_readable_cataloged_assets(
+        CLAIMS, D, max_assets=3, catalog_table=world.catalog, asset_table_name="t-assets", dynamodb=world.ddb,
+        enforcer=FakeEnforcer(denied=["a2"]))
+    assert (at_cap.count, at_cap.truncated) == (3, False)
 
 
 def test_the_count_refuses_without_a_token_or_a_database_right(world, monkeypatch):
