@@ -613,8 +613,10 @@ class TestCriteriaForeignToAnIndexMatchNothing:
         """
         builder = search_module.SimpleSearchQueryBuilder(search_module.DatabaseAccessManager())
         for criterion in builder.FILTER_ONLY_CRITERIA:
+            # assetCapabilities is a list of ids; every other filter-only criterion is a string
+            value = ["db1"] if criterion == "assetCapabilities" else "db1"
             request = search_module.SimpleSearchRequestModel(
-                assetName="widget", **{criterion: "db1"}
+                assetName="widget", **{criterion: value}
             )
             # Another accessible database, so "db1" can reach `filter` only through the criterion.
             clause = builder._build_simple_query_clause(request, ["another-db"], "asset")

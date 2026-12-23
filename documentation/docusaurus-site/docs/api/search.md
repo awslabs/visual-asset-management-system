@@ -55,6 +55,7 @@ Executes a search query across the asset and file indexes with full control over
     "includeMetadataInSearch": true,
     "explainResults": false,
     "includeHighlights": true,
+    "assetCapabilities": ["myCapability"],
     "geoSearch": {
         "relation": "intersects",
         "point": { "lat": 47.6062, "lon": -122.3321, "radiusMeters": 5000 }
@@ -64,24 +65,25 @@ Executes a search query across the asset and file indexes with full control over
 }
 ```
 
-| Field                     | Type    | Default      | Description                                                                                                                                                                                                                                                   |
-| ------------------------- | ------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `query`                   | string  | --           | General text search across all fields (AND with filters and metadata query). Max 5,000 characters.                                                                                                                                                            |
-| `tokens`                  | array   | `[]`         | Accepted for request compatibility but does not affect results. Use `filters` or `metadataQuery` for field-specific queries.                                                                                                                                  |
-| `filters`                 | array   | `[]`         | Additional OpenSearch query_string filters. See [Search Filters](#search-filters).                                                                                                                                                                            |
-| `sort`                    | array   | `["_score"]` | Sort configuration. See [Sorting](#sorting).                                                                                                                                                                                                                  |
-| `operation`               | string  | `"AND"`      | Accepted for request compatibility but does not affect results.                                                                                                                                                                                               |
-| `entityTypes`             | array   | `null`       | Filter by entity type: `["asset"]`, `["file"]`, or `["asset", "file"]`. When `null`, searches both.                                                                                                                                                           |
-| `includeArchived`         | boolean | `false`      | Include archived items in results.                                                                                                                                                                                                                            |
-| `aggregations`            | boolean | `true`       | Include aggregation facets in the response.                                                                                                                                                                                                                   |
-| `metadataQuery`           | string  | --           | Metadata search query (AND with general query and filters). Supports AND/OR within the metadata group. Max 5,000 characters.                                                                                                                                  |
-| `metadataSearchMode`      | string  | `"both"`     | Metadata search scope: `"key"` (every term is a key), `"value"` (every term is a value, even one containing `:`), or `"both"` (a `key:value` term addresses one field, a bare term is matched as a value). A `metadataQuery` that yields no term returns 400. |
-| `includeMetadataInSearch` | boolean | `true`       | Include metadata fields in the general `query` search.                                                                                                                                                                                                        |
-| `explainResults`          | boolean | `false`      | Include match explanations in results.                                                                                                                                                                                                                        |
-| `includeHighlights`       | boolean | `true`       | Include highlighted matching text in results. `false` omits the `highlight` field from each hit, unless `explainResults` is `true`, which needs the highlights to build its explanations.                                                                     |
-| `geoSearch`               | object  | --           | Geospatial filter against the `geo_MD_location` field. See [Geospatial Search](#geospatial-search).                                                                                                                                                           |
-| `from`                    | integer | `0`          | Starting offset for pagination (0-10,000).                                                                                                                                                                                                                    |
-| `size`                    | integer | `100`        | Number of results to return (1-2,000).                                                                                                                                                                                                                        |
+| Field                     | Type          | Default      | Description                                                                                                                                                                                                                                                   |
+| ------------------------- | ------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `query`                   | string        | --           | General text search across all fields (AND with filters and metadata query). Max 5,000 characters.                                                                                                                                                            |
+| `tokens`                  | array         | `[]`         | Accepted for request compatibility but does not affect results. Use `filters` or `metadataQuery` for field-specific queries.                                                                                                                                  |
+| `filters`                 | array         | `[]`         | Additional OpenSearch query_string filters. See [Search Filters](#search-filters).                                                                                                                                                                            |
+| `sort`                    | array         | `["_score"]` | Sort configuration. See [Sorting](#sorting).                                                                                                                                                                                                                  |
+| `operation`               | string        | `"AND"`      | Accepted for request compatibility but does not affect results.                                                                                                                                                                                               |
+| `entityTypes`             | array         | `null`       | Filter by entity type: `["asset"]`, `["file"]`, or `["asset", "file"]`. When `null`, searches both.                                                                                                                                                           |
+| `includeArchived`         | boolean       | `false`      | Include archived items in results.                                                                                                                                                                                                                            |
+| `aggregations`            | boolean       | `true`       | Include aggregation facets in the response.                                                                                                                                                                                                                   |
+| `metadataQuery`           | string        | --           | Metadata search query (AND with general query and filters). Supports AND/OR within the metadata group. Max 5,000 characters.                                                                                                                                  |
+| `metadataSearchMode`      | string        | `"both"`     | Metadata search scope: `"key"` (every term is a key), `"value"` (every term is a value, even one containing `:`), or `"both"` (a `key:value` term addresses one field, a bare term is matched as a value). A `metadataQuery` that yields no term returns 400. |
+| `includeMetadataInSearch` | boolean       | `true`       | Include metadata fields in the general `query` search.                                                                                                                                                                                                        |
+| `explainResults`          | boolean       | `false`      | Include match explanations in results.                                                                                                                                                                                                                        |
+| `includeHighlights`       | boolean       | `true`       | Include highlighted matching text in results. `false` omits the `highlight` field from each hit, unless `explainResults` is `true`, which needs the highlights to build its explanations.                                                                     |
+| `assetCapabilities`       | array[string] | --           | Return only assets that carry at least one of these capability ids (at most 32). See [Asset capability filter](#asset-capability-filter).                                                                                                                     |
+| `geoSearch`               | object        | --           | Geospatial filter against the `geo_MD_location` field. See [Geospatial Search](#geospatial-search).                                                                                                                                                           |
+| `from`                    | integer       | `0`          | Starting offset for pagination (0-10,000).                                                                                                                                                                                                                    |
+| `size`                    | integer       | `100`        | Number of results to return (1-2,000).                                                                                                                                                                                                                        |
 
 The `query` text is read as terms. Each word, split at whitespace, matches anywhere inside a value, so `pump` finds `hydraulic-pump-housing`. A span wrapped in one pair of double quotes is a phrase: `"maintenance log"` finds the values that contain those words next to each other, in that order. A record matches when at least one term does, so `"maintenance log" pump` finds a record with the phrase or with `pump`, and `maintenance log` (no quotes) finds a file whose metadata reads `night shift, maintenance log` as well as one whose file name contains `log`. Letter case is ignored in every searched field, metadata and attribute values included, so `notes`, `Notes` and `NOTES` find the same records. Metadata and attribute values are matched on a lower-cased copy that the indexers write (`txt_md_values`, `txt_ab_values`); a deployment upgraded from 2.6 finds a value that differs only in case once the `searchValueCopies` migration step has re-indexed its documents, and keeps today's case-sensitive matches until then. `*`, `?` and the words `AND`, `OR` and `NOT` are matched as literal text. An unbalanced quote, empty quotes (`""`) and a quote inside a word are literal characters. A text with more than 40 distinct terms is refused with `400` (`The search text has more than 40 distinct words or phrases; use 40 or fewer.`); a phrase is one term. `POST /search/simple` reads its `query` the same way. The `metadataValue` "contains" form of `POST /search/simple` and a `value`-mode `metadataQuery` also ignore case; an exact value (`=`, or a value wrapped in double quotes) and a pattern with `*` or `?` stay case-sensitive. The finished query is also held under the search engine's clause limit (1,000 clauses counted by VAMS, against the engine's 1,024): a keyword term uses about 24 clauses on the file index, a metadata value word 4, a `field:value` pair of `metadataQuery` about 1 and each tag about 1, so 40 keyword terms alone are accepted, 40 keyword terms with a few metadata words or tags are accepted, and a request that adds up over the limit answers `400` naming the fields sent, before any search runs.
 
@@ -218,22 +220,23 @@ Executes a simplified search with basic parameters for easy API integration. The
 }
 ```
 
-| Field             | Type          | Default | Description                                              |
-| ----------------- | ------------- | ------- | -------------------------------------------------------- |
-| `query`           | string        | --      | General keyword search across all fields.                |
-| `entityTypes`     | array         | --      | Filter by entity type: `["asset"]`, `["file"]`, or both. |
-| `assetName`       | string        | --      | Search by asset name.                                    |
-| `assetId`         | string        | --      | Search by asset ID.                                      |
-| `assetType`       | string        | --      | Filter by asset type.                                    |
-| `fileKey`         | string        | --      | Search by S3 file key.                                   |
-| `fileExtension`   | string        | --      | Filter by file extension (e.g., `"ifc"` or `".ifc"`).    |
-| `databaseId`      | string        | --      | Filter by database ID.                                   |
-| `tags`            | array[string] | --      | Search by tags.                                          |
-| `metadataKey`     | string        | --      | Search metadata field names.                             |
-| `metadataValue`   | string        | --      | Search metadata field values.                            |
-| `includeArchived` | boolean       | `false` | Include archived items.                                  |
-| `from`            | integer       | `0`     | Starting offset (0-10,000).                              |
-| `size`            | integer       | `100`   | Number of results (1-2,000).                             |
+| Field               | Type          | Default | Description                                                                                                                               |
+| ------------------- | ------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `query`             | string        | --      | General keyword search across all fields.                                                                                                 |
+| `entityTypes`       | array         | --      | Filter by entity type: `["asset"]`, `["file"]`, or both.                                                                                  |
+| `assetName`         | string        | --      | Search by asset name.                                                                                                                     |
+| `assetId`           | string        | --      | Search by asset ID.                                                                                                                       |
+| `assetType`         | string        | --      | Filter by asset type.                                                                                                                     |
+| `fileKey`           | string        | --      | Search by S3 file key.                                                                                                                    |
+| `fileExtension`     | string        | --      | Filter by file extension (e.g., `"ifc"` or `".ifc"`).                                                                                     |
+| `databaseId`        | string        | --      | Filter by database ID.                                                                                                                    |
+| `tags`              | array[string] | --      | Search by tags.                                                                                                                           |
+| `assetCapabilities` | array[string] | --      | Return only assets that carry at least one of these capability ids (at most 32). See [Asset capability filter](#asset-capability-filter). |
+| `metadataKey`       | string        | --      | Search metadata field names.                                                                                                              |
+| `metadataValue`     | string        | --      | Search metadata field values.                                                                                                             |
+| `includeArchived`   | boolean       | `false` | Include archived items.                                                                                                                   |
+| `from`              | integer       | `0`     | Starting offset (0-10,000).                                                                                                               |
+| `size`              | integer       | `100`   | Number of results (1-2,000).                                                                                                              |
 
 A field filter narrows the results, so a value of several words asks for every word:
 
@@ -522,6 +525,16 @@ The response returns the mappings for both indexes, keyed by `asset_index` and `
 
 ---
 
+## Asset capability filter
+
+`POST /search` and `POST /search/simple` accept `assetCapabilities`, an array of at most 32 capability ids. A hit must carry at least one of the ids (any of); to require several, send the ids in separate `filters` clauses on `list_assetcapabilities.keyword`. Each id has the shape `^[a-z][a-zA-Z0-9]{2,63}$` and none repeats.
+
+-   **Assets only.** The capability list is indexed on asset records. A file record carries no capability field, so a request with `assetCapabilities` returns no file records, whatever `entityTypes` holds.
+-   **Registry check.** An id that the capability registry does not know is refused with `400` and `code: "CAPABILITY_NOT_AVAILABLE"`; the message names no id. An id that the registry knows is accepted when it is retired or switched off in the deployment, so an administrator can find assets that still carry it. A deployment with no capability registered refuses every id.
+-   **Permissions.** The filter narrows the assets the caller may read and never widens them. Totals and aggregations count only the filtered, authorized assets.
+-   **Not in text search.** Capability ids are not matched by `query`, and `POST /search/nlp` has no capability filter.
+-   **Upgrade.** The `list_assetcapabilities` field is added to an existing asset index when the search stack deploys, with no reindex. An asset indexed before the deploy has no value in the index until it is next indexed (any edit to the asset, or a reindex), so a filter finds it only after that.
+
 ## Search Tokens
 
 :::warning[Not applied to results]
@@ -704,19 +717,20 @@ Fields typed `text + keyword` are analyzed text with a `.keyword` subfield that 
 
 ### Asset Index Fields
 
-| Field                  | Type           | Description                                                                       |
-| ---------------------- | -------------- | --------------------------------------------------------------------------------- |
-| `str_rectype`          | text + keyword | Always `"asset"`.                                                                 |
-| `str_databaseid`       | text + keyword | Database identifier.                                                              |
-| `str_assetid`          | text + keyword | Asset identifier.                                                                 |
-| `str_assetname`        | text + keyword | Asset display name.                                                               |
-| `str_assettype`        | text + keyword | File type classification.                                                         |
-| `str_description`      | text + keyword | Asset description.                                                                |
-| `list_tags`            | text + keyword | Asset tags (array).                                                               |
-| `bool_isdistributable` | boolean        | Whether asset can be downloaded.                                                  |
-| `date_lastmodified`    | date           | Last modification date.                                                           |
-| `str_asset_version_id` | text + keyword | Current asset version ID.                                                         |
-| `geo_MD_location`      | geo_shape      | GeoJSON shape derived from metadata. See [Geospatial Search](#geospatial-search). |
+| Field                    | Type           | Description                                                                         |
+| ------------------------ | -------------- | ----------------------------------------------------------------------------------- |
+| `str_rectype`            | text + keyword | Always `"asset"`.                                                                   |
+| `str_databaseid`         | text + keyword | Database identifier.                                                                |
+| `str_assetid`            | text + keyword | Asset identifier.                                                                   |
+| `str_assetname`          | text + keyword | Asset display name.                                                                 |
+| `str_assettype`          | text + keyword | File type classification.                                                           |
+| `str_description`        | text + keyword | Asset description.                                                                  |
+| `list_tags`              | text + keyword | Asset tags (array).                                                                 |
+| `list_assetcapabilities` | text + keyword | Capability ids stored on the asset (array, sorted). Absent when the asset has none. |
+| `bool_isdistributable`   | boolean        | Whether asset can be downloaded.                                                    |
+| `date_lastmodified`      | date           | Last modification date.                                                             |
+| `str_asset_version_id`   | text + keyword | Current asset version ID.                                                           |
+| `geo_MD_location`        | geo_shape      | GeoJSON shape derived from metadata. See [Geospatial Search](#geospatial-search).   |
 
 ### File Index Fields
 

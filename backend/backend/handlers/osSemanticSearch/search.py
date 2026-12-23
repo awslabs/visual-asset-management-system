@@ -23,6 +23,7 @@ from common.resourceNames import get_table_name, ResourceKeys
 from common.deployTimeValues import DeployTimeKeys, resolve_together
 from common.databaseAccess import DatabaseAccessManager  # noqa: F401 -- the search routes' pre-filter, also addressed as handlers.osSemanticSearch.search.DatabaseAccessManager
 from common.apiRoutes import API_SEARCH, API_SEARCH_SIMPLE
+from common.assetCapabilities import CapabilityNotAvailableError, capability_error_body, validate_search_capability_filter
 from common.validators import validate
 from common.searchTerms import (
     MAX_SEARCH_TERMS, TOO_MANY_TERMS_MESSAGE, distinct_words, request_fields_sent, validate_query_clauses, keyword_contains_clauses, parse_search_terms,
@@ -520,7 +521,7 @@ class FieldClassifier:
     ASSET_CORE_FIELDS = {
         'str_assetname', 'str_description', 'str_assettype', 'str_databaseid',
         'str_assetid', 'str_bucketid', 'str_bucketname', 'str_bucketprefix',
-        'bool_isdistributable', 'list_tags', 'str_asset_version_id',
+        'bool_isdistributable', 'list_tags', 'list_assetcapabilities', 'str_asset_version_id',
         'date_asset_version_createdate', 'str_asset_version_comment',
         'bool_has_asset_children', 'bool_has_asset_parents', 'bool_has_assets_related',
         'bool_archived', 'str_rectype', '_id', '_score'
@@ -1094,12 +1095,28 @@ def apply_search_authz_filters(asset_query: Dict[str, Any], file_query: Dict[str
 
 
 #######################
+# Asset capability filter (#3001)
+#######################
+
+ASSET_CAPABILITY_FIELD = "list_assetcapabilities"
+
+
+def build_asset_capability_filter_clause(capability_ids: Optional[List[str]]) -> Optional[Dict[str, Any]]:
+    """One ``terms`` filter: the asset document carries at least one of the ids (any-of). It sits in the
+    bool filter beside the database access filter, so it only narrows what the caller may read. ``None``
+    when no id was sent."""
+    if not capability_ids:
+        return None
+    return {"terms": {f"{ASSET_CAPABILITY_FIELD}.keyword": list(capability_ids)}}
+
+
+#######################
 # Query clause budget
 #######################
 
 SIMPLE_SEARCH_SENT_FIELDS = ("query", "metadataKey", "metadataValue", "assetName", "assetId", "assetType",
-                             "fileKey", "fileExtension", "databaseId", "tags")
-SEARCH_SENT_FIELDS = ("query", "metadataQuery", "filters")
+                             "fileKey", "fileExtension", "databaseId", "tags", "assetCapabilities")
+SEARCH_SENT_FIELDS = ("query", "metadataQuery", "filters", "assetCapabilities")
 
 
 def enforce_clause_budget(request: Any, queries: Tuple[Dict[str, Any], ...], field_names: Tuple[str, ...]) -> None:
@@ -1124,7 +1141,7 @@ class SimpleSearchQueryBuilder:
     # is never foreign to either one.
     SIMPLE_SEARCH_CRITERIA = (
         'query', 'assetName', 'assetId', 'assetType', 'fileKey', 'fileExtension',
-        'databaseId', 'tags', 'metadataKey', 'metadataValue',
+        'databaseId', 'tags', 'metadataKey', 'metadataValue', 'assetCapabilities',
     )
 
     # Criteria that only one of the two indexes can answer. An asset document carries no
@@ -1136,7 +1153,7 @@ class SimpleSearchQueryBuilder:
     # str_databaseid, so this is native to neither and foreign to neither -- but a filter can
     # only narrow a selection, never make one, so supplying one contributes no match to either
     # index. Kept separate from the two ONLY lists for that reason.
-    FILTER_ONLY_CRITERIA = ('databaseId',)
+    FILTER_ONLY_CRITERIA = ('databaseId', 'assetCapabilities')
 
     def __init__(self, database_access_manager: DatabaseAccessManager):
         self.database_access_manager = database_access_manager
@@ -1334,6 +1351,10 @@ class SimpleSearchQueryBuilder:
     
     def _build_simple_query_clause(self, request: SimpleSearchRequestModel, accessible_databases: List[str], index_type: str) -> Dict[str, Any]:
         """Build the main query clause for simple search"""
+        if getattr(request, 'assetCapabilities', None) and index_type != "asset":
+            # Capabilities are indexed on asset documents only (#3001): no file document can match
+            return {"match_none": {}}
+
         if self._only_foreign_criteria(request, index_type):
             logger.info(
                 f"[SimpleSearch] every supplied criterion is foreign to the {index_type} "
@@ -1357,6 +1378,10 @@ class SimpleSearchQueryBuilder:
         geo_filter = build_geo_filter_clause(getattr(request, 'geoSearch', None))
         if geo_filter:
             filter_clauses.append(geo_filter)
+
+        capability_filter = build_asset_capability_filter_clause(getattr(request, 'assetCapabilities', None))
+        if capability_filter:
+            filter_clauses.append(capability_filter)
 
         # Build search queries based on parameters
         search_queries = []
@@ -1714,6 +1739,10 @@ class DualIndexQueryBuilder:
     
     def _build_query_clause(self, request: SearchRequestModel, accessible_databases: List[str], index_type: str) -> Dict[str, Any]:
         """Build the main query clause for specific index"""
+        if getattr(request, 'assetCapabilities', None) and index_type != "asset":
+            # Capabilities are indexed on asset documents only (#3001): no file document can match
+            return {"match_none": {}}
+
         must_clauses = []
         must_not_clauses = []
         should_clauses = []
@@ -1761,6 +1790,10 @@ class DualIndexQueryBuilder:
         geo_filter = build_geo_filter_clause(getattr(request, 'geoSearch', None))
         if geo_filter:
             filter_clauses.append(geo_filter)
+
+        capability_filter = build_asset_capability_filter_clause(getattr(request, 'assetCapabilities', None))
+        if capability_filter:
+            filter_clauses.append(capability_filter)
 
         # Build final bool query
         bool_query = {}
@@ -3084,6 +3117,7 @@ def handle_post_request(event: Dict[str, Any], search_manager: DualIndexSearchMa
         
         # Parse and validate request model
         request_model = parse(body, model=SearchRequestModel)
+        validate_search_capability_filter(request_model.assetCapabilities)
         
         # The per-hit checks record an audit entry for each refused hit; they are written together
         # when the search ends rather than one CloudWatch call per hit
@@ -3109,6 +3143,9 @@ def handle_post_request(event: Dict[str, Any], search_manager: DualIndexSearchMa
         # pydantic-legal field name it has to be declared with.
         return success(body=processed_response.dict(by_alias=True))
         
+    except CapabilityNotAvailableError as e:
+        # The generic message and the code; the id is logged, never echoed
+        return validation_error(body=capability_error_body(e), event=event)
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
@@ -3151,6 +3188,7 @@ def handle_simple_post_request(event: Dict[str, Any], search_manager: DualIndexS
         
         # Parse and validate simple search request model
         request_model = parse(body, model=SimpleSearchRequestModel)
+        validate_search_capability_filter(request_model.assetCapabilities)
         
         # Refused-hit audit entries are written together when the block ends (see handle_post_request)
         with deferred_authorization_audit():
@@ -3188,6 +3226,8 @@ def handle_simple_post_request(event: Dict[str, Any], search_manager: DualIndexS
         # pydantic-legal field name it has to be declared with.
         return success(body=processed_response.dict(by_alias=True))
         
+    except CapabilityNotAvailableError as e:
+        return validation_error(body=capability_error_body(e), event=event)
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
