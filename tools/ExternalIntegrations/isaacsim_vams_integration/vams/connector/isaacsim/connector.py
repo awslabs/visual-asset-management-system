@@ -48,6 +48,7 @@ from .vams_cli_service import (
     PipelineTemplate,
     Workflow,
     WorkflowExecution,
+    _transfer_reason,
 )
 
 logger = logging.getLogger(__name__)
@@ -255,6 +256,10 @@ def _files_under(root: str) -> FrozenSet[str]:
 def _download_error(file_key: str, failed_downloads: List[Dict[str, Any]]) -> Optional[str]:
     """The error a download report gives for ``file_key``, or None if it gives none.
 
+    The error is bounded and scrubbed as the transfer-failure message is (``_transfer_reason``), so the
+    S3 error response an older vamscli reports, and the query string of any URL, stay out of the message
+    the callers show and log.
+
     Keys are compared with a leading ``/`` added when missing and nothing else changed: ``//x`` (a key with an
     empty segment after the asset's folder) is another file than ``/x``, and a recursive download that keeps
     ``/x`` reports ``//x`` as not downloaded (#1977), which must not fail the open of ``/x``."""
@@ -264,7 +269,7 @@ def _download_error(file_key: str, failed_downloads: List[Dict[str, Any]]) -> Op
     key = _path(file_key)
     for entry in failed_downloads or []:
         if isinstance(entry, dict) and _path(str(entry.get("relative_key") or "")) == key:
-            return entry.get("error") or None
+            return _transfer_reason(entry.get("error"))
     return None
 
 

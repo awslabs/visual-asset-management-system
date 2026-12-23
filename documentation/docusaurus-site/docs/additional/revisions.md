@@ -150,7 +150,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **RapidPipeline EKS sign-in debug lines** — The RapidPipeline EKS pipeline's sign-in debug lines log only the request host and path, and no part of the presigned request's query string or of the token built from it.
 -   **Image to 3D pixel cap message for very large images** — The Image to 3D pipeline refuses an image past about 179,000,000 pixels with its 100,000,000-pixel cap message, which names the image's size, instead of Pillow's decompression-bomb error. (PR #3027)
 -   **3D render step names why it skipped a file** — The SYSTEM GenAI metadata pipeline's 3D render step records a USD file that holds a Gaussian splat, and a COLLADA file over its 2 GiB size limit, as a skipped render with that reason, instead of saying the file could not be read. (PR #3027)
--   **Isaac Sim connector keeps tokens out of transfer failures** — A transfer failure reported by vamscli before 2.7.1 leaves out the Amazon S3 error response, which quotes the session token of an expired-token refusal, and the query string of any URL. (PR #3027)
+-   **Isaac Sim connector keeps tokens out of transfer failures** — A transfer failure reported by vamscli before 2.7.1, and the reason the open, import and download actions give for a file that did not download, leave out the Amazon S3 error response, which quotes the session token of an expired-token refusal, and the query string of any URL. (PR #3027, PR #3053)
 
 **Other changes:**
 
