@@ -140,6 +140,23 @@ class TestQueryBuilders:
         clause = builder._build_simple_query_clause(request, ["db1"], "asset")
         assert _terms(clause) and "widget" in json.dumps(clause["bool"]["must"])
 
+    @pytest.mark.parametrize("index_type", ["asset", "file"])
+    def test_an_empty_list_applies_no_filter_on_either_route(self, search_module, index_type):
+        dual = search_module.DualIndexQueryBuilder(search_module.DatabaseAccessManager())
+        simple = search_module.SimpleSearchQueryBuilder(search_module.DatabaseAccessManager())
+        for clause in (
+            dual._build_query_clause(SearchRequestModel(assetCapabilities=[]), ["db1"], index_type),
+            simple._build_simple_query_clause(
+                SimpleSearchRequestModel(assetCapabilities=[]), ["db1"], index_type),
+        ):
+            assert clause != {"match_none": {}}
+            assert FIELD not in json.dumps(clause)
+
+    def test_the_nlp_request_model_ignores_the_field(self):
+        from models.vectorsearch import NlpSearchRequestModel
+        request = NlpSearchRequestModel(query="pump", assetCapabilities=["alphaCap"])
+        assert not hasattr(request, "assetCapabilities")
+
     def test_the_field_counts_toward_the_clause_budget_message(self, search_module):
         assert "assetCapabilities" in search_module.SIMPLE_SEARCH_SENT_FIELDS
         assert "assetCapabilities" in search_module.SEARCH_SENT_FIELDS

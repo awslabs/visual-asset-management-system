@@ -22027,7 +22027,7 @@ components:
                         asset index holds the field; a file record carries none, so a request with this
                         field returns no file records. An id the capability registry does not know is
                         refused with 400 and the code CAPABILITY_NOT_AVAILABLE; a retired or switched-off
-                        id that the registry knows is accepted. The filter only narrows what the caller
+                        id that the registry knows is accepted. An empty list applies no filter. The filter only narrows what the caller
                         may read.
                 metadataKey:
                     type: string
@@ -22153,7 +22153,7 @@ components:
                         asset index holds the field; a file record carries none, so a request with this
                         field returns no file records. An id the capability registry does not know is
                         refused with 400 and the code CAPABILITY_NOT_AVAILABLE; a retired or switched-off
-                        id that the registry knows is accepted. The filter only narrows what the caller
+                        id that the registry knows is accepted. An empty list applies no filter. The filter only narrows what the caller
                         may read.
                 geoSearch:
                     $ref: "#/components/schemas/geoSearch"
