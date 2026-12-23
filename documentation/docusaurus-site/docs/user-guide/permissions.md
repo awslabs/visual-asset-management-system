@@ -149,10 +149,12 @@ The ability to create and edit constraints lets a role define the authorization 
 ## Assigning roles to users
 
 1. Navigate to **Users in Roles** from the left navigation menu.
-2. Choose **Create User Role**.
-3. Select a **User** from the dropdown.
-4. Select a **Role** to assign.
-5. Choose **Create**.
+2. Choose **Create Users in Role**.
+3. Enter the **User ID**.
+4. Select one or more roles under **Role Name**.
+5. Choose **Create User in Role**.
+
+**Create Users in Role** is disabled, with the reason, for a role that is not allowed `POST` on `/user-roles`. **Edit** is shown only to a role allowed `PUT` on that route, and **Delete Selected** only to one allowed `DELETE`.
 
 A user can have multiple roles assigned. The effective permissions are the union of all constraints from all assigned roles, with deny effects taking precedence.
 
