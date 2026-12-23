@@ -3,6 +3,7 @@
 
 """The session view names why a CANCELLED session was cancelled, as a generic code only (#2926)."""
 
+import json
 import os
 import time
 
@@ -33,14 +34,22 @@ def _get(env, sid):
 
 @pytest.mark.unit
 class TestCancelledReason:
-    def test_a_session_cancelled_by_an_asset_removal_reads_asset_removed(self, env):
+    @pytest.mark.parametrize("removal", ["archived", "deleted"])
+    def test_a_session_whose_asset_was_removed_answers_the_generic_404(self, env, removal):
         sid = env.create(partSizeBytes=5 * MIB)
         env.register(sid, [small_file("a.txt")])
         us.cancel_sessions_for_asset(env.uploads, env.files, env.s3, DATABASE_ID, ASSET_ID,
                                      time.monotonic() + 5, enqueue=lambda message: True)
-        body = _get(env, sid)
-        assert body["status"] == "CANCELLED"
-        assert body["cancelledReason"] == "assetRemoved"
+        assert env.head(sid)["cancelledReason"] == "assetRemoved"
+        asset = env.assets.get_item(Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID})["Item"]
+        env.assets.delete_item(Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID})
+        if removal == "archived":
+            env.assets.put_item(Item={**asset, "databaseId": f"{DATABASE_ID}#deleted"})
+        status, body, _ = env.call("GET", f"/uploads/sessions/{sid}")
+        missing_status, missing_body, _ = env.call("GET", "/uploads/sessions/00000000-0000-4000-8000-000000000000")
+        assert status == 404 and body == {"message": us.MSG_NOT_FOUND}
+        assert (missing_status, missing_body) == (status, body)
+        assert "assetRemoved" not in json.dumps(body)
 
     def test_a_user_cancel_reads_user_cancelled(self, env):
         sid = env.create(partSizeBytes=5 * MIB)
@@ -61,5 +70,7 @@ class TestCancelledReason:
         assert "cancelledReason" not in us.head_view({**base, "status": "CANCELLED",
                                                       "cancelledReason": "internal detail: table x"})
         assert "cancelledReason" not in us.head_view({**base, "status": "CANCELLED"})
+        assert "cancelledReason" not in us.head_view({**base, "status": "CANCELLED",
+                                                      "cancelledReason": "assetRemoved"})
         assert us.head_view({**base, "status": "CANCELLED",
-                             "cancelledReason": "assetRemoved"})["cancelledReason"] == "assetRemoved"
+                             "cancelledReason": "userCancelled"})["cancelledReason"] == "userCancelled"
