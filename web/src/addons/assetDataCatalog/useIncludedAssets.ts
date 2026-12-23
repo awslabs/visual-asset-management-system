@@ -9,7 +9,8 @@ import {
     type DataCatalogResultsPage,
 } from "./api/assetDataCatalogAPIService";
 import {
-    buildFormatsRequest,
+    buildTableFilesRequest,
+    INCLUDED_ASSETS_ROW_LIMIT,
     buildIncludedAssets,
     buildTotalsRequest,
     type IncludedAsset,
@@ -45,16 +46,20 @@ async function readAll(queryId: string, signal: AbortSignal): Promise<ResultSet 
 }
 
 /**
- * The assets a database query searches, read from the file index with two aggregate queries (the
- * files per asset, then the formats of the files read as tables). It runs only when `load` is
+ * The assets with indexed files that a database query searches, read from the file index with two
+ * queries: an aggregate of the files per asset, then the files' asset, format and table_names (a
+ * file forms a data table when table_names is not empty). It runs only when `load` is
  * called, through the same query routes, throttling and cancel rules as a user's query, and it
- * leaves the user's recent queries alone. A failed formats query still gives the list.
+ * leaves the user's recent queries alone. A failed per-file query still gives the list.
  */
 export function useIncludedAssets(databaseId: string): {
     phase: IncludedAssetsPhase;
     assets: IncludedAsset[];
     error?: string;
+    /** The per-file read failed: the data table columns are unknown. */
     formatsMissing: boolean;
+    /** The per-file read stopped at the row limit: data table counts are a lower bound. */
+    tableFilesPartial: boolean;
     load(): void;
     cancel(): void;
 } {
@@ -64,6 +69,7 @@ export function useIncludedAssets(databaseId: string): {
     const [assets, setAssets] = useState<IncludedAsset[]>([]);
     const [error, setError] = useState<string | undefined>();
     const [formatsMissing, setFormatsMissing] = useState(false);
+    const [tableFilesPartial, setTableFilesPartial] = useState(false);
     const totalsRows = useRef<ResultSet | undefined>(undefined);
     const run = useRef(0);
     const controller = useRef<AbortController | null>(null);
@@ -76,6 +82,7 @@ export function useIncludedAssets(databaseId: string): {
         totalsRows.current = undefined;
         setError(undefined);
         setFormatsMissing(false);
+        setTableFilesPartial(false);
         setPhase("loading");
         totals.start(buildTotalsRequest());
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -105,7 +112,7 @@ export function useIncludedAssets(databaseId: string): {
                     return;
                 }
                 totalsRows.current = result;
-                formats.start(buildFormatsRequest());
+                formats.start(buildTableFilesRequest());
             });
         } else if (
             totals.state.phase === "failed" ||
@@ -126,6 +133,7 @@ export function useIncludedAssets(databaseId: string): {
         const done = (rows?: ResultSet) => {
             if (own !== run.current || !totalsRows.current) return;
             setFormatsMissing(!rows);
+            setTableFilesPartial(Boolean(rows && rows.rows.length >= INCLUDED_ASSETS_ROW_LIMIT));
             setAssets(buildIncludedAssets(totalsRows.current, rows));
             setPhase("ready");
         };
@@ -146,5 +154,5 @@ export function useIncludedAssets(databaseId: string): {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [phase, formats.state.phase, formats.state.queryId, totalsRows.current]);
 
-    return { phase, assets, error, formatsMissing, load, cancel };
+    return { phase, assets, error, formatsMissing, tableFilesPartial, load, cancel };
 }

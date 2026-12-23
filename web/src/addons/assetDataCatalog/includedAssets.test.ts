@@ -6,71 +6,87 @@
 import { toRequestBody } from "./dslTypes";
 import {
     ASSET_FILTER_MAX,
-    buildFormatsRequest,
     buildIncludedAssets,
+    buildTableFilesRequest,
     buildTotalsRequest,
     countSentence,
+    listedSentence,
+    namesATable,
     withAssetFilter,
 } from "./includedAssets";
 
-describe("the aggregate requests", () => {
-    it("serialise to a valid DSL body (no SQL, file_index only)", () => {
-        for (const request of [buildTotalsRequest(), buildFormatsRequest()]) {
+describe("the list requests", () => {
+    it("serialise to a valid DSL body on file_index", () => {
+        for (const request of [buildTotalsRequest(), buildTableFilesRequest()]) {
             const body = toRequestBody(request) as Record<string, unknown>;
             expect(body.table).toBe("file_index");
-            expect(body.mode).toBe("aggregate");
             expect(JSON.stringify(body).toLowerCase()).not.toContain("select ");
         }
     });
 
-    it("group the totals by asset and count the files read as tables from record_count", () => {
+    it("group the totals by asset", () => {
         const request = buildTotalsRequest();
+        expect(request.mode).toBe("aggregate");
         expect(request.groupBy).toEqual([{ column: "asset_id" }]);
         const aliases = (request.select ?? []).map((s) => (s.kind === "aggregate" ? s.as : s.kind));
-        expect(aliases).toEqual(["column", "file_count", "table_file_count", "last_cataloged"]);
-        const tableFiles = (request.select ?? []).find(
-            (s) => s.kind === "aggregate" && s.as === "table_file_count"
-        );
-        expect(tableFiles).toMatchObject({ fn: "count", ref: { column: "record_count" } });
+        expect(aliases).toEqual(["column", "file_count", "last_cataloged"]);
     });
 
-    it("read formats only over files with a record count", () => {
-        expect(buildFormatsRequest().where).toEqual({
-            kind: "null",
-            ref: { column: "record_count" },
-            negate: true,
-        });
+    it("read table_names per file, and never use record_count", () => {
+        const request = buildTableFilesRequest();
+        expect(request.mode).toBe("rows");
+        const columns = (request.select ?? []).map((s) =>
+            s.kind === "column" ? s.ref.column : ""
+        );
+        expect(columns).toEqual(["asset_id", "format", "table_names"]);
+        const all = JSON.stringify([buildTotalsRequest(), request]);
+        expect(all).not.toContain("record_count");
+    });
+});
+
+describe("namesATable (the table_names rule)", () => {
+    it.each([
+        ['["data"]', true],
+        ['["a","b"]', true],
+        ["[]", false],
+        [null, false],
+        [undefined, false],
+        ["not json", false],
+        ['"data"', false],
+        [["data"], true],
+        [[], false],
+    ])("%p -> %p", (value, expected) => {
+        expect(namesATable(value)).toBe(expected);
     });
 });
 
 describe("buildIncludedAssets", () => {
     const totals = {
-        columns: [
-            { name: "asset_id" },
-            { name: "file_count" },
-            { name: "table_file_count" },
-            { name: "last_cataloged" },
-        ],
+        columns: [{ name: "asset_id" }, { name: "file_count" }, { name: "last_cataloged" }],
         rows: [
-            ["a1", "12", "3", "2026-12-01T10:00:00Z"],
-            ["a2", 4, 0, null],
-            [null, 1, 0, null],
+            ["a1", "12", "2026-12-01T10:00:00Z"],
+            ["a2", 4, null],
+            [null, 1, null],
         ],
     };
 
-    it("merges the formats, sorts them and tolerates strings, nulls and a row without an asset", () => {
-        const formats = {
-            columns: [{ name: "asset_id" }, { name: "format" }, { name: "file_count" }],
+    it("counts a file as a table file when table_names is not empty, whatever record_count says", () => {
+        // A CSV with table_names ["data"] and no record count is a table file (the live finding).
+        const files = {
+            columns: [{ name: "asset_id" }, { name: "format" }, { name: "table_names" }],
             rows: [
-                ["a1", "parquet", 2],
-                ["a1", "csv", 1],
+                ["a1", "csv", '["data"]'],
+                ["a1", "parquet", '["sales"]'],
+                ["a1", "other", "[]"],
+                ["a1", "csv", null],
+                ["a2", "other", "[]"],
             ],
         };
-        expect(buildIncludedAssets(totals, formats)).toEqual([
+        expect(buildIncludedAssets(totals, files)).toEqual([
             {
                 assetId: "a1",
                 fileCount: 12,
-                tableFileCount: 3,
+                tableFileCount: 2,
                 tableFormats: ["csv", "parquet"],
                 lastCataloged: "2026-12-01T10:00:00Z",
             },
@@ -84,8 +100,8 @@ describe("buildIncludedAssets", () => {
         ]);
     });
 
-    it("gives the list without formats when that query failed", () => {
-        expect(buildIncludedAssets(totals)[0].tableFormats).toEqual([]);
+    it("gives the list without table files when that query failed", () => {
+        expect(buildIncludedAssets(totals)[0].tableFileCount).toBe(0);
     });
 });
 
@@ -126,6 +142,30 @@ describe("countSentence", () => {
     it("uses the singular for one", () => {
         expect(countSentence(1, false, "asset", "assets", "database")).toBe(
             "1 asset in this database has a Data Catalog that you may read."
+        );
+    });
+});
+
+describe("listedSentence (N counted, M listed)", () => {
+    it("names the counted assets with no indexed files", () => {
+        expect(listedSentence(228, false, 196, "asset", "assets")).toBe(
+            "228 assets have a Data Catalog that you may read; 196 of them have indexed files (listed below); the other 32 have no indexed files yet (still building, or no data files the catalog can read)."
+        );
+    });
+    it("says nothing more when every counted asset is listed", () => {
+        expect(listedSentence(2, false, 2, "asset", "assets")).toBe(
+            "2 assets have a Data Catalog that you may read; 2 of them have indexed files (listed below)."
+        );
+    });
+    it("uses the singular, and says at least for a cut count", () => {
+        expect(listedSentence(1, false, 0, "asset", "assets")).toBe(
+            "1 asset has a Data Catalog that you may read; 0 of them have indexed files (listed below); the other 1 has no indexed files yet (still building, or no data files the catalog can read)."
+        );
+        expect(listedSentence(5000, true, 4990, "asset", "assets")).toContain(
+            "At least 5000 assets have"
+        );
+        expect(listedSentence(5000, true, 4990, "asset", "assets")).toContain(
+            "; the others have no indexed files yet"
         );
     });
 });

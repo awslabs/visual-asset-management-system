@@ -250,6 +250,7 @@ const DatabaseDataCatalogPage: React.FC = () => {
                                         assets={included.assets}
                                         error={included.error}
                                         formatsMissing={included.formatsMissing}
+                                        tableFilesPartial={included.tableFilesPartial}
                                         onLoad={included.load}
                                         onCancel={included.cancel}
                                         loadDisabledReason={loadReason}

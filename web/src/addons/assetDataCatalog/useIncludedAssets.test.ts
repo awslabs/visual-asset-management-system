@@ -56,10 +56,9 @@ beforeEach(() => {
                       columns: [
                           { name: "asset_id" },
                           { name: "file_count" },
-                          { name: "table_file_count" },
                           { name: "last_cataloged" },
                       ],
-                      rows: [["a1", 5, 2, "2026-12-01T00:00:00Z"]],
+                      rows: [["a1", 5, "2026-12-01T00:00:00Z"]],
                       truncated: false,
                       warnings: [],
                   },
@@ -67,8 +66,12 @@ beforeEach(() => {
             : [
                   true,
                   {
-                      columns: [{ name: "asset_id" }, { name: "format" }, { name: "file_count" }],
-                      rows: [["a1", "csv", 2]],
+                      columns: [{ name: "asset_id" }, { name: "format" }, { name: "table_names" }],
+                      rows: [
+                          ["a1", "csv", '["data"]'],
+                          ["a1", "csv", '["data"]'],
+                          ["a1", "other", "[]"],
+                      ],
                       truncated: false,
                       warnings: [],
                   },
@@ -84,7 +87,7 @@ test("does nothing until load is called", async () => {
     expect(result.current.phase).toBe("idle");
 });
 
-test("runs the totals, then the formats, and merges them without touching the recent queries", async () => {
+test("runs the totals, then the per-file table_names read, and merges them without touching the recent queries", async () => {
     const { result } = renderHook(() => useIncludedAssets("db1"));
     act(() => result.current.load());
     await flush(1500);

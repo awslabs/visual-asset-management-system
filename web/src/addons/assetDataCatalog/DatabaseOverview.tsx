@@ -18,7 +18,7 @@ import TextFilter from "@cloudscape-design/components/text-filter";
 import { paginationLabels } from "../../common/helpers/labels";
 import Synonyms from "../../synonyms";
 import { assetDataCatalogTabHref } from "./constants";
-import { countSentence, type IncludedAsset } from "./includedAssets";
+import { INCLUDED_ASSETS_ROW_LIMIT, listedSentence, type IncludedAsset } from "./includedAssets";
 import type { AssetNameEntry } from "./useAssetNames";
 import type { IncludedAssetsPhase } from "./useIncludedAssets";
 
@@ -48,6 +48,7 @@ export default function DatabaseOverview({
     assets,
     error,
     formatsMissing,
+    tableFilesPartial = false,
     onLoad,
     onCancel,
     loadDisabledReason,
@@ -61,6 +62,7 @@ export default function DatabaseOverview({
     assets: IncludedAsset[];
     error?: string;
     formatsMissing: boolean;
+    tableFilesPartial?: boolean;
     onLoad: () => void;
     onCancel: () => void;
     loadDisabledReason?: string;
@@ -123,13 +125,29 @@ export default function DatabaseOverview({
                     <li>
                         {`An ${Synonyms.asset} in quarantine is counted, but a query leaves its files out of the results.`}
                     </li>
+                    <li>
+                        {`An ${Synonyms.asset} is counted before its files are in the file index: while its first catalog run is still building, or when it has no data file the catalog can read. It then has nothing a query can find.`}
+                    </li>
                 </ul>
                 <Box color="text-body-secondary">
-                    {`A ${Synonyms.asset} can be catalogued and still have no data table. Its files are then listed in the file index only.`}
+                    {`A file forms a data table when the catalog read it into at least one table (its table_names is not empty): Parquet, CSV, JSON Lines, MCAP and ROS 1 bag files can. A ${Synonyms.asset} can be catalogued and still have no data table; its files are then in the file index only.`}
                 </Box>
             </SpaceBetween>
 
             <SpaceBetween size="xs">
+                {phase === "ready" && (
+                    <Box data-testid="data-catalog-listed">
+                        {`${listedSentence(
+                            count,
+                            truncated,
+                            assets.length,
+                            Synonyms.asset,
+                            Synonyms.assets
+                        )} A name shows as the id when you may not read the ${
+                            Synonyms.asset
+                        } itself.`}
+                    </Box>
+                )}
                 <Table
                     {...collectionProps}
                     variant="embedded"
@@ -184,7 +202,7 @@ export default function DatabaseOverview({
                     empty={
                         phase === "idle" ? (
                             <Box textAlign="center" color="text-body-secondary">
-                                {`Load the list to see which ${Synonyms.assets} a query searches. It runs two queries on the file index of this ${Synonyms.database}, and they count toward your query limits.`}
+                                {`Load the list to see the ${Synonyms.assets} with indexed files that a query searches. It runs two queries on the file index of this ${Synonyms.database}, and they count toward your query limits.`}
                             </Box>
                         ) : phase === "failed" ? (
                             <Box textAlign="center">
@@ -225,7 +243,9 @@ export default function DatabaseOverview({
                             id: "tableFiles",
                             header: "Files that form data tables",
                             cell: (item: IncludedAsset) =>
-                                item.tableFileCount === 0
+                                formatsMissing
+                                    ? "-"
+                                    : item.tableFileCount === 0
                                     ? "None"
                                     : item.tableFormats.length > 0
                                     ? `${item.tableFileCount} (${item.tableFormats.join(", ")})`
@@ -245,25 +265,15 @@ export default function DatabaseOverview({
                 )}
                 {phase === "ready" && formatsMissing && (
                     <Box color="text-body-secondary">
-                        The formats of the data table files could not be read; the counts are still
+                        The files that form data tables could not be read; the file counts are still
                         correct.
                     </Box>
                 )}
-                {phase === "ready" && (
-                    <Box color="text-body-secondary" fontSize="body-s">
-                        {`${countSentence(
-                            count,
-                            truncated,
-                            Synonyms.asset,
-                            Synonyms.assets,
-                            Synonyms.database
-                        )} The list shows ${
-                            Synonyms.assets
-                        } that have files in the file index, so a ${
-                            Synonyms.asset
-                        } that is set but not catalogued yet is missing. A name shows as the id when you may not read the ${
-                            Synonyms.asset
-                        } itself.`}
+                {phase === "ready" && tableFilesPartial && (
+                    <Box color="text-body-secondary" data-testid="data-catalog-table-files-partial">
+                        {`The data table files were counted over the first ${INCLUDED_ASSETS_ROW_LIMIT.toLocaleString(
+                            "en-US"
+                        )} files of the index, so those counts are a lower bound.`}
                     </Box>
                 )}
             </SpaceBetween>

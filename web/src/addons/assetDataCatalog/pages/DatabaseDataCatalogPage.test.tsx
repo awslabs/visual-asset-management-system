@@ -179,6 +179,38 @@ const ASSETS = [
     { assetId: "a2", fileCount: 4, tableFileCount: 0, tableFormats: [] },
 ];
 
+test("Overview says how many counted assets have indexed files and how many have none", async () => {
+    mockIncluded.mockReturnValue({
+        phase: "ready",
+        assets: ASSETS,
+        formatsMissing: false,
+        tableFilesPartial: false,
+        load: jest.fn(),
+        cancel: jest.fn(),
+    });
+    renderPage();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    expect(screen.getByTestId("data-catalog-listed")).toHaveTextContent(
+        "4 assets have a Data Catalog that you may read; 2 of them have indexed files (listed below); the other 2 have no indexed files yet (still building, or no data files the catalog can read)."
+    );
+});
+
+test("Overview says when the data table counts stopped at the row limit", async () => {
+    mockIncluded.mockReturnValue({
+        phase: "ready",
+        assets: ASSETS,
+        formatsMissing: false,
+        tableFilesPartial: true,
+        load: jest.fn(),
+        cancel: jest.fn(),
+    });
+    renderPage();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    expect(screen.getByTestId("data-catalog-table-files-partial")).toHaveTextContent("lower bound");
+});
+
 const pickView = (name: string) => {
     fireEvent.click(screen.getByRole("button", { name }));
 };
