@@ -120,3 +120,33 @@ class TestDeleteAction:
         items, _ = _listing(rows=[STATIC, active], query={})
         assert items["6"].deleteAction == "disconnect" and items["6"].permissions == ALL_ALLOWED
         assert items["1"].permissions == NONE_ALLOWED
+
+
+@pytest.mark.unit
+class TestDecisionsAreAuditedInOneBatch:
+    """The page's decisions (Tier 2 GET per row, the advisory PUT and DELETE per run-time row) are recorded
+    inside one deferred_authorization_audit() block, so their refusals are one batched audit write, not a
+    synchronous CloudWatch call each."""
+
+    def test_every_decision_of_the_page_is_made_inside_one_deferred_block(self):
+        import contextlib
+        state = {"open": 0, "blocks": 0, "inside": 0, "outside": 0}
+
+        @contextlib.contextmanager
+        def deferring():
+            state["blocks"] += 1
+            state["open"] += 1
+            try:
+                yield
+            finally:
+                state["open"] -= 1
+
+        def decide(obj, action):
+            state["inside" if state["open"] else "outside"] += 1
+            return action == "GET"
+
+        with patch.object(databaseService, "deferred_authorization_audit", deferring, create=True):
+            rows, asked = _listing(decide=decide)
+        assert state["blocks"] == 1 and state["outside"] == 0
+        assert state["inside"] == len(asked) > len(ROWS)
+        assert all(rows[key].permissions == NONE_ALLOWED for key in rows)

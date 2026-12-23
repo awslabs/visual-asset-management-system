@@ -585,3 +585,48 @@ class TestValidate:
             status, _ = call(event("POST", f"/buckets/{RUNTIME_ID}/validate", RUNTIME_ID))
             stored = _rows(doubles)[0]
         assert status == 403 and "validation" not in stored
+
+
+@pytest.mark.unit
+class TestAdvisoryDecisionsAreBatched:
+    """The `permissions` of a registration answer are advisory: their decisions are made inside one
+    deferred_authorization_audit() block, so a refused PUT or DELETE the caller never attempted is one
+    batched audit write, not a synchronous one each."""
+
+    def test_the_answers_permissions_are_decided_inside_a_deferred_block(self):
+        import contextlib
+        state = {"open": 0, "blocks": 0}
+        rules = allow_all()
+        rules[("bucket", "PUT")] = lambda obj: False
+        rules[("bucket", "DELETE")] = lambda obj: False
+
+        class Recording(RuleEnforcer):
+            def enforce(self, obj, action):
+                allowed = super().enforce(obj, action)
+                self.calls[-1] = self.calls[-1] + (state["open"] > 0,)
+                return allowed
+
+        @contextlib.contextmanager
+        def deferring():
+            state["blocks"] += 1
+            state["open"] += 1
+            try:
+                yield
+            finally:
+                state["open"] -= 1
+
+        enforcer = Recording(rules)
+        with world(service, enforcer) as (call, doubles, _audit), \
+                patch.object(service, "deferred_authorization_audit", deferring, create=True):
+            doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
+                RUNTIME_ID, "team-data", "projects/", source="runtime", status="pending"))
+            status, body = call(event("GET", f"/buckets/{RUNTIME_ID}", bucket_id=RUNTIME_ID))
+        assert status == 200
+        assert body["permissions"] == {"update": False, "validate": False, "accessPolicy": False,
+                                       "delete": False}
+        advisory = [c for c in enforcer.calls if c[0] == "bucket" and c[1] in ("PUT", "DELETE")]
+        assert len(advisory) == 2 and all(c[4] is True for c in advisory)
+        # The route's own decision (GET on the registration) is not deferred.
+        route = [c for c in enforcer.calls if c[0] == "bucket" and c[1] == "GET"]
+        assert route and all(c[4] is False for c in route)
+        assert state["blocks"] == 1

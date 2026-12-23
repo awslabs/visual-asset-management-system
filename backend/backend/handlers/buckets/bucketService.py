@@ -87,7 +87,7 @@ from common.runtimeBucketEvents import (
     request_validation,
     vams_owned_bucket_names,
 )
-from customLogging.auditLogging import audited_handler, log_action
+from customLogging.auditLogging import audited_handler, deferred_authorization_audit, log_action
 from customLogging.logger import safeLogger
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
@@ -360,9 +360,12 @@ def _validation_answer(row: Dict[str, Any]) -> Optional[BucketValidationModel]:
 
 def _detail(row: Dict[str, Any], enforcer: CasbinEnforcer) -> BucketDetailModel:
     """A registration answer: the listing fields, the latest validation and the caller's allowed actions
-    on it (these routes exist only with run-time registration on)."""
+    on it (these routes exist only with run-time registration on). The allowed actions are advisory
+    decisions, so their refusals are written as one batched authorization audit, not one call each."""
+    with deferred_authorization_audit():
+        permissions = bucket_row_permissions(enforcer, row, True)
     return BucketDetailModel(**bucket_listing_fields(row), validation=_validation_answer(row),
-                             permissions=bucket_row_permissions(enforcer, row, True))
+                             permissions=permissions)
 
 
 def _validation_enables(row: Dict[str, Any]) -> bool:
