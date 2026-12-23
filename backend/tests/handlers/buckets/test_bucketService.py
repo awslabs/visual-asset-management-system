@@ -15,7 +15,9 @@ What each class pins:
 - a removed configuration registration of the exact location comes back with its bucketId.
 """
 
+import copy
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pytest
 
@@ -371,6 +373,41 @@ class TestUpdate:
         assert enabled[0] == 200 and enabled[1]["bucket"]["status"] == "active"
         assert stored["status"] == "active" and stored["activatedAt"]
         assert stored["transitions"][0]["to"] == "runtime:active"
+
+    def test_enable_does_not_use_a_passed_run_that_a_newer_run_has_replaced(self):
+        # The enable reads the rows eventually consistently. A validation started just after that read
+        # replaces the passed run (`running`); the write's condition sees the newer run and refuses.
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
+            row = _runtime(doubles)
+            doubles["s3AssetBucketsStorage"].update_item(
+                Key={"bucketId": RUNTIME_ID, "bucketName:baseAssetsPrefix": "team-data:projects/"},
+                UpdateExpression="SET validation = :v", ExpressionAttributeValues={":v": _passed_validation(row)})
+            read_before_the_run = _rows(doubles)[0]
+            assert call(event("POST", f"/buckets/{RUNTIME_ID}/validate", RUNTIME_ID))[0] == 202
+            assert _rows(doubles)[0]["validation"]["state"] == "running"
+            with patch.object(service, "_rows_of_id", lambda _bucket_id: [copy.deepcopy(read_before_the_run)]), \
+                    patch.object(service, "_group_of", lambda _row: [copy.deepcopy(read_before_the_run)]):
+                status, body = call(event("PUT", f"/buckets/{RUNTIME_ID}", RUNTIME_ID, body={"status": "active"}))
+            stored = _rows(doubles)[0]
+        assert status == 409, (status, body)
+        assert stored["status"] == "pending" and stored["validation"]["state"] == "running"
+        assert "activatedAt" not in stored
+        assert [c for c in audit.call_args_list if c.args[1] == "bucketUpdate"] == []
+
+    def test_the_enable_condition_names_the_run_it_relies_on(self):
+        # Control for the case above: with the run still the latest, the same enable succeeds, and its
+        # write carries the run id it read.
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):
+            row = _runtime(doubles)
+            doubles["s3AssetBucketsStorage"].update_item(
+                Key={"bucketId": RUNTIME_ID, "bucketName:baseAssetsPrefix": "team-data:projects/"},
+                UpdateExpression="SET validation = :v", ExpressionAttributeValues={":v": _passed_validation(row)})
+            member = _rows(doubles)[0]
+            entry = service._update_entry(member, {"status": "active"}, [], True, "active", USER_ID, "t")
+            status, _ = call(event("PUT", f"/buckets/{RUNTIME_ID}", RUNTIME_ID, body={"status": "active"}))
+        assert "#cValidation.#cRunId = :cRunId" in entry["ConditionExpression"]
+        assert entry["ExpressionAttributeValues"][":cRunId"] == "run-1"
+        assert status == 200
 
     def test_disable_and_the_transitions_that_are_refused(self):
         with world(service, RuleEnforcer(allow_all())) as (call, doubles, _audit):

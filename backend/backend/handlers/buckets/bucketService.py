@@ -829,6 +829,12 @@ def _update_entry(member: Dict[str, Any], sets: Dict[str, Any], removes: List[st
         if target == STATE_ACTIVE and not member.get("activatedAt"):
             member_sets["activatedAt"] = at
     condition, names, values = _member_condition(member)
+    if transition and target == STATE_ACTIVE:
+        # The passed run the enable relies on must still be the row's latest run: a validation started
+        # after the rows were read replaces it (`running`), and the transaction is then cancelled (409).
+        condition += " AND #cValidation.#cRunId = :cRunId AND #cValidation.#cRunState = :cPassed"
+        names.update({"#cValidation": "validation", "#cRunId": "runId", "#cRunState": "state"})
+        values.update({":cRunId": (member.get("validation") or {}).get("runId"), ":cPassed": VALIDATION_PASSED})
     fields = list(member_sets) + removes
     names.update({f"#u{index}": field for index, field in enumerate(fields)})
     expression = "SET " + ", ".join(f"#u{index} = :u{index}" for index in range(len(member_sets)))
