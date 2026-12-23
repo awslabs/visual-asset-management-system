@@ -396,11 +396,23 @@ test.describe("Transfers panel layout and accessibility", () => {
         // Focus goes back to the button that opened the panel.
         await expect(transfersButton(page)).toBeFocused();
         // With the panel closed no status strip is drawn on the page (the live region is only announced).
-        await expect(
-            page
-                .getByText(/: (Uploading|Preparing|Queued|Needs files|Failed)/)
-                .filter({ visible: true })
-        ).toHaveCount(0);
+        // Cloudscape keeps its announcer element off-screen (about -9999 px), which Playwright still counts
+        // as visible, so check that no matching text overlaps the viewport instead.
+        const statusTexts = page.getByText(/: (Uploading|Preparing|Queued|Needs files|Failed)/);
+        const onScreen: string[] = [];
+        for (const handle of await statusTexts.elementHandles()) {
+            const rect = await handle.boundingBox();
+            const inViewport =
+                rect !== null &&
+                rect.width > 0 &&
+                rect.height > 0 &&
+                rect.x + rect.width > 0 &&
+                rect.y + rect.height > 0 &&
+                rect.x < VIEWPORTS.phone.width &&
+                rect.y < VIEWPORTS.phone.height;
+            if (inViewport) onScreen.push((await handle.textContent()) ?? "");
+        }
+        expect(onScreen).toEqual([]);
         release();
     });
 
