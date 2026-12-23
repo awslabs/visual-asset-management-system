@@ -104,6 +104,8 @@ A database is created against a **bucket configuration** — a registered pairin
 
 `GET /buckets` lists them so you can obtain the `defaultBucketId` a database requires. A registration whose entry was removed from `app.assetBuckets`, or a run-time registration that was deleted after it was active, is kept and reported as `disconnected`; it is not listed unless you pass `showDisconnected=true` or `showInactive=true`. A run-time registration that is `pending` or `disabled` is listed only with `showInactive=true`. Only the configurations your role may read through a `bucket` permission constraint are listed.
 
+From the command line, [`vamscli bucket`](../cli/commands/bucket.md) lists the registrations and drives the run-time registration routes; the [MCP server](../mcp/mcp-server.md#tools) offers `list_buckets`, `get_bucket` and, in its destructive tier, `register_bucket`, `update_bucket`, `validate_bucket` and `delete_bucket`.
+
 ### List bucket configurations
 
 ```

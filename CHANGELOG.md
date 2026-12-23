@@ -41,6 +41,8 @@ All notable changes to this project will be documented in this file. See [standa
     -   Note: `POST /buckets/{bucketId}/validate` runs the bucket checks (owner and Region, versioning, encryption, not public, layout, a test object, prefix scope, a canary role refused, EventBridge events, CORS, location, server access logging) and enabling needs a passed run; the access-log and web app buckets cannot be registered ([#1735](https://github.com/awslabs/visual-asset-management-system/issues/1735))
     -   Note: Each Region in `app.assetBuckets.runtimeRegistration.regions` gets a cross-Region stack that forwards its buckets' events to the deployment Region, and a VPC with cross-Region Amazon S3 endpoints gets one for each of those Regions; as for configured buckets, S3 Lifecycle expirations are not synced ([#1735](https://github.com/awslabs/visual-asset-management-system/issues/1735))
     -   Note: buckets in the deployment configuration stay read-only to these routes.
+-   **CLI** New `vamscli bucket` command group: `list` (`--show-inactive`), `get`, `register`, `update`, `enable`, `disable`, `validate` (`--wait` follows the run and prints its checks) and `delete` (says whether the registration was removed or disconnected); `database list-buckets` gains `--show-inactive` ([#1735](https://github.com/awslabs/visual-asset-management-system/issues/1735))
+-   **MCP** New `get_bucket` read tool and `register_bucket`, `update_bucket`, `validate_bucket` and `delete_bucket` destructive-tier tools for run-time bucket registrations; `list_buckets` gains `show_inactive` ([#1735](https://github.com/awslabs/visual-asset-management-system/issues/1735))
 
 ### Bug Fixes
 
