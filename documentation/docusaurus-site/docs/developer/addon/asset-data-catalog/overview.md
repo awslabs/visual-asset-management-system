@@ -12,8 +12,8 @@ The add-on uses the AWS Glue Data Catalog in IAM-only mode. Accounts where AWS L
 -   [User Guide](user-guide.md)
 -   [Resources](resources.md)
 -   [Uninstall](uninstall.md)
--   CLI Commands
--   CLI Troubleshooting
+-   [CLI Commands](cli-commands.md)
+-   [CLI Troubleshooting](cli-troubleshooting.md)
 -   [External Producers](external-producers.md)
 -   [Catalog Pipeline](catalog-pipeline.md)
 -   MCP Tools

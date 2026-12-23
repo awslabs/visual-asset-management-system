@@ -63,6 +63,7 @@ tools/VamsCLI/
       addon/
         __init__.py          # Add-on lane: ADDON_COMMANDS, registered by main.py after the core commands
         edh.py               # EDH Workstations add-on: workstation, catalog, admin (images, ami-recipe, instances, settings, capacity-reservation), container (job) sub-groups
+        data_catalog.py      # Asset Data Catalog add-on: status, schema, reprocess, query (start, status, cancel, results, resolve)
       custom/__init__.py     # FORK EXTENSION POINT: CUSTOM_COMMANDS, registered on the root group by main.py
       industry/
         industry.py          # Industry command group
@@ -78,6 +79,8 @@ tools/VamsCLI/
       addon/
         edh_api_client.py    # EdhAPIClientMixin (EDH Workstations add-on methods)
         edh_exceptions.py    # EdhError family
+        data_catalog_api_client.py  # DataCatalogAPIClientMixin (Asset Data Catalog add-on methods)
+        data_catalog_exceptions.py  # DataCatalogAPIError family
       custom_api_client.py   # FORK EXTENSION POINT: CustomAPIClientMixin (shipped empty)
       request_paths.py       # route_path(): one path segment per value; imports nothing from the package
       profile.py             # ProfileManager (multi-profile, config dirs)
@@ -102,7 +105,7 @@ tools/VamsCLI/
     conftest.py              # Shared fixtures (mock_logging, cli_runner, generic_command_mocks)
     test_*.py                # One file per command group or behavior area
     industry/                # Engineering BOM and PLM command tests (engineering/bom/, engineering/plm/)
-    addon/                   # Add-on command and client tests (test_edh.py, test_edh_client.py, test_edh_capacity_reservations.py, test_edh_start_status.py, test_edh_workstation_image.py)
+    addon/                   # Add-on command and client tests (test_edh.py, test_edh_client.py, test_edh_capacity_reservations.py, test_edh_start_status.py, test_edh_workstation_image.py, test_data_catalog.py, test_data_catalog_client.py, test_data_catalog_help_listing.py)
   requirements.txt           # Runtime dependencies (ranged, hand-written); matches pyproject.toml and setup.py (tests/test_packaging_manifests.py)
   requirements-dev.txt       # Dev extra (ranged, hand-written)
   requirements-build.txt     # The [build-system] requires of pyproject.toml (ranged, hand-written)
@@ -122,7 +125,7 @@ search, sync, workflow, pipeline, execution, industry, user, role, api-key,
 zip-download, compliance, audit
 ```
 
-The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations). See [Add-on Commands](#add-on-commands).
+The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations), `data-catalog` (Asset Data Catalog). See [Add-on Commands](#add-on-commands).
 
 Sync has a nested sub-command group:
 

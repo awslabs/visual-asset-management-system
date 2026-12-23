@@ -31,12 +31,12 @@ tools/VamsCLI/
 │   │   ├── __init__.py
 │   │   ├── setup.py         # Setup commands
 │   │   ├── auth.py          # Authentication commands
-│   │   └── addon/           # Add-on lane: ADDON_COMMANDS (__init__.py) + one module per add-on (edh.py)
+│   │   └── addon/           # Add-on lane: ADDON_COMMANDS (__init__.py) + one module per add-on (edh.py, data_catalog.py)
 │   └── utils/               # Shared utilities
 │       ├── __init__.py
 │       ├── api_client.py    # HTTP client and API methods; inherits AddonAPIClientMixin, CustomAPIClientMixin
 │       ├── addon_api_client.py  # Add-on lane: AddonAPIClientMixin, aggregating one mixin per add-on
-│       ├── addon/           # One client mixin + exceptions module per add-on (edh_api_client.py, edh_exceptions.py)
+│       ├── addon/           # One client mixin + exceptions module per add-on (edh_api_client.py, edh_exceptions.py, data_catalog_api_client.py, data_catalog_exceptions.py)
 │       ├── request_paths.py # route_path(): one path segment per value; imports nothing from the package
 │       ├── profile.py       # Configuration and profile management
 │       └── exceptions.py    # Custom exception hierarchy
@@ -71,7 +71,7 @@ archive from the URL route and never prints the URL (the `--verbose` echo shows 
 `cancel_zip_download` and `delete_zip_download` (destructive tier). Command file
 `vamscli/commands/zip_download.py`, helpers `vamscli/utils/zip_downloads.py`.
 
-The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations). See [Add-on Commands and MCP Tools](#add-on-commands-and-mcp-tools).
+The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations), `data-catalog` (Asset Data Catalog). See [Add-on Commands and MCP Tools](#add-on-commands-and-mcp-tools).
 
 Sync has a nested sub-command group:
 
@@ -361,6 +361,13 @@ Mirrors the compliance entries of `tools/VamsCLI/CLAUDE.md` "Command Groups"; th
 -   `compliance bind` prints `✓ Nothing changed.` when the API answers `changed: false`. `compliance state` prints an `Awaiting Re-evaluation:` line for a quarantined record a binding change reached (`awaitingReevaluationSince` / `awaitingReevaluationSchema`), or whose evaluation waits for its pipeline rules (`awaitingReevaluationReason` `evaluationPending`, with its own wording).
 -   `compliance schema create|update` surfaces the pipeline-rule run-rights refusal as the existing `PermissionDeniedError` (`Access forbidden. Not authorized to run the workflow of pipeline rule rules[<n>]`): `_make_request` raises on 403 before any command-level mapping, so do not add one.
 -   Paging: `cascade list` (`cascades`), `bindings` (`assetOverrides`), `state -d` (`assets`), `quarantine list` (`quarantinedAssets`), `evaluations` and `audit` (`entries`) page on `maxItems` + `startingToken` with a `NextToken`, exposed as `--max-items` (an IntRange to the route cap) and `--starting-token`. The caps are `MAX_COMPLIANCE_LISTING_PAGE_SIZE` (200) for `cascade list` and `click.IntRange(1, MAX_COMPLIANCE_AUDIT_PAGE_SIZE)` (200, the route's cap) for `audit`. `cascade create --no-approval` and `approve` return 202 with `state` `executing`; poll `cascade get` until `completed` or `aborted` (`abortReason`).
+
+##### **Asset Data Catalog**
+
+-   `data-catalog` (`commands/addon/data_catalog.py`) has `status`, `schema`, `reprocess` and the `query` sub-group (`start`, `status`, `cancel`, `results`, `resolve`). Every command stacks `@requires_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)` after `@requires_setup_and_auth`; the switch is a login-time snapshot. `schema` and `query start` take the asset route with `-a` and the database route without it. `query start --wait` polls 1, 2, 4, 8 s, then every 10 s (`_poll_delays`), up to `--timeout` (900 s); a FAILED or CANCELLED query and a timed-out wait exit 1, and a timed-out query is left running.
+-   `DataCatalogAPIClientMixin` (`utils/addon/data_catalog_api_client.py`) passes `raise_http_errors=True`, builds every path with `route_path`, and maps a non-2xx response by the body's `code` (`_api_error_code`) through `DATA_CATALOG_ERROR_CLASSES`; the add-on's two 429 refusal texts are in `ADDON_BUSINESS_REFUSAL_429_MESSAGES` (`addon_constants.py`), so a query refused for the concurrency limit or the scan budget is sent once and reaches that mapping.
+-   The exceptions (`utils/addon/data_catalog_exceptions.py`) carry `json_fields` `{"code"}`, plus `retryAfterSeconds` on the two 429 classes; the class names are the `error_type` that `--json-output` and the MCP tools report.
+-   The `--where` shorthand compiles to the query DSL locally, and no command sends SQL; `--json-output` prints the body unchanged, and no code path converts a result number (`float`, `parse_float`), so large integers keep every digit.
 
 ### **Command Implementation Standards**
 
