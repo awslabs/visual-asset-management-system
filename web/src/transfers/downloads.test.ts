@@ -204,7 +204,12 @@ describe("DownloadQueue", () => {
             assetName: lookup,
         });
         const named = queue.begin({ databaseId: "db", assetId: "a1", fileName: "x", sizeBytes: 1 });
-        const unknown = queue.begin({ databaseId: "db", assetId: "a2", fileName: "y", sizeBytes: 1 });
+        const unknown = queue.begin({
+            databaseId: "db",
+            assetId: "a2",
+            fileName: "y",
+            sizeBytes: 1,
+        });
         const given = queue.begin({
             databaseId: "db",
             assetId: "a3",

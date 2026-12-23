@@ -198,12 +198,48 @@ export async function contrastRatio(locator: Locator, under: Locator): Promise<n
     }, await under.elementHandle());
 }
 
-/** An axe scan of the element: no serious or critical violation. */
+/**
+ * An axe scan of the element: no serious or critical violation.
+ *
+ * Firefox runs axe in legacy mode. The default mode runs axe in every frame of the page and then opens a
+ * blank second page to merge the partial results; on the deployed app that crashed Firefox's page (a
+ * large document with the viewer frames, then a merge of its results in a new tab). Legacy mode runs
+ * one `axe.run` in the page, which is what these scans need: they are scoped to the transfers surfaces,
+ * which hold no frame. Chromium keeps the default mode.
+ */
 export async function expectNoSeriousA11yViolations(page: Page, selector: string): Promise<void> {
-    const result = await new AxeBuilder({ page }).include(selector).analyze();
+    const builder = new AxeBuilder({ page }).include(selector);
+    if (page.context().browser()?.browserType().name() === "firefox") builder.setLegacyMode(true);
+    const result = await builder.analyze();
     const bad = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     expect(
         bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`),
         "axe serious or critical violations"
     ).toEqual([]);
+}
+
+/**
+ * The page background reaches the bottom of the window: walking up from the element under the bottom
+ * edge to the first painted background gives the shell's own colour, at the middle and at the right edge.
+ * A darker body colour showing below a short page fails this.
+ */
+export async function expectNoBackgroundSeam(page: Page, shellTestId: string): Promise<void> {
+    const result = await page.evaluate((id) => {
+        const paint = (el: Element | null) => {
+            for (let node = el; node; node = node.parentElement) {
+                const bg = getComputedStyle(node).backgroundColor;
+                if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") return bg;
+            }
+            return "none";
+        };
+        const shell = document.querySelector(`[data-testid="${id}"]`)!;
+        const y = window.innerHeight - 2;
+        return {
+            shell: paint(shell),
+            edge: paint(document.elementFromPoint(window.innerWidth - 8, y)),
+            middle: paint(document.elementFromPoint(window.innerWidth / 2, y)),
+        };
+    }, shellTestId);
+    expect(result.edge, "background at the bottom right").toBe(result.shell);
+    expect(result.middle, "background at the bottom middle").toBe(result.shell);
 }
