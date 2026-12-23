@@ -144,6 +144,9 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Refused uploads name their files** — An upload refused for blocked file extensions lists the refused files on the upload page with what to do and offers Skip and Continue but no Retry Initialization, which failed the same way. The `POST /uploads` refusal names the blocked extensions and how many files use them, never a file name, and adds `refusedFileIndexes`, the refused files' positions in the request, to the `400` body; `message` and the status code are unchanged. (issue #1386)
 -   **Fargate render bounded in the SYSTEM GenAI metadata pipeline** — The pipeline's Fargate render state is bounded at 250 minutes, queue wait included, so a render job held in the AWS Batch queue degrades the run to attributes-only and is ended, instead of running the execution into its 5-hour timeout and leaving the calling workflow waiting. A render that waits in the queue and then needs nearly its whole 4-hour attempt is now cut at 250 minutes, and the run finishes with attributes only, recorded in the analysis manifest. (issue #1715)
 -   **RapidPipeline EKS sign-in debug lines** — The RapidPipeline EKS pipeline's sign-in debug lines log only the request host and path, and no part of the presigned request's query string or of the token built from it.
+-   **Image to 3D pixel cap message for very large images** — The Image to 3D pipeline refuses an image past about 179,000,000 pixels with its 100,000,000-pixel cap message, which names the image's size, instead of Pillow's decompression-bomb error. (PR #3027)
+-   **3D render step names why it skipped a file** — The SYSTEM GenAI metadata pipeline's 3D render step records a USD file that holds a Gaussian splat, and a COLLADA file over its 2 GiB size limit, as a skipped render with that reason, instead of saying the file could not be read. (PR #3027)
+-   **Isaac Sim connector keeps tokens out of transfer failures** — A transfer failure reported by vamscli before 2.7.1 leaves out the Amazon S3 error response, which quotes the session token of an expired-token refusal, and the query string of any URL. (PR #3027)
 
 **Other changes:**
 
@@ -173,6 +176,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 **Known issues:**
 
 -   The Image to 3D Blender agent image, off by default, installs `litellm` 1.100.0, which has an advisory about the proxy's semantic cache returning one tenant's response to another (GHSA-237m-2qxv-ww7c, fixed in 1.101.0). The agent's proxy sets no cache and serves one job on the loopback address, so the advisory does not apply to how VAMS runs it; the image moves to a fixed release with its next version update. (issue #1893)
+-   The 3D Preview Thumbnail (Lambda) and SYSTEM GenAI metadata Blender images, both on by default, ship `expat` 2.11.0-1.amzn2023.0.1, which has the Amazon Linux 2023 advisory ALAS2023-2026-3657 (Medium). Its fix, `expat` 2.11.0-1.amzn2023.0.2, is in Amazon Linux 2023 release 2023.12.20261218 and later, which this release does not take; a later release moves both images to the next Amazon Linux 2023 release its package-age rule allows. (PR #2910)
 
 ### 2.7.0
 
