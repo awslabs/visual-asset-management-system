@@ -100,6 +100,22 @@ describe("AssetIngestion with upload sessions", () => {
         );
     });
 
+    it("names the empty asset with the reason when the session create stays unavailable (W6-D2)", async () => {
+        AssetUploadService.createAsset.mockResolvedValue({ assetId: "iasset-1", message: "ok" });
+        // What the bounded create throws after its few attempts.
+        handOverToQueue.mockRejectedValue(
+            Object.assign(new Error("The upload session could not be created"), { status: 503 })
+        );
+
+        submit(new File(["x"], "model.glb"));
+
+        expect(await screen.findByText("Asset created without its file")).toBeInTheDocument();
+        expect(screen.getByTestId("orphan-asset-alert")).toHaveTextContent(
+            "The upload session could not be created"
+        );
+        expect(screen.queryByText(/Creating asset/)).toBeNull();
+    });
+
     it("keeps /ingest-asset when upload sessions are off", async () => {
         sessionsEnabled.mockReturnValue(false);
         ingestAsset.mockResolvedValue([false, "refused"]);

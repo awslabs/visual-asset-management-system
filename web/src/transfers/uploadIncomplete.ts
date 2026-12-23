@@ -3,7 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { apiClient } from "../services/apiClient";
+import {
+    UPLOAD_INCOMPLETE_DISMISSED_KEY,
+    UPLOAD_INCOMPLETE_MAX_DISMISSED,
+} from "../common/constants/transfers";
+import { listUploadSessions } from "../services/UploadSessionService";
 
 /** Session states that end without every file in the asset. The API reports them; the client never derives them. */
 export const INCOMPLETE_SESSION_STATUSES = [
@@ -25,8 +29,8 @@ export interface UploadIncomplete {
     endedAt?: string;
 }
 
-const DISMISSED_KEY = "vams.uploadIncomplete.dismissed";
-const MAX_DISMISSED = 100;
+const DISMISSED_KEY = UPLOAD_INCOMPLETE_DISMISSED_KEY;
+const MAX_DISMISSED = UPLOAD_INCOMPLETE_MAX_DISMISSED;
 
 function readDismissed(): string[] {
     try {
@@ -77,9 +81,9 @@ export async function fetchUploadIncomplete(
 ): Promise<UploadIncomplete | null> {
     if (!databaseId || !assetId) return null;
     try {
-        const response = await apiClient.get("uploads/sessions", {
-            queryStringParameters: { databaseId, assetId, pageSize: "1" },
-        });
+        const answer = await listUploadSessions({ databaseId, assetId, pageSize: 1 });
+        if (answer[0] === false) return null;
+        const response = answer[1];
         const newest = Array.isArray(response?.sessions) ? response.sessions[0] : undefined;
         if (
             !newest ||

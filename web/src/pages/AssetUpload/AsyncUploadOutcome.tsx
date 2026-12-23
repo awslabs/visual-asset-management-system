@@ -14,7 +14,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Alert, Box, SpaceBetween, StatusIndicator } from "@cloudscape-design/components";
 import AssetUploadService, { UploadStatusResponse } from "../../services/AssetUploadService";
-import { ApiError } from "../../services/apiClient";
+import { ApiError } from "../../services/APIService";
 
 export const ASYNC_POLL_INTERVAL_MS = 15_000;
 export const ASYNC_POLL_LIMIT_MS = 60 * 60 * 1000;

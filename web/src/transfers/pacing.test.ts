@@ -174,3 +174,59 @@ describe("pacedCall transient errors (S6-D12)", () => {
         expect(call).toHaveBeenCalledTimes(MAX_TRANSIENT_RETRIES + 1);
     });
 });
+
+describe("pacedCall with a bound (W6-D2)", () => {
+    const bound = { maxAttempts: 3, maxWaitMs: 10_000 };
+    const busy = (retryAfterMs?: number) =>
+        Object.assign(new Error("busy"), { status: 503, retryAfterMs });
+
+    it("gives up after the bounded number of calls, within the bounded wait", async () => {
+        const c = clock();
+        const pacer = new ApiPacer({ now: c.now, sleep: c.sleep });
+        const call = jest.fn().mockRejectedValue(busy());
+        await expect(
+            pacedCall(pacer, call, { sleep: c.sleep, random: () => 1, bound })
+        ).rejects.toMatchObject({ status: 503 });
+        // Without the bound a 503 is asked again MAX_API_RETRIES times.
+        expect(call).toHaveBeenCalledTimes(3);
+        expect(c.slept.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(10_000 + 2_000);
+    });
+
+    it("ends at once when Retry-After asks for longer than the bound allows", async () => {
+        const c = clock();
+        const pacer = new ApiPacer({ now: c.now, sleep: c.sleep });
+        const call = jest.fn().mockRejectedValue(busy(60_000));
+        await expect(
+            pacedCall(pacer, call, { sleep: c.sleep, random: () => 0, bound })
+        ).rejects.toMatchObject({ status: 503 });
+        expect(call).toHaveBeenCalledTimes(1);
+        expect(c.slept.some((ms) => ms >= 60_000)).toBe(false);
+    });
+
+    it("honours a Retry-After that fits, and still succeeds on the last allowed call", async () => {
+        const c = clock();
+        const pacer = new ApiPacer({ now: c.now, sleep: c.sleep });
+        const call = jest
+            .fn()
+            .mockRejectedValueOnce(busy(3000))
+            .mockRejectedValueOnce(busy(3000))
+            .mockResolvedValueOnce("created");
+        expect(await pacedCall(pacer, call, { sleep: c.sleep, random: () => 0, bound })).toBe(
+            "created"
+        );
+        expect(call).toHaveBeenCalledTimes(3);
+        expect(c.slept.filter((ms) => ms >= 3000).length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("bounds transient errors the same way", async () => {
+        const c = clock();
+        const pacer = new ApiPacer({ now: c.now, sleep: c.sleep });
+        const call = jest
+            .fn()
+            .mockRejectedValue(Object.assign(new Error("bad gateway"), { status: 502 }));
+        await expect(
+            pacedCall(pacer, call, { sleep: c.sleep, random: () => 0, bound })
+        ).rejects.toMatchObject({ status: 502 });
+        expect(call).toHaveBeenCalledTimes(3);
+    });
+});

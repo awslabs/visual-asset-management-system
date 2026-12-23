@@ -37,4 +37,5 @@ export const apiClient = {
     put: (path: string, options?: any) => call("PUT", path, options),
     patch: (path: string, options?: any) => call("PATCH", path, options),
     delete: (path: string, options?: any) => call("DELETE", path, options),
+    del: (path: string, options?: any) => call("DELETE", path, options),
 };

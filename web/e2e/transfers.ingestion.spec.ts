@@ -16,7 +16,7 @@
  */
 
 import type { Page, Route } from "@playwright/test";
-import { gotoFresh, readFeaturesEnabled } from "./support/fixtures";
+import { allowedApiRoutes, gotoFresh, readFeaturesEnabled, routeAllowed } from "./support/fixtures";
 import { expect, itemsOf, test, uniqueSuffix } from "./support/scratchData";
 
 const PART_PUT = /[?&]partNumber=\d+/;
@@ -184,12 +184,24 @@ test.describe("Asset Ingestion with upload sessions", () => {
         );
         await page.getByRole("button", { name: /^Upload Asset/ }).click();
         const alert = page.getByTestId("orphan-asset-alert");
-        await expect(alert).toContainText("It has no files", { timeout: 90_000 });
+        // The create is bounded (3 attempts, about 10 seconds), so the notice comes quickly (W6-D2).
+        await expect(alert).toContainText("It has no files", { timeout: 40_000 });
         await expect(alert.getByRole("link", { name })).toBeVisible();
         await expect(alert.getByRole("link", { name: "Upload files now" })).toBeVisible();
-        // The delete shows only when the role's route listing allows it; an admin's does.
+        // The delete shows only when the API's route listing allows it to this role. Read the same
+        // listing, then wait for the page to act on it: the button appears after the listing loads,
+        // so counting it right away would skip an admin's run (W6-D3).
         const remove = alert.getByRole("button", { name: /Delete empty/ });
-        test.skip((await remove.count()) === 0, "This role may not delete the asset");
+        const routes = await allowedApiRoutes(page, { databaseId: scratch.databaseId });
+        const mayDelete =
+            !!routes &&
+            routeAllowed(routes, "DELETE", "/database/{databaseId}/assets/{assetId}/deleteAsset");
+        if (!mayDelete) {
+            await expect(alert.getByRole("link", { name: "Upload files now" })).toBeVisible();
+            await expect(remove).toHaveCount(0);
+            test.skip(true, "This role may not delete the asset");
+        }
+        await expect(remove).toBeVisible({ timeout: 30_000 });
         await remove.click();
         await alert.getByRole("button", { name: "Confirm delete" }).click();
         await expect(page.getByText("Empty asset deleted")).toBeVisible({ timeout: 60_000 });

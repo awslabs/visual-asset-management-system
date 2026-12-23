@@ -132,14 +132,34 @@ async function write<T>(fallback: string, call: () => Promise<T>): Promise<Uploa
     }
 }
 
-export const createUploadSession = (body: {
-    databaseId: string;
-    assetId: string;
-    completionMode: UploadCompletionMode;
-    clientRequestId: string;
-}) =>
+export const createUploadSession = (
+    body: {
+        databaseId: string;
+        assetId: string;
+        completionMode: UploadCompletionMode;
+        clientRequestId: string;
+    },
+    /** `retryUnavailable: 0` leaves every retry to the caller's own bound (the queue's create). */
+    options: { retryUnavailable?: number } = {}
+) =>
     write<CreateSessionResponse>("The upload session could not be created", () =>
-        apiClient.post("uploads/sessions", { body, ...OPTIONS })
+        apiClient.post("uploads/sessions", { body, ...OPTIONS, ...options })
+    );
+
+/** The caller's own upload sessions, newest first, optionally for one asset (one page). */
+export const listUploadSessions = (query: {
+    databaseId?: string;
+    assetId?: string;
+    pageSize?: number;
+}) =>
+    read<{ sessions: Record<string, any>[] }>("The upload sessions could not be listed", () =>
+        apiClient.get("uploads/sessions", {
+            queryStringParameters: {
+                ...(query.databaseId ? { databaseId: query.databaseId } : {}),
+                ...(query.assetId ? { assetId: query.assetId } : {}),
+                ...(query.pageSize ? { pageSize: String(query.pageSize) } : {}),
+            },
+        })
     );
 
 export const getUploadSession = (sessionId: string) =>

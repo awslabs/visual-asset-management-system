@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { apiClient } from "../services/apiClient";
+import { listUploadSessions } from "../services/UploadSessionService";
 import {
     dismissUploadIncomplete,
     fetchUploadIncomplete,
@@ -12,8 +12,8 @@ import {
     uploadIncompleteText,
 } from "./uploadIncomplete";
 
-jest.mock("../services/apiClient", () => ({ apiClient: { get: jest.fn() } }));
-const get = apiClient.get as jest.Mock;
+jest.mock("../services/UploadSessionService", () => ({ listUploadSessions: jest.fn() }));
+const get = listUploadSessions as jest.Mock;
 
 describe("fetchUploadIncomplete", () => {
     beforeEach(() => jest.clearAllMocks());
@@ -21,26 +21,26 @@ describe("fetchUploadIncomplete", () => {
     it.each(["CANCELLED", "EXPIRED", "EXPIRING", "FAILED", "COMPLETED_WITH_ERRORS"])(
         "reports a newest session in %s",
         async (status) => {
-            get.mockResolvedValue({ sessions: [{ uploadId: "u1", status }] });
+            get.mockResolvedValue([true, { sessions: [{ uploadId: "u1", status }] }]);
             expect(await fetchUploadIncomplete("db", "a")).toMatchObject({
                 uploadId: "u1",
                 status,
             });
-            expect(get).toHaveBeenCalledWith("uploads/sessions", {
-                queryStringParameters: { databaseId: "db", assetId: "a", pageSize: "1" },
-            });
+            expect(get).toHaveBeenCalledWith({ databaseId: "db", assetId: "a", pageSize: 1 });
         }
     );
 
     it.each(["OPEN", "COMPLETING", "COMPLETED"])("reports nothing for %s", async (status) => {
-        get.mockResolvedValue({ sessions: [{ uploadId: "u1", status }] });
+        get.mockResolvedValue([true, { sessions: [{ uploadId: "u1", status }] }]);
         expect(await fetchUploadIncomplete("db", "a")).toBeNull();
     });
 
     it("reports nothing without sessions or when the call fails", async () => {
-        get.mockResolvedValueOnce({ sessions: [] });
+        get.mockResolvedValueOnce([true, { sessions: [] }]);
         expect(await fetchUploadIncomplete("db", "a")).toBeNull();
-        get.mockRejectedValueOnce(new Error("403"));
+        get.mockResolvedValueOnce([false, "The upload sessions could not be listed", 403]);
+        expect(await fetchUploadIncomplete("db", "a")).toBeNull();
+        get.mockRejectedValueOnce(new Error("boom"));
         expect(await fetchUploadIncomplete("db", "a")).toBeNull();
     });
 
@@ -85,11 +85,14 @@ describe("dismissal and landed files", () => {
     });
 
     it("reads the end time from the session view", async () => {
-        get.mockResolvedValue({
-            sessions: [
-                { uploadId: "u1", status: "CANCELLED", cancelledAt: "2026-12-01T10:00:00Z" },
-            ],
-        });
+        get.mockResolvedValue([
+            true,
+            {
+                sessions: [
+                    { uploadId: "u1", status: "CANCELLED", cancelledAt: "2026-12-01T10:00:00Z" },
+                ],
+            },
+        ]);
         expect((await fetchUploadIncomplete("db", "a"))?.endedAt).toBe("2026-12-01T10:00:00Z");
     });
 });
