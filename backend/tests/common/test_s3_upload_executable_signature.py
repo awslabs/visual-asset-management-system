@@ -236,10 +236,12 @@ def test_a_pinned_version_is_read_by_that_version_only():
     client.get_object.return_value = {"Body": MagicMock(read=lambda: b"\x7fELF" + b"\x00" * 60)}
     assert _load(client)("b", "temp/a.dat", None, "v1") is True
     assert client.head_object.call_args.kwargs["VersionId"] == "v1"
+    assert client.get_object.call_args_list
     assert all(call.kwargs["VersionId"] == "v1" for call in client.get_object.call_args_list)
 
 
 def test_no_version_pin_sends_no_version_id():
     client = _client(b"plain text\n")
     _load(client)("b", "temp/a.dat")
+    assert client.get_object.call_args_list
     assert all("VersionId" not in call.kwargs for call in client.get_object.call_args_list)
