@@ -110,6 +110,10 @@ tools/VamsMCP/
                              # search_nlp in the consumer and operator sets only; in remote mode each
                              # user's token reaches /search/nlp, and an error never shows it; without
                              # VECTORSEARCH it answers the CLI's sentence and sends no search
+    test_search_asset_capabilities.py
+                             # search_assets `asset_capabilities` (#3001): sent as `assetCapabilities`, id shape,
+                             # repeats and the 32-id bound checked before the call, search_files and
+                             # find_and_summarize have no such parameter, search off keeps its error
     api_coverage.py          # COVERAGE MANIFEST: every public APIClient method -> the tools that call
                              # it, an exclusion with its reason, or a not-yet-exposed gap (Rule 15)
     test_api_coverage.py     # the manifest against APIClient and the tools' client.api calls
