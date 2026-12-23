@@ -54,7 +54,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Added:**
 
--   **ROS 2 `.db3` bags are catalogued.** One table per topic; definitions come from the bag, else from shipped Humble and Jazzy interface definitions, else the topic keeps its envelope columns. A file the reader cannot use is skipped with `unsupportedVariant`. (issue #2889)
+-   **ROS 2 `.db3` bags are catalogued.** One table per topic, for `.db3` and `.db3.zstd` files; definitions come from the bag, else from a `ros2-message-definitions.txt` file in the bag's folder, else from shipped Humble and Jazzy interface definitions, else the topic keeps its envelope columns. A file the reader cannot use is skipped with `unsupportedVariant`. (issue #2889)
 -   **Root data files are named in the catalog status.** The Data Catalog tab, the status route, the CLI status command and the MCP status tool now say when data files sit directly at the asset root and so form no table, and tell you to move them into a sub-folder. (issue #2530)
 -   **No compliance pipeline rule on the catalog pipeline** — A compliance pipeline rule cannot use a system pipeline or workflow (SYSTEM - GenAI Metadata Generation, SYSTEM - GenAI Asset Summary, 3D Preview Thumbnail, Media Preview Thumbnail, Zip Archive, SYSTEM - Asset Data Catalog Catalog, or a workflow that runs one). (issue #2530)
 -   **Lock-conflict code** — A workflow launch or re-run refused because a conflicting execution holds a lock answers `400` with `code: "EXECUTION_LOCK_CONFLICT"` beside the unchanged message. (issue #2530)
