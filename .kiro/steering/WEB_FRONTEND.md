@@ -1523,12 +1523,15 @@ rotation rather than zero. For PLY-space data the display rotation belongs in th
 pipeline that wrote the file: the Splat Toolbox's default exports are in PLY space, and rotating them
 would turn them upside down in SuperSplat and in the VAMS 3D thumbnails (`splat_handler.py`).
 
-The Splat Toolbox pipeline writes `<stem>.cameras.json` beside its outputs (`vams_utils/camera_sidecar.py`
-in its container): the training cameras in the trained model's frame, a `files[extension].matrix` per
-output format that maps that frame onto the file's stored coordinates, and an `initialView`. A viewer that
-opens at that camera reads the file through `downloadAsset` beside the viewed key, maps the pose with the
-viewed file's matrix and then with its own display rotation (`plySpaceToWorld`), and frames the bounding
-box when the file is absent or has no matrix for the format.
+The Splat Toolbox pipeline writes a camera file into the viewer data of each splat file it outputs,
+`{file}/preview/cameras.json` in the auxiliary bucket (`vams_utils/camera_sidecar.py` in its container):
+the training cameras in the trained model's frame, a `files[extension].matrix` that maps that frame onto
+the file's stored coordinates, and an `initialView`. It is not an asset file, so a viewer that opens at
+that camera reads it through the auxiliary preview stream for the viewed key (`auxiliaryPreviewStreamUrl`
+with `SPLAT_CAMERA_FILE`, `core/viewerData.ts`), never through `downloadAsset`. The viewer maps the pose
+with the viewed file's matrix and then with its own display rotation (`plySpaceToWorld`), keeps the near
+plane within `NEAR_PLANE_RANGE`, and frames the bounding box when the file is absent, cannot be read, has
+another schema or has no matrix for the format.
 
 ---
 

@@ -20,7 +20,9 @@ The Gaussian Splatting pipeline generates 3D Gaussian splat reconstructions from
 
 ### Camera file
 
-Each run also writes `<name>.cameras.json` beside its splat files. It holds the training camera poses, which the PlayCanvas Gaussian Splat Viewer uses to open at a capture camera (see [Gaussian splat orientation and starting camera](../concepts/viewers.md#gaussian-splat-orientation-and-starting-camera)).
+Each run also writes a camera file for each `.ply`, `.sog` and `.spz` file it outputs. It holds the training camera poses, which the PlayCanvas Gaussian Splat Viewer uses to open at a capture camera (see [Gaussian splat orientation and starting camera](../concepts/viewers.md#gaussian-splat-orientation-and-starting-camera)).
+
+The camera file is not an asset file. The container writes it as the splat file's viewer data in the auxiliary bucket, at `{databaseId}/{file key}/preview/cameras.json`: the per-file `preview` folder in which the Potree pipeline writes a point cloud's octree. `{file key}` is the key at which the workflow's output step stores the splat file in the asset: the asset's location, then the file's path with the run's output path extension (by default `/{executionId}/`) before its name. A pipeline record that sets a viewer subfolder (`auxPreviewPipelineSuffix`, none by default) moves the file into that subfolder, `preview/{subfolder}/cameras.json`, where the viewer does not look. The camera file therefore does not appear in the asset's file list, versions or search, and does not start a workflow trigger. Moving or copying the splat file moves or copies its viewer data with it; permanently deleting the file, or reverting it to another version, deletes its viewer data, camera file included. Clients read it through the auxiliary preview stream (`GET /database/{databaseId}/assets/{assetId}/auxiliaryPreviewAssets/stream/{file key}/preview/cameras.json`, see [Stream Auxiliary Preview Asset](../api/files.md#stream-auxiliary-preview-asset)).
 
 | Field         | Description                                                                                                                                                                            |
 | :------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -29,11 +31,11 @@ Each run also writes `<name>.cameras.json` beside its splat files. It holds the 
 | `frame`       | `model`: positions and directions are in the trained model's frame                                                                                                                     |
 | `up`          | Mean camera up direction in that frame                                                                                                                                                 |
 | `nearPlane`   | Near plane the model was trained with, in model units (0.01 for Splatfacto)                                                                                                            |
-| `files`       | Per extension (`.ply`, `.sog`, `.spz`), a 3x3 `matrix` that maps the model frame onto the coordinates stored in that file                                                              |
+| `files`       | The extension of the file the camera file describes (`.ply`, `.sog` or `.spz`) with a 3x3 `matrix` that maps the model frame onto the coordinates stored in that file                  |
 | `initialView` | `camera`, the index of the training image in which COLMAP triangulated the most points, weighted by their median depth, and `target`, the point at that depth along its view direction |
 | `cameras`     | One entry per training image: `image`, `position`, `forward`, `up`, and `fovY` (vertical field of view, degrees) and `aspect` when the run recorded the intrinsics                     |
 
-The pipeline measures each `matrix` by matching the file's gaussians against the trained model's, so it holds whichever export rotation settings the run used. The file is written for runs trained with nerfstudio (Splatfacto), which records the transform from the reconstruction to the model frame in `dataparser_transforms.json`. A run without that transform, or one whose files do not match the model, has no camera file, and the viewer frames the splat's bounding box instead.
+The pipeline measures each `matrix` by matching the file's gaussians against the trained model's, so it holds whichever export rotation settings the run used. The file is written for runs trained with nerfstudio (Splatfacto), which records the transform from the reconstruction to the model frame in `dataparser_transforms.json`. A run without that transform, or a file whose gaussians do not match the model, has no camera file, and the viewer frames the splat's bounding box instead. A failure to write the camera file is logged and does not fail the run.
 
 ## Architecture
 
@@ -263,9 +265,9 @@ Left at `false`, the image is built locally during `cdk deploy`.
 ## How It Works
 
 1. A user uploads images (ZIP) or video (MP4/MOV) to VAMS and triggers the Gaussian Splatting workflow.
-2. The `vamsExecute` Lambda function receives the workflow event and forwards it with all S3 output paths to the `constructPipeline` Lambda function.
-3. The `constructPipeline` Lambda function checks for duplicate jobs, then builds a `SPLAT` stage definition directing output to `outputS3AssetFilesPath` (asset bucket) and temporary files to `inputOutputS3AssetAuxiliaryFilesPath` (auxiliary bucket).
-4. AWS Batch submits a GPU job. The container downloads the input, runs the full reconstruction pipeline (SfM + Gaussian Splatting + export), and uploads the resulting PLY/SOG/SPZ files and the camera file to Amazon S3.
+2. The `vamsExecute` Lambda function receives the workflow event and forwards it with all S3 output paths, and the output asset's database, location and output path extension with the auxiliary bucket from the run's manifest, to the `constructPipeline` Lambda function.
+3. The `constructPipeline` Lambda function checks for duplicate jobs, then builds a `SPLAT` stage definition directing output to `outputS3AssetFilesPath` (asset bucket), temporary files to `inputOutputS3AssetAuxiliaryFilesPath` (auxiliary bucket), and each output's viewer data to its `outputViewerData` location.
+4. AWS Batch submits a GPU job. The container downloads the input, runs the full reconstruction pipeline (SfM + Gaussian Splatting + export), uploads the resulting PLY/SOG/SPZ files to Amazon S3, and writes the camera file of each splat file into that file's viewer data in the auxiliary bucket.
 5. AWS Step Functions receives the task token callback, and the `pipelineEnd` Lambda function finalizes the execution. The process-output step registers the generated 3D files in VAMS.
 6. Users can view the generated Gaussian splat in the VAMS web interface using the built-in splat viewer plugin.
 
