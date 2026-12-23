@@ -159,6 +159,10 @@ test.describe("Asset Data Catalog database page", () => {
         await expect(outcome.or(failed)).toBeVisible({ timeout: 120_000 });
         test.skip(await failed.isVisible(), "The list could not be read on this deployment");
         const rows = await page.locator("table tbody tr").count();
+        // The sentence over the list gives the counted assets and how many of them have indexed files.
+        await expect(page.getByTestId("data-catalog-listed")).toContainText(
+            /have a Data Catalog that you may read; \d+ of them ha(s|ve) indexed files/
+        );
         test.skip(rows === 0, "This database has no cataloged assets to list");
         await expect(
             page.getByRole("columnheader", { name: /Files that form data tables/ })
