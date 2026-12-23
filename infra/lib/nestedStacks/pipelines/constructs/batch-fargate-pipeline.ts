@@ -104,6 +104,20 @@ export interface BatchFargatePipelineConstructProps extends cdk.StackProps {
      * the container as it was.
      */
     initProcessEnabled?: boolean;
+    /**
+     * Pin the Fargate task's CPU architecture (the job definition's `runtimePlatform`). Absent leaves
+     * the platform unset, which Fargate runs as X86_64, exactly as before. Set it for an image that
+     * runs on one architecture only, so the pin is in the template and a test can read it.
+     */
+    fargateCpuArchitecture?: ecs.CpuArchitecture;
+    /**
+     * A job queue (and so the compute environment behind it) another construct already made. The job
+     * definition is then registered for that queue and no compute environment or queue is created, so two
+     * job definitions of one pipeline share one vCPU ceiling. Absent creates both, as before. Fargate
+     * compute environments run any job definition's platform, so the queue need not match
+     * `fargateCpuArchitecture`.
+     */
+    existingJobQueue?: batch.JobQueue;
 }
 
 /** The retry setting of a Batch job definition: total attempts and the evaluateOnExit rules. */
@@ -186,18 +200,16 @@ export class BatchFargatePipelineConstruct extends Construct {
         const region = cdk.Stack.of(this).region;
         const account = cdk.Stack.of(this).account;
 
-        const batchEnvironment = new batch.FargateComputeEnvironment(
-            this,
-            "PipelineBatchComputeEnvironment",
-            {
-                vpc: props.vpc,
-                vpcSubnets: props.vpc.selectSubnets({
-                    subnets: props.subnets,
-                }),
-                securityGroups: props.securityGroups,
-                ...(props.maxvCpus !== undefined ? { maxvCpus: props.maxvCpus } : {}),
-            }
-        );
+        const batchEnvironment = props.existingJobQueue
+            ? undefined
+            : new batch.FargateComputeEnvironment(this, "PipelineBatchComputeEnvironment", {
+                  vpc: props.vpc,
+                  vpcSubnets: props.vpc.selectSubnets({
+                      subnets: props.subnets,
+                  }),
+                  securityGroups: props.securityGroups,
+                  ...(props.maxvCpus !== undefined ? { maxvCpus: props.maxvCpus } : {}),
+              });
 
         // Container image: use ECR repository if provided, otherwise build locally
         const containerImage = props.ecrImage
@@ -233,6 +245,9 @@ export class BatchFargatePipelineConstruct extends Construct {
                 cpu: props.cpu ?? 16,
                 memory: cdk.Size.mebibytes(props.memoryMiB ?? 65536),
                 ephemeralStorageSize: cdk.Size.gibibytes(props.ephemeralStorageGiB ?? 60),
+                ...(props.fargateCpuArchitecture !== undefined
+                    ? { fargateCpuArchitecture: props.fargateCpuArchitecture }
+                    : {}),
                 image: containerImage,
                 environment: {
                     AWS_REGION: region,
@@ -269,13 +284,15 @@ export class BatchFargatePipelineConstruct extends Construct {
             }),
         });
 
-        this.batchJobQueue = new batch.JobQueue(this, "BatchJobQueue", {
-            computeEnvironments: [
-                {
-                    computeEnvironment: batchEnvironment,
-                    order: 1,
-                },
-            ],
-        });
+        this.batchJobQueue =
+            props.existingJobQueue ??
+            new batch.JobQueue(this, "BatchJobQueue", {
+                computeEnvironments: [
+                    {
+                        computeEnvironment: batchEnvironment!,
+                        order: 1,
+                    },
+                ],
+            });
     }
 }
