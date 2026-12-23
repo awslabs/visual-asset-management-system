@@ -57,6 +57,29 @@ function coreStackName(scope: Construct): string {
     return stack.stackName;
 }
 
+/** The keys of the additional statement the generated access replaces (backend `bucketAccessPolicy.py`). */
+const ADDITIONAL_STATEMENT_REPLACED_KEYS = ["Sid", "Resource", "NotResource"];
+
+/**
+ * `infra/config/policy/s3AdditionalBucketPolicyConfig.json`'s statement as configured, as JSON text ("" without
+ * one): without `Sid`, `Resource` and `NotResource`, which the generated access replaces. The config object is
+ * shared: `requireTLSAndAdditionalPolicyAddToResourcePolicy` (helper/security.ts) sets its `Resource` to each
+ * storage bucket it is applied to, so by the time the API is built it holds another stack's bucket ARN tokens.
+ * Copying the other keys keeps that reference out of the API's template and measures the cap on the text the
+ * function receives.
+ */
+export function configuredAdditionalStatement(config: Config.Config): string {
+    const statement = config.s3AdditionalBucketPolicyJSON;
+    if (!statement || typeof statement !== "object") return "";
+    return JSON.stringify(
+        Object.fromEntries(
+            Object.entries(statement).filter(
+                ([key]) => !ADDITIONAL_STATEMENT_REPLACED_KEYS.includes(key)
+            )
+        )
+    );
+}
+
 /**
  * The deployment values the generated access of a run-time bucket uses (backend
  * `common/bucketAccessPolicy.py`), as one JSON environment value of the bucket service (which answers
@@ -64,8 +87,8 @@ function coreStackName(scope: Construct): string {
  * it): the partition and account, the core stack's name (the `vams:stackname` tag), the validation and rules
  * reconcile roles (their bucket settings statements), `environments.aws.IamRoleNamePrefix` of the CDK context
  * (left out with pre-created roles, whose names the owner chooses), the presigned-URL network restrictions,
- * and `infra/config/policy/s3AdditionalBucketPolicyConfig.json`'s statement (VAMS puts both on the buckets it
- * owns).
+ * and `infra/config/policy/s3AdditionalBucketPolicyConfig.json`'s statement as configured
+ * (`configuredAdditionalStatement`; VAMS puts both on the buckets it owns).
  */
 export function runtimeBucketAccessPolicyContext(
     scope: Construct,
@@ -80,9 +103,7 @@ export function runtimeBucketAccessPolicyContext(
             ? awsEnv.IamRoleNamePrefix
             : "";
     const restrictions = config.app.assetBuckets.presignedUrlNetworkRestrictions;
-    const additional = config.s3AdditionalBucketPolicyJSON
-        ? JSON.stringify(config.s3AdditionalBucketPolicyJSON)
-        : "";
+    const additional = configuredAdditionalStatement(config);
     const additionalFits =
         additional.length > 0 && additional.length <= RUNTIME_BUCKET_ADDITIONAL_STATEMENT_MAX_CHARS;
     return Stack.of(scope).toJsonString({

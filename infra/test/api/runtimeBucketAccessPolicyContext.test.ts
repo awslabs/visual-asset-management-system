@@ -29,6 +29,10 @@ import {
     roleIdOf,
     synthTemplate,
 } from "../support/templateSynth";
+import {
+    RUNTIME_BUCKET_ADDITIONAL_STATEMENT_MAX_CHARS,
+    configuredAdditionalStatement,
+} from "../../lib/lambdaBuilder/bucketFunctions";
 
 jest.setTimeout(1_800_000);
 
@@ -125,6 +129,68 @@ describe("switch on with an IAM role name prefix in the CDK context", () => {
             expect(accessPolicyContext(lambdaByHandler(s, handler)).roleNamePrefix).toBe(
                 "vamsprod"
             );
+        }
+    });
+});
+
+// A Deny as an organisation often adds it, with the Resource the configuration file names.
+const ADDITIONAL = {
+    Sid: "CustomerDenyOutsideOrg",
+    Effect: "Deny",
+    Principal: "*",
+    Action: "s3:*",
+    Resource: ["arn:aws:s3:::example/*"],
+    Condition: { StringNotEquals: { "aws:PrincipalOrgID": "o-exampleorgid" } },
+};
+const ADDITIONAL_AS_PASSED = {
+    Effect: "Deny",
+    Principal: "*",
+    Action: "s3:*",
+    Condition: { StringNotEquals: { "aws:PrincipalOrgID": "o-exampleorgid" } },
+};
+
+describe("the additional bucket policy statement, as configured", () => {
+    test("leaves out Sid, Resource and NotResource and does not change the config", () => {
+        const config: any = { s3AdditionalBucketPolicyJSON: { ...ADDITIONAL, NotResource: "x" } };
+        expect(JSON.parse(configuredAdditionalStatement(config))).toEqual(ADDITIONAL_AS_PASSED);
+        expect(config.s3AdditionalBucketPolicyJSON.Resource).toEqual(ADDITIONAL.Resource);
+        expect(
+            configuredAdditionalStatement({ s3AdditionalBucketPolicyJSON: undefined } as any)
+        ).toBe("");
+    });
+
+    test("measures the cap without the Resource the storage stack sets", () => {
+        // The storage stack puts its bucket ARNs on the shared object; a long Resource does not count.
+        const config: any = {
+            s3AdditionalBucketPolicyJSON: {
+                ...ADDITIONAL,
+                Resource: Array.from({ length: 200 }, (_, i) => `arn:aws:s3:::bucket-${i}/*`),
+            },
+        };
+        expect(configuredAdditionalStatement(config).length).toBeLessThanOrEqual(
+            RUNTIME_BUCKET_ADDITIONAL_STATEMENT_MAX_CHARS
+        );
+    });
+
+    test("both functions carry it with no reference to a bucket of another stack", () => {
+        const s = synthTemplate("commercial", {
+            mutate: (c: any) => {
+                switchOn(c);
+                c.s3AdditionalBucketPolicyJSON = JSON.parse(JSON.stringify(ADDITIONAL));
+            },
+            mutateKey: "p1s11-access-context-additional",
+        });
+        for (const handler of [VALIDATION, BUCKET_SERVICE]) {
+            const fn = lambdaByHandler(s, handler);
+            const context = accessPolicyContext(fn);
+            expect(context.additionalStatement).toEqual(ADDITIONAL_AS_PASSED);
+            expect(context.additionalStatementOmitted).toBeUndefined();
+            const text = JSON.stringify(env(fn).RUNTIME_BUCKET_ACCESS_POLICY_CONTEXT);
+            const refs = (text.match(/"Ref":"[^"]+"|"Fn::GetAtt":\["[^"]+"/g) || []).filter(
+                (r) => !/AWS::Partition|AWS::AccountId|bucketValidation|runtimeBucketRules/.test(r)
+            );
+            expect(refs).toEqual([]);
+            expect(text).not.toContain("example/*");
         }
     });
 });
