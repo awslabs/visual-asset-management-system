@@ -1122,3 +1122,77 @@ describe("the ConfigBuilder mirrors the CAD STEP research refusal", () => {
         expect(fired(cfg)).toEqual([]);
     });
 });
+
+// #1735: the Regions a bucket may be registered in at run time need the same VPC path to Amazon S3
+// as an external bucket in another Region: the shared run-time bucket sync functions (in the VPC
+// under useForAllLambdas) and the search and indexer Lambdas read those buckets.
+const RUNTIME_REGIONS_WARNING =
+    /buckets may be registered at run time in 'us-west-2' \(app\.assetBuckets\.runtimeRegistration\.regions\)/;
+
+describe("run-time bucket Regions without a VPC path to Amazon S3 warn", () => {
+    afterEach(() => {
+        (fs.readFileSync as unknown as jest.Mock).mockReset();
+    });
+
+    const inVpcWithoutEndpoints =
+        (enabled: boolean, regions: string[], useForAllLambdas = true) =>
+        (c: any) => {
+            c.app.useGlobalVpc.enabled = true;
+            c.app.useGlobalVpc.useForAllLambdas = useForAllLambdas;
+            c.app.useGlobalVpc.addVpcEndpoints = true;
+            c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+            // Every Lambda in the VPC needs a private collection (a getConfig() rule of its own).
+            if (c.app.openSearch?.useServerless) c.app.openSearch.useServerless.allowPublic = false;
+            c.app.assetBuckets.externalAssetBuckets = [];
+            c.app.assetBuckets.runtimeRegistration = { enabled, regions, maxBuckets: 25 };
+        };
+
+    test("getConfig() warns when run-time buckets may be in another Region", () => {
+        const run = loadConfig(
+            commercialTemplate,
+            "us-east-1",
+            inVpcWithoutEndpoints(true, ["us-west-2"])
+        );
+        const warnings = warningsMatching(run, RUNTIME_REGIONS_WARNING);
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toMatch(/app\.useGlobalVpc\.addCrossRegionS3Endpoints is false/);
+    });
+
+    test("no warning with the switch off, or with no other Region", () => {
+        const off = loadConfig(
+            commercialTemplate,
+            "us-east-1",
+            inVpcWithoutEndpoints(false, ["us-west-2"])
+        );
+        expect(warningsMatching(off, /registered at run time/)).toEqual([]);
+        const noOtherRegion = loadConfig(
+            commercialTemplate,
+            "us-east-1",
+            inVpcWithoutEndpoints(true, [])
+        );
+        expect(warningsMatching(noOtherRegion, /registered at run time/)).toEqual([]);
+    });
+
+    test("no warning when the cross-Region endpoints are created", () => {
+        const run = loadConfig(commercialTemplate, "us-east-1", (c) => {
+            inVpcWithoutEndpoints(true, ["us-west-2"])(c);
+            c.app.useGlobalVpc.addCrossRegionS3Endpoints = true;
+        });
+        expect(warningsMatching(run, /registered at run time/)).toEqual([]);
+    });
+
+    test("the ConfigBuilder mirrors it in the cross-Region no-endpoint warning", () => {
+        const cfg = makeDefaultConfig("commercial" as any);
+        cfg.env.region = "us-east-1";
+        inVpcWithoutEndpoints(true, ["us-west-2"])(cfg);
+        const fired = evaluateRules(cfg).filter(
+            (r) => r.id === CROSS_REGION_NO_ENDPOINT_WARNING_RULE_ID
+        );
+        expect(fired).toHaveLength(1);
+        expect(fired[0].severity).toBe("warning");
+        (cfg.app.assetBuckets as any).runtimeRegistration.enabled = false;
+        expect(
+            evaluateRules(cfg).filter((r) => r.id === CROSS_REGION_NO_ENDPOINT_WARNING_RULE_ID)
+        ).toEqual([]);
+    });
+});

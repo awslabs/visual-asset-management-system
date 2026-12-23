@@ -737,6 +737,17 @@ const AWS_REGION_NAME_PATTERN = /^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$/;
  * `crossRegionExternalBuckets`). Empty when the deployment Region is unset, since "cross-Region" is
  * then undefined.
  */
+/** config.ts getConfig(): the Regions of app.assetBuckets.runtimeRegistration.regions other than the
+ * deployment Region, with run-time registration on (#1735). */
+function runtimeBucketOtherRegions(cfg: ConfigShape): string[] {
+    if (g(cfg, "app.assetBuckets.runtimeRegistration.enabled") !== true) return [];
+    const regions = g(cfg, "app.assetBuckets.runtimeRegistration.regions");
+    const region = g(cfg, "env.region");
+    return Array.isArray(regions)
+        ? regions.filter((r) => typeof r === "string" && String(r) !== String(region))
+        : [];
+}
+
 function crossRegionExternalBuckets(cfg: ConfigShape): any[] {
     const region = g(cfg, "env.region");
     if (isUnset(region)) return [];
@@ -2499,6 +2510,7 @@ const CORE_RULES: Rule[] = [
         id: "cross-region-bucket-isolated-lambdas-no-endpoint",
         severity: "warning",
         fieldPaths: [
+            "app.assetBuckets.runtimeRegistration.regions",
             "app.useGlobalVpc.useForAllLambdas",
             "app.useGlobalVpc.addCrossRegionS3Endpoints",
             "app.openSearch.useProvisioned.enabled",
@@ -2510,9 +2522,9 @@ const CORE_RULES: Rule[] = [
             !!g(c, "app.useGlobalVpc.enabled") &&
             searchLambdasInVpc(c) &&
             g(c, "app.useGlobalVpc.addCrossRegionS3Endpoints") === false &&
-            crossRegionExternalBuckets(c).length > 0,
+            (crossRegionExternalBuckets(c).length > 0 || runtimeBucketOtherRegions(c).length > 0),
         message:
-            "Lambdas that read asset buckets run in the VPC and app.useGlobalVpc.addCrossRegionS3Endpoints is false, but an external asset bucket is configured outside the deployment Region. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so indexing and search of that bucket fail (and with app.useGlobalVpc.useForAllLambdas, its uploads and downloads too) unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in that Region. To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app.useGlobalVpc.addCrossRegionS3Endpoints can instead be turned on, which creates that path. If records from that bucket have already failed, redrive the file indexer and vector indexer dead-letter queues to their source queues after the path exists; records that used all their retries do not recover on their own.",
+            "Lambdas that read asset buckets run in the VPC and app.useGlobalVpc.addCrossRegionS3Endpoints is false, but an external asset bucket is configured outside the deployment Region, or app.assetBuckets.runtimeRegistration.regions lets a bucket be registered at run time in another Region. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so indexing and search of that bucket fail (and with app.useGlobalVpc.useForAllLambdas, its uploads and downloads too) unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in that Region. To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app.useGlobalVpc.addCrossRegionS3Endpoints can instead be turned on, which creates that path. If records from that bucket have already failed, redrive the file indexer and vector indexer dead-letter queues to their source queues after the path exists; records that used all their retries do not recover on their own.",
     },
     {
         id: "externalbucket-account-id-format",
