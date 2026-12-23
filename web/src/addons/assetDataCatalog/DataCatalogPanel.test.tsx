@@ -40,7 +40,12 @@ jest.mock("./QueryBuilder", () => ({
 jest.mock("./SchemaExplorer", () => ({
     __esModule: true,
     default: (props: any) => (
-        <button onClick={() => props.onSelectTable("sensor")}>explorer</button>
+        <button
+            data-has-select={String(Boolean(props.onSelectTable))}
+            onClick={() => props.onSelectTable?.("sensor")}
+        >
+            explorer
+        </button>
     ),
 }));
 jest.mock("./QueryResultsTable", () => ({
@@ -204,6 +209,34 @@ describe("DataCatalogPanel run state", () => {
         await view({});
         fireEvent.click(screen.getByText(/builder/));
         expect(start).toHaveBeenCalledWith({ table: "t" });
+    });
+
+    test("a host's transformRequest changes the request before it starts", async () => {
+        mockHook.mockReturnValue({ state: stateOf({}), start, cancel, retry, refresh });
+        render(
+            <DataCatalogPanel
+                scope={{ kind: "database", databaseId: "db1" }}
+                tables={[]}
+                view="query"
+                queryHeader={<div>asset filter slot</div>}
+                transformRequest={(request) => ({ ...request, limit: 7 })}
+            />
+        );
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(screen.getByText("asset filter slot")).toBeTruthy();
+        fireEvent.click(screen.getByText(/builder/));
+        expect(start).toHaveBeenCalledWith({ table: "t", limit: 7 });
+    });
+
+    test("the explorer of a database scope has no Query this table action", async () => {
+        mockHook.mockReturnValue({ state: stateOf({}), start, cancel, retry, refresh });
+        render(<DataCatalogPanel scope={{ kind: "database", databaseId: "db1" }} tables={[]} />);
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(screen.getByText("explorer").getAttribute("data-has-select")).toBe("false");
     });
 
     test("selecting a history entry loads its request into the builder", async () => {

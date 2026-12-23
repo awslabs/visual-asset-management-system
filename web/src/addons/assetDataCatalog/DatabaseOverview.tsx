@@ -1,0 +1,272 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useEffect } from "react";
+import { useCollection } from "@cloudscape-design/collection-hooks";
+import Alert from "@cloudscape-design/components/alert";
+import Box from "@cloudscape-design/components/box";
+import Button from "@cloudscape-design/components/button";
+import Header from "@cloudscape-design/components/header";
+import Link from "@cloudscape-design/components/link";
+import Pagination from "@cloudscape-design/components/pagination";
+import SpaceBetween from "@cloudscape-design/components/space-between";
+import StatusIndicator from "@cloudscape-design/components/status-indicator";
+import Table from "@cloudscape-design/components/table";
+import TextFilter from "@cloudscape-design/components/text-filter";
+import { paginationLabels } from "../../common/helpers/labels";
+import Synonyms from "../../synonyms";
+import { assetDataCatalogTabHref } from "./constants";
+import { countSentence, type IncludedAsset } from "./includedAssets";
+import type { AssetNameEntry } from "./useAssetNames";
+import type { IncludedAssetsPhase } from "./useIncludedAssets";
+
+export const HOW_COUNTED_ID = "data-catalog-how-counted";
+const PAGE_SIZE = 10;
+
+/** What a database query reads, in words (shown on Overview). */
+export const FILE_INDEX_EXPLANATION =
+    "The file index holds one row per file: its asset, path, name, format, size, modified time, the data tables it feeds and its record and time range. " +
+    `A query on this page searches those rows. It does not read the data tables inside the files; query those one ${Synonyms.asset} at a time, on the ${Synonyms.asset}'s Data Catalog tab.`;
+
+const formatTime = (value?: string): string => {
+    if (!value) return "-";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+};
+
+/**
+ * Overview of the database page: what a database query searches, how the count is made, and the
+ * list of assets included (read on demand from the file index).
+ */
+export default function DatabaseOverview({
+    databaseId,
+    count,
+    truncated,
+    phase,
+    assets,
+    error,
+    formatsMissing,
+    onLoad,
+    onCancel,
+    loadDisabledReason,
+    names,
+    requestNames,
+}: {
+    databaseId: string;
+    count: number;
+    truncated: boolean;
+    phase: IncludedAssetsPhase;
+    assets: IncludedAsset[];
+    error?: string;
+    formatsMissing: boolean;
+    onLoad: () => void;
+    onCancel: () => void;
+    loadDisabledReason?: string;
+    names: Record<string, AssetNameEntry>;
+    requestNames: (ids: string[]) => void;
+}): JSX.Element {
+    const { items, filterProps, paginationProps, collectionProps, filteredItemsCount } =
+        useCollection(assets, {
+            filtering: {
+                filteringFunction: (item, text) => {
+                    const needle = text.trim().toLowerCase();
+                    return (
+                        item.assetId.toLowerCase().includes(needle) ||
+                        (names[item.assetId]?.name ?? "").toLowerCase().includes(needle)
+                    );
+                },
+                empty: <Box textAlign="center">{`No ${Synonyms.assets} to show.`}</Box>,
+                noMatch: <Box textAlign="center">{`No ${Synonyms.asset} matches.`}</Box>,
+            },
+            pagination: { pageSize: PAGE_SIZE },
+            sorting: {},
+        });
+
+    // Names are read for the page on screen only.
+    const shown = items.map((item) => item.assetId).join("|");
+    useEffect(() => {
+        requestNames(items.map((item) => item.assetId));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [shown]);
+
+    const withTables = assets.filter((asset) => asset.tableFileCount > 0).length;
+
+    return (
+        <SpaceBetween size="l" data-testid="data-catalog-database-overview">
+            <SpaceBetween size="xs">
+                <Box variant="h3">What is searched</Box>
+                <Box data-testid="data-catalog-search-scope">
+                    {`This page searches the file index of ${
+                        truncated ? "at least " : ""
+                    }${count} ${
+                        count === 1 && !truncated ? Synonyms.asset : Synonyms.assets
+                    } in ${databaseId} that have a Data Catalog and that you may read.`}
+                </Box>
+                <Box color="text-body-secondary">{FILE_INDEX_EXPLANATION}</Box>
+                {truncated && (
+                    <Alert type="info" statusIconAriaLabel="Info" data-testid="data-catalog-cut">
+                        {`The count stopped at the limit this deployment sets for one query, so more ${Synonyms.assets} may exist. A query reads only the ${Synonyms.assets} inside that limit.`}
+                    </Alert>
+                )}
+            </SpaceBetween>
+
+            <SpaceBetween size="xs">
+                <Box variant="h3">
+                    <span id={HOW_COUNTED_ID}>How is this counted?</span>
+                </Box>
+                <ul style={{ margin: 0, paddingLeft: "20px" }}>
+                    <li>{`The ${Synonyms.asset} is set for Data Catalog and has been catalogued.`}</li>
+                    <li>{`The ${Synonyms.asset} is not archived.`}</li>
+                    <li>{`You may read the ${Synonyms.database}, and the ${Synonyms.asset} when your role limits you to some ${Synonyms.assets}.`}</li>
+                    <li>
+                        {`An ${Synonyms.asset} in quarantine is counted, but a query leaves its files out of the results.`}
+                    </li>
+                </ul>
+                <Box color="text-body-secondary">
+                    {`A ${Synonyms.asset} can be catalogued and still have no data table. Its files are then listed in the file index only.`}
+                </Box>
+            </SpaceBetween>
+
+            <SpaceBetween size="xs">
+                <Table
+                    {...collectionProps}
+                    variant="embedded"
+                    wrapLines
+                    trackBy="assetId"
+                    items={items}
+                    loading={phase === "loading"}
+                    loadingText="Reading the file index"
+                    header={
+                        <Header
+                            variant="h3"
+                            counter={phase === "ready" ? `(${assets.length})` : undefined}
+                            description={
+                                phase === "ready"
+                                    ? `${withTables} with files that form data tables.`
+                                    : undefined
+                            }
+                            actions={
+                                phase === "loading" ? (
+                                    <Button onClick={onCancel}>Cancel</Button>
+                                ) : (
+                                    <Button
+                                        onClick={onLoad}
+                                        iconName={phase === "ready" ? "refresh" : undefined}
+                                        disabled={loadDisabledReason !== undefined}
+                                        disabledReason={loadDisabledReason}
+                                        data-testid="data-catalog-load-assets"
+                                    >
+                                        {phase === "ready" ? "Reload" : `Load ${Synonyms.assets}`}
+                                    </Button>
+                                )
+                            }
+                        >
+                            {`${Synonyms.Assets} included`}
+                        </Header>
+                    }
+                    filter={
+                        phase === "ready" ? (
+                            <TextFilter
+                                {...filterProps}
+                                filteringPlaceholder={`Find an ${Synonyms.asset} by name or id`}
+                                filteringAriaLabel={`Filter the ${Synonyms.assets} included`}
+                                countText={`${filteredItemsCount ?? 0} matches`}
+                            />
+                        ) : undefined
+                    }
+                    pagination={
+                        phase === "ready" ? (
+                            <Pagination {...paginationProps} ariaLabels={paginationLabels} />
+                        ) : undefined
+                    }
+                    empty={
+                        phase === "idle" ? (
+                            <Box textAlign="center" color="text-body-secondary">
+                                {`Load the list to see which ${Synonyms.assets} a query searches. It runs two queries on the file index of this ${Synonyms.database}, and they count toward your query limits.`}
+                            </Box>
+                        ) : phase === "failed" ? (
+                            <Box textAlign="center">
+                                <StatusIndicator type="error">
+                                    {error ?? "The list could not be read."}
+                                </StatusIndicator>
+                            </Box>
+                        ) : (
+                            <Box textAlign="center">{`No ${Synonyms.assets} to show.`}</Box>
+                        )
+                    }
+                    columnDefinitions={[
+                        {
+                            id: "name",
+                            header: `${Synonyms.Asset} name`,
+                            cell: (item: IncludedAsset) => {
+                                const entry = names[item.assetId];
+                                return (
+                                    <Link href={assetDataCatalogTabHref(databaseId, item.assetId)}>
+                                        {entry?.name ?? item.assetId}
+                                    </Link>
+                                );
+                            },
+                        },
+                        {
+                            id: "assetId",
+                            header: `${Synonyms.Asset} id`,
+                            cell: (item: IncludedAsset) => (
+                                <span style={{ overflowWrap: "anywhere" }}>{item.assetId}</span>
+                            ),
+                        },
+                        {
+                            id: "files",
+                            header: "Files",
+                            cell: (item: IncludedAsset) => item.fileCount,
+                        },
+                        {
+                            id: "tableFiles",
+                            header: "Files that form data tables",
+                            cell: (item: IncludedAsset) =>
+                                item.tableFileCount === 0
+                                    ? "None"
+                                    : item.tableFormats.length > 0
+                                    ? `${item.tableFileCount} (${item.tableFormats.join(", ")})`
+                                    : item.tableFileCount,
+                        },
+                        {
+                            id: "cataloged",
+                            header: "Last catalogued",
+                            cell: (item: IncludedAsset) => formatTime(item.lastCataloged),
+                        },
+                    ]}
+                />
+                {phase === "failed" && error && (
+                    <Alert type="error" statusIconAriaLabel="Error">
+                        {error}
+                    </Alert>
+                )}
+                {phase === "ready" && formatsMissing && (
+                    <Box color="text-body-secondary">
+                        The formats of the data table files could not be read; the counts are still
+                        correct.
+                    </Box>
+                )}
+                {phase === "ready" && (
+                    <Box color="text-body-secondary" fontSize="body-s">
+                        {`${countSentence(
+                            count,
+                            truncated,
+                            Synonyms.asset,
+                            Synonyms.assets,
+                            Synonyms.database
+                        )} The list shows ${
+                            Synonyms.assets
+                        } that have files in the file index, so a ${
+                            Synonyms.asset
+                        } that is set but not catalogued yet is missing. A name shows as the id when you may not read the ${
+                            Synonyms.asset
+                        } itself.`}
+                    </Box>
+                )}
+            </SpaceBetween>
+        </SpaceBetween>
+    );
+}
