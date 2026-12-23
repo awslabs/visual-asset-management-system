@@ -106,6 +106,8 @@ These are the admin controls that govern how the pipeline may be run — the con
 | **Allow custom template override**     | When on, whoever runs the pipeline may supply a one-off configuration body in place of a saved template.                                                                                                                                                                              |
 | **Aux Preview Pipeline Suffix**        | A viewer-specific subfolder (for example `-preview`, `/PotreeViewer`) appended to the pipeline's auxiliary preview path, so a pipeline producing viewer data writes it where the matching viewer reads it. Leave empty unless the pipeline produces viewer-specific auxiliary output. |
 
+For both pipelines and workflows, use `/models/*` to match files in the `/models/` folder, such as `/models/a.glb`. The pattern `/models/` matches only the folder key itself. To exclude files in a folder, use the same wildcard form, for example `/drafts/*`.
+
 :::note[Choosing an input file count when templates differ]
 When one pipeline supports several modes that consume different inputs, set the input file count to the **lowest** value any of its templates needs and let each template raise it. The execute form then asks for a file only when the chosen template actually consumes one. See [Building custom pipelines](../pipelines/custom-pipelines.md#pipelinejson).
 :::
