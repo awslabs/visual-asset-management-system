@@ -4,7 +4,8 @@ import json
 import click
 from typing import Dict, Any, Optional, List
 
-from ..constants import API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS, BUCKET_STATUS_ACTIVE, BUCKET_QUERY_SHOW_DISCONNECTED
+from ..constants import API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS, BUCKET_STATUS_ACTIVE
+from ..utils.bucket_registrations import collect_bucket_listing, format_bucket_listing, listing_params
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
 from ..utils.json_output import output_status, output_result, output_error
@@ -734,12 +735,15 @@ def delete(ctx: click.Context, database_id: str, confirm: bool, json_output: boo
 @click.option('--auto-paginate', is_flag=True, help='Automatically fetch all items')
 @click.option('--show-disconnected', is_flag=True,
               help='Also list registrations that left the configuration (status "disconnected")')
+@click.option('--show-inactive', is_flag=True,
+              help='List every registration your role may read, whatever its status (also "pending" and '
+                   '"disabled" run-time registrations; includes everything --show-disconnected adds)')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
 def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Optional[int],
                 starting_token: Optional[str], auto_paginate: bool, show_disconnected: bool,
-                json_output: bool):
+                show_inactive: bool, json_output: bool):
     """
     List available S3 bucket configurations.
     
@@ -764,6 +768,9 @@ def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Option
         # Include registrations that left the configuration (status "disconnected")
         vamscli database list-buckets --show-disconnected
 
+        # Every registration, also pending and disabled run-time ones (see 'vamscli bucket list')
+        vamscli database list-buckets --show-inactive
+
         # JSON output
         vamscli database list-buckets --json-output
     """
@@ -783,131 +790,12 @@ def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Option
     if max_items and not auto_paginate:
         output_status("Warning: --max-items only applies with --auto-paginate. Ignoring --max-items.", json_output)
         max_items = None
-    
-    if auto_paginate:
-        # Auto-pagination mode: fetch all items up to max_items (default 10,000)
-        max_total_items = max_items or 10000
-        output_status(f"Retrieving bucket configurations (auto-paginating up to {max_total_items} items)...", json_output)
-        
-        all_items = []
-        next_token = None
-        total_fetched = 0
-        page_count = 0
-        
-        while True:
-            page_count += 1
-            
-            # Prepare query parameters for this page
-            params = {}
-            if show_disconnected:
-                params[BUCKET_QUERY_SHOW_DISCONNECTED] = 'true'
-            if page_size:
-                params['pageSize'] = page_size  # Pass pageSize to API
-            if next_token:
-                params['startingToken'] = next_token
-            
-            # Note: maxItems is NOT passed to API - it's CLI-side limit only
-            
-            # Make API call
-            page_result = api_client.list_buckets(params)
-            
-            # Aggregate items
-            items = page_result.get('Items', [])
-            remaining_slots = max_total_items - total_fetched
-            page_had_more = len(items) > remaining_slots
-            if page_had_more:
-                items = items[:remaining_slots]
-            all_items.extend(items)
-            total_fetched += len(items)
-            
-            # Show progress in CLI mode
-            if not json_output:
-                output_status(f"Fetched {total_fetched} bucket configurations (page {page_count})...", False)
-            
-            # Check if we should continue
-            next_token = page_result.get('NextToken')
-            has_more_items = page_had_more or bool(next_token)
-            if not next_token or total_fetched >= max_total_items:
-                break
-        
-        # Create final result
-        result = {
-            'Items': all_items,
-            'totalItems': len(all_items),
-            'autoPaginated': True,
-            'pageCount': page_count
-        }
-        
-        if total_fetched >= max_total_items and has_more_items:
-            result['note'] = f"Reached maximum of {max_total_items} items. More items may be available."
-        
-    else:
-        # Manual pagination mode: single API call
-        output_status("Retrieving bucket configurations...", json_output)
-        
-        # Build pagination parameters
-        params = {}
-        if show_disconnected:
-            params[BUCKET_QUERY_SHOW_DISCONNECTED] = 'true'
-        if page_size:
-            params['pageSize'] = page_size  # Pass pageSize to API
-        if starting_token:
-            params['startingToken'] = starting_token
-        
-        # Note: maxItems is NOT passed to API in manual mode
-        
-        # List buckets
-        result = api_client.list_buckets(params)
-    
-    def format_buckets_list(data):
-        """Format buckets list for CLI display."""
-        buckets = data.get('Items', [])
-        if not buckets:
-            return "No bucket configurations found."
-        
-        lines = []
-        
-        # Show auto-pagination info if present
-        if data.get('autoPaginated'):
-            lines.append(f"\nAuto-paginated: Retrieved {data.get('totalItems', 0)} items in {data.get('pageCount', 0)} page(s)")
-            if data.get('note'):
-                lines.append(f"⚠️  {data['note']}")
-            lines.append("")
-        
-        lines.append(f"Found {len(buckets)} bucket configuration(s):")
-        lines.append("-" * 80)
-        
-        for bucket in buckets:
-            lines.append(f"ID: {bucket.get('bucketId', 'N/A')}")
-            lines.append(f"Name: {bucket.get('bucketName', 'N/A')}")
-            lines.append(f"Base Assets Prefix: {bucket.get('baseAssetsPrefix', 'N/A')}")
-            # A bucket may be in another Region (or account) than the deployment; a row that carries
-            # neither is in the deployment Region and account.
-            lines.append(f"Region: {bucket.get('bucketRegion') or 'deployment Region'}")
-            if bucket.get('bucketAccountId'):
-                lines.append(f"Account: {bucket.get('bucketAccountId')}")
-            # S3 Transfer Acceleration status; only a real true counts, so a row without the field is not accelerated.
-            lines.append(f"Accelerated: {'Yes' if bucket.get('isAccelerated') is True else 'No'}")
-            # The default bucket houses pipeline template data and execution run I/O, so call it out
-            # rather than leaving the operator to infer it.
-            lines.append(f"VAMS Default Bucket: {'Yes' if bucket.get('isDefault') else 'No'}")
-            # Where the registration comes from (static: the deployment's configuration) and its state;
-            # a response from an earlier release carries neither.
-            lines.append(f"Source: {bucket.get('source') or 'static'}")
-            lines.append(f"Status: {bucket.get('status') or 'active'}")
-            # The folder layout of new assets under the prefix and the direct-write settings; a response from
-            # an earlier release carries none, which is the {assetId} layout creating assets and not databases.
-            lines.append(f"Asset Layout: {bucket.get('assetLayout') or '{assetId}'}")
-            lines.append(f"Create Assets For Direct Writes: {'No' if bucket.get('autoCreateAssets') is False else 'Yes'}")
-            lines.append(f"Create Databases For Direct Writes: {'Yes' if bucket.get('autoCreateDatabases') is True else 'No'}")
-            lines.append("-" * 80)
-        
-        # Show nextToken for manual pagination
-        if not data.get('autoPaginated') and data.get('NextToken'):
-            lines.append(f"\nNext token: {data['NextToken']}")
-            lines.append("Use --starting-token to get the next page")
-        
-        return '\n'.join(lines)
-    
-    output_result(result, json_output, cli_formatter=format_buckets_list)
+
+    # The paging and the text view are shared with `vamscli bucket list` (utils/bucket_registrations.py);
+    # maxItems is a CLI-side bound and never sent.
+    result = collect_bucket_listing(
+        api_client, listing_params(show_disconnected=show_disconnected, show_inactive=show_inactive),
+        page_size, max_items, starting_token, auto_paginate, json_output)
+
+    output_result(result, json_output, cli_formatter=format_bucket_listing)
     return result
