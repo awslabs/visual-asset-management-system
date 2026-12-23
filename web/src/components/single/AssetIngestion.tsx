@@ -207,6 +207,9 @@ export default function AssetIngestion() {
             isDistributable:
                 jsonData.isDistributable !== undefined ? jsonData.isDistributable : true,
             tags: jsonData.tags || [],
+            ...(jsonData.assetCapabilities !== undefined
+                ? { assetCapabilities: jsonData.assetCapabilities }
+                : {}),
         };
 
         setUploading(true);

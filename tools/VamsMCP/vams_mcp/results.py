@@ -90,6 +90,8 @@ class Database(ToolResult):
     )
     complianceSchemaName: Optional[str] = Field(None, description="The bound compliance schema; absent without a binding.")
     complianceAutoEval: Optional[bool] = Field(None, description="Evaluates automatically; absent without a binding.")
+    allowedAssetCapabilities: Optional[Any] = None
+    defaultAssetCapabilities: Optional[Any] = None
 
 
 class AssetPage(Page):
@@ -107,6 +109,7 @@ class Asset(ToolResult):
     description: Optional[str] = None
     isDistributable: Optional[Any] = Field(None, description="False: the asset's files may not be downloaded.")
     tags: Optional[Any] = None
+    assetCapabilities: Optional[Any] = None
     assetType: Optional[Any] = None
     status: Optional[str] = Field(None, description="'active' or 'archived'.")
     bucketId: Optional[str] = None
@@ -196,6 +199,14 @@ class Features(ToolResult):
     total: Optional[int] = None
     fetched_at: Optional[Any] = Field(None, description="When the switches were read: the profile's last sign-in.")
     note: Optional[str] = None
+
+
+class AssetCapabilities(ToolResult):
+    assetCapabilities: Optional[List[Any]] = Field(
+        None,
+        description="The capabilities this deployment offers: id, kind (optIn or optOut), label, description, "
+        "filesConsidered, produces, removalEffect and available.",
+    )
 
 
 class MetadataPage(Page):

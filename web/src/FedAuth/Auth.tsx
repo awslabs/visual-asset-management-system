@@ -70,6 +70,10 @@ import {
     ALLOWED_API_ROUTES_CACHE_KEY,
 } from "../common/constants/authRoutes";
 import { normalizeFeaturesEnabled } from "../common/constants/featuresEnabled";
+import {
+    normalizeAssetCapabilities,
+    SecureConfigAssetCapability,
+} from "../common/assetCapabilities";
 import { RuntimeConfigContext } from "../context/RuntimeConfigContext";
 import { GlobalHeader } from "./../common/GlobalHeader";
 import { Header } from "./../authenticator/Header";
@@ -225,6 +229,10 @@ interface Config {
      * Deployed web URL, from secure-config
      */
     webDeployedUrl?: string;
+    /**
+     * The asset capability registry from /secure-config (empty when none is registered)
+     */
+    assetCapabilities?: SecureConfigAssetCapability[];
 
     /**
      * Set on the stand-in object stored when amplify-config could not be loaded
@@ -878,6 +886,7 @@ const Auth: React.FC<AuthProps> = (props) => {
                         featuresEnabled: normalizeFeaturesEnabled(value.featuresEnabled),
                         locationServiceApiUrl: value.locationServiceApiUrl,
                         webDeployedUrl: value.webDeployedUrl || "",
+                        assetCapabilities: normalizeAssetCapabilities(value.assetCapabilities),
                     } as Config;
                     appCache.setItem("config", withSecureConfig);
                     setConfig(withSecureConfig);

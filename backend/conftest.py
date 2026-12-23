@@ -265,6 +265,18 @@ def setup_mock_imports():
         os.path.join(os.path.dirname(__file__), 'backend', 'common', 'constants.py')
     )
     sys.modules['common.constants'] = constants_module
+
+    # The asset capability registry is pure Python (it imports its two lane files and the logger),
+    # so load the real modules, add-on lane first. `common` is a mock package here, so the lane
+    # import inside assetCapabilities.py cannot find them by path.
+    sys.modules['common.addonAssetCapabilities'] = import_module_from_path(
+        'common.addonAssetCapabilities',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'addonAssetCapabilities.py')
+    )
+    sys.modules['common.assetCapabilities'] = import_module_from_path(
+        'common.assetCapabilities',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'assetCapabilities.py')
+    )
     
     dynamodb_module = import_module_from_path('common.dynamodb', os.path.join(mocks_base_path, 'common', 'dynamodb.py'))
     sys.modules['common.dynamodb'] = dynamodb_module

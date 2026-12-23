@@ -61,10 +61,9 @@ logger = safeLogger(service_name="Routes")
 # Global variables for claims and roles
 claims_and_roles = {}
 
-# Path segment substituted for each ``{param}`` of a route template when the template is
-# probed against a user's policy. ':' is outside the VAMS identifier character set, so the
-# token cannot collide with a real resource id.
-API_ROUTE_PROBE_SEGMENT = "vams:any"
+# Path segment substituted for each ``{param}`` of a route template when the template is probed against a
+# user's policy; defined in common/apiRouteTypes.py, which the database default-capability probe shares.
+from common.apiRouteTypes import API_ROUTE_PROBE_SEGMENT  # noqa: E402
 
 # Optional query parameters of GET /auth/routes/api/allowed that evaluate the listing for one
 # database, or one asset in it, instead of for any value of those path segments.

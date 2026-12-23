@@ -43,6 +43,9 @@ import { useStatusMessage } from "../common/StatusMessage";
 import ErrorBoundary from "../common/ErrorBoundary";
 import Synonyms from "../../synonyms";
 import { readCachedTagTypes } from "../../common/utils/tagOptions";
+import { useRuntimeConfig } from "../../context/RuntimeConfigContext";
+import { readAssetCapabilities } from "../../common/assetCapabilities";
+import AssetCapabilityBadges from "./AssetCapabilityBadges";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../../features/orchestration/permissions/routeDisabledReason";
 import type { GridProps } from "@cloudscape-design/components/grid";
@@ -188,6 +191,9 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
         complianceBadge.assetId === assetId
             ? complianceBadge.state
             : null;
+
+    // The capability registry the API returned; stored ids render read-only from it.
+    const capabilityRegistry = readAssetCapabilities(useRuntimeConfig());
 
     // Asset preview thumbnail state
     const previewKey = asset?.previewLocation?.Key || asset?.previewLocation?.key || "";
@@ -436,8 +442,21 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                 <Badge
                                     color={complianceStateBadgeColor(shownBadge.complianceState)}
                                 >
-                                    {complianceStateIndicator(shownBadge.complianceState).label}
+                                    <span
+                                        aria-label={`Compliance: ${
+                                            complianceStateIndicator(shownBadge.complianceState)
+                                                .label
+                                        }`}
+                                    >
+                                        {complianceStateIndicator(shownBadge.complianceState).label}
+                                    </span>
                                 </Badge>
+                            )}
+                            {Array.isArray(asset?.assetCapabilities) && (
+                                <AssetCapabilityBadges
+                                    registry={capabilityRegistry}
+                                    selected={asset.assetCapabilities}
+                                />
                             )}
                         </SpaceBetween>
                     </Header>

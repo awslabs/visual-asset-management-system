@@ -1702,8 +1702,10 @@ export const updateAsset = async ({ databaseId, assetId, updateData }: any) => {
         console.log("Error updating asset:", error);
         return [
             false,
-            error?.message || "Failed to update asset",
+            writeFailureMessage(error, "Failed to update asset"),
             isRequestBlocked(error) ? undefined : error?.status,
+            // The API's machine-readable reason (the capability refusals carry one).
+            typeof error?.body?.code === "string" ? error.body.code : undefined,
         ];
     }
 };
@@ -1848,6 +1850,8 @@ export const createDatabase = async ({
     defaultBucketId,
     restrictMetadataOutsideSchemas = false,
     restrictFileUploadsToExtensions = "",
+    allowedAssetCapabilities,
+    defaultAssetCapabilities,
 }: any) => {
     try {
         const response = await apiClient.post("database", {
@@ -1857,6 +1861,9 @@ export const createDatabase = async ({
                 defaultBucketId,
                 restrictMetadataOutsideSchemas,
                 restrictFileUploadsToExtensions,
+                // A list the caller did not choose is left out; the server applies its defaults.
+                ...(allowedAssetCapabilities !== undefined ? { allowedAssetCapabilities } : {}),
+                ...(defaultAssetCapabilities !== undefined ? { defaultAssetCapabilities } : {}),
             },
         });
 
@@ -1868,7 +1875,7 @@ export const createDatabase = async ({
         }
     } catch (error: any) {
         console.log("create database error", error);
-        return [false, error?.message];
+        return [false, writeFailureMessage(error, "Failed to create database")];
     }
 };
 
@@ -1888,6 +1895,8 @@ export const updateDatabase = async ({
     defaultBucketId,
     restrictMetadataOutsideSchemas,
     restrictFileUploadsToExtensions,
+    allowedAssetCapabilities,
+    defaultAssetCapabilities,
 }: any) => {
     try {
         const response = await apiClient.put(`database/${databaseId}`, {
@@ -1896,6 +1905,8 @@ export const updateDatabase = async ({
                 defaultBucketId,
                 restrictMetadataOutsideSchemas,
                 restrictFileUploadsToExtensions,
+                ...(allowedAssetCapabilities !== undefined ? { allowedAssetCapabilities } : {}),
+                ...(defaultAssetCapabilities !== undefined ? { defaultAssetCapabilities } : {}),
             },
         });
 
@@ -1915,7 +1926,7 @@ export const updateDatabase = async ({
         }
     } catch (error: any) {
         console.log("update database error", error);
-        return [false, error?.message];
+        return [false, writeFailureMessage(error, "Failed to update database")];
     }
 };
 
