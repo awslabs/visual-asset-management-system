@@ -12,6 +12,7 @@ import {
     countSentence,
     listedSentence,
     namesATable,
+    splitAssetFilter,
     withAssetFilter,
 } from "./includedAssets";
 
@@ -167,5 +168,43 @@ describe("listedSentence (N counted, M listed)", () => {
         expect(listedSentence(5000, true, 4990, "asset", "assets")).toContain(
             "; the others have no indexed files yet"
         );
+    });
+});
+
+describe("splitAssetFilter (a recent query back into the form)", () => {
+    const where = {
+        kind: "cmp" as const,
+        ref: { column: "format" },
+        op: "eq" as const,
+        literal: "csv",
+    };
+
+    it("is the reverse of withAssetFilter, alone and joined to a condition", () => {
+        for (const request of [{ table: "file_index" }, { table: "file_index", where }]) {
+            const split = splitAssetFilter(withAssetFilter(request, ["a1", "a2"]));
+            expect(split.assetIds).toEqual(["a1", "a2"]);
+            expect(split.request).toEqual(request);
+        }
+    });
+
+    it("leaves a request the filter did not shape alone", () => {
+        const user = {
+            table: "file_index",
+            where: {
+                kind: "in" as const,
+                ref: { column: "asset_id" },
+                literals: ["a1"],
+                negate: true,
+            },
+        };
+        expect(splitAssetFilter(user)).toEqual({ request: user, assetIds: [] });
+        expect(splitAssetFilter({ table: "file_index", where })).toEqual({
+            request: { table: "file_index", where },
+            assetIds: [],
+        });
+        expect(splitAssetFilter({ table: "imu" })).toEqual({
+            request: { table: "imu" },
+            assetIds: [],
+        });
     });
 });

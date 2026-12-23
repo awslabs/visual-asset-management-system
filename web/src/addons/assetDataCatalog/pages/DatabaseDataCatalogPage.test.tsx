@@ -350,3 +350,39 @@ test("the Assets filter asks for the list first, then offers the assets", async 
     fireEvent.click(screen.getByRole("button", { name: "Load the assets to pick from" }));
     expect(load).toHaveBeenCalledTimes(1);
 });
+
+test("restoring a recent query that held the Assets filter restores the filter", async () => {
+    mockRoutes.mockReturnValue({ loading: false, failed: false, can: () => true, userId: "u1" });
+    window.sessionStorage.setItem(
+        "vams.assetDataCatalog.queryHistory.u1",
+        JSON.stringify([
+            {
+                queryId: "q0",
+                scope: { databaseId: "db1" },
+                requestJson: JSON.stringify({
+                    table: "file_index",
+                    where: { kind: "in", ref: { column: "asset_id" }, literals: ["a1", "a2"] },
+                }),
+                startedAt: "2026-12-23T10:00:00Z",
+            },
+        ])
+    );
+    renderPage();
+    await settle();
+    expect(screen.getByTestId("data-catalog-asset-filter-summary")).toHaveTextContent(
+        "Searching all assets."
+    );
+    fireEvent.click(screen.getByText("Recent queries (this session)"));
+    fireEvent.click(screen.getByRole("menuitem", { name: /file_index/ }));
+    await settle();
+    expect(screen.getByTestId("data-catalog-asset-filter-summary")).toHaveTextContent(
+        "Searching 2 picked assets."
+    );
+    // The condition went back to the filter, not into the form's conditions.
+    expect(screen.queryByDisplayValue("a1")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear the pick" }));
+    expect(screen.getByTestId("data-catalog-asset-filter-summary")).toHaveTextContent(
+        "Searching all assets."
+    );
+    window.sessionStorage.clear();
+});

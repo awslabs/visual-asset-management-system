@@ -192,6 +192,39 @@ export function listedSentence(
     } indexed files (listed below)${tail}`;
 }
 
+const isAssetFilter = (node: Predicate | undefined): node is Extract<Predicate, { kind: "in" }> =>
+    node?.kind === "in" &&
+    node.ref.column === "asset_id" &&
+    !node.ref.field &&
+    node.ref.mapKey === undefined &&
+    !node.negate &&
+    node.literals.every((literal) => typeof literal === "string");
+
+/**
+ * The reverse of `withAssetFilter`, for a recent query loaded back into the form: the request
+ * without the condition the Assets filter added, and the asset ids it held. A request the filter
+ * did not shape is returned as it is, with no ids.
+ */
+export function splitAssetFilter(request: DataCatalogQueryRequest): {
+    request: DataCatalogQueryRequest;
+    assetIds: string[];
+} {
+    if (request.table !== "file_index" || !request.where) return { request, assetIds: [] };
+    const where = request.where;
+    if (isAssetFilter(where)) {
+        const rest = { ...request };
+        delete rest.where;
+        return { request: rest, assetIds: where.literals as string[] };
+    }
+    if (where.kind === "and" && where.args.length === 2 && isAssetFilter(where.args[1])) {
+        return {
+            request: { ...request, where: where.args[0] },
+            assetIds: where.args[1].literals as string[],
+        };
+    }
+    return { request, assetIds: [] };
+}
+
 /** A sentence for the count line. `truncated` says the count stopped at the deployment's limit. */
 export function countSentence(
     count: number,

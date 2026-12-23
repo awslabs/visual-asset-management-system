@@ -28,7 +28,12 @@ import {
 } from "../api/assetDataCatalogAPIService";
 import DataCatalogPanel from "../DataCatalogPanel";
 import DatabaseOverview, { HOW_COUNTED_ID } from "../DatabaseOverview";
-import { ASSET_FILTER_MAX, countSentence, withAssetFilter } from "../includedAssets";
+import {
+    ASSET_FILTER_MAX,
+    countSentence,
+    splitAssetFilter,
+    withAssetFilter,
+} from "../includedAssets";
 import { useAssetNames } from "../useAssetNames";
 import { useIncludedAssets } from "../useIncludedAssets";
 import {
@@ -52,6 +57,7 @@ const DatabaseDataCatalogPage: React.FC = () => {
     const [picked, setPicked] = useState<DatabaseView | null>(null);
     const [selectedAssets, setSelectedAssets] = useState<string[]>([]);
     const panelOpened = useRef(false);
+    const [scrollToHow, setScrollToHow] = useState(0);
     const included = useIncludedAssets(databaseId);
     const { names, request: requestNames } = useAssetNames(databaseId);
     const [failure, setFailure] = useState<DataCatalogApiFailure | null>(null);
@@ -80,6 +86,16 @@ const DatabaseDataCatalogPage: React.FC = () => {
         load();
     }, [decided, noAccess, databaseId, load]);
 
+    // "How is this counted?" scrolls once Overview has rendered; the timer goes with the page.
+    useEffect(() => {
+        if (scrollToHow === 0) return undefined;
+        const timer = setTimeout(
+            () => document.getElementById(HOW_COUNTED_ID)?.scrollIntoView?.({ block: "start" }),
+            0
+        );
+        return () => clearTimeout(timer);
+    }, [scrollToHow]);
+
     const count = catalogedAssetCount ?? 0;
     // Query when there is something to search; Overview explains an empty database.
     const view: DatabaseView = picked ?? (count > 0 ? "query" : "overview");
@@ -93,10 +109,7 @@ const DatabaseDataCatalogPage: React.FC = () => {
     const tooManySelected = selectedAssets.length > ASSET_FILTER_MAX;
     const showHowCounted = () => {
         setPicked("overview");
-        setTimeout(
-            () => document.getElementById(HOW_COUNTED_ID)?.scrollIntoView?.({ block: "start" }),
-            0
-        );
+        setScrollToHow((n) => n + 1);
     };
 
     const assetFilter = (
@@ -132,7 +145,21 @@ const DatabaseDataCatalogPage: React.FC = () => {
                 />
             ) : (
                 <SpaceBetween size="xs" direction="horizontal" alignItems="center">
-                    <Box color="text-body-secondary">{`Searching all ${Synonyms.assets}.`}</Box>
+                    <Box
+                        color="text-body-secondary"
+                        data-testid="data-catalog-asset-filter-summary"
+                    >
+                        {selectedAssets.length > 0
+                            ? `Searching ${selectedAssets.length} picked ${
+                                  selectedAssets.length === 1 ? Synonyms.asset : Synonyms.assets
+                              }.`
+                            : `Searching all ${Synonyms.assets}.`}
+                    </Box>
+                    {selectedAssets.length > 0 && (
+                        <Button variant="inline-link" onClick={() => setSelectedAssets([])}>
+                            Clear the pick
+                        </Button>
+                    )}
                     <Button
                         onClick={included.load}
                         loading={included.phase === "loading"}
@@ -269,6 +296,11 @@ const DatabaseDataCatalogPage: React.FC = () => {
                                             transformRequest={(request) =>
                                                 withAssetFilter(request, selectedAssets)
                                             }
+                                            onRestoreRequest={(request) => {
+                                                const split = splitAssetFilter(request);
+                                                setSelectedAssets(split.assetIds);
+                                                return split.request;
+                                            }}
                                             runBlockedReason={
                                                 tooManySelected
                                                     ? `Pick at most ${ASSET_FILTER_MAX} ${Synonyms.assets}.`

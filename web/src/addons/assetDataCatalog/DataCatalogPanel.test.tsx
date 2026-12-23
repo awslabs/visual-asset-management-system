@@ -239,6 +239,33 @@ describe("DataCatalogPanel run state", () => {
         expect(screen.getByText("explorer").getAttribute("data-has-select")).toBe("false");
     });
 
+    test("a host's onRestoreRequest shapes a recent query before the form gets it", async () => {
+        mockHistory.mockReturnValue([
+            {
+                queryId: "q0",
+                scope: { databaseId: "db1" },
+                requestJson: '{"table":"file_index","limit":5}',
+                startedAt: "2026-12-15T10:00:00Z",
+            },
+        ]);
+        mockHook.mockReturnValue({ state: stateOf({}), start, cancel, retry, refresh });
+        const onRestore = jest.fn(() => ({ table: "shaped" }));
+        render(
+            <DataCatalogPanel
+                scope={{ kind: "database", databaseId: "db1" }}
+                tables={[]}
+                onRestoreRequest={onRestore}
+            />
+        );
+        await act(async () => {
+            await Promise.resolve();
+        });
+        fireEvent.click(screen.getByText("Recent queries (this session)"));
+        fireEvent.click(screen.getByRole("menuitem", { name: /file_index/ }));
+        expect(onRestore).toHaveBeenCalledWith({ table: "file_index", limit: 5 });
+        expect(screen.getByText(/restore=shaped/)).toBeTruthy();
+    });
+
     test("selecting a history entry loads its request into the builder", async () => {
         mockHistory.mockReturnValue([
             {

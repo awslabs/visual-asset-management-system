@@ -60,6 +60,7 @@ export default function DataCatalogPanel({
     schemaVersion,
     queryHeader,
     transformRequest,
+    onRestoreRequest,
     runBlockedReason,
     assetNames,
     requestAssetNames,
@@ -83,6 +84,11 @@ export default function DataCatalogPanel({
     queryHeader?: React.ReactNode;
     /** Changes the request just before it starts (the Assets filter adds its condition). */
     transformRequest?: (request: DataCatalogQueryRequest) => DataCatalogQueryRequest;
+    /**
+     * Takes a recent query before it is loaded into the form and returns what the form gets (the
+     * database page takes back its Assets filter, the reverse of `transformRequest`).
+     */
+    onRestoreRequest?: (request: DataCatalogQueryRequest) => DataCatalogQueryRequest;
     /** A reason that greys Run. */
     runBlockedReason?: string;
     /** Asset names for the result rows of a database query (the page resolves them). */
@@ -125,7 +131,9 @@ export default function DataCatalogPanel({
     );
     const restoreEntry = (requestJson: string) => {
         const parsed = parseQueryJson(requestJson);
-        if (parsed.request) setRestore({ key: (restore?.key ?? 0) + 1, request: parsed.request });
+        if (!parsed.request) return;
+        const request = onRestoreRequest ? onRestoreRequest(parsed.request) : parsed.request;
+        setRestore({ key: (restore?.key ?? 0) + 1, request });
     };
 
     const loadSchema = useCallback(async () => {
