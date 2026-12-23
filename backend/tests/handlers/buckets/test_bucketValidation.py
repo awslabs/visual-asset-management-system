@@ -319,7 +319,9 @@ class TestChecks:
             _ready(table)
             run()
         calls = s3.calls + canary.calls
-        assert len(s3.calls) >= 14 and canary.calls
+        assert len(s3.calls) >= 14
+        assert canary.calls
+        assert calls
         assert all(kwargs.get("ExpectedBucketOwner") == DEPLOYMENT_ACCOUNT for _op, kwargs in calls), calls
 
     @pytest.mark.parametrize("check, settings, reason", [
@@ -444,7 +446,9 @@ class TestLayoutAndOrder:
         assert answer["state"] == "passed"
         assert checks["layout"] == {"check": "layout", "result": "pass", "reason": validation.LAYOUT_REVIVED}
         # The only version listings are the test object's own (its removal), never the prefix.
-        assert all(kwargs["Prefix"] == PROBE_KEY for op, kwargs in s3.calls if op == "list_object_versions")
+        listings = [kwargs for op, kwargs in s3.calls if op == "list_object_versions"]
+        assert listings
+        assert all(kwargs["Prefix"] == PROBE_KEY for kwargs in listings)
 
     def test_a_test_object_an_earlier_run_left_behind_does_not_count_as_data(self):
         s3 = FakeS3()
@@ -476,7 +480,8 @@ class TestProbeCleanup:
             run()
         assert PROBE_KEY not in s3.versions
         deleted = [kwargs for op, kwargs in s3.calls if op == "delete_object"]
-        assert deleted and all(kwargs.get("VersionId") for kwargs in deleted)
+        assert deleted
+        assert all(kwargs.get("VersionId") for kwargs in deleted)
 
     def test_the_test_object_is_removed_when_a_later_check_fails(self):
         with run_world(canary=FakeCanary(allowed=True)) as (run, table, s3, canary, audit, clock):
