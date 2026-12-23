@@ -13,6 +13,8 @@
  */
 
 import type React from "react";
+import { lazyWithRetry } from "../utils/chunkLoadRecovery";
+import { isDataCatalogTabVisible } from "./assetDataCatalog/dataCatalogStatusCache";
 
 export interface AssetTabProps {
     databaseId: string;
@@ -20,6 +22,11 @@ export interface AssetTabProps {
     assetName: string;
     assetVersionId?: string;
     isActive: boolean;
+    /**
+     * The `isDistributable` flag of the asset record the API returned, or `undefined` while the
+     * record is not loaded. A tab may grey a control with it; the API still enforces the rule.
+     */
+    isDistributable?: boolean;
 }
 
 export interface AssetTabEntry {
@@ -32,4 +39,12 @@ export interface AssetTabEntry {
     isVisible: (context: { databaseId: string; assetId: string }) => Promise<boolean>;
 }
 
-export const addonAssetTabs: AssetTabEntry[] = [];
+export const addonAssetTabs: AssetTabEntry[] = [
+    {
+        id: "assetDataCatalog",
+        label: "Data Catalog",
+        // A tab is part of the asset page: no page-reload fallback for a failed chunk.
+        Tab: lazyWithRetry(() => import("./assetDataCatalog/DataCatalogTab"), { storage: null }),
+        isVisible: isDataCatalogTabVisible,
+    },
+];

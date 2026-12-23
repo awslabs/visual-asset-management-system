@@ -113,6 +113,8 @@ interface TabbedContainerProps {
     onActiveTabChange?: (tabId: string) => void;
     /** Called after a version is created, reverted to, edited, archived or unarchived. */
     onVersionsChanged?: () => void;
+    /** The `isDistributable` flag of the loaded asset record, passed on to the add-on tabs. */
+    isDistributable?: boolean;
 }
 
 export const TabbedContainer: React.FC<TabbedContainerProps> = ({
@@ -126,6 +128,7 @@ export const TabbedContainer: React.FC<TabbedContainerProps> = ({
     onTabChange,
     onActiveTabChange,
     onVersionsChanged,
+    isDistributable,
 }) => {
     // The feature switches are applied before the app renders, so one reading per mount is enough.
     const [zipDownloadsEnabled] = useState(() => isZipDownloadsEnabled());
@@ -329,6 +332,7 @@ export const TabbedContainer: React.FC<TabbedContainerProps> = ({
                                                 assetName={assetName}
                                                 assetVersionId={assetVersionId}
                                                 isActive={activeTabId === entry.id}
+                                                isDistributable={isDistributable}
                                             />
                                         </Suspense>
                                     </ErrorBoundary>

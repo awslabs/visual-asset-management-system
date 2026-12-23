@@ -34,6 +34,10 @@ The VAMS files compiled with the upstream sources are Apache-2.0 and live in `ov
 | `vamsExtensionFiles.ts`            | Pure helper (no Lichtblick imports, unit-tested from `web/`) that `entrypoint.tsx` mounts: a dropped `.foxe` file, or one chosen in the app's file input, is cancelled before the app's handlers see it, and the viewer says extensions are not available instead of upstream's "No extension loader found" error. It changes the message only; with no extension loader nothing can be installed either way.                                                                                                                                                                                                                     |
 | `vams.webpack.config.ts`           | Builds the upstream web app with the VAMS entrypoint under `/viewers/robotics/`, without production source maps, and with `.woff`/`.woff2` fonts emitted as files (the VAMS CSP has `font-src 'self'` and no `data:`).                                                                                                                                                                                                                                                                                                                                                                                                            |
 
+## URL expiry message
+
+When a read fails with HTTP 403 (the presigned links expired), the overlay posts `{ "type": "vams-robotics-url-expired" }` to the same-origin parent window, once per URL generation (a reload builds a new frame, so it posts again). The message carries no URL and no payload. The host component (`RoboticsDataViewerComponent.tsx`, dataset mode) accepts it only from its own origin and its own frame, re-mints the links and reloads the app; playback restarts from the beginning because no playback time is passed to the app (U-CE-11 is open).
+
 ## Deep link
 
 The host component builds the iframe `src` (`roboticsDeepLink.ts`); every presigned URL is in the fragment, which a browser never sends:

@@ -43,7 +43,7 @@ _Use cases include:_
 ### Key capabilities
 
 -   **Centralized storage** — Manage 3D models, point clouds, CAD files, and media in Amazon S3 with versioning and access control
--   **Interactive visualization** — View assets in the browser with 26 built-in viewer plugins (Three.js, Potree, Cesium, USD, Gaussian Splat, and more), and compare text files and versions side by side
+-   **Interactive visualization** — View assets in the browser with 29 built-in viewer plugins (Three.js, Potree, Cesium, USD, Gaussian Splat, and more), and compare text files and versions side by side
 -   **Automated processing** — Transform assets using configurable pipelines backed by AWS Lambda, Amazon SQS, Amazon EventBridge, or AWS Deadline Cloud, including preview thumbnails for 3D files, images, TGA/TIFF and video
 -   **AI-generated metadata** — A system pipeline records each uploaded file's technical attributes and its map location from GPS or geo data, and writes a description and keywords with Amazon Bedrock
 -   **Intelligent search** — Full-text and metadata search powered by Amazon OpenSearch, natural-language search powered by Amazon Bedrock embeddings, and map-based geographic views
@@ -51,7 +51,7 @@ _Use cases include:_
 -   **Compliance and audit** — Check assets against versioned compliance rules, quarantine assets that fail, and search the audit log
 -   **Bulk download** (optional) — Download selected files, folders or whole assets as one zip or tar archive
 -   **AI agent access** — An MCP server, run locally or self-hosted for remote clients with per-user OAuth sign-in, gives AI agents VAMS tools
--   **Optional add-ons** — Synchronize data to Garnet Framework or Physna, launch Amazon DCV desktops such as NVIDIA Isaac Sim through EDH Workstations, or stream USD files with Miris Spatial Streaming
+-   **Optional add-ons** — Synchronize data to Garnet Framework or Physna, launch Amazon DCV desktops such as NVIDIA Isaac Sim through EDH Workstations, stream USD files with Miris Spatial Streaming, or query the tabular and robotics files of an asset with Amazon Athena through the Asset Data Catalog
 -   **Multi-region deployment** — Deploy to AWS commercial regions, AWS GovCloud (US), or the AWS European Sovereign Cloud; available features differ by partition (see the [Configuration Reference](https://awslabs.github.io/visual-asset-management-system/deployment/configuration-reference))
 
 ## Screenshots
@@ -149,7 +149,7 @@ Then open `http://localhost:3000/visual-asset-management-system/` in your browse
 | -------------------- | ------------------------------ | ------------------------ | ------------------------- | ------------------------------------------- |
 | **Best for**         | Interactive use, visualization | Automation, scripting    | Custom integrations       | AI agents, local or remote                  |
 | **Asset management** | Visual interface               | Programmatic control     | Full programmatic control | Agent tools; write and delete tools opt-in  |
-| **3D viewing**       | 26 interactive viewers         | N/A                      | N/A                       | N/A                                         |
+| **3D viewing**       | 29 interactive viewers         | N/A                      | N/A                       | N/A                                         |
 | **Automation**       | Manual                         | Full automation          | Complete control          | Agent-driven, on the user's own permissions |
 | **CI/CD**            | Not suitable                   | Designed for integration | Full flexibility          | Not suitable                                |
 

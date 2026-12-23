@@ -265,6 +265,7 @@ Review existing custom install scripts in `web/customInstalls/` for patterns. Vi
 | `requiresPreprocessing`      | boolean  | No       | `true` if the viewer needs a preprocessing pipeline                                                                                                                                                                                                                                                                                |
 | `customParameters`           | object   | No       | Viewer-specific configuration passed to the component                                                                                                                                                                                                                                                                              |
 | `compareMode`                | object   | No       | Compare capability: `enabled`, `minFiles` and `maxFiles` (the file-count window), `allowSameFileDifferentVersions`, `allowDifferentFiles`, `allowCrossAsset`, and `compareOnly` (offer the viewer only in compare mode). A compare-capable viewer receives the ordered files as `compareFiles`, index 0 being the left (base) file |
+| `datasetMode`                | object   | No       | Dataset capability: `enabled` and `maxFiles` (1 to 1500). A dataset-capable viewer receives the ordered files as `datasetFiles` (see Dataset mode below)                                                                                                                                                                           |
 
 ### Files without an extension
 
@@ -343,12 +344,13 @@ To enable this viewer, set `app.webUi.allowUnsafeEvalFeatures` to `true` in the 
 
 ### Available Feature Flags
 
-| Flag               | Effect on Viewers                                                                                                                                                                                     |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ALLOWUNSAFEEVAL`  | Enables the Needle USD, SuperSplat Editor, ThatOpen IFC BIM, Robotics Data and Miris viewers, plus the Online 3D Viewer `.3dm` and Three.js CAD formats (all require the `unsafe-eval` CSP directive) |
-| `LOCATIONSERVICES` | Enables the GeoTIFF Map Viewer; can also gate other geospatial viewers                                                                                                                                |
-| `MIRIS_ADDON`      | Enables the Miris Spatial Streaming viewer, together with `ALLOWUNSAFEEVAL`                                                                                                                           |
-| `MIRIS_UPLOAD`     | Offers the Miris viewer's **Stream with Miris** button                                                                                                                                                |
+| Flag                       | Effect on Viewers                                                                                                                                                                                        |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ALLOWUNSAFEEVAL`          | Enables the Needle USD, SuperSplat Editor, ThatOpen IFC BIM, Robotics Data and Miris viewers, plus the Online 3D Viewer `.3dm` and Three.js CAD formats (all require the `unsafe-eval` CSP directive)    |
+| `LOCATIONSERVICES`         | Enables the GeoTIFF Map Viewer; can also gate other geospatial viewers                                                                                                                                   |
+| `ASSET_DATA_CATALOG_ADDON` | Enables the Parquet Table, Time-Series Chart and Image Set viewers. In dataset mode they re-mint a file's download link once when the browser or S3 refuses it, and show the reason when that fails too. |
+| `MIRIS_ADDON`              | Enables the Miris Spatial Streaming viewer, together with `ALLOWUNSAFEEVAL`                                                                                                                              |
+| `MIRIS_UPLOAD`             | Offers the Miris viewer's **Stream with Miris** button                                                                                                                                                   |
 
 ### Multiple Requirements
 
@@ -359,6 +361,15 @@ When multiple features are specified, all must be enabled:
     "featuresEnabledRestriction": ["ALLOWUNSAFEEVAL", "LOCATIONSERVICES"]
 }
 ```
+
+## Dataset mode
+
+Dataset mode (`mode="dataset"` on `DynamicViewer`) opens up to `datasetMode.maxFiles` files of one type as one dataset. A viewer opts in with a `datasetMode` block and reads `datasetFiles` (ordered, each entry carrying its own database and asset), `datasetContext` and `datasetMode` from its props; `fileInfo` is not set.
+
+-   **Links.** Get presigned URLs from `useDatasetUrls(files)` in `core/useDatasetUrls.ts`, not from one `downloadAsset` call per file. It sends one bulk download request per asset and per 1,500 files, keeps the links in memory only and never logs them. A chunk is re-minted at 80% of `expiresIn`, at most 45 minutes after the mint and at least 30 seconds after it, and `getUrl` never returns a link past its `expiresIn`. Call `reportExpired(file, failedUrl)` when a link fails: the first 403 re-mints, and a second 403 within 30 seconds of that re-mint marks the file unavailable. A request the route refuses as too large is split in halves. A failed re-mint keeps the links that are still valid until they expire and is retried after 30 s, doubling to 5 minutes. Sign-out drops every link.
+-   **Keys.** Each `datasetFiles` entry's `key` is the file's path in its asset with its leading `/`, sent to the bulk download route as given.
+-   **Refusals.** The API decides. A refused mint shows the API's own message (for example a quarantine refusal), the shared 403 text, or the network failure message; the viewer renders a per-file unavailable state instead of failing the whole dataset.
+-   **Video Player.** Plays one file at a time with previous and next. It mints links for the block of 25 files around the opened one. A decode error, or an error on a link that is not due for renewal, shows a file error; any other error on a link that is due saves the position, reports the link expired and resumes on the fresh link. With a time window in `datasetContext` it seeks to the window start inside each file and pauses at the end.
 
 ## ViewerPluginProps Interface
 
@@ -381,12 +392,17 @@ interface ViewerPluginProps {
     customParameters?: Record<string, any>; // The entry's customParameters from viewerConfig.json
     compareMode?: boolean; // True when the viewer is rendered in compare mode
     compareFiles?: FileInfo[]; // Ordered files to compare (compare mode only); index 0 is the base
+    datasetMode?: boolean; // True when the viewer is rendered in dataset mode
+    datasetFiles?: FileInfo[]; // Ordered dataset entries (dataset mode only)
+    datasetContext?: DatasetContext; // Time window and per-file start times (dataset mode only)
 }
 ```
 
-`fileInfo` is set only for a single-file selection. It carries the file's `size` and its generated preview key (`previewFile`), when the host listed them, so a viewer can check a size cap before it downloads the file and show the generated preview when it cannot open the file itself (the TIFF/TGA Image Viewer does both). A multi-file selection can span assets. Build each file's URL from its `multiFiles` entry's `assetId` and `databaseId`, and fall back to the top-level pair when the entry carries none.
+`fileInfo` is set only for a single-file selection, and dataset mode leaves it unset. It carries the file's `size` and its generated preview key (`previewFile`), when the host listed them, so a viewer can check a size cap before it downloads the file and show the generated preview when it cannot open the file itself (the TIFF/TGA Image Viewer does both). A multi-file selection can span assets. Build each file's URL from its `multiFiles` entry's `assetId` and `databaseId`, and fall back to the top-level pair when the entry carries none.
 
 ### File Keys and Viewer Data
+
+In dataset mode each `datasetFiles` entry's `key` is the file's path in its asset with its leading `/`, sent to the bulk download route as given.
 
 `assetKey` and each `multiFileKeys` entry carry the key the host has for the file: the full Amazon S3 key the file list returns (the file manager, the file page) or the file's path in the asset (search results, with its leading `/`; the asset version views). Send it to the API as given, its leading `/` included; never strip or add a prefix to guess another form. The auxiliary preview stream reads the full key and the path in the asset, for assets on a folder and assets created from one object, and decides which file of the asset a path names: a path with a leading `/` is the path in the asset, and a path without one that starts with the asset's location key is the full key.
 

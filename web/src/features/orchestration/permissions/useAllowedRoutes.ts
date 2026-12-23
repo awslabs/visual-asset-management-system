@@ -144,6 +144,19 @@ function routesAllow(routes: AllowedRoute[], method: string, pathTemplate: strin
     });
 }
 
+/**
+ * Whether the API lists `method` on `pathTemplate` for the caller, for code that is not a hook (a
+ * predicate called once per asset). It reads the same unscoped, once-per-session listing that
+ * `useAllowedRoutes()` without a scope reads. Undefined when the listing could not be read.
+ */
+export async function isApiRouteListed(
+    method: string,
+    pathTemplate: string
+): Promise<boolean | undefined> {
+    const data = listedRoutes(await listingFor(scopeKey(undefined)));
+    return data ? routesAllow(data.routes, method, pathTemplate) : undefined;
+}
+
 /** Retries a failed check when the page regains focus or becomes visible, or a disabled control is pressed. */
 function useRetryOnReturn(failed: boolean, loading: boolean, again: () => void) {
     useEffect(() => {

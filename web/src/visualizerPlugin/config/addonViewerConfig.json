@@ -95,6 +95,63 @@
             "category": "3d",
             "featuresEnabledRestriction": ["MIRIS_ADDON", "ALLOWUNSAFEEVAL"],
             "enabled": true
+        },
+        {
+            "id": "parquet-table-viewer",
+            "name": "Parquet Table Viewer",
+            "description": "View Parquet tables in a grid, reading only the byte ranges needed for the columns and rows shown.",
+            "componentPath": "./viewers/ParquetTableViewerPlugin/ParquetTableViewerComponent",
+            "supportedExtensions": [".parquet"],
+            "supportsMultiFile": false,
+            "canFullscreen": true,
+            "priority": 1,
+            "dependencies": ["hyparquet"],
+            "loadStrategy": "lazy",
+            "category": "data",
+            "featuresEnabledRestriction": ["ASSET_DATA_CATALOG_ADDON"],
+            "datasetMode": {
+                "enabled": true,
+                "maxFiles": 1500
+            },
+            "enabled": true
+        },
+        {
+            "id": "timeseries-chart-viewer",
+            "name": "Time-Series Chart Viewer",
+            "description": "Chart a numeric column of a Parquet or CSV file against its time column.",
+            "componentPath": "./viewers/TimeseriesChartViewerPlugin/TimeseriesChartViewerComponent",
+            "supportedExtensions": [".parquet", ".csv"],
+            "supportsMultiFile": false,
+            "canFullscreen": true,
+            "priority": 3,
+            "dependencies": ["hyparquet", "uplot"],
+            "loadStrategy": "lazy",
+            "category": "data",
+            "featuresEnabledRestriction": ["ASSET_DATA_CATALOG_ADDON"],
+            "datasetMode": {
+                "enabled": true,
+                "maxFiles": 1500
+            },
+            "enabled": true
+        },
+        {
+            "id": "image-set-viewer",
+            "name": "Image Set Viewer",
+            "description": "View several images together in a lazy-loading grid with a full-size lightbox.",
+            "componentPath": "./viewers/ImageSetViewerPlugin/ImageSetViewerComponent",
+            "supportedExtensions": [".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".bmp"],
+            "supportsMultiFile": true,
+            "canFullscreen": true,
+            "priority": 2,
+            "dependencies": [],
+            "loadStrategy": "lazy",
+            "category": "media",
+            "featuresEnabledRestriction": ["ASSET_DATA_CATALOG_ADDON"],
+            "datasetMode": {
+                "enabled": true,
+                "maxFiles": 1500
+            },
+            "enabled": true
         }
     ]
 }
