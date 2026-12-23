@@ -8,7 +8,13 @@ import {
     TRANSFER_ROW_FAILED_FILES_SHOWN,
     TRANSFER_STATES_NEEDING_USER,
 } from "../../../common/constants/transfers";
-import { PANEL_COPY, STATE_COPY, detailFor, displayPath } from "../../../transfers/copy";
+import {
+    PANEL_COPY,
+    STATE_COPY,
+    assetDisplayName,
+    detailFor,
+    displayPath,
+} from "../../../transfers/copy";
 import { sourcesForItem } from "../../../transfers/handover";
 import { getTransferEngine } from "../../../transfers";
 import { itemBytes } from "../../../transfers/store";
@@ -113,7 +119,7 @@ const UploadRow: React.FC<{ item: TransferItem; grouped?: boolean }> = ({
     const percent = percentOf(done, total, item.state === "succeeded");
     const failedFiles = item.files.filter((file) => file.state === "failed");
     const terminal = TERMINAL_STATES.includes(item.state);
-    const name = item.assetLabel || item.assetId;
+    const name = assetDisplayName(item);
     const caption = terminal
         ? `${formatBytes(total)} · ${PANEL_COPY.fileCount(item.files.length)}`
         : `${formatBytes(done)} of ${formatBytes(total)} · ${PANEL_COPY.fileCount(

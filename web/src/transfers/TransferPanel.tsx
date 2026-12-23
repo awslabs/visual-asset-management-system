@@ -15,7 +15,7 @@ import {
 } from "../features/transfers";
 import { useAggregateProgress, useTransferToasts } from "../features/transfers/hooks";
 import UploadRow from "../features/transfers/components/UploadRow";
-import { PANEL_COPY, STATE_COPY, detailFor } from "./copy";
+import { PANEL_COPY, STATE_COPY, assetDisplayName, detailFor } from "./copy";
 import { useTransferSnapshot, useTransfersLoadState } from "./index";
 import { TransferItem, TransferSnapshot } from "./types";
 
@@ -98,9 +98,7 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
     const summary = snapshot.items
         .map(
             (item) =>
-                `${item.assetLabel || item.assetId}: ${STATE_COPY[item.state].label}. ${detailFor(
-                    item
-                )}`
+                `${assetDisplayName(item)}: ${STATE_COPY[item.state].label}. ${detailFor(item)}`
         )
         .join(" ");
     const announce = summary !== lastAnnounced.current ? summary : lastAnnounced.current;
@@ -191,7 +189,7 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                                     ) : (
                                         <li key={group[0].id} className="list-none">
                                             <GroupHeader
-                                                title={group[0].assetLabel || group[0].assetId}
+                                                title={assetDisplayName(group[0])}
                                                 count={PANEL_COPY.uploadCount(group.length)}
                                             />
                                             <ul className="m-0 p-0">
