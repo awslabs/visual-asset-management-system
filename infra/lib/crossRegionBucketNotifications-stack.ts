@@ -91,9 +91,12 @@ export class CrossRegionBucketNotificationsStack extends cdk.Stack {
         const bucketRegion = props.bucketRegion;
 
         /**
-         * Regional topic encryption key
+         * Regional topic encryption key: only for a Region with external bucket topics. A stack that holds
+         * only the run-time ingest rules has no topic, so it gets no key (a retained key would be left
+         * behind for nothing).
          */
-        this.topicsKmsKey = this.resolveTopicsKmsKey(config, bucketRegion);
+        const hasTopics = props.bucketEntries.length > 0;
+        this.topicsKmsKey = hasTopics ? this.resolveTopicsKmsKey(config, bucketRegion) : undefined;
 
         /**
          * Buckets, topics and notifications
@@ -196,10 +199,6 @@ export class CrossRegionBucketNotificationsStack extends cdk.Stack {
             );
         }
 
-        if (props.runtimeBucketRules) {
-            this.buildRuntimeBucketRules(config);
-        }
-
         /**
          * Outputs
          */
@@ -213,7 +212,7 @@ export class CrossRegionBucketNotificationsStack extends cdk.Stack {
         /**
          * Nag suppressions
          */
-        if (!this.topicsKmsKey) {
+        if (hasTopics && !this.topicsKmsKey) {
             NagSuppressions.addResourceSuppressions(
                 this,
                 [
@@ -253,6 +252,12 @@ export class CrossRegionBucketNotificationsStack extends cdk.Stack {
             }
         });
         suppressCdkNagLambdaFrameworkResources(this);
+
+        // Built after the suppressions above, which describe the bucket-notification resources only and
+        // must not land on the run-time ingest rules or their forwarding role.
+        if (props.runtimeBucketRules) {
+            this.buildRuntimeBucketRules(config);
+        }
 
         cdk.Tags.of(this).add("vams:stackname", props.stackName);
     }

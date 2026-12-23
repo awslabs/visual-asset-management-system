@@ -518,6 +518,81 @@ describe("regions cell: two other Regions, VPC on", () => {
     });
 });
 
+describe("cross-Region stacks of the run-time Regions in other cells", () => {
+    const stackOf = (s: SynthResult, region: string) =>
+        s.resources.filter((r) => r.stack === `vams-xregion-t1-commercial-${region}`);
+
+    test("with customer managed keys, a stack that holds only the rules gets no key and no topic suppression", () => {
+        const s = synthTemplate("commercial", {
+            mutate: (c) => (hardened(c), regionsCell(c)),
+            mutateKey: "p1s4-runtime-ingest-regions-hardened",
+            nag: true,
+        });
+        expect(s.errors).toEqual([]);
+        const resources = stackOf(s, "us-west-2");
+        expect(resources.map((r) => r.type).sort()).toEqual([
+            "AWS::Events::Rule",
+            "AWS::Events::Rule",
+            "AWS::Events::Rule",
+            "AWS::Events::Rule",
+            "AWS::IAM::Policy",
+            "AWS::IAM::Role",
+        ]);
+        // The bucket-notification suppressions describe topics and their handler, not these resources.
+        expect(JSON.stringify(resources.map((r) => r.raw.Metadata ?? {}))).not.toMatch(
+            /SNS2|SNSEncryptedKMS|IAMNoInlinePolicy/
+        );
+    });
+
+    test("with the switch off, listed Regions get no stack and no endpoint", () => {
+        const s = synthTemplate("commercial", {
+            mutate: (c) => {
+                regionsCell(c);
+                c.app.assetBuckets.runtimeRegistration.enabled = false;
+            },
+            mutateKey: "p1s4-runtime-ingest-regions-off",
+        });
+        expect(Object.keys(s.templates).filter((k) => k.includes("xregion"))).toEqual([]);
+        expect(
+            s.where("AWS::EC2::VPCEndpoint", (r) => r.logicalId.startsWith("S3CrossRegionEndpoint"))
+        ).toEqual([]);
+        expect(s.grep(/rtBuckets(Created|Deleted)/)).toEqual([]);
+    });
+
+    test("a Region with an external bucket keeps one stack, with its topics, its key and the rules", () => {
+        const s = synthTemplate("commercial", {
+            mutate: (c) => {
+                c.app.useKmsCmkEncryption.enabled = true;
+                regionsCell(c);
+                c.app.assetBuckets.externalAssetBuckets = [
+                    {
+                        bucketArn: `arn:${c.env.partition}:s3:::remote-assets-0`,
+                        baseAssetsPrefix: "/",
+                        defaultSyncDatabaseId: "remote0",
+                        bucketRegion: "us-west-2",
+                    },
+                ];
+            },
+            mutateKey: "p1s4-runtime-ingest-regions-external",
+            nag: true,
+        });
+        expect(s.errors).toEqual([]);
+        expect(
+            Object.keys(s.templates)
+                .filter((k) => k.includes("xregion"))
+                .sort()
+        ).toEqual(["vams-xregion-t1-commercial-eu-west-1", "vams-xregion-t1-commercial-us-west-2"]);
+        const resources = stackOf(s, "us-west-2");
+        expect(resources.filter((r) => r.type === "AWS::SNS::Topic")).toHaveLength(2);
+        expect(resources.filter((r) => r.type === "AWS::KMS::Key")).toHaveLength(1);
+        expect(resources.filter((r) => r.type === "AWS::Events::Rule")).toHaveLength(4);
+        expect(stackOf(s, "eu-west-1").filter((r) => r.type === "AWS::KMS::Key")).toEqual([]);
+        expect(
+            s.where("AWS::EC2::VPCEndpoint", (r) => r.logicalId.startsWith("S3CrossRegionEndpoint"))
+        ).toHaveLength(2);
+    });
+});
+
 describe("the fixed values the backend reconcile shares", () => {
     const backend = fs.readFileSync(
         path.join(__dirname, "../../../backend/backend/handlers/buckets/runtimeBucketRules.py"),
