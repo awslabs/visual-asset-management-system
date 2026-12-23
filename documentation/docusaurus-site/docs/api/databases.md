@@ -239,7 +239,7 @@ Available when `app.assetBuckets.runtimeRegistration.enabled` is `true` (see the
 
 #### Response
 
-`201` with `message`, `revived` (`false`), `bucket` (the registration, as [Get a bucket registration](#get-a-bucket-registration) returns it) and `nextSteps`. When the exact bucket and prefix were registered before and left (an entry removed from `app.assetBuckets`, or a run-time registration deleted after it was active), the registration comes back instead: `200` with `revived` `true`, the same `bucketId`, its stored layout, and its databases and assets, as `pending`. Every stored row of the location comes back together or none does. A different `assetLayout` or `bucketRegion` than the stored one is refused.
+`201` with `message`, `revived` (`false`), `bucket` (the registration, as [Get a bucket registration](#get-a-bucket-registration) returns it), `nextSteps` and `accessPolicy` (the bucket policy, key-policy statements, Amazon EventBridge step and CORS rule to apply, as [Get the access policy of a registration](#get-the-access-policy-of-a-registration) returns them). When the exact bucket and prefix were registered before and left (an entry removed from `app.assetBuckets`, or a run-time registration deleted after it was active), the registration comes back instead: `200` with `revived` `true`, the same `bucketId`, its stored layout, and its databases and assets, as `pending`. Every stored row of the location comes back together or none does. A different `assetLayout` or `bucketRegion` than the stored one is refused.
 
 Bringing a registration back rewrites its stored rows, so it also needs `GET` and `PUT` on the `bucket` object of every stored row of the location, as the row is stored (its own `bucketId` and `source`, `static` for a configuration entry that was removed): a row your role may not read answers `400` `This bucket and prefix cannot be registered`, one it may read but not change answers `403`.
 
@@ -307,22 +307,60 @@ Needs `GET` and `PUT` on the registration's `bucket` object. Starts a validation
 
 The checks, in the order they run (what each failed check means and how to fix it: [External Amazon S3 bucket setup](../deployment/external-s3-setup.md#validating-a-bucket-registered-at-run-time)):
 
-| Check            | Passes when                                                                                                                                                                                                |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ownerAndRegion` | The bucket belongs to the deployment account and is in the registration's `bucketRegion`                                                                                                                   |
-| `versioning`     | Versioning is `Enabled`                                                                                                                                                                                    |
-| `encryption`     | Default encryption is set; with `bucketKmsKeyArn`, it is SSE-KMS with that key                                                                                                                             |
-| `notPublic`      | The bucket policy does not make the bucket public                                                                                                                                                          |
-| `layout`         | The registration was given an `assetLayout`, was brought back with its stored layout, or its prefix holds no object version and no delete marker                                                           |
-| `probeReadWrite` | A test object `<prefix>.vams-validation/<runId>` is written, read back and listed, and every version and delete marker of it is removed                                                                    |
-| `prefixScope`    | A list under a prefix outside the registration is refused (a whole-bucket registration passes)                                                                                                             |
-| `canaryDenied`   | A role of the account with no permissions and none of the deployment's access tags is refused when it reads the test object                                                                                |
-| `events`         | The bucket sends events to Amazon EventBridge and the test object's event reaches VAMS within 90 seconds                                                                                                   |
-| `cors`           | A CORS rule allows the web app's origin for `GET`, `PUT` and `HEAD` and exposes `ETag` (a deployment with no web app passes). A rule that allows every origin (`*`) is `warn`, which does not fail the run |
-| `location`       | No other registration overlaps the bucket and prefix, it is not in the deployment configuration, and it is not a bucket VAMS keeps other data in                                                           |
-| `accessLogging`  | Server access logging is on. Advisory: `warn` when it is off, which does not fail the run                                                                                                                  |
+| Check            | Passes when                                                                                                                                                                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ownerAndRegion` | The bucket belongs to the deployment account and is in the registration's `bucketRegion`                                                                                                                                                                           |
+| `versioning`     | Versioning is `Enabled`                                                                                                                                                                                                                                            |
+| `encryption`     | Default encryption is set; with `bucketKmsKeyArn`, it is SSE-KMS with that key                                                                                                                                                                                     |
+| `notPublic`      | The bucket policy does not make the bucket public                                                                                                                                                                                                                  |
+| `layout`         | The registration was given an `assetLayout`, was brought back with its stored layout, or its prefix holds no object version and no delete marker                                                                                                                   |
+| `probeReadWrite` | A test object `<prefix>.vams-validation/<runId>` is written, read back and listed, and every version and delete marker of it is removed                                                                                                                            |
+| `prefixScope`    | A list under a prefix outside the registration is refused (a whole-bucket registration passes)                                                                                                                                                                     |
+| `canaryDenied`   | A role of the account with no permissions and none of the deployment's access tags is refused when it reads the test object and when it writes `<test object>-canary` beside it (removed with the test object)                                                     |
+| `events`         | The bucket sends events to Amazon EventBridge and the test object's event reaches VAMS within 90 seconds                                                                                                                                                           |
+| `cors`           | A CORS rule allows the web app's origin for `GET`, `PUT` and `HEAD` and exposes `ETag` (a deployment with no web app passes). A rule that allows every origin (`*`) is `warn`, which does not fail the run                                                         |
+| `location`       | No other registration overlaps the bucket and prefix, it is not in the deployment configuration, and it is not a bucket VAMS keeps other data in                                                                                                                   |
+| `accessLogging`  | Server access logging is on. Advisory: `warn` when it is off, which does not fail the run                                                                                                                                                                          |
+| `bucketPolicy`   | The bucket policy holds every statement of [Get the access policy of a registration](#get-the-access-policy-of-a-registration) (a statement equal to one counts whatever its `Sid`). Advisory: `warn` when one is missing, there is no policy or it cannot be read |
 
 The run writes a test object only after `ownerAndRegion`, `layout` and `location` passed, and removes it whatever a later check does. Every Amazon S3 call names the deployment account as the expected bucket owner. The run is audited as `bucketValidationRun`, on behalf of the user who requested it.
+
+### Get the access policy of a registration
+
+```
+GET /buckets/{bucketId}/accessPolicy
+```
+
+Available when run-time registration is on. Needs `GET` and `PUT` on the registration's `bucket` object, like the other setup routes, so a role that may only read registrations does not get the policy text. Answers what the bucket's administrator applies so the deployment's roles reach the registration (how to apply and merge it: [The generated access policy](../deployment/external-s3-setup.md#the-generated-access-policy)). The answer of [Register a bucket at run time](#register-a-bucket-at-run-time) carries the same object as `accessPolicy` (`null` when it cannot be generated; `nextSteps` then names this route).
+
+| Field                        | Type    | Description                                                                                                                                                                  |
+| ---------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bucketId`                   | string  | The registration                                                                                                                                                             |
+| `bucketName`                 | string  |                                                                                                                                                                              |
+| `baseAssetsPrefix`           | string  | The canonical prefix (`/` for the bucket root)                                                                                                                               |
+| `bucketRegion`               | string  |                                                                                                                                                                              |
+| `statementIdPrefix`          | string  | `Vams`: every generated statement id starts with it                                                                                                                          |
+| `bucketPolicy`               | object  | A bucket policy document of the generated statements                                                                                                                         |
+| `bucketPolicyStatementIds`   | array   | Their `Sid`s, in order                                                                                                                                                       |
+| `bucketPolicySizeBytes`      | integer | The compact size of `bucketPolicy`                                                                                                                                           |
+| `bucketPolicySizeLimitBytes` | integer | `20480`, the Amazon S3 bucket policy limit                                                                                                                                   |
+| `bucketPolicyFits`           | boolean | Whether `bucketPolicy` fits the limit on its own; the bucket's other statements count too                                                                                    |
+| `bucketPolicySteps`          | array   | The commands that read, merge and write the bucket policy                                                                                                                    |
+| `keyPolicyStatements`        | array   | For a registration with `bucketKmsKeyArn`: the `kms:Decrypt` statement for the read tag and the `kms:GenerateDataKey*` statement for the write tag; `[]` without a key       |
+| `keyPolicySteps`             | array   | The commands that add them to the key policy; `[]` without a key                                                                                                             |
+| `eventBridge`                | object  | `notificationConfigurationEntry` (`{"EventBridgeConfiguration": {}}`) and `steps`, which keep the bucket's existing notification entries                                     |
+| `cors`                       | object  | `corsRule`, the rule for the deployment's web origin (`GET`, `PUT`, `HEAD`; `ETag` and the range headers exposed), or `null` for a deployment with no web app; and `steps`   |
+| `notes`                      | array   | What the generated statements leave open (in-progress upload names bucket-wide, no `HeadBucket`, access that stays after a delete) and what the deployment's settings change |
+
+The read is audited as `bucketAccessPolicyGet`.
+
+| Status | Description                                                                              |
+| ------ | ---------------------------------------------------------------------------------------- |
+| `200`  | The generated access                                                                     |
+| `400`  | A registration of the deployment configuration: its access comes from the deployment     |
+| `403`  | Not authorized: the route, or `PUT` on the registration's `bucket` object                |
+| `404`  | `Bucket not found`: no such registration, or your role may not read it (the same answer) |
+| `500`  | Internal server error, also when a deployment value cannot go into a policy              |
 
 ### Delete a registration
 
@@ -338,7 +376,7 @@ Needs `GET` and `DELETE` on the registration's `bucket` object, and `status` `pe
 Nothing in Amazon S3 changes.
 
 :::note[Authorization]
-Each route needs its `api` route grant and the registration's `bucket` object (`bucketId`, `bucketName`, `bucketRegion`, `source`): `GET` to see it, then `PUT` to change or validate it and `DELETE` to delete it. A location stored as more than one row (a row with `duplicateOfBucketId`, written by an earlier release when only the prefix's spelling changed) is one registration: `PUT`, `DELETE` and the validation run act on every row of it, whichever of its `bucketId`s names it, in one transaction. Every row must be in one state (otherwise `409`), your role needs the method on every row's `bucket` object (otherwise `403`), enabling needs a passed validation on every row, and a location of more than 100 rows answers `409`. A registration your role may not read answers `404`, the same as one that does not exist; one it may read but not change answers `403`. The seeded `admin` role holds every method on every `bucket`. The bucket permission type is checked only on these routes, `GET /buckets` and the bucket a database is put on, never on asset or file actions.
+Each route needs its `api` route grant and the registration's `bucket` object (`bucketId`, `bucketName`, `bucketRegion`, `source`): `GET` to see it, then `PUT` to change or validate it or read its access policy, and `DELETE` to delete it. A location stored as more than one row (a row with `duplicateOfBucketId`, written by an earlier release when only the prefix's spelling changed) is one registration: `PUT`, `DELETE` and the validation run act on every row of it, whichever of its `bucketId`s names it, in one transaction. Every row must be in one state (otherwise `409`), your role needs the method on every row's `bucket` object (otherwise `403`), enabling needs a passed validation on every row, and a location of more than 100 rows answers `409`. A registration your role may not read answers `404`, the same as one that does not exist; one it may read but not change answers `403`. The seeded `admin` role holds every method on every `bucket`. The bucket permission type is checked only on these routes, `GET /buckets` and the bucket a database is put on, never on asset or file actions.
 :::
 
 ---

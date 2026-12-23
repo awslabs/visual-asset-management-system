@@ -2081,7 +2081,7 @@ paths:
     /buckets/{bucketId}/validate:
         post:
             summary: "Request a validation run of a bucket registered at run time."
-            description: "Needs GET and PUT on the registration's `bucket` object. Starts a validation run of the registration's current settings (asynchronous, up to about two minutes) and answers 202 with its runId; GET /buckets/{bucketId} shows the run's state, startedAt, finishedAt and checks. The checks, in order: ownerAndRegion, versioning, encryption, notPublic, layout, probeReadWrite, prefixScope, canaryDenied, events, cors, location and accessLogging (advisory: warn does not fail the run). cors is warn, not pass, when only a rule that allows every origin (*) admits the web app. A second request while a run started in the last 15 minutes is running answers 409; a newer run replaces an older one. A run that could not be started is failed at once with the one check start. Enabling needs a passed run of the current settings that finished in the last 24 hours. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
+            description: "Needs GET and PUT on the registration's `bucket` object. Starts a validation run of the registration's current settings (asynchronous, up to about two minutes) and answers 202 with its runId; GET /buckets/{bucketId} shows the run's state, startedAt, finishedAt and checks. The checks, in order: ownerAndRegion, versioning, encryption, notPublic, layout, probeReadWrite, prefixScope, canaryDenied (the canary role is refused a read of the test object and a write beside it), events, cors, location, accessLogging and bucketPolicy (both advisory: warn does not fail the run; bucketPolicy compares the bucket policy with GET /buckets/{bucketId}/accessPolicy). cors is warn, not pass, when only a rule that allows every origin (*) admits the web app. A second request while a run started in the last 15 minutes is running answers 409; a newer run replaces an older one. A run that could not be started is failed at once with the one check start. Enabling needs a passed run of the current settings that finished in the last 24 hours. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
             responses:
                 "202":
                     description: "Accepted"
@@ -2115,6 +2115,51 @@ paths:
                                 $ref: '#/components/schemas/error'
                 "500":
                     description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+              - DefaultCognitoAuthorizer: []
+        parameters:
+            - name: bucketId
+              in: path
+              required: true
+              description: "The registration id (a UUID). An id that is not a UUID answers 404."
+              schema:
+                  type: string
+                  format: uuid
+    /buckets/{bucketId}/accessPolicy:
+        get:
+            summary: "The bucket policy, key-policy statements, EventBridge step and CORS rule a run-time registration needs."
+            description: "Available when run-time registration is on. Needs GET and PUT on the registration's `bucket` object (a setup artefact, like the other setup routes). Answers the statements the bucket's administrator applies so the deployment's tagged roles reach the registration: the bucket policy (every Sid starts with Vams and carries a short hash of the location, so registrations merge into one policy), the key-policy statements for a registration with bucketKmsKeyArn, the Amazon EventBridge step (which keeps the bucket's existing notification entries) and the CORS rule for the deployment's web origin. The read is audited as bucketAccessPolicyGet. The answer of POST /buckets/register carries the same object as accessPolicy."
+            responses:
+                "200":
+                    description: "The generated access"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/bucketAccessPolicy"
+                "400":
+                    description: "A registration of the deployment configuration (its access comes from the deployment)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized: the route, or PUT on the registration's `bucket` object."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Bucket not found: no such registration, or the caller may not read it (the same answer)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request, also when a deployment value cannot go into a policy."
                     content:
                         application/json:
                             schema:
@@ -20256,6 +20301,77 @@ components:
                 bucket:
                     $ref: "#/components/schemas/bucketDetail"
                 nextSteps:
+                    type: array
+                    items:
+                        type: string
+                accessPolicy:
+                    description: "The generated access (as GET /buckets/{bucketId}/accessPolicy answers it); null when it cannot be generated, and nextSteps names that route."
+                    nullable: true
+                    allOf:
+                        - $ref: "#/components/schemas/bucketAccessPolicy"
+        bucketAccessPolicy:
+            type: object
+            properties:
+                bucketId:
+                    type: string
+                bucketName:
+                    type: string
+                baseAssetsPrefix:
+                    type: string
+                    description: "The canonical prefix ('/' for the bucket root)."
+                bucketRegion:
+                    type: string
+                statementIdPrefix:
+                    type: string
+                    description: "Vams: every generated statement id starts with it."
+                bucketPolicy:
+                    type: object
+                    description: "A bucket policy document of the generated statements."
+                bucketPolicyStatementIds:
+                    type: array
+                    items:
+                        type: string
+                bucketPolicySizeBytes:
+                    type: integer
+                bucketPolicySizeLimitBytes:
+                    type: integer
+                    description: "20480, the Amazon S3 bucket policy limit."
+                bucketPolicyFits:
+                    type: boolean
+                bucketPolicySteps:
+                    type: array
+                    items:
+                        type: string
+                keyPolicyStatements:
+                    type: array
+                    description: "For a registration with bucketKmsKeyArn: kms:Decrypt for the read tag and kms:GenerateDataKey* for the write tag, with kms:CallerAccount and kms:ViaService; empty without a key."
+                    items:
+                        type: object
+                keyPolicySteps:
+                    type: array
+                    items:
+                        type: string
+                eventBridge:
+                    type: object
+                    properties:
+                        notificationConfigurationEntry:
+                            type: object
+                        steps:
+                            type: array
+                            items:
+                                type: string
+                cors:
+                    type: object
+                    properties:
+                        corsRule:
+                            type: object
+                            nullable: true
+                            description: "The rule for the deployment's web origin (GET, PUT, HEAD); null for a deployment with no web app."
+                        steps:
+                            type: array
+                            items:
+                                type: string
+                notes:
                     type: array
                     items:
                         type: string
