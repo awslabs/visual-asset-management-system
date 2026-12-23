@@ -615,7 +615,9 @@ def _check_file(model, asset: dict, database: dict, bucket: dict, asset_base_key
                 max_key_bytes: int) -> Tuple[Optional[str], Optional[str]]:
     """The reason code a file is rejected for, or (None, final key)."""
     key = model.relativeKey
-    if not validateUnallowedFileExtensionAndContentType(key, model.contentType or ""):
+    #The refusal log names the client file id (or a fixed word), never the key or the file name.
+    label = f"upload session file {model.clientFileId}" if model.clientFileId else "an upload session file"
+    if not validateUnallowedFileExtensionAndContentType(key, model.contentType or "", label):
         return "blockedFileType", None
     is_preview = PREVIEW_FILE_PATTERN in key
     if is_preview and not preview_file_has_allowed_extension(key):
