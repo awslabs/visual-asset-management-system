@@ -450,7 +450,8 @@ Downloads stall, time out, or fail mid-transfer.
 
 **Symptoms:**
 
--   `Download failed with status 408: Request timeout`
+-   `Download of /model.glb failed: Amazon S3 answered HTTP 400 (RequestTimeout)`
+-   `Connection timeout to host https://<bucket host>/<object path>`
 -   `Download failed: Network connection error`
 
 **Cause:**
@@ -474,7 +475,9 @@ A previously generated shareable link no longer works.
 
 **Symptoms:**
 
--   `Download failed with status 403: Request has expired`
+-   `Download of /model.glb failed: Amazon S3 answered HTTP 403 (AccessDenied)`
+
+A failed download is reported by the file, the HTTP status and the Amazon S3 error code. The S3 error response and the download URL are not printed. The S3 request ID, which AWS Support can use to look up the request, is written to the vamscli log file and shown on the console with `--verbose`.
 
 **Cause:**
 

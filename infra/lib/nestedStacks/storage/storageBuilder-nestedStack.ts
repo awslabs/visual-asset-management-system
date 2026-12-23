@@ -539,7 +539,9 @@ export function storageResourcesBuilder(
                 // file is held at most expiryDays and its record outlives that by the TTL grace. The
                 // bucket is versioned, so the expiry only writes a delete marker: the noncurrent
                 // expiry reclaims the storage and the expired delete markers go with it. The prefix
-                // is a reserved folder no asset can use.
+                // is reserved for new assets since 2.6.8; an asset created there by an earlier release
+                // loses its files to this rule, and the migration's bucketsAndAssetLifecycleReport step
+                // lists such assets (stagingPrefixAsset).
                 {
                     enabled: true,
                     prefix: Config.UPLOAD_STAGING_PREFIX,
