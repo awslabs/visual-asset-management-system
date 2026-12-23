@@ -231,7 +231,9 @@ class TestNameOnlyLookup:
         shipped._bucket_regions_by_name.clear()
         shipped.bucket_region_for_name("disagree")
         assert shipped.expected_bucket_owner("disagree") == other
-        assert len([w for w in warnings if "different owning accounts" in w]) == 1
+        # One warning for the two lookups: the disagreement, naming no account.
+        assert len(warnings) == 1
+        assert "disagree" in warnings[0]
         assert other not in warnings[0] and OWNER not in warnings[0]
 
     def test_the_configured_owner_is_sent_on_a_call_for_the_configured_prefix(self, shipped, monkeypatch):

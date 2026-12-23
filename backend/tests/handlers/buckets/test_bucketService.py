@@ -628,5 +628,6 @@ class TestAdvisoryDecisionsAreBatched:
         assert len(advisory) == 2 and all(c[4] is True for c in advisory)
         # The route's own decision (GET on the registration) is not deferred.
         route = [c for c in enforcer.calls if c[0] == "bucket" and c[1] == "GET"]
-        assert route and all(c[4] is False for c in route)
+        assert len(route) >= 1
+        assert all(c[4] is False for c in route)
         assert state["blocks"] == 1
