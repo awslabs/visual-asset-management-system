@@ -20163,6 +20163,10 @@ components:
                 fileCount: {type: integer}
                 totalBytesDeclared: {type: integer, format: int64}
                 skipFailed: {type: boolean}
+                cancelledReason:
+                    type: string
+                    enum: [userCancelled, assetRemoved]
+                    description: "Present only on a CANCELLED session: userCancelled when the requester cancelled it, assetRemoved when its asset was archived or permanently deleted. Absent on every other status, and on a session cancelled before the reason was recorded."
                 counters:
                     type: object
                     description: "Advisory per-state counters (uploaded, done, failed, skipped files); the finaliser reconciles them by counting file items."
