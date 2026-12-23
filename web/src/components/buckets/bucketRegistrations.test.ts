@@ -1,0 +1,280 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * The Bucket Management page's rules. An action is offered from the deployment's switch, the API's
+ * route listing and the row's state as the API answered it; the per-row reader hides an action only
+ * when the server's per-row decision says no. The history line, the delete outcome, the filters and
+ * the register request body follow the API's fields.
+ */
+
+import {
+    BucketRegistration,
+    bucketNameError,
+    bucketRowAllows,
+    CONFIGURATION_ROW_TEXT,
+    databaseIdError,
+    deleteOutcome,
+    filterBucketRows,
+    historyLine,
+    kmsKeyArnError,
+    prefixError,
+    regionError,
+    RouteGate,
+    rowActionStates,
+    runFinished,
+    runReplaced,
+    sourceLabel,
+    statusDisplay,
+} from "./bucketRegistrations";
+import { detailsError, EMPTY_DETAILS, registerBody } from "./RegisterBucketWizard";
+import { changedSettings, settingsOf } from "./BucketModals";
+
+const ON = ["RUNTIMEBUCKETS"];
+const allowAll: RouteGate = { loading: false, failed: false, can: () => true };
+
+const runtimeRow = (patch: Partial<BucketRegistration> = {}): BucketRegistration => ({
+    bucketId: "11111111-2222-4333-8444-555555555555",
+    bucketName: "scans",
+    baseAssetsPrefix: "lidar/",
+    source: "runtime",
+    status: "pending",
+    ...patch,
+});
+
+const staticRow = (patch: Partial<BucketRegistration> = {}): BucketRegistration => ({
+    bucketId: "aaaaaaaa-2222-4333-8444-555555555555",
+    bucketName: "vams-assets",
+    baseAssetsPrefix: "/",
+    source: "static",
+    status: "active",
+    ...patch,
+});
+
+const listed = (row: BucketRegistration, features = ON, routes = allowAll) =>
+    rowActionStates(row, features, routes).map((state) => state.action.id);
+
+const reasonOf = (row: BucketRegistration, id: string, routes = allowAll) =>
+    rowActionStates(row, ON, routes).find((state) => state.action.id === id)?.disabledReason;
+
+describe("bucketRowAllows (the strict per-row reader)", () => {
+    it("hides nothing when the API sent no per-row decision", () => {
+        expect(bucketRowAllows(runtimeRow(), "delete")).toBe(true);
+    });
+
+    it("allows only an explicit true when the API sent per-row permissions", () => {
+        const row = runtimeRow({ permissions: { update: true, delete: false } });
+        expect(bucketRowAllows(row, "update")).toBe(true);
+        expect(bucketRowAllows(row, "delete")).toBe(false);
+        expect(bucketRowAllows(row, "validate")).toBe(false);
+    });
+
+    it("allows nothing for a malformed decision or a missing row", () => {
+        expect(bucketRowAllows({ permissions: "all" } as any, "update")).toBe(false);
+        expect(bucketRowAllows({ permissions: [true] } as any, "update")).toBe(false);
+        expect(bucketRowAllows(null, "update")).toBe(false);
+    });
+});
+
+describe("rowActionStates", () => {
+    it("lists no action with the RUNTIMEBUCKETS switch off", () => {
+        expect(listed(runtimeRow(), [])).toEqual([]);
+    });
+
+    it("lists every action with the switch on and no per-row decision", () => {
+        expect(listed(runtimeRow())).toEqual(["edit", "validate", "enable", "disable", "delete"]);
+    });
+
+    it("drops an action only on the server's per-row decision", () => {
+        const row = runtimeRow({
+            permissions: { update: true, validate: true, delete: false },
+        });
+        expect(listed(row)).toEqual(["edit", "validate", "enable", "disable"]);
+    });
+
+    it("greys each action with the route listing's reason", () => {
+        const putDenied: RouteGate = {
+            loading: false,
+            failed: false,
+            can: (method) => method !== "PUT",
+        };
+        expect(reasonOf(runtimeRow(), "edit", putDenied)).toBe(
+            "Your role does not allow changing buckets."
+        );
+        expect(reasonOf(runtimeRow(), "delete", putDenied)).toBeUndefined();
+        const loading: RouteGate = { loading: true, failed: false, can: () => false };
+        expect(reasonOf(runtimeRow(), "validate", loading)).toBe("Checking your permissions.");
+    });
+
+    it("greys the actions the row's state does not take, as the API would refuse them", () => {
+        expect(reasonOf(runtimeRow({ status: "active" }), "delete")).toBe(
+            "Disable the bucket before you delete it."
+        );
+        expect(reasonOf(runtimeRow({ status: "active" }), "enable")).toBe(
+            "The bucket is already enabled."
+        );
+        expect(reasonOf(runtimeRow({ status: "pending" }), "disable")).toBe(
+            "Only an enabled bucket can be disabled."
+        );
+        expect(reasonOf(runtimeRow({ status: "disconnected" }), "validate")).toMatch(/was deleted/);
+        expect(reasonOf(runtimeRow({ status: "disabled" }), "delete")).toBeUndefined();
+    });
+
+    it("keeps a configuration row read-only", () => {
+        expect(reasonOf(staticRow(), "edit")).toBe(CONFIGURATION_ROW_TEXT);
+    });
+});
+
+describe("historyLine", () => {
+    it("joins the timestamps the API answered, oldest first (spec 3.7)", () => {
+        expect(
+            historyLine(
+                staticRow({
+                    adoptedAt: "2027-02-01T10:00:00Z",
+                    registeredAt: "2027-01-05T09:00:00Z",
+                })
+            )
+        ).toBe("Added at run time on 2027-01-05, adopted by the deployment on 2027-02-01");
+    });
+
+    it("names a deleted run-time row and a configuration row that left the configuration", () => {
+        expect(
+            historyLine(
+                runtimeRow({
+                    registeredAt: "2027-01-05T09:00:00Z",
+                    activatedAt: "2027-01-06T09:00:00Z",
+                    retiredAt: "2027-03-01T09:00:00Z",
+                })
+            )
+        ).toBe("Added at run time on 2027-01-05, enabled on 2027-01-06, deleted on 2027-03-01");
+        expect(historyLine(staticRow({ retiredAt: "2027-03-01T09:00:00Z" }))).toBe(
+            "Removed from the deployment configuration on 2027-03-01"
+        );
+    });
+
+    it("is empty for a row that records no change", () => {
+        expect(historyLine(staticRow())).toBeNull();
+    });
+});
+
+describe("deleteOutcome", () => {
+    it("removes a registration that was never enabled", () => {
+        expect(deleteOutcome(runtimeRow())).toBe("removed");
+    });
+
+    it("disconnects one that was enabled, adopted or brought back from the configuration", () => {
+        expect(deleteOutcome(runtimeRow({ activatedAt: "2027-01-06T00:00:00Z" }))).toBe(
+            "disconnected"
+        );
+        expect(deleteOutcome(runtimeRow({ adoptedAt: "2027-01-06T00:00:00Z" }))).toBe(
+            "disconnected"
+        );
+        expect(
+            deleteOutcome(
+                runtimeRow({
+                    transitions: [{ from: "static:disconnected", to: "runtime:pending" }],
+                })
+            )
+        ).toBe("disconnected");
+    });
+});
+
+describe("labels", () => {
+    it("names the source and the status as the API answered them", () => {
+        expect(sourceLabel(staticRow())).toBe("Deployment configuration");
+        expect(sourceLabel({})).toBe("Deployment configuration");
+        expect(sourceLabel(runtimeRow())).toBe("Added at run time");
+        expect(statusDisplay("disabled")).toEqual({ label: "Disabled", type: "stopped" });
+        expect(statusDisplay(undefined)).toEqual({ label: "Active", type: "success" });
+    });
+});
+
+describe("filterBucketRows", () => {
+    const rows = [staticRow(), runtimeRow(), runtimeRow({ bucketId: "x", status: "active" })];
+
+    it("filters the page by source, status and text", () => {
+        expect(filterBucketRows(rows, { text: "", source: "runtime", status: null })).toHaveLength(
+            2
+        );
+        expect(filterBucketRows(rows, { text: "", source: "static", status: null })).toHaveLength(
+            1
+        );
+        expect(filterBucketRows(rows, { text: "", source: null, status: "pending" })).toHaveLength(
+            1
+        );
+        expect(filterBucketRows(rows, { text: "LIDAR", source: null, status: null })).toHaveLength(
+            2
+        );
+    });
+});
+
+describe("validation run", () => {
+    it("knows when the run it started finished or was replaced", () => {
+        expect(runFinished({ runId: "a", state: "running" }, "a")).toBe(false);
+        expect(runFinished({ runId: "a", state: "passed" }, "a")).toBe(true);
+        expect(runReplaced({ runId: "b", state: "running" }, "a")).toBe(true);
+        expect(runReplaced(null, "a")).toBe(false);
+    });
+});
+
+describe("inline checks", () => {
+    it("mirror the API's input rules", () => {
+        expect(bucketNameError("my.bucket")).toBeDefined();
+        expect(bucketNameError("my-bucket-1")).toBeUndefined();
+        expect(prefixError("a//b/")).toBeDefined();
+        expect(prefixError("a/../b")).toBeDefined();
+        expect(prefixError("scans/2027/")).toBeUndefined();
+        expect(regionError("us-east-1")).toBeUndefined();
+        expect(regionError("east")).toBeDefined();
+        expect(kmsKeyArnError("")).toBeUndefined();
+        expect(kmsKeyArnError("arn:aws:kms:us-east-1:123456789012:alias/x")).toBeDefined();
+        expect(databaseIdError("ab")).toBeDefined();
+    });
+});
+
+describe("register request body", () => {
+    const details = {
+        ...EMPTY_DETAILS,
+        bucketName: " scans ",
+        bucketRegion: "us-east-1",
+        settings: {
+            ...EMPTY_DETAILS.settings,
+            defaultSyncDatabaseId: "lidar",
+            autoCreateDatabases: true,
+        },
+    };
+
+    it("leaves the layout out by default, so a location registered before keeps its own", () => {
+        expect(detailsError(details)).toBeUndefined();
+        const body = registerBody(details);
+        expect(body).not.toHaveProperty("assetLayout");
+        expect(body).not.toHaveProperty("bucketKmsKeyArn");
+        expect(body).toMatchObject({
+            bucketName: "scans",
+            baseAssetsPrefix: "/",
+            autoCreateDatabases: true,
+        });
+    });
+
+    it("sends no database auto-create with the {assetId} layout", () => {
+        const body = registerBody({ ...details, layout: "{assetId}" });
+        expect(body).toMatchObject({ assetLayout: "{assetId}", autoCreateDatabases: false });
+    });
+});
+
+describe("edit request body", () => {
+    it("sends only the fields that changed, and an empty key to remove the stored one", () => {
+        const row = runtimeRow({
+            defaultSyncDatabaseId: "lidar",
+            bucketKmsKeyArn:
+                "arn:aws:kms:us-east-1:123456789012:key/mrk-0123456789abcdef0123456789abcdef",
+        });
+        const before = settingsOf(row);
+        expect(changedSettings(before, before)).toEqual({});
+        expect(
+            changedSettings(before, { ...before, bucketKmsKeyArn: "", tagSyncedObjects: false })
+        ).toEqual({ bucketKmsKeyArn: "", tagSyncedObjects: false });
+    });
+});

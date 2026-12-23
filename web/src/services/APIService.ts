@@ -1832,6 +1832,135 @@ export const fetchBuckets = async () => {
     }
 };
 
+// ===== Bucket registrations (the Bucket Management page) =====
+// GET /buckets is always deployed; the run-time registration routes exist only with the
+// RUNTIMEBUCKETS feature switch. Each call answers [true, body] or [false, message, status?]: the
+// message is the API's own text (a refusal's 403 or 409 reason), and the status is absent when the
+// request got no answer.
+
+/** The tuple a bucket registration call answers. */
+export type BucketCallResult<T = any> = [true, T] | [false, string, number?];
+
+const bucketCallFailure = (
+    error: any,
+    write: boolean,
+    fallback: string
+): [false, string, number?] => {
+    console.log(error);
+    const message = write
+        ? writeFailureMessage(error, fallback)
+        : requestFailureMessage(error, fallback);
+    const status = typeof error?.status === "number" ? error.status : undefined;
+    const result: [false, string, number?] =
+        status === undefined ? [false, message] : [false, message, status];
+    return isNetworkFailure(error) || isRequestBlocked(error) ? markUnanswered(result) : result;
+};
+
+const bucketCallAnswer = <T>(response: any, fallback: string): BucketCallResult<T> => {
+    if (response === undefined || response === null || response === false) {
+        return [false, fallback];
+    }
+    if (response?.success === false) {
+        return [false, typeof response.message === "string" ? response.message : fallback];
+    }
+    return [true, response as T];
+};
+
+/**
+ * One page of the bucket registrations the role may read, whatever their status
+ * (`GET /buckets?showInactive=true`): `{Items, NextToken}`.
+ */
+export const fetchBucketRegistrations = async ({
+    pageSize,
+    startingToken,
+}: { pageSize?: number; startingToken?: string } = {}): Promise<BucketCallResult> => {
+    try {
+        const queryStringParameters: Record<string, string> = { showInactive: "true" };
+        if (pageSize) queryStringParameters.pageSize = `${pageSize}`;
+        if (startingToken) queryStringParameters.startingToken = startingToken;
+        const response = await apiClient.get("buckets", { queryStringParameters });
+        return bucketCallAnswer(response, "Failed to list buckets");
+    } catch (error: any) {
+        return bucketCallFailure(error, false, "Failed to list buckets");
+    }
+};
+
+/** One registration with its latest validation run (`GET /buckets/{bucketId}`). */
+export const fetchBucketRegistration = async ({
+    bucketId,
+}: {
+    bucketId: string;
+}): Promise<BucketCallResult> => {
+    try {
+        const response = await apiClient.get(`buckets/${encodeURIComponent(bucketId)}`);
+        return bucketCallAnswer(response, "Failed to read the bucket");
+    } catch (error: any) {
+        return bucketCallFailure(error, false, "Failed to read the bucket");
+    }
+};
+
+/**
+ * Registers a bucket and prefix at run time (`POST /buckets/register`). Answers the registration as
+ * pending, with `revived` true when the location was registered before and came back.
+ */
+export const registerBucket = async (body: Record<string, any>): Promise<BucketCallResult> => {
+    try {
+        const response = await apiClient.post("buckets/register", { body });
+        return bucketCallAnswer(response, "Failed to register the bucket");
+    } catch (error: any) {
+        return bucketCallFailure(error, true, "Failed to register the bucket");
+    }
+};
+
+/** Changes, enables or disables a run-time registration (`PUT /buckets/{bucketId}`). */
+export const updateBucketRegistration = async ({
+    bucketId,
+    ...body
+}: {
+    bucketId: string;
+    [field: string]: any;
+}): Promise<BucketCallResult> => {
+    try {
+        const response = await apiClient.put(`buckets/${encodeURIComponent(bucketId)}`, { body });
+        return bucketCallAnswer(response, "Failed to change the bucket");
+    } catch (error: any) {
+        return bucketCallFailure(error, true, "Failed to change the bucket");
+    }
+};
+
+/** Starts a validation run (`POST /buckets/{bucketId}/validate`); answers `{runId}`. */
+export const validateBucketRegistration = async ({
+    bucketId,
+}: {
+    bucketId: string;
+}): Promise<BucketCallResult> => {
+    try {
+        const response = await apiClient.post(`buckets/${encodeURIComponent(bucketId)}/validate`, {
+            body: {},
+        });
+        return bucketCallAnswer(response, "Failed to start the validation run");
+    } catch (error: any) {
+        return bucketCallFailure(error, true, "Failed to start the validation run");
+    }
+};
+
+/**
+ * Deletes a run-time registration (`DELETE /buckets/{bucketId}`); answers `action` `removed` or
+ * `disconnected`.
+ */
+export const deleteBucketRegistration = async ({
+    bucketId,
+}: {
+    bucketId: string;
+}): Promise<BucketCallResult> => {
+    try {
+        const response = await apiClient.del(`buckets/${encodeURIComponent(bucketId)}`);
+        return bucketCallAnswer(response, "Failed to delete the bucket");
+    } catch (error: any) {
+        return bucketCallFailure(error, true, "Failed to delete the bucket");
+    }
+};
+
 /**
  * Creates a new database
  * @param {Object} params - Parameters object
