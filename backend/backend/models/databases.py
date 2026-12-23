@@ -260,6 +260,9 @@ class BucketModel(BaseModel, extra='ignore'):
     # versions it syncs (a row without the field tags them).
     defaultSyncDatabaseId: Optional[str] = None
     tagSyncedObjects: bool = True
+    # The customer managed key the bucket encrypts with, as the registration records it (a run-time
+    # registration validates against it); None for SSE-S3 or a row that does not record one.
+    bucketKmsKeyArn: Optional[str] = None
     # A run-time registration's own text, and the history of the registration: when it was registered
     # at run time, first enabled, adopted by the deployment configuration and disconnected, and its
     # latest changes of kind or state (newest first, at most 10; `by` is `deployment` or a user id).

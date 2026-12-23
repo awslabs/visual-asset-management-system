@@ -114,6 +114,7 @@ class TestBucketsListingIsAccelerated:
             # The registration fields a row from the configuration carries none of (#1735)
             "defaultSyncDatabaseId": None,
             "tagSyncedObjects": True,
+            "bucketKmsKeyArn": None,
             "description": None,
             "registeredAt": None,
             "activatedAt": None,

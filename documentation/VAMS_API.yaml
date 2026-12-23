@@ -20090,6 +20090,10 @@ components:
                     type: boolean
                     description: "Whether bucket sync tags the file versions it syncs with VAMS:databaseId and VAMS:assetId."
                     default: true
+                bucketKmsKeyArn:
+                    type: string
+                    nullable: true
+                    description: "The customer managed KMS key the bucket encrypts with, as the registration records it; a validation run checks the bucket's default encryption against it. Null when the registration records none (SSE-S3)."
                 description:
                     type: string
                     nullable: true

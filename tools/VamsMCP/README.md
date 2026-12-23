@@ -658,7 +658,9 @@ S3 Transfer Acceleration is on for the bucket, and a row without the field is no
 also `bucketId` and `bucketName`.
 
 `get_bucket` reads one registration by `bucket_id`: its `source` (`static` from the deployment
-configuration, `runtime` registered at run time), `status`, settings and `validation`, the latest
+configuration, `runtime` registered at run time), `status`, settings (`bucketKmsKeyArn`, the key a
+validation checks the bucket's encryption against, included; `duplicateOfBucketId` on a second row of
+the same location) and `validation`, the latest
 validation run (`state` `running`, `passed` or `failed`, each check with its result and reason,
 and `current`, false once the settings changed after the run). It needs run-time bucket
 registration on the deployment (the `RUNTIMEBUCKETS` feature switch; without it the tool answers

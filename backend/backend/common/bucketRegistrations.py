@@ -318,6 +318,7 @@ def bucket_listing_fields(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "autoCreateDatabases": names_database(row) and row.get("autoCreateDatabases") is True,
         "defaultSyncDatabaseId": row.get("defaultSyncDatabaseId") or None,
         "tagSyncedObjects": row.get("tagSyncedObjects") is not False,
+        "bucketKmsKeyArn": row.get("bucketKmsKeyArn") or None,
         "description": row.get("description") or None,
         "registeredAt": row.get("registeredAt") or None,
         "activatedAt": row.get("activatedAt") or None,

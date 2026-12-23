@@ -146,6 +146,11 @@ def bucket_lines(bucket: Dict[str, Any], indent: str = "", detailed: bool = Fals
         return lines
     lines.append(f"{indent}Fallback Database: {bucket.get('defaultSyncDatabaseId') or 'N/A'}")
     lines.append(f"{indent}Tag Synced Objects: {_yes_no(bucket.get('tagSyncedObjects'))}")
+    # The customer managed key the registration validates the bucket's encryption against.
+    lines.append(f"{indent}KMS Key: {bucket.get('bucketKmsKeyArn') or 'none (SSE-S3)'}")
+    # A second row of the same bucket and prefix: a change through either id applies to both.
+    if bucket.get('duplicateOfBucketId'):
+        lines.append(f"{indent}Duplicate Of: {bucket.get('duplicateOfBucketId')}")
     if bucket.get('description'):
         lines.append(f"{indent}Description: {bucket.get('description')}")
     for label, key in (("Registered", 'registeredAt'), ("First Enabled", 'activatedAt'),

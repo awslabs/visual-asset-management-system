@@ -521,13 +521,23 @@ class TestRequestsSent:
             result = _invoke(cli_runner, "get", "-b", BUCKET_ID)
             assert result.exit_code == 0, result.output
             for text in ("Source: runtime", "Status: pending", "Fallback Database: scans",
-                         "Description: Site scans", "Latest Change: none -> runtime:pending", "Run ID: r1",
+                         "KMS Key: none (SSE-S3)", "Description: Site scans", "Latest Change: none -> runtime:pending", "Run ID: r1",
                          "Current: No (the settings changed after this run"):
                 assert text in result.output
             mocks["api_client"].get_bucket.assert_called_with(BUCKET_ID)
 
             result = _invoke(cli_runner, "get", "-b", BUCKET_ID, "--json-output")
             assert json.loads(result.stdout)["validation"]["runId"] == "r1"
+
+    def test_get_shows_the_kms_key_and_the_row_a_duplicate_names(self, cli_runner, generic_command_mocks):
+        key = "arn:aws:kms:us-east-1:123456789012:key/0f1e2d3c-4b5a-4968-8776-655443322110"  # public-text: fixture
+        with generic_command_mocks("bucket") as mocks:
+            mocks["api_client"].get_bucket.return_value = dict(
+                ROW, bucketKmsKeyArn=key, duplicateOfBucketId="11111111-1111-4111-8111-111111111111")
+            result = _invoke(cli_runner, "get", "-b", BUCKET_ID)
+            assert result.exit_code == 0, result.output
+            assert f"KMS Key: {key}" in result.output
+            assert "Duplicate Of: 11111111-1111-4111-8111-111111111111" in result.output
 
     def test_list_sends_show_inactive_and_paging(self, cli_runner, generic_command_mocks):
         with generic_command_mocks("bucket") as mocks:
