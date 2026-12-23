@@ -68,6 +68,8 @@ def validate_options(options: PlanOptions, partition: str, account: str) -> None
     for key, value in options.tags.items():
         if not TAG_KEY_RE.fullmatch(key) or key.lower().startswith("aws:") or not TAG_VALUE_RE.fullmatch(value):
             raise UsageError(f"invalid tag {key!r}")
+        if key.lower().startswith("vams:"):
+            raise UsageError(f"tag {key!r}: the vams: tag keys are set per role from the synth, not by --tag")
     if len(options.tags) > 40:
         raise UsageError("at most 40 tags per role")
     boundary = options.permissions_boundary
@@ -221,6 +223,9 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
         refs = [r for r in resolver.type_wide_refs(report_role.path) if any(r["fragment"] in v for st in statements for v in _resource_strings(st))]
         if refs:
             entry["typeWideRefs"] = refs
+        # The tags the synth says this role must carry (the run-time bucket access tags and vams:stackname, #1735).
+        if report_role.path in bundle.role_tags:
+            entry["tags"] = dict(bundle.role_tags[report_role.path])
         if pending:
             entry["pending"] = pending
             findings_note = Finding(NEEDS_MAPPED_REPORT, "review", f"{len(pending)} statement(s) pass a role that has no name yet; the plan made from the mapped report writes them")
@@ -257,6 +262,11 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
         "placeholders": sorted(placeholders, key=lambda p: (p["role"], p["key"])),
     }
     deployment_stack(plan)  # refuses a bundle whose stacks hold more than one core stack
+    for entry in roles:
+        # AWS CDK tags a role with the name of the top-level stack that holds it; the sidecar must say the same.
+        named, holder = (entry.get("tags") or {}).get("vams:stackname"), entry["path"].split("/", 1)[0]
+        if named is not None and named != holder:
+            raise InputError(f"{entry['path']}: the synth tags the role with stack {named!r}, but the role is in stack {holder!r}")
     exit_code = 0
     messages: list[str] = []
     errors = [(r["path"], f) for r in roles for f in r["findings"] if f["severity"] == "error"]

@@ -110,6 +110,12 @@ def _role_changes(old: dict, new: dict, old_known: set, new_known: set) -> dict:
     old_atoms, new_atoms = atoms(old["statements"]), atoms(new["statements"])
     if old_atoms != new_atoms:
         changes["statements"] = {"added": sorted(new_atoms - old_atoms), "removed": sorted(old_atoms - new_atoms)}
+    old_tags, new_tags = old.get("tags") or {}, new.get("tags") or {}
+    if old_tags != new_tags:
+        changes["tags"] = {
+            "added": sorted(f"{k}={v}" for k, v in new_tags.items() if old_tags.get(k) != v),
+            "removed": sorted(f"{k}={v}" for k, v in old_tags.items() if new_tags.get(k) != v),
+        }
     return changes
 
 

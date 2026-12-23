@@ -7106,8 +7106,10 @@ export function validateRuntimeBucketRegistration(config: {
     if (block.enabled === true && config.app.iamRoleConfig?.useCustomVamsStackRoles === true) {
         console.warn(
             `Configuration Warning: ${path}.enabled is true with app.iamRoleConfig.useCustomVamsStackRoles. ` +
-                "Pre-created VAMS roles must carry the asset-bucket access tags for buckets registered at run time; " +
-                "see the external bucket guide."
+                "Pre-created VAMS roles must carry vams:stackname and the access tags vams:assetBucketsRead and " +
+                "vams:assetBucketsWrite that the synth lists for each role in cdk.out/vams-iam-role-bundle.json, or " +
+                "they cannot reach buckets registered at run time; vams-iam-roles plan and apply set them. Check a " +
+                "role with: aws iam list-role-tags --role-name <role name>. See the external bucket guide."
         );
     }
 }

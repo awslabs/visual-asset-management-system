@@ -1286,7 +1286,7 @@ const RUNTIME_BUCKET_RULES: Rule[] = [
             g(c, `${RUNTIME_BUCKETS_PATH}.enabled`) === true &&
             g(c, "app.iamRoleConfig.useCustomVamsStackRoles") === true,
         message:
-            "Pre-created VAMS roles must carry the asset-bucket access tags for buckets registered at run time; see the external bucket guide.",
+            "Pre-created VAMS roles must carry vams:stackname and the access tags vams:assetBucketsRead and vams:assetBucketsWrite that the synth lists for each role in cdk.out/vams-iam-role-bundle.json, or they cannot reach buckets registered at run time; vams-iam-roles plan and apply set them. Check a role with: aws iam list-role-tags --role-name <role name>. See the external bucket guide.",
     },
 ];
 

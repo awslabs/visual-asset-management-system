@@ -47,6 +47,7 @@ import { RegionInfo } from "aws-cdk-lib/region-info";
 import * as fs from "fs";
 import * as path from "path";
 import * as Config from "../../config/config";
+import { runtimeBucketAccessTagsOf } from "./security";
 
 export const IAM_ROLE_BUNDLE_FILE = "vams-iam-role-bundle.json";
 export const IAM_ROLE_BUNDLE_SCHEMA_VERSION = 1;
@@ -59,6 +60,21 @@ export interface BundleRole {
     path: string;
     status: BundleRoleStatus;
     mappedName: string | null;
+    /**
+     * Tags the pre-created role must carry, present only when there are any: with
+     * app.assetBuckets.runtimeRegistration on, the access tags of the buckets registered at run time
+     * (`vams:assetBucketsRead`, `vams:assetBucketsWrite`) and `vams:stackname`, which a run-time bucket's
+     * policy matches (#1735). AWS CDK puts them on the roles it creates; `vams-iam-roles` puts them on
+     * the roles it creates and adds them to existing ones.
+     */
+    tags?: Record<string, string>;
+}
+
+/** The name of the top-level stack that holds `stack` (a nested stack's parent chain, to the end). */
+function rootStackName(stack: cdk.Stack | undefined): string | undefined {
+    let cursor = stack;
+    while (cursor?.nestedStackParent) cursor = cursor.nestedStackParent;
+    return cursor?.stackName;
 }
 
 export interface BundleUnresolved {
@@ -774,14 +790,27 @@ export function buildIamRoleBundle(inputs: IamRoleBundleInputs): IamRoleBundle {
         evaluatorFor(stack as cdk.Stack);
     }
 
+    const accessTags = runtimeBucketAccessTagsOf(inputs.app);
     const bundleRoles: BundleRole[] = roles.map((role) => {
         const status = roleStatus(role);
+        const access = status === "service-linked" ? undefined : accessTags.get(role.path);
+        const stackName = rootStackName(role.stack);
+        if (access && !stackName) reasons.push(`no stack name for the tags of ${role.path}`);
         return {
             path: role.path,
             status,
             mappedName: status === "mapped" ? role.roleName : null,
+            ...(access && stackName ? { tags: { ...access, "vams:stackname": stackName } } : {}),
         };
     });
+    const listed = new Set(roles.map((role) => role.path));
+    for (const tagged of accessTags.keys()) {
+        if (!listed.has(tagged)) {
+            reasons.push(
+                `${tagged} carries run-time bucket access tags but is not in the CDK report`
+            );
+        }
+    }
     const mappedNameOf = new Map(bundleRoles.map((r) => [r.path, r.mappedName]));
     const pathsByName = new Map<string, string[]>();
     for (const r of bundleRoles) {

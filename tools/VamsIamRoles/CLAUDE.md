@@ -160,14 +160,15 @@ tools/VamsIamRoles/
     passed-role ARN of a discovery report is completed from the `vams-iam-role-bundle.json` sidecar or set aside in the role's
     `pending` (`needs-mapped-report`), never written. Every role the tool creates carries the `vams-iam-roles-owner` tag (`live.owner_tag_value`: account, partition, name prefix and core stack name, `live.deployment_stack`); `apply` refuses an existing role without it unless `--adopt`, never one tagged for another deployment, and `apply`, `finalize` and `narrow` read the plan file once (`manifest.read_verified_plan`). A command that writes a new plan (`diff --removal-plan`, `finalize`, `narrow`) reads every input plan with `read_verified_plan` and runs `guard_plan` on its input and its output (`cli._guard_derived`), so a fresh manifest is never written for unchecked input. `diff --removal-plan` refuses an old plan of another deployment (`removal.refuse_other_deployment`). `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists (`removal.py`). `diff OLD NEW --old PLAN ...` lists the union over every old plan applied since the last removal pass (the live policies hold all their statements); `audit` hints at this when removals stay.
     The additive union of a gain-and-loss policy is sized before the first write (`apply.check_unions`).
-13. **Quotas come from the account.** `apply.quota_check` reads `GetAccountSummary`; the documented limits in
+13. **Per-role tags come from the sidecar only.** `bundle._read_sidecar` reads `roles[].tags` whenever the sidecar is schema 1 and of the synth's VAMS version, complete or not; a sidecar that lists tags and cannot be used, a key outside `bundle.ROLE_TAG_KEYS`, or a `vams:stackname` that is not the role's own top-level stack is exit 2, so a role never silently loses a tag. `plan` writes them as the role's `tags`, `live.desired_roles` merges plan tags, role tags and the owner tag, `apply` creates a role with them and adds a missing one (`tag` change), never removes one; `--tag` refuses a `vams:` key. Tests: `tests/test_role_tags.py`.
+14. **Quotas come from the account.** `apply.quota_check` reads `GetAccountSummary`; the documented limits in
     `DEFAULT_QUOTAS` are only the fallback for a missing key. Every document is checked before the first write.
-14. **The `aws` extra has a floor and a lock.** `boto3>=1.37.30` is a release that resolves the EU Sovereign endpoints (1.37.27 is the first, 1.37.26 is not)
+15. **The `aws` extra has a floor and a lock.** `boto3>=1.37.30` is a release that resolves the EU Sovereign endpoints (1.37.27 is the first, 1.37.26 is not)
     (`aws.check_endpoint` refuses an older one). After a change run `uv lock`; CI runs the suite with and without boto3
     (`VAMS_IAM_ROLES_EXPECT_BOTO3` says which).
-15. **The tool changes no VAMS authorization decision.** It touches IAM role creation outside VAMS only; the authorizer
+16. **The tool changes no VAMS authorization decision.** It touches IAM role creation outside VAMS only; the authorizer
     and Casbin are unaffected.
-16. **Generated names follow the CloudFormation rule per type, never `<stack name>-*` for all.** CloudFormation cuts the
+17. **Generated names follow the CloudFormation rule per type, never `<stack name>-*` for all.** CloudFormation cuts the
     stack name part of Lambda, SQS and S3 generated names (`GENERATED_NAME_FLOOR` in `resolver.py`: 25, 33, 25
     characters); tables, topics and log groups keep it whole; state machines are `<logical id>-*`; a generated secret name is the logical id (CDK hash removed) cut to
     `SECRET_LOGICAL_KEEP` = 27 characters plus `*`, a literal `Name` is kept with `-??????` when it fits `SECRET_NAME_RE`
@@ -175,7 +176,7 @@ tools/VamsIamRoles/
     the secret's ARN by that cut, so `finalize` replaces the pattern by the exact ARN. A change to these
     rules needs a check against `tests/fixtures/corpus/physical-names.json` (real physical names, base name `corpus`;
     `tests/test_generated_names.py`). The live proof (D3) failed a first deploy on the old rule.
-17. **The export directory is a view plus the plan.** `export` copies `plan.json`, its manifest, mapping and review byte for
+18. **The export directory is a view plus the plan.** `export` copies `plan.json`, its manifest, mapping and review byte for
     byte and derives `roles/*.json` and `index.json` from the plan (`export.derive_files`, no clock, no path). Every plan
     command resolves its input through `export.plan_input`, which refuses a directory whose plan, index or per-role file
     differs from what the plan derives (exit 4). The per-role files are never read as input. A change to the per-role
