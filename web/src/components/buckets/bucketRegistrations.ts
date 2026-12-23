@@ -359,6 +359,24 @@ export const rowActionStates = (
         disabledReason: routeReason(action, routes) ?? stateReason(action.id, row),
     }));
 
+/**
+ * The reason the register wizard greys its Validate or Enable action on the registration it just made, or
+ * undefined: the route listing first, then the registration's own `permissions` as the register answer
+ * carries them (the same strict reader as the table), so a role that may register a location but not change
+ * it learns so before it sets the bucket up. The API still decides each call.
+ */
+export const wizardActionReason = (
+    actionId: "validate" | "enable",
+    row: BucketRegistration | null | undefined,
+    routes: RouteGate
+): string | undefined => {
+    const action = BUCKET_ROW_ACTIONS.find((candidate) => candidate.id === actionId)!;
+    return (
+        routeReason(action, routes) ??
+        (bucketRowAllows(row, action.permission) ? undefined : action.deniedReason)
+    );
+};
+
 export interface BucketFilters {
     text: string;
     source: string | null;

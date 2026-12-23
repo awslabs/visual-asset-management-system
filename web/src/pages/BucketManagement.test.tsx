@@ -531,6 +531,57 @@ describe("Register wizard", () => {
         ).toBeInTheDocument();
     });
 
+    const registerAndGoTo = async (permissions: Record<string, boolean>, steps: number) => {
+        api.registerBucket.mockResolvedValue([
+            true,
+            {
+                message: "Bucket registered as pending",
+                revived: false,
+                bucket: { ...DISABLED_ROW, status: "pending", permissions },
+                nextSteps: [],
+                accessPolicy: accessPolicyOf("photos"),
+            },
+        ]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        await user.click(screen.getByTestId("register-bucket-button"));
+        await user.type(screen.getByLabelText("Bucket name"), "photos");
+        await user.type(screen.getByLabelText("Region"), "us-east-1");
+        await user.type(screen.getByLabelText("Fallback database"), "lidar");
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        await screen.findByTestId("access-policy-panel");
+        for (let step = 1; step < steps; step++) {
+            await user.click(screen.getByRole("button", { name: "Next" }));
+        }
+        return user;
+    };
+
+    it("greys Validate and Enable from the register answer's permissions", async () => {
+        const user = await registerAndGoTo(
+            { update: false, validate: false, accessPolicy: true, delete: true },
+            2
+        );
+        const run = await screen.findByTestId("run-validation-button");
+        expect(run).toHaveAttribute("aria-disabled", "true");
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        expect(await screen.findByTestId("enable-denied")).toHaveTextContent(
+            "Your role does not allow changing buckets."
+        );
+        await user.click(screen.getByRole("button", { name: "Enable bucket" }));
+        expect(api.updateBucketRegistration).not.toHaveBeenCalled();
+        expect(api.validateBucketRegistration).not.toHaveBeenCalled();
+    });
+
+    it("offers Validate and Enable when the register answer allows them", async () => {
+        const user = await registerAndGoTo(ALL_ALLOWED, 2);
+        const run = await screen.findByTestId("run-validation-button");
+        expect(run).not.toHaveAttribute("aria-disabled");
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        await screen.findByRole("button", { name: "Enable bucket" });
+        expect(screen.queryByTestId("enable-denied")).not.toBeInTheDocument();
+    });
+
     it("keeps the details step and shows the API's message when registration is refused", async () => {
         api.registerBucket.mockResolvedValue([
             false,

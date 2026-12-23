@@ -25,7 +25,6 @@ import ValidationPanel from "./ValidationPanel";
 import { useValidationRun } from "./useValidationRun";
 import {
     allowedBucketRegions,
-    BUCKET_ROW_ACTIONS,
     BucketAccessPolicy,
     BucketRegistration,
     bucketNameError,
@@ -35,7 +34,7 @@ import {
     regionError,
     REVIVE_MESSAGE,
     RouteGate,
-    routeReason,
+    wizardActionReason,
 } from "./bucketRegistrations";
 
 /** The layout choice: unset lets a location registered before keep its stored layout. */
@@ -94,8 +93,6 @@ export const registerBody = (details: RegisterDetails): Record<string, unknown> 
     if (settings.description.trim()) body.description = settings.description.trim();
     return body;
 };
-
-const actionDefinition = (id: string) => BUCKET_ROW_ACTIONS.find((action) => action.id === id)!;
 
 export interface RegisterBucketWizardProps {
     routes: RouteGate;
@@ -284,7 +281,7 @@ const ValidateStep: React.FC<{ bucket: BucketRegistration; routes: RouteGate }> 
         >
             <ValidationPanel
                 run={run}
-                runDisabledReason={routeReason(actionDefinition("validate"), routes)}
+                runDisabledReason={wizardActionReason("validate", bucket, routes)}
             />
         </Container>
     );
@@ -332,9 +329,11 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
         return !!result[1]?.bucket;
     };
 
+    const enableReason = wizardActionReason("enable", registered, routes);
+
     const enable = async () => {
         if (!registered) return;
-        const reason = routeReason(actionDefinition("enable"), routes);
+        const reason = wizardActionReason("enable", registered, routes);
         if (reason) {
             setEnableError(reason);
             return;
@@ -425,9 +424,20 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
                     errorText: enableError ?? undefined,
                     content: (
                         <Container>
-                            <Box variant="p">
-                                {`Enabling needs a validation run of the current settings that passed in the last 24 hours. Once enabled, ${Synonyms.databases} can be put on the bucket and files written to it directly are synced.`}
-                            </Box>
+                            <SpaceBetween size="s">
+                                <Box variant="p">
+                                    {`Enabling needs a validation run of the current settings that passed in the last 24 hours. Once enabled, ${Synonyms.databases} can be put on the bucket and files written to it directly are synced.`}
+                                </Box>
+                                {registered && enableReason && (
+                                    <Alert
+                                        type="info"
+                                        statusIconAriaLabel="Info"
+                                        data-testid="enable-denied"
+                                    >
+                                        {enableReason}
+                                    </Alert>
+                                )}
+                            </SpaceBetween>
                         </Container>
                     ),
                 },
