@@ -25,6 +25,7 @@ What each class pins:
 
 import contextlib
 import io
+import json
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
@@ -36,6 +37,7 @@ from moto import mock_aws
 from backend.backend.handlers.buckets import bucketService as service
 from backend.backend.handlers.buckets import bucketValidation as validation
 from backend.backend.common import runtimeBucketEvents as events
+from backend.backend.common import bucketAccessPolicy as bap
 from backend.backend.common.bucketRegistrations import validation_settings_hash
 from backend.tests.handlers.buckets._world import (
     DEPLOYMENT_ACCOUNT, DEPLOYMENT_REGION, USER_ID, RuleEnforcer, allow_all, bucket_row, event, world)
@@ -55,6 +57,22 @@ WEB_ORIGIN = "https://web.example.com"
 OWNED = ["vams-auxiliary", "vams-access-logs", "vams-web", "vams-web-access-logs"]
 CORS_RULE = {"AllowedOrigins": [WEB_ORIGIN], "AllowedMethods": ["GET", "PUT", "POST", "HEAD"],
              "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag", "Content-Range"]}
+
+
+ACCESS_DEPLOYMENT = bap.AccessPolicyDeployment(
+    partition="aws", account_id=DEPLOYMENT_ACCOUNT, stack_name="vams-core-example-us-east-1",
+    validation_role_arn=f"arn:aws:iam::{DEPLOYMENT_ACCOUNT}:role/vams-validation",
+    rules_role_arn=f"arn:aws:iam::{DEPLOYMENT_ACCOUNT}:role/vams-rules")
+
+
+def generated_statements():
+    return bap.bucket_policy_statements({"bucketName": BUCKET, "baseAssetsPrefix": PREFIX,
+                                         "bucketRegion": "us-east-1"}, ACCESS_DEPLOYMENT)
+
+
+def generated_policy_text(extra=()):
+    """A bucket policy holding the generated statements (and `extra` ones of the owner)."""
+    return json.dumps({"Version": "2012-10-17", "Statement": generated_statements() + list(extra)})
 
 
 def _client_error(code, status=400, operation="Operation"):
@@ -77,6 +95,8 @@ class FakeS3:
         self.notification = settings.get("notification", {"EventBridgeConfiguration": {}})
         self.cors = settings.get("cors", [CORS_RULE])
         self.logging = settings.get("logging", {"LoggingEnabled": {"TargetBucket": "logs", "TargetPrefix": "x/"}})
+        # The bucket policy text: by default the statements VAMS generates for the registration, and more.
+        self.policy = settings.get("policy", generated_policy_text())
         self.errors = dict(settings.get("errors", {}))
         self.on_put = settings.get("on_put")
         self.versions = {}  # key -> [{"VersionId", "Body", "marker"}]
@@ -134,6 +154,12 @@ class FakeS3:
         self._call("get_bucket_logging", kw)
         return dict(self.logging)
 
+    def get_bucket_policy(self, **kw):
+        self._call("get_bucket_policy", kw)
+        if self.policy is None:
+            raise _client_error("NoSuchBucketPolicy", 404)
+        return {"Policy": self.policy}
+
     def list_object_versions(self, **kw):
         self._call("list_object_versions", kw)
         items = []
@@ -184,8 +210,13 @@ class FakeS3:
 
 
 class FakeCanary:
-    def __init__(self, allowed=False):
+    """The canary role's client: refused unless `allowed` (read) or `write_allowed` (write); an allowed write
+    lands in `bucket` (the FakeS3) so the run's cleanup can be checked."""
+
+    def __init__(self, allowed=False, write_allowed=False, bucket=None):
         self.allowed = allowed
+        self.write_allowed = write_allowed
+        self.bucket = bucket
         self.calls = []
 
     def get_object(self, **kw):
@@ -193,6 +224,14 @@ class FakeCanary:
         if not self.allowed:
             raise DENIED
         return {"Body": io.BytesIO(b"x")}
+
+    def put_object(self, **kw):
+        self.calls.append(("put_object", dict(kw)))
+        if not self.write_allowed:
+            raise DENIED
+        if self.bucket is not None:
+            self.bucket._add(kw["Key"], kw["Body"])
+        return {"VersionId": "canary"}
 
 
 class Clock:
@@ -259,6 +298,7 @@ def run_world(s3=None, canary=None, owned=None, owned_complete=True, web_origin=
             patch.object(validation, "DEPLOYMENT_ACCOUNT_ID", DEPLOYMENT_ACCOUNT),
             patch.object(validation, "DEPLOYMENT_REGION", DEPLOYMENT_REGION),
             patch.object(validation, "CANARY_ROLE_ARN", CANARY_ROLE),
+            patch.object(validation, "_access_policy_deployment", lambda: ACCESS_DEPLOYMENT),
         ]
         for active in patches:
             active.start()
@@ -469,10 +509,11 @@ class TestLayoutAndOrder:
             checks = _checks(_stored(table))
         assert answer["state"] == "passed"
         assert checks["layout"] == {"check": "layout", "result": "pass", "reason": validation.LAYOUT_REVIVED}
-        # The only version listings are the test object's own (its removal), never the prefix.
+        # The only version listings are the test object's and the canary key's own (their removal), never the
+        # prefix.
         listings = [kwargs for op, kwargs in s3.calls if op == "list_object_versions"]
         assert listings
-        assert all(kwargs["Prefix"] == PROBE_KEY for kwargs in listings)
+        assert all(kwargs["Prefix"] in (PROBE_KEY, CANARY_KEY) for kwargs in listings)
 
     def test_a_test_object_an_earlier_run_left_behind_does_not_count_as_data(self):
         s3 = FakeS3()
@@ -563,6 +604,8 @@ class TestCanaryAndEvents:
             checks = _checks(_stored(table))
         assert checks["canaryDenied"] == {"check": "canaryDenied", "result": "pass", "reason": validation.CANARY_PASS}
         assert canary.calls == [("get_object", {"Bucket": BUCKET, "Key": PROBE_KEY,
+                                                "ExpectedBucketOwner": DEPLOYMENT_ACCOUNT}),
+                                ("put_object", {"Bucket": BUCKET, "Key": CANARY_KEY, "Body": b"",
                                                 "ExpectedBucketOwner": DEPLOYMENT_ACCOUNT})]
 
     def test_the_canary_role_allowed_fails(self):
@@ -820,3 +863,95 @@ class TestRunStart:
                 status, _ = self._validate(call)
             stored = doubles["s3AssetBucketsStorage"].scan()["Items"][0]
         assert status == 202 and client.invoke.call_count == 0 and stored["validation"]["state"] == "failed"
+
+
+CANARY_KEY = PROBE_KEY + "-canary"
+
+
+@pytest.mark.unit
+class TestCanaryWrite:
+    """The canary role is refused a write of a second key beside the test object too (removed with it)."""
+
+    def test_a_refused_write_passes_and_names_the_canary_key_and_the_owner(self):
+        with run_world() as (run, table, s3, canary, audit, clock):
+            _ready(table)
+            answer = run()
+            checks = _checks(_stored(table))
+        assert answer["state"] == "passed" and checks["canaryDenied"]["result"] == "pass"
+        writes = [kwargs for op, kwargs in canary.calls if op == "put_object"]
+        assert [(w["Key"], w["ExpectedBucketOwner"]) for w in writes] == [(CANARY_KEY, DEPLOYMENT_ACCOUNT)]
+
+    def test_an_allowed_write_fails_and_the_canary_key_is_removed(self):
+        s3 = FakeS3()
+        with run_world(s3, canary=FakeCanary(write_allowed=True, bucket=s3)) as (run, table, s3, canary, audit, clock):
+            _ready(table)
+            answer = run()
+            checks = _checks(_stored(table))
+        assert answer["state"] == "failed"
+        assert checks["canaryDenied"] == {"check": "canaryDenied", "result": "fail",
+                                          "reason": validation.CANARY_WRITE_FAIL}
+        assert CANARY_KEY not in s3.versions and PROBE_KEY not in s3.versions
+        assert checks["probeReadWrite"]["result"] == "pass"
+
+    def test_an_allowed_read_fails_without_a_write(self):
+        with run_world(canary=FakeCanary(allowed=True)) as (run, table, s3, canary, audit, clock):
+            _ready(table)
+            run()
+            checks = _checks(_stored(table))
+        assert checks["canaryDenied"]["reason"] == validation.CANARY_FAIL
+        assert [op for op, _ in canary.calls] == ["get_object"]
+
+    def test_a_canary_key_left_behind_fails_the_probe_check(self):
+        s3 = FakeS3(errors={"delete_object": lambda kw: DENIED if kw["Key"] == CANARY_KEY else None})
+        with run_world(s3, canary=FakeCanary(write_allowed=True, bucket=s3)) as (run, table, s3, canary, audit, clock):
+            _ready(table)
+            run()
+            checks = _checks(_stored(table))
+        assert checks["probeReadWrite"]["reason"] == validation.PROBE_REMOVE
+
+
+@pytest.mark.unit
+class TestBucketPolicyAdvisory:
+    """Check 12: a warning when the bucket policy does not hold the generated statements, never a failure."""
+
+    def _run(self, **settings):
+        with run_world(FakeS3(**settings)) as (run, table, s3, canary, audit, clock):
+            _ready(table)
+            answer = run()
+            checks = _checks(_stored(table))
+        return answer, checks["bucketPolicy"], s3
+
+    def test_a_policy_holding_the_statements_and_more_passes(self):
+        owner = {"Sid": "OwnersOwn", "Effect": "Allow", "Principal": {"AWS": f"arn:aws:iam::{DEPLOYMENT_ACCOUNT}:root"},
+                 "Action": "s3:GetObject", "Resource": f"arn:aws:s3:::{BUCKET}/other/*"}
+        answer, check, s3 = self._run(policy=generated_policy_text([owner]))
+        assert answer["state"] == "passed" and check["result"] == "pass" and check["reason"] == validation.POLICY_PASS
+        calls = [kwargs for op, kwargs in s3.calls if op == "get_bucket_policy"]
+        assert calls == [{"Bucket": BUCKET, "ExpectedBucketOwner": DEPLOYMENT_ACCOUNT}]
+
+    def test_a_policy_missing_a_statement_warns_without_failing_the_run(self):
+        statements = [st for st in generated_statements() if not st["Sid"].startswith("VamsWriteObjects")]
+        answer, check, _s3 = self._run(policy=json.dumps({"Statement": statements}))
+        assert answer["state"] == "passed"
+        assert (check["result"], check["reason"]) == ("warn", validation.POLICY_MISSING)
+
+    def test_no_policy_and_a_refused_read_warn(self):
+        assert self._run(policy=None)[1]["reason"] == validation.POLICY_MISSING
+        answer, check, _s3 = self._run(errors={"get_bucket_policy": DENIED})
+        assert answer["state"] == "passed" and (check["result"], check["reason"]) == ("warn", validation.POLICY_DENIED)
+
+    def test_unknown_deployment_values_warn(self):
+        def refuse():
+            raise validation.AccessPolicyError("the access policy context is missing")
+
+        with run_world() as (run, table, s3, canary, audit, clock):
+            _ready(table)
+            with patch.object(validation, "_access_policy_deployment", refuse):
+                answer = run()
+            check = _checks(_stored(table))["bucketPolicy"]
+        assert answer["state"] == "passed" and (check["result"], check["reason"]) == ("warn", validation.POLICY_UNKNOWN)
+        assert "get_bucket_policy" not in s3.ops()
+
+    def test_the_reason_never_carries_the_policy(self):
+        _answer, check, _s3 = self._run(policy=json.dumps({"Statement": [{"Sid": "SecretSid", "Effect": "Deny"}]}))
+        assert "SecretSid" not in json.dumps(check)

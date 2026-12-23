@@ -30,9 +30,10 @@ Checks (spec 6), in order:
                          also when a later check fails or the run stops on an error (``finally``).
   7. ``prefixScope``     a list under a prefix outside the registration is refused (root: not applicable).
   8. ``canaryDenied``    under the canary role (no permission policy, none of the deployment's access
-                         tags, trusted only by this function's role), reading the test object is refused:
-                         an allow there can only come from a bucket or key policy that admits every
-                         principal of the account.
+                         tags, trusted only by this function's role), reading the test object and
+                         writing a second key beside it (``<test object>-canary``, removed with the test
+                         object) are refused: an allow there can only come from a bucket or key policy that
+                         admits every principal of the account.
   9. ``events``          the bucket sends events to Amazon EventBridge, and the test object's
                          Object Created event is recorded on the row by the run-time ingest
                          (``validation.probeCreated`` of this run) within 90 seconds.
@@ -42,6 +43,10 @@ Checks (spec 6), in order:
                          location, and the bucket is not one VAMS keeps other data in. Evaluated before
                          the test object (no object is written into such a bucket) and reported here.
  12. ``accessLogging``   advisory: server access logging is on.
+     ``bucketPolicy``    advisory: the bucket policy holds every statement VAMS generates for the
+                         registration (``common/bucketAccessPolicy.py``; any statement equal to one, its Sid
+                         aside), read with ``s3:GetBucketPolicy``, which the generated statements give this
+                         function's role. A warning, never a failure.
 
 A test object is written only when ``ownerAndRegion``, ``layout`` and ``location`` passed; the checks
 that need it are otherwise failed as not run. Access: this function holds no Amazon S3 permission of its
@@ -65,6 +70,8 @@ from botocore.exceptions import ClientError
 from aws_lambda_powertools.utilities.typing import LambdaContext
 
 from common.assetLocations import normalize_base_prefix
+from common.bucketAccessPolicy import AccessPolicyError, bucket_policy_statements, deployment_from_environment, \
+    missing_statements
 from common.deployTimeValues import DeployTimeKeys, resolve
 from common.bucketRegistrations import (
     SOURCE_RUNTIME,
@@ -134,9 +141,14 @@ CHECK_EVENTS = "events"
 CHECK_CORS = "cors"
 CHECK_LOCATION = "location"
 CHECK_ACCESS_LOGGING = "accessLogging"
+CHECK_BUCKET_POLICY = "bucketPolicy"
 CHECK_RUN = "run"
 CHECK_ORDER = (CHECK_OWNER, CHECK_VERSIONING, CHECK_ENCRYPTION, CHECK_NOT_PUBLIC, CHECK_LAYOUT, CHECK_PROBE,
-               CHECK_PREFIX_SCOPE, CHECK_CANARY, CHECK_EVENTS, CHECK_CORS, CHECK_LOCATION, CHECK_ACCESS_LOGGING)
+               CHECK_PREFIX_SCOPE, CHECK_CANARY, CHECK_EVENTS, CHECK_CORS, CHECK_LOCATION, CHECK_ACCESS_LOGGING,
+               CHECK_BUCKET_POLICY)
+# The canary's write attempt: a second key beside the test object, removed with it.
+CANARY_KEY_SUFFIX = "-canary"
+
 
 # The fixed reasons. None names a policy, a key or bucket content.
 NOT_RUN = "Not run because an earlier check failed"
@@ -194,6 +206,14 @@ LOCATION_VAMS = "This bucket holds other VAMS data and cannot be registered"
 LOGGING_PASS = "Server access logging is on"
 LOGGING_OFF = "Server access logging is off"
 LOGGING_DENIED = "The server access logging setting could not be read"
+POLICY_PASS = "The bucket policy holds every statement VAMS generates for this registration"
+POLICY_MISSING = ("The bucket policy does not hold every statement VAMS generates for this registration; compare "
+                  "it with GET /buckets/{bucketId}/accessPolicy")
+POLICY_DENIED = ("The bucket policy could not be read; the generated statements let this deployment read it "
+                 "(GET /buckets/{bucketId}/accessPolicy)")
+POLICY_UNKNOWN = "The statements VAMS generates for this registration could not be built"
+CANARY_WRITE_FAIL = ("The bucket policy or the key policy lets a role of this account without the deployment's "
+                     "access tags write under the prefix")
 RUN_ERROR = "The validation stopped on an unexpected error; try again"
 
 _DENIED_CODES = ("AccessDenied", "AccessDeniedException", "403", "Forbidden", "AllAccessDisabled")
@@ -482,8 +502,10 @@ def check_prefix_scope(s3, bucket: str, row: Dict[str, Any]) -> Dict[str, str]:
     return _entry(CHECK_PREFIX_SCOPE, FAIL, SCOPE_FAIL)
 
 
-def check_canary(bucket: str, region: str, probe_key: str, run_id: str) -> Dict[str, str]:
-    """Read the test object as the canary role: refused (403) passes, anything read fails."""
+def check_canary(bucket: str, region: str, probe_key: str, run_id: str,
+                 canary_key: Optional[str] = None) -> Dict[str, str]:
+    """Read the test object as the canary role, then write `canary_key` beside it: both refused (403) passes;
+    anything read or written fails. The caller removes `canary_key` with the test object."""
     if not CANARY_ROLE_ARN:
         return _entry(CHECK_CANARY, FAIL, RETRY)
     try:
@@ -497,10 +519,19 @@ def check_canary(bucket: str, region: str, probe_key: str, run_id: str) -> Dict[
         if body is not None:
             body.close()
     except ClientError as error:
+        if not _denied(error):
+            return _entry(CHECK_CANARY, FAIL, RETRY)
+    else:
+        return _entry(CHECK_CANARY, FAIL, CANARY_FAIL)
+    if not canary_key:
+        return _entry(CHECK_CANARY, PASS, CANARY_PASS)
+    try:
+        canary.put_object(Bucket=bucket, Key=canary_key, Body=b"", ExpectedBucketOwner=DEPLOYMENT_ACCOUNT_ID)
+    except ClientError as error:
         if _denied(error):
             return _entry(CHECK_CANARY, PASS, CANARY_PASS)
         return _entry(CHECK_CANARY, FAIL, RETRY)
-    return _entry(CHECK_CANARY, FAIL, CANARY_FAIL)
+    return _entry(CHECK_CANARY, FAIL, CANARY_WRITE_FAIL)
 
 
 def _eventbridge_on(s3, bucket: str) -> Tuple[Optional[bool], Optional[Dict[str, str]]]:
@@ -600,6 +631,32 @@ def check_location(row: Dict[str, Any], bucket_rows: List[Dict[str, Any]]) -> Di
     return _entry(CHECK_LOCATION, PASS, LOCATION_PASS)
 
 
+def _access_policy_deployment():
+    """The deployment values of the generated statements (the builder's environment value)."""
+    return deployment_from_environment()
+
+
+def check_bucket_policy(s3, bucket: str, row: Dict[str, Any]) -> Dict[str, str]:
+    """Advisory: whether the bucket policy holds every statement VAMS generates for the registration (any
+    statement equal to one, its Sid aside). A warning, never a failure: the probe and canary checks already
+    prove the access; this one finds a policy that grants more or differently than generated. Nothing of the
+    bucket's policy is logged or answered."""
+    try:
+        expected = bucket_policy_statements(row, _access_policy_deployment())
+    except AccessPolicyError as error:
+        logger.warning(f"The generated bucket policy could not be built: {error}")
+        return _entry(CHECK_BUCKET_POLICY, WARN, POLICY_UNKNOWN)
+    try:
+        response = s3.get_bucket_policy(Bucket=bucket, ExpectedBucketOwner=DEPLOYMENT_ACCOUNT_ID)
+    except ClientError as error:
+        if _error_code(error) == "NoSuchBucketPolicy":
+            return _entry(CHECK_BUCKET_POLICY, WARN, POLICY_MISSING)
+        return _entry(CHECK_BUCKET_POLICY, WARN, POLICY_DENIED)
+    if missing_statements(str(response.get("Policy") or ""), expected):
+        return _entry(CHECK_BUCKET_POLICY, WARN, POLICY_MISSING)
+    return _entry(CHECK_BUCKET_POLICY, PASS, POLICY_PASS)
+
+
 def check_access_logging(s3, bucket: str) -> Dict[str, str]:
     try:
         response = s3.get_bucket_logging(Bucket=bucket, ExpectedBucketOwner=DEPLOYMENT_ACCOUNT_ID)
@@ -622,6 +679,7 @@ def run_checks(row: Dict[str, Any], run_id: str, members: List[Dict[str, Any]],
     region = str(row.get("bucketRegion") or DEPLOYMENT_REGION)
     s3 = _s3_client(region)
     probe_key = validation_probe_key(row, run_id)
+    canary_key = probe_key + CANARY_KEY_SUFFIX
     results: Dict[str, Dict[str, str]] = {}
 
     results[CHECK_OWNER] = check_owner_and_region(s3, bucket, region)
@@ -633,6 +691,7 @@ def run_checks(row: Dict[str, Any], run_id: str, members: List[Dict[str, Any]],
 
     may_write = all(results[check]["result"] == PASS for check in (CHECK_OWNER, CHECK_LAYOUT, CHECK_LOCATION))
     probe_attempted = False
+    canary_attempted = False
     try:
         if may_write:
             probe_attempted = True
@@ -642,7 +701,8 @@ def run_checks(row: Dict[str, Any], run_id: str, members: List[Dict[str, Any]],
         probe_present = results[CHECK_PROBE]["result"] == PASS
         results[CHECK_PREFIX_SCOPE] = (check_prefix_scope(s3, bucket, row) if results[CHECK_OWNER]["result"] == PASS
                                        else _entry(CHECK_PREFIX_SCOPE, FAIL, NOT_RUN))
-        results[CHECK_CANARY] = (check_canary(bucket, region, probe_key, run_id) if probe_present
+        canary_attempted = probe_present
+        results[CHECK_CANARY] = (check_canary(bucket, region, probe_key, run_id, canary_key) if probe_present
                                  else _entry(CHECK_CANARY, FAIL, NOT_RUN))
         eventbridge, refusal = _eventbridge_on(s3, bucket)
         if refusal is not None:
@@ -656,9 +716,13 @@ def run_checks(row: Dict[str, Any], run_id: str, members: List[Dict[str, Any]],
     finally:
         if probe_attempted and not remove_probe(s3, bucket, probe_key):
             results[CHECK_PROBE] = _entry(CHECK_PROBE, FAIL, PROBE_REMOVE)
+        # The canary's key exists only when its write was allowed (the check failed); remove it either way.
+        if canary_attempted and not remove_probe(s3, bucket, canary_key):
+            results[CHECK_PROBE] = _entry(CHECK_PROBE, FAIL, PROBE_REMOVE)
 
     results[CHECK_CORS] = check_cors(s3, bucket)
     results[CHECK_ACCESS_LOGGING] = check_access_logging(s3, bucket)
+    results[CHECK_BUCKET_POLICY] = check_bucket_policy(s3, bucket, row)
     return [results[check] for check in CHECK_ORDER]
 
 
