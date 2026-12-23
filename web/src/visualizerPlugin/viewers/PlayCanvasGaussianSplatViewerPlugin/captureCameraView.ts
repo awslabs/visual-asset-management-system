@@ -56,6 +56,12 @@ export const NEAR_PLANE_RANGE = { min: 0.0001, max: 0.1 };
 /** Pitch limit the orbit controls keep the camera within, in radians. */
 export const ORBIT_PITCH_LIMIT = Math.PI / 2 - 0.1;
 
+/**
+ * How long the viewer waits for each request the capture camera needs (the camera file, then the file's
+ * versions) before it aborts the request and frames the bounding box. The first frame waits for them.
+ */
+export const CAPTURE_VIEW_REQUEST_TIMEOUT_MS = 5000;
+
 /** The change source of a version that keeps the content of the version it was copied from. */
 const SAME_CONTENT_CHANGE_SOURCE = "fileMetadataUpdate";
 /** Metadata-only versions followed back before the content's writer is given up on. */

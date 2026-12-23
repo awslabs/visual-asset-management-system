@@ -7,8 +7,9 @@ The container writes a camera file into the viewer data of each splat file it ou
 ``{databaseId}/{file key}/preview`` in the auxiliary bucket plus the pipeline's viewer subfolder, so it needs
 the output asset's database and location, the run's output path extension, the auxiliary bucket and the
 subfolder. It records the output asset and the run's workflow execution in the file, so a viewer uses it only
-for a file the run wrote. ``vamsExecute`` reads them from the manifest (``output_viewer_data``; the execution
-from the orchestration event prefix) and passes them to
+for a file the run wrote. ``vamsExecute`` reads them from the manifest and the task body (``output_viewer_data``;
+the execution from the body's ``workflowExecutionId``, else from the orchestration event prefix) and passes
+them to
 ``openPipeline``, which forwards them in the state-machine input; ``constructPipeline`` puts them on the
 stage's ``outputViewerData`` block. An event without them writes the definition as before, and the container
 then writes no camera file. Reuses the fixtures of ``test_manifest_refactor`` and
@@ -78,6 +79,15 @@ class TestVamsExecuteResolvesTheViewerDataLocation:
     def test_a_manifest_without_an_output_target_sends_no_asset(self):
         manifest = refactor.TestVamsExecute()._manifest()
         assert self._run(manifest) == dict(EMPTY, auxBucket="aux", workflowExecutionId="E1")
+
+    def test_the_task_bodys_execution_id_is_used_as_it_is(self):
+        # The id the output step stamps on each output; the prefix is only read for a body without it
+        body = dict(refactor.TestVamsExecute()._body(), workflowExecutionId="E9")
+        assert self._run(_manifest(), body=body)["workflowExecutionId"] == "E9"
+
+    def test_a_body_without_the_execution_id_falls_back_to_the_event_prefix(self):
+        assert "workflowExecutionId" not in refactor.TestVamsExecute()._body()
+        assert self._run(_manifest())["workflowExecutionId"] == "E1"
 
     def test_a_manifest_without_an_event_prefix_sends_no_execution(self):
         manifest = _manifest()

@@ -443,9 +443,9 @@ def publish(dataset_path, code_path, output_bucket, output_prefix, output_client
 
     ``target`` (``viewer_data_target``) says where the workflow's output step lands each output and where its
     viewer data goes. Each document describes the one file whose viewer data holds it, so its ``files`` holds
-    that file's format only, and its ``output`` names the asset and execution the file is written by.
-    Returns the auxiliary keys written. Never raises: the camera file is an aid to viewing, not a run
-    output."""
+    that file's format only, and its ``output`` names the asset and execution the file is written by. Each
+    write has its own guard, so a failed write leaves the other outputs' camera files written. Returns the
+    auxiliary keys written. Never raises: the camera file is an aid to viewing, not a run output."""
     try:
         if target is None:
             log("Camera file skipped: the pipeline definition names no output asset or execution to "
@@ -514,9 +514,13 @@ def publish(dataset_path, code_path, output_bucket, output_prefix, output_client
                 continue
             body = dict(document, files={extension: document["files"][extension]},
                         output=target.output_record())
-            viewer_data_client.put_object(Bucket=target.bucket, Key=key,
-                                          Body=json.dumps(body).encode("utf-8"),
-                                          ContentType="application/json")
+            try:
+                viewer_data_client.put_object(Bucket=target.bucket, Key=key,
+                                              Body=json.dumps(body).encode("utf-8"),
+                                              ContentType="application/json")
+            except Exception as error:  # noqa: BLE001 - the other outputs' camera files are still written
+                log(f"Camera file skipped for {name}: {type(error).__name__}: {error}")
+                continue
             log(f"Wrote camera file s3://{target.bucket}/{key} for {name} ({len(body['cameras'])} cameras)")
             written.append(key)
         return written

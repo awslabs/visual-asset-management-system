@@ -16,6 +16,7 @@ import PlayCanvasPanel from "./PlayCanvasPanel";
 import { VIEWER_LAYER } from "../../core/viewerLayers";
 import { useInfoBoxClearOfPanel } from "../../core/useOverlap";
 import {
+    CAPTURE_VIEW_REQUEST_TIMEOUT_MS,
     CaptureCameraView,
     ORBIT_PITCH_LIMIT,
     contentWriterExecution,
@@ -213,13 +214,40 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
 };
 
 /**
+ * `request(signal)`, rejected and its signal aborted when it has not settled within `timeoutMs`: a slow
+ * response must not hold back the first frame.
+ */
+const withinTime = <T,>(
+    request: (signal: AbortSignal) => Promise<T>,
+    timeoutMs: number = CAPTURE_VIEW_REQUEST_TIMEOUT_MS
+): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error(`No answer within ${timeoutMs} ms`));
+        }, timeoutMs);
+        request(controller.signal).then(
+            (value) => {
+                clearTimeout(timer);
+                resolve(value);
+            },
+            (error) => {
+                clearTimeout(timer);
+                reject(error);
+            }
+        );
+    });
+
+/**
  * The starting view in the camera file the Gaussian Splatting pipeline wrote into the viewed splat's viewer
  * data, read through the auxiliary preview stream for the file's key, as the Potree viewer reads its octree;
  * `null` when there is no such file, it cannot be read, it has another schema or no map for this file's
  * format, or it was not written for the viewed version of the file, so the viewer frames the bounding box.
  * The pipeline writes the file before the workflow's output step decides whether to land the splat, so the
  * file's info names the execution that wrote the viewed version, which the camera file's `output` must
- * name (`contentWriterExecution`). Never rejects.
+ * name (`contentWriterExecution`). Each request is aborted after `CAPTURE_VIEW_REQUEST_TIMEOUT_MS`, which
+ * frames the bounding box too. Never rejects.
  */
 const loadCaptureCameraView = async (
     databaseId: string,
@@ -238,16 +266,24 @@ const loadCaptureCameraView = async (
             assetKey,
             SPLAT_CAMERA_FILE
         );
-        const authorization = await getDualAuthorizationHeader();
-        const response = await fetch(url, { headers: { Authorization: authorization } });
-        if (!response.ok) return null;
-        const document = await response.json();
-        const [found, fileInfo] = await fetchFileInfo({
-            databaseId,
-            assetId,
-            fileKey: assetKey,
-            includeVersions: true,
+        const document = await withinTime(async (signal) => {
+            const authorization = await getDualAuthorizationHeader();
+            const response = await fetch(url, {
+                headers: { Authorization: authorization },
+                signal,
+            });
+            return response.ok ? response.json() : null;
         });
+        if (!document) return null;
+        const [found, fileInfo] = await withinTime((signal) =>
+            fetchFileInfo({
+                databaseId,
+                assetId,
+                fileKey: assetKey,
+                includeVersions: true,
+                signal,
+            })
+        );
         const executionId = found
             ? contentWriterExecution(fileInfo, versionId, assetVersionId)
             : undefined;

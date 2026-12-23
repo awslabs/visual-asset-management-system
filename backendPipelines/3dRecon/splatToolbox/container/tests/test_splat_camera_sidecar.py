@@ -521,6 +521,25 @@ class TestPublish:
         assert document["cameras"][document["initialView"]["camera"]]["image"] == "frame-00003.png"
         assert document["nearPlane"] == 0.01
 
+    def test_a_failed_write_leaves_the_other_outputs_camera_files_written(self, tmp_path):
+        _write_run(tmp_path / "train", tmp_path / "code", _scene_points())
+        failing_key = "db1/asset-1/exec-1/scene.sog/preview/cameras.json"
+
+        class FailingOnce(RecordingS3):
+            def put_object(self, **kwargs):
+                if kwargs["Key"] == failing_key:
+                    raise RuntimeError("throttled")
+                super().put_object(**kwargs)
+
+        messages = []
+        viewer_data = FailingOnce()
+        written = _publish(tmp_path, _staged("scene.ply", "scene.sog", "scene.spz"), viewer_data,
+                           log=messages.append)
+        assert written == ["db1/asset-1/exec-1/scene.ply/preview/cameras.json",
+                           "db1/asset-1/exec-1/scene.spz/preview/cameras.json"]
+        assert [put["Key"] for put in viewer_data.puts] == written
+        assert any("scene.sog" in message and "throttled" in message for message in messages)
+
     def test_a_failed_write_does_not_raise(self, tmp_path):
         """The camera file is an aid to viewing: the run's outputs are already uploaded."""
         _write_run(tmp_path / "train", tmp_path / "code", _scene_points())

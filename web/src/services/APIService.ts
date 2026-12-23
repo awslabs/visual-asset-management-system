@@ -2469,6 +2469,7 @@ export async function* fetchAssetS3FilesStreaming({
  * @param {string} params.fileKey - File key/path
  * @param {boolean} params.includeVersions - If to include file version data on the response
  * @param {boolean} [params.showArchived=false] - Also find an archived asset
+ * @param {AbortSignal} [params.signal] - Aborts the request; an aborted request answers `[false, message]`
  * @returns `[true, fileInfo]` on success; `[false, message, status?]` on failure, where `status` is
  *   the HTTP status when the request itself was rejected, so a caller can tell a missing file or
  *   asset (400 "File not found.", 404) and a permission denial (403) from a request that may
@@ -2482,6 +2483,7 @@ export const fetchFileInfo = async ({
     fileKey,
     includeVersions = false,
     showArchived = false,
+    signal,
 }: any): Promise<[boolean, any, number?]> => {
     try {
         if (!databaseId || !assetId || !fileKey) {
@@ -2494,6 +2496,7 @@ export const fetchFileInfo = async ({
                 includeVersions: includeVersions ? "true" : "false",
                 ...(showArchived ? { showArchived: "true" } : {}),
             },
+            ...(signal ? { signal } : {}),
         });
 
         // Handle different response formats

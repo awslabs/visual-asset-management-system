@@ -1535,7 +1535,9 @@ another schema or has no matrix for the format. The pipeline writes the file bef
 step decides whether to land the splat, so the file's `output` names the run's output asset and workflow
 execution, and the viewer uses it only when they are the viewed file's asset and the execution that wrote
 the viewed version (`contentWriterExecution` over the file-info route's versions, following a primary-type
-change back to the version whose content it kept); otherwise it frames the bounding box.
+change back to the version whose content it kept); otherwise it frames the bounding box. The first frame
+waits for both requests, so each is aborted after `CAPTURE_VIEW_REQUEST_TIMEOUT_MS`, which frames the
+bounding box too.
 
 ---
 

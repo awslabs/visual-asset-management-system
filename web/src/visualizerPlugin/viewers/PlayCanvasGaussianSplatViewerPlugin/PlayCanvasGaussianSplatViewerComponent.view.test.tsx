@@ -14,8 +14,9 @@
  */
 
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import PlayCanvasGaussianSplatViewerComponent from "./PlayCanvasGaussianSplatViewerComponent";
+import { CAPTURE_VIEW_REQUEST_TIMEOUT_MS } from "./captureCameraView";
 
 const mockDownloadAsset = jest.fn();
 const mockFetchFileInfo = jest.fn();
@@ -211,6 +212,7 @@ describe("PlayCanvasGaussianSplatViewerComponent view", () => {
 
         expect(fetchMock).toHaveBeenCalledWith(cameraFileUrl("/run-1/scene.sog"), {
             headers: { Authorization: "Bearer t" },
+            signal: expect.any(AbortSignal),
         });
         // The execution that wrote the viewed version comes from the file's info
         expect(mockFetchFileInfo).toHaveBeenCalledWith({
@@ -218,6 +220,7 @@ describe("PlayCanvasGaussianSplatViewerComponent view", () => {
             assetId: "asset-1",
             fileKey: "/run-1/scene.sog",
             includeVersions: true,
+            signal: expect.any(AbortSignal),
         });
         // The splat itself is still downloaded as an asset file; the camera file is not.
         expect(mockDownloadAsset).toHaveBeenCalledTimes(1);
@@ -321,6 +324,45 @@ describe("PlayCanvasGaussianSplatViewerComponent view", () => {
 
             expect(entities.Camera.lookAt).toHaveBeenLastCalledWith(1, 2, 3);
             expect(entities.Camera.camera.fov).toBe(75);
+        }
+    );
+
+    it.each([["the camera file request"], ["the file-info request"]])(
+        "frames the bounding box when %s does not answer in time",
+        async (stalled) => {
+            // A request that settles only when its signal aborts, as fetch does
+            const unanswered = (signal?: AbortSignal) =>
+                new Promise((_resolve, reject) =>
+                    signal?.addEventListener("abort", () => reject(new Error("aborted")))
+                );
+            jest.useFakeTimers();
+            try {
+                if (stalled === "the camera file request") {
+                    (globalThis as any).fetch = jest.fn((_url: string, init: any) =>
+                        unanswered(init?.signal)
+                    );
+                } else {
+                    serve(SIDECAR);
+                    mockFetchFileInfo.mockImplementation(({ signal }: any) => unanswered(signal));
+                }
+                render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
+                await act(async () => {
+                    await jest.advanceTimersByTimeAsync(CAPTURE_VIEW_REQUEST_TIMEOUT_MS - 100);
+                });
+                // The first frame waits for the requests up to the time limit, and no longer
+                expect(screen.queryByTitle("Hide panel (Esc)")).toBeNull();
+                await act(async () => {
+                    await jest.advanceTimersByTimeAsync(200);
+                });
+
+                expect(screen.getByTitle("Hide panel (Esc)")).toBeTruthy();
+                expect(entities.Camera.lookAt).toHaveBeenLastCalledWith(1, 2, 3);
+                if (stalled === "the camera file request") {
+                    expect(mockFetchFileInfo).not.toHaveBeenCalled();
+                }
+            } finally {
+                jest.useRealTimers();
+            }
         }
     );
 

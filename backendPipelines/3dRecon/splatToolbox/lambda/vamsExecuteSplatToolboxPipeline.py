@@ -30,8 +30,7 @@ def workflow_execution_id_from_event_prefix(orchestration_event_prefix):
     """The workflow execution id in the orchestration event prefix
     (``<source>.execution.<executionId>.pipeline.<pipelineExecutionId>``), or ``""`` when the prefix is
     empty or unrecognized. VAMS builds every prefix from the run's workflow execution id
-    (``executionRecords.orchestration_event_prefix``), the id the output step stamps on each output it lands
-    (``changeWorkflowExecutionId``). The source may contain dots; the ids do not."""
+    (``executionRecords.orchestration_event_prefix``). The source may contain dots; the ids do not."""
     head, marker, _ = (orchestration_event_prefix or "").rpartition(".pipeline.")
     if not marker:
         return ""
@@ -39,17 +38,22 @@ def workflow_execution_id_from_event_prefix(orchestration_event_prefix):
     return execution_id if marker else ""
 
 
-def output_viewer_data(manifest):
+def output_viewer_data(manifest, data=None):
     """Where the workflow's output step lands this run's files, the auxiliary bucket and viewer subfolder
     their viewer data goes to, and the output asset and workflow execution the container records in each
-    camera file, from the manifest. constructPipeline hands them to the container, which writes the camera
-    file of each splat output into that output's viewer data. Every value is empty for a payload without a
-    manifest; the output asset's database, id and location are empty for a run whose outputs go to no
-    asset."""
+    camera file, from the manifest and the task body (``data``). constructPipeline hands them to the
+    container, which writes the camera file of each splat output into that output's viewer data.
+
+    The execution is the task body's ``workflowExecutionId``, the id the output step stamps on each output it
+    lands (``changeWorkflowExecutionId``); a body without it falls back to the id in the manifest's
+    orchestration event prefix, which VAMS builds from the same id. Every value but the execution is empty
+    for a payload without a manifest; the output asset's database, id and location are empty for a run whose
+    outputs go to no asset."""
     manifest = manifest or {}
     target = manifest.get("outputTarget") or {}
     to_asset = (target.get("locationType") or "asset") == "asset"
     event_prefix = (manifest.get("systemConfig") or {}).get("orchestrationEventPrefix", "") or ""
+    execution_id = (data or {}).get("workflowExecutionId") or ""
     return {
         "auxBucket": manifest.get("auxBucket", "") or "",
         "auxPreviewPipelineSuffix": manifest.get("auxPreviewPipelineSuffix", "") or "",
@@ -57,7 +61,8 @@ def output_viewer_data(manifest):
         "outputTargetAssetId": (target.get("assetId", "") or "") if to_asset else "",
         "outputTargetAssetRootS3Key": (target.get("assetRootS3Key", "") or "") if to_asset else "",
         "outputFileBaseExecutionPathExtension": target.get("fileBaseExecutionPathExtension", "") or "",
-        "workflowExecutionId": workflow_execution_id_from_event_prefix(event_prefix),
+        "workflowExecutionId": (execution_id if isinstance(execution_id, str) and execution_id
+                                else workflow_execution_id_from_event_prefix(event_prefix)),
     }
 
 
@@ -184,7 +189,7 @@ def lambda_handler(event, context):
             input_bucket_region=resolved['inputBucketRegion'],
             input_version_id=resolved['inputVersionId'],
             output_bucket_region=resolved['outputBucketRegion'],
-            viewer_data=output_viewer_data(manifest)
+            viewer_data=output_viewer_data(manifest, data)
         )
 
         return {
