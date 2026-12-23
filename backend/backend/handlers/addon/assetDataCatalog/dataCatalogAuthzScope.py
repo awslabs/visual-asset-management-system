@@ -447,7 +447,8 @@ def _database_scope(database_id: str, asset_ids: List[str]) -> CompileScope:
 @dataclass(frozen=True)
 class CountResult:
     """``count`` is the number of catalogued assets the caller may read that were seen; ``truncated`` is True when
-    the cap or the time budget stopped the count, so ``count`` is then a lower bound."""
+    more than the cap exist (the count found one past it and reports the cap) or the time budget stopped the
+    count, so ``count`` is then a lower bound. Exactly ``max_assets`` readable assets is not truncated."""
 
     count: int
     truncated: bool
@@ -496,7 +497,9 @@ def count_readable_cataloged_assets(claims_and_roles: Dict[str, Any], database_i
                 if decider is not None and not decider.allowed(row, asset_id):
                     continue
                 count += 1
-                if count >= max_assets:
+                # One past the cap proves that more exist than a query accepts; exactly the cap is not cut.
+                if count > max_assets:
+                    count = max_assets
                     truncated = True
                     break
             if truncated:

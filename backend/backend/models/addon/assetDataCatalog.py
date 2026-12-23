@@ -1182,6 +1182,8 @@ class DataCatalogDatabaseSchemaResponseModel(BaseModel, extra="ignore"):
     databaseId: StrictStr
     tables: conlist(DataCatalogDatabaseSchemaTableModel, max_items=65)
     catalogedAssetCount: StrictInt
+    # True only when the cap or the time budget stopped the count (it is then a lower bound); absent otherwise.
+    catalogedAssetCountTruncated: Optional[StrictBool] = None
 
 
 class DataCatalogQueryStartResponseModel(BaseModel, extra="ignore"):
