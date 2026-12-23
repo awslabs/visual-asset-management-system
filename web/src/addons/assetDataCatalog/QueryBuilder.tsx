@@ -171,6 +171,8 @@ interface BuilderProps {
     restore?: { key: number; request: DataCatalogQueryRequest };
     /** A control shown beside the table select (the panel's recent-queries menu). */
     headerActions?: React.ReactNode;
+    /** A reason from the host that greys Run (the database page's asset filter is too long). */
+    runBlockedReason?: string;
 }
 
 export default function QueryBuilder({
@@ -183,6 +185,7 @@ export default function QueryBuilder({
     running,
     restore,
     headerActions,
+    runBlockedReason,
 }: BuilderProps): JSX.Element {
     const tables = useMemo(() => withFileIndex(tablesProp), [tablesProp]);
     const { loading, failed, can } = useAllowedRoutes({
@@ -267,6 +270,7 @@ export default function QueryBuilder({
         permissionReason ??
         notDistributableReason ??
         (running ? "A query is already running." : undefined) ??
+        runBlockedReason ??
         (allIssues.length > 0 ? issueText(allIssues[0]) : undefined);
 
     const columnOptions = columnList.map((entry) => ({

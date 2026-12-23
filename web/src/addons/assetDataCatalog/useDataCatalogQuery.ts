@@ -113,7 +113,17 @@ onPresignedUrlCacheCleared(clearQueryHistory);
 
 const IDLE: DataCatalogQueryState = { phase: "idle", warnings: [], canRetry: false };
 
-export function useDataCatalogQuery(scope: Scope): {
+export function useDataCatalogQuery(
+    scope: Scope,
+    options?: {
+        /**
+         * Whether a started query is added to the session's recent queries (default true). The
+         * database page's own reads (the Assets included list) set it to false, so the user's
+         * "Recent queries" holds only what the user ran.
+         */
+        recordHistory?: boolean;
+    }
+): {
     state: DataCatalogQueryState;
     start(request: DataCatalogQueryRequest): void;
     cancel(): void;
@@ -129,6 +139,8 @@ export function useDataCatalogQuery(scope: Scope): {
     stateRef.current = state;
     const scopeRef = useRef(scope);
     scopeRef.current = scope;
+    const recordHistoryRef = useRef(true);
+    recordHistoryRef.current = options?.recordHistory !== false;
     const notifyRef = useRef(notify);
     notifyRef.current = notify;
     const controller = useRef<AbortController | null>(null);
@@ -334,7 +346,7 @@ export function useDataCatalogQuery(scope: Scope): {
                 startFailure(id, result as DataCatalogApiFailure);
                 return;
             }
-            if (userIdRef.current) {
+            if (userIdRef.current && recordHistoryRef.current) {
                 addQueryHistory(userIdRef.current, {
                     queryId: result.queryId,
                     scope: { databaseId: current.databaseId, assetId: current.assetId },

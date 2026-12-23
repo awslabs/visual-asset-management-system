@@ -86,6 +86,12 @@ export const DATABASE_DATA_CATALOG_WEB_ROUTE = "/databases/:databaseId/data-cata
 export const databasePageHref = (databaseId: string): string =>
     `#/databases/${encodeURIComponent(databaseId)}/data-catalog`;
 
+/** The href of the Data Catalog tab of an asset (the asset page's `?tab=` deep link). */
+export const assetDataCatalogTabHref = (databaseId: string, assetId: string): string =>
+    `#/databases/${encodeURIComponent(databaseId)}/assets/${encodeURIComponent(
+        assetId
+    )}?tab=assetDataCatalog`;
+
 export const REPROCESS_OUTCOME_UNKNOWN_MESSAGE =
     "The reprocess request got no reply, so a reprocess may have been queued. Refresh the status before trying again.";
 
