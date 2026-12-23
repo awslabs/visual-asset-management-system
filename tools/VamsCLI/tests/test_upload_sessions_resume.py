@@ -15,6 +15,7 @@ from vamscli.constants import (
 )
 from vamscli.utils.exceptions import (
     AuthenticationError, UploadJournalError, UploadSessionError, UploadSessionExpiredError,
+    UploadSessionNotFoundError,
 )
 from vamscli.utils.file_processor import FileInfo
 from vamscli.utils.upload_journal import UploadJournal
@@ -461,3 +462,52 @@ def test_resume_follows_the_per_file_next_token_when_over_25_parts_are_missing(e
     assert "urls" not in api.calls
     entries = [e for sel in api.selections for e in sel["files"]]
     assert len(entries) == 3 and entries[0].get("nextToken") is None and entries[1]["nextToken"] and entries[2]["nextToken"]
+
+
+# SYNC-L2: the summary reports the server's real session status, not OPEN, after the asset was removed.
+
+def _not_open_error():
+    return UploadSessionError("The upload session is not open", status_code=409, code="SESSION_NOT_OPEN")
+
+
+def test_a_session_cancelled_by_asset_removal_is_reported_with_its_status_and_reason(env):
+    api, profile, root = env
+    _write(root, "a.bin", 2500)
+    api.status = "CANCELLED"
+    api.cancelled_reason = "assetRemoved"
+    api.raise_on["urls"] = _not_open_error()
+    result = _uploader(api, profile).upload_new(_infos(root, ["a.bin"]), "db1", "a1", root)
+    assert result["session_status"] == "CANCELLED"
+    assert result["session_status_reason"] == "assetRemoved"
+    assert result["resumable"] is False and "resume_command" not in result
+    assert result["overall_success"] is False and result["failed_files"] == 1
+    assert api.calls.count("get") == 1                  # the session is read once
+    assert UploadJournal.list_states(profile.profile_dir) == []
+
+
+def test_a_session_that_can_no_longer_be_found_reads_not_found(env):
+    api, profile, root = env
+    _write(root, "a.bin", 2500)
+    api.raise_on["urls"] = UploadSessionNotFoundError("gone", status_code=404)
+    api.raise_on["get"] = UploadSessionNotFoundError("gone", status_code=404)  # the head reads 404 as well
+    result = _uploader(api, profile).upload_new(_infos(root, ["a.bin"]), "db1", "a1", root)
+    assert result["session_status"] == "NOT_FOUND"
+    assert result["session_status_reason"] == "sessionNotFound"
+    assert result["resumable"] is False
+
+
+def test_an_open_session_with_a_failed_file_still_reads_open(env, s3):
+    api, profile, root = env
+    _write(root, "a.bin", 5000)
+    s3.fail_after = 0
+    result = _uploader(api, profile).upload_new(_infos(root, ["a.bin"]), "db1", "a1", root)
+    assert result["session_status"] == "OPEN" and result["resumable"] is True
+    assert "session_status_reason" not in result
+
+
+def test_the_summary_text_names_the_status_and_reason():
+    from vamscli.utils.upload_session_cli import format_resume_lines
+    lines = format_resume_lines({"upload_session_id": "s1", "session_status": "CANCELLED",
+                                 "session_status_reason": "assetRemoved", "resumable": False})
+    assert any("s1 is CANCELLED (reason: assetRemoved)" in line for line in lines)
+    assert format_resume_lines({"upload_session_id": "s1", "session_status": "COMPLETED"}) == []

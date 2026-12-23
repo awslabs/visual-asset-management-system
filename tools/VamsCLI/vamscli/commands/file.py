@@ -698,7 +698,7 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
             
             # Upload session fields (additive)
             for extra_key in ('upload_session_id', 'session_status', 'resumable', 'resume_command',
-                              'failure_class', 'restarted_upload_session_id', 'session_note',
+                              'session_status_reason', 'failure_class', 'restarted_upload_session_id', 'session_note',
                               'upload_session_fallback', 'upload_session_fallback_reason'):
                 if extra_key in result:
                     clean_result[extra_key] = result[extra_key]
