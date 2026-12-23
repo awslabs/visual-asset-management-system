@@ -1935,8 +1935,8 @@ def list_executions(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
 ) -> results.ExecutionPage:
-    """Use to find workflow runs across all workflows and assets, newest first. For ONE asset's runs
-    use list_workflow_executions().
+    """Use to find runs across all workflows and assets, newest first. For ONE asset's runs use
+    list_workflow_executions().
 
     Equality filters: status (NEW, QUEUED, RUNNING, SUCCEEDED, FAILED, ABORTED, TIMED_OUT, SKIPPED), workflow_id,
     workflow_database_id, trigger_type ('manual', 'fileUpload', or a system value such as
@@ -1945,13 +1945,13 @@ def list_executions(
     both workflow ids name one, or a system trigger_type or group_id is given (`includeSystem`,
     `systemRunsHint`; `isSystem`).
 
-    `filterStartDate` is the applied window (90 days by default); widen it with filter_start_date /
+    `filterStartDate` is the applied window (default 90 days); widen with filter_start_date /
     filter_end_date (UTC "YYYY-MM-DDTHH:MM:SSZ"). A run is listed only if the user can read its
     workflow, inputs and the asset it wrote to.
 
-    `warnings`: rows were WITHHELD (a distinct assets cap or a work budget), `truncated`: do
-    not report a count or conclude a run does not exist; narrow the filters.
-    Also BOUNDED: pass `NextToken` as `starting_token`. `outputTypes` with "Result":
+    `warnings`: rows WITHHELD (distinct assets cap or work budget), `truncated`: do not report a
+    count or conclude a run does not exist; narrow the filters.
+    BOUNDED: pass `NextToken` as `starting_token`. `outputTypes` with "Result":
     get_execution_results() has text. Next: get_execution_details(workflowExecutionId)."""
     extra = {
         key: value
@@ -1993,7 +1993,7 @@ def list_executions(
 @mcp.tool(title="Get workflow queue status", annotations=READ)
 @tool_result
 def get_workflow_queue_status() -> Dict[str, Any]:
-    """Use to see why runs wait: per lane, runs in flight, QUEUED, caps, oldest wait."""
+    """Use to see why runs wait: per lane, in flight, QUEUED, caps, oldest wait."""
     return CLIENT.unwrap_message(CLIENT.api.get_execution_queue_status())
 
 
@@ -3264,9 +3264,9 @@ if CONFIG.enable_writes:
         [{"databaseId", "assetId"}], or metadataSourceDatabaseId for a run with NO input files ("GLOBAL"
         is REJECTED).
 
-        Relay the response's `warnings`: the run started, but its inputs are not exactly what was named.
+        Relay `warnings`: the run started, but its inputs differ from those named.
         A held perAsset/perInputFile/perInputFileVersion scope (WorkflowAlreadyRunningError) or a full
-        execution queue (WorkflowQueueFullError) refuses it. Nothing started; launch again later."""
+        queue (WorkflowQueueFullError) refuses it. Nothing started; retry later."""
         return CLIENT.unwrap_message(CLIENT.api.execute_workflow(workflow_database_id, workflow_id, body))
 
     @mcp.tool(title="Re-run execution", annotations=COMPUTE)
