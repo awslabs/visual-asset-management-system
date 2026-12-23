@@ -66,6 +66,7 @@ tools/VamsMCP/
     addon_tools/             # ADD-ON LANE (upstream-owned): one module per add-on's tools
       __init__.py            # register_addon_tools(): calls register() of each ADDON_TOOL_MODULES entry
       edh.py                 # EDH Workstations tools (see "Add-on Tools")
+      data_catalog.py        # Asset Data Catalog tools (see "Add-on Tools")
     custom_tools.py          # FORK EXTENSION POINT: register_custom_tools() (shipped as a no-op)
   evals/
     agent-scenarios.md       # agent-behaviour scenarios + pass criteria, run live before a release
@@ -131,6 +132,10 @@ tools/VamsMCP/
                              # inside it, the outcome checks, and over the remote server the
                              # user's own token on every compliance call (D201)
     addon/
+      test_data_catalog_tools.py
+                             # the Asset Data Catalog tools on a recording fake mcp: gates, tiers, requests,
+                             # the results walk (columns, warnings, resultTruncated), refusals, error fields,
+                             # descriptions, and the README, steering and docs page that name them
       test_edh_tools.py      # the EDH tools on a recording fake mcp, one Config per gate setting:
                              # payloads, the pre-flight switch of each tool, the connect tool with
                              # the writes, no desktop sign-in, and the README's EDH section
@@ -301,7 +306,8 @@ asymmetry other callers rely on):
 7. **Match the endpoint's list field.** `paginate()` normalizes results onto
    `Items`, but it reads the source list from `items_key` — which differs per
    endpoint (`Items` for databases/assets/workflows, `items` for `listFiles`,
-   `versions` for `getVersions`, `metadata` for the metadata APIs). It also
+   `versions` for `getVersions`, `metadata` for the metadata APIs, `rows` and `files` for the
+   query result APIs). It also
    unwraps the legacy `message` envelope used by tags, tag types, workflows, and
    workflow executions. Verify both against the handler's response model before
    adding a list tool; a mismatch silently returns zero items.

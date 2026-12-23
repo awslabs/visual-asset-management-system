@@ -245,7 +245,11 @@ async def test_a_timed_out_call_invites_a_retry_only_for_a_read(deployment, tmp_
 async def test_every_non_read_tool_names_a_read_tool_that_checks_its_outcome(server_with_switches):
     from vamscli import addon_constants
 
-    switches = ["AUTHPROVIDER_COGNITO", addon_constants.FEATURE_EDH_WORKSTATIONS]
+    switches = [
+        "AUTHPROVIDER_COGNITO",
+        addon_constants.FEATURE_EDH_WORKSTATIONS,
+        addon_constants.FEATURE_ASSET_DATA_CATALOG_ADDON,
+    ]
     with server_with_switches(switches, enable_writes=True, enable_destructive=True) as server:
         tools = {tool.name: tool.model_dump(by_alias=True) for tool in await server.mcp.list_tools()}
         missing = {}
