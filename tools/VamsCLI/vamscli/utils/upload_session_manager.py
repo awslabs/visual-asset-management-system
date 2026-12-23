@@ -305,6 +305,10 @@ class SessionUploader:
         self._rate_lock: Optional[asyncio.Lock] = None
         self._next_call_at = 0.0
         self._stop: Optional[_RunStopped] = None
+        # Set when an upload call answered that the session is no longer open (409 SESSION_NOT_OPEN, 404, 410)
+        self._session_closed_hint = False
+        self._status_reason: Optional[str] = None
+        self._status_read: Optional[tuple] = None
         # Run state
         self.session_id = ""
         self.database_id = ""
@@ -451,6 +455,9 @@ class SessionUploader:
                     raise
                 await asyncio.sleep(min(2 ** attempt, 15) * (0.5 + random.random() / 2))
             except UploadSessionError as error:
+                if (error.status_code in (404, 410) or (error.status_code == 409 and error.code == "SESSION_NOT_OPEN")) \
+                        and getattr(method, "__name__", "") != "get_upload_session":
+                    self._session_closed_hint = True
                 if error.status_code not in (429, 500, 502, 503, 504) or attempt >= UPLOAD_SESSION_API_RETRIES:
                     raise
                 if error.status_code in (500, 502, 504) and not error.retry_after:
@@ -734,6 +741,37 @@ class SessionUploader:
             await self._await_queued()
         return await self._finish(files, extra)
 
+    async def _real_status(self, session_status: str) -> str:
+        """Before the summary: when the run believes the session is OPEN, read it once and report what the
+        server says (CANCELLED, EXPIRED, ...) and why. A session that cannot be found reads NOT_FOUND. A read that
+        fails keeps the status the run had. The reason is kept for the result."""
+        if session_status != "OPEN" or not self.session_id:
+            return session_status
+        if self._status_read is None:
+            try:
+                head = await self._call(self.api.get_upload_session, self.session_id)
+            except UploadSessionNotFoundError:
+                self._status_read = ("NOT_FOUND", "sessionNotFound")
+            except UploadSessionExpiredError:
+                self._status_read = ("EXPIRED", "sessionExpired")
+            except Exception as error:
+                log_debug(f"Reading the session before the summary failed: {type(error).__name__}")
+                self._status_read = ("OPEN", None)
+            else:
+                status = head.get("status") or "OPEN"
+                if status == "EXPIRING":
+                    status = "EXPIRED"
+                reason = head.get("cancelledReason") or head.get("statusReason") or head.get("reason")
+                if not reason and status == "EXPIRED":
+                    reason = "sessionExpired"
+                self._status_read = (status, reason if isinstance(reason, str) else None)
+        status, reason = self._status_read
+        if status != "OPEN":
+            self._status_reason = reason
+            if self.journal:
+                self._finish_journal(status, delete=True)
+        return status
+
     async def _stopped_result(self, files: List[_SessionFile], extra: Dict[str, Any]) -> Dict[str, Any]:
         stop = self._stop
         if stop.failure_class == FAILURE_CLASS_EXPIRED:
@@ -741,6 +779,10 @@ class SessionUploader:
         for f in files:
             if f.state in ("new", "registered", "queued"):
                 f.fail("the upload stopped before this file was sent", stop.failure_class)
+        status = await self._real_status("OPEN")
+        if status != "OPEN":
+            return self._result(files, extra, session_status=status, resumable=False,
+                                failure_class=stop.failure_class)
         self._note_interrupted(stop.failure_class, str(stop.error))
         self._tell_how_to_resume(stop.failure_class)
         return self._result(files, extra, session_status="OPEN", resumable=True, failure_class=stop.failure_class)
@@ -1249,6 +1291,11 @@ class SessionUploader:
         blocking = [f for f in files if f.blocks_completion]
         session_status = "OPEN"
         resumable = False
+        if self._session_closed_hint or (blocking and not self.options.force_skip):
+            # An upload call said the session is no longer open: report the server's status, not OPEN.
+            session_status = await self._real_status("OPEN")
+            if session_status != "OPEN":
+                return self._result(files, extra, session_status=session_status, resumable=False)
         if blocking and not self.options.force_skip:
             # Files that can still be sent (a network failure, a changed file, a refused part): the session
             # stays open so the upload can be resumed.
@@ -1267,6 +1314,10 @@ class SessionUploader:
                 self._finish_journal(session_status, delete=True)
             elif session_status == "OPEN":
                 resumable = True
+        if session_status == "OPEN":
+            real = await self._real_status("OPEN")
+            if real != "OPEN":
+                session_status, resumable = real, False
         return self._result(files, extra, session_status=session_status, resumable=resumable)
 
     async def _complete_session(self, skip_failed: bool, files: List[_SessionFile]) -> str:
@@ -1411,6 +1462,8 @@ class SessionUploader:
             result["resume_command"] = resume_command_for(self.profile_name, self.session_id)
         if failure_class and failed_keys:
             result["failure_class"] = failure_class
+        if self._status_reason and session_status not in ("OPEN", "COMPLETED", "COMPLETING"):
+            result["session_status_reason"] = self._status_reason
         if session_status == "COMPLETING":
             result["session_note"] = ("The session is still being finalised. Check it with "
                                       f"`vamscli upload-session get {self.session_id}`.")

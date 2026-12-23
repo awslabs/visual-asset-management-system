@@ -117,6 +117,7 @@ class FakeSessionApi:
         self.selections: List[Dict[str, Any]] = []
         self.creates = 0
         self.known_ids = set()
+        self.cancelled_reason = None
 
     def _call(self, name: str):
         self.calls.append(name)
@@ -287,9 +288,12 @@ class FakeSessionApi:
         self._call("get")
         if session_id not in self.known_ids:
             raise UploadSessionNotFoundError("Upload session not found", status_code=404)
-        return {"uploadId": session_id, "status": self.status, "databaseId": "db1", "assetId": "a1",
+        head = {"uploadId": session_id, "status": self.status, "databaseId": "db1", "assetId": "a1",
                 "checksumAlgorithm": self.checksum or "none", "canResume": self.status == "OPEN",
                 "canAbort": self.status in ("OPEN", "COMPLETING")}
+        if self.cancelled_reason:
+            head["cancelledReason"] = self.cancelled_reason
+        return head
 
     def list_upload_session_files(self, session_id, state=None, page_size=None, next_token=None):
         self._call("list-files")

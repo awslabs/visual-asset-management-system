@@ -136,6 +136,12 @@ def format_resume_lines(result: Dict[str, Any]) -> List[str]:
             lines.append(f"  Reason class: {result['failure_class']}")
         if result.get("resume_command"):
             lines.append(f"  Continue with: {result['resume_command']}")
+    status = result.get("session_status")
+    if result.get("upload_session_id") and status and status not in ("OPEN", "COMPLETED", "COMPLETING"):
+        reason = result.get("session_status_reason")
+        lines.append("")
+        lines.append(f"The upload session {result['upload_session_id']} is {status}"
+                     + (f" (reason: {reason})." if reason else ".") + " It cannot be resumed.")
     if result.get("session_note"):
         lines.append(result["session_note"])
     return lines
