@@ -236,17 +236,17 @@ The `VAMS_MCP_TRANSPORT`, `VAMS_MCP_AUTH_CONFIG`, `VAMS_MCP_HOST`, `VAMS_MCP_POR
 
 `VAMS_MCP_TOOLSETS` selects which tools the server registers. The default, `all`, registers every tool the tiers allow. Sets combine (`consumer,edh`), and the tiers still apply inside a set: the write tools of a set are registered only with `VAMS_ENABLE_WRITES=true`.
 
-| Set          | Tools                                                                                                                                         |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `consumer`   | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs |
-| `operator`   | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, and running workflows                        |
-| `admin`      | Databases, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list and API keys                  |
-| `compliance` | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades and the compliance audit trail                     |
-| `audit`      | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop` (opt-in, see below)                       |
-| `edh`        | EDH Workstations add-on: workstations, the catalog and container jobs                                                                         |
-| `edh-admin`  | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances and settings                                                   |
-| `custom`     | The tools a fork adds                                                                                                                         |
-| `all`        | Every tool (the default)                                                                                                                      |
+| Set          | Tools                                                                                                                                                    |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `consumer`   | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs            |
+| `operator`   | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, and running workflows                                   |
+| `admin`      | Databases, asset bucket registrations, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list and API keys |
+| `compliance` | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades and the compliance audit trail                                |
+| `audit`      | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop` (opt-in, see below)                                  |
+| `edh`        | EDH Workstations add-on: workstations, the catalog and container jobs                                                                                    |
+| `edh-admin`  | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances and settings                                                              |
+| `custom`     | The tools a fork adds                                                                                                                                    |
+| `all`        | Every tool (the default)                                                                                                                                 |
 
 Each named set holds at most 100 tools with every tier and add-on on, for clients that list at most 100 tools per connection, and keeps its descriptions short enough for an agent to read at the start of every session. `vams_status` reports the selected sets in `gates.toolsets`.
 
