@@ -43,6 +43,10 @@ BATCH_JOB_DEFINITION_NAME = os.environ.get("BATCH_JOB_DEFINITION_NAME", "")
 # The Batch state of this pipeline's state machine (its CDK construct id).
 BATCH_STATE_NAME = "SplatToolboxBatchJob"
 REGISTER_DETAIL_TYPE = "pipeline.execution.register"
+# The vamsExecute fields (output_viewer_data) that say where the output step lands this run's files and
+# where their viewer data goes, forwarded to constructPipeline as they are.
+OUTPUT_VIEWER_DATA_FIELDS = ("auxBucket", "auxPreviewPipelineSuffix", "outputTargetDatabaseId",
+                             "outputTargetAssetRootS3Key", "outputFileBaseExecutionPathExtension")
 
 def abort_external_workflow(error, task_token):
     if (task_token != None and task_token != ""):
@@ -192,7 +196,10 @@ def lambda_handler(event, context):
         # The S3 version of the input the run reads (empty reads the current object).
         "inputVersionId": event.get("inputVersionId", ""),
         "outputBucketRegion": event.get("outputBucketRegion", ""),
-        "externalSfnTaskToken": external_sfn_task_token
+        "externalSfnTaskToken": external_sfn_task_token,
+        # Where the output step lands this run's files and where their viewer data goes; constructPipeline
+        # hands them to the container for its camera files. Empty from an older Lambda.
+        **{field: event.get(field, "") or "" for field in OUTPUT_VIEWER_DATA_FIELDS},
     }
 
     try:

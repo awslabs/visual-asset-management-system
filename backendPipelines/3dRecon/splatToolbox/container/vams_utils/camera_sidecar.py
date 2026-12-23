@@ -1,20 +1,23 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Training camera poses for a Splat Toolbox run, written beside its splat outputs as
-``<stem>.cameras.json``.
+"""Training camera poses for a Splat Toolbox run, written into the viewer data of each splat file the run
+outputs: ``cameras.json`` in ``{databaseId}/{file key}/preview`` in the auxiliary bucket
+(``output_locations``), the folder the auxiliary preview stream reads. As viewer data it stays out of the
+asset's file list, versions and search, starts no workflow trigger, and is deleted, moved and copied with its
+file.
 
-The poses are in the trained model's frame, the frame of ``exports/splat.ply``. ``files`` maps that
-frame onto the stored coordinates of each delivered file (``.ply``, ``.sog``, ``.spz``). Each map is
-measured by matching the file's gaussians against the model's rather than read from the export
-settings: the export chain rotates by multiples of 90 degrees, so the map is a signed axis permutation,
-and the search over all 48 of them finds it whatever rotation settings the run used. ``initialView``
-names the camera a viewer opens on and the point it looks at: the training image in which COLMAP
-triangulated the most points, weighted by how far away they are, so a blurred frame or one facing a
-nearby blank wall is not chosen. ``nearPlane`` is the near plane the model was trained with; a viewer
-that draws closer than it shows floaters training never saw from the camera they sit in front of.
+The poses are in the trained model's frame, the frame of ``exports/splat.ply``. ``files`` maps that frame
+onto the stored coordinates of the file the document describes (``.ply``, ``.sog`` or ``.spz``). The map is
+measured by matching the file's gaussians against the model's rather than read from the export settings: the
+export chain rotates by multiples of 90 degrees, so the map is a signed axis permutation, and the search over
+all 48 of them finds it whatever rotation settings the run used. ``initialView`` names the camera a viewer
+opens on and the point it looks at: the training image in which COLMAP triangulated the most points, weighted
+by how far away they are, so a blurred frame or one facing a nearby blank wall is not chosen. ``nearPlane`` is
+the near plane the model was trained with; a viewer that draws closer than it shows floaters training never
+saw from the camera they sit in front of.
 
-Best-effort: a missing input or a map that does not fit yields no file (or no entry for that format)."""
+Best-effort: a missing input, or a file whose map does not fit, gets no camera file."""
 
 import glob
 import gzip
@@ -23,12 +26,17 @@ import json
 import math
 import os
 import struct
+from typing import NamedTuple
 
 import numpy as np
+from scipy.spatial import cKDTree
 
-SIDECAR_SUFFIX = ".cameras.json"
+from vams_utils import output_locations
+
 SIDECAR_SCHEMA = "vams.splat.cameras"
 SIDECAR_VERSION = 1
+# The camera file's name in each splat file's viewer data (plus the pipeline's viewer subfolder, if any).
+CAMERA_FILE_NAME = "cameras.json"
 
 # Local export intermediates whose stored coordinates are those of the uploaded file of each extension:
 # `main.py` uploads orig.ply as the .ply, builds the .sog from sog.ply without moving any gaussian, and
@@ -59,10 +67,12 @@ _PLY_TYPES = {
     "float": "f4", "float32": "f4", "double": "f8", "float64": "f8",
 }
 _SPZ_MAGIC = 0x5053474E
+_SPZ_HEADER = struct.Struct("<IIIBBBB")
 
 
-def read_ply_positions(path):
-    """The ``x``, ``y``, ``z`` columns of a binary little-endian PLY's vertex element, as float64."""
+def _ply_vertex_layout(path):
+    """``(offset, count, dtype)`` of a binary little-endian PLY's vertex records: where they start, how many
+    there are and the layout of one. The vertex element must be the first element, as in a splat PLY."""
     with open(path, "rb") as handle:
         header = []
         while True:
@@ -73,38 +83,67 @@ def read_ply_positions(path):
             header.append(text)
             if text == "end_header":
                 break
-        if "format binary_little_endian 1.0" not in header:
-            raise ValueError("only binary little-endian PLY files are supported")
-        count, fields, in_vertex = 0, [], False
-        for text in header:
-            parts = text.split()
-            if parts[:1] == ["element"]:
-                in_vertex = parts[1] == "vertex"
-                if in_vertex:
-                    count = int(parts[2])
-            elif parts[:1] == ["property"] and in_vertex:
-                if parts[1] == "list":
-                    raise ValueError("list properties on the vertex element are not supported")
-                fields.append((parts[2], "<" + _PLY_TYPES[parts[1]]))
-        data = np.frombuffer(handle.read(count * np.dtype(fields).itemsize), dtype=np.dtype(fields),
-                             count=count)
-    return np.stack([data["x"], data["y"], data["z"]], axis=1).astype(np.float64)
+        offset = handle.tell()
+    if "format binary_little_endian 1.0" not in header:
+        raise ValueError("only binary little-endian PLY files are supported")
+    elements = [text.split() for text in header if text.split()[:1] == ["element"]]
+    if not elements or elements[0][1:2] != ["vertex"]:
+        raise ValueError("the vertex element must be the first element of the PLY")
+    fields, in_vertex = [], False
+    for text in header:
+        parts = text.split()
+        if parts[:1] == ["element"]:
+            in_vertex = parts[1] == "vertex"
+        elif parts[:1] == ["property"] and in_vertex:
+            if parts[1] == "list":
+                raise ValueError("list properties on the vertex element are not supported")
+            fields.append((parts[2], "<" + _PLY_TYPES[parts[1]]))
+    return offset, int(elements[0][2]), np.dtype(fields)
+
+
+def read_ply_positions(path, chunk_records=65536):
+    """The ``x``, ``y``, ``z`` columns of a binary little-endian PLY's vertex element, as float64.
+
+    A splat PLY carries about 60 properties per gaussian, so the vertex records are read a chunk at a time
+    into one reused buffer and only the three position columns are kept: the memory held is the positions
+    (24 bytes per gaussian) and one chunk, not the file."""
+    offset, count, dtype = _ply_vertex_layout(path)
+    positions = np.empty((count, 3), dtype=np.float64)
+    records = np.empty(min(chunk_records, count), dtype=dtype)
+    raw = records.view(np.uint8)
+    with open(path, "rb") as handle:
+        handle.seek(offset)
+        for start in range(0, count, chunk_records):
+            rows = min(chunk_records, count - start)
+            size = rows * dtype.itemsize
+            if handle.readinto(raw[:size]) != size:
+                raise ValueError("the PLY ends inside its vertex records")
+            for column, name in enumerate(("x", "y", "z")):
+                positions[start:start + rows, column] = records[name][:rows]
+    return positions
 
 
 def read_spz_positions(path):
-    """The gaussian centres of an SPZ file, as stored (before any viewer's axis convention)."""
+    """The gaussian centres of an SPZ file, as stored (before any viewer's axis convention).
+
+    The positions are the first block after the header, so only the header and that block are
+    decompressed: 9 bytes per gaussian (6 in version 1) of a record of about 60."""
     with gzip.open(path, "rb") as handle:
-        raw = handle.read()
-    magic, version, count, _sh_degree, fractional_bits, _flags, _reserved = struct.unpack_from(
-        "<IIIBBBB", raw, 0)
-    if magic != _SPZ_MAGIC:
-        raise ValueError("not an SPZ file")
+        header = handle.read(_SPZ_HEADER.size)
+        if len(header) < _SPZ_HEADER.size:
+            raise ValueError("not an SPZ file")
+        magic, version, count, _sh_degree, fractional_bits, _flags, _reserved = _SPZ_HEADER.unpack(header)
+        if magic != _SPZ_MAGIC:
+            raise ValueError("not an SPZ file")
+        size = count * (6 if version == 1 else 9)
+        raw = handle.read(size)
+    if len(raw) < size:
+        raise ValueError("the SPZ file ends inside its positions")
     if version == 1:
-        return np.frombuffer(raw, dtype="<f2", count=count * 3, offset=16).astype(
-            np.float64).reshape(count, 3)
-    packed = np.frombuffer(raw, dtype=np.uint8, count=count * 9, offset=16).reshape(
-        count, 3, 3).astype(np.int32)
-    values = packed[..., 0] | (packed[..., 1] << 8) | (packed[..., 2] << 16)
+        return np.frombuffer(raw, dtype="<f2", count=count * 3).astype(np.float64).reshape(count, 3)
+    packed = np.frombuffer(raw, dtype=np.uint8, count=count * 9).reshape(count, 3, 3)
+    values = (packed[..., 0].astype(np.int32) | (packed[..., 1].astype(np.int32) << 8)
+              | (packed[..., 2].astype(np.int32) << 16))
     values = np.where(values & 0x800000, values - 0x1000000, values)
     return values.astype(np.float64) / float(1 << fractional_bits)
 
@@ -199,26 +238,26 @@ def scene_extent(points):
     return float(np.linalg.norm(high - low))
 
 
-def signed_axis_map(model_points, file_points, sample=MATCH_SAMPLE, seed=0):
+def signed_axis_map(model_tree, model_extent, file_points, sample=MATCH_SAMPLE, seed=0):
     """The signed axis permutation ``M`` with ``file = M @ model``, or ``None`` when none fits.
 
-    Distances run from file gaussians to model gaussians, so a file that keeps only part of the model
-    (an output crop) still matches. The file's order need not follow the model's."""
-    from scipy.spatial import cKDTree
-
-    if len(model_points) == 0 or len(file_points) == 0:
+    ``model_tree`` is a KD-tree over the model's gaussian centres and ``model_extent`` their
+    ``scene_extent``, built once and shared by every format's match. Distances run from file gaussians to
+    model gaussians, so a file that keeps only part of the model (an output crop) still matches. The file's
+    order need not follow the model's."""
+    if model_tree.n == 0 or len(file_points) == 0:
         return None
     rng = np.random.default_rng(seed)
     if len(file_points) > sample:
         file_points = file_points[rng.choice(len(file_points), sample, replace=False)]
-    tree = cKDTree(model_points)
     scored = []
     for matrix in _signed_permutations():
-        distances, _ = tree.query(file_points @ matrix, k=1)  # row @ M == (M.T @ p).T, the inverse map
+        # row @ M == (M.T @ p).T, the inverse map
+        distances, _ = model_tree.query(file_points @ matrix, k=1)
         scored.append((float(np.median(distances)), matrix))
     scored.sort(key=lambda item: item[0])
     (best, matrix), (second, _) = scored[0], scored[1]
-    if best > MATCH_TOLERANCE * scene_extent(model_points) or best > MATCH_MARGIN * second:
+    if best > MATCH_TOLERANCE * model_extent or best > MATCH_MARGIN * second:
         return None
     return matrix
 
@@ -284,24 +323,19 @@ def _rounded(vector, digits=6):
     return [round(float(value), digits) for value in vector]
 
 
-def build_sidecar(transforms, model_matrix, model_points, file_points, view_scores=None):
-    """The sidecar document, or ``None`` when there is no camera or no format whose map fits.
+def build_sidecar(transforms, model_matrix, model_extent, file_maps, view_scores=None):
+    """The camera document, or ``None`` when there is no camera or no format with a map.
 
-    ``file_points`` maps an extension (``.ply``) to the gaussian centres stored in that file;
-    ``view_scores`` are the training images' ``colmap_view_scores``."""
+    ``file_maps`` maps an extension (``.ply``) to the signed axis permutation measured for that format
+    (``signed_axis_map``); ``model_extent`` is the model's ``scene_extent``; ``view_scores`` are the
+    training images' ``colmap_view_scores``."""
     cameras = training_cameras(transforms, model_matrix)
-    if not cameras:
+    if not cameras or not file_maps:
         return None
-    files = {}
-    for extension, points in sorted(file_points.items()):
-        matrix = signed_axis_map(model_points, points)
-        if matrix is not None:
-            files[extension] = {"matrix": [[int(value) for value in row] for row in matrix]}
-    if not files:
-        return None
+    files = {extension: {"matrix": [[int(value) for value in row] for row in matrix]}
+             for extension, matrix in sorted(file_maps.items())}
     depth_scale = float(np.linalg.norm(np.array(model_matrix, dtype=np.float64)[:3, 0]))
-    index, target = pick_initial_view(cameras, view_scores or {}, depth_scale,
-                                      0.25 * scene_extent(model_points))
+    index, target = pick_initial_view(cameras, view_scores or {}, depth_scale, 0.25 * model_extent)
     up = _unit(np.mean([camera["up"] for camera in cameras], axis=0))
     entries = []
     for camera in cameras:
@@ -324,22 +358,56 @@ def build_sidecar(transforms, model_matrix, model_points, file_points, view_scor
     }
 
 
-def sidecar_key(file_key):
-    """``a/b/scene.sog`` -> ``a/b/scene.cameras.json``."""
-    return os.path.splitext(file_key)[0] + SIDECAR_SUFFIX
+class ViewerDataTarget(NamedTuple):
+    """Where the workflow's output step lands this run's files and where their viewer data goes, from the
+    stage's ``outputViewerData`` block (``constructPipeline.output_viewer_data``)."""
+
+    bucket: str  # the auxiliary bucket the run's manifest names (auxBucket)
+    database_id: str  # the output asset's database (outputTarget.databaseId)
+    location: str  # the output asset's location in its bucket (outputTarget.assetRootS3Key)
+    path_extension: str  # the run's output path extension (outputTarget.fileBaseExecutionPathExtension)
+    pipeline_suffix: str  # the pipeline's viewer subfolder (auxPreviewPipelineSuffix), empty by default
+
+    def camera_file_key(self, relative_path):
+        """The auxiliary key of the camera file of the output staged at ``relative_path`` below the run's
+        output files folder, or None when the output step lands that output in no file of the asset
+        (``output_locations.output_file_key``)."""
+        file_key = output_locations.output_file_key(self.location, self.path_extension, relative_path)
+        if not file_key:
+            return None
+        return output_locations.viewer_data_key(self.database_id, file_key, self.pipeline_suffix,
+                                                CAMERA_FILE_NAME)
 
 
-def output_stems(keys, prefix):
-    """``{stem: {extension, ...}}`` for the splat files directly under ``prefix``."""
-    stems = {}
+def viewer_data_target(block):
+    """The ``ViewerDataTarget`` of a stage's ``outputViewerData`` block, or None when the block names no
+    auxiliary bucket, output database or output asset location (a definition without the block: a run
+    without a manifest, a run whose outputs go to no asset, or a definition an older Lambda wrote)."""
+    block = block if isinstance(block, dict) else {}
+    target = ViewerDataTarget(
+        bucket=str(block.get("bucketName") or ""),
+        database_id=str(block.get("databaseId") or ""),
+        location=str(block.get("assetRootS3Key") or ""),
+        path_extension=str(block.get("fileBaseExecutionPathExtension") or output_locations.NO_EXTENSION),
+        pipeline_suffix=str(block.get("pipelineSuffix") or ""),
+    )
+    if not (target.bucket and target.database_id and target.location):
+        return None
+    return target
+
+
+def splat_outputs(keys, prefix):
+    """``[(name, extension)]`` of the splat files directly under ``prefix``: each ``.ply``, ``.sog`` and
+    ``.spz`` by the name it was staged under, with its extension in lower case."""
+    outputs = []
     for key in keys:
         name = key[len(prefix):] if key.startswith(prefix) else None
         if not name or "/" in name:
             continue
-        stem, extension = os.path.splitext(name)
-        if extension.lower() in EXPORT_SOURCES:
-            stems.setdefault(stem, set()).add(extension.lower())
-    return stems
+        extension = os.path.splitext(name)[1].lower()
+        if extension in EXPORT_SOURCES:
+            outputs.append((name, extension))
+    return sorted(outputs)
 
 
 def _list_keys(s3_client, bucket, prefix):
@@ -352,11 +420,19 @@ def _list_keys(s3_client, bucket, prefix):
         kwargs["ContinuationToken"] = response["NextContinuationToken"]
 
 
-def publish(dataset_path, code_path, bucket, prefix, s3_client, log=print):
-    """Write ``<stem>.cameras.json`` beside each splat output under ``s3://bucket/prefix``.
+def publish(dataset_path, code_path, output_bucket, output_prefix, output_client, target,
+            viewer_data_client, log=print):
+    """Write a camera file into the viewer data of each splat output under
+    ``s3://output_bucket/output_prefix``.
 
-    Returns the keys written. Never raises: the camera file is an aid to viewing, not a run output."""
+    ``target`` (``viewer_data_target``) says where the workflow's output step lands each output and where its
+    viewer data goes. Each document describes the one file whose viewer data holds it, so its ``files`` holds
+    that file's format only. Returns the auxiliary keys written. Never raises: the camera file is an aid to
+    viewing, not a run output."""
     try:
+        if target is None:
+            log("Camera file skipped: the pipeline definition names no output asset to write it for")
+            return []
         exports = os.path.join(dataset_path, "exports")
         transforms_path = os.path.join(dataset_path, "transforms.json")
         model_path = os.path.join(exports, MODEL_PLY)
@@ -368,10 +444,10 @@ def publish(dataset_path, code_path, bucket, prefix, s3_client, log=print):
         if missing:
             log(f"Camera file skipped: missing {', '.join(missing)}")
             return []
-        if prefix and not prefix.endswith("/"):
-            prefix += "/"
-        stems = output_stems(_list_keys(s3_client, bucket, prefix), prefix)
-        if not stems:
+        if output_prefix and not output_prefix.endswith("/"):
+            output_prefix += "/"
+        outputs = splat_outputs(_list_keys(output_client, output_bucket, output_prefix), output_prefix)
+        if not outputs:
             log("Camera file skipped: no .ply, .sog or .spz output")
             return []
         with open(transforms_path, "r", encoding="utf-8") as handle:
@@ -385,6 +461,11 @@ def publish(dataset_path, code_path, bucket, prefix, s3_client, log=print):
         with open(dataparser_path, "r", encoding="utf-8") as handle:
             model_matrix = dataparser_matrix(json.load(handle))
         model_points = read_ply_positions(model_path)
+        if not len(model_points):
+            log("Camera file skipped: the model has no gaussians")
+            return []
+        # Built once and shared by every format's match.
+        model_tree, model_extent = cKDTree(model_points), scene_extent(model_points)
         view_scores = {}
         colmap_dir = os.path.join(dataset_path, COLMAP_MODEL)
         if os.path.exists(os.path.join(colmap_dir, "images.bin")):
@@ -392,24 +473,32 @@ def publish(dataset_path, code_path, bucket, prefix, s3_client, log=print):
                 view_scores = colmap_view_scores(colmap_dir)
             except (OSError, ValueError, struct.error) as error:
                 log(f"Camera file: COLMAP model unreadable ({error}); opening at the middle camera")
-        file_points = {}
-        for extension in sorted(set().union(*stems.values())):
+        # One format at a time, so only one file's positions are held beside the tree.
+        file_maps = {}
+        for extension in sorted({extension for _, extension in outputs}):
             source = os.path.join(exports, EXPORT_SOURCES[extension])
             if os.path.exists(source):
-                file_points[extension] = read_positions(source)
+                matrix = signed_axis_map(model_tree, model_extent, read_positions(source))
+                if matrix is not None:
+                    file_maps[extension] = matrix
+        document = build_sidecar(transforms, model_matrix, model_extent, file_maps, view_scores)
+        if document is None:
+            log("Camera file skipped: no output matched the model's gaussians")
+            return []
         written = []
-        for stem, extensions in sorted(stems.items()):
-            document = build_sidecar(transforms, model_matrix, model_points,
-                                     {ext: pts for ext, pts in file_points.items() if ext in extensions},
-                                     view_scores)
-            if document is None:
-                log(f"Camera file skipped for {stem}: no output matched the model's gaussians")
+        for name, extension in outputs:
+            if extension not in document["files"]:
+                log(f"Camera file skipped for {name}: its gaussians do not match the model's")
                 continue
-            key = f"{prefix}{stem}{SIDECAR_SUFFIX}"
-            s3_client.put_object(Bucket=bucket, Key=key, Body=json.dumps(document).encode("utf-8"),
-                                 ContentType="application/json")
-            log(f"Wrote camera file s3://{bucket}/{key} ({len(document['cameras'])} cameras, "
-                f"formats {', '.join(document['files'])})")
+            key = target.camera_file_key(name)
+            if key is None:
+                log(f"Camera file skipped for {name}: the output asset location names no key for it")
+                continue
+            body = dict(document, files={extension: document["files"][extension]})
+            viewer_data_client.put_object(Bucket=target.bucket, Key=key,
+                                          Body=json.dumps(body).encode("utf-8"),
+                                          ContentType="application/json")
+            log(f"Wrote camera file s3://{target.bucket}/{key} for {name} ({len(body['cameras'])} cameras)")
             written.append(key)
         return written
     except Exception as error:  # noqa: BLE001 - best-effort aid; the run's outputs are already uploaded

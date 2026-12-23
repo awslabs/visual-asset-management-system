@@ -3,8 +3,8 @@
     "suites": {
         "backendPipelines/3dRecon/splatToolbox/container/tests": {
             "extraRequirements": {
-                "reason": "The camera file the container writes (vams_utils/camera_sidecar.py) is computed with numpy and scipy, which the image installs (numpy==1.26.4 in its Dockerfile) and the container's requirements.txt does not list.",
-                "requirements": ["numpy==1.26.4", "scipy==1.13.1"]
+                "reason": "The camera file the container writes (vams_utils/camera_sidecar.py) is computed with numpy and scipy, which the image has and the container's requirements.txt does not list. The upstream Dockerfile (source/container/Dockerfile at the commit splatToolbox-construct.ts pins) installs numpy==1.26.4 and an unpinned scipy, first as a nerfstudio dependency and again in its own pip install line, so the image carries the scipy release current when it is built: 1.17.1 for a December 2026 build.",
+                "requirements": ["numpy==1.26.4", "scipy==1.17.1"]
             }
         },
         "backendPipelines/addon/conversion/mirisUpload/container/tests": {

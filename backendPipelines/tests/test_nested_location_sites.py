@@ -30,6 +30,10 @@ BULK_DOWNLOAD = re.compile(r'"sync"|s3 sync|--recursive')
 REVIEWED = {
     "multi/rapidPipelineEKS/lambda/consolidated_handler.py":
         "lists the execution's run-job records in the auxiliary bucket, not an asset's location",
+    "3dRecon/splatToolbox/container/vams_utils/camera_sidecar.py":
+        "lists the run's own output files folder in the run bucket, not an asset's location; the output "
+        "asset's location it reads only names the key the output step gives each output, which a nested "
+        "asset's location refuses at the output step",
 }
 
 
