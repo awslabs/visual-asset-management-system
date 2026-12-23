@@ -385,6 +385,13 @@ API_EXECUTE_WORKFLOW = ApiRoute(
 API_WORKFLOW_EXECUTIONS_GLOBAL = ApiRoute(
     "/workflows/executions", (GET,), "workflows"
 )
+# Workflow execution queue status (app.workflows.executionQueue): per lane, the runs in flight, the runs
+# waiting and the age of the oldest one, and the caps. Aggregate figures only: no execution id, workflow or
+# asset is named, so it reveals nothing about runs the caller cannot read. Advisory: the API still decides
+# every launch. With the queue off it answers enabled false and no figures.
+API_WORKFLOW_EXECUTIONS_QUEUE = ApiRoute(
+    "/workflows/executions/queue", (GET,), "workflows"
+)
 # Execution-keyed abort. Executions may span files across multiple assets, so the abort
 # is keyed on the execution id rather than scoped under a single asset path. DELETE is
 # the abort action on the execution resource. An optional ?groupId= aborts every active
@@ -437,6 +444,7 @@ WORKFLOW_ROUTES: Tuple[ApiRoute, ...] = (
     API_WORKFLOW_EXECUTIONS,
     API_WORKFLOW_EXECUTIONS_BY_WORKFLOW,
     API_WORKFLOW_EXECUTIONS_GLOBAL,
+    API_WORKFLOW_EXECUTIONS_QUEUE,
     API_EXECUTE_WORKFLOW,
     API_WORKFLOW_EXECUTION,
     API_WORKFLOW_EXECUTION_DETAILS,
