@@ -381,9 +381,14 @@ describe.each(ALL_TEMPLATES)("switch on (%s)", (name: TemplateName) => {
         );
         expect(invoke).toHaveLength(1);
         expect(actionsOf(invoke[0])).toEqual(["lambda:InvokeFunction"]);
-        expect(resolveReference(s, service.stack, invoke[0].Resource)?.logicalId).toBe(
-            rules.logicalId
-        );
+        // CDK merges the invoke of the validation function (#1735 validation, its own test) into the
+        // same statement: exactly these two functions.
+        const targets = ([] as unknown[])
+            .concat(invoke[0].Resource)
+            .map((target) => resolveReference(s, service.stack, target)?.logicalId);
+        expect(targets).toHaveLength(2);
+        expect(targets).toContain(rules.logicalId);
+        expect(targets).toContainEqual(expect.stringMatching(/^bucketValidation[0-9A-F]{8}$/));
     });
 
     test("createAsset sends to the run-time created queue", () => {

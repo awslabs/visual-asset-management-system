@@ -12,6 +12,7 @@ import { storageResources } from "../storage/storageBuilder-nestedStack";
 import { buildAuditLogService, AUDIT_LOG_ROUTES } from "../../lambdaBuilder/auditFunctions";
 import {
     buildBucketService,
+    buildBucketValidationFunction,
     BUCKET_REGISTRATION_ROUTES,
 } from "../../lambdaBuilder/bucketFunctions";
 import { RouteRegistry, attachFunctionToApi } from "./apiRouteRegistry";
@@ -82,13 +83,22 @@ export class ApiBuilder3NestedStack extends NestedStack {
         }
 
         if (props.runtimeBucketsEnabled) {
+            // The validation function the routes start (and its canary role) sits beside them: the
+            // canary's trust names this function's role.
+            const { validationFunction } = buildBucketValidationFunction(
+                this,
+                lambdaCommonBaseLayer,
+                storageResources,
+                config
+            );
             const bucketService = buildBucketService(
                 this,
                 lambdaCommonBaseLayer,
                 storageResources,
                 config,
                 vpc,
-                subnets
+                subnets,
+                validationFunction
             );
             for (const route of BUCKET_REGISTRATION_ROUTES) {
                 attachFunctionToApi(this, bucketService, {

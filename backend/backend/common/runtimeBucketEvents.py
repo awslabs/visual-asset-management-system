@@ -28,12 +28,18 @@
 * `request_rules_reconcile`: the asynchronous invoke of the rules reconcile function after a status change
   of a run-time registration. A failed invoke is logged and returned, never raised: the hourly run of the
   reconcile catches up.
+* `request_validation`: the asynchronous invoke of the validation function for a requested run (the copy
+  engine's and the reconcile's pattern: the name resolved through the resource names, an environment
+  variable overriding it). A failed invoke is returned; the route marks the run failed.
+* `vams_owned_bucket_names` / `is_vams_owned_bucket`: the buckets VAMS keeps other data in (auxiliary,
+  artefacts, access logs, the web app's bucket and its access logs, the CDK bootstrap buckets), which the
+  register route and the validation's `location` check refuse.
 """
 
 import json
 import os
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from common.assetLocations import normalize_base_prefix
 from common.resourceNames import ResourceParamKey
@@ -75,6 +81,83 @@ RULES_FUNCTION_RESOURCE_KEY = ResourceParamKey("lambdaFunctions/runtimeBucketRul
 ENV_RUNTIME_CREATED_QUEUE_URL = "RUNTIME_BUCKET_SYNC_CREATED_QUEUE_URL"
 RUNTIME_CREATED_QUEUE_RESOURCE_KEY = ResourceParamKey("sqsQueues/runtimeBucketSyncCreated",
                                                       (ENV_RUNTIME_CREATED_QUEUE_URL,))
+
+# The validation function (handlers/buckets/bucketValidation.py), invoked asynchronously by the bucket
+# routes for each requested run (the payload names the registration and the run, nothing else).
+ENV_VALIDATION_FUNCTION_NAME = "BUCKET_VALIDATION_FUNCTION_NAME"
+VALIDATION_FUNCTION_RESOURCE_KEY = ResourceParamKey("lambdaFunctions/bucketValidation",
+                                                    (ENV_VALIDATION_FUNCTION_NAME,))
+# The name of the deployment's access-log bucket (storage stack), set on the functions that refuse it.
+ENV_ACCESS_LOGS_BUCKET_NAME = "VAMS_ACCESS_LOGS_BUCKET_NAME"
+# Bucket names that start with this are the CDK bootstrap buckets (assets and staging).
+CDK_BUCKET_NAME_PREFIX = "cdk-"
+
+
+def validation_probe_key(row: Optional[Dict[str, Any]], run_id: str) -> str:
+    """The key a validation run writes its test object to: `{prefix}.vams-validation/{runId}`."""
+    return normalize_base_prefix((row or {}).get("baseAssetsPrefix")) + VALIDATION_PROBE_FOLDER + "/" + run_id
+
+
+def vams_owned_bucket_names(logger=None) -> Tuple[List[str], bool]:
+    """The buckets this deployment keeps other data in, which can never be registered as asset buckets:
+    the auxiliary and artefacts buckets (resource names), the access-log bucket (its name in the
+    environment), and the web app's bucket and its access-log bucket (deploy-time values the web stack
+    publishes with run-time registration on; a deployment with no web app has neither). Returns the names
+    and whether every lookup answered: a lookup that failed for any reason but an unpublished web value
+    leaves the list incomplete. Names only, never logged."""
+    from common.deployTimeValues import DeployTimeKeys, resolve
+    from common.resourceNames import ResourceKeys, get_resource_name
+
+    names: List[str] = []
+    complete = True
+    for key in (ResourceKeys.ASSET_AUXILIARY_BUCKET, ResourceKeys.ARTEFACTS_BUCKET):
+        try:
+            names.append(str(get_resource_name(key) or ""))
+        except Exception as error:
+            complete = False
+            if logger:
+                logger.warning(f"A VAMS bucket name could not be resolved ({type(error).__name__})")
+    access_logs = os.environ.get(ENV_ACCESS_LOGS_BUCKET_NAME, "").strip()
+    if access_logs:
+        names.append(access_logs)
+    else:
+        complete = False
+        if logger:
+            logger.warning(f"{ENV_ACCESS_LOGS_BUCKET_NAME} is not set")
+    for key in (DeployTimeKeys.WEB_BUCKET_NAME, DeployTimeKeys.WEB_ACCESS_LOGS_BUCKET_NAME):
+        try:
+            names.append(str(resolve(key) or ""))
+        except KeyError:
+            continue
+        except Exception as error:
+            complete = False
+            if logger:
+                logger.warning(f"A VAMS web bucket name could not be resolved ({type(error).__name__})")
+    return [name for name in names if name], complete
+
+
+def is_vams_owned_bucket(bucket_name: str, owned_names: List[str]) -> bool:
+    """Whether a bucket is one this deployment (or the CDK bootstrap) owns for other data."""
+    name = str(bucket_name or "")
+    return name.startswith(CDK_BUCKET_NAME_PREFIX) or name in owned_names
+
+
+def request_validation(lambda_client, function_name: str, bucket_id: str, run_id: str, logger=None) -> bool:
+    """Start a validation run (an asynchronous invoke of the validation function with the registration's
+    bucketId and the run id). Returns whether Lambda accepted it; a missing name or a failed invoke is
+    logged and answered False, never raised."""
+    if not function_name:
+        if logger:
+            logger.warning("No validation function name; the run cannot start")
+        return False
+    try:
+        lambda_client.invoke(FunctionName=function_name, InvocationType="Event",
+                             Payload=json.dumps({"bucketId": str(bucket_id), "runId": str(run_id)}).encode("utf-8"))
+        return True
+    except Exception as error:
+        if logger:
+            logger.warning(f"The validation run could not be started ({type(error).__name__})")
+        return False
 
 
 def validation_probe_run_id(row: Optional[Dict[str, Any]], object_key: str) -> Optional[str]:

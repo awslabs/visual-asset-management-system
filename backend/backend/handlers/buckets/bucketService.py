@@ -67,7 +67,14 @@ from common.bucketRegistrations import (
 from common.dynamodb import database_authorization_object, query_all_items
 from common.eventLogSummary import event_log_summary
 from common.pagingToken import bind_request
-from common.runtimeBucketEvents import RULES_FUNCTION_RESOURCE_KEY, request_rules_reconcile
+from common.runtimeBucketEvents import (
+    RULES_FUNCTION_RESOURCE_KEY,
+    VALIDATION_FUNCTION_RESOURCE_KEY,
+    is_vams_owned_bucket,
+    request_rules_reconcile,
+    request_validation,
+    vams_owned_bucket_names,
+)
 from customLogging.auditLogging import audited_handler, log_action
 from customLogging.logger import safeLogger
 from handlers.auth import request_to_claims
@@ -132,6 +139,10 @@ VALIDATION_VALID_FOR = timedelta(hours=24)
 VALIDATION_RUN_WINDOW = timedelta(minutes=15)
 VALIDATION_RUNNING = "running"
 VALIDATION_PASSED = "passed"
+VALIDATION_FAILED = "failed"
+# The one check a run that Lambda did not accept carries (a fixed reason, like every check's).
+VALIDATION_NOT_STARTED_CHECK = {"check": "start", "result": "fail",
+                                "reason": "The validation could not be started; try again"}
 
 # The fixed answers. None of them names another registration, a policy or bucket content.
 MSG_NOT_FOUND = "Bucket not found"
@@ -221,14 +232,10 @@ def _allowed_regions() -> Tuple[str, ...]:
 
 
 def _reserved_bucket_names() -> List[str]:
-    """The buckets VAMS keeps other data in (auxiliary previews, pipeline artefacts)."""
-    names = []
-    for key in (ResourceKeys.ASSET_AUXILIARY_BUCKET, ResourceKeys.ARTEFACTS_BUCKET):
-        try:
-            names.append(str(get_resource_name(key)))
-        except Exception:
-            logger.warning("Could not resolve a VAMS bucket name; it is not checked")
-    return [name for name in names if name]
+    """The buckets VAMS keeps other data in (auxiliary previews, pipeline artefacts, access logs, the web
+    app and its access logs; common.runtimeBucketEvents.vams_owned_bucket_names). A name that cannot be
+    resolved is logged and not checked here; the validation's `location` check fails on it instead."""
+    return vams_owned_bucket_names(logger)[0]
 
 
 def _kms_key_allowed(key_arn: str, bucket_region: str) -> bool:
@@ -398,7 +405,7 @@ def register_bucket(event, enforcer, claims_and_roles):
 
     if request.bucketRegion not in _allowed_regions():
         raise BucketRefusal(MSG_REGION)
-    if request.bucketName.startswith("cdk-") or request.bucketName in _reserved_bucket_names():
+    if is_vams_owned_bucket(request.bucketName, _reserved_bucket_names()):
         raise BucketRefusal(MSG_VAMS_BUCKET)
     if request.bucketKmsKeyArn and not _kms_key_allowed(request.bucketKmsKeyArn, request.bucketRegion):
         raise BucketRefusal(MSG_KMS)
@@ -783,12 +790,47 @@ def delete_bucket(event, enforcer, claims_and_roles):
                                                   action=action).dict())
 
 
-def request_validation_run(row: Dict[str, Any], run_id: str, user_id: str, at: str) -> None:
+def _validation_function_name() -> str:
+    """The validation function's name (common.resourceNames; the BUCKET_VALIDATION_FUNCTION_NAME
+    environment variable the deployment sets overrides it), or '' when it cannot be resolved."""
+    try:
+        return str(get_resource_name(VALIDATION_FUNCTION_RESOURCE_KEY) or "")
+    except Exception as error:
+        logger.warning(f"The validation function name could not be resolved ({type(error).__name__})")
+        return ""
+
+
+def _runtime_members(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [member for member in _group_of(row)
+            if registration_source(member) == SOURCE_RUNTIME and not is_retired(member)]
+
+
+def _mark_run_not_started(members: List[Dict[str, Any]], run_id: str) -> None:
+    """A run Lambda did not accept: `failed`, with one fixed reason, on every row whose current run it
+    still is (a newer run is left alone)."""
+    finished = _now()
+    for member in members:
+        try:
+            buckets_table.update_item(
+                Key={"bucketId": member["bucketId"], SORT_KEY: member[SORT_KEY]},
+                UpdateExpression="SET #v.#state = :state, #v.#finishedAt = :finished, #v.#checks = :checks",
+                ConditionExpression="#v.#runId = :runId",
+                ExpressionAttributeNames={"#v": "validation", "#state": "state", "#finishedAt": "finishedAt",
+                                          "#checks": "checks", "#runId": "runId"},
+                ExpressionAttributeValues={":state": VALIDATION_FAILED, ":finished": finished,
+                                           ":checks": [VALIDATION_NOT_STARTED_CHECK], ":runId": run_id},
+            )
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                logger.warning(f"A run that did not start could not be marked failed ({type(error).__name__})")
+
+
+def request_validation_run(row: Dict[str, Any], run_id: str, user_id: str, at: str) -> bool:
     """Record a requested validation run on every run-time row of the location (`validation.state`
-    `running`, the settings it checks). The validation function picks up the run and writes the result."""
-    for member in _group_of(row):
-        if registration_source(member) != SOURCE_RUNTIME or is_retired(member):
-            continue
+    `running`, the settings it checks), then start the validation function for it (an asynchronous
+    invoke). Returns whether the run started; one that did not is marked `failed` with a fixed reason."""
+    members = _runtime_members(row)
+    for member in members:
         buckets_table.update_item(
             Key={"bucketId": member["bucketId"], SORT_KEY: member[SORT_KEY]},
             UpdateExpression="SET validation = :validation",
@@ -797,6 +839,10 @@ def request_validation_run(row: Dict[str, Any], run_id: str, user_id: str, at: s
                 "runId": run_id, "state": VALIDATION_RUNNING, "startedAt": at, "requestedBy": user_id,
                 "settingsHash": validation_settings_hash(member), "checks": []}},
         )
+    started = request_validation(lambda_client, _validation_function_name(), row["bucketId"], run_id, logger)
+    if not started:
+        _mark_run_not_started(members, run_id)
+    return started
 
 
 def validate_bucket(event, enforcer, claims_and_roles):
@@ -815,15 +861,18 @@ def validate_bucket(event, enforcer, claims_and_roles):
             pass
     run_id = str(uuid.uuid4())
     try:
-        request_validation_run(row, run_id, _user_id(claims_and_roles), _now())
+        started = request_validation_run(row, run_id, _user_id(claims_and_roles), _now())
     except ClientError as error:
         if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
             raise BucketRefusal(MSG_CHANGED, status_code=409)
         raise
     log_action(event, "bucketValidate", entity_type="bucket", entity_id=row["bucketId"],
-               details={"runId": run_id})
+               details={"runId": run_id, "started": started})
+    # 202 either way: the run's result (here `failed`, with the reason the run did not start) is read with
+    # GET /buckets/{bucketId}.
     return success(status_code=202, body=ValidateBucketResponseModel(
-        message="Validation requested", bucketId=row["bucketId"], runId=run_id).dict())
+        message="Validation requested" if started else "Validation could not start; try again",
+        bucketId=row["bucketId"], runId=run_id).dict())
 
 
 #######################

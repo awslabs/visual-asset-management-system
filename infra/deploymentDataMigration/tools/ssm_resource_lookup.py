@@ -133,6 +133,7 @@ class ResourceParamKeys:
     LARGE_OBJECT_COPY_ENGINE_FUNCTION = "lambdaFunctions/largeObjectCopyEngine"
     # Published only when app.assetBuckets.runtimeRegistration.enabled is true
     RUNTIME_BUCKET_RULES_FUNCTION = "lambdaFunctions/runtimeBucketRules"
+    BUCKET_VALIDATION_FUNCTION = "lambdaFunctions/bucketValidation"
 
     # Integration surface resolved by externally owned pipeline bridge stacks
     INTEGRATION_ORCHESTRATION_BUS_ARN = "integration/orchestrationBusArn"
@@ -144,6 +145,9 @@ class ResourceParamKeys:
     OPENSEARCH_ASSET_INDEX_NAME = "openSearch/assetIndexName"
     OPENSEARCH_FILE_INDEX_NAME = "openSearch/fileIndexName"
     WEB_DEPLOYED_URL = "web/deployedUrl"
+    # Published only when app.assetBuckets.runtimeRegistration.enabled is true
+    WEB_BUCKET_NAME = "web/bucketName"
+    WEB_ACCESS_LOGS_BUCKET_NAME = "web/accessLogsBucketName"
     LOCATION_API_KEY_ARN = "location/apiKeyArn"  # pragma: allowlist secret - constant, a parameter name, not a value
 
 

@@ -13,13 +13,16 @@ import { Duration, Stack } from "aws-cdk-lib";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
+import * as ssm from "aws-cdk-lib/aws-ssm";
 import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     globalLambdaEnvironmentsAndPermissions,
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
+    tagRuntimeBucketAccess,
 } from "../helper/security";
 import * as Config from "../../config/config";
+import { RESOURCE_PARAM_KEYS } from "../../common/resourceParamKeys";
 
 /**
  * The routes the bucket registration service serves (backend common/apiRoutes.py BUCKET_ROUTES, one
@@ -79,7 +82,8 @@ export function buildBucketService(
     storageResources: storageResources,
     config: Config.Config,
     vpc: ec2.IVpc,
-    subnets: ec2.ISubnet[]
+    subnets: ec2.ISubnet[],
+    validationFunction?: lambda.IFunction
 ): lambda.Function {
     const name = "bucketService";
     const fun = new lambda.Function(scope, name, {
@@ -120,11 +124,146 @@ export function buildBucketService(
         );
     }
 
+    // The register route refuses the deployment's access-log bucket (its name; the auxiliary,
+    // artefacts and web buckets are resolved from the resource names at run time).
+    fun.addEnvironment(
+        VAMS_ACCESS_LOGS_BUCKET_ENV,
+        storageResources.s3.accessLogsBucket.bucketName
+    );
+
+    // A validation request starts the validation function: an asynchronous invoke of that one function.
+    if (validationFunction) {
+        fun.addEnvironment(BUCKET_VALIDATION_FUNCTION_ENV, validationFunction.functionName);
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                actions: ["lambda:InvokeFunction"],
+                resources: [validationFunction.functionArn],
+            })
+        );
+    }
+
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     return fun;
+}
+
+/** The variable that names the validation function to the bucket routes (backend
+ * common/runtimeBucketEvents.ENV_VALIDATION_FUNCTION_NAME). */
+export const BUCKET_VALIDATION_FUNCTION_ENV = "BUCKET_VALIDATION_FUNCTION_NAME";
+/** The variable that names the deployment's access-log bucket (backend
+ * common/runtimeBucketEvents.ENV_ACCESS_LOGS_BUCKET_NAME). */
+export const VAMS_ACCESS_LOGS_BUCKET_ENV = "VAMS_ACCESS_LOGS_BUCKET_NAME";
+/** The variable that names the canary role to the validation function. */
+export const BUCKET_VALIDATION_CANARY_ROLE_ENV = "BUCKET_VALIDATION_CANARY_ROLE_ARN";
+
+/**
+ * The S3 asset buckets table read actions of the validation function: the registration and the rows of
+ * its bucket (the bucket name index included). Its one write is a separate statement limited to the
+ * attributes a run sets.
+ */
+export const BUCKET_VALIDATION_TABLE_READ_ACTIONS = ["dynamodb:GetItem", "dynamodb:Query"];
+/** The attributes the validation function's UpdateItem may name: the table key and what a run writes. */
+export const BUCKET_VALIDATION_WRITE_ATTRIBUTES = [
+    "bucketId",
+    "bucketName:baseAssetsPrefix",
+    "validation",
+    "isVersioningEnabled",
+];
+
+/** The most validation runs at a time (an internally invoked function). */
+export const BUCKET_VALIDATION_CONCURRENCY = 2;
+
+export interface BucketValidationResources {
+    validationFunction: lambda.Function;
+    canaryRole: iam.Role;
+}
+
+/**
+ * The validation function of buckets registered at run time (`handlers/buckets/bucketValidation.py`,
+ * ApiBuilder3, next to the bucket routes that start it; built only when
+ * app.assetBuckets.runtimeRegistration.enabled is true), and its canary role.
+ *
+ * - 15-minute timeout (the run waits up to 90 seconds for the test object's event); reserved concurrency
+ *   2; an asynchronous invoke is not retried (a run that fails is written `failed` and the user requests
+ *   another) and a queued one is dropped after 15 minutes (the routes allow a new request by then).
+ * - No Amazon S3 statement: the function reaches a bucket only through the bucket policy that admits the
+ *   deployment's access tags (read and write, on its role) and its role ARN (the bucket inspect actions).
+ * - The canary role has no permission policy and none of the access tags, and only this function's role
+ *   may assume it (`sts:AssumeRole` on that one role ARN). An allow for it can only come from a bucket or
+ *   key policy that admits every principal of the account, which the `canaryDenied` check reports.
+ * - The table: `GetItem` and `Query` (the table and its indexes), and `UpdateItem` limited by
+ *   `dynamodb:Attributes` to the key and the attributes a run writes.
+ * - Outside the VPC, as the rules reconcile: it calls Amazon S3 in every Region of
+ *   app.assetBuckets.runtimeRegistration.regions, and AWS STS.
+ * - Its name is published under the resource-name prefix (`lambdaFunctions/bucketValidation`); the
+ *   bucket routes also get it as an environment variable.
+ */
+export function buildBucketValidationFunction(
+    scope: Construct,
+    lambdaCommonBaseLayer: LayerVersion,
+    storageResources: storageResources,
+    config: Config.Config
+): BucketValidationResources {
+    const fun = new lambda.Function(scope, "bucketValidation", {
+        code: lambda.Code.fromAsset(path.join(__dirname, `../../../backend/backend`)),
+        handler: "handlers.buckets.bucketValidation.lambda_handler",
+        runtime: LAMBDA_PYTHON_RUNTIME,
+        layers: [lambdaCommonBaseLayer],
+        timeout: Duration.minutes(15),
+        memorySize: Config.LAMBDA_MEMORY_SIZE,
+        reservedConcurrentExecutions: BUCKET_VALIDATION_CONCURRENCY,
+        environment: {
+            DEPLOYMENT_ACCOUNT_ID: Stack.of(scope).account,
+            [VAMS_ACCESS_LOGS_BUCKET_ENV]: storageResources.s3.accessLogsBucket.bucketName,
+        },
+    });
+    fun.configureAsyncInvoke({ retryAttempts: 0, maxEventAge: Duration.minutes(15) });
+
+    const canaryRole = new iam.Role(scope, "bucketValidationCanaryRole", {
+        assumedBy: new iam.ArnPrincipal(fun.role!.roleArn),
+        description:
+            "VAMS bucket validation canary: no permissions and no access tags; a read it is allowed " +
+            "shows a bucket or key policy that admits every principal of the account",
+    });
+    fun.addEnvironment(BUCKET_VALIDATION_CANARY_ROLE_ENV, canaryRole.roleArn);
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            actions: ["sts:AssumeRole"],
+            resources: [canaryRole.roleArn],
+        })
+    );
+
+    const table = storageResources.dynamo.s3AssetBucketsStorageTable;
+    table.grant(fun, ...BUCKET_VALIDATION_TABLE_READ_ACTIONS);
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            actions: ["dynamodb:UpdateItem"],
+            resources: [table.tableArn],
+            conditions: {
+                "ForAllValues:StringEquals": {
+                    "dynamodb:Attributes": BUCKET_VALIDATION_WRITE_ATTRIBUTES,
+                },
+                StringEqualsIfExists: { "dynamodb:ReturnValues": "NONE" },
+            },
+        })
+    );
+
+    // The test object and every bucket check go through the bucket policy that admits these tags (and
+    // the role ARN for the inspect actions).
+    tagRuntimeBucketAccess(fun.role, "readWrite", config);
+
+    new ssm.StringParameter(scope, "ResourceNameParamBucketValidation", {
+        parameterName: `${config.resourceNamesSSMParamPrefix}/${RESOURCE_PARAM_KEYS.lambdaFunctions.bucketValidation}`,
+        stringValue: fun.functionName,
+    });
+
+    kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
+    setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    globalLambdaEnvironmentsAndPermissions(fun, config);
+    suppressCdkNagLambda(fun);
+    return { validationFunction: fun, canaryRole };
 }
 
 /** The variable that names the rules reconcile function to its callers (backend

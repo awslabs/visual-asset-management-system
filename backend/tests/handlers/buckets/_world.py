@@ -86,6 +86,10 @@ def world(service, enforcer: RuleEnforcer, regions: Tuple[str, ...] = (), max_co
             patch.object(service, "RUNTIME_BUCKET_REGIONS", tuple(regions)),
             patch.object(service, "RUNTIME_BUCKET_MAX_COUNT", max_count),
             patch.object(service, "_reserved_bucket_names", lambda: ["vams-auxiliary-bucket"]),
+            # A requested validation run starts (the invoke of the validation function is accepted);
+            # tests of the start itself patch it back. create=True: the routes before the invoke had none.
+            patch.object(service, "request_validation", MagicMock(name="request_validation", return_value=True),
+                         create=True),
         ]
         for active in patches:
             active.start()

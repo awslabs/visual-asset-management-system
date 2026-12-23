@@ -113,6 +113,11 @@ export const RESOURCE_PARAM_KEYS = {
         // routes through the backend resource-name resolver (backend common/runtimeBucketEvents.py
         // RULES_FUNCTION_RESOURCE_KEY), whose callers also get it as an environment variable.
         runtimeBucketRules: "lambdaFunctions/runtimeBucketRules",
+        // The validation function of buckets registered at run time (#1735), published by ApiBuilder3
+        // only when app.assetBuckets.runtimeRegistration.enabled is true; resolved by the bucket routes
+        // through the backend resource-name resolver (backend common/runtimeBucketEvents.py
+        // VALIDATION_FUNCTION_RESOURCE_KEY), which also get it as an environment variable.
+        bucketValidation: "lambdaFunctions/bucketValidation",
     },
     // Integration surface an externally owned pipeline bridge stack resolves at deploy time
     integration: {
@@ -143,6 +148,11 @@ export const RESOURCE_PARAM_KEYS = {
     },
     web: {
         deployedUrl: "web/deployedUrl",
+        // The web app's bucket and its access-log bucket, published by StaticWeb only when
+        // app.assetBuckets.runtimeRegistration.enabled is true: the bucket routes and the validation
+        // refuse to register them (backend common/runtimeBucketEvents.py vams_owned_bucket_names).
+        bucketName: "web/bucketName",
+        accessLogsBucketName: "web/accessLogsBucketName",
     },
     location: {
         apiKeyArn: "location/apiKeyArn", // pragma: allowlist secret - constant, a parameter name, not a value

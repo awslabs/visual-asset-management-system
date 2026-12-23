@@ -594,6 +594,9 @@ CORE_AUDIT_SYSTEM_ACTIONS: Tuple[SystemAction, ...] = (
     # A deployment whose configuration names the location of a run-time bucket registration takes it over:
     # the registration keeps its bucketId and becomes a configuration row (the asset buckets table populator).
     SystemAction("handlers.buckets.crPopulateS3AssetBucketsTable", spec("bucketAdoptedByDeployment", "bucket")),
+    # The validation run of a run-time bucket registration (POST /buckets/{bucketId}/validate starts it
+    # asynchronously): its result, on behalf of the user who requested it.
+    SystemAction("handlers.buckets.bucketValidation", spec("bucketValidationRun", "bucket")),
     SystemAction("handlers.osVectorSearch.vectorReindexer", spec("searchReindex", "system")),
     SystemAction("handlers.workflows.sfn.processWorkflowExecutionOutput", spec("workflowOutputIngest", "execution")),
     SystemAction("handlers.workflows.sfn.processWorkflowExecutionOutput", spec("workflowExecutionEnd", "execution")),

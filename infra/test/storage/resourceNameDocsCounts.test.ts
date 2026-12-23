@@ -39,16 +39,24 @@ const S3 = size(RESOURCE_PARAM_KEYS.s3Buckets);
 const LOGS = size(RESOURCE_PARAM_KEYS.cloudwatchLogGroups);
 const LAMBDAS = size(RESOURCE_PARAM_KEYS.lambdaFunctions);
 // Published only with a switch the shipped configuration leaves off, so not in its total: the rules
-// reconcile of buckets registered at run time (app.assetBuckets.runtimeRegistration.enabled, #1735).
-const LAMBDAS_SWITCH_GATED = [RESOURCE_PARAM_KEYS.lambdaFunctions.runtimeBucketRules].length;
+// reconcile and the validation function of buckets registered at run time, and the web app's bucket
+// names the bucket routes refuse (app.assetBuckets.runtimeRegistration.enabled, #1735).
+const LAMBDAS_SWITCH_GATED = [
+    RESOURCE_PARAM_KEYS.lambdaFunctions.runtimeBucketRules,
+    RESOURCE_PARAM_KEYS.lambdaFunctions.bucketValidation,
+].length;
 const LAMBDAS_SHIPPED = LAMBDAS - LAMBDAS_SWITCH_GATED;
 const INTEGRATION = size(RESOURCE_PARAM_KEYS.integration);
 // `integration/workflowExecutionRoleArn` is published by ApiBuilder2, not through the registry.
 const INTEGRATION_LATE_BOUND = 1;
 const OPENSEARCH = size(RESOURCE_PARAM_KEYS.openSearch);
 const WEB = size(RESOURCE_PARAM_KEYS.web);
+const WEB_SWITCH_GATED = [
+    RESOURCE_PARAM_KEYS.web.bucketName,
+    RESOURCE_PARAM_KEYS.web.accessLogsBucketName,
+].length;
 const LOCATION = size(RESOURCE_PARAM_KEYS.location);
-const DEPLOY_TIME = OPENSEARCH + WEB + LOCATION;
+const DEPLOY_TIME = OPENSEARCH + WEB - WEB_SWITCH_GATED + LOCATION;
 const PUBLISHED_BY_REGISTRY = DYNAMO + LEGACY + S3 + LOGS + INTEGRATION - INTEGRATION_LATE_BOUND;
 const GRAND_TOTAL = PUBLISHED_BY_REGISTRY + INTEGRATION_LATE_BOUND + LAMBDAS_SHIPPED + DEPLOY_TIME;
 
