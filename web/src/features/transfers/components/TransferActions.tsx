@@ -8,7 +8,7 @@ import ContextMenu, { ContextMenuItem } from "../../orchestration/components/Con
 import RowActionsButton from "../../orchestration/components/RowActionsButton";
 
 /** The icon actions a row may show: its primary action and, for a finished row, Dismiss. */
-export type TransferActionIcon = "pause" | "resume" | "dismiss" | "files";
+export type TransferActionIcon = "pause" | "resume" | "dismiss" | "files" | "download";
 
 export interface TransferAction {
     key: string;
@@ -37,6 +37,9 @@ const PATHS: Record<TransferActionIcon, React.ReactNode> = {
     ),
     dismiss: (
         <path d="M5.3 4.2 10 8.9l4.7-4.7 1.1 1.1L11.1 10l4.7 4.7-1.1 1.1L10 11.1l-4.7 4.7-1.1-1.1L8.9 10 4.2 5.3z" />
+    ),
+    download: (
+        <path d="M9.2 3h1.6v7.1l2.3-2.3 1.1 1.1L10 13.3 5.8 8.9l1.1-1.1 2.3 2.3V3zM4 15h12v1.6H4V15z" />
     ),
     files: (
         <path d="M5 2h6l4 4v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm5.5 1.5V7H14l-3.5-3.5zM9.2 9h1.6v2h2v1.6h-2v2H9.2v-2h-2V11h2V9z" />

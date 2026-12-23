@@ -16,6 +16,7 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { HashRouter } from "react-router-dom";
+import AppLayout from "@cloudscape-design/components/app-layout";
 import TopNavigation from "@cloudscape-design/components/top-navigation";
 import { applyMode, Mode } from "@cloudscape-design/global-styles";
 import "../../src/styles/index.scss";
@@ -50,8 +51,18 @@ function Harness() {
             <div id="top-bar" style={{ position: "sticky", top: 0, zIndex: 1002 }}>
                 <TopNavigation identity={{ href: "#", title: "VAMS" }} utilities={[]} />
             </div>
+            {/* The page sits in AppLayout's content slot as routes.tsx puts it (navigation open: no content
+                paddings), so the page surface and the layout's own background behave as in the app. */}
             <HashRouter>
-                <TransfersPage />
+                <AppLayout
+                    headerSelector="#top-bar"
+                    navigationHide
+                    toolsHide
+                    disableContentPaddings
+                    maxContentWidth={Number.MAX_SAFE_INTEGER}
+                    contentType="default"
+                    content={<TransfersPage />}
+                />
             </HashRouter>
         </ToastProvider>
     );

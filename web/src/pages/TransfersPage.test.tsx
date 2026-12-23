@@ -21,9 +21,9 @@ jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
             mockAllowed && method === "GET" && path === "/download/zip",
     }),
 }));
-jest.mock("../components/zipDownloads/ZipDownloadsTable", () => ({
+jest.mock("../features/transfers/components/ArchiveView", () => ({
     __esModule: true,
-    default: () => <div data-testid="download-queue-table" />,
+    default: () => <div data-testid="archive-view" />,
 }));
 const mockSnapshot = {
     items: [] as any[],
@@ -184,7 +184,7 @@ describe("TransfersPage", () => {
         config(["UPLOADSESSIONS", "ZIPDOWNLOADS"]);
         const { unmount } = render(<TransfersPage />);
         await userEvent.click(screen.getByRole("tab", { name: "Archive" }));
-        expect(screen.getByTestId("download-queue-table")).toBeInTheDocument();
+        expect(screen.getByTestId("archive-view")).toBeInTheDocument();
         unmount();
 
         mockAllowed = false;
