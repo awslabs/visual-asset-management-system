@@ -24,20 +24,32 @@
  * file equals the stored bytes.
  */
 
-import { gotoFresh, openFileManager, selectTreePath } from "./support/fixtures";
+import {
+    gotoFresh,
+    openFileManager,
+    readFeaturesEnabled,
+    selectTreePath,
+} from "./support/fixtures";
 import { expect, test, uniqueSuffix } from "./support/scratchData";
 
 const FOLDER = "e2e-range-target";
 
 test.beforeEach(async ({ page, browserName }) => {
     test.skip(browserName !== "chromium", "The File System Access API is Chromium only");
-    await gotoFresh(page, "/#/");
+    // Installed before the first navigation: an init script added after the page loaded only applies to
+    // the next navigation, so the real folder picker (which a headless run cannot answer) would be used.
     await page.addInitScript((folder: string) => {
         (window as any).showDirectoryPicker = async () => {
             const root = await navigator.storage.getDirectory();
             return root.getDirectoryHandle(folder, { create: true });
         };
     }, FOLDER);
+    await gotoFresh(page, "/#/");
+    const features = (await readFeaturesEnabled(page)) ?? [];
+    test.skip(
+        !features.includes("UPLOADSESSIONS"),
+        "This deployment has no upload sessions, which the case uses to create its asset"
+    );
 });
 
 test("a dropped connection resumes with Range and If-Match and the file is intact", async ({
@@ -46,7 +58,10 @@ test("a dropped connection resumes with Range and If-Match and the file is intac
 }) => {
     // Large enough that the cut lands mid-body; still small for a scratch file.
     const content = `range-resume ${uniqueSuffix()}\n`.repeat(40000);
-    const id = await scratch.createAsset(`e2e-range-${uniqueSuffix()}`, {
+    // Created through an upload session: the legacy two-step upload of `createAsset` leaves a file
+    // whose stored version S3 answers NoSuchVersion for (seen on a live stack; the cause was not isolated), so the
+    // download could not run on that fixture. The session path is the one the web queue and the CLI use.
+    const id = await scratch.createAssetViaSession(`e2e-range-${uniqueSuffix()}`, {
         files: [{ key: "folder/range-me.txt", content }],
     });
 

@@ -632,8 +632,8 @@ describe("downloads in the panel and the Transfers button (#2938)", () => {
         h.progress(10, 100);
         __resetDownloadQueueForTests();
         render(<TransferPanel open onClose={() => undefined} />);
-        // A new page session reads the stored row.
-        getDownloadQueue().load();
+        // A new page session reads the stored row by itself: nothing here starts a download or calls
+        // load(). The old code showed no row until a new download began (W6-D6).
         await waitFor(() =>
             expect(screen.getByTestId("download-row").getAttribute("data-download-state")).toBe(
                 "interrupted"

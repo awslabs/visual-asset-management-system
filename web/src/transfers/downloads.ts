@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { DOWNLOADS_MAX_STORED, DOWNLOADS_STORAGE_KEY } from "../common/constants/transfers";
 import { registerSignOutHook } from "../utils/sessionManager";
 import { currentUserKey, getStreamScheduler } from "./index";
@@ -441,6 +441,13 @@ export function getDownloadQueue(): DownloadQueue {
 /** The queue's items and totals, re-rendered when they change. */
 export function useDownloadSnapshot(): DownloadSnapshot {
     const q = getDownloadQueue();
+    const user = currentUserKey();
+    // A new page session reads the rows the last one stored: a download that was running comes back
+    // as Interrupted (W6-D6). Without this the rows are read only when a new download starts, so a
+    // reload showed "No downloads". It retries when the signed-in user becomes known.
+    useEffect(() => {
+        q.load();
+    }, [q, user]);
     return useSyncExternalStore(q.subscribe, q.getSnapshot, q.getSnapshot);
 }
 

@@ -255,6 +255,36 @@ test.describe("Download rows function", () => {
         await expect(page.getByText("Download interrupted")).toHaveCount(0);
     });
 
+    test("a download that was running when the page reloads comes back Interrupted (W6-D6)", async ({
+        page,
+    }) => {
+        await open(page, "light");
+        await page.evaluate(async () => {
+            const h = (window as any).__harness;
+            h.clearDownloads();
+            const key = await h.beginDownload("scene/running-capture.laz");
+            await h.downloadStep(key, "start");
+            await new Promise((resolve) => setTimeout(resolve, 80));
+            await h.downloadStep(key, "progress");
+        });
+        // A real reload: the in-memory queue is gone, the stored row (text and numbers) is not.
+        await page.reload();
+        await page.waitForFunction(() => (window as any).__harness?.setDark);
+        await page.evaluate(() => (window as any).__harness.setOpen(true));
+        const row = downloadRow(page, "interrupted");
+        await expect(row).toBeVisible();
+        await expect(row).toContainText("scene/running-capture.laz");
+        await expect(row).toContainText("Download the file again");
+        // Nothing but text and numbers is stored: no URL, token or file bytes.
+        const stored = await page.evaluate(() =>
+            Object.entries(sessionStorage)
+                .filter(([key]) => key.startsWith("vams.transfers.downloads"))
+                .map(([, value]) => value)
+                .join("")
+        );
+        expect(stored).not.toMatch(/https?:|X-Amz|token|Bearer/i);
+    });
+
     test("uploads and downloads share one cap of at most 6 running transfers", async ({ page }) => {
         await open(page, "light");
         await page.evaluate(async () => {
