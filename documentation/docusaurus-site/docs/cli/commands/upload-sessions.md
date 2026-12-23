@@ -116,6 +116,8 @@ An upload that stops exits 1. With `--json-output` the result (or the error docu
 | `resume_command`    | The command that resumes it                                                                                                                                                                                  |
 | `failure_class`     | `auth` (the sign-in expired), `network` (the API or S3 could not be reached), `expired` (the session expired on the server; not resumable), or `changed_file` (a local file differs from the registered one) |
 
+The summary also carries `session_status`. When files are left over, or an upload call answered that the session is no longer open (HTTP 409 `SESSION_NOT_OPEN`, 404 or 410), the CLI reads the session once before it prints the summary, so a session cancelled by the server (for example when its asset is deleted or archived mid-upload) reads `CANCELLED`, not `OPEN`. `EXPIRED` and `NOT_FOUND` (the session record is gone) are reported the same way. `session_status_reason` holds the server's `cancelledReason` (for example `assetRemoved`) when the session carries one; it is left out for `OPEN`, `COMPLETING` and `COMPLETED`. A session that is no longer open has `resumable` `false`, no `resume_command`, and its local journal is closed. The text summary says `The upload session <id> is CANCELLED (reason: assetRemoved). It cannot be resumed.`
+
 An expired sign-in saves the state, prints the sign-in and resume commands in text mode, and exits 1 with `failure_class` `auth`. After `vamscli auth login`, run the resume command.
 
 ---
