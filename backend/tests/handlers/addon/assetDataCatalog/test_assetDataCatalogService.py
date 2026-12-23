@@ -495,6 +495,13 @@ def _ready_file_index_only(world, extra_objects=None, **asset_fields):
     world.s3.objects.update(extra_objects or {})
 
 
+def test_a1_counts_ros2_bags_at_the_asset_root_plain_and_file_compressed(world):
+    _ready_file_index_only(world, {f"{A}/a.db3": b"1", f"{A}/b.DB3.ZSTD": b"1", f"{A}/c.zstd": b"1",
+                                   f"{A}/.db3.zstd": b"1"})
+    body = _body(_run(_a1()))
+    assert body["noTableReason"] == "dataFilesAtAssetRoot" and body["rootDataFileCount"] == 3  # x.csv, a, b
+
+
 def test_a1_names_root_data_files_when_no_table_formed(world):
     _ready_file_index_only(world, {f"{A}/y.parquet": b"1", f"{A}/Z.CSV": b"1", f"{A}/model.glb": b"1",
                                    f"{A}/sub/w.csv": b"1"})
@@ -545,7 +552,7 @@ def test_root_data_extensions_match_the_pipeline_inference():
     source = (Path(__file__).resolve().parents[5] / "backendPipelines" / "system" / "assetDataCatalog" / "lambda"
               / "catalogInference.py").read_text()
     kinds = re.search(r"_EXTENSION_KINDS = \{(.*?)\}", source, re.S).group(1)
-    assert set(re.findall(r'"(\.[a-z]+)":', kinds)) == set(svc.ROOT_DATA_FILE_EXTENSIONS)
+    assert set(re.findall(r'"(\.[a-z0-9.]+)":', kinds)) == set(svc.ROOT_DATA_FILE_EXTENSIONS)
 
 
 def test_a1_body_keys(world):

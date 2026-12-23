@@ -57,11 +57,12 @@ from catalogConstants import (ITEM_STATUS_FAILED, ITEM_STATUS_OK, ITEM_STATUS_SK
                               REASON_EXTRACT_TIMEOUT, REASON_FILE_TOO_LARGE_FOR_EXTRACTOR,
                               REASON_FILE_TOO_LARGE_FOR_LAMBDA, REASON_IN_PLACE_HEADER_MISMATCH,
                               REASON_PART_NAME_COLLISION, REASON_SCHEMA_INCOMPATIBLE,
-                              REASON_SOURCE_VERSION_MISSING)
+                              REASON_SIDECAR_CHANGED, REASON_SOURCE_VERSION_MISSING)
 from catalogInference import (MCAP_CHANNEL_LIMIT, MCAP_CHUNK_BYTES_LIMIT, MCAP_MAGIC, MCAP_RECORD_LIMIT,
                               BAG_MAGIC, PARQUET_THRIFT_CONTAINER_LIMIT, PARQUET_THRIFT_STRING_LIMIT,
                               REASON_CSV_NO_HEADER, REASON_CSV_RAGGED, REASON_EMPTY_FILE, REASON_TRUNCATED,
-                              REASON_UNREADABLE, MAX_COLUMNS)
+                              REASON_UNREADABLE, REASON_UNSUPPORTED_VARIANT, MAX_COLUMNS)
+from catalogInference import DB3_ZSTD_SUFFIX
 from catalogMessages import ChannelDecoder, ElementBudget, MessageDecodeError, sanitise_name_linear
 from catalogSchema import EXTRACTOR_COLUMNS
 from catalogWrites import WriteRecord, put_stamped_object
@@ -125,8 +126,8 @@ LAMBDA_DECODED_BYTES = 256 * 1024 * 1024 * 1024
 FARGATE_DECODED_BYTES = 2048 * 1024 * 1024 * 1024
 
 FILE_FORMATS = {".parquet": "parquet", ".csv": "csv", ".jsonl": "jsonl", ".ndjson": "jsonl", ".mcap": "mcap",
-                ".bag": "bag"}
-CONTAINER_FORMATS = ("mcap", "bag")
+                ".bag": "bag", ".db3": "db3"}
+CONTAINER_FORMATS = ("mcap", "bag", "db3")
 EXTRACTOR_COLUMN_TYPES = (("relative_key", "string"), ("version_id", "string"), ("log_time_ns", "bigint"),
                           ("publish_time_ns", "bigint"), ("sequence", "bigint"))
 assert tuple(name for name, _ in EXTRACTOR_COLUMN_TYPES) == EXTRACTOR_COLUMNS
@@ -1246,6 +1247,115 @@ def _read_bag(path: str, size: int, tables: List[Dict[str, Any]], deadline: _Dea
         raise _Skip(REASON_UNREADABLE) from exc
 
 
+def _fetch_sidecar(s3: Any, bucket: str, run: Dict[str, Any], item: Dict[str, Any], deadline: _Deadline,
+                   expected: set):
+    """The sidecar definitions beside a bag (``ros2-message-definitions.txt`` in its folder), parsed. Only called for a
+    table that names the digest of the sidecar inference read (``expected``): a file that is missing, over its bound
+    or has another SHA-256 is ``sidecarChanged`` (the schema no longer describes the decoded columns; a Reprocess
+    infers it again). The text is untrusted. A read error other than a missing object is a transient
+    ``ExtractReadError``."""
+    import catalogRosDb3
+    key = source_object_key(run, item)
+    key = key[:key.rfind("/") + 1] + catalogRosDb3.SIDECAR_NAME
+    try:
+        response = s3.get_object(Bucket=bucket, Key=key)
+    except ClientError as error:
+        if _code(error) in _GONE:
+            raise _Skip(REASON_SIDECAR_CHANGED) from None
+        raise ExtractReadError("the sidecar read failed") from error
+    body = response["Body"]
+    try:
+        if int(response.get("ContentLength") or 0) > catalogRosDb3.SIDECAR_BYTES_LIMIT:
+            raise _Skip(REASON_SIDECAR_CHANGED)
+        data = body.read(catalogRosDb3.SIDECAR_BYTES_LIMIT + 1)
+    except _Skip:
+        raise
+    except Exception as error:  # noqa: BLE001 - a broken stream is a read error
+        raise ExtractReadError("the sidecar stream failed") from error
+    finally:
+        close = getattr(body, "close", None)
+        if close:
+            close()
+    deadline.check()
+    sidecar = catalogRosDb3.parse_sidecar(data)
+    if len(data) > catalogRosDb3.SIDECAR_BYTES_LIMIT or sidecar.digest not in expected:
+        raise _Skip(REASON_SIDECAR_CHANGED)
+    return sidecar
+
+
+def _decompress_db3(path: str, size: int, workdir: str, limits: "Limits", deadline: _Deadline) -> Tuple[str, int]:
+    """A file-compressed bag (``.db3.zstd``): the downloaded zstd file is streamed into ``workdir`` and removed. The
+    output may use what the file size limit leaves after the compressed file (both are on disk at once), checked
+    before the stream (frame header) and while it is written."""
+    import catalogRosDb3
+    import catalogSqlite
+    target = os.path.join(workdir, "bag.db3")
+    allowed = limits.max_file_bytes - size
+    if allowed <= 0:
+        raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
+    try:
+        with open(path, "rb") as source:
+            written = catalogRosDb3.zstd_to_file(source, target, allowed, deadline.check)
+    except catalogSqlite.SqliteError as exc:
+        raise _db3_skip(exc) from exc
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
+    return target, written
+
+
+def _db3_skip(error: Exception) -> _Skip:
+    import catalogSqlite
+    return _Skip({catalogSqlite.KIND_EMPTY: REASON_EMPTY_FILE, catalogSqlite.KIND_TRUNCATED: REASON_TRUNCATED,
+                  catalogSqlite.KIND_UNSUPPORTED: REASON_UNSUPPORTED_VARIANT,
+                  catalogSqlite.KIND_LIMIT: REASON_EXTRACT_LIMIT_EXCEEDED}.get(getattr(error, "kind", ""),
+                                                                              REASON_UNREADABLE))
+
+
+def _read_db3(path: str, size: int, tables: List[Dict[str, Any]], deadline: _Deadline,
+              stats: _ContainerStats, sidecar: Optional[Any] = None
+              ) -> Iterator[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """A ROS 2 ``.db3`` bag: every message row in file order. ``log_time_ns`` and ``publish_time_ns`` both hold the
+    message's ``timestamp`` (the receive time, which rosbag2 stores); ``sequence`` is the topic's ordinal in file
+    order. A topic with no resolvable definition decodes to its envelope only."""
+    import catalogRosDb3
+    import catalogSqlite
+    tables_for = _tables_by_topic(tables)
+    decoders: Dict[str, Optional[ChannelDecoder]] = {}
+    channels: Dict[int, Tuple[str, Optional[ChannelDecoder], List[Dict[str, Any]]]] = {}
+    try:
+        with catalogSqlite.FilePageSource(path) as source:
+            bag = catalogRosDb3.Db3Bag(source, size, deadline.check)
+            for topic in bag.topics:
+                if topic.id in channels:
+                    continue
+                deadline.check()
+                if topic.type not in decoders:
+                    encoding, body = catalogRosDb3.topic_definition(bag, topic, sidecar, deadline.check)
+                    decoders[topic.type] = ChannelDecoder(topic.type, encoding, body) if encoding else None
+                channels[topic.id] = (topic.name, decoders[topic.type], tables_for(topic.name))
+            for count, (topic_id, timestamp, data) in enumerate(bag.messages(MESSAGE_BYTES_LIMIT)):
+                if count % CHECK_EVERY_ROWS == 0:
+                    deadline.check()
+                channel = channels.get(topic_id)
+                if channel is None:
+                    raise _Skip(REASON_UNREADABLE)
+                topic_name, decoder, targets = channel
+                stats.observe(topic_name, timestamp)
+                if not targets:
+                    continue
+                row, weight = _message_row(decoder, data, timestamp, timestamp, stats.topics[topic_name] - 1,
+                                           stats, deadline)
+                for table in targets:
+                    yield table, row, weight
+    except catalogSqlite.SqliteError as exc:
+        raise _db3_skip(exc) from exc
+    except (_Skip, _Timeout):
+        raise
+    except (struct.error, ValueError, MemoryError, OverflowError) as exc:
+        raise _Skip(REASON_UNREADABLE) from exc
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # The item
 # ---------------------------------------------------------------------------------------------------------------
@@ -1253,6 +1363,8 @@ def _read_bag(path: str, size: int, tables: List[Dict[str, Any]], deadline: _Dea
 def file_format(relative_key: str) -> Tuple[str, str]:
     """``(extension, format)``: the lower-cased extension with its dot and its format, ``other`` when unknown."""
     name = relative_key.rsplit("/", 1)[-1]
+    if name.lower().endswith(DB3_ZSTD_SUFFIX) and len(name) > len(DB3_ZSTD_SUFFIX):
+        return DB3_ZSTD_SUFFIX, "db3"
     extension = ("." + name.rsplit(".", 1)[-1].lower()) if "." in name else ""
     return extension, FILE_FORMATS.get(extension, "other")
 
@@ -1429,6 +1541,10 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
         if size > limits.max_file_bytes:
             identity = content_identity(head, None)
             return finished(ITEM_STATUS_SKIPPED, limits.too_large_reason)
+        sidecar = None
+        expected = {table["definitionsSha256"] for table in tables if table.get("definitionsSha256")}
+        if kind == "db3" and expected:
+            sidecar = _fetch_sidecar(s3, bucket, run, item, deadline, expected)
         path = os.path.join(workdir, "source")
         _, sha256_hex = _download(s3, bucket, key, item["versionId"], path, limits.max_file_bytes, deadline,
                                   limits.too_large_reason)
@@ -1453,7 +1569,13 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
         base = {"relative_key": item["relativeFileKey"], "version_id": item["versionId"]}
         record_count = 0
         if kind in CONTAINER_FORMATS:
-            reader = (_read_mcap if kind == "mcap" else _read_bag)(path, size, tables, deadline, stats)
+            if kind == "db3":
+                if item["relativeFileKey"].lower().endswith(DB3_ZSTD_SUFFIX):
+                    path, size = _decompress_db3(path, size, workdir, limits, deadline)
+                    deadline.decoded_left = decoded_budget(limits, size)
+                reader = _read_db3(path, size, tables, deadline, stats, sidecar)
+            else:
+                reader = {"mcap": _read_mcap, "bag": _read_bag}[kind](path, size, tables, deadline, stats)
             for table, row, weight in reader:
                 writers[table["name"]].add(dict(row, **base), weight=weight)
             record_count = stats.messages

@@ -22,7 +22,7 @@ export interface IncludedAsset {
     fileCount: number;
     /**
      * Files whose `table_names` is not empty: files the catalog read into at least one data table
-     * (Parquet, CSV, JSON Lines, MCAP, ROS 1 bag). `record_count` is not used: it is empty for most
+     * (Parquet, CSV, JSON Lines, MCAP, ROS 1 bag, ROS 2 db3). `record_count` is not used: it is empty for most
      * CSV and Parquet files that do form tables.
      */
     tableFileCount: number;

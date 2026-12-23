@@ -151,6 +151,9 @@ REASON_EXTRACT_LIMIT_EXCEEDED = "extractLimitExceeded"
 REASON_FILE_TOO_LARGE_FOR_EXTRACTOR = "fileTooLargeForExtractor"
 # Two files of one asset whose source keys (12 hex of the path hash) are equal: the second is left out.
 REASON_PART_NAME_COLLISION = "partNameCollision"
+# A ROS 2 bag whose folder's sidecar definitions file is no longer the file schema inference read (its SHA-256 is
+# the table's ``definitionsSha256``): skipped, and a Reprocess infers the schema again with the file as it is now.
+REASON_SIDECAR_CHANGED = "sidecarChanged"
 # A file whose last extraction at this version (or this content) failed for a reason a retry cannot change.
 REASON_PREVIOUSLY_FAILED = "previouslyFailed"
 # The workflow execution table's sort key value of every catalog execution (backend executionRecords.py).

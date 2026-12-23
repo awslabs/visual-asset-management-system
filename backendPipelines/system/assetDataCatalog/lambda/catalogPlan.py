@@ -54,7 +54,7 @@ REASON_PART_NAME_COLLISION = "partNameCollision"
 WRITING_MODES = ("extract", "reuse")
 ROUTE_LAMBDA = "lambda"
 ROUTE_FARGATE = "fargate"
-CONTAINER_FORMATS = ("mcap", "bag")
+CONTAINER_FORMATS = ("mcap", "bag", "db3")
 STRONG_IDENTITIES = ("SHA256:", "SHA1:")
 
 

@@ -105,7 +105,7 @@
                     "enum": ["extract", "inPlace", "catalog"]
                 },
                 "format": {
-                    "enum": ["parquet", "csv", "jsonl", "mcap", "bag"]
+                    "enum": ["parquet", "csv", "jsonl", "mcap", "bag", "db3"]
                 },
                 "location": {
                     "$ref": "#/$defs/relativeFolder"
@@ -132,6 +132,10 @@
                 },
                 "timeUnit": {
                     "enum": ["ns", "us", "ms", "s", "timestamp"]
+                },
+                "definitionsSha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
                 },
                 "topics": {
                     "type": "array",
@@ -231,7 +235,7 @@
                     "if": {
                         "properties": {
                             "format": {
-                                "enum": ["mcap", "bag"]
+                                "enum": ["mcap", "bag", "db3"]
                             }
                         }
                     },
@@ -249,6 +253,22 @@
                     },
                     "then": {
                         "required": ["timeUnit"]
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "format": {
+                                "not": {
+                                    "const": "db3"
+                                }
+                            }
+                        }
+                    },
+                    "then": {
+                        "not": {
+                            "required": ["definitionsSha256"]
+                        }
                     }
                 }
             ]

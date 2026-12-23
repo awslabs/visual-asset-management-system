@@ -101,13 +101,15 @@ REASON_CSV_RAGGED = "csvRaggedRows"
 REASON_CSV_NO_HEADER = "csvNoHeader"
 REASON_TRUNCATED = "truncatedContainer"
 REASON_UNREADABLE = "unreadableFile"
+# A valid file of a variant the reader refuses: a ROS 2 bag database in UTF-16 or with an unexpected table shape.
+REASON_UNSUPPORTED_VARIANT = "unsupportedVariant"
 REASON_EMPTY_SEGMENT = EMPTY_SEGMENT_REASON
 # Beyond the plan's list: raised only when a listing yields more candidate tables than a schema may hold.
 REASON_TABLE_LIMIT = "tableLimit"
 # Also beyond the plan's list: the document would pass ``DOCUMENT_BYTES_BUDGET`` (a schema file holds 262,144 bytes).
 REASON_DOCUMENT_TOO_LARGE = "documentTooLarge"
 SKIP_REASONS = (REASON_EMPTY_FILE, REASON_CSV_RAGGED, REASON_CSV_NO_HEADER, REASON_TRUNCATED, REASON_UNREADABLE,
-                REASON_EMPTY_SEGMENT, REASON_TABLE_LIMIT, REASON_DOCUMENT_TOO_LARGE)
+                REASON_UNSUPPORTED_VARIANT, REASON_EMPTY_SEGMENT, REASON_TABLE_LIMIT, REASON_DOCUMENT_TOO_LARGE)
 
 _TIME_SUFFIXES = ("time", "timestamp", "_ts", "_at")
 _DATE_SUFFIXES = ("date", "day")
@@ -116,7 +118,7 @@ _INTEGER = re.compile(r"^-?(0|[1-9][0-9]*)$")
 _FLOAT = re.compile(r"^-?((0|[1-9][0-9]*)(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$")
 _CONTROL = re.compile(r"[\x00-\x1f]")
 _EXTENSION_KINDS = {".parquet": "parquet", ".csv": "csv", ".jsonl": "jsonl", ".ndjson": "jsonl", ".mcap": "mcap",
-                    ".bag": "bag"}
+                    ".bag": "bag", ".db3": "db3", ".db3.zstd": "db3"}
 
 _clock: Callable[[], float] = time.monotonic
 
@@ -1311,6 +1313,72 @@ def _read_bag(file: ListedFile, read_range) -> _Topics:
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# ROS 2 bag stored as SQLite (``.db3``): the topics and message definitions are read from the database file by
+# ``catalogRosDb3`` through ranged reads; no message is read.
+# ---------------------------------------------------------------------------------------------------------------
+
+DB3_CHUNK_BYTES = 256 * 1024                # read-ahead of the ranged page source
+DB3_READ_BYTES_LIMIT = 64 * 1024 * 1024     # bytes read to get the topics and definitions of one file
+DB3_ZSTD_SUFFIX = ".db3.zstd"               # a file-compressed ROS 2 bag (rosbag2 --compression-mode file)
+DB3_SIDECAR_NAME = "ros2-message-definitions.txt"    # equal to catalogRosDb3.SIDECAR_NAME (a test compares them)
+DB3_TEMP_PREFIX = "catalog-db3-"                 # the temporary directory of a decompressed bag
+DB3_ZSTD_FILES_LIMIT = 3                    # file-compressed bags read per folder (each is decompressed to disk)
+DB3_ZSTD_INPUT_LIMIT = 1024 * 1024 * 1024   # compressed bytes read of one such file
+DB3_ZSTD_OUTPUT_LIMIT = 1024 * 1024 * 1024  # bytes it may decompress to (the schema step's /tmp holds 10 GiB)
+DB3_ZSTD_SECONDS_LIMIT = 120.0              # wall time spent on one such file
+
+
+def _db3_skip(error: Exception) -> "_Skip":
+    import catalogSqlite
+    reason = {catalogSqlite.KIND_EMPTY: REASON_EMPTY_FILE, catalogSqlite.KIND_TRUNCATED: REASON_TRUNCATED,
+              catalogSqlite.KIND_UNSUPPORTED: REASON_UNSUPPORTED_VARIANT}.get(getattr(error, "kind", ""),
+                                                                              REASON_UNREADABLE)
+    return _Skip(reason)
+
+
+def _read_db3(file: ListedFile, read_range, sidecar: Optional[Any] = None) -> _Topics:
+    import catalogRosDb3
+    import catalogSqlite
+    deadline = _Deadline(FILE_SECONDS_LIMIT)
+    if file.size == 0:
+        raise _Skip(REASON_EMPTY_FILE)
+    source = catalogSqlite.RangePageSource(lambda start, end: read_range(file, start, end), file.size,
+                                           DB3_CHUNK_BYTES, DB3_READ_BYTES_LIMIT)
+    try:
+        bag = catalogRosDb3.Db3Bag(source, file.size, deadline.check)
+        entries = catalogRosDb3.topic_entries(bag, sidecar, deadline.check)
+    except catalogSqlite.SqliteError as exc:
+        raise _db3_skip(exc) from exc
+    return _topics_from_definitions(entries, deadline)
+
+
+def _read_db3_zstd(file: ListedFile, read_range, sidecar: Optional[Any] = None) -> _Topics:
+    """A file-compressed bag: the compressed bytes are streamed through ranged reads into a temporary file under
+    the output bound, the table reader reads that file, and the file is removed. The output bound is checked
+    before (the frame header's content size and window size) and while the stream is written."""
+    import catalogRosDb3
+    import catalogSqlite
+    import os
+    import tempfile
+    deadline = _Deadline(DB3_ZSTD_SECONDS_LIMIT)
+    if file.size == 0:
+        raise _Skip(REASON_EMPTY_FILE)
+    raw = io.BufferedReader(_RangeFile(file, read_range, DB3_ZSTD_INPUT_LIMIT), buffer_size=1 << 20)
+    # A previous invocation stopped at its time limit may have left its decompressed bag in this /tmp.
+    catalogRosDb3.remove_stale_directories(tempfile.gettempdir(), DB3_TEMP_PREFIX)
+    with tempfile.TemporaryDirectory(prefix=catalogRosDb3.work_directory_prefix(DB3_TEMP_PREFIX)) as directory:
+        path = os.path.join(directory, "bag.db3")
+        try:
+            written = catalogRosDb3.zstd_to_file(raw, path, DB3_ZSTD_OUTPUT_LIMIT, deadline.check)
+            with catalogSqlite.FilePageSource(path) as source:
+                bag = catalogRosDb3.Db3Bag(source, written, deadline.check)
+                entries = catalogRosDb3.topic_entries(bag, sidecar, deadline.check)
+        except catalogSqlite.SqliteError as exc:
+            raise _db3_skip(exc) from exc
+    return _topics_from_definitions(entries, deadline)
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # Orchestration
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -1320,8 +1388,21 @@ def _sample_order(files: Sequence[ListedFile]) -> List[ListedFile]:
         (item.relative_key + "\0" + item.version_id).encode("utf-8", "replace")).hexdigest(), item.relative_key))
 
 
+def _is_compressed_db3(relative_key: str) -> bool:
+    return relative_key.lower().endswith(DB3_ZSTD_SUFFIX)
+
+
+def _extension(relative_key: str) -> str:
+    """The extension a glob names: the last one, or ``.db3.zstd`` for a file-compressed ROS 2 bag."""
+    if _is_compressed_db3(relative_key):
+        return relative_key[-len(DB3_ZSTD_SUFFIX):]
+    return "." + relative_key.rsplit(".", 1)[-1]
+
+
 def _kind(relative_key: str) -> Optional[str]:
     name = relative_key.rsplit("/", 1)[-1]
+    if _is_compressed_db3(name) and len(name) > len(DB3_ZSTD_SUFFIX):
+        return "db3"
     dot = name.rfind(".")
     if dot <= 0:
         return None
@@ -1341,7 +1422,7 @@ def _parent_of(folder: str) -> str:
 
 
 def _globs(folder: str, files: Sequence[ListedFile], kind: str) -> List[str]:
-    extensions = sorted({"." + f.relative_key.rsplit(".", 1)[-1] for f in files})
+    extensions = sorted({_extension(f.relative_key) for f in files})
     return [_escape_glob(folder) + "*" + extension for extension in extensions]
 
 
@@ -1535,8 +1616,19 @@ def _parquet_table(folder: str, kind_files: List[ListedFile], readers: _Readers,
     return _Candidate(table, exact and not merger.conflict)
 
 
+def _sidecar_for(folder: str, sidecars: Dict[str, ListedFile], readers: _Readers):
+    """The parsed sidecar definitions of a folder (``ros2-message-definitions.txt``), or None when it has none. The
+    text is untrusted: read within its byte bound and parsed by ``catalogRosDb3.parse_sidecar``."""
+    import catalogRosDb3
+    listed = sidecars.get("/" + folder + catalogRosDb3.SIDECAR_NAME)
+    if listed is None or listed.size == 0 or listed.size > catalogRosDb3.SIDECAR_BYTES_LIMIT:
+        return None
+    return catalogRosDb3.parse_sidecar(readers.object(listed, catalogRosDb3.SIDECAR_BYTES_LIMIT + 1))
+
+
 def _container_tables(kind: str, folder: str, kind_files: List[ListedFile], readers: _Readers,
-                      deadline: Callable[[], None], skipped: _SkipLog, limit: int
+                      deadline: Callable[[], None], skipped: _SkipLog, limit: int,
+                      sidecars: Optional[Dict[str, ListedFile]] = None
                       ) -> Tuple[List[Tuple[str, _Candidate]], bool]:
     """One candidate per topic, in order of first appearance across the folder's (sampled) files, at most
     ``limit`` of them. The second value is True when a topic beyond the limit was seen (it is only counted)."""
@@ -1545,10 +1637,20 @@ def _container_tables(kind: str, folder: str, kind_files: List[ListedFile], read
     merged: Dict[str, Dict[str, Any]] = {}
     merger = _Merger()
     beyond = False
+    sidecar = _sidecar_for(folder, sidecars or {}, readers) if kind == "db3" else None
+    compressed_read = 0
     for item in sample:
         deadline()
         try:
-            topics = readers.guard(_read_mcap if kind == "mcap" else _read_bag, item, readers.range)
+            if kind == "db3" and _is_compressed_db3(item.relative_key):
+                if compressed_read >= DB3_ZSTD_FILES_LIMIT:
+                    continue            # the folder's other compressed files are matched by the glob, not read
+                compressed_read += 1
+                topics = readers.guard(_read_db3_zstd, item, readers.range, sidecar)
+            elif kind == "db3":
+                topics = readers.guard(_read_db3, item, readers.range, sidecar)
+            else:
+                topics = readers.guard({"mcap": _read_mcap, "bag": _read_bag}[kind], item, readers.range)
         except _Skip as skip:
             skipped.add(item.relative_key, skip.reason)
             continue
@@ -1571,6 +1673,9 @@ def _container_tables(kind: str, folder: str, kind_files: List[ListedFile], read
         columns.extend({"name": name, "type": type_text} for name, type_text in ENVELOPE_COLUMNS)
         table = {"name": "", "source": "extract", "format": kind, "location": folder, "match": [],
                  "columns": columns, "topics": [topic], "timeColumn": CONTAINER_TIME_COLUMN, "timeUnit": "ns"}
+        if kind == "db3" and sidecar:
+            # The extractor reads the sidecar only when it is the file inference saw (it compares this digest).
+            table["definitionsSha256"] = sidecar.digest
         result.append((topic, _Candidate(table, False)))
     return result, beyond
 
@@ -1650,6 +1755,7 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
             continue
         usable.append(item)
 
+    sidecars = {item.relative_key: item for item in usable if item.relative_key.endswith("/" + DB3_SIDECAR_NAME)}
     groups: Dict[Tuple[str, str], List[ListedFile]] = {}
     for count, item in enumerate(usable):
         if count % 5000 == 0:
@@ -1692,9 +1798,9 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
         last_segment = folder[:-1].rsplit("/", 1)[-1]
         beyond = False
         try:
-            if kind in ("mcap", "bag"):
+            if kind in ("mcap", "bag", "db3"):
                 candidates, beyond = _container_tables(kind, folder, group, readers, total_deadline, skipped,
-                                                       MAX_TABLES - len(tables))
+                                                       MAX_TABLES - len(tables), sidecars)
                 named = [(name_for(topic), candidate) for topic, candidate in candidates]
             else:
                 build = {"parquet": _parquet_table, "csv": _csv_table, "jsonl": _jsonl_table}[kind]
