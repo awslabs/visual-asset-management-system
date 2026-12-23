@@ -1935,23 +1935,23 @@ def list_executions(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
 ) -> results.ExecutionPage:
-    """Use to find workflow runs across every workflow and asset, newest first. For ONE asset's runs
+    """Use to find workflow runs across all workflows and assets, newest first. For ONE asset's runs
     use list_workflow_executions().
 
-    Equality filters: status (NEW, RUNNING, SUCCEEDED, FAILED, ABORTED, TIMED_OUT, SKIPPED), workflow_id,
+    Equality filters: status (NEW, QUEUED, RUNNING, SUCCEEDED, FAILED, ABORTED, TIMED_OUT, SKIPPED), workflow_id,
     workflow_database_id, trigger_type ('manual', 'fileUpload', or a system value such as
     'System-Reindex'), group_id, triggered_by_user_id; exclude_status drops statuses.
-    A SKIPPED row is not a run: do not count it. System runs are hidden unless include_system=true,
+    Do not count SKIPPED rows; QUEUED is not final. System runs are hidden unless include_system=true,
     both workflow ids name one, or a system trigger_type or group_id is given (`includeSystem`,
     `systemRunsHint`; `isSystem`).
 
     `filterStartDate` is the applied window (90 days by default); widen it with filter_start_date /
-    filter_end_date (UTC "YYYY-MM-DDTHH:MM:SSZ"). A run is listed only when the user can read its
-    workflow, its inputs and the asset it wrote to.
+    filter_end_date (UTC "YYYY-MM-DDTHH:MM:SSZ"). A run is listed only if the user can read its
+    workflow, inputs and the asset it wrote to.
 
-    `warnings` means rows were WITHHELD (a distinct assets cap or a work budget), `truncated`: do
+    `warnings`: rows were WITHHELD (a distinct assets cap or a work budget), `truncated`: do
     not report a count or conclude a run does not exist; narrow the filters.
-    Also BOUNDED: pass `NextToken` as `starting_token`. `outputTypes` containing "Result" means
+    Also BOUNDED: pass `NextToken` as `starting_token`. `outputTypes` with "Result":
     get_execution_results() has text. Next: get_execution_details(workflowExecutionId)."""
     extra = {
         key: value
@@ -1990,6 +1990,13 @@ def list_executions(
 # `metadataSource*` fields) is the API documentation's workflows page
 # (documentation/docusaurus-site/docs/api/workflows.md) and the handler,
 # backend/backend/handlers/workflows/executionService.py `get_execution_details`.
+@mcp.tool(title="Get workflow queue status", annotations=READ)
+@tool_result
+def get_workflow_queue_status() -> Dict[str, Any]:
+    """Use to see why runs wait: per lane, runs in flight, QUEUED, caps, oldest wait."""
+    return CLIENT.unwrap_message(CLIENT.api.get_execution_queue_status())
+
+
 @mcp.tool(title="Get execution details", annotations=READ)
 @tool_result
 def get_execution_details(execution_id: str, include_sub_executions: bool = False) -> results.ExecutionDetails:
@@ -2003,7 +2010,7 @@ def get_execution_details(execution_id: str, include_sub_executions: bool = Fals
     `inputMetadata` (asset/file rows), `inputDatabaseMetadata` (database rows) carry `metadata`, `attributes`; `expanded` true: context, not an input file. `metadataSourceDatabases`: databases read. `renderedConfig` is the PRE-system-tag copy (`renderedConfigTruncated`);
     `renderedConfigLocation` (NOT only on truncation): the FULLY substituted body; `bucketId`: run bucket.
 
-    A SKIPPED execution never ran (`skip` says why). include_sub_executions=True adds each step's
+    SKIPPED never ran (`skip`: why); QUEUED is not final. include_sub_executions=True adds each step's
     `subExecutions` (state machines, Batch, Deadline Cloud jobs: status, error, `stages`; `caught`:
     handled failure). Partial reads: `stagesTruncated`, `historyTruncated`,
     `subExecutionsTruncated`, `subExecutionWarnings`, "pipelines.subExecutions"."""
@@ -2104,9 +2111,8 @@ def get_execution_results(execution_id: str,
                           starting_token: Optional[str] = None) -> results.ExecutionResults:
     """Use for "what did the run output" from a pipeline that writes text, not files:
     {resultContent, resultContentTruncated, resultRowCount, resultContentBytes, pageCount}, at most
-    5 MiB per call: a `NextToken` means more remains (pass it as `starting_token`).
-    `resultContentTruncated` true means text was stored cut and cannot be read. A run with no result
-    returns resultContent "", not an error."""
+    5 MiB per call; `NextToken`: more remains (pass it as `starting_token`).
+    `resultContentTruncated`: stored cut, not readable. No result: resultContent ""."""
     parts = []
     truncated = False
     row_count = byte_count = pages = sent_bytes = 0
@@ -2176,7 +2182,7 @@ def get_execution_logs(
     stage_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Use to read a run's logs after get_execution_details. Administrative route: a role without it
-    gets 403, not empty output.
+    gets 403, not empty.
 
     mode="full" (default): live CloudWatch; "truncated": the stored copy (often empty).
     pipeline_execution_id scopes to one step; log_id (an `availableLogs` logId) reads ONE source and
@@ -3259,8 +3265,8 @@ if CONFIG.enable_writes:
         is REJECTED).
 
         Relay the response's `warnings`: the run started, but its inputs are not exactly what was named.
-        A concurrencyRestriction (perAsset, perInputFile, perInputFileVersion) refuses a launch on a held
-        scope: error_type WorkflowAlreadyRunningError. Nothing started; launch again later."""
+        A held perAsset/perInputFile/perInputFileVersion scope (WorkflowAlreadyRunningError) or a full
+        execution queue (WorkflowQueueFullError) refuses it. Nothing started; launch again later."""
         return CLIENT.unwrap_message(CLIENT.api.execute_workflow(workflow_database_id, workflow_id, body))
 
     @mcp.tool(title="Re-run execution", annotations=COMPUTE)
