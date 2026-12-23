@@ -325,7 +325,7 @@ export const SETTINGS_TEXT = {
         "The customer managed key the bucket encrypts with. A changed key sets the bucket back to pending until it passes validation again; clear the field to remove the key.",
     directWrites: "Direct writes",
     autoCreateAssets: () =>
-        `Create an ${Synonyms.asset} for a file written into a folder no ${Synonyms.asset} owns`,
+        `Create ${Synonyms.assets} for files written into folders no ${Synonyms.asset} owns`,
     autoCreateDatabases: () =>
         `Create the ${Synonyms.database} a folder names when it does not exist`,
     autoCreateDatabasesLayoutOnly: `Only with the ${LAYOUT_DATABASE_ASSET} layout.`,

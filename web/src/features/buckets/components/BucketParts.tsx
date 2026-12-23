@@ -21,6 +21,7 @@ import {
     fieldLabel,
     TONE_CLASSES,
     TONE_ICONS,
+    TONE_MARKS,
     tonePill,
 } from "./bucketStyles";
 
@@ -31,12 +32,12 @@ export const TonePill: React.FC<{ tone: BucketTone; label: string; testId?: stri
     testId,
 }) => (
     <span className={`${tonePill} ${TONE_CLASSES[tone]}`} data-testid={testId}>
-        {tone === "running" ? (
+        {TONE_MARKS[tone] === "spinner" ? (
             <span
                 aria-hidden="true"
                 className="orch-outline inline-block h-3 w-3 rounded-full border-2 border-current border-r-transparent animate-spin"
             />
-        ) : tone === "pending" ? (
+        ) : TONE_MARKS[tone] === "dot" ? (
             <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full bg-current" />
         ) : (
             TONE_ICONS[tone] && <span aria-hidden="true">{TONE_ICONS[tone]}</span>

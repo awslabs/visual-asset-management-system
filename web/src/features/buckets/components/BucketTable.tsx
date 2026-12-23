@@ -122,7 +122,7 @@ const BucketTable: React.FC<BucketTableProps> = ({
                 },
             },
             {
-                id: "layout",
+                id: "assetLayout",
                 header: COLUMN_TEXT.layout,
                 accessorFn: (row) => row.assetLayout ?? "",
                 cell: ({ row: { original: row } }) => (

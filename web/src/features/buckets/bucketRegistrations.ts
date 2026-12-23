@@ -620,7 +620,7 @@ export const EMPTY_DETAILS: RegisterDetails = {
 };
 
 /** The layout the details send, or null for the default choice. */
-export const chosenLayout = (details: Pick<RegisterDetails, "layout">): string | null =>
+export const chosenLayout = (details: { layout: LayoutChoice }): string | null =>
     details.layout === LAYOUT_DEFAULT_CHOICE ? null : details.layout;
 
 /** The first inline error of the details step, or undefined. `regions`: the deployment's Regions. */

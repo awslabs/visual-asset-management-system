@@ -93,6 +93,12 @@ export const TONE_CLASSES: Record<BucketTone, string> = {
     info: "bg-surface-secondary text-text-secondary",
 };
 
+/** The moving mark of a tone that is under way: a spinner (running) or a dot (pending). */
+export const TONE_MARKS: Partial<Record<BucketTone, "spinner" | "dot">> = {
+    running: "spinner",
+    pending: "dot",
+};
+
 /** The symbol before a tone's label; hidden from assistive technology (the label says it). */
 export const TONE_ICONS: Partial<Record<BucketTone, string>> = {
     success: "✓",
