@@ -161,6 +161,29 @@ class TestPlan:
 
 
 @pytest.mark.unit
+class TestCanonicalKey:
+    def test_a_slashed_key_is_kept(self):
+        assert ust.canonical_relative_key({"relativeKey": "/a/b.glb", "finalKey": "x/a/b.glb"}, "x/") == "/a/b.glb"
+
+    def test_an_unslashed_key_gets_the_path_the_file_landed_at(self):
+        assert ust.canonical_relative_key({"relativeKey": "a/b.glb", "finalKey": "x/a/b.glb"}, "x/") == "/a/b.glb"
+
+    def test_a_full_key_registered_without_a_slash_gives_its_path_in_the_asset(self):
+        assert ust.canonical_relative_key({"relativeKey": "x/a/b.glb", "finalKey": "x/a/b.glb"}, "x/") == "/a/b.glb"
+
+    def test_without_a_known_location_the_slash_is_added(self):
+        assert ust.canonical_relative_key({"relativeKey": "a/b.glb", "finalKey": "x/a/b.glb"}) == "/a/b.glb"
+
+    def test_a_key_outside_the_location_falls_back_to_the_slash(self):
+        assert ust.canonical_relative_key({"relativeKey": "a.glb", "finalKey": "y/a.glb"}, "x/") == "/a.glb"
+
+    def test_the_items_are_not_changed(self):
+        items = [{"relativeKey": "a.glb", "finalKey": "x/a.glb"}]
+        assert ust.canonical_files(items, "x/")[0]["relativeKey"] == "/a.glb"
+        assert items[0]["relativeKey"] == "a.glb"
+
+
+@pytest.mark.unit
 class TestRecords:
     def test_the_trigger_config_carries_the_session_fields(self):
         config = wr.build_upload_session_trigger_config(

@@ -32,6 +32,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from common import uploadSessions as us
+from common.assetLocations import relative_path_in
 from common.workflows import executionValidation as ev
 from common.workflows.triggerMatching import ARITY_NONE, GLOBAL_DATABASE, _default_template_params
 from models.executions import MAX_INPUT_FILES_PER_EXECUTION
@@ -224,7 +225,29 @@ def execution_in_group(executions_table, group_id: str) -> bool:
 # Landed files
 # ---------------------------------------------------------------------------
 
-FILE_PROJECTION = "fileId, relativeKey, sizeBytes, finalVersionId, #state"
+FILE_PROJECTION = "fileId, relativeKey, finalKey, sizeBytes, finalVersionId, #state"
+
+
+def canonical_relative_key(item: dict, asset_location: Optional[str] = None) -> str:
+    """The asset-relative path of a landed file in the form the execute handler and the trigger filters take:
+    a leading ``/``. Registration accepts a path with or without it (and a full key the location holds), and the
+    move writes the same object either way, so the stored ``relativeKey`` is the client's spelling. The final key
+    is what landed: its path in the asset's location is used when the location is known, and a stored key without
+    the slash gets one otherwise."""
+    stored = item.get("relativeKey") or ""
+    if stored.startswith("/"):
+        return stored
+    final_key = item.get("finalKey") or ""
+    if asset_location and final_key:
+        path = relative_path_in(asset_location, final_key)
+        if path:
+            return path
+    return "/" + stored if stored else ""
+
+
+def canonical_files(files: List[dict], asset_location: Optional[str] = None) -> List[dict]:
+    """The landed files with every ``relativeKey`` in the canonical form (copies; the items are not changed)."""
+    return [{**item, "relativeKey": canonical_relative_key(item, asset_location)} for item in files]
 
 
 def read_landed_files(files_table, session_id: str, limit: int = 0) -> List[dict]:

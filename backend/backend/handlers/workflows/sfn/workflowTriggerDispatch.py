@@ -947,7 +947,10 @@ def _dispatch_upload_session(detail, session_rows):
     if not ust.ensure_claim_map(_uploads_table(), session_id, asset_id):
         logger.info("Upload session trigger skipped: the session record is gone")
         return 0, False
-    files = ust.read_landed_files(_files_table(), session_id)
+    # The stored key is the client's spelling (with or without the leading "/"); the launch and the filters take the
+    # asset-relative path the file landed at.
+    files = ust.canonical_files(ust.read_landed_files(_files_table(), session_id),
+                                (asset_row.get("assetLocation") or {}).get("Key"))
     launched, retry = 0, False
     for row in eligible:
         workflow_database_id, workflow_id = row.get("workflowDatabaseId", ""), row.get("workflowId", "")

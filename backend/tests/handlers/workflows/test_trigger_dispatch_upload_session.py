@@ -94,6 +94,13 @@ def _land(files, count, state="DONE", prefix="/f"):
                              "relativeKey": f"{prefix}{index}.glb", "sizeBytes": 10, "finalVersionId": f"v{index}"})
 
 
+def _land_unslashed(files, count, final_prefix="db/asset1/"):
+    for index in range(count):
+        files.put_item(Item={"uploadId": SESSION, "fileId": f"DONE-u-{index:06d}", "state": "DONE",
+                             "relativeKey": f"dir/f{index}.glb", "finalKey": f"{final_prefix}dir/f{index}.glb",
+                             "sizeBytes": 10, "finalVersionId": f"v{index}"})
+
+
 class _Env:
     """The dispatcher with its reads and the execute invoke replaced; `answers` are the invoke answers in order."""
 
@@ -126,6 +133,8 @@ class _Env:
 
     def __enter__(self):
         asset = {"databaseId": "db", "assetId": "asset1", "assetName": "Chair-1"}
+        if getattr(self, "asset_location", None):
+            asset["assetLocation"] = self.asset_location
         if self.capabilities is not None:
             asset["assetCapabilities"] = self.capabilities
         self.patches = [
@@ -257,6 +266,43 @@ class TestFiring:
         with _Env(tables) as env:
             assert wd._dispatch_upload_session(_detail(done=2), rows) == (2, False)
         assert len(env.bodies) == 2
+
+
+@pytest.mark.unit
+class TestKeyForm:
+    """Registration accepts a file path with or without the leading slash and the move writes the same object
+    (`object_key_for_request`), so a session can hold either spelling. The launch always sends the asset-relative
+    path with the slash (W6-D1: an unslashed key made the execute handler refuse the launch)."""
+
+    def test_an_unslashed_registered_key_launches_with_the_slash(self, tables):
+        _land_unslashed(tables[1], 2)
+        with _Env(tables) as env:
+            assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (1, False)
+        assert [f["relativeFileKey"] for f in env.bodies[0]["inputFiles"]] == ["/dir/f0.glb", "/dir/f1.glb"]
+
+    def test_the_path_comes_from_the_final_key_when_the_asset_location_is_known(self, tables):
+        # A full key registered without the slash: the stored spelling is not a path in the asset.
+        tables[1].put_item(Item={"uploadId": SESSION, "fileId": "DONE-x", "state": "DONE",
+                                 "relativeKey": "db/asset1/sub/a.glb", "finalKey": "db/asset1/sub/a.glb",
+                                 "sizeBytes": 1, "finalVersionId": "v"})
+        env = _Env(tables)
+        env.asset_location = {"Key": "db/asset1/"}
+        with env:
+            wd._dispatch_upload_session(_detail(done=1), [_row()])
+        assert env.bodies[0]["inputFiles"][0]["relativeFileKey"] == "/sub/a.glb"
+
+    def test_the_file_filters_see_the_canonical_path(self, tables):
+        _land_unslashed(tables[1], 2)
+        row = _row(inputFileFilters={"allow": ["/dir/*"], "exclude": []})
+        with _Env(tables) as env:
+            assert wd._dispatch_upload_session(_detail(done=2), [row]) == (1, False)
+        assert len(env.bodies[0]["inputFiles"]) == 2
+
+    def test_a_slashed_key_is_unchanged(self, tables):
+        _land(tables[1], 1)
+        with _Env(tables) as env:
+            wd._dispatch_upload_session(_detail(done=1), [_row()])
+        assert env.bodies[0]["inputFiles"][0]["relativeFileKey"] == "/f0.glb"
 
 
 @pytest.mark.unit
