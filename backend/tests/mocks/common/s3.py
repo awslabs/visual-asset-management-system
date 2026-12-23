@@ -465,7 +465,7 @@ s3_asset_client = region_routing_s3_client()
 s3_asset_resource = region_routing_s3_resource()
 
 
-def validateUnallowedFileExtensionAndContentType(keyPath, contentType):
+def validateUnallowedFileExtensionAndContentType(keyPath, contentType, logLabel=None):
     """Mock: always returns True (valid)."""
     return True
 
