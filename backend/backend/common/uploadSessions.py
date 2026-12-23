@@ -180,6 +180,12 @@ TTL_GRACE_DAYS = 7
 # Cancelled and skipped file items vanish (TTL) about an hour after the cancel; the stream function
 # then re-checks their S3 state.
 CANCELLED_ITEM_TTL_SECONDS = 3600
+
+# Why a session was cancelled: stored on the head as cancelledReason and returned by the session view
+# for a CANCELLED session. Only these generic codes are ever returned.
+CANCEL_REASON_USER = "userCancelled"
+CANCEL_REASON_ASSET_REMOVED = "assetRemoved"
+CANCEL_REASONS = (CANCEL_REASON_USER, CANCEL_REASON_ASSET_REMOVED)
 # A session whose asset was removed keeps its head this long after the cancel, so the finaliser's cleanup
 # message finds it (it retries until the S3 state is clean); then DynamoDB removes the head.
 ASSET_REMOVED_HEAD_TTL_SECONDS = 6 * 3600
@@ -466,6 +472,8 @@ def head_view(head: dict, now: Optional[int] = None) -> dict:
     for field in ("groupId", "completedAt", "cancelledAt", "updatedAt"):
         if head.get(field):
             view[field] = head[field]
+    if view["status"] == SESSION_CANCELLED and head.get("cancelledReason") in CANCEL_REASONS:
+        view["cancelledReason"] = head["cancelledReason"]
     counters = {name: to_int(head[name]) for name in
                 ("filesUploaded", "filesDone", "filesFailed", "filesSkipped") if name in head}
     if counters:
@@ -1136,7 +1144,7 @@ def cancel_sessions_for_asset(uploads_table, files_table, s3, database_id: str, 
         if status in open_states:
             changed = set_head_status(uploads_table, head, SESSION_CANCELLED, open_states,
                                       {"cancelledAt": iso(), "cancelledEpoch": now_epoch(),
-                                       "cancelledReason": "assetRemoved"})
+                                       "cancelledReason": CANCEL_REASON_ASSET_REMOVED})
             if changed is not None:
                 cancelled += 1
         if enqueue is not None:
