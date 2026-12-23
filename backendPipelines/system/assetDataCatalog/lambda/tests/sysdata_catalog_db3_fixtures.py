@@ -120,7 +120,7 @@ def db3_bytes(recording: Optional[List[Tuple[str, str, List[Tuple[int, bytes]]]]
             texts = definitions
             if texts is None:
                 texts = {type_name: ("ros2msg", definition_text(type_name)) for _, type_name, _ in recording
-                         if not type_name.startswith("vams_test_msgs/")}
+                         if type_name in typestore().types}
             for type_name, (encoding, text) in texts.items():
                 connection.execute("INSERT INTO message_definitions(topic_type, encoding, encoded_message_"
                                    "definition, type_description_hash) VALUES (?,?,?,?)",

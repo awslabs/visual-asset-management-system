@@ -62,6 +62,7 @@ from catalogInference import (MCAP_CHANNEL_LIMIT, MCAP_CHUNK_BYTES_LIMIT, MCAP_M
                               BAG_MAGIC, PARQUET_THRIFT_CONTAINER_LIMIT, PARQUET_THRIFT_STRING_LIMIT,
                               REASON_CSV_NO_HEADER, REASON_CSV_RAGGED, REASON_EMPTY_FILE, REASON_TRUNCATED,
                               REASON_UNREADABLE, REASON_UNSUPPORTED_VARIANT, MAX_COLUMNS)
+from catalogInference import DB3_ZSTD_SUFFIX
 from catalogMessages import ChannelDecoder, ElementBudget, MessageDecodeError, sanitise_name_linear
 from catalogSchema import EXTRACTOR_COLUMNS
 from catalogWrites import WriteRecord, put_stamped_object
@@ -1246,6 +1247,55 @@ def _read_bag(path: str, size: int, tables: List[Dict[str, Any]], deadline: _Dea
         raise _Skip(REASON_UNREADABLE) from exc
 
 
+def _fetch_sidecar(s3: Any, bucket: str, run: Dict[str, Any], item: Dict[str, Any], deadline: _Deadline):
+    """The sidecar definitions beside a bag (``ros2-message-definitions.txt`` in its folder, current version), parsed;
+    None when there is none or it is over its bound. The text is untrusted. A read error other than a missing object
+    is a transient ``ExtractReadError``."""
+    import catalogRosDb3
+    key = source_object_key(run, item)
+    key = key[:key.rfind("/") + 1] + catalogRosDb3.SIDECAR_NAME
+    try:
+        response = s3.get_object(Bucket=bucket, Key=key)
+    except ClientError as error:
+        if _code(error) in _GONE:
+            return None
+        raise ExtractReadError("the sidecar read failed") from error
+    body = response["Body"]
+    try:
+        if int(response.get("ContentLength") or 0) > catalogRosDb3.SIDECAR_BYTES_LIMIT:
+            return None
+        data = body.read(catalogRosDb3.SIDECAR_BYTES_LIMIT + 1)
+    except Exception as error:  # noqa: BLE001 - a broken stream is a read error
+        raise ExtractReadError("the sidecar stream failed") from error
+    finally:
+        close = getattr(body, "close", None)
+        if close:
+            close()
+    deadline.check()
+    return catalogRosDb3.parse_sidecar(data)
+
+
+def _decompress_db3(path: str, size: int, workdir: str, limits: "Limits", deadline: _Deadline) -> Tuple[str, int]:
+    """A file-compressed bag (``.db3.zstd``): the downloaded zstd file is streamed into ``workdir`` and removed. The
+    output may use what the file size limit leaves after the compressed file (both are on disk at once), checked
+    before the stream (frame header) and while it is written."""
+    import catalogRosDb3
+    import catalogSqlite
+    target = os.path.join(workdir, "bag.db3")
+    allowed = limits.max_file_bytes - size
+    if allowed <= 0:
+        raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
+    try:
+        with open(path, "rb") as source:
+            written = catalogRosDb3.zstd_to_file(source, target, allowed, deadline.check)
+    except catalogSqlite.SqliteError as exc:
+        raise _db3_skip(exc) from exc
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
+    return target, written
+
+
 def _db3_skip(error: Exception) -> _Skip:
     import catalogSqlite
     return _Skip({catalogSqlite.KIND_EMPTY: REASON_EMPTY_FILE, catalogSqlite.KIND_TRUNCATED: REASON_TRUNCATED,
@@ -1304,6 +1354,8 @@ def _read_db3(path: str, size: int, tables: List[Dict[str, Any]], deadline: _Dea
 def file_format(relative_key: str) -> Tuple[str, str]:
     """``(extension, format)``: the lower-cased extension with its dot and its format, ``other`` when unknown."""
     name = relative_key.rsplit("/", 1)[-1]
+    if name.lower().endswith(DB3_ZSTD_SUFFIX) and len(name) > len(DB3_ZSTD_SUFFIX):
+        return DB3_ZSTD_SUFFIX, "db3"
     extension = ("." + name.rsplit(".", 1)[-1].lower()) if "." in name else ""
     return extension, FILE_FORMATS.get(extension, "other")
 
@@ -1504,8 +1556,14 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
         base = {"relative_key": item["relativeFileKey"], "version_id": item["versionId"]}
         record_count = 0
         if kind in CONTAINER_FORMATS:
-            reader = {"mcap": _read_mcap, "bag": _read_bag, "db3": _read_db3}[kind](path, size, tables, deadline,
-                                                                                    stats)
+            if kind == "db3":
+                if item["relativeFileKey"].lower().endswith(DB3_ZSTD_SUFFIX):
+                    path, size = _decompress_db3(path, size, workdir, limits, deadline)
+                    deadline.decoded_left = decoded_budget(limits, size)
+                reader = _read_db3(path, size, tables, deadline, stats,
+                                   _fetch_sidecar(s3, bucket, run, item, deadline))
+            else:
+                reader = {"mcap": _read_mcap, "bag": _read_bag}[kind](path, size, tables, deadline, stats)
             for table, row, weight in reader:
                 writers[table["name"]].add(dict(row, **base), weight=weight)
             record_count = stats.messages

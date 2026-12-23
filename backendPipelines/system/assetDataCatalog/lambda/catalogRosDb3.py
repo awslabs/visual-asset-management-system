@@ -25,7 +25,7 @@ each message: plain CDR starts with a zero byte, so the two cannot be mistaken f
 import json
 import os
 from dataclasses import dataclass
-from typing import Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import catalogSqlite as sqlite
 
@@ -213,27 +213,27 @@ def shipped_definition(type_name: str, distro: Optional[str]) -> Optional[bytes]
     return None
 
 
-def resolve_definition(type_name: str, in_file: Dict[str, Tuple[str, bytes]], sidecar: Dict[str, bytes],
+def resolve_definition(type_name: str, in_file: Dict[str, Tuple[str, bytes]], sidecar: Any,
                        distro: Optional[str]) -> bytes:
     """The ``ros2msg`` text for ``type_name``, or ``b""`` when none applies (the topic is envelope-only)."""
     found = in_file.get(type_name)
     if found is not None:
         encoding, body = found
         return body if encoding == "ros2msg" else b""
-    if type_name in sidecar:
+    if sidecar and type_name in sidecar:
         return sidecar[type_name]
     return shipped_definition(type_name, distro) or b""
 
 
-def topic_definition(bag: Db3Bag, topic: Db3Topic, sidecar: Optional[Dict[str, bytes]] = None) -> Tuple[str, bytes]:
+def topic_definition(bag: Db3Bag, topic: Db3Topic, sidecar: Optional[Any] = None) -> Tuple[str, bytes]:
     """``(encoding, definition)`` for a topic: ``("ros2msg", text)`` or ``("", b"")`` for an envelope-only topic."""
     if topic.serialization_format != "cdr":
         return "", b""
-    body = resolve_definition(topic.type, bag.definitions, sidecar or {}, bag.ros_distro)
+    body = resolve_definition(topic.type, bag.definitions, sidecar, bag.ros_distro)
     return ("ros2msg", body) if body else ("", b"")
 
 
-def topic_entries(bag: Db3Bag, sidecar: Optional[Dict[str, bytes]] = None) -> List[Tuple[str, str, str, bytes]]:
+def topic_entries(bag: Db3Bag, sidecar: Optional[Any] = None) -> List[Tuple[str, str, str, bytes]]:
     """The topics of a bag as ``(topic, type, encoding, definition)`` entries in topic id order, as the MCAP reader
     of schema inference gives its channels."""
     entries = []
@@ -241,3 +241,189 @@ def topic_entries(bag: Db3Bag, sidecar: Optional[Dict[str, bytes]] = None) -> Li
         encoding, body = topic_definition(bag, topic, sidecar)
         entries.append((topic.name, topic.type, encoding, body))
     return entries
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The producer's sidecar definitions file
+# ---------------------------------------------------------------------------------------------------------------
+
+# The sidecar is untrusted text beside the bag: at most this many bytes (equal to the MCAP definition total).
+SIDECAR_BYTES_LIMIT = 8 * 1024 * 1024
+SIDECAR_SECTIONS_LIMIT = 4096
+_SEPARATOR = "=" * 80
+_PRIMITIVE_TYPES = frozenset(("bool", "byte", "char", "float32", "float64", "int8", "uint8", "int16", "uint16",
+                              "int32", "uint32", "int64", "uint64", "string", "wstring", "time", "duration", "octet"))
+
+
+class Sidecar:
+    """The types of a sidecar file. ``get(type)`` gives the definition text of one type (its section followed by the
+    sections it needs), built on first use, so a file of thousands of types costs only the types a bag uses."""
+
+    def __init__(self, bodies: Dict[str, str]):
+        self._bodies = bodies
+        self._built: Dict[str, bytes] = {}
+
+    def __bool__(self):
+        return bool(self._bodies)
+
+    def __len__(self):
+        return len(self._bodies)
+
+    @staticmethod
+    def _key(type_name: str) -> str:
+        parts = type_name.split("/")
+        return parts[0] + "/" + parts[2] if len(parts) == 3 and parts[1] == "msg" else type_name
+
+    def __contains__(self, type_name):
+        return isinstance(type_name, str) and self._key(type_name) in self._bodies
+
+    def _dependencies(self, name: str) -> List[str]:
+        package = name.split("/")[0]
+        found = []
+        for raw in self._bodies[name].splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            base = line.split(None, 1)[0].split("[", 1)[0].split("<=", 1)[0]
+            if not base or base in _PRIMITIVE_TYPES:
+                continue
+            if "/" in base:
+                parts = base.split("/")
+                candidate = parts[0] + "/" + parts[-1]
+            else:
+                candidate = package + "/" + base
+                if candidate not in self._bodies and "std_msgs/" + base in self._bodies:
+                    candidate = "std_msgs/" + base
+            if candidate in self._bodies:
+                found.append(candidate)
+        return found
+
+    def get(self, type_name: str, default=None):
+        if type_name not in self:
+            return default
+        name = self._key(type_name)
+        built = self._built.get(name)
+        if built is None:
+            order, seen, stack = [], {name}, [name]
+            while stack:
+                for dependency in self._dependencies(stack.pop()):
+                    if dependency not in seen:
+                        seen.add(dependency)
+                        order.append(dependency)
+                        stack.append(dependency)
+            built = self._built[name] = (self._bodies[name] + "".join(
+                _SEPARATOR + "\nMSG: " + dependency + "\n" + self._bodies[dependency]
+                for dependency in order)).encode("utf-8")
+        return built
+
+    def __getitem__(self, type_name: str) -> bytes:
+        found = self.get(type_name)
+        if found is None:
+            raise KeyError(type_name)
+        return found
+
+
+def parse_sidecar(data: bytes) -> Sidecar:
+    """The definitions of a sidecar file (``ros2-message-definitions.txt`` beside the bag). The text is the MCAP
+    ``ros2msg`` form with several types: sections that start with a ``MSG: <package>/<Type>`` line (a
+    ``<package>/msg/<Type>`` name is accepted), separated by lines of ``=``. Each section is the definition of one
+    type. A file that is over ``SIDECAR_BYTES_LIMIT``, is not UTF-8, has more than ``SIDECAR_SECTIONS_LIMIT``
+    sections or has none gives an empty result: the topics fall back to the shipped definitions."""
+    if len(data) > SIDECAR_BYTES_LIMIT:
+        return Sidecar({})
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return Sidecar({})
+    sections: Dict[str, List[str]] = {}
+    current: Optional[str] = None
+    for line in text.splitlines():
+        if line.startswith("=") and not line.strip("="):
+            current = None
+            continue
+        if line.startswith("MSG:"):
+            name = line[4:].strip()
+            parts = name.split("/")
+            if len(parts) == 3 and parts[1] == "msg":
+                name = parts[0] + "/" + parts[2]
+                parts = name.split("/")
+            if len(parts) != 2 or not all(parts):
+                current = None
+                continue
+            current = name
+            sections.setdefault(current, [])
+            if len(sections) > SIDECAR_SECTIONS_LIMIT:
+                return Sidecar({})
+            continue
+        if current is not None:
+            sections[current].append(line)
+    return Sidecar({name: "\n".join(lines).strip("\n") + "\n" for name, lines in sections.items()})
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# File compression (``--compression-mode file``): ``<name>.db3.zstd``
+# ---------------------------------------------------------------------------------------------------------------
+
+# The largest zstd window a frame may ask the decompressor to hold (the default rosbag2 level uses at most 8 MiB).
+ZSTD_WINDOW_LIMIT = 1 << 27
+ZSTD_SLICE_BYTES = 4096
+ZSTD_CHECK_EVERY_SLICES = 256
+
+
+class _Prefixed:
+    """A reader that returns ``head`` first (the bytes peeked to read the frame header), then ``source``."""
+
+    def __init__(self, head: bytes, source):
+        self._head, self._source = head, source
+
+    def read(self, size: int = -1) -> bytes:
+        if self._head:
+            if size is None or size < 0 or size >= len(self._head):
+                out, self._head = self._head, b""
+                return out
+            out, self._head = self._head[:size], self._head[size:]
+            return out
+        return self._source.read(size)
+
+
+def zstd_to_file(source, target_path: str, output_limit: int, check: Optional[Callable[[], None]] = None) -> int:
+    """Stream the zstd frame read from ``source`` (a binary reader) into ``target_path`` and return its size. The
+    frame is refused before any output when its header declares a content size over ``output_limit`` or a window
+    over ``ZSTD_WINDOW_LIMIT``, and while writing as soon as the output passes ``output_limit``; ``check`` (the
+    caller's deadline and memory guard) runs every ``ZSTD_CHECK_EVERY_SLICES`` slices of input. A damaged, dictionary-using or truncated stream is
+    ``SqliteUnreadable`` (a truncated one is also seen by the table reader as a short file)."""
+    import zstandard
+    head = source.read(18)
+    if len(head) < 6 or head[:4] != ZSTD_MAGIC:
+        raise sqlite.SqliteUnreadable("the file is not a zstd frame")
+    try:
+        parameters = zstandard.get_frame_parameters(head)
+    except zstandard.ZstdError as exc:
+        raise sqlite.SqliteUnreadable("the zstd frame header is not valid") from exc
+    if parameters.content_size != zstandard.CONTENTSIZE_UNKNOWN and parameters.content_size > output_limit:
+        raise sqlite.SqliteLimit("the zstd frame declares more bytes than its bound")
+    if parameters.window_size > ZSTD_WINDOW_LIMIT:
+        raise sqlite.SqliteLimit("the zstd frame asks for a window over its bound")
+    total = 0
+    try:
+        # The input goes in small slices so that one call cannot expand without a check (zstd expands a few input
+        # bytes into a 128 KiB block at most); ``eof`` tells a complete frame from a truncated one.
+        decompressor = zstandard.ZstdDecompressor(max_window_size=ZSTD_WINDOW_LIMIT).decompressobj()
+        source = _Prefixed(head, source)
+        slices = 0
+        with open(target_path, "wb") as handle:
+            while not decompressor.eof:
+                piece = source.read(ZSTD_SLICE_BYTES)
+                if not piece:
+                    raise sqlite.SqliteTruncated("the zstd stream ends before its frame does")
+                slices += 1
+                if check is not None and slices % ZSTD_CHECK_EVERY_SLICES == 0:
+                    check()
+                chunk = decompressor.decompress(piece)
+                total += len(chunk)
+                if total > output_limit:
+                    raise sqlite.SqliteLimit("the file decompresses past its bound")
+                handle.write(chunk)
+    except (zstandard.ZstdError, ValueError) as exc:
+        raise sqlite.SqliteUnreadable("the zstd stream does not decompress") from exc
+    return total
