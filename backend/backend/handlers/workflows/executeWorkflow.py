@@ -3112,7 +3112,9 @@ def _persist_execution_records(execution_id, workflow_arn, workflow_execution_ar
     #    A fileUpload trigger launch names the uploaded version so the run reads it, but nobody chose
     #    that version, so its rows are not pinned and a re-run takes the file's current version.
     wf_inputs_table = dynamodb.Table(workflow_execution_inputs_table)
-    trigger_launch = (trigger_type_stored == TRIGGER_TYPE_TO_STORED["fileUpload"]
+    # An uploadSession trigger launch is the same case: it names the versions that landed.
+    trigger_launch = (trigger_type_stored in (TRIGGER_TYPE_TO_STORED["fileUpload"],
+                                              TRIGGER_TYPE_TO_STORED["uploadSession"])
                       and executing_user == SYSTEM_USER)
     input_rows = {}
     for item in selected_inputs:

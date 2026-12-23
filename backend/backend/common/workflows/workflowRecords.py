@@ -20,8 +20,8 @@ WORKFLOW_SCHEMA_VERSION = 1
 # Constant PK for the global (cross-database) workflow-list GSI (query, not table scan).
 ALL_WORKFLOWS_LIST_PARTITION = "workflow"
 
-# Trigger types (only fileUpload implemented now; typed for extensibility).
-TRIGGER_TYPES = ("fileUpload",)
+# Trigger kinds: a per-file upload, and the end of a resumable upload session (#2933).
+TRIGGER_TYPES = ("fileUpload", "uploadSession")
 
 # Internal actions the workflow service serves to other VAMS Lambdas (never to an API route; see
 # workflowService.handle_internal_action). The pipeline service schedules a refresh of every workflow
@@ -184,6 +184,26 @@ def build_trigger_record(
         "dateCreated": date_created or now,
         "dateModified": date_modified or now,
     }
+
+
+def build_upload_session_trigger_config(input_file_filters=None, default_template_ids=None,
+                                        exclude_asset_capabilities=None, file_match_mode="any",
+                                        outcome="any", asset_name_pattern="", min_files=None,
+                                        max_files=None, min_total_bytes=None, max_total_bytes=None):
+    """triggerConfig for an uploadSession trigger (#2933): the per-file filters and default templates of a
+    fileUpload trigger plus the session-level filters. An unset limit is left out, so an absent limit and
+    no limit read the same."""
+    config = build_file_upload_trigger_config(
+        input_file_filters, default_template_ids, exclude_asset_capabilities)
+    config["fileMatchMode"] = file_match_mode or "any"
+    config["outcome"] = outcome or "any"
+    if asset_name_pattern:
+        config["assetNamePattern"] = asset_name_pattern
+    for key, value in (("minFiles", min_files), ("maxFiles", max_files),
+                       ("minTotalBytes", min_total_bytes), ("maxTotalBytes", max_total_bytes)):
+        if value is not None:
+            config[key] = int(value)
+    return config
 
 
 def build_file_upload_trigger_config(input_file_filters=None, default_template_ids=None,

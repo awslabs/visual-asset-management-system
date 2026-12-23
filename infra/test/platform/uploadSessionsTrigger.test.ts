@@ -1,0 +1,176 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * The uploadSession workflow trigger (#2933) in the synthesized templates. With upload sessions on, a standing
+ * rule delivers the session completion event to the trigger dispatcher's own queue, the queue policy admits
+ * that rule and no other, and the dispatcher's role gains two exact grants: UpdateItem on the asset uploads
+ * table (the launch claim on the session head) and Query on the session files table. With upload sessions
+ * off, none of those exist.
+ */
+
+import {
+    Resource,
+    SynthResult,
+    TemplateName,
+    actionsOf,
+    resourcesOf,
+    statementsOf,
+    synthTemplate,
+} from "../support/templateSynth";
+
+jest.setTimeout(900_000);
+
+const TEMPLATES: TemplateName[] = ["commercial", "govcloud", "eusovereign"];
+const DISPATCH_HANDLER = "handlers.workflows.sfn.workflowTriggerDispatch.lambda_handler";
+const COMPLETED = "uploadSession.completed";
+
+const off = (c: any) => {
+    c.app.uploadSessions.enabled = false;
+};
+const kmsOn = (c: any) => {
+    c.app.useKmsCmkEncryption.enabled = true;
+};
+
+const dispatcher = (s: SynthResult): Resource =>
+    s
+        .ofType("AWS::Lambda::Function")
+        .find((r) => SynthResult.flatten(r.properties.Handler) === DISPATCH_HANDLER)!;
+
+const sessionRules = (s: SynthResult): Resource[] =>
+    s
+        .ofType("AWS::Events::Rule")
+        .filter((r) => JSON.stringify(r.properties.EventPattern ?? {}).includes(COMPLETED));
+
+const eventsStatements = (s: SynthResult): any[] =>
+    s
+        .ofType("AWS::SQS::QueuePolicy")
+        .filter((p) => p.logicalId.startsWith("WorkflowTriggerDispatchQueuePolicy"))
+        .flatMap((p) => p.properties.PolicyDocument.Statement as any[])
+        .filter((st) => JSON.stringify(st.Principal?.Service) === '"events.amazonaws.com"');
+
+const tableGrants = (s: SynthResult, fun: Resource, action: string): any[] =>
+    statementsOf(s, fun).filter(
+        (st) => st.Effect === "Allow" && actionsOf(st).includes(`dynamodb:${action}`)
+    );
+
+describe.each(TEMPLATES)("upload session trigger (%s), upload sessions on", (name) => {
+    let synth: SynthResult;
+    beforeAll(() => {
+        synth = synthTemplate(name, { nag: true });
+    });
+
+    test("one rule delivers the completion event from this deployment's session source", () => {
+        const rules = sessionRules(synth);
+        expect(rules).toHaveLength(1);
+        const pattern = rules[0].properties.EventPattern;
+        expect(pattern["detail-type"]).toEqual([COMPLETED]);
+        expect(JSON.stringify(pattern.source)).toContain(".uploadSession.");
+        expect(JSON.stringify(pattern.source)).toContain("prefix");
+        expect(rules[0].properties.Targets).toHaveLength(1);
+    });
+
+    test("the rule targets the dispatcher's queue, and the queue admits each rule by its own ARN", () => {
+        const targetArn = JSON.stringify(sessionRules(synth)[0].properties.Targets[0].Arn);
+        expect(targetArn).toContain("WorkflowTriggerDispatchQueue");
+        const statements = eventsStatements(synth);
+        // The file upload rule and the session rule.
+        expect(statements).toHaveLength(2);
+        for (const statement of statements) {
+            expect(statement.Condition.ArnEquals["aws:SourceArn"]).toBeDefined();
+            expect(statement.Condition.StringEquals["aws:SourceAccount"]).toBeDefined();
+        }
+        const sourceArns = statements.map((st) =>
+            JSON.stringify(st.Condition.ArnEquals["aws:SourceArn"])
+        );
+        expect(new Set(sourceArns).size).toBe(2);
+        expect(sourceArns.some((arn) => arn.includes("WorkflowUploadSessionTriggerRule"))).toBe(
+            true
+        );
+    });
+
+    test("the dispatcher claims on the uploads table and queries the files table, and no more", () => {
+        const fun = dispatcher(synth);
+        const updates = tableGrants(synth, fun, "UpdateItem").filter((st) =>
+            JSON.stringify(st.Resource).includes("AssetUploadsStorageTable")
+        );
+        expect(updates).toHaveLength(1);
+        expect(actionsOf(updates[0])).toEqual(["dynamodb:UpdateItem"]);
+        expect(resourcesOf(updates[0]).join()).not.toContain("*");
+
+        const queries = tableGrants(synth, fun, "Query").filter((st) =>
+            JSON.stringify(st.Resource).includes("UploadSessionFilesStorageTable")
+        );
+        expect(queries).toHaveLength(1);
+        expect(actionsOf(queries[0])).toEqual(["dynamodb:Query"]);
+        expect(resourcesOf(queries[0]).join()).not.toContain("*");
+
+        // Nothing else of either table: no read of the head, no write of a file item, no delete.
+        const touching = statementsOf(synth, fun).filter(
+            (st) =>
+                st.Effect === "Allow" &&
+                /AssetUploadsStorageTable|UploadSessionFilesStorageTable/.test(
+                    JSON.stringify(st.Resource)
+                )
+        );
+        expect(touching.flatMap((st) => actionsOf(st)).sort()).toEqual([
+            "dynamodb:Query",
+            "dynamodb:UpdateItem",
+        ]);
+    });
+
+    test("the dispatcher still has its file upload wiring", () => {
+        const rules = synth
+            .ofType("AWS::Events::Rule")
+            .filter((r) =>
+                JSON.stringify(r.properties.EventPattern ?? {}).includes("asset.file.uploaded")
+            );
+        expect(rules).toHaveLength(1);
+    });
+
+    test("no CDK Nag finding comes from the trigger", () => {
+        const findings = synth.errors.filter(
+            (e) =>
+                !/AwsSolutions-COG8/.test(e.message) &&
+                /WorkflowTriggerDispatch|UploadSessionTrigger/.test(e.message)
+        );
+        expect(findings).toEqual([]);
+    });
+});
+
+describe.each(TEMPLATES)("upload session trigger (%s), upload sessions off", (name) => {
+    let synth: SynthResult;
+    beforeAll(() => {
+        synth = synthTemplate(name, { mutate: off, mutateKey: "uploadSessionsOffTrigger" });
+    });
+
+    test("there is no session rule and the queue admits only the file upload rule", () => {
+        expect(sessionRules(synth)).toHaveLength(0);
+        expect(eventsStatements(synth)).toHaveLength(1);
+    });
+
+    test("the dispatcher has no grant on the session tables", () => {
+        const fun = dispatcher(synth);
+        const touching = statementsOf(synth, fun).filter(
+            (st) =>
+                st.Effect === "Allow" &&
+                /AssetUploadsStorageTable|UploadSessionFilesStorageTable/.test(
+                    JSON.stringify(st.Resource)
+                )
+        );
+        expect(touching).toEqual([]);
+    });
+});
+
+describe("upload session trigger with the customer managed key", () => {
+    test("the queue policy statements stay scoped per rule", () => {
+        const synth = synthTemplate("commercial", {
+            mutate: kmsOn,
+            mutateKey: "uploadSessionsTriggerKms",
+        });
+        expect(sessionRules(synth)).toHaveLength(1);
+        expect(eventsStatements(synth)).toHaveLength(2);
+    });
+});

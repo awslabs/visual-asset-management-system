@@ -37,6 +37,11 @@ import * as s3AssetBuckets from "../helper/s3AssetBuckets";
 import { recordPassedRole } from "../helper/iamRoleBundle";
 import { RuleScopedSqsTarget } from "../helper/eventRuleSqsTarget";
 import {
+    grantTableActions,
+    UPLOAD_SESSION_COMPLETED_DETAIL_TYPE,
+    UPLOAD_SESSION_EVENT_SOURCE_PREFIX_SEGMENT,
+} from "./uploadSessionFunctions";
+import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     globalLambdaEnvironmentsAndPermissions,
     suppressCdkNagLambda,
@@ -1859,6 +1864,35 @@ export function buildWorkflowTriggerDispatchFunction(
         },
     });
     uploadRule.addTarget(new RuleScopedSqsTarget(dispatchQueue));
+
+    // Upload session trigger (#2933). With upload sessions on, a second standing rule routes the session's
+    // completion event (the detail type the session finaliser publishes, under this deployment's source
+    // prefix) to the same buffer, so the uploadSession trigger launches through the path the fileUpload trigger
+    // takes: the launch rate, the execute handler and its run cap and fair queue. With upload sessions off the
+    // event cannot exist, so no rule, no grant and no table read are added.
+    const uploadSessions = storageResources.uploadSessions;
+    if (uploadSessions) {
+        const sessionRule = new events.Rule(scope, "WorkflowUploadSessionTriggerRule", {
+            eventBus: storageResources.eventBridge.orchestrationBus,
+            eventPattern: {
+                source: events.Match.prefix(
+                    `${storageResources.eventBridge.eventSourcePrefix}${UPLOAD_SESSION_EVENT_SOURCE_PREFIX_SEGMENT}`
+                ),
+                detailType: [UPLOAD_SESSION_COMPLETED_DETAIL_TYPE],
+            },
+        });
+        sessionRule.addTarget(new RuleScopedSqsTarget(dispatchQueue));
+        // The dispatcher claims a launch on the session head (UpdateItem on the asset uploads table, the
+        // table that holds the head) and reads the session's files (Query on the files table). Exact table
+        // ARNs and exact actions: it reads no head and writes no file item.
+        grantTableActions(
+            fun,
+            storageResources.dynamo.assetUploadsStorageTable,
+            ["UpdateItem"],
+            false
+        );
+        grantTableActions(fun, uploadSessions.filesStorageTable, ["Query"], false);
+    }
 
     // Launch rate limits: the per-minute counters are rows of the concurrency lock table (a TTL'd key-value
     // table with conditional writes), raised with UpdateItem on the table itself. Nothing else is granted

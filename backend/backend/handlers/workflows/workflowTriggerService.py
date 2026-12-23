@@ -101,6 +101,20 @@ OBJECT_TYPE_WORKFLOW = "workflow"
 OBJECT_TYPE_PIPELINE = "pipeline"
 
 TRIGGER_TYPE_FILE_UPLOAD = "fileUpload"
+TRIGGER_TYPE_UPLOAD_SESSION = "uploadSession"
+
+# Shown with the save of an uploadSession trigger when an enabled fileUpload trigger of the same workflow
+# could fire for the same files. A session's files each fire a fileUpload trigger as they land, and the
+# session fires an uploadSession trigger once more when it ends, so the workflow would run on the same
+# files twice. The save goes through: whether both are wanted is the author's call.
+OVERLAPPING_FILE_UPLOAD_TRIGGER_WARNING = (
+    "This workflow also has an enabled file upload trigger. Files uploaded in a session fire the file upload "
+    "trigger as each file lands and this trigger once when the session ends, so the workflow can run on the "
+    "same files twice. Disable one of the triggers if that is not what you want.")
+OVERLAPPING_UPLOAD_SESSION_TRIGGER_WARNING = (
+    "This workflow also has an enabled upload session trigger. Files uploaded in a session fire this trigger "
+    "as each file lands and the upload session trigger once when the session ends, so the workflow can run on "
+    "the same files twice. Disable one of the triggers if that is not what you want.")
 
 ARCHIVED_WORKFLOW_TRIGGER_MESSAGE = (
     "Workflow is archived and cannot have a trigger set. Restore the workflow first.")
@@ -127,10 +141,32 @@ def _build_file_upload_config(request, existing=None):
     )
 
 
+def _build_upload_session_config(request, existing=None):
+    """The uploadSession triggerConfig a save stores. The session-level fields are new with this trigger, so
+    a save replaces them as a whole: a field the request leaves out is unset (no limit, any outcome, any
+    file). `excludeAssetCapabilities` follows the fileUpload rule: absent keeps the stored list."""
+    exclusions = request.excludeAssetCapabilities
+    if exclusions is None:
+        exclusions = ((existing or {}).get("triggerConfig") or {}).get("excludeAssetCapabilities") or []
+    return wr.build_upload_session_trigger_config(
+        input_file_filters=request.inputFileFilters or {"allow": [], "exclude": []},
+        default_template_ids=request.defaultTemplateIds or {},
+        exclude_asset_capabilities=exclusions,
+        file_match_mode=request.fileMatchMode or "any",
+        outcome=request.outcome or "any",
+        asset_name_pattern=request.assetNamePattern or "",
+        min_files=request.minFiles,
+        max_files=request.maxFiles,
+        min_total_bytes=request.minTotalBytes,
+        max_total_bytes=request.maxTotalBytes,
+    )
+
+
 # triggerConfig builder per trigger type. A supported type with no builder here has no persistable
 # config shape, so the save fails rather than storing a config of the wrong shape.
 _TRIGGER_CONFIG_BUILDERS = {
     TRIGGER_TYPE_FILE_UPLOAD: _build_file_upload_config,
+    TRIGGER_TYPE_UPLOAD_SESSION: _build_upload_session_config,
 }
 
 
@@ -520,6 +556,25 @@ def _same_type_triggers(database_id, workflow_id, base_type):
         kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
 
 
+def _overlapping_trigger_warning(database_id, workflow_id, base_type, record):
+    """The warning for a saved, enabled trigger of one of the two upload kinds when the workflow also has an
+    enabled trigger of the other kind, else ''. Advisory: a failed read of the other rows gives no warning
+    and never fails the save."""
+    if base_type not in (TRIGGER_TYPE_FILE_UPLOAD, TRIGGER_TYPE_UPLOAD_SESSION) or not record.get("enabled"):
+        return ""
+    other_type = (TRIGGER_TYPE_FILE_UPLOAD if base_type == TRIGGER_TYPE_UPLOAD_SESSION
+                  else TRIGGER_TYPE_UPLOAD_SESSION)
+    try:
+        others = _same_type_triggers(database_id, workflow_id, other_type)
+    except Exception as error:
+        logger.warning(f"Could not read the workflow's {other_type} triggers for the overlap warning: {error}")
+        return ""
+    if not any(row.get("enabled") is not False for row in others):
+        return ""
+    return (OVERLAPPING_FILE_UPLOAD_TRIGGER_WARNING if base_type == TRIGGER_TYPE_UPLOAD_SESSION
+            else OVERLAPPING_UPLOAD_SESSION_TRIGGER_WARNING)
+
+
 def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
                 workflow_item=None, claims_and_roles=None, locked_config=None):
     # Scope the templates this trigger names BEFORE anything reads them: the parent workflow must
@@ -637,6 +692,9 @@ def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
     })
     response_body = _row_to_response(record).dict()
     notices = list(stale_warnings)
+    overlap = _overlapping_trigger_warning(database_id, workflow_id, base_type, record)
+    if overlap:
+        notices.append(overlap)
     if skipped_checks:
         notices += [
             f"The headless check of template '{template}' was skipped because the default bucket could "

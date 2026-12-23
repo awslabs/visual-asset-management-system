@@ -32,6 +32,13 @@ Counters (all unit Count):
   launches them.
 - ``LaunchesQueueFullDeferred``: launches the workflow execution queue refused as full (429), sent back to the
   dispatch queue with a delay (one count per deferral).
+- ``UploadSessionsSeen``: upload session completion events found in the event.
+- ``UploadSessionLaunchesDuplicate``: upload session launches skipped because an earlier delivery already claimed
+  or started them (an event repeat).
+- ``LaunchesLockDeferred``: upload session launches the workflow's concurrency restriction refused and sent back
+  to the dispatch queue with a delay (one count per deferral).
+- ``UploadSessionFilesNotLaunched``: files of a session beyond the bound of launches one trigger starts for one
+  session. They are recorded on the session head and in the log; nothing launches them.
 
 A metric line is best-effort and never fails the dispatch.
 """
@@ -58,6 +65,10 @@ LAUNCHES_RATE_DEAD_LETTERED = "LaunchesRateDeadLettered"
 LAUNCHES_QUEUE_FULL_DEFERRED = "LaunchesQueueFullDeferred"
 FILES_DISPATCH_FAILED = "FilesDispatchFailed"
 MESSAGES_RETRIED = "MessagesRetried"
+UPLOAD_SESSIONS_SEEN = "UploadSessionsSeen"
+UPLOAD_SESSION_LAUNCHES_DUPLICATE = "UploadSessionLaunchesDuplicate"
+LAUNCHES_LOCK_DEFERRED = "LaunchesLockDeferred"
+UPLOAD_SESSION_FILES_NOT_LAUNCHED = "UploadSessionFilesNotLaunched"
 
 METRIC_NAMES = (
     FILES_SEEN,
@@ -72,6 +83,10 @@ METRIC_NAMES = (
     LAUNCHES_QUEUE_FULL_DEFERRED,
     FILES_DISPATCH_FAILED,
     MESSAGES_RETRIED,
+    UPLOAD_SESSIONS_SEEN,
+    UPLOAD_SESSION_LAUNCHES_DUPLICATE,
+    LAUNCHES_LOCK_DEFERRED,
+    UPLOAD_SESSION_FILES_NOT_LAUNCHED,
 )
 
 

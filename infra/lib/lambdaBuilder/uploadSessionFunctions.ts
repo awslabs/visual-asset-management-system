@@ -87,12 +87,16 @@ export const UPLOAD_SESSION_FINALISER_BATCH_SIZE = 5;
 export const UPLOAD_SESSION_FINALISER_TIMEOUT = Duration.minutes(5);
 
 /** The EventBridge detail types the session functions publish on the orchestration bus (backend common/uploadSessionEvents.py). */
+/** The detail type of the event a session that has ended publishes; the uploadSession workflow trigger fires on it (#2933). */
+export const UPLOAD_SESSION_COMPLETED_DETAIL_TYPE = "uploadSession.completed";
 export const UPLOAD_SESSION_EVENT_DETAIL_TYPES = [
-    "uploadSession.completed",
+    UPLOAD_SESSION_COMPLETED_DETAIL_TYPE,
     "uploadSession.expired",
 ];
 /** The suffix after the deployment's event source prefix of the Source of those events. */
 export const UPLOAD_SESSION_EVENT_SOURCE_SUFFIX = ".uploadSession.*";
+/** The same suffix without the wildcard, as a prefix match of an EventBridge rule's source. */
+export const UPLOAD_SESSION_EVENT_SOURCE_PREFIX_SEGMENT = ".uploadSession.";
 
 /** The environment variables that carry app.uploadSessions.* to the session service (read by common/uploadSessions.py). */
 export function uploadSessionEnvironment(config: Config.Config): Record<string, string> {
