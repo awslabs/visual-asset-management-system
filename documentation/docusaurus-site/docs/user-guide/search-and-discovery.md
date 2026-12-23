@@ -97,14 +97,17 @@ Each option shows how many current results carry that value. The type and tag li
 
 ### Advanced filters
 
-| Filter                 | Applies to | Description                                                                                                   |
-| ---------------------- | ---------- | ------------------------------------------------------------------------------------------------------------- |
-| **Archived status**    | Assets     | Include archived assets in results. When enabled, an **Archived** column is automatically added to the table. |
-| **Has child assets**   | Assets     | Filter to assets that have child asset links.                                                                 |
-| **Has parent assets**  | Assets     | Filter to assets that have parent asset links.                                                                |
-| **Has related assets** | Assets     | Filter to assets that have related asset links.                                                               |
-| **File size**          | Files      | Filter files by size range.                                                                                   |
-| **Last modified**      | Files      | Filter files by last modified date.                                                                           |
+| Filter                 | Applies to | Description                                                                                                              |
+| ---------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------ |
+| **Archived status**    | Assets     | Include archived assets in results. When enabled, an **Archived** column is automatically added to the table.            |
+| **Has child assets**   | Assets     | Filter to assets that have child asset links.                                                                            |
+| **Has parent assets**  | Assets     | Filter to assets that have parent asset links.                                                                           |
+| **Has related assets** | Assets     | Filter to assets that have related asset links.                                                                          |
+| **Capabilities**       | Assets     | Filter to assets that have at least one of the chosen capabilities. Shown only when your deployment offers capabilities. |
+| **File size**          | Files      | Filter files by size range.                                                                                              |
+| **Last modified**      | Files      | Filter files by last modified date.                                                                                      |
+
+The **Capabilities** filter is in the **Advanced Filters** section of an asset search. Open the list and choose one or more capabilities: an asset matches when it has any of them. The list shows the capabilities your deployment offers, and one that is switched off in the deployment carries "(not available)" but can still be chosen, so you can find assets that still have it. The filter narrows what you may already see and never adds results. It is not offered when searching files, because only assets carry capabilities, and it is turned off in natural-language search, which has no capability filter. If your deployment offers no capability, the control does not appear. An asset's capabilities can also be shown as a **Capabilities** column, which you turn on in **Display & Preferences**. After an upgrade, an asset that already had capabilities is found by this filter once it has been indexed again (any edit to the asset, or a reindex by your administrator).
 
 ### Metadata search
 

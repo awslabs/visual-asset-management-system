@@ -584,6 +584,14 @@ function columnRender(
                 </span>
             </Box>
         );
+    } else if (name === "list_assetcapabilities") {
+        // The capability ids the asset stores; a column the user turns on, hidden by default
+        const ids = Array.isArray(value) ? value.join(", ") : "";
+        return (
+            <Box>
+                <TruncatedCell text={ids || "-"} maxLength={60} />
+            </Box>
+        );
     } else if (name.startsWith("bool_")) {
         // Display all boolean fields as checkboxes, each named after its column header and value
         // ("Archived: yes") so a screen reader can tell what the box states
@@ -690,6 +698,7 @@ const COLUMN_WIDTHS: Record<string, { width: number; minWidth: number }> = {
     str_databaseid: { width: 150, minWidth: 100 },
     str_assettype: { width: 120, minWidth: 80 },
     list_tags: { width: 150, minWidth: 100 },
+    list_assetcapabilities: { width: 180, minWidth: 100 },
     // Description wraps rather than truncating, so it is given room for a couple of lines.
     str_description: { width: 230, minWidth: 120 },
     str_asset_version_id: { width: 180, minWidth: 130 },
@@ -892,6 +901,16 @@ function SearchPageListView({
                     header: isFileMode ? `${Synonyms.Asset} Tags` : "Tags",
                     cell: (e: any) => columnRender(e, name, e[name], navigate, isFileMode),
                     sortingField: name,
+                    isRowHeader: false,
+                    ...columnWidthFor(name),
+                };
+            }
+            if (name === "list_assetcapabilities") {
+                // A list of text: it has no sort order, so the header offers none
+                return {
+                    id: name,
+                    header: "Capabilities",
+                    cell: (e: any) => columnRender(e, name, e[name], navigate, isFileMode),
                     isRowHeader: false,
                     ...columnWidthFor(name),
                 };

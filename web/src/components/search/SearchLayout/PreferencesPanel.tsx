@@ -60,6 +60,7 @@ const PreferencesPanel: React.FC<PreferencesPanelProps> = ({
         "bool_has_asset_children",
         "bool_has_asset_parents",
         "bool_has_assets_related",
+        "list_assetcapabilities",
     ];
 
     const fileSpecificColumns = [
