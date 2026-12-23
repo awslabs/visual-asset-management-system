@@ -10,14 +10,20 @@ import {
     BucketValidation,
     runFinished,
     runReplaced,
+} from "./bucketRegistrations";
+import {
     VALIDATION_POLL_INTERVAL_MS,
     VALIDATION_POLL_LIMIT_MS,
-} from "./bucketRegistrations";
+    VALIDATION_TEXT,
+} from "./constants";
 
-export const VALIDATION_STILL_RUNNING =
-    "The run is still going. Select Refresh to read its result later.";
-export const VALIDATION_REPLACED =
-    "A newer validation run replaced this one; the report shows the newer run.";
+/** How a run this page started ended, for the caller's notice. */
+export type ValidationRunOutcome =
+    | { kind: "started"; runId: string }
+    | { kind: "refused"; message: string }
+    | { kind: "finished"; validation: BucketValidation }
+    | { kind: "replaced" }
+    | { kind: "stillRunning" };
 
 export interface ValidationRunState {
     /** The registration as the API last answered it, with its latest validation. */
@@ -31,7 +37,7 @@ export interface ValidationRunState {
     /** A note about the run (still going after the bound, or replaced). */
     note: string | null;
     /** Starts a validation run and reads the report until the run finishes (bounded). */
-    start: () => Promise<void>;
+    start: (onOutcome?: (outcome: ValidationRunOutcome) => void) => Promise<void>;
     /** Reads the registration and its latest validation again. */
     refresh: () => Promise<void>;
 }
@@ -97,47 +103,59 @@ export function useValidationRun(
         }
     }, [bucketId, loadOnMount, read]);
 
-    const start = useCallback(async () => {
-        if (!bucketId) return;
-        generation.current += 1;
-        const mine = generation.current;
-        stopTimer();
-        setStarting(true);
-        setError(null);
-        setNote(null);
-        const result = await validateBucketRegistration({ bucketId });
-        if (generation.current !== mine) return;
-        setStarting(false);
-        if (result[0] !== true) {
-            setError(result[1]);
-            return;
-        }
-        const runId: string = result[1]?.runId;
-        const deadline = Date.now() + limitMs;
-        setPolling(true);
-        const poll = async () => {
+    const start = useCallback(
+        async (onOutcome?: (outcome: ValidationRunOutcome) => void) => {
+            if (!bucketId) return;
+            generation.current += 1;
+            const mine = generation.current;
+            stopTimer();
+            setStarting(true);
+            setError(null);
+            setNote(null);
+            const result = await validateBucketRegistration({ bucketId });
             if (generation.current !== mine) return;
-            const answered = await read();
-            if (generation.current !== mine) return;
-            const validation = answered?.validation ?? null;
-            if (!answered || runFinished(validation, runId)) {
-                setPolling(false);
+            setStarting(false);
+            if (result[0] !== true) {
+                setError(result[1]);
+                onOutcome?.({ kind: "refused", message: result[1] });
                 return;
             }
-            if (runReplaced(validation, runId)) {
-                setNote(VALIDATION_REPLACED);
-                setPolling(false);
-                return;
-            }
-            if (Date.now() >= deadline) {
-                setNote(VALIDATION_STILL_RUNNING);
-                setPolling(false);
-                return;
-            }
-            timer.current = setTimeout(poll, intervalMs);
-        };
-        await poll();
-    }, [bucketId, intervalMs, limitMs, read]);
+            const runId: string = result[1]?.runId;
+            onOutcome?.({ kind: "started", runId });
+            const deadline = Date.now() + limitMs;
+            setPolling(true);
+            const poll = async () => {
+                if (generation.current !== mine) return;
+                const answered = await read();
+                if (generation.current !== mine) return;
+                const validation = answered?.validation ?? null;
+                if (!answered) {
+                    setPolling(false);
+                    return;
+                }
+                if (validation && runFinished(validation, runId)) {
+                    setPolling(false);
+                    onOutcome?.({ kind: "finished", validation });
+                    return;
+                }
+                if (runReplaced(validation, runId)) {
+                    setNote(VALIDATION_TEXT.replaced);
+                    setPolling(false);
+                    onOutcome?.({ kind: "replaced" });
+                    return;
+                }
+                if (Date.now() >= deadline) {
+                    setNote(VALIDATION_TEXT.stillRunning);
+                    setPolling(false);
+                    onOutcome?.({ kind: "stillRunning" });
+                    return;
+                }
+                timer.current = setTimeout(poll, intervalMs);
+            };
+            await poll();
+        },
+        [bucketId, intervalMs, limitMs, read]
+    );
 
     return {
         bucket,

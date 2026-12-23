@@ -1,0 +1,478 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * Every fixed value of the Bucket Management feature (#1735) in one place: the route, the limits, the
+ * values the API answers, the labels the page shows for them and every user-visible text. Components
+ * and the rules module read them from here, so no check id, status, label or message is repeated as a
+ * literal elsewhere. A text that names an asset or a database is a function, so it reads `Synonyms`
+ * as the page renders it; API payload values stay plain strings.
+ */
+
+import Synonyms from "../../synonyms";
+import { featuresEnabled } from "../../common/constants/featuresEnabled";
+
+// ----- Route, switch and limits -----
+
+/** The page's route (HashRouter path) and its navigation href. */
+export const BUCKETS_ROUTE = "/buckets";
+/** The query parameter that opens the register wizard (`#/buckets/?register=1`). */
+export const REGISTER_PARAM = "register";
+export const REGISTER_PARAM_ON = "1";
+
+export const BUCKET_MANAGEMENT_TITLE = "Bucket Management";
+
+/** The feature switch every run-time registration action carries. */
+export const RUNTIME_BUCKETS_FEATURE = featuresEnabled.RUNTIMEBUCKETS;
+
+/** Rows per page of `GET /buckets?showInactive=true`; the server pages the list. */
+export const BUCKET_LISTING_PAGE_SIZE = 100;
+
+/** How often the report is read again while a run is going, and for how long at most. */
+export const VALIDATION_POLL_INTERVAL_MS = 5000;
+export const VALIDATION_POLL_LIMIT_MS = 4 * 60 * 1000;
+
+/** How long a passed validation run counts for an enable, as the API decides it. */
+export const ENABLE_VALIDATION_WINDOW_HOURS = 24;
+
+/** The bucket policy size limit as the page names it; the byte counts come from the API. */
+export const BUCKET_POLICY_SIZE_LIMIT_TEXT = "20 KB";
+
+export const MAX_PREFIX_LENGTH = 256;
+export const MAX_DESCRIPTION_LENGTH = 256;
+
+/** How long a copy button says "Copied". */
+export const COPIED_NOTICE_MS = 2000;
+
+/** The setup guide the access policy panel points to: External Amazon S3 bucket setup in the docs. */
+export const EXTERNAL_BUCKET_SETUP_DOCS =
+    "https://awslabs.github.io/visual-asset-management-system/deployment/external-s3-setup";
+export const EXTERNAL_BUCKET_SETUP_POLICY_ANCHOR = "#the-generated-access-policy";
+
+// ----- API routes the actions call (the route listing decides each) -----
+
+export const BUCKET_REGISTER_ROUTE = "/buckets/register";
+export const BUCKET_ITEM_ROUTE = "/buckets/{bucketId}";
+export const BUCKET_VALIDATE_ROUTE = "/buckets/{bucketId}/validate";
+export const BUCKET_ACCESS_POLICY_ROUTE = "/buckets/{bucketId}/accessPolicy";
+
+// ----- Values the API answers (and accepts) -----
+
+export const SOURCE_STATIC = "static";
+export const SOURCE_RUNTIME = "runtime";
+
+export const STATUS_ACTIVE = "active";
+export const STATUS_PENDING = "pending";
+export const STATUS_DISABLED = "disabled";
+export const STATUS_DISCONNECTED = "disconnected";
+export const STATUS_FILTER_VALUES = [
+    STATUS_ACTIVE,
+    STATUS_PENDING,
+    STATUS_DISABLED,
+    STATUS_DISCONNECTED,
+];
+
+export const LAYOUT_DATABASE_ASSET = "{databaseId}/{assetId}";
+export const LAYOUT_ASSET = "{assetId}";
+/** The wizard's layout choice that sends no `assetLayout`, so a revive keeps its stored one. */
+export const LAYOUT_DEFAULT_CHOICE = "default";
+
+export const DELETE_ACTION_REMOVE = "remove";
+export const DELETE_ACTION_DISCONNECT = "disconnect";
+export const DELETE_RESULT_REMOVED = "removed";
+export const DELETE_RESULT_DISCONNECTED = "disconnected";
+
+export const RUN_STATE_RUNNING = "running";
+export const RUN_STATE_PASSED = "passed";
+export const RUN_STATE_FAILED = "failed";
+
+export const CHECK_RESULT_PASS = "pass";
+export const CHECK_RESULT_FAIL = "fail";
+export const CHECK_RESULT_WARN = "warn";
+
+/** The keys of a row's `permissions` object, as the API answers them per row. */
+export const PERMISSION_UPDATE = "update";
+export const PERMISSION_VALIDATE = "validate";
+export const PERMISSION_ACCESS_POLICY = "accessPolicy";
+export const PERMISSION_DELETE = "delete";
+export const PERMISSION_REGISTER = "register";
+
+// ----- Labels the page shows for those values -----
+
+/** The tone a status or result is shown with. */
+export type BucketTone =
+    | "success"
+    | "pending"
+    | "stopped"
+    | "warning"
+    | "error"
+    | "info"
+    | "running";
+
+export const SOURCE_LABELS: Record<string, string> = {
+    [SOURCE_STATIC]: "Deployment configuration",
+    [SOURCE_RUNTIME]: "Added at run time",
+};
+
+export const STATUS_DISPLAY: Record<string, { label: string; tone: BucketTone }> = {
+    [STATUS_ACTIVE]: { label: "Active", tone: "success" },
+    [STATUS_PENDING]: { label: "Pending", tone: "pending" },
+    [STATUS_DISABLED]: { label: "Disabled", tone: "stopped" },
+    [STATUS_DISCONNECTED]: { label: "Disconnected", tone: "warning" },
+};
+
+/** The validation checks the API runs, by id, as the report names them. */
+export const CHECK_LABELS: Record<string, string> = {
+    start: "Run start",
+    ownerAndRegion: "Owner and Region",
+    versioning: "Versioning",
+    encryption: "Encryption",
+    notPublic: "Not public",
+    layout: "Layout",
+    probeReadWrite: "Read and write test",
+    prefixScope: "Prefix scope",
+    canaryDenied: "Untagged role refused",
+    events: "Events",
+    cors: "CORS",
+    location: "Location",
+    accessLogging: "Access logging",
+    bucketPolicy: "Bucket policy",
+};
+
+export const CHECK_RESULT_DISPLAY: Record<string, { label: string; tone: BucketTone }> = {
+    [CHECK_RESULT_PASS]: { label: "Passed", tone: "success" },
+    [CHECK_RESULT_FAIL]: { label: "Failed", tone: "error" },
+    [CHECK_RESULT_WARN]: { label: "Warning", tone: "warning" },
+};
+
+export const RUN_STATE_DISPLAY: Record<string, { label: string; tone: BucketTone }> = {
+    [RUN_STATE_RUNNING]: { label: "Running", tone: "running" },
+    [RUN_STATE_PASSED]: { label: "Passed", tone: "success" },
+    [RUN_STATE_FAILED]: { label: "Failed", tone: "error" },
+};
+
+// ----- Actions -----
+
+export const ACTION_LABELS = {
+    register: "Register bucket",
+    edit: "Edit settings",
+    validate: "Validate",
+    policy: "Access policy",
+    enable: "Enable",
+    disable: "Disable",
+    delete: "Delete",
+} as const;
+
+export const DENIED_REASONS = {
+    register: "Your role does not allow registering buckets.",
+    change: "Your role does not allow changing buckets.",
+    validate: "Your role does not allow validating buckets.",
+    accessPolicy: "Your role does not allow reading a bucket's access policy.",
+    delete: "Your role does not allow deleting buckets.",
+} as const;
+
+/** Why the row's state does not take an action, as the API would refuse it (409). */
+export const STATE_REASONS = {
+    disconnected:
+        "This registration was deleted. Register the same bucket and prefix again to bring it back.",
+    alreadyEnabled: "The bucket is already enabled.",
+    onlyEnabledDisables: "Only an enabled bucket can be disabled.",
+    disableBeforeDelete: "Disable the bucket before you delete it.",
+} as const;
+
+// ----- Inline field checks (they mirror the API's input rules; the API checks again) -----
+
+export const FIELD_ERRORS = {
+    bucketNameMissing: "Enter the bucket name.",
+    bucketNameFormat:
+        "3-63 lower-case letters, digits and hyphens, starting and ending with a letter or digit (no dots).",
+    prefixTooLong: `At most ${MAX_PREFIX_LENGTH} characters.`,
+    prefixCharacters: "Letters, digits and / ! - _ . ' ( ) only.",
+    prefixEmptyFolder: "No empty folder (//).",
+    prefixDotFolder: "No . or .. folder.",
+    regionMissing: "Enter the bucket's AWS Region.",
+    regionNotAllowed: "Choose one of the Regions this deployment allows for run-time buckets.",
+    regionFormat: "An AWS Region name, such as us-east-1.",
+    kmsKeyArnFormat: "A KMS key ARN (arn:<partition>:kms:<Region>:<account>:key/<key id>).",
+    databaseIdMissing: () => `Choose the fallback ${Synonyms.database}.`,
+    databaseIdFormat: "3-63 letters, digits, - and _.",
+    descriptionTooLong: `At most ${MAX_DESCRIPTION_LENGTH} characters.`,
+};
+
+// ----- History line -----
+
+export const HISTORY_TEXT = {
+    registered: "added at run time",
+    activated: "enabled",
+    adopted: "adopted by the deployment",
+    retiredConfiguration: "removed from the deployment configuration",
+    retiredRuntime: "deleted",
+    on: (event: string, day: string) => `${event} on ${day}`,
+};
+
+// ----- Page texts -----
+
+/** A value the API left empty, in a table cell or a summary. */
+export const EMPTY_VALUE = "-";
+
+export const PAGE_TEXT = {
+    description: () => `The Amazon S3 buckets and prefixes VAMS keeps ${Synonyms.assets} in.`,
+    readOnly:
+        "Run-time bucket registration is not turned on for this deployment, so buckets are listed read-only.",
+    configurationRow: "Defined in the deployment configuration",
+    searchLabel: "Search buckets",
+    searchPlaceholder: "Search buckets",
+    refreshLabel: "Refresh buckets",
+    sourceFilterLabel: "Source",
+    statusFilterLabel: "Status",
+    clearFilters: "Clear filters",
+    loading: "Loading buckets...",
+    loadFailureWhat: "the buckets",
+    retry: "Retry",
+    emptyTitle: "No buckets",
+    emptyBody: "No bucket registration is visible to your role.",
+    noMatchTitle: "No matches",
+    noMatchBody: "No bucket loaded so far matches the search and filters.",
+    noMatchLoadMore: "Load more to keep looking.",
+    tableLabel: "Buckets",
+    count: (shown: number, loaded: number, filtered: boolean, more: boolean) => {
+        const noun = (n: number) => (n === 1 ? "bucket" : "buckets");
+        const base = filtered
+            ? `${shown} of ${loaded} ${noun(loaded)} match`
+            : `${loaded} ${noun(loaded)}`;
+        return more ? `${base} (more to load)` : base;
+    },
+    filtersCoverLoaded: "The search, filters and column sorting cover the buckets loaded so far.",
+    sortScopeNote: (loaded: number) =>
+        `Sorted within the ${loaded} buckets loaded so far. Load more to sort over the rest.`,
+    loadMore: "Load more",
+    loadingMore: "Loading more...",
+    duplicateOf: (bucketId: string) => `Same location as ${bucketId}`,
+    actionsFor: (location: string) => `Actions for ${location}`,
+};
+
+export const COLUMN_TEXT = {
+    bucket: "Bucket",
+    region: "Region",
+    source: "Source",
+    status: "Status",
+    layout: "Layout",
+    fallbackDatabase: () => `Fallback ${Synonyms.database}`,
+    settings: "Settings",
+    history: "History",
+    actions: "Actions",
+};
+
+/** The settings chips a row shows. */
+export const CHIP_TEXT = {
+    vamsDefault: "VAMS default",
+    accelerated: "Accelerated",
+    kmsKey: (keyId: string) => `KMS key ${keyId}`,
+};
+
+// ----- Dialogs -----
+
+export const DIALOG_TEXT = {
+    cancel: "Cancel",
+    close: "Close",
+    editTitle: (location: string) => `Edit settings of ${location}`,
+    editIntro: "The bucket name, prefix, Region and layout do not change.",
+    save: "Save",
+    saving: "Saving...",
+    nothingChanged: "Nothing changed.",
+    deleteTitle: (location: string) => `Delete ${location}`,
+    deleteDisconnects: () =>
+        `This registration was enabled before, so it is disconnected, not removed: it keeps its ID, and its ${Synonyms.databases} and ${Synonyms.assets} stay but cannot read or write files until the same bucket and prefix are registered again. Nothing in Amazon S3 changes.`,
+    deleteRemoves:
+        "This registration was never enabled, so it is removed. Nothing in Amazon S3 changes.",
+    deleteEither:
+        "A registration that was never enabled is removed; one that was enabled before is disconnected and keeps its ID. Nothing in Amazon S3 changes.",
+    deletePolicyNote: "The bucket policy statements you added for VAMS stay until you remove them.",
+    deleteConfirmLabel: (bucketName: string) => `Type ${bucketName} to confirm`,
+    typeToConfirm: "Type the bucket name to confirm.",
+    delete: "Delete",
+    deleting: "Deleting...",
+    disableTitle: (location: string) => `Disable ${location}`,
+    disableBody: () =>
+        `VAMS stops using the bucket: its ${Synonyms.assets} cannot read or write files, and no ${Synonyms.database} can be put on it until it is enabled again. The bucket's access for VAMS stays until you remove the bucket policy statements.`,
+    disableFilesNote:
+        "Files written to the bucket while it is disabled are not added to VAMS and stay in the bucket; enabling it again does not add them.",
+    disable: "Disable",
+    disabling: "Disabling...",
+    enableTitle: (location: string) => `Enable ${location}`,
+    enableBody: () =>
+        `Enabling needs a validation run of the current settings that passed in the last ${ENABLE_VALIDATION_WINDOW_HOURS} hours. Once enabled, ${Synonyms.databases} can be put on the bucket and files written to it directly are synced.`,
+    enable: "Enable",
+    enabling: "Enabling...",
+    validateTitle: (location: string) => `Validate ${location}`,
+    policyTitle: (location: string) => `Access policy of ${location}`,
+};
+
+// ----- Settings fields -----
+
+export const SETTINGS_TEXT = {
+    fallbackDatabase: () => `Fallback ${Synonyms.database}`,
+    fallbackDatabaseDescription: () =>
+        `Bucket sync puts a file written directly to the bucket into this ${Synonyms.database} when its folder names none it can use.`,
+    fallbackDatabasePlaceholder: () => `${Synonyms.Database} ID`,
+    fallbackDatabaseSuggestions: () => `${Synonyms.Databases} your role can list`,
+    kmsKey: "KMS key ARN - optional",
+    kmsKeyRegisterDescription:
+        "The customer managed key the bucket encrypts with: a key of this account in the bucket's Region. Leave empty for SSE-S3.",
+    kmsKeyEditDescription:
+        "The customer managed key the bucket encrypts with. A changed key sets the bucket back to pending until it passes validation again; clear the field to remove the key.",
+    directWrites: "Direct writes",
+    autoCreateAssets: () =>
+        `Create an ${Synonyms.asset} for a file written into a folder no ${Synonyms.asset} owns`,
+    autoCreateDatabases: () =>
+        `Create the ${Synonyms.database} a folder names when it does not exist`,
+    autoCreateDatabasesLayoutOnly: `Only with the ${LAYOUT_DATABASE_ASSET} layout.`,
+    tagSyncedObjects: "Tag the file versions bucket sync records",
+    description: "Description - optional",
+    descriptionConstraint: `At most ${MAX_DESCRIPTION_LENGTH} characters.`,
+};
+
+// ----- Validation report -----
+
+export const VALIDATION_TEXT = {
+    heading: "Validation",
+    finished: (time: string) => `Finished ${time}.`,
+    notFinished: "The run has not finished.",
+    none: "No validation has run for this bucket yet.",
+    refresh: "Refresh the validation report",
+    run: "Run validation",
+    running: "Running...",
+    stale: "The settings changed after this run. Run the validation again before you enable the bucket.",
+    checksRunning: "The checks are running.",
+    noChecks: "No checks to show.",
+    checksLabel: "Validation checks",
+    stillRunning: "The run is still going. Select Refresh to read its result later.",
+    replaced: "A newer validation run replaced this one; the report shows the newer run.",
+    stepDescription:
+        "The run checks the bucket's owner, Region, versioning, encryption, policy, events and CORS. It takes up to about two minutes.",
+    timeUtc: (day: string, time: string) => `${day} ${time} UTC`,
+    failedChecks: (count: number) => `${count} ${count === 1 ? "check" : "checks"} failed`,
+};
+
+// ----- Access policy panel -----
+
+export const POLICY_TEXT = {
+    loading: "Loading the access policy...",
+    readFailed: "The access policy could not be read.",
+    docsLink: "External Amazon S3 bucket setup",
+    docsSuffix: "describes the statements.",
+    retry: "Retry",
+    bucketPolicyTitle: "Bucket policy",
+    bucketPolicyDescription: "Lets this deployment's roles reach the registered bucket and prefix.",
+    bucketPolicyIntro: (bucketName: string, statementIdPrefix: string) =>
+        `Add these statements to the bucket policy of ${bucketName}. Their IDs start with ${statementIdPrefix}, so you can merge them into an existing policy and find them again.`,
+    sizeFits: (size: string, limit: string) =>
+        `${size} of ${limit} bytes. A bucket policy holds at most ${BUCKET_POLICY_SIZE_LIMIT_TEXT}, the bucket's other statements included.`,
+    sizeTooLarge: (size: string, limit: string) =>
+        `These statements are ${size} bytes, more than the bucket policy limit of ${limit} bytes. Ask the deployment administrator to shorten the additional bucket policy statement.`,
+    sizeMeterLabel: "Bucket policy size",
+    copyBucketPolicy: "Copy bucket policy",
+    notesTitle: "Notes",
+    keyPolicyTitle: "Key policy",
+    keyPolicyDescription: "The bucket encrypts with a customer managed key.",
+    keyPolicyIntro: "Add these statements to the key policy. The key needs no IAM grant.",
+    copyKeyPolicy: "Copy key policy statements",
+    eventBridgeTitle: "Amazon EventBridge notifications",
+    eventBridgeDescription:
+        "VAMS learns about files written to the bucket from its Amazon EventBridge events.",
+    eventBridgeIntro:
+        "Add this entry to the bucket's notification configuration, or turn on Amazon EventBridge in the Amazon S3 console (the bucket's Properties tab). Writing the configuration replaces all of it, so keep the entries it already holds.",
+    copyEventBridge: "Copy EventBridge entry",
+    corsTitle: "CORS rule",
+    corsDescription: "The browser uploads and downloads files straight from the bucket.",
+    corsIntro:
+        "Add this rule to the bucket's CORS rules (Permissions, Cross-origin resource sharing). It allows this web app's origin only.",
+    copyCors: "Copy CORS rule",
+    copied: "Copied",
+    copyFailed: "Could not copy; select the text and copy it",
+};
+
+// ----- Register wizard -----
+
+export const WIZARD_TEXT = {
+    title: "Register bucket",
+    revive: () =>
+        `This location was registered before; it keeps its ID, layout and ${Synonyms.assets}`,
+    stepDetails: "Details",
+    stepAccess: "Access setup",
+    stepValidate: "Validate",
+    stepEnable: "Enable",
+    detailsStepDescription: "The bucket, its prefix and Region, and how VAMS uses it.",
+    detailsHeading: "Bucket and prefix",
+    detailsDescription:
+        "A bucket of this account. Next registers it as pending; it is used only once it passes validation and is enabled.",
+    settingsHeading: "Settings",
+    settingsDescription: "How bucket sync treats files written directly to the bucket.",
+    bucketName: "Bucket name",
+    prefix: "Prefix",
+    prefixDescription:
+        "The folder VAMS uses in the bucket; / is the whole bucket. It may not overlap another registration of the bucket.",
+    region: "Region",
+    regionDescription:
+        "The bucket's AWS Region: the deployment Region or one the deployment allows for run-time buckets.",
+    regionPlaceholder: "Choose a Region",
+    regionTypedPlaceholder: "us-east-1",
+    deploymentRegion: (region: string) => `${region} (deployment Region)`,
+    layout: "Layout",
+    layoutDescription: () =>
+        `The folders of new ${Synonyms.assets} under the prefix. It does not change after registration.`,
+    layoutDefault: "Default",
+    layoutDefaultDescription: `${LAYOUT_DATABASE_ASSET} for a new registration; a location registered before keeps its layout.`,
+    layoutDatabaseAssetDescription: () =>
+        `A folder per ${Synonyms.database}, then per ${Synonyms.asset}.`,
+    layoutAssetDescription: () => `A folder per ${Synonyms.asset}.`,
+    registeredHeading: "Registered location",
+    registeredLocation: "Bucket and prefix",
+    registeredId: "Bucket ID",
+    registeredStatus: "Status",
+    registeredNote:
+        "The bucket is registered as pending. Its name, prefix, Region and layout do not change; to use other values, delete this registration from the list and register again.",
+    accessDescription: "What the bucket needs before the validation run.",
+    enableDescription: () =>
+        `Start using the bucket for ${Synonyms.databases} and ${Synonyms.assets}.`,
+    enableRequirement: () => DIALOG_TEXT.enableBody(),
+    registerFirst: "Register the bucket first.",
+    cancel: "Cancel",
+    finishLater: "Finish later",
+    back: "Back",
+    next: "Next",
+    registering: "Registering...",
+    enableBucket: "Enable bucket",
+    enabling: "Enabling...",
+};
+
+// ----- Toasts (a short outcome header; the entity and the API's message go in the description) -----
+
+export const TOAST_TEXT = {
+    registered: "Bucket registered",
+    revived: "Bucket registration brought back",
+    registerFailed: "Registration failed",
+    leftPending: "Bucket left pending",
+    leftPendingDescription: (location: string) =>
+        `${location}: validate and enable it from the list.`,
+    saved: "Bucket settings saved",
+    saveFailed: "Save failed",
+    enabled: "Bucket enabled",
+    enableFailed: "Enable failed",
+    disabled: "Bucket disabled",
+    disableFailed: "Disable failed",
+    removed: "Bucket removed",
+    disconnected: "Bucket disconnected",
+    disconnectedDescription: (location: string) =>
+        `${location}: its ${Synonyms.databases} and ${Synonyms.assets} are kept.`,
+    deleteFailed: "Delete failed",
+    validationStarted: "Validation started",
+    validationStartFailed: "Validation not started",
+    validationPassed: "Validation passed",
+    validationDidNotPass: "Validation did not pass",
+    /** `<location>: <the API's message>`, or the location alone when the API sent none. */
+    about: (location: string, message?: string | null) =>
+        message ? `${location}: ${message}` : location,
+};

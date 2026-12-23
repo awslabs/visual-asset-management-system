@@ -15,23 +15,28 @@ import {
     BucketRegistration,
     bucketNameError,
     bucketRowAllows,
-    CONFIGURATION_ROW_TEXT,
+    changedSettings,
     databaseIdError,
     deleteOutcome,
+    detailsError,
+    EMPTY_DETAILS,
     filterBucketRows,
     historyLine,
     kmsKeyArnError,
     prefixError,
     regionError,
+    registerBody,
     RouteGate,
     rowActionStates,
     runFinished,
     runReplaced,
+    settingsOf,
     sourceLabel,
     statusDisplay,
 } from "./bucketRegistrations";
-import { detailsError, EMPTY_DETAILS, registerBody } from "./RegisterBucketWizard";
-import { changedSettings, settingsOf } from "./BucketModals";
+import { PAGE_TEXT } from "./constants";
+
+const CONFIGURATION_ROW_TEXT = PAGE_TEXT.configurationRow;
 
 const ON = ["RUNTIMEBUCKETS"];
 const allowAll: RouteGate = { loading: false, failed: false, can: () => true };
@@ -265,8 +270,8 @@ describe("labels", () => {
         expect(sourceLabel(staticRow())).toBe("Deployment configuration");
         expect(sourceLabel({})).toBe("Deployment configuration");
         expect(sourceLabel(runtimeRow())).toBe("Added at run time");
-        expect(statusDisplay("disabled")).toEqual({ label: "Disabled", type: "stopped" });
-        expect(statusDisplay(undefined)).toEqual({ label: "Active", type: "success" });
+        expect(statusDisplay("disabled")).toEqual({ label: "Disabled", tone: "stopped" });
+        expect(statusDisplay(undefined)).toEqual({ label: "Active", tone: "success" });
     });
 });
 

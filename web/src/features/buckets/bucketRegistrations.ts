@@ -8,32 +8,47 @@
  * decides a permission: an action is offered from the deployment's feature switches, the API's
  * route listing, the per-row `permissions` the API answers and the row's state as the API answered
  * it. The API still authorizes every call, and its refusal (403, 409) is shown as it answers.
+ * Every fixed value and text comes from `./constants`.
  */
 
-import { featuresEnabled } from "../../common/constants/featuresEnabled";
-import { routeDisabledReason } from "../../features/orchestration/permissions/routeDisabledReason";
-
-export const BUCKET_MANAGEMENT_TITLE = "Bucket Management";
-
-/** Rows per page of `GET /buckets?showInactive=true`; the server pages the list. */
-export const BUCKET_LISTING_PAGE_SIZE = 100;
-
-export const SOURCE_STATIC = "static";
-export const SOURCE_RUNTIME = "runtime";
-
-export const LAYOUT_DATABASE_ASSET = "{databaseId}/{assetId}";
-export const LAYOUT_ASSET = "{assetId}";
-
-/** The text of a row from the deployment configuration, which the page never changes. */
-export const CONFIGURATION_ROW_TEXT = "Defined in the deployment configuration";
-
-/** The one line the page shows when the deployment has no run-time bucket registration. */
-export const READ_ONLY_TEXT =
-    "Run-time bucket registration is not turned on for this deployment, so buckets are listed read-only.";
-
-/** Shown when a registration request brought back an earlier registration of the location. */
-export const REVIVE_MESSAGE =
-    "This location was registered before; it keeps its ID, layout and assets";
+import { routeDisabledReason } from "../orchestration/permissions/routeDisabledReason";
+import {
+    ACTION_LABELS,
+    BUCKET_ACCESS_POLICY_ROUTE,
+    BUCKET_ITEM_ROUTE,
+    BUCKET_REGISTER_ROUTE,
+    BUCKET_VALIDATE_ROUTE,
+    BucketTone,
+    CHECK_LABELS,
+    CHECK_RESULT_DISPLAY,
+    DELETE_ACTION_DISCONNECT,
+    DELETE_ACTION_REMOVE,
+    DELETE_RESULT_DISCONNECTED,
+    DELETE_RESULT_REMOVED,
+    DENIED_REASONS,
+    FIELD_ERRORS,
+    HISTORY_TEXT,
+    LAYOUT_ASSET,
+    LAYOUT_DATABASE_ASSET,
+    LAYOUT_DEFAULT_CHOICE,
+    MAX_DESCRIPTION_LENGTH,
+    MAX_PREFIX_LENGTH,
+    PAGE_TEXT,
+    PERMISSION_ACCESS_POLICY,
+    PERMISSION_DELETE,
+    PERMISSION_REGISTER,
+    PERMISSION_UPDATE,
+    PERMISSION_VALIDATE,
+    RUN_STATE_RUNNING,
+    RUNTIME_BUCKETS_FEATURE,
+    SOURCE_LABELS,
+    SOURCE_RUNTIME,
+    SOURCE_STATIC,
+    STATE_REASONS,
+    STATUS_ACTIVE,
+    STATUS_DISCONNECTED,
+    STATUS_DISPLAY,
+} from "./constants";
 
 export interface BucketTransition {
     at?: string | null;
@@ -93,29 +108,52 @@ export interface BucketRegistration {
     validation?: BucketValidation | null;
 }
 
+/** `GET /buckets/{bucketId}/accessPolicy`, and `accessPolicy` of the register answer. */
+export interface BucketAccessPolicy {
+    bucketId: string;
+    bucketName: string;
+    baseAssetsPrefix: string;
+    bucketRegion: string;
+    statementIdPrefix: string;
+    bucketPolicy: Record<string, unknown>;
+    bucketPolicyStatementIds?: string[];
+    bucketPolicySizeBytes: number;
+    bucketPolicySizeLimitBytes: number;
+    bucketPolicyFits: boolean;
+    bucketPolicySteps?: string[];
+    keyPolicyStatements?: Record<string, unknown>[];
+    keyPolicySteps?: string[];
+    eventBridge?: { notificationConfigurationEntry?: Record<string, unknown>; steps?: string[] };
+    cors?: { corsRule?: Record<string, unknown> | null; steps?: string[] };
+    notes?: string[];
+}
+
+/** "bucket-name/prefix/" as the page names a registration. */
+export const locationText = (bucket: Pick<BucketRegistration, "bucketName" | "baseAssetsPrefix">) =>
+    `${bucket.bucketName}/${
+        bucket.baseAssetsPrefix && bucket.baseAssetsPrefix !== "/" ? bucket.baseAssetsPrefix : ""
+    }`;
+
 /** Whether the row comes from the deployment configuration (also a row written before `source`). */
 export const isConfigurationRow = (row: Pick<BucketRegistration, "source">): boolean =>
     (row.source ?? SOURCE_STATIC) !== SOURCE_RUNTIME;
 
+/** The row's source as the filters compare it. */
+export const sourceOf = (row: Pick<BucketRegistration, "source">): string =>
+    isConfigurationRow(row) ? SOURCE_STATIC : SOURCE_RUNTIME;
+
 export const sourceLabel = (row: Pick<BucketRegistration, "source">): string =>
-    isConfigurationRow(row) ? "Deployment configuration" : "Added at run time";
+    SOURCE_LABELS[sourceOf(row)];
 
-export type StatusType = "success" | "pending" | "stopped" | "warning" | "error" | "info";
+/** The row's status as the API answered it; a row written before `status` is active. */
+export const statusOf = (row: Pick<BucketRegistration, "status">): string =>
+    row.status ?? STATUS_ACTIVE;
 
-const STATUS_DISPLAY: Record<string, { label: string; type: StatusType }> = {
-    active: { label: "Active", type: "success" },
-    pending: { label: "Pending", type: "pending" },
-    disabled: { label: "Disabled", type: "stopped" },
-    disconnected: { label: "Disconnected", type: "warning" },
-};
-
-/** The status as the table shows it: the API's status, with its label and indicator. */
+/** The status as the table shows it: the API's status, with its label and tone. */
 export const statusDisplay = (
     status: string | undefined | null
-): { label: string; type: StatusType } =>
-    STATUS_DISPLAY[status ?? "active"] ?? { label: String(status), type: "info" };
-
-export const STATUS_FILTER_VALUES = ["active", "pending", "disabled", "disconnected"];
+): { label: string; tone: BucketTone } =>
+    STATUS_DISPLAY[status ?? STATUS_ACTIVE] ?? { label: String(status), tone: "info" };
 
 /** The date part (UTC) of an ISO timestamp, or null when it is not a date. */
 export const dateOnly = (value: string | null | undefined): string | null => {
@@ -123,6 +161,14 @@ export const dateOnly = (value: string | null | undefined): string | null => {
     const ms = Date.parse(value);
     if (Number.isNaN(ms)) return null;
     return new Date(ms).toISOString().slice(0, 10);
+};
+
+/** The time part (UTC, hh:mm:ss) of an ISO timestamp, or null when it is not a date. */
+export const timeOnly = (value: string | null | undefined): string | null => {
+    if (!value) return null;
+    const ms = Date.parse(value);
+    if (Number.isNaN(ms)) return null;
+    return new Date(ms).toISOString().slice(11, 19);
 };
 
 /**
@@ -134,14 +180,14 @@ export const historyLine = (row: BucketRegistration): string | null => {
     const events: { at: number; text: string }[] = [];
     const add = (value: string | null | undefined, text: string) => {
         const day = dateOnly(value);
-        if (day) events.push({ at: Date.parse(value as string), text: `${text} on ${day}` });
+        if (day) events.push({ at: Date.parse(value as string), text: HISTORY_TEXT.on(text, day) });
     };
-    add(row.registeredAt, "added at run time");
-    add(row.activatedAt, "enabled");
-    add(row.adoptedAt, "adopted by the deployment");
+    add(row.registeredAt, HISTORY_TEXT.registered);
+    add(row.activatedAt, HISTORY_TEXT.activated);
+    add(row.adoptedAt, HISTORY_TEXT.adopted);
     add(
         row.retiredAt,
-        isConfigurationRow(row) ? "removed from the deployment configuration" : "deleted"
+        isConfigurationRow(row) ? HISTORY_TEXT.retiredConfiguration : HISTORY_TEXT.retiredRuntime
     );
     if (events.length === 0) return null;
     events.sort((a, b) => a.at - b.at);
@@ -155,13 +201,13 @@ export const historyLine = (row: BucketRegistration): string | null => {
  */
 export const deleteOutcome = (
     row: Pick<BucketRegistration, "deleteAction">
-): "removed" | "disconnected" | undefined => {
-    if (row.deleteAction === "disconnect") return "disconnected";
-    if (row.deleteAction === "remove") return "removed";
+): typeof DELETE_RESULT_REMOVED | typeof DELETE_RESULT_DISCONNECTED | undefined => {
+    if (row.deleteAction === DELETE_ACTION_DISCONNECT) return DELETE_RESULT_DISCONNECTED;
+    if (row.deleteAction === DELETE_ACTION_REMOVE) return DELETE_RESULT_REMOVED;
     return undefined;
 };
 
-/** The KMS key id (the ARN's last segment), for a narrow column; the full ARN is its title. */
+/** The KMS key id (the ARN's last segment), for a narrow cell; the full ARN is its title. */
 export const kmsKeyId = (arn: string | null | undefined): string | null => {
     if (!arn) return null;
     const slash = arn.lastIndexOf("/");
@@ -188,28 +234,6 @@ export const bucketRowAllows = (
 
 export type BucketActionId = "edit" | "validate" | "policy" | "enable" | "disable" | "delete";
 
-/** `GET /buckets/{bucketId}/accessPolicy`, and `accessPolicy` of the register answer. */
-export interface BucketAccessPolicy {
-    bucketId: string;
-    bucketName: string;
-    baseAssetsPrefix: string;
-    bucketRegion: string;
-    statementIdPrefix: string;
-    bucketPolicy: Record<string, unknown>;
-    bucketPolicyStatementIds?: string[];
-    bucketPolicySizeBytes: number;
-    bucketPolicySizeLimitBytes: number;
-    bucketPolicyFits: boolean;
-    bucketPolicySteps?: string[];
-    keyPolicyStatements?: Record<string, unknown>[];
-    keyPolicySteps?: string[];
-    eventBridge?: { notificationConfigurationEntry?: Record<string, unknown>; steps?: string[] };
-    cors?: { corsRule?: Record<string, unknown> | null; steps?: string[] };
-    notes?: string[];
-}
-
-export const BUCKET_ACCESS_POLICY_ROUTE = "/buckets/{bucketId}/accessPolicy";
-
 export interface BucketActionDefinition<Id extends string = BucketActionId> {
     id: Id;
     label: string;
@@ -220,68 +244,71 @@ export interface BucketActionDefinition<Id extends string = BucketActionId> {
     /** The key of the row's `permissions` that decides it. */
     permission: string;
     deniedReason: string;
+    /** Shown in the danger style (it removes or stops something). */
+    danger?: boolean;
 }
 
-const RUNTIME_ONLY = [featuresEnabled.RUNTIMEBUCKETS];
-export const BUCKET_ITEM_ROUTE = "/buckets/{bucketId}";
+const RUNTIME_ONLY = [RUNTIME_BUCKETS_FEATURE];
 
 export const REGISTER_ACTION: BucketActionDefinition<"register"> = {
     id: "register",
-    label: "Register bucket",
+    label: ACTION_LABELS.register,
     featuresEnabledRestriction: RUNTIME_ONLY,
-    requiresApiRoute: { method: "POST", path: "/buckets/register" },
-    permission: "register",
-    deniedReason: "Your role does not allow registering buckets.",
+    requiresApiRoute: { method: "POST", path: BUCKET_REGISTER_ROUTE },
+    permission: PERMISSION_REGISTER,
+    deniedReason: DENIED_REASONS.register,
 };
 
 export const BUCKET_ROW_ACTIONS: BucketActionDefinition[] = [
     {
         id: "edit",
-        label: "Edit settings",
+        label: ACTION_LABELS.edit,
         featuresEnabledRestriction: RUNTIME_ONLY,
         requiresApiRoute: { method: "PUT", path: BUCKET_ITEM_ROUTE },
-        permission: "update",
-        deniedReason: "Your role does not allow changing buckets.",
+        permission: PERMISSION_UPDATE,
+        deniedReason: DENIED_REASONS.change,
     },
     {
         id: "validate",
-        label: "Validate",
+        label: ACTION_LABELS.validate,
         featuresEnabledRestriction: RUNTIME_ONLY,
-        requiresApiRoute: { method: "POST", path: "/buckets/{bucketId}/validate" },
-        permission: "validate",
-        deniedReason: "Your role does not allow validating buckets.",
+        requiresApiRoute: { method: "POST", path: BUCKET_VALIDATE_ROUTE },
+        permission: PERMISSION_VALIDATE,
+        deniedReason: DENIED_REASONS.validate,
     },
     {
         id: "policy",
-        label: "Access policy",
+        label: ACTION_LABELS.policy,
         featuresEnabledRestriction: RUNTIME_ONLY,
         requiresApiRoute: { method: "GET", path: BUCKET_ACCESS_POLICY_ROUTE },
-        permission: "accessPolicy",
-        deniedReason: "Your role does not allow reading a bucket's access policy.",
+        permission: PERMISSION_ACCESS_POLICY,
+        deniedReason: DENIED_REASONS.accessPolicy,
     },
     {
         id: "enable",
-        label: "Enable",
+        label: ACTION_LABELS.enable,
         featuresEnabledRestriction: RUNTIME_ONLY,
         requiresApiRoute: { method: "PUT", path: BUCKET_ITEM_ROUTE },
-        permission: "update",
-        deniedReason: "Your role does not allow changing buckets.",
+        permission: PERMISSION_UPDATE,
+        deniedReason: DENIED_REASONS.change,
     },
     {
         id: "disable",
-        label: "Disable",
+        label: ACTION_LABELS.disable,
         featuresEnabledRestriction: RUNTIME_ONLY,
         requiresApiRoute: { method: "PUT", path: BUCKET_ITEM_ROUTE },
-        permission: "update",
-        deniedReason: "Your role does not allow changing buckets.",
+        permission: PERMISSION_UPDATE,
+        deniedReason: DENIED_REASONS.change,
+        danger: true,
     },
     {
         id: "delete",
-        label: "Delete",
+        label: ACTION_LABELS.delete,
         featuresEnabledRestriction: RUNTIME_ONLY,
         requiresApiRoute: { method: "DELETE", path: BUCKET_ITEM_ROUTE },
-        permission: "delete",
-        deniedReason: "Your role does not allow deleting buckets.",
+        permission: PERMISSION_DELETE,
+        deniedReason: DENIED_REASONS.delete,
+        danger: true,
     },
 ];
 
@@ -319,18 +346,16 @@ export const stateReason = (
     action: BucketActionId,
     row: BucketRegistration
 ): string | undefined => {
-    if (isConfigurationRow(row)) return CONFIGURATION_ROW_TEXT;
-    const status = row.status ?? "active";
-    if (status === "disconnected") {
-        return "This registration was deleted. Register the same bucket and prefix again to bring it back.";
-    }
+    if (isConfigurationRow(row)) return PAGE_TEXT.configurationRow;
+    const status = statusOf(row);
+    if (status === STATUS_DISCONNECTED) return STATE_REASONS.disconnected;
     switch (action) {
         case "enable":
-            return status === "active" ? "The bucket is already enabled." : undefined;
+            return status === STATUS_ACTIVE ? STATE_REASONS.alreadyEnabled : undefined;
         case "disable":
-            return status === "active" ? undefined : "Only an enabled bucket can be disabled.";
+            return status === STATUS_ACTIVE ? undefined : STATE_REASONS.onlyEnabledDisables;
         case "delete":
-            return status === "active" ? "Disable the bucket before you delete it." : undefined;
+            return status === STATUS_ACTIVE ? STATE_REASONS.disableBeforeDelete : undefined;
         default:
             return undefined;
     }
@@ -359,6 +384,16 @@ export const rowActionStates = (
         disabledReason: routeReason(action, routes) ?? stateReason(action.id, row),
     }));
 
+/** The reason one action of a row is greyed (as its menu lists it), or undefined. */
+export const rowActionReason = (
+    actionId: BucketActionId,
+    row: BucketRegistration,
+    enabledFeatures: readonly string[],
+    routes: RouteGate
+): string | undefined =>
+    rowActionStates(row, enabledFeatures, routes).find((state) => state.action.id === actionId)
+        ?.disabledReason;
+
 /**
  * The reason the register wizard greys its Validate or Enable action on the registration it just made, or
  * undefined: the route listing first, then the registration's own `permissions` as the register answer
@@ -383,17 +418,15 @@ export interface BucketFilters {
     status: string | null;
 }
 
-/** The rows of the page shown that match the search text and the source and status filters. */
+/** The loaded rows that match the search text and the source and status filters. */
 export const filterBucketRows = (
     rows: readonly BucketRegistration[],
     { text, source, status }: BucketFilters
 ): BucketRegistration[] => {
     const needle = text.trim().toLowerCase();
     return rows.filter((row) => {
-        if (source && (isConfigurationRow(row) ? SOURCE_STATIC : SOURCE_RUNTIME) !== source) {
-            return false;
-        }
-        if (status && (row.status ?? "active") !== status) return false;
+        if (source && sourceOf(row) !== source) return false;
+        if (status && statusOf(row) !== status) return false;
         if (!needle) return true;
         return [
             row.bucketName,
@@ -415,28 +448,22 @@ const REGION_PATTERN = /^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$/;
 const KMS_KEY_ARN_PATTERN =
     /^arn:aws[a-z-]*:kms:[a-z0-9-]+:\d{12}:key\/(mrk-[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const DATABASE_ID_PATTERN = /^[-_a-zA-Z0-9]{3,63}$/;
-export const MAX_PREFIX_LENGTH = 256;
-export const MAX_DESCRIPTION_LENGTH = 256;
 
 export const bucketNameError = (name: string): string | undefined => {
-    if (!name.trim()) return "Enter the bucket name.";
-    if (!BUCKET_NAME_PATTERN.test(name.trim())) {
-        return "3-63 lower-case letters, digits and hyphens, starting and ending with a letter or digit (no dots).";
-    }
+    if (!name.trim()) return FIELD_ERRORS.bucketNameMissing;
+    if (!BUCKET_NAME_PATTERN.test(name.trim())) return FIELD_ERRORS.bucketNameFormat;
     return undefined;
 };
 
 export const prefixError = (prefix: string): string | undefined => {
-    if (prefix.length > MAX_PREFIX_LENGTH) return `At most ${MAX_PREFIX_LENGTH} characters.`;
-    if (!PREFIX_CHARACTERS.test(prefix)) {
-        return "Letters, digits and / ! - _ . ' ( ) only.";
-    }
+    if (prefix.length > MAX_PREFIX_LENGTH) return FIELD_ERRORS.prefixTooLong;
+    if (!PREFIX_CHARACTERS.test(prefix)) return FIELD_ERRORS.prefixCharacters;
     const inner = prefix.replace(/^\/+|\/+$/g, "");
     if (inner && inner.split("/").some((segment) => segment === "")) {
-        return "No empty folder (//).";
+        return FIELD_ERRORS.prefixEmptyFolder;
     }
     if (inner && inner.split("/").some((segment) => segment === "." || segment === "..")) {
-        return "No . or .. folder.";
+        return FIELD_ERRORS.prefixDotFolder;
     }
     return undefined;
 };
@@ -463,74 +490,39 @@ export const regionError = (
     region: string,
     allowed: readonly string[] = []
 ): string | undefined => {
-    if (!region.trim()) return "Enter the bucket's AWS Region.";
+    if (!region.trim()) return FIELD_ERRORS.regionMissing;
     if (allowed.length > 0) {
-        return allowed.includes(region.trim())
-            ? undefined
-            : "Choose one of the Regions this deployment allows for run-time buckets.";
+        return allowed.includes(region.trim()) ? undefined : FIELD_ERRORS.regionNotAllowed;
     }
-    return REGION_PATTERN.test(region.trim())
-        ? undefined
-        : "An AWS Region name, such as us-east-1.";
+    return REGION_PATTERN.test(region.trim()) ? undefined : FIELD_ERRORS.regionFormat;
 };
 
 export const kmsKeyArnError = (arn: string): string | undefined => {
     if (!arn.trim()) return undefined;
-    return KMS_KEY_ARN_PATTERN.test(arn.trim())
-        ? undefined
-        : "A KMS key ARN (arn:<partition>:kms:<Region>:<account>:key/<key id>).";
+    return KMS_KEY_ARN_PATTERN.test(arn.trim()) ? undefined : FIELD_ERRORS.kmsKeyArnFormat;
 };
 
 export const databaseIdError = (databaseId: string): string | undefined => {
-    if (!databaseId.trim()) return "Choose the fallback database.";
-    return DATABASE_ID_PATTERN.test(databaseId.trim())
-        ? undefined
-        : "3-63 letters, digits, - and _.";
+    if (!databaseId.trim()) return FIELD_ERRORS.databaseIdMissing();
+    return DATABASE_ID_PATTERN.test(databaseId.trim()) ? undefined : FIELD_ERRORS.databaseIdFormat;
 };
 
 export const descriptionError = (description: string): string | undefined =>
     description.trim().length > MAX_DESCRIPTION_LENGTH
-        ? `At most ${MAX_DESCRIPTION_LENGTH} characters.`
+        ? FIELD_ERRORS.descriptionTooLong
         : undefined;
-
-const CHECK_LABELS: Record<string, string> = {
-    start: "Run start",
-    ownerAndRegion: "Owner and Region",
-    versioning: "Versioning",
-    encryption: "Encryption",
-    notPublic: "Not public",
-    layout: "Layout",
-    probeReadWrite: "Read and write test",
-    prefixScope: "Prefix scope",
-    canaryDenied: "Untagged role refused",
-    events: "Events",
-    cors: "CORS",
-    location: "Location",
-    accessLogging: "Access logging",
-    bucketPolicy: "Bucket policy",
-};
 
 /** A check's name as the report shows it; an id the page does not know is shown as it is. */
 export const checkLabel = (check: string): string => CHECK_LABELS[check] ?? check;
 
-const RESULT_DISPLAY: Record<string, { label: string; type: StatusType }> = {
-    pass: { label: "Passed", type: "success" },
-    fail: { label: "Failed", type: "error" },
-    warn: { label: "Warning", type: "warning" },
-};
-
-export const checkResultDisplay = (result: string): { label: string; type: StatusType } =>
-    RESULT_DISPLAY[result] ?? { label: result, type: "info" };
-
-/** How often the report is read again while a run is going, and for how long at most. */
-export const VALIDATION_POLL_INTERVAL_MS = 5000;
-export const VALIDATION_POLL_LIMIT_MS = 4 * 60 * 1000;
+export const checkResultDisplay = (result: string): { label: string; tone: BucketTone } =>
+    CHECK_RESULT_DISPLAY[result] ?? { label: result, tone: "info" };
 
 /** Whether the validation the API answered is the finished result of the run `runId`. */
 export const runFinished = (
     validation: BucketValidation | null | undefined,
     runId: string
-): boolean => !!validation && validation.runId === runId && validation.state !== "running";
+): boolean => !!validation && validation.runId === runId && validation.state !== RUN_STATE_RUNNING;
 
 /**
  * Whether the registration now holds another run than `runId`: a newer request replaced it, and the
@@ -540,3 +532,123 @@ export const runReplaced = (
     validation: BucketValidation | null | undefined,
     runId: string
 ): boolean => !!validation && !!validation.runId && validation.runId !== runId;
+
+// ----- The settings register and edit both set -----
+
+/** The settings of a run-time registration that register and edit both set. */
+export interface BucketSettings {
+    defaultSyncDatabaseId: string;
+    bucketKmsKeyArn: string;
+    autoCreateAssets: boolean;
+    autoCreateDatabases: boolean;
+    tagSyncedObjects: boolean;
+    description: string;
+}
+
+export const EMPTY_SETTINGS: BucketSettings = {
+    defaultSyncDatabaseId: "",
+    bucketKmsKeyArn: "",
+    autoCreateAssets: true,
+    autoCreateDatabases: false,
+    tagSyncedObjects: true,
+    description: "",
+};
+
+/** The first inline error of the settings, or undefined when the form may be sent. */
+export const settingsError = (settings: BucketSettings): string | undefined =>
+    databaseIdError(settings.defaultSyncDatabaseId) ||
+    kmsKeyArnError(settings.bucketKmsKeyArn) ||
+    descriptionError(settings.description);
+
+/** Whether a layout offers database auto-create: only `{databaseId}/{assetId}` (or the default). */
+export const layoutAllowsDatabaseCreate = (layout: string | null | undefined): boolean =>
+    layout === null || layout === undefined || layout === LAYOUT_DATABASE_ASSET;
+
+export const settingsOf = (bucket: BucketRegistration): BucketSettings => ({
+    defaultSyncDatabaseId: bucket.defaultSyncDatabaseId ?? "",
+    bucketKmsKeyArn: bucket.bucketKmsKeyArn ?? "",
+    autoCreateAssets: bucket.autoCreateAssets ?? true,
+    autoCreateDatabases: bucket.autoCreateDatabases ?? false,
+    tagSyncedObjects: bucket.tagSyncedObjects ?? true,
+    description: bucket.description ?? "",
+});
+
+/** The fields `PUT /buckets/{bucketId}` is sent: only those that changed. */
+export const changedSettings = (
+    before: BucketSettings,
+    after: BucketSettings
+): Record<string, string | boolean> => {
+    const changes: Record<string, string | boolean> = {};
+    if (after.defaultSyncDatabaseId.trim() !== before.defaultSyncDatabaseId) {
+        changes.defaultSyncDatabaseId = after.defaultSyncDatabaseId.trim();
+    }
+    // An empty key removes the stored one.
+    if (after.bucketKmsKeyArn.trim() !== before.bucketKmsKeyArn) {
+        changes.bucketKmsKeyArn = after.bucketKmsKeyArn.trim();
+    }
+    (["autoCreateAssets", "autoCreateDatabases", "tagSyncedObjects"] as const).forEach((field) => {
+        if (after[field] !== before[field]) changes[field] = after[field];
+    });
+    if (after.description.trim() !== before.description) {
+        changes.description = after.description.trim();
+    }
+    return changes;
+};
+
+// ----- The register wizard's details -----
+
+/** The layout choice: the default lets a location registered before keep its stored layout. */
+export type LayoutChoice =
+    | typeof LAYOUT_DEFAULT_CHOICE
+    | typeof LAYOUT_DATABASE_ASSET
+    | typeof LAYOUT_ASSET;
+
+export interface RegisterDetails {
+    bucketName: string;
+    baseAssetsPrefix: string;
+    bucketRegion: string;
+    layout: LayoutChoice;
+    settings: BucketSettings;
+}
+
+export const EMPTY_DETAILS: RegisterDetails = {
+    bucketName: "",
+    baseAssetsPrefix: "/",
+    bucketRegion: "",
+    layout: LAYOUT_DEFAULT_CHOICE,
+    settings: EMPTY_SETTINGS,
+};
+
+/** The layout the details send, or null for the default choice. */
+export const chosenLayout = (details: Pick<RegisterDetails, "layout">): string | null =>
+    details.layout === LAYOUT_DEFAULT_CHOICE ? null : details.layout;
+
+/** The first inline error of the details step, or undefined. `regions`: the deployment's Regions. */
+export const detailsError = (
+    details: RegisterDetails,
+    regions: readonly string[] = []
+): string | undefined =>
+    bucketNameError(details.bucketName) ||
+    prefixError(details.baseAssetsPrefix) ||
+    regionError(details.bucketRegion, regions) ||
+    settingsError(details.settings);
+
+/** The `POST /buckets/register` body; optional fields that are empty are left out. */
+export const registerBody = (details: RegisterDetails): Record<string, unknown> => {
+    const { settings } = details;
+    const layout = chosenLayout(details);
+    const body: Record<string, unknown> = {
+        bucketName: details.bucketName.trim(),
+        baseAssetsPrefix: details.baseAssetsPrefix.trim() || "/",
+        bucketRegion: details.bucketRegion.trim(),
+        defaultSyncDatabaseId: settings.defaultSyncDatabaseId.trim(),
+        autoCreateAssets: settings.autoCreateAssets,
+        // Database auto-create exists only with the {databaseId}/{assetId} layout (the default one).
+        autoCreateDatabases: layoutAllowsDatabaseCreate(layout) && settings.autoCreateDatabases,
+        tagSyncedObjects: settings.tagSyncedObjects,
+    };
+    if (layout) body.assetLayout = layout;
+    if (settings.bucketKmsKeyArn.trim()) body.bucketKmsKeyArn = settings.bucketKmsKeyArn.trim();
+    if (settings.description.trim()) body.description = settings.description.trim();
+    return body;
+};

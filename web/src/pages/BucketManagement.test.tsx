@@ -4,21 +4,30 @@
  */
 
 /**
- * Bucket Management (#1735). The page lists every registration GET /buckets answers
- * with showInactive=true. Without the RUNTIMEBUCKETS switch it is read-only and says so; with it the
- * register wizard and the row actions appear, each offered from the switch, the API's route listing
- * and the row's state, and hidden only by a per-row decision the API sent. A refusal (403, 409)
- * shows the API's message. Delete says, from the row the API answered, whether it removes or
- * disconnects the registration; a revived registration says it keeps its ID, layout and assets.
+ * Bucket Management (#1735), on the Tailwind + Radix kit. The page lists every registration
+ * GET /buckets answers with showInactive=true, a page at a time with Load more. Without the
+ * RUNTIMEBUCKETS switch it is read-only and says so; with it Register and the row actions appear, each
+ * offered from the switch, the API's route listing and the row's state, and hidden only by a per-row
+ * decision the API sent. Every mutation is confirmed with a toast and a refusal is shown inline with
+ * the API's message and as a toast. No Cloudscape component is rendered.
  */
 
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { RuntimeConfigContext } from "../context/RuntimeConfigContext";
 import BucketManagement from "./BucketManagement";
-import { BucketAccessPolicy, REVIVE_MESSAGE } from "../components/buckets/bucketRegistrations";
-import { AccessPolicyDetails } from "../components/buckets/AccessSetupStep";
+import {
+    accessPolicyOf,
+    ACTIVE_ROW,
+    ALL_ALLOWED,
+    DISABLED_ROW,
+    DISCONNECTED_ROW,
+    PASSED_RUN,
+    PENDING_ROW,
+    STATIC_ROW,
+} from "../features/buckets/bucketRegistrations.testdata";
 
 jest.mock("../services/APIService", () => ({
     fetchBucketRegistrations: jest.fn(),
@@ -35,11 +44,7 @@ let mockRoutes: {
     loading: boolean;
     failed: boolean;
     allow: (method: string, path: string) => boolean;
-} = {
-    loading: false,
-    failed: false,
-    allow: () => true,
-};
+} = { loading: false, failed: false, allow: () => true };
 jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
     useAllowedRoutes: () => ({
         loading: mockRoutes.loading,
@@ -50,99 +55,33 @@ jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
     }),
 }));
 
+const mockToast = {
+    success: jest.fn(),
+    error: jest.fn(),
+    info: jest.fn(),
+    warning: jest.fn(),
+    notify: jest.fn(),
+    dismiss: jest.fn(),
+    dismissAll: jest.fn(),
+    toasts: [],
+};
+jest.mock("../features/orchestration/components/ToastProvider", () => ({
+    ...jest.requireActual("../features/orchestration/components/ToastProvider"),
+    useToast: () => mockToast,
+}));
+
 const api = jest.requireMock("../services/APIService");
 
-const STATIC_ROW = {
-    bucketId: "aaaaaaaa-1111-4111-8111-111111111111",
-    bucketName: "vams-assets",
-    baseAssetsPrefix: "/",
-    bucketRegion: "us-east-1",
-    source: "static",
-    status: "active",
-    isDefault: true,
-    assetLayout: "{assetId}",
-    defaultSyncDatabaseId: "default",
-    transitions: [],
-    deleteAction: null,
-    permissions: { update: false, validate: false, delete: false },
-};
-/** The per-row decisions GET /buckets answers to a role that may take every action. */
-const ALL_ALLOWED = { update: true, validate: true, accessPolicy: true, delete: true };
-
-/** The generated access of a registration, as GET /buckets/{bucketId}/accessPolicy answers it. */
-const accessPolicyOf = (bucketName: string, patch: Record<string, unknown> = {}) => ({
-    bucketId: "bbbbbbbb-2222-4222-8222-222222222222",
-    bucketName,
-    baseAssetsPrefix: "/",
-    bucketRegion: "us-east-1",
-    statementIdPrefix: "Vams",
-    bucketPolicy: {
-        Version: "2012-10-17",
-        Statement: [
-            {
-                Sid: "VamsWriteObjects0a1b2c3d",
-                Effect: "Allow",
-                Principal: "*",
-                Action: "s3:PutObject",
-                Resource: `arn:aws:s3:::${bucketName}/*`,
-            },
-        ],
-    },
-    bucketPolicyStatementIds: ["VamsWriteObjects0a1b2c3d"],
-    bucketPolicySizeBytes: 2944,
-    bucketPolicySizeLimitBytes: 20480,
-    bucketPolicyFits: true,
-    bucketPolicySteps: [
-        `Read the bucket policy: aws s3api get-bucket-policy --bucket ${bucketName}`,
-    ],
-    keyPolicyStatements: [],
-    keyPolicySteps: [],
-    eventBridge: {
-        notificationConfigurationEntry: { EventBridgeConfiguration: {} },
-        steps: [`aws s3api get-bucket-notification-configuration --bucket ${bucketName}`],
-    },
-    cors: {
-        corsRule: {
-            AllowedOrigins: ["https://web.example.com"],
-            AllowedMethods: ["GET", "PUT", "HEAD"],
-        },
-        steps: ["Add the rule below to the CORSRules list"],
-    },
-    notes: [],
-    ...patch,
-});
-const PENDING_ROW = {
-    bucketId: "bbbbbbbb-2222-4222-8222-222222222222",
-    bucketName: "scans",
-    baseAssetsPrefix: "lidar/",
-    bucketRegion: "us-east-1",
-    source: "runtime",
-    status: "pending",
-    assetLayout: "{databaseId}/{assetId}",
-    defaultSyncDatabaseId: "lidar",
-    registeredAt: "2027-01-05T09:00:00Z",
-    transitions: [],
-    deleteAction: "remove",
-    permissions: ALL_ALLOWED,
-};
-const DISABLED_ROW = {
-    ...PENDING_ROW,
-    bucketId: "cccccccc-3333-4333-8333-333333333333",
-    bucketName: "photos",
-    baseAssetsPrefix: "/",
-    status: "disabled",
-    activatedAt: "2027-01-06T09:00:00Z",
-    deleteAction: "disconnect",
-};
-
-const renderPage = (featuresEnabled: string[]) =>
-    render(
-        <RuntimeConfigContext.Provider value={{ featuresEnabled }}>
-            <BucketManagement />
-        </RuntimeConfigContext.Provider>
-    );
-
 const ON = ["RUNTIMEBUCKETS"];
+
+const renderPage = (featuresEnabled: string[], path = "/buckets/") =>
+    render(
+        <MemoryRouter initialEntries={[path]}>
+            <RuntimeConfigContext.Provider value={{ featuresEnabled }}>
+                <BucketManagement />
+            </RuntimeConfigContext.Provider>
+        </MemoryRouter>
+    );
 
 const openActionsFor = async (user: ReturnType<typeof userEvent.setup>, label: string) => {
     screen.getByLabelText(`Actions for ${label}`).focus();
@@ -150,6 +89,15 @@ const openActionsFor = async (user: ReturnType<typeof userEvent.setup>, label: s
     await screen.findByRole("menu");
 };
 const menuLabels = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
+const chooseAction = async (
+    user: ReturnType<typeof userEvent.setup>,
+    location: string,
+    action: string
+) => {
+    await openActionsFor(user, location);
+    await user.click(screen.getByRole("menuitem", { name: action }));
+    return screen.findByRole("dialog");
+};
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -177,7 +125,22 @@ describe("Bucket Management list", () => {
         expect(within(table).getByText("Added at run time on 2027-01-05")).toBeInTheDocument();
     });
 
-    it("is read-only without the switch and says why in one line", async () => {
+    it("renders no Cloudscape component: the page is built on the Tailwind kit", async () => {
+        const { container } = renderPage(ON);
+        await screen.findByText("scans");
+        expect(container.querySelector("[class*='awsui_']")).toBeNull();
+        // The orchestration page shell: its root class carries the kit's typography and spacing.
+        expect(screen.getByTestId("bucket-management")).toHaveClass(
+            "orchestration-root",
+            "orchestration-page"
+        );
+        expect(
+            screen.getByRole("heading", { level: 1, name: "Bucket Management" })
+        ).toBeInTheDocument();
+        expect(screen.getByRole("table", { name: "Buckets" })).toBeInTheDocument();
+    });
+
+    it("is read-only without the switch, says why in one line and makes no run-time call", async () => {
         renderPage([]);
         await screen.findByText("scans");
         expect(screen.getByTestId("bucket-read-only")).toHaveTextContent(
@@ -185,7 +148,17 @@ describe("Bucket Management list", () => {
         );
         expect(screen.queryByTestId("register-bucket-button")).not.toBeInTheDocument();
         expect(screen.queryByLabelText("Actions for scans/lidar/")).not.toBeInTheDocument();
-        expect(screen.queryByText("Actions")).not.toBeInTheDocument();
+        expect(screen.queryByRole("columnheader", { name: "Actions" })).not.toBeInTheDocument();
+        for (const call of [
+            "registerBucket",
+            "updateBucketRegistration",
+            "validateBucketRegistration",
+            "deleteBucketRegistration",
+            "fetchBucketRegistration",
+            "fetchBucketAccessPolicy",
+        ]) {
+            expect(api[call]).not.toHaveBeenCalled();
+        }
     });
 
     it("offers Register and the row actions with the switch, and keeps configuration rows read-only", async () => {
@@ -198,19 +171,28 @@ describe("Bucket Management list", () => {
         expect(screen.getByLabelText("Actions for scans/lidar/")).toBeInTheDocument();
     });
 
-    it("greys Register when the route listing refuses it", async () => {
+    it("greys Register with the route listing's reason, and while the check loads", async () => {
         mockRoutes.allow = (method, path) => !(method === "POST" && path === "/buckets/register");
+        const { unmount } = renderPage(ON);
+        await screen.findByText("scans");
+        // Greyed with a reason, it stays focusable (aria-disabled) and is announced with the reason.
+        const register = screen.getByTestId("register-bucket-button");
+        expect(register).toHaveAttribute("aria-disabled", "true");
+        expect(register).toHaveAttribute(
+            "aria-description",
+            "Your role does not allow registering buckets."
+        );
+        unmount();
+        mockRoutes = { loading: true, failed: false, allow: () => true };
         renderPage(ON);
         await screen.findByText("scans");
-        // A button greyed with a reason stays focusable (aria-disabled), so its reason can be read.
         expect(screen.getByTestId("register-bucket-button")).toHaveAttribute(
-            "aria-disabled",
-            "true"
+            "aria-description",
+            "Checking your permissions."
         );
     });
 
     it("shows a restricted role only the actions the API allows on each row", async () => {
-        // A read-only role: the API lists the rows and allows no action on them.
         const NONE = { update: false, validate: false, delete: false };
         api.fetchBucketRegistrations.mockResolvedValue([
             true,
@@ -230,7 +212,7 @@ describe("Bucket Management list", () => {
         ]);
         const user = userEvent.setup();
         renderPage(ON);
-        await screen.findByText("scans");
+        await screen.findByText("photos");
         expect(screen.queryByLabelText("Actions for scans/lidar/")).not.toBeInTheDocument();
         expect(screen.queryByLabelText("Actions for drafts/lidar/")).not.toBeInTheDocument();
         await openActionsFor(user, "photos/");
@@ -267,90 +249,310 @@ describe("Bucket Management list", () => {
         expect(menuLabels()).toEqual(["Edit settings", "Validate", "Enable", "Disable"]);
     });
 
-    it("opens the access policy of a row from the route, and shows the API's refusal", async () => {
-        api.fetchBucketAccessPolicy.mockResolvedValueOnce([true, accessPolicyOf("scans")]);
+    it("greys what the row's state does not take, with the reason the API would answer", async () => {
+        api.fetchBucketRegistrations.mockResolvedValue([
+            true,
+            { Items: [ACTIVE_ROW, DISCONNECTED_ROW] },
+        ]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("renders");
+        await openActionsFor(user, "renders/out/");
+        const reasonOf = (name: string) =>
+            screen.getByRole("menuitem", { name }).getAttribute("aria-description");
+        expect(reasonOf("Enable")).toBe("The bucket is already enabled.");
+        expect(reasonOf("Delete")).toBe("Disable the bucket before you delete it.");
+        expect(reasonOf("Disable")).toBeNull();
+        await user.keyboard("{Escape}");
+        await openActionsFor(user, "archive/old/");
+        expect(reasonOf("Edit settings")).toBe(
+            "This registration was deleted. Register the same bucket and prefix again to bring it back."
+        );
+        // A greyed item does nothing.
+        await user.click(screen.getByRole("menuitem", { name: "Edit settings" }));
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("shows the settings as chips: accelerated and the KMS key id with its ARN", async () => {
+        api.fetchBucketRegistrations.mockResolvedValue([true, { Items: [STATIC_ROW, ACTIVE_ROW] }]);
+        renderPage(ON);
+        await screen.findByText("renders");
+        expect(screen.getByText("VAMS default")).toBeInTheDocument();
+        expect(screen.getByText("Accelerated")).toBeInTheDocument();
+        expect(screen.getByText("KMS key 0a1b2c3d-1111-4222-8333-444455556666")).toHaveAttribute(
+            "title",
+            ACTIVE_ROW.bucketKmsKeyArn
+        );
+    });
+
+    it("shows the API's message when the list cannot be loaded, and Retry reads it again", async () => {
+        api.fetchBucketRegistrations.mockResolvedValueOnce([false, "Not Authorized", 403]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        const error = await screen.findByTestId("bucket-load-error");
+        expect(error).toHaveTextContent("Could not load the buckets: Not Authorized");
+        expect(within(error).getByRole("alert")).toBeInTheDocument();
+        await user.click(within(error).getByRole("button", { name: "Retry" }));
+        await screen.findByText("scans");
+        expect(screen.queryByTestId("bucket-load-error")).not.toBeInTheDocument();
+    });
+
+    it("filters by text, source and status, says when nothing matches and clears", async () => {
         const user = userEvent.setup();
         renderPage(ON);
         await screen.findByText("scans");
-        await openActionsFor(user, "scans/lidar/");
-        await user.click(screen.getByRole("menuitem", { name: "Access policy" }));
-        expect(await screen.findByTestId("bucket-policy")).toHaveTextContent(
-            "VamsWriteObjects0a1b2c3d"
-        );
-        expect(api.fetchBucketAccessPolicy).toHaveBeenCalledWith({
-            bucketId: PENDING_ROW.bucketId,
-        });
-        expect(screen.getByRole("button", { name: "Copy bucket policy" })).toBeInTheDocument();
-        await user.click(screen.getByRole("button", { name: "Close" }));
-
-        api.fetchBucketAccessPolicy.mockResolvedValueOnce([false, "Not Authorized", 403]);
-        await openActionsFor(user, "scans/lidar/");
-        await user.click(screen.getByRole("menuitem", { name: "Access policy" }));
-        expect(await screen.findByTestId("access-policy-error")).toHaveTextContent(
-            "Not Authorized"
-        );
-    });
-
-    it("shows the API's 403 message when it refuses an enable", async () => {
-        api.updateBucketRegistration.mockResolvedValue([false, "Not Authorized", 403]);
-        const user = userEvent.setup();
-        renderPage(ON);
-        await screen.findByText("photos");
-        await openActionsFor(user, "photos/");
-        await user.click(screen.getByRole("menuitem", { name: "Enable" }));
-        expect(await screen.findByText("Not Authorized")).toBeInTheDocument();
-        expect(api.updateBucketRegistration).toHaveBeenCalledWith({
-            bucketId: DISABLED_ROW.bucketId,
-            status: "active",
-        });
-    });
-
-    it("shows the API's message when the list cannot be loaded", async () => {
-        api.fetchBucketRegistrations.mockResolvedValue([false, "Not Authorized", 403]);
-        renderPage(ON);
-        expect(await screen.findByTestId("bucket-load-error")).toHaveTextContent(
-            "Could not load the buckets: Not Authorized"
-        );
-    });
-
-    it("filters the page by source and text", async () => {
-        const user = userEvent.setup();
-        renderPage(ON);
-        await screen.findByText("scans");
-        await user.type(screen.getByLabelText("Find buckets"), "photo");
+        await user.type(screen.getByRole("textbox", { name: "Search buckets" }), "photo");
         expect(screen.queryByText("scans")).not.toBeInTheDocument();
         expect(screen.getByText("photos")).toBeInTheDocument();
+        expect(screen.getByTestId("bucket-count")).toHaveTextContent("1 of 3 buckets match");
+        await user.clear(screen.getByRole("textbox", { name: "Search buckets" }));
+        await user.selectOptions(screen.getByRole("combobox", { name: "Source" }), "static");
+        expect(screen.getByText("vams-assets")).toBeInTheDocument();
+        expect(screen.queryByText("photos")).not.toBeInTheDocument();
+        await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "pending");
+        expect(await screen.findByTestId("bucket-no-match")).toHaveTextContent("No matches");
+        await user.click(within(screen.getByTestId("bucket-no-match")).getByRole("button"));
+        expect(screen.getByText("photos")).toBeInTheDocument();
+        expect(screen.getByRole("combobox", { name: "Source" })).toHaveValue("");
     });
 
-    it("pages through the server's listing with its token", async () => {
+    it("loads the next page with the server's token and appends it", async () => {
         api.fetchBucketRegistrations
             .mockResolvedValueOnce([true, { Items: [PENDING_ROW], NextToken: "token-2" }])
             .mockResolvedValueOnce([true, { Items: [DISABLED_ROW], NextToken: null }]);
         const user = userEvent.setup();
         renderPage(ON);
         await screen.findByText("scans");
-        expect(
-            screen.getByText(/The search and filters cover the page shown\./)
-        ).toBeInTheDocument();
-        await user.click(screen.getByRole("button", { name: "Next page of buckets" }));
+        expect(screen.getByTestId("bucket-count")).toHaveTextContent("1 bucket (more to load)");
+        expect(screen.getByTestId("bucket-paging-note")).toHaveTextContent(
+            "cover the buckets loaded so far"
+        );
+        await user.click(screen.getByRole("button", { name: "Load more" }));
         await screen.findByText("photos");
+        // The rows already loaded stay; the control leaves with the last page.
+        expect(screen.getByText("scans")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
         expect(api.fetchBucketRegistrations).toHaveBeenLastCalledWith({
             pageSize: 100,
             startingToken: "token-2",
         });
     });
 
+    it("refresh restarts the listing from the first page", async () => {
+        api.fetchBucketRegistrations
+            .mockResolvedValueOnce([true, { Items: [PENDING_ROW], NextToken: "token-2" }])
+            .mockResolvedValueOnce([true, { Items: [DISABLED_ROW], NextToken: null }]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        await user.click(screen.getByRole("button", { name: "Refresh buckets" }));
+        await screen.findByText("photos");
+        expect(screen.queryByText("scans")).not.toBeInTheDocument();
+        expect(api.fetchBucketRegistrations).toHaveBeenLastCalledWith({
+            pageSize: 100,
+            startingToken: undefined,
+        });
+    });
+
     it("says when no registration is visible", async () => {
         api.fetchBucketRegistrations.mockResolvedValue([true, { Items: [] }]);
         renderPage(ON);
+        expect(await screen.findByTestId("bucket-empty")).toHaveTextContent(
+            "No bucket registration is visible to your role."
+        );
+    });
+
+    it("keeps long names and unicode whole and lets them break inside the cell", async () => {
+        const long = `${"a".repeat(60)}-x`;
+        api.fetchBucketRegistrations.mockResolvedValue([
+            true,
+            {
+                Items: [
+                    {
+                        ...PENDING_ROW,
+                        bucketName: long,
+                        baseAssetsPrefix: "測試/données/scan-ü/",
+                        defaultSyncDatabaseId: "datenbank-ü",
+                    },
+                ],
+            },
+        ]);
+        renderPage(ON);
+        const name = await screen.findByText(long);
+        expect(name.className).toContain("[overflow-wrap:anywhere]");
+        expect(screen.getByText("測試/données/scan-ü/")).toBeInTheDocument();
         expect(
-            await screen.findByText("No bucket registration is visible to your role.")
+            screen.getByLabelText(`Actions for ${long}/測試/données/scan-ü/`)
         ).toBeInTheDocument();
     });
 });
 
-describe("Delete", () => {
-    it("says a never-enabled registration is removed, and asks for the bucket name", async () => {
+describe("Row action dialogs", () => {
+    it("opens the access policy from the route, with copy buttons, and shows the API's refusal", async () => {
+        api.fetchBucketAccessPolicy.mockResolvedValueOnce([true, accessPolicyOf("scans")]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        const dialog = await chooseAction(user, "scans/lidar/", "Access policy");
+        expect(within(dialog).getByText("Access policy of scans/lidar/")).toBeInTheDocument();
+        expect(await within(dialog).findByTestId("bucket-policy")).toHaveTextContent(
+            "VamsWriteObjects0a1b2c3d"
+        );
+        expect(api.fetchBucketAccessPolicy).toHaveBeenCalledWith({
+            bucketId: PENDING_ROW.bucketId,
+        });
+        expect(
+            within(dialog).getByRole("button", { name: "Copy bucket policy" })
+        ).toBeInTheDocument();
+        await user.click(within(dialog).getByRole("button", { name: "Close" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        // Focus returns to the row's actions button.
+        await waitFor(() =>
+            expect(screen.getByLabelText("Actions for scans/lidar/")).toHaveFocus()
+        );
+
+        api.fetchBucketAccessPolicy.mockResolvedValueOnce([false, "Not Authorized", 403]);
+        const refused = await chooseAction(user, "scans/lidar/", "Access policy");
+        expect(await within(refused).findByTestId("access-policy-error")).toHaveTextContent(
+            "Not Authorized"
+        );
+    });
+
+    it("enables from a dialog that names the requirement, and confirms with a toast", async () => {
+        api.updateBucketRegistration.mockResolvedValue([
+            true,
+            {
+                message: "Bucket registration enabled",
+                bucket: { ...DISABLED_ROW, status: "active" },
+            },
+        ]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("photos");
+        const dialog = await chooseAction(user, "photos/", "Enable");
+        expect(within(dialog).getByTestId("enable-bucket-requirement")).toHaveTextContent(
+            "a validation run of the current settings that passed in the last 24 hours"
+        );
+        expect(api.updateBucketRegistration).not.toHaveBeenCalled();
+        await user.click(within(dialog).getByTestId("confirm-enable-bucket-button"));
+        await waitFor(() =>
+            expect(api.updateBucketRegistration).toHaveBeenCalledWith({
+                bucketId: DISABLED_ROW.bucketId,
+                status: "active",
+            })
+        );
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        expect(mockToast.success).toHaveBeenCalledWith("Bucket enabled", {
+            description: "photos/: Bucket registration enabled",
+        });
+        expect(api.fetchBucketRegistrations).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps the enable dialog open with the API's 403 inline and as a toast", async () => {
+        api.updateBucketRegistration.mockResolvedValue([false, "Not Authorized", 403]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("photos");
+        const dialog = await chooseAction(user, "photos/", "Enable");
+        await user.click(within(dialog).getByTestId("confirm-enable-bucket-button"));
+        expect(await within(dialog).findByTestId("enable-bucket-error")).toHaveTextContent(
+            "Not Authorized"
+        );
+        expect(within(dialog).getByRole("alert")).toHaveTextContent("Not Authorized");
+        expect(mockToast.error).toHaveBeenCalledWith("Enable failed", {
+            description: "photos/: Not Authorized",
+        });
+        expect(mockToast.success).not.toHaveBeenCalled();
+    });
+
+    it("disables after saying what happens to files written meanwhile; a 409 stays inline", async () => {
+        api.fetchBucketRegistrations.mockResolvedValue([true, { Items: [ACTIVE_ROW] }]);
+        api.updateBucketRegistration
+            .mockResolvedValueOnce([
+                false,
+                "This registration changed at the same time; try again",
+                409,
+            ])
+            .mockResolvedValueOnce([true, { message: "Bucket registration disabled" }]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("renders");
+        const dialog = await chooseAction(user, "renders/out/", "Disable");
+        expect(within(dialog).getByTestId("disable-bucket-files-note")).toHaveTextContent(
+            "Files written to the bucket while it is disabled are not added to VAMS and stay in the bucket; enabling it again does not add them."
+        );
+        await user.click(within(dialog).getByTestId("confirm-disable-bucket-button"));
+        expect(await within(dialog).findByTestId("disable-bucket-error")).toHaveTextContent(
+            "This registration changed at the same time; try again"
+        );
+        expect(mockToast.error).toHaveBeenCalledWith("Disable failed", {
+            description: "renders/out/: This registration changed at the same time; try again",
+        });
+        await user.click(within(dialog).getByTestId("confirm-disable-bucket-button"));
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        expect(mockToast.success).toHaveBeenCalledWith("Bucket disabled", {
+            description: "renders/out/: Bucket registration disabled",
+        });
+        expect(api.updateBucketRegistration).toHaveBeenLastCalledWith({
+            bucketId: ACTIVE_ROW.bucketId,
+            status: "disabled",
+        });
+    });
+
+    it("edits only the changed settings, greyed while nothing changed", async () => {
+        api.updateBucketRegistration
+            .mockResolvedValueOnce([false, "The fallback database does not exist", 400])
+            .mockResolvedValueOnce([true, { message: "Bucket registration changed" }]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        const dialog = await chooseAction(user, "scans/lidar/", "Edit settings");
+        const save = within(dialog).getByTestId("save-bucket-settings-button");
+        expect(save).toHaveAttribute("aria-disabled", "true");
+        expect(save).toHaveAttribute("aria-description", "Nothing changed.");
+        await user.click(within(dialog).getByText("Tag the file versions bucket sync records"));
+        const changed = within(dialog).getByTestId("save-bucket-settings-button");
+        expect(changed).not.toHaveAttribute("aria-disabled");
+        await user.click(changed);
+        await waitFor(() =>
+            expect(api.updateBucketRegistration).toHaveBeenCalledWith({
+                bucketId: PENDING_ROW.bucketId,
+                tagSyncedObjects: false,
+            })
+        );
+        expect(await within(dialog).findByTestId("edit-bucket-error")).toHaveTextContent(
+            "The fallback database does not exist"
+        );
+        expect(mockToast.error).toHaveBeenCalledWith("Save failed", {
+            description: "scans/lidar/: The fallback database does not exist",
+        });
+        await user.click(within(dialog).getByTestId("save-bucket-settings-button"));
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        expect(mockToast.success).toHaveBeenCalledWith("Bucket settings saved", {
+            description: "scans/lidar/: Bucket registration changed",
+        });
+    });
+
+    it("checks an edited KMS key and fallback database inline before sending", async () => {
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        const dialog = await chooseAction(user, "scans/lidar/", "Edit settings");
+        await user.type(within(dialog).getByLabelText("KMS key ARN - optional"), "not-an-arn");
+        await user.click(within(dialog).getByTestId("save-bucket-settings-button"));
+        expect(
+            within(dialog).getByText(
+                "A KMS key ARN (arn:<partition>:kms:<Region>:<account>:key/<key id>)."
+            )
+        ).toBeInTheDocument();
+        expect(within(dialog).getByLabelText("KMS key ARN - optional")).toHaveAttribute(
+            "aria-invalid",
+            "true"
+        );
+        expect(api.updateBucketRegistration).not.toHaveBeenCalled();
+    });
+
+    it("says a never-enabled registration is removed, asks for the name, and toasts the removal", async () => {
         api.deleteBucketRegistration.mockResolvedValue([
             true,
             { message: "ok", bucketId: PENDING_ROW.bucketId, action: "removed" },
@@ -358,22 +560,35 @@ describe("Delete", () => {
         const user = userEvent.setup();
         renderPage(ON);
         await screen.findByText("scans");
-        await openActionsFor(user, "scans/lidar/");
-        await user.click(screen.getByRole("menuitem", { name: "Delete" }));
-        expect(screen.getByTestId("delete-bucket-outcome")).toHaveTextContent(
+        const dialog = await chooseAction(user, "scans/lidar/", "Delete");
+        expect(within(dialog).getByTestId("delete-bucket-outcome")).toHaveTextContent(
             "This registration was never enabled, so it is removed."
         );
-        const confirm = screen.getByTestId("confirm-delete-bucket-button");
+        const confirm = within(dialog).getByTestId("confirm-delete-bucket-button");
         expect(confirm).toHaveAttribute("aria-disabled", "true");
-        await user.type(screen.getByLabelText("Bucket name to confirm"), "scans");
-        expect(confirm).not.toHaveAttribute("aria-disabled");
         await user.click(confirm);
+        expect(api.deleteBucketRegistration).not.toHaveBeenCalled();
+        await user.type(within(dialog).getByLabelText("Type scans to confirm"), "scans");
+        const ready = within(dialog).getByTestId("confirm-delete-bucket-button");
+        expect(ready).not.toHaveAttribute("aria-disabled");
+        api.fetchBucketRegistrations.mockResolvedValue([
+            true,
+            { Items: [STATIC_ROW, DISABLED_ROW] },
+        ]);
+        await user.click(ready);
         await waitFor(() =>
             expect(api.deleteBucketRegistration).toHaveBeenCalledWith({
                 bucketId: PENDING_ROW.bucketId,
             })
         );
-        expect(await screen.findByText("scans/lidar/ is removed.")).toBeInTheDocument();
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        expect(mockToast.success).toHaveBeenCalledWith("Bucket removed", {
+            description: "scans/lidar/",
+        });
+        // The row is gone, so focus goes to the search box the list keeps.
+        await waitFor(() =>
+            expect(screen.getByRole("textbox", { name: "Search buckets" })).toHaveFocus()
+        );
     });
 
     it("says an enabled-before registration is disconnected, and shows the API's 409", async () => {
@@ -385,273 +600,149 @@ describe("Delete", () => {
         const user = userEvent.setup();
         renderPage(ON);
         await screen.findByText("photos");
-        await openActionsFor(user, "photos/");
-        await user.click(screen.getByRole("menuitem", { name: "Delete" }));
-        expect(screen.getByTestId("delete-bucket-outcome")).toHaveTextContent(
+        const dialog = await chooseAction(user, "photos/", "Delete");
+        expect(within(dialog).getByTestId("delete-bucket-outcome")).toHaveTextContent(
             "so it is disconnected, not removed"
         );
-        await user.type(screen.getByLabelText("Bucket name to confirm"), "photos");
-        await user.click(screen.getByTestId("confirm-delete-bucket-button"));
-        expect(await screen.findByTestId("delete-bucket-error")).toHaveTextContent(
+        await user.type(within(dialog).getByLabelText("Type photos to confirm"), "photos");
+        await user.click(within(dialog).getByTestId("confirm-delete-bucket-button"));
+        expect(await within(dialog).findByTestId("delete-bucket-error")).toHaveTextContent(
             "This registration changed at the same time; try again"
         );
-    });
-});
-
-describe("Access policy notes", () => {
-    const OMITTED =
-        "This deployment's additional bucket policy statement (infra/config/policy/s3AdditionalBucketPolicyConfig.json) is too large to include; add it to the bucket policy yourself.";
-    const NO_PREFIX =
-        "This deployment sets no IAM role name prefix, so the statements admit any role of the account that carries this deployment's tags. Reserve the vams: tag keys with a service control policy so only VAMS can set them.";
-    const REMOVE =
-        "Disabling or deleting the registration stops VAMS from using the bucket; the bucket policy keeps its access until these statements are removed.";
-
-    it("shows every note the API answers, as the API words them", () => {
-        render(
-            <AccessPolicyDetails
-                policy={
-                    accessPolicyOf("photos", {
-                        notes: [NO_PREFIX, OMITTED, REMOVE],
-                    }) as unknown as BucketAccessPolicy
-                }
-            />
-        );
-        const notes = screen.getByTestId("access-policy-notes");
-        for (const note of [NO_PREFIX, OMITTED, REMOVE]) {
-            expect(within(notes).getByText(note)).toBeInTheDocument();
-        }
-        expect(within(notes).getAllByRole("listitem")).toHaveLength(3);
-        expect(screen.getByTestId("access-policy-panel")).not.toHaveTextContent("nothing else");
-    });
-
-    it("shows no notes panel when the answer has none", () => {
-        render(
-            <AccessPolicyDetails
-                policy={accessPolicyOf("photos") as unknown as BucketAccessPolicy}
-            />
-        );
-        expect(screen.queryByTestId("access-policy-notes")).not.toBeInTheDocument();
-    });
-});
-
-describe("Register wizard", () => {
-    it("registers, then shows the revive message when the location came back", async () => {
-        api.registerBucket.mockResolvedValue([
-            true,
-            {
-                message: "Bucket registration brought back as pending",
-                revived: true,
-                bucket: { ...DISABLED_ROW, status: "pending" },
-                nextSteps: [],
-                accessPolicy: accessPolicyOf("photos"),
-            },
-        ]);
-        const user = userEvent.setup();
-        renderPage(ON);
-        await screen.findByText("scans");
-        await user.click(screen.getByTestId("register-bucket-button"));
-        await user.type(screen.getByLabelText("Bucket name"), "photos");
-        await user.type(screen.getByLabelText("Region"), "us-east-1");
-        await user.type(screen.getByLabelText("Fallback database"), "lidar");
-        await user.click(screen.getByRole("button", { name: "Next" }));
-        await waitFor(() =>
-            expect(api.registerBucket).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    bucketName: "photos",
-                    baseAssetsPrefix: "/",
-                    bucketRegion: "us-east-1",
-                    defaultSyncDatabaseId: "lidar",
-                })
-            )
-        );
-        expect(api.registerBucket.mock.calls[0][0]).not.toHaveProperty("assetLayout");
-        expect(await screen.findByTestId("bucket-revived")).toHaveTextContent(REVIVE_MESSAGE);
-        // The panel shows the register answer's generated access; the page builds no policy of its own.
-        expect(screen.getByTestId("access-policy-panel")).toBeInTheDocument();
-        expect(screen.getByTestId("bucket-policy")).toHaveTextContent("arn:aws:s3:::photos/*");
-        expect(screen.getByTestId("bucket-policy-size")).toHaveTextContent("2,944 of 20,480 bytes");
-        // An answer with no notes shows none: the page adds no fixed text of its own (a bucket-root
-        // registration has no HeadBucket note).
-        expect(screen.queryByTestId("access-policy-notes")).not.toBeInTheDocument();
-        expect(screen.getByTestId("access-policy-panel")).not.toHaveTextContent("HeadBucket");
-        expect(screen.getByTestId("access-policy-panel")).not.toHaveTextContent("nothing else");
-        expect(screen.getByTestId("eventbridge-entry")).toHaveTextContent(
-            "EventBridgeConfiguration"
-        );
-        expect(screen.getByTestId("eventbridge-steps")).toHaveTextContent(
-            "get-bucket-notification-configuration --bucket photos"
-        );
-        expect(screen.getByTestId("cors-rule")).toHaveTextContent("https://web.example.com");
-        expect(screen.queryByTestId("key-policy-statements")).not.toBeInTheDocument();
-        for (const name of ["Copy bucket policy", "Copy EventBridge entry", "Copy CORS rule"]) {
-            expect(screen.getByRole("button", { name })).toBeInTheDocument();
-        }
-        expect(api.fetchBucketAccessPolicy).not.toHaveBeenCalled();
-    });
-
-    it("reads the access policy from the route when the register answer carries none", async () => {
-        api.registerBucket.mockResolvedValue([
-            true,
-            {
-                message: "Bucket registered as pending",
-                revived: false,
-                bucket: { ...DISABLED_ROW, status: "pending" },
-                nextSteps: [],
-                accessPolicy: null,
-            },
-        ]);
-        api.fetchBucketAccessPolicy.mockResolvedValue([
-            true,
-            accessPolicyOf("photos", {
-                bucketPolicyFits: false,
-                bucketPolicySizeBytes: 21000,
-                keyPolicyStatements: [{ Sid: "VamsKeyRead0a1b2c3d", Action: "kms:Decrypt" }],
-                keyPolicySteps: ["Read the key policy"],
-            }),
-        ]);
-        const user = userEvent.setup();
-        renderPage(ON);
-        await screen.findByText("scans");
-        await user.click(screen.getByTestId("register-bucket-button"));
-        await user.type(screen.getByLabelText("Bucket name"), "photos");
-        await user.type(screen.getByLabelText("Region"), "us-east-1");
-        await user.type(screen.getByLabelText("Fallback database"), "lidar");
-        await user.click(screen.getByRole("button", { name: "Next" }));
-        expect(await screen.findByTestId("key-policy-statements")).toHaveTextContent(
-            "VamsKeyRead0a1b2c3d"
-        );
-        expect(api.fetchBucketAccessPolicy).toHaveBeenCalledWith({
-            bucketId: DISABLED_ROW.bucketId,
+        expect(mockToast.error).toHaveBeenCalledWith("Delete failed", {
+            description: "photos/: This registration changed at the same time; try again",
         });
-        expect(screen.getByTestId("bucket-policy-size")).toHaveTextContent(
-            "more than the bucket policy limit of 20,480 bytes"
-        );
-        expect(
-            screen.getByRole("button", { name: "Copy key policy statements" })
-        ).toBeInTheDocument();
     });
 
-    const registerAndGoTo = async (permissions: Record<string, boolean>, steps: number) => {
-        api.registerBucket.mockResolvedValue([
+    it("toasts a disconnect with the kept databases and assets", async () => {
+        api.deleteBucketRegistration.mockResolvedValue([
             true,
-            {
-                message: "Bucket registered as pending",
-                revived: false,
-                bucket: { ...DISABLED_ROW, status: "pending", permissions },
-                nextSteps: [],
-                accessPolicy: accessPolicyOf("photos"),
-            },
+            { message: "ok", bucketId: DISABLED_ROW.bucketId, action: "disconnected" },
+        ]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("photos");
+        const dialog = await chooseAction(user, "photos/", "Delete");
+        await user.type(within(dialog).getByLabelText("Type photos to confirm"), "photos");
+        await user.click(within(dialog).getByTestId("confirm-delete-bucket-button"));
+        await waitFor(() =>
+            expect(mockToast.success).toHaveBeenCalledWith("Bucket disconnected", {
+                description: "photos/: its databases and assets are kept.",
+            })
+        );
+    });
+
+    it("shows the latest report, starts a run and confirms its start and its result", async () => {
+        api.fetchBucketRegistration
+            .mockResolvedValueOnce([true, { ...PENDING_ROW, validation: null }])
+            .mockResolvedValue([true, { ...PENDING_ROW, validation: PASSED_RUN }]);
+        api.validateBucketRegistration.mockResolvedValue([
+            true,
+            { message: "Validation requested", bucketId: PENDING_ROW.bucketId, runId: "run-1" },
         ]);
         const user = userEvent.setup();
         renderPage(ON);
         await screen.findByText("scans");
-        await user.click(screen.getByTestId("register-bucket-button"));
-        await user.type(screen.getByLabelText("Bucket name"), "photos");
-        await user.type(screen.getByLabelText("Region"), "us-east-1");
-        await user.type(screen.getByLabelText("Fallback database"), "lidar");
-        await user.click(screen.getByRole("button", { name: "Next" }));
-        await screen.findByTestId("access-policy-panel");
-        for (let step = 1; step < steps; step++) {
-            await user.click(screen.getByRole("button", { name: "Next" }));
-        }
-        return user;
-    };
-
-    it("greys Validate and Enable from the register answer's permissions", async () => {
-        const user = await registerAndGoTo(
-            { update: false, validate: false, accessPolicy: true, delete: true },
-            2
-        );
-        const run = await screen.findByTestId("run-validation-button");
-        expect(run).toHaveAttribute("aria-disabled", "true");
-        await user.click(screen.getByRole("button", { name: "Next" }));
-        expect(await screen.findByTestId("enable-denied")).toHaveTextContent(
-            "Your role does not allow changing buckets."
-        );
-        await user.click(screen.getByRole("button", { name: "Enable bucket" }));
-        expect(api.updateBucketRegistration).not.toHaveBeenCalled();
-        expect(api.validateBucketRegistration).not.toHaveBeenCalled();
+        const dialog = await chooseAction(user, "scans/lidar/", "Validate");
+        expect(
+            await within(dialog).findByText("No validation has run for this bucket yet.")
+        ).toBeInTheDocument();
+        await user.click(within(dialog).getByTestId("run-validation-button"));
+        expect(await within(dialog).findByText("Bucket policy")).toBeInTheDocument();
+        expect(within(dialog).getByText("Server access logging is off")).toBeInTheDocument();
+        expect(mockToast.info).toHaveBeenCalledWith("Validation started", {
+            description: "scans/lidar/",
+        });
+        expect(mockToast.success).toHaveBeenCalledWith("Validation passed", {
+            description: "scans/lidar/",
+        });
     });
 
-    it("offers Validate and Enable when the register answer allows them", async () => {
-        const user = await registerAndGoTo(ALL_ALLOWED, 2);
-        const run = await screen.findByTestId("run-validation-button");
-        expect(run).not.toHaveAttribute("aria-disabled");
-        await user.click(screen.getByRole("button", { name: "Next" }));
-        await screen.findByRole("button", { name: "Enable bucket" });
-        expect(screen.queryByTestId("enable-denied")).not.toBeInTheDocument();
-    });
-
-    it("keeps the details step and shows the API's message when registration is refused", async () => {
-        api.registerBucket.mockResolvedValue([
+    it("shows a refused run inline and as a toast", async () => {
+        api.validateBucketRegistration.mockResolvedValue([
             false,
-            "This bucket and prefix are already registered",
+            "A validation run is already running",
             409,
         ]);
         const user = userEvent.setup();
         renderPage(ON);
         await screen.findByText("scans");
-        await user.click(screen.getByTestId("register-bucket-button"));
-        await user.type(screen.getByLabelText("Bucket name"), "scans");
-        await user.clear(screen.getByLabelText("Prefix"));
-        await user.type(screen.getByLabelText("Prefix"), "lidar/");
-        await user.type(screen.getByLabelText("Region"), "us-east-1");
-        await user.type(screen.getByLabelText("Fallback database"), "lidar");
-        await user.click(screen.getByRole("button", { name: "Next" }));
-        expect(await screen.findByTestId("register-bucket-error")).toHaveTextContent(
-            "This bucket and prefix are already registered"
+        const dialog = await chooseAction(user, "scans/lidar/", "Validate");
+        await user.click(await within(dialog).findByTestId("run-validation-button"));
+        expect(await within(dialog).findByTestId("validation-error")).toHaveTextContent(
+            "A validation run is already running"
         );
-        expect(screen.getByLabelText("Bucket name")).toBeInTheDocument();
+        expect(mockToast.error).toHaveBeenCalledWith("Validation not started", {
+            description: "scans/lidar/: A validation run is already running",
+        });
     });
 
-    it("offers the deployment's Regions as a list, the deployment Region chosen first", async () => {
-        api.registerBucket.mockResolvedValue([
-            true,
-            {
-                message: "Bucket registered",
-                revived: false,
-                bucket: { ...PENDING_ROW, bucketName: "photos", bucketRegion: "eu-west-1" },
-                nextSteps: [],
-            },
-        ]);
-        const user = userEvent.setup();
-        render(
-            <RuntimeConfigContext.Provider
-                value={{ featuresEnabled: ON, runtimeBucketRegions: ["us-east-1", "eu-west-1"] }}
-            >
-                <BucketManagement />
-            </RuntimeConfigContext.Provider>
-        );
-        await screen.findByText("scans");
-        await user.click(screen.getByTestId("register-bucket-button"));
-        // A select, not a text field: the deployment Region is chosen, the other one is offered.
-        expect(screen.queryByRole("textbox", { name: "Region" })).not.toBeInTheDocument();
-        await user.click(screen.getByRole("button", { name: /Region/ }));
-        expect(await screen.findByRole("option", { name: /us-east-1/ })).toBeInTheDocument();
-        await user.click(screen.getByRole("option", { name: /eu-west-1/ }));
-        await user.type(screen.getByLabelText("Bucket name"), "photos");
-        await user.type(screen.getByLabelText("Fallback database"), "lidar");
-        await user.click(screen.getByRole("button", { name: "Next" }));
-        await waitFor(() =>
-            expect(api.registerBucket).toHaveBeenCalledWith(
-                expect.objectContaining({ bucketName: "photos", bucketRegion: "eu-west-1" })
-            )
-        );
-    });
-
-    it("shows inline errors and sends nothing for invalid details", async () => {
+    it("greys Run validation in the dialog with the route listing's reason", async () => {
+        mockRoutes.allow = (method, path) =>
+            !(method === "POST" && path === "/buckets/{bucketId}/validate");
+        api.fetchBucketRegistrations.mockResolvedValue([true, { Items: [PENDING_ROW] }]);
         const user = userEvent.setup();
         renderPage(ON);
         await screen.findByText("scans");
-        await user.click(screen.getByTestId("register-bucket-button"));
-        await user.type(screen.getByLabelText("Bucket name"), "My.Bucket");
-        await user.click(screen.getByRole("button", { name: "Next" }));
+        // The menu item itself is greyed; the report opens from the API's Tier 2 answer only when
+        // the item may be chosen, so the item stays listed with the reason.
+        await openActionsFor(user, "scans/lidar/");
         expect(
-            await screen.findByText(
-                "3-63 lower-case letters, digits and hyphens, starting and ending with a letter or digit (no dots)."
-            )
-        ).toBeInTheDocument();
-        expect(screen.getByText("Enter the bucket's AWS Region.")).toBeInTheDocument();
-        expect(api.registerBucket).not.toHaveBeenCalled();
+            screen.getByRole("menuitem", { name: "Validate" }).getAttribute("aria-description")
+        ).toBe("Your role does not allow validating buckets.");
+    });
+
+    it("sends one request for a double press of a dialog's action", async () => {
+        let answer: (value: unknown) => void = () => undefined;
+        api.updateBucketRegistration.mockReturnValue(
+            new Promise((resolve) => {
+                answer = resolve;
+            })
+        );
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("photos");
+        const dialog = await chooseAction(user, "photos/", "Enable");
+        const confirm = within(dialog).getByTestId("confirm-enable-bucket-button");
+        await user.click(confirm);
+        await user.click(confirm);
+        expect(confirm).toHaveAttribute("aria-disabled", "true");
+        expect(confirm).toHaveTextContent("Enabling...");
+        // Escape does not close a dialog whose request is in flight.
+        await user.keyboard("{Escape}");
+        expect(screen.getByRole("dialog")).toBeInTheDocument();
+        answer([true, { message: "ok" }]);
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        expect(api.updateBucketRegistration).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("Permissions are the API's", () => {
+    it("lists the row actions from the row's permissions only, not from the role's routes", async () => {
+        // Every route allowed, but the row answers no decision: nothing is offered.
+        api.fetchBucketRegistrations.mockResolvedValue([
+            true,
+            { Items: [{ ...PENDING_ROW, permissions: { update: "yes", delete: 1 } }] },
+        ]);
+        renderPage(ON);
+        await screen.findByText("scans");
+        expect(screen.queryByLabelText("Actions for scans/lidar/")).not.toBeInTheDocument();
+    });
+
+    it("keeps the action allowed by the row and greys it when the route listing failed", async () => {
+        mockRoutes = { loading: false, failed: true, allow: () => false };
+        api.fetchBucketRegistrations.mockResolvedValue([
+            true,
+            { Items: [{ ...PENDING_ROW, permissions: ALL_ALLOWED }] },
+        ]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        await openActionsFor(user, "scans/lidar/");
+        expect(
+            screen.getByRole("menuitem", { name: "Delete" }).getAttribute("aria-description")
+        ).toBe(
+            "Your permissions could not be checked. Select this button or return to this page to try again."
+        );
     });
 });
