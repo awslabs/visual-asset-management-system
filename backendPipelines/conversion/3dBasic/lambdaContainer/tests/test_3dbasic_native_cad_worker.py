@@ -102,6 +102,38 @@ class TestTheCommandLine:
                 configuration={"outputType": ".usdc", "cadRevitDetail": "2"})
             assert ("--revit-lod" in runner.calls[0]["argv"]) is expected
 
+    @pytest.mark.parametrize("level", ["0", "1", "2", "3"])
+    @pytest.mark.parametrize("name", ["m.rvt", "m.rfa"])
+    def test_each_revit_level_is_one_pair_of_words_after_the_flag(self, task, name, level):
+        s3 = fakes.FakeS3()
+        runner = fakes.FakeRunner()
+        run(s3, runner, environ={"ENABLE_AUTOCAD_REVIT_INPUT": "true"}, input_relative=name,
+            configuration={"outputType": ".usdc", "cadRevitDetail": level})
+        argv = runner.calls[0]["argv"]
+        assert argv.count("--revit-lod") == 1 and argv[argv.index("--revit-lod") + 1] == level
+        assert "--convert-curves" not in argv
+
+    @pytest.mark.parametrize("name", ["d.dwg", "d.dxf"])
+    def test_convert_curves_on_is_one_flag_for_a_drawing_and_off_adds_none(self, task, name):
+        for value, expected in (("on", 1), ("off", 0)):
+            s3 = fakes.FakeS3()
+            runner = fakes.FakeRunner(output=fakes.status_text(meshes=0, curves=5))
+            run(s3, runner, environ={"ENABLE_AUTOCAD_REVIT_INPUT": "true"}, input_relative=name,
+                configuration={"outputType": ".usdc", "cadCurves": value, "cadRevitDetail": "3"})
+            argv = runner.calls[0]["argv"]
+            assert argv.count("--convert-curves") == expected
+            # The Revit level is never sent for a drawing, whatever the configuration holds.
+            assert "--revit-lod" not in argv
+
+    def test_the_autocad_and_revit_templates_defaults_become_convert_metadata_only(self, task):
+        s3 = fakes.FakeS3()
+        runner = fakes.FakeRunner(output=fakes.status_text(meshes=2, curves=0))
+        run(s3, runner, environ={"ENABLE_AUTOCAD_REVIT_INPUT": "true"}, input_relative="b.rvt",
+            configuration={"cadTemplate": "autocad-revit", "outputType": ".usdc", "cadUpAxis": "file",
+                           "cadMetadata": "on", "cadCurves": "off", "cadRevitDetail": "",
+                           "cadTessellation": "", "cadViewLayer": ""})
+        assert runner.calls[0]["argv"][5:] == ["--convert-metadata"]
+
     def test_a_versioned_creo_file_is_named_without_its_version(self, task):
         s3 = fakes.FakeS3()
         runner = fakes.FakeRunner(files={"upper1.usdc": b"u"})

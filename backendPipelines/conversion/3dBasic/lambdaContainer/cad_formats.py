@@ -56,8 +56,10 @@ REVIT_EXTENSIONS = frozenset({".rvt", ".rfa"})
 ALL_CAD_EXTENSIONS = NATIVE_CAD_EXTENSIONS | AUTOCAD_REVIT_EXTENSIONS
 
 # Creo writes a new version of a file on every save: ``part.prt.16``. The version number is the last
-# extension, so the CAD extension is the one before it.
-_CREO_VERSIONED = re.compile(r"\.(prt|asm)\.\d+$", re.IGNORECASE)
+# extension, so the CAD extension is the one before it. No upper bound is documented, so six digits are
+# accepted here and by the template filter (``tests/test_3dbasic_cad_templates.py`` holds the bound equal).
+CREO_VERSION_MAX_DIGITS = 6
+_CREO_VERSIONED = re.compile(r"\.(prt|asm)\.[0-9]{1,%d}$" % CREO_VERSION_MAX_DIGITS, re.IGNORECASE)
 
 FAMILY_NATIVE = "native"
 FAMILY_AUTOCAD = "autocad"
