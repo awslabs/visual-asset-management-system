@@ -445,8 +445,8 @@ asymmetry other callers rely on):
     within 18,700. The four audit tools (the opt-in `audit` set) keep a total of their own, within 4,000
     (`MAX_AUDIT_TOTAL_CHARS`), outside the core total. The asset bucket registration tools
     (`BUCKET_REGISTRATION_TOOLS`: `get_bucket`, `register_bucket`, `update_bucket`, `validate_bucket`,
-    `delete_bucket`) keep one too, within 700 (`MAX_BUCKET_REGISTRATION_TOTAL_CHARS`), because the core
-    total had no room left when they were added (#1735). Before
+    `delete_bucket`) keep one too, within 700 (`MAX_BUCKET_REGISTRATION_TOTAL_CHARS`), outside the core
+    total, so they take no room from the other core tools. Before
     adding text, cut text. Many older
     contract tests pin phrases in docstrings; keep the phrase, shorten around it. A release that
     changes tools, descriptions or `SERVER_INSTRUCTIONS` runs the scenarios of

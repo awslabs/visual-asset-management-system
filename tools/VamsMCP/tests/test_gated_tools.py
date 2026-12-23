@@ -835,5 +835,22 @@ def test_a_refused_bucket_change_is_returned_as_data_with_the_apis_reason(gated)
 
 
 def test_each_bucket_change_is_checked_with_the_bucket_read(enabled_server):
-    for name in ("register_bucket", "update_bucket", "validate_bucket", "delete_bucket"):
+    for name in ("update_bucket", "validate_bucket", "delete_bucket"):
         assert enabled_server.outcome_check_tool(name) == "get_bucket", name
+
+
+def test_a_register_that_timed_out_is_checked_with_the_list(enabled_server):
+    # Its bucket id was in the answer that was lost, so the check cannot be the bucket read; the list
+    # is in every tool set that holds register_bucket.
+    assert enabled_server.outcome_check_tool("register_bucket") == "list_buckets"
+
+
+def test_an_update_with_no_setting_is_refused_before_any_request(gated):
+    server, client = gated
+    result = server.update_bucket(BUCKET_ID)
+    assert result["error_type"] == "ValueError"
+    assert "update_bucket needs at least one of status" in result["error"]
+    client.api.update_bucket.assert_not_called()
+    # Control: one setting is sent.
+    server.update_bucket(BUCKET_ID, description="Site scans")
+    client.api.update_bucket.assert_called_once_with(BUCKET_ID, {"description": "Site scans"})

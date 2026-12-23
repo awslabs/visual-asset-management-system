@@ -426,7 +426,9 @@ _CORE_OUTCOME_CHECKS: Tuple[Tuple[str, str], ...] = (
     ("subscri", "check_subscription"),
     ("user_api_key", "list_user_api_keys"),
     ("api_key", "list_api_keys"),
-    # Before "database": register_bucket names a fallback database but is checked with the bucket read.
+    # Before "bucket": a register is checked with the list (its bucket id is in the answer that was lost).
+    ("register_bucket", "list_buckets"),
+    # Before "database": the other bucket writes name the bucket id, so they are checked with its read.
     ("bucket", "get_bucket"),
     ("database", "get_database"),
     ("asset", "get_asset"),
@@ -3833,7 +3835,13 @@ if CONFIG.enable_destructive:
             "description": description,
             "bucketKmsKeyArn": bucket_kms_key_arn,
         }
-        return CLIENT.api.update_bucket(bucket_id, {key: value for key, value in changes.items() if value is not None})
+        body = {key: value for key, value in changes.items() if value is not None}
+        if not body:
+            # As the CLI: an empty change is refused here, before any request.
+            raise ValueError("update_bucket needs at least one of status, default_sync_database_id, "
+                             "auto_create_assets, auto_create_databases, tag_synced_objects, description "
+                             "or bucket_kms_key_arn")
+        return CLIENT.api.update_bucket(bucket_id, body)
 
     @mcp.tool(title="Validate asset bucket", annotations=DESTRUCTIVE)
     @tool_result

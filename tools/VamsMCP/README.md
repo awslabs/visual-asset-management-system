@@ -949,7 +949,10 @@ the bucket and takes up to about two minutes (poll `get_bucket` until `validatio
 passed run of the current settings) or `disabled` turns the registration on or off;
 `delete_bucket` deletes a `pending` or `disabled` registration and answers `action` `removed`
 (it was never active) or `disconnected` (kept, so its databases and assets still resolve). None
-of them changes data in the bucket beyond the validation's test object.
+of them changes data in the bucket beyond the validation's test object. An `update_bucket` with no
+setting is refused before any request. When a write's answer is lost (`outcomeUnknown`), a
+`register_bucket` is checked with `list_buckets` (`show_inactive=True`; its `bucketId` was in the
+lost answer), the other three with `get_bucket`.
 
 Files, links, metadata and tags: `archive_file`, `unarchive_file`, `delete_file`,
 `delete_asset_link`, `delete_asset_metadata`, `delete_tag`, `delete_tag_type`.

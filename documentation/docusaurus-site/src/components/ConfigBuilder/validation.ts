@@ -732,11 +732,6 @@ export function s3taIpRangeRuleApplies(
 /** Region-name shape accepted for bucketRegion (config.ts: `AWS_REGION_NAME_PATTERN`, copied verbatim). */
 const AWS_REGION_NAME_PATTERN = /^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$/;
 
-/**
- * External asset bucket entries whose bucketRegion is set and differs from env.region (config.ts:
- * `crossRegionExternalBuckets`). Empty when the deployment Region is unset, since "cross-Region" is
- * then undefined.
- */
 /** config.ts getConfig(): the Regions of app.assetBuckets.runtimeRegistration.regions other than the
  * deployment Region, with run-time registration on (#1735). */
 function runtimeBucketOtherRegions(cfg: ConfigShape): string[] {
@@ -748,6 +743,11 @@ function runtimeBucketOtherRegions(cfg: ConfigShape): string[] {
         : [];
 }
 
+/**
+ * External asset bucket entries whose bucketRegion is set and differs from env.region (config.ts:
+ * `crossRegionExternalBuckets`). Empty when the deployment Region is unset, since "cross-Region" is
+ * then undefined.
+ */
 function crossRegionExternalBuckets(cfg: ConfigShape): any[] {
     const region = g(cfg, "env.region");
     if (isUnset(region)) return [];

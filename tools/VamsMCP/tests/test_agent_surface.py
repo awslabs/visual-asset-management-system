@@ -55,7 +55,7 @@ MAX_AUDIT_TOTAL_CHARS = 4000
 AUDIT_TOOLS = {"vams_audit_groups", "vams_audit_search", "vams_audit_results", "vams_audit_stop"}
 # The asset bucket registration tools (#1735; `vams_mcp/server.py` get_bucket and the destructive
 # register/update/validate/delete): administrator tools (the `admin` tool set) with a total of their own,
-# as the compliance tools have, because the core total had no room left when they were added.
+# as the compliance tools have, so they take no room from the other core tools.
 MAX_BUCKET_REGISTRATION_TOTAL_CHARS = 700
 BUCKET_REGISTRATION_TOOLS = {"get_bucket", "register_bucket", "update_bucket", "validate_bucket", "delete_bucket"}
 # The only tools allowed past MAX_DESCRIPTION_CHARS, each with its own ceiling and the reason. Keep
