@@ -682,7 +682,7 @@ def _lookup_bucket_region(bucket_name: str) -> str:
         for _ in range(_BUCKET_ROWS_MAX_PAGES):
             response = _buckets_table_resource().query(**query)
             items.extend(response.get('Items') or [])
-            if not response.get('LastEvaluatedKey'):
+            if 'LastEvaluatedKey' not in response:
                 break
             query['ExclusiveStartKey'] = response['LastEvaluatedKey']
     except ClientError as e:
