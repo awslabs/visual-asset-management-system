@@ -58,6 +58,18 @@ async function firstAvailable(api: Api): Promise<RegistryEntry | null> {
 }
 
 /** Polls until the filtered search returns `assetId`, or the bounded wait ends. */
+/** Polls the unfiltered asset search of `scope` until it returns every id in `assetIds`, or the bounded wait ends. */
+async function waitUntilListed(api: Api, scope: object[], assetIds: string[]): Promise<boolean> {
+    const deadline = Date.now() + INDEX_WAIT_MS;
+    while (Date.now() < deadline) {
+        const res = await search(api, { entityTypes: ["asset"], filters: scope });
+        const found = hitIds(res.body);
+        if (assetIds.every((id) => found.includes(id))) return true;
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+    }
+    return false;
+}
+
 async function waitUntilIndexed(api: Api, capabilityId: string, assetId: string): Promise<boolean> {
     const deadline = Date.now() + INDEX_WAIT_MS;
     while (Date.now() < deadline) {
@@ -130,8 +142,13 @@ test.describe("Search by asset capability", () => {
             { query_string: { query: `str_databaseid.keyword:"${scratch.databaseId}"` } },
         ];
 
-        // The index follows the asset row asynchronously: wait, bounded, for the filter to find it.
+        // The index follows the asset row asynchronously: wait, bounded, for the filter to find the
+        // capability asset and for the unfiltered answer to hold both assets (they index independently).
         test.skip(!(await waitUntilIndexed(scratch.api, cap!.id, withCap)), NOT_INDEXED_SKIP);
+        test.skip(
+            !(await waitUntilListed(scratch.api, scope, [withCap, without])),
+            NOT_INDEXED_SKIP
+        );
 
         const filtered = await search(scratch.api, {
             entityTypes: ["asset"],
