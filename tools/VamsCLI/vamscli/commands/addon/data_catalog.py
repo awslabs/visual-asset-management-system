@@ -257,7 +257,8 @@ def _format_schema(body: Dict[str, Any]) -> str:
         rows = [[column.get("name", ""), column.get("type", "")] for column in table.get("columns") or []]
         blocks.append(f"{header}\n{_table_text(['column', 'type'], rows)}")
     if body.get("catalogedAssetCount") is not None:
-        blocks.append(f"Cataloged assets: {body['catalogedAssetCount']}")
+        at_least = "at least " if body.get("catalogedAssetCountTruncated") else ""
+        blocks.append(f"Cataloged assets: {at_least}{body['catalogedAssetCount']}")
     return "\n\n".join(blocks)
 
 

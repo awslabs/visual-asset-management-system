@@ -188,6 +188,8 @@ export const getDatabaseDataCatalogSchema = (
         databaseId: string;
         tables: DataCatalogSchemaTable[];
         catalogedAssetCount: number;
+        /** True only when the per-query asset cap or the time budget stopped the count (a lower bound). */
+        catalogedAssetCountTruncated?: boolean;
     }>
 > => call(() => apiClient.get(databasePath(databaseId, "schema")));
 

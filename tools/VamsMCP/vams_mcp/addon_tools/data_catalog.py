@@ -72,7 +72,9 @@ def register(
     @tool_result
     def get_database_data_catalog_schema(database_id: str) -> Dict[str, Any]:
         """Use before query_database_data_catalog to read the combined schema of the cataloged assets of one
-        database: the tables and columns a database-wide query may name."""
+        database: the tables and columns a database-wide query may name, and `catalogedAssetCount`, the number of
+        cataloged assets the caller may read. When `catalogedAssetCountTruncated` is true the count stopped at a
+        limit, so it is a lower bound ("at least")."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.get_database_data_catalog_schema(database_id)
 

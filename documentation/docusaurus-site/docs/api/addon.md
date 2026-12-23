@@ -1389,7 +1389,7 @@ Path rules for a single file: a path with an empty folder name (such as `//x.csv
 
 ### GET /addon/data-catalog/database/{databaseId}/schema
 
-Needs `GET` on the database and on at least one asset in it. Returns the `file_index` columns, each with a fixed description, and `catalogedAssetCount`: the catalogued assets that are live (not archived) and that the caller may read, counted up to the deployment's per-query asset cap and within five seconds, so on a very large database the count is a lower bound. It never counts an asset the caller may not read. A quarantined asset stays in the count.
+Needs `GET` on the database and on at least one asset in it. Returns the `file_index` columns, each with a fixed description, and `catalogedAssetCount`: the catalogued assets that are live (not archived) and that the caller may read, counted up to the deployment's per-query asset cap and within five seconds, so on a very large database the count is a lower bound. When more readable assets exist than the cap (or the time budget ran out), the response also carries `catalogedAssetCountTruncated: true` and the count is the cap; exactly the cap is not flagged. The field is absent otherwise. It never counts an asset the caller may not read. A quarantined asset stays in the count.
 
 ### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/queries
 

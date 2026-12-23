@@ -553,9 +553,10 @@ def _database_schema(event: Dict[str, Any], claims_and_roles: Dict[str, Any], da
     # The count is its own function in the scope module, apart from the scope builder: it does the database check,
     # the classification and the per-asset check itself, so the caller's database and asset rights are checked
     # once, and it never counts an asset the caller may not read. A quarantined asset stays in it.
-    count = count_readable_cataloged_assets(
+    counted = count_readable_cataloged_assets(
         claims_and_roles, database_id, max_assets=int(_env("DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY")),
-        catalog_table=catalog_state_table, asset_table_name=_ASSET_TABLE_NAME, dynamodb=dynamodb).count
+        catalog_table=catalog_state_table, asset_table_name=_ASSET_TABLE_NAME, dynamodb=dynamodb)
+    count = counted.count
     tables = []
     try:
         glue_table = glue_client.get_table(DatabaseName=_env("ASSET_DATA_CATALOG_GLUE_DATABASE"), Name=FILE_INDEX_TABLE)["Table"]
@@ -566,9 +567,15 @@ def _database_schema(event: Dict[str, Any], claims_and_roles: Dict[str, Any], da
     except ClientError as error:
         if not _is(error, "EntityNotFoundException"):
             raise
-    body = DataCatalogDatabaseSchemaResponseModel(databaseId=database_id, tables=tables, catalogedAssetCount=count)
+    # True only when the cap or the time budget stopped the count, so the web app can say "at least N".
+    body = DataCatalogDatabaseSchemaResponseModel(
+        databaseId=database_id, tables=tables, catalogedAssetCount=count,
+        catalogedAssetCountTruncated=True if counted.truncated else None)
     log_action(event, "databaseDataCatalogSchemaGet", entity_id=database_id, database_id=database_id)
-    return success(body=_without_role(body.dict()))
+    out = _without_role(body.dict())
+    if out.get("catalogedAssetCountTruncated") is None:
+        out.pop("catalogedAssetCountTruncated", None)
+    return success(body=out)
 
 
 # --------------------------------------------------------------------------------------------------------------

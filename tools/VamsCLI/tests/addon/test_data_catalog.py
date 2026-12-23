@@ -135,6 +135,21 @@ class TestDataCatalogCommands:
             json_result = cli_runner.invoke(cli, [GROUP, "status", "-d", "db1", "-a", "a1", "--json-output"])
             assert '"noTableReason": null' in json_result.output
 
+    def test_database_schema_says_at_least_when_the_count_was_cut(self, cli_runner, generic_command_mocks):
+        T = {"table": "file_index", "columns": [{"name": "asset_id", "type": "string"}]}
+        with generic_command_mocks(MOCK_TARGET) as mocks:
+            api = mocks["api_client"]
+            api.get_database_data_catalog_schema.return_value = {
+                "tables": [T], "catalogedAssetCount": 5000, "catalogedAssetCountTruncated": True}
+            result = cli_runner.invoke(cli, [GROUP, "schema", "-d", "db1"])
+            assert "Cataloged assets: at least 5000" in result.output
+            api.get_database_data_catalog_schema.return_value = {"tables": [T], "catalogedAssetCount": 3}
+            assert "Cataloged assets: 3" in cli_runner.invoke(cli, [GROUP, "schema", "-d", "db1"]).output
+            api.get_database_data_catalog_schema.return_value = {
+                "tables": [T], "catalogedAssetCount": 5000, "catalogedAssetCountTruncated": True}
+            as_json = cli_runner.invoke(cli, [GROUP, "schema", "-d", "db1", "--json-output"])
+            assert '"catalogedAssetCountTruncated": true' in as_json.output
+
     def test_schema_dispatches_on_asset_id(self, cli_runner, generic_command_mocks):
         with generic_command_mocks(MOCK_TARGET) as mocks:
             api = mocks["api_client"]

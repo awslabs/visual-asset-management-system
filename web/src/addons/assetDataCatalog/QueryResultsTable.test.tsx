@@ -416,3 +416,44 @@ describe("QueryResultsTable", () => {
         expect(screen.getByRole("button", { name: "Open files" })).toBeTruthy();
     });
 });
+
+describe("asset name column of a database query", () => {
+    const rowsPage = () =>
+        page({
+            columns: [
+                { name: "asset_id", type: "string" },
+                { name: "file_name", type: "string" },
+            ],
+            rows: [
+                ["a1", "x.csv"],
+                ["a2", "y.csv"],
+            ],
+        });
+
+    it("shows a linked name beside asset_id, the id when no name is known, and asks for the ids", async () => {
+        allow();
+        mockResults.mockResolvedValue(rowsPage());
+        const requestNames = jest.fn();
+        await view(
+            {
+                scope: { databaseId: "db1" },
+                assetNames: { a1: { name: "Robot arm" } },
+                requestAssetNames: requestNames,
+            },
+            "rows"
+        );
+        expect(screen.getByRole("columnheader", { name: /asset name/i })).toBeTruthy();
+        expect(screen.getByRole("link", { name: "Robot arm" }).getAttribute("href")).toBe(
+            "#/databases/db1/assets/a1?tab=assetDataCatalog"
+        );
+        expect(screen.getByRole("link", { name: "a2" })).toBeTruthy();
+        expect(requestNames).toHaveBeenCalledWith(["a1", "a2"]);
+    });
+
+    it("adds no name column for an asset query", async () => {
+        allow();
+        mockResults.mockResolvedValue(rowsPage());
+        await view({}, "rows");
+        expect(screen.queryByRole("columnheader", { name: /asset name/i })).toBeNull();
+    });
+});
