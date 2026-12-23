@@ -134,3 +134,18 @@ def test_a_db3_table_is_an_extract_table():
     for source in ("inPlace", "catalog"):
         with pytest.raises(DataCatalogSchemaError):
             parse_catalog_schema_bytes(json.dumps(_db3_document(source)).encode())
+
+
+def test_definitions_sha256_is_a_lowercase_digest_on_a_db3_table_only():
+    digest = "ab" * 32
+    document = _db3_document()
+    document["tables"][0]["definitionsSha256"] = digest
+    assert parse_catalog_schema_bytes(json.dumps(document).encode()).tables[0].definitionsSha256 == digest
+    for bad in ("AB" * 32, "ab" * 31, "xyz", 5):
+        document["tables"][0]["definitionsSha256"] = bad
+        with pytest.raises(DataCatalogSchemaError):
+            parse_catalog_schema_bytes(json.dumps(document).encode())
+    document["tables"][0]["definitionsSha256"] = digest
+    document["tables"][0]["format"] = "mcap"
+    with pytest.raises(DataCatalogSchemaError):
+        parse_catalog_schema_bytes(json.dumps(document).encode())

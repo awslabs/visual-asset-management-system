@@ -265,7 +265,7 @@ class DataCatalogWrittenByModel(BaseModel, extra="ignore"):
 
 
 _TABLE_KEYS = ("name", "source", "format", "location", "match", "columns", "timeColumn", "timeUnit", "topics",
-               "csv", "description")
+               "csv", "description", "definitionsSha256")
 
 
 class DataCatalogTableModel(BaseModel, extra="ignore"):
@@ -281,6 +281,7 @@ class DataCatalogTableModel(BaseModel, extra="ignore"):
     topics: Optional[conlist(constr(strict=True, min_length=1, max_length=512), min_items=1, max_items=256)] = None
     csv: Optional[DataCatalogCsvModel] = None
     description: Optional[constr(strict=True, max_length=1024)] = None
+    definitionsSha256: Optional[constr(strict=True, regex=r"^[0-9a-f]{64}$")] = None
 
     _closed = root_validator(pre=True, allow_reuse=True)(_closed_object(_TABLE_KEYS))
     _name_full = validator("name", allow_reuse=True)(_full_match(_TABLE_NAME_PATTERN))
@@ -321,6 +322,8 @@ class DataCatalogTableModel(BaseModel, extra="ignore"):
                 raise ValueError("a catalog table must be parquet")
             if location is not None and _COMPILED[_CATALOG_LOCATION_PATTERN].search(location) is None:
                 raise ValueError("a catalog table location must be catalog/tables/<name>/")
+        if values.get("definitionsSha256") is not None and fmt is not None and fmt != "db3":
+            raise ValueError("definitionsSha256 is only for a db3 table")
         if fmt in ("mcap", "bag", "db3") and source is not None and source != "extract":
             raise ValueError("an mcap, bag or db3 table must be an extract table")
         if values.get("timeColumn") is not None and values.get("timeUnit") is None:

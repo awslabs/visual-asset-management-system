@@ -71,7 +71,7 @@ def test_entry_carries_the_spec_values():
                         "registers it with AWS Glue, so the files can be queried with Amazon Athena directly "
                         "or through new capability features in the web, CLI, MCP, and API."),
         "filesConsidered": ["Parquet (.parquet)", "CSV (.csv)", "JSON Lines (.jsonl, .ndjson)", "MCAP (.mcap)",
-                            "ROS 1 bag (.bag)", "ROS 2 bag (.db3)", "catalog/schema.json", "Every other file, for the file index"],
+                            "ROS 1 bag (.bag)", "ROS 2 bag (.db3, .db3.zstd)", "catalog/schema.json", "Every other file, for the file index"],
         "produces": ["catalog/schema.json, inferred when absent",
                      "Parquet tables under catalog/tables/ for MCAP, bag, db3 and mixed folders",
                      "AWS Glue tables and a file index entry",
