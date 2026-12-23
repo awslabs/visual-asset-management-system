@@ -2036,7 +2036,7 @@ When restricting access, add an `aws:ViaAWSService` condition set to `false` to 
 :::
 
 :::note[Application Load Balancer access logs]
-With `app.useAlb.enabled`, the Elastic Load Balancing log delivery service principal `logdelivery.elasticloadbalancing.amazonaws.com` writes the load balancer's access logs to the web app access logs bucket. A `Deny` statement here that refuses service principals not on an allow list must include it, or the access logs stop arriving with no deployment error.
+With `app.useAlb.enabled`, the Elastic Load Balancing log delivery service principal `logdelivery.elasticloadbalancing.amazonaws.com` writes the load balancer's access logs to the web app access logs bucket. Any `Deny` statement here, the examples below included, applies to that principal too: `aws:ViaAWSService` covers calls made on a principal's behalf, not a service principal's own call. Exclude service principals from the statement, for example with `"Bool": { "aws:PrincipalIsAWSService": "false" }` in its `Condition`. Otherwise, on an existing deployment, the access logs stop arriving with no deployment error, and a fresh deployment fails when the load balancer turns access logs on.
 :::
 
 The following examples demonstrate common bucket policy patterns. See the [AWS Knowledge Center article on restricting S3 traffic](https://repost.aws/knowledge-center/block-s3-traffic-vpc-ip) for additional guidance.
