@@ -203,6 +203,24 @@ describe("Bucket Management list", () => {
         expect(screen.getByText("photos")).toBeInTheDocument();
     });
 
+    it("pages through the server's listing with its token", async () => {
+        api.fetchBucketRegistrations
+            .mockResolvedValueOnce([true, { Items: [PENDING_ROW], NextToken: "token-2" }])
+            .mockResolvedValueOnce([true, { Items: [DISABLED_ROW], NextToken: null }]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        expect(
+            screen.getByText(/The search and filters cover the page shown\./)
+        ).toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: "Next page of buckets" }));
+        await screen.findByText("photos");
+        expect(api.fetchBucketRegistrations).toHaveBeenLastCalledWith({
+            pageSize: 100,
+            startingToken: "token-2",
+        });
+    });
+
     it("says when no registration is visible", async () => {
         api.fetchBucketRegistrations.mockResolvedValue([true, { Items: [] }]);
         renderPage(ON);

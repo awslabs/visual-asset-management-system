@@ -357,7 +357,9 @@ export default function BucketManagement() {
             }
             description={
                 `The Amazon S3 buckets and prefixes VAMS keeps ${Synonyms.assets} in.` +
-                (isPaging ? ` The filters and ${PAGE_SORTING_NOTE.toLowerCase()}` : "")
+                (isPaging
+                    ? ` The search and filters cover the page shown. ${PAGE_SORTING_NOTE}`
+                    : "")
             }
             actions={
                 registerShown ? (
