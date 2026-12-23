@@ -23,6 +23,11 @@ module.exports = {
         "./src/pages/ExecutionsPage.tsx",
         "./src/pages/ExecutionDetail.tsx",
         "./src/addons/edh/**/*.{ts,tsx}",
+        // The transfers module (#1528): its shared primitives, and the top-bar Transfers panel that
+        // lives beside the engine in src/transfers (named alone, not src/transfers/**).
+        "./src/features/transfers/**/*.{ts,tsx}",
+        "./src/transfers/TransferPanel.tsx",
+        "./src/pages/TransfersPage.tsx",
     ],
     corePlugins: { preflight: false },
     theme: {

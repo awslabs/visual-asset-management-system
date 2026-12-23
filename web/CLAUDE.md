@@ -106,7 +106,7 @@ web/
     FedAuth/allowedApiRoutesCache.ts  # Caches the API allowed-routes listing and tells the navigation
     authenticator/          # Cognito Authenticator UI components (Header, Footer, SignIn*)
 
-    transfers/              # Upload transfer queue (#2930, #1528): framework-free store + engine. The queue is the
+    transfers/              # Upload transfer queue (#2930, #1528): framework-free store + engine. TransferPanel.tsx is the Tailwind panel (UI primitives in features/transfers/); sessionApi.ts has no apiClient, it wraps services/UploadSessionService.ts. Constants: common/constants/transfers.ts. The queue is the
                             #   tab's one scheduler for part PUTs, so surfaces hand files over and never PUT parts.
                             #   engine.ts (register, send, retry, pause, resume, finalize, re-select)  store.ts (snapshot
                             #   for useSyncExternalStore)  scheduler.ts (6 streams, AIMD 2-8)  retry.ts (full jitter 1-30 s,
@@ -377,7 +377,8 @@ The EXISTING app uses AWS Cloudscape Design System. The NEW orchestration module
 
 -   **Existing pages** (Assets, Databases, Search, etc.) continue to use Cloudscape.
 -   **`features/orchestration/**`\*\* (Pipelines, Workflows, Executions pages + wizard) uses Tailwind + Radix.
--   **Never leak Tailwind's preflight** into Cloudscape pages (preflight is disabled; Tailwind's content glob covers `src/features/orchestration/**`, each Tailwind add-on module under `src/addons/<addon>/**`, and the nine orchestration route shells in `src/pages/`, each named individually rather than as `src/pages/**` or `src/addons/**`). A new orchestration shell or Tailwind add-on module must be added to that list in `web/tailwind.config.js` or its Tailwind classes are not emitted; a Cloudscape page must **not** be added, because scanning it is what makes the collision below possible.
+-   **`features/transfers/**` and the top-bar Transfers panel (`src/transfers/TransferPanel.tsx`) and the Transfers page (`src/pages/TransfersPage.tsx`)** (#1528) use Tailwind + Radix, inside `.orchestration-root`, and reuse the orchestration `Callout`, button styles and toast layer. The shared primitives (`TransferRow`, `StatePill`, `ProgressBar`, `TransferActions`(32 px icon buttons),`GroupHeader`, `UploadsList`, `SegmentTabs`, `EmptyState`, `NoticeBanner`) live in `features/transfers/`; later transfers surfaces build on them. The design numbers are in the transfers design spec, and `e2e/transfers.lookandfeel.spec.ts` checks them.
+-   **Never leak Tailwind's preflight** into Cloudscape pages (preflight is disabled; Tailwind's content glob covers `src/features/orchestration/**`, `src/features/transfers/**` the files `src/transfers/TransferPanel.tsx` and `src/pages/TransfersPage.tsx`, each Tailwind add-on module under `src/addons/<addon>/**`, and the nine orchestration route shells in `src/pages/`, each named individually rather than as `src/pages/**` or `src/addons/**`). A new orchestration shell or Tailwind add-on module must be added to that list in `web/tailwind.config.js` or its Tailwind classes are not emitted; a Cloudscape page must **not** be added, because scanning it is what makes the collision below possible.
 -   **Tailwind's UTILITY CSS is global, even though its content glob is not.** The glob decides which files Tailwind _scans_ for class names; every utility it emits lands in one stylesheet loaded on every page. So a Cloudscape page that happens to use a class named like a Tailwind utility picks up Tailwind's rule. **Never name a plain layout div after a Tailwind utility** — `container`, `hidden`, `block`, `flex`, `grid`, `fixed` (verified present in the built CSS; the emitted set depends on what the orchestration module uses, so treat this as examples rather than a closed list). Outside the orchestration module, either use a VAMS-defined class or no class at all.
 -   **An add-on module's glob widens that global sheet on every deployment.** The utilities a Tailwind add-on module under `src/addons/<addon>/**` uses are emitted into the same stylesheet whether or not the add-on is enabled (the EDH module adds about 25), so the naming rule above covers them too.
 
@@ -421,6 +422,7 @@ const response = await fetch(`/api/database/${databaseId}/assets`);
 
 -   `APIService.ts` — main API service (general CRUD, auth, search, subscriptions, tags, etc.)
 -   `AssetUploadService.ts` — S3 upload operations
+-   `UploadSessionService.ts` — upload session calls (create, register, part URLs, complete, skip, cancel) with `[boolean, data, status?, cause?]` tuples; the transfer engine's pacing wrapper in `src/transfers/sessionApi.ts` calls it
 -   `AssetVersionService.ts` — version management
 -   `FileOperationsService.ts` — file operations
 -   `MetadataService.ts` — metadata CRUD

@@ -4,11 +4,9 @@
  */
 
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import {
-    colorBackgroundContainerContent,
-    colorTextBodyDefault,
-} from "@cloudscape-design/design-tokens";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { TRANSFER_STATES_NEEDING_USER } from "../common/constants/transfers";
 import { STATE_COPY } from "./copy";
 import { buildSnapshot } from "./store";
 import { TransferPanel, transferUtility } from "./TransferPanel";
@@ -29,10 +27,12 @@ const mockEngine = {
     uploadAgain: jest.fn(),
 };
 let mockSnapshot = buildSnapshot([]);
+let mockLoadState: "loading" | "ready" | "error" = "ready";
 
 jest.mock("./index", () => ({
     getTransferEngine: () => mockEngine,
     useTransferSnapshot: () => mockSnapshot,
+    useTransfersLoadState: () => mockLoadState,
 }));
 
 function item(state: TransferState, overrides: Partial<TransferItem> = {}): TransferItem {
@@ -62,6 +62,19 @@ function item(state: TransferState, overrides: Partial<TransferItem> = {}): Tran
     };
 }
 
+/** Opens a row's overflow menu with the keyboard, as a person does. */
+async function openMenu(rowState?: string) {
+    const row = rowState
+        ? document.querySelector(`[data-transfer-state="${rowState}"]`)!
+        : document.body;
+    const trigger = within(row as HTMLElement).getByRole("button", {
+        name: /^More actions for /,
+    });
+    trigger.focus();
+    await userEvent.keyboard("{Enter}");
+    return screen.findByRole("menu");
+}
+
 const isDisabled = (button: HTMLElement) =>
     button.hasAttribute("disabled") || button.getAttribute("aria-disabled") === "true";
 
@@ -88,30 +101,117 @@ describe("TransferPanel", () => {
         for (const state of ALL_STATES) {
             const row = document.querySelector(`[data-transfer-state="${state}"]`)!;
             expect(row.textContent).toContain(STATE_COPY[state].label);
-            expect(row.textContent).toContain(STATE_COPY[state].detail);
+            // Every state keeps its full sentence as the pill's tooltip.
+            expect(
+                row.querySelector('[data-testid="transfer-state-pill"]')!.getAttribute("title")
+            ).toBe(STATE_COPY[state].detail);
+            // The states that need the user also show it as a line; the others rely on the pill.
+            const shown = row.textContent!.includes(STATE_COPY[state].detail);
+            expect(shown).toBe(TRANSFER_STATES_NEEDING_USER.includes(state));
         }
     });
 
-    it("enables Resume and Cancel only from the API flags", () => {
+    it("puts the sentence of every state in the live region text", () => {
+        mockSnapshot = buildSnapshot(ALL_STATES.map((state) => item(state, { id: `i-${state}` })));
+        render(<TransferPanel open={false} onClose={() => undefined} />);
+        const live = document.querySelector("[hidden]")!.textContent!;
+        for (const state of ALL_STATES) expect(live).toContain(STATE_COPY[state].detail);
+    });
+
+    it("groups uploads to one target under a header, and only then", () => {
+        mockSnapshot = buildSnapshot([
+            item("active", { id: "a1", assetId: "same" }),
+            item("paused", { id: "a2", assetId: "same" }),
+            item("active", { id: "b1", assetId: "other" }),
+        ]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        const headers = screen.getAllByTestId("transfer-group-header");
+        expect(headers).toHaveLength(1);
+        expect(headers[0].textContent).toContain("2 uploads");
+        expect(screen.getAllByTestId("transfer-row")).toHaveLength(3);
+    });
+
+    it("enables Resume and Cancel only from the API flags", async () => {
         mockSnapshot = buildSnapshot([item("failed", { canResume: false, canAbort: false })]);
         render(<TransferPanel open onClose={() => undefined} />);
         const resume = screen.getByRole("button", { name: "Resume" });
-        const cancel = screen.getByRole("button", { name: "Cancel" });
         expect(isDisabled(resume)).toBe(true);
-        expect(isDisabled(cancel)).toBe(true);
         fireEvent.click(resume);
-        fireEvent.click(cancel);
         expect(mockEngine.resume).not.toHaveBeenCalled();
+        await openMenu();
+        const cancel = screen.getByRole("menuitem", { name: "Cancel" });
+        expect(isDisabled(cancel)).toBe(true);
+        await userEvent.click(cancel);
         expect(mockEngine.cancel).not.toHaveBeenCalled();
     });
 
-    it("calls the mockEngine when the flags allow it", () => {
+    it("calls the engine when the flags allow it, Cancel from the overflow menu", async () => {
         mockSnapshot = buildSnapshot([item("paused")]);
         render(<TransferPanel open onClose={() => undefined} />);
         fireEvent.click(screen.getByRole("button", { name: "Resume" }));
-        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
         expect(mockEngine.resume).toHaveBeenCalledWith("i-paused");
+        // Cancel is not an icon button on the row.
+        expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+        await openMenu();
+        await userEvent.click(screen.getByRole("menuitem", { name: "Cancel" }));
         expect(mockEngine.cancel).toHaveBeenCalledWith("i-paused");
+    });
+
+    it("closes only the menu, not the panel, when Escape is pressed inside a row menu", async () => {
+        mockSnapshot = buildSnapshot([item("active")]);
+        const onClose = jest.fn();
+        render(<TransferPanel open onClose={onClose} />);
+        await openMenu();
+        await userEvent.keyboard("{Escape}");
+        expect(screen.queryByRole("menu")).toBeNull();
+        expect(onClose).not.toHaveBeenCalled();
+        // With no menu open, Escape closes the panel.
+        fireEvent.keyDown(document.body, { key: "Escape" });
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows at most two icon actions per row, with the rest in a labelled menu", async () => {
+        mockSnapshot = buildSnapshot(ALL_STATES.map((state) => item(state)));
+        render(<TransferPanel open onClose={() => undefined} />);
+        for (const state of ALL_STATES) {
+            const row = document.querySelector(`[data-transfer-state="${state}"]`) as HTMLElement;
+            const icons = within(row)
+                .getAllByRole("button", { hidden: false })
+                .filter((b) => b.getAttribute("data-action") !== "more");
+            expect(icons.length).toBeLessThanOrEqual(2);
+            const more = within(row).queryByRole("button", { name: /^More actions for / });
+            if (more) expect(more.getAttribute("aria-label")).toBe("More actions for Asset One");
+        }
+    });
+
+    it("offers the right menu items per state", async () => {
+        const expected: Record<string, string[]> = {
+            active: ["Cancel"],
+            needsFiles: ["Choose a folder", "Cancel"],
+            failed: ["Finish with the files that landed", "Cancel"],
+        };
+        for (const [state, labels] of Object.entries(expected)) {
+            mockSnapshot = buildSnapshot([item(state as TransferState)]);
+            const { unmount } = render(<TransferPanel open onClose={() => undefined} />);
+            await openMenu();
+            const items = screen.getAllByRole("menuitem").map((el) => el.textContent);
+            expect(items).toEqual(labels);
+            unmount();
+        }
+        // A finished row has Dismiss and no menu.
+        mockSnapshot = buildSnapshot([item("succeeded")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.queryByRole("button", { name: /^More actions/ })).toBeNull();
+    });
+
+    it("runs Finish with the files that landed from the menu", async () => {
+        mockSnapshot = buildSnapshot([item("failed")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        await openMenu();
+        await userEvent.click(
+            screen.getByRole("menuitem", { name: "Finish with the files that landed" })
+        );
+        expect(mockEngine.finishWithoutFailed).toHaveBeenCalledWith("i-failed");
     });
 
     it("closes on Escape and has a polite live region", () => {
@@ -152,14 +252,19 @@ describe("mockSnapshot totals", () => {
 });
 
 describe("TransferPanel theme and focus", () => {
-    it("takes its colours from the Cloudscape design tokens, so it follows the dark theme", () => {
+    beforeEach(() => {
+        mockLoadState = "ready";
+    });
+
+    it("takes its colours from the VAMS theme classes, so it follows the dark theme", () => {
         mockSnapshot = buildSnapshot([item("active")]);
         render(<TransferPanel open onClose={() => undefined} />);
         const panel = screen.getByTestId("transfer-panel");
-        expect(panel.style.background).toBe(colorBackgroundContainerContent);
-        expect(panel.style.color).toBe(colorTextBodyDefault);
-        // Not the unknown variable name that fell back to white (S6-D7).
-        expect(panel.getAttribute("style")).not.toContain("--color-background-container-content,");
+        // Tailwind classes bound to the theme variables; no inline colour.
+        expect(panel.className).toContain("bg-surface-container");
+        expect(panel.className).toContain("text-text-primary");
+        expect(panel.className).toContain("orchestration-root");
+        expect(panel.getAttribute("style")).toBeNull();
     });
 
     it("returns focus to the Transfers button when the panel closes", () => {
@@ -200,42 +305,46 @@ describe("TransferPanel Upload again", () => {
         error: "This file changed since the upload started.",
     };
 
-    it("names the reason on the row and starts a new session for that file", () => {
+    it("names the reason on the row and starts a new session for that file from the menu", async () => {
         mockSnapshot = buildSnapshot([item("failed", { files: [changedFile] })]);
         render(<TransferPanel open onClose={() => undefined} />);
         expect(screen.getByTestId("transfer-failed-file").textContent).toContain(
             "This file changed since the upload started."
         );
-        fireEvent.click(screen.getByRole("button", { name: "Upload a.bin again" }));
+        await openMenu();
+        await userEvent.click(screen.getByRole("menuitem", { name: "Upload a.bin again" }));
         expect(mockEngine.uploadAgain).toHaveBeenCalledWith("i-failed", "a.bin");
     });
 
-    it("is disabled from the API's canResume, not from anything the client works out", () => {
+    it("is disabled from the API's canResume, not from anything the client works out", async () => {
         mockSnapshot = buildSnapshot([item("failed", { canResume: false, files: [changedFile] })]);
         render(<TransferPanel open onClose={() => undefined} />);
-        const button = screen.getByRole("button", { name: "Upload a.bin again" });
+        await openMenu();
+        const button = screen.getByRole("menuitem", { name: "Upload a.bin again" });
         expect(isDisabled(button)).toBe(true);
-        fireEvent.click(button);
+        await userEvent.click(button);
         expect(mockEngine.uploadAgain).not.toHaveBeenCalled();
     });
 
-    it("is not offered for a file that failed for another reason", () => {
+    it("is not offered for a file that failed for another reason", async () => {
         mockSnapshot = buildSnapshot([
             item("failed", {
                 files: [{ ...changedFile, changed: false, error: "A part failed." }],
             }),
         ]);
         render(<TransferPanel open onClose={() => undefined} />);
-        expect(screen.queryByRole("button", { name: /Upload .* again/ })).toBeNull();
+        await openMenu();
+        expect(screen.queryByRole("menuitem", { name: /Upload .* again/ })).toBeNull();
     });
 
-    it("shows the path without its leading slash, in the text and the button's name", () => {
+    it("shows the path without its leading slash, in the text and the item's name", async () => {
         mockSnapshot = buildSnapshot([
             item("failed", { files: [{ ...changedFile, relativeKey: "/changed.bin" }] }),
         ]);
         render(<TransferPanel open onClose={() => undefined} />);
         expect(screen.getByTestId("transfer-failed-file").textContent).toMatch(/^changed\.bin: /);
-        fireEvent.click(screen.getByRole("button", { name: "Upload changed.bin again" }));
+        await openMenu();
+        await userEvent.click(screen.getByRole("menuitem", { name: "Upload changed.bin again" }));
         // The engine still gets the stored key.
         expect(mockEngine.uploadAgain).toHaveBeenCalledWith("i-failed", "/changed.bin");
     });
@@ -297,5 +406,44 @@ describe("TransferPanel live region", () => {
                 )
         );
         expect(visible).toHaveLength(0);
+    });
+});
+
+describe("TransferPanel states", () => {
+    beforeEach(() => {
+        mockLoadState = "ready";
+    });
+
+    it("shows the empty state with the Synonyms word", () => {
+        mockSnapshot = buildSnapshot([]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByTestId("transfer-empty").textContent).toContain("No transfers");
+    });
+
+    it("shows a loading state and an error state with an alert role", () => {
+        mockSnapshot = buildSnapshot([]);
+        mockLoadState = "loading";
+        const { rerender } = render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByRole("status").textContent).toContain("Loading transfers");
+        mockLoadState = "error";
+        rerender(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByRole("alert").textContent).toContain("could not be loaded");
+    });
+
+    it("shows the aggregate bar with a progressbar role while something is in progress", () => {
+        mockSnapshot = buildSnapshot([item("active"), item("paused", { id: "p" })]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        const bars = screen.getAllByRole("progressbar");
+        // One aggregate bar and one per unfinished row.
+        expect(bars).toHaveLength(3);
+        expect(screen.getByTestId("transfer-aggregate").textContent).toContain("%");
+    });
+
+    it("gives a finished row no progress bar and a Dismiss action", () => {
+        mockSnapshot = buildSnapshot([item("succeeded")]);
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.queryByRole("progressbar")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+        expect(mockEngine.dismiss).toHaveBeenCalledWith("i-succeeded");
     });
 });
