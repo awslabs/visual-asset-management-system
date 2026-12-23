@@ -66,7 +66,7 @@ function accessPolicyContext(fn: Resource): Record<string, any> {
 const withRestrictions = (c: any) => {
     switchOn(c);
     c.app.assetBuckets.presignedUrlNetworkRestrictions = {
-        allowedIpRanges: ["10.0.0.0/8"],
+        allowedIpRanges: ["192.0.2.0/24"],
         allowedVpceIds: [],
     };
 };
@@ -102,7 +102,7 @@ describe.each([
             ]);
             expect([context.roleNamePrefix, context.precreatedRoles]).toEqual(["", false]);
             expect(context.presignedAllowedIpRanges).toEqual(
-                cell === "commercial-presigned-restrictions" ? ["10.0.0.0/8"] : []
+                cell === "commercial-presigned-restrictions" ? ["192.0.2.0/24"] : []
             );
             expect(context.additionalStatement).toBeUndefined();
         }

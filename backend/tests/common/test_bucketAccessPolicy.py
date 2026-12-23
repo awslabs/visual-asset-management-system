@@ -171,22 +171,30 @@ class TestPresignedAndAdditional:
         sids = [s["Sid"] for s in bap.bucket_policy_statements(row(), deployment())]
         assert not any(s.startswith(("VamsDenyPresigned", "VamsAdditional")) for s in sids)
 
-    def test_the_presigned_deny_matches_the_vams_owned_buckets_statement_on_the_prefix(self):
-        vpce = "vpce-0a1b2c3d4e5f60718"
+    # getConfig() accepts allowedIpRanges or allowedVpceIds, not both, so each is its own case (public
+    # documentation ranges only).
+    def test_the_ip_presigned_deny_matches_the_vams_owned_buckets_statement_on_the_prefix(self):
         statement = by_sid(bap.bucket_policy_statements(row(), deployment(
-            presigned_allowed_ip_ranges=("10.0.0.0/8",), presigned_allowed_vpce_ids=(vpce,))),
+            presigned_allowed_ip_ranges=("192.0.2.0/24", "198.51.100.0/24"))),
             "VamsDenyPresignedUrlOutsideAllowedNetworks")
         assert statement["Effect"] == "Deny" and statement["Action"] == "s3:*"
         assert statement["Resource"] == "arn:aws:s3:::team-data/projects/*"
         assert statement["Condition"] == {
             "StringEquals": {"s3:authType": "REST-QUERY-STRING"},
             "BoolIfExists": {"aws:ViaAWSService": "false"},
-            "NotIpAddressIfExists": {"aws:SourceIp": ["10.0.0.0/8"]},
+            "NotIpAddressIfExists": {"aws:SourceIp": ["192.0.2.0/24", "198.51.100.0/24"]},
+        }
+
+    def test_the_vpce_presigned_deny_matches_the_vams_owned_buckets_statement_on_the_prefix(self):
+        vpce = "vpce-0a1b2c3d4e5f60718"
+        statement = by_sid(bap.bucket_policy_statements(row(), deployment(presigned_allowed_vpce_ids=(vpce,))),
+                           "VamsDenyPresignedUrlOutsideAllowedNetworks")
+        assert statement["Resource"] == "arn:aws:s3:::team-data/projects/*"
+        assert statement["Condition"] == {
+            "StringEquals": {"s3:authType": "REST-QUERY-STRING"},
+            "BoolIfExists": {"aws:ViaAWSService": "false"},
             "StringNotEqualsIfExists": {"aws:SourceVpce": [vpce]},
         }
-        only_ip = by_sid(bap.bucket_policy_statements(row(), deployment(presigned_allowed_ip_ranges=("10.0.0.0/8",))),
-                         "VamsDenyPresigned")
-        assert "StringNotEqualsIfExists" not in only_ip["Condition"]
 
     def test_the_additional_statement_gets_a_vams_sid_and_the_registration_resources(self):
         additional = {"Sid": "OwnerSid", "Effect": "Deny", "Principal": "*", "Action": "s3:PutObject",
@@ -304,8 +312,8 @@ def _every_generated_statement():
     for prefix in ("/", "projects/"):
         for d in (deployment(), deployment(role_name_prefix="vamsprod"),
                   deployment(role_name_prefix="vamsprod", precreated_roles=True),
-                  deployment(presigned_allowed_ip_ranges=("10.0.0.0/8",),
-                             presigned_allowed_vpce_ids=("vpce-0a1b2c3d4e5f60718",))):
+                  deployment(presigned_allowed_ip_ranges=("192.0.2.0/24",)),
+                  deployment(presigned_allowed_vpce_ids=("vpce-0a1b2c3d4e5f60718",))):
             answer = bap.generate_access_policy(row(prefix, key=KEY), d)
             cells += answer["bucketPolicy"]["Statement"] + answer["keyPolicyStatements"]
     return cells
@@ -398,9 +406,9 @@ class TestDeploymentContext:
 
     def test_the_environment_value_is_read(self):
         d = bap.deployment_from_environment(self._env(roleNamePrefix="vp", precreatedRoles=True,
-                                                      presignedAllowedIpRanges=["10.0.0.0/8"]), "https://w")
+                                                      presignedAllowedIpRanges=["192.0.2.0/24"]), "https://w")
         assert (d.role_name_prefix, d.precreated_roles, d.presigned_allowed_ip_ranges, d.web_origin) == (
-            "vp", True, ("10.0.0.0/8",), "https://w")
+            "vp", True, ("192.0.2.0/24",), "https://w")
 
     @pytest.mark.parametrize("over", [
         {"partition": "aws*"}, {"accountId": "12"}, {"stackName": "a*"}, {"stackName": ""},
