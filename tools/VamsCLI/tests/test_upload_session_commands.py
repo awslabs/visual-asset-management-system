@@ -367,6 +367,16 @@ class TestUploadSessionCommands:
         assert result.exit_code == 0, result.output
         assert json.loads(result.output)["files"][0]["state"] == "PENDING"
 
+    def test_get_of_a_missing_session_says_not_found(self, cli_runner, session_mocks, tmp_path):
+        with session_mocks as mocks:
+            mocks["profile_manager"].profile_dir = tmp_path
+            mocks["api_client"].get_upload_session.side_effect = UploadSessionNotFoundError(
+                "Upload session not found", status_code=404)
+            result = cli_runner.invoke(cli, ["upload-session", "get", SESSION_ID])
+        assert result.exit_code == 1
+        assert "Upload Session Not Found" in result.output
+        assert "Upload Session Error" not in result.output
+
     def test_a_bad_id_is_a_usage_error_before_any_request(self, cli_runner, session_mocks):
         with session_mocks as mocks:
             result = cli_runner.invoke(cli, ["upload-session", "get", "../../x"])

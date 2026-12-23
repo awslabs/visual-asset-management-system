@@ -160,6 +160,9 @@ def get_session(ctx, session_id, show_files, state, page_size, starting_token, j
 
         output_result(result, json_output, cli_formatter=fmt)
         return result
+    except UploadSessionNotFoundError as e:
+        output_error(e, json_output, error_type="Upload Session Not Found")
+        raise click.ClickException(str(e))
     except UploadSessionError as e:
         output_error(e, json_output, error_type="Upload Session Error")
         raise click.ClickException(str(e))
