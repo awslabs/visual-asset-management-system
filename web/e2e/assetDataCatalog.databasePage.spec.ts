@@ -11,7 +11,7 @@
  * fails on a clean deployment or a fork.
  */
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import {
     allowedApiRoutes,
     cachedFeaturesEnabled,
@@ -36,6 +36,54 @@ async function firstDatabaseId(page: import("@playwright/test").Page): Promise<s
     const href = (await link.getAttribute("href")) ?? "";
     const id = /#\/databases\/([^/?#]+)/.exec(href)?.[1];
     return id ? decodeURIComponent(id) : null;
+}
+
+/** Opens a view of the page (Overview, Tables or Query) with its segmented control. */
+async function openView(page: Page, name: "Overview" | "Tables" | "Query") {
+    const button = page.getByRole("button", { name, exact: true });
+    await expect(button).toBeVisible({ timeout: 30_000 });
+    await button.click();
+}
+
+/** Opens the page for the first listed database; skips with the reason when it cannot. */
+async function openDatabasePage(page: Page) {
+    const routes = await allowedApiRoutes(page);
+    test.skip(!routes, "The role's allowed API routes could not be read (no API context)");
+    test.skip(
+        !routeAllowed(routes!, "GET", SCHEMA_ROUTE),
+        "This role has no Data Catalog schema route"
+    );
+    const id = await firstDatabaseId(page);
+    test.skip(!id, "No database is listed for this role");
+    await gotoFresh(page, `/#/databases/${encodeURIComponent(id!)}/data-catalog`);
+    test.skip(!(await pageAllowed(page, /data catalog/i)), "This role may not open the page");
+    return { routes: routes!, id: id! };
+}
+
+/** Pairs of visible buttons and links whose boxes overlap (butted together or on top of each other). */
+async function overlappingControls(page: Page): Promise<string[]> {
+    return page.evaluate(() => {
+        const nodes = Array.from(
+            document.querySelectorAll<HTMLElement>(
+                "main button, main a, [role=main] button, [role=main] a"
+            )
+        ).filter((el) => el.offsetParent !== null && !el.closest("[hidden]"));
+        const boxes = nodes.map((el) => ({ el, r: el.getBoundingClientRect() }));
+        const found: string[] = [];
+        for (let i = 0; i < boxes.length; i++) {
+            for (let j = i + 1; j < boxes.length; j++) {
+                const a = boxes[i];
+                const b = boxes[j];
+                if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+                const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+                const h = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+                if (w > 1 && h > 1) {
+                    found.push(`${a.el.textContent?.trim()} / ${b.el.textContent?.trim()}`);
+                }
+            }
+        }
+        return found;
+    });
 }
 
 test.describe("Asset Data Catalog database page", () => {
@@ -67,7 +115,69 @@ test.describe("Asset Data Catalog database page", () => {
         await expect(
             page.getByText(/Search the files of every asset in this database/)
         ).toBeVisible();
+        await openView(page, "Tables");
         await expect(page.getByText("file_index").first()).toBeVisible({ timeout: 30_000 });
+    });
+
+    test("has Overview, Tables and Query views, and Tables offers no dead Query this table button", async ({
+        page,
+    }) => {
+        await openDatabasePage(page);
+        for (const name of ["Overview", "Tables", "Query"] as const) {
+            await expect(page.getByRole("button", { name, exact: true })).toBeVisible({
+                timeout: 30_000,
+            });
+        }
+        await openView(page, "Tables");
+        await expect(page.getByText("file_index").first()).toBeVisible();
+        await expect(page.getByRole("button", { name: "Query this table" })).toHaveCount(0);
+    });
+
+    test("Overview says what is searched and how the count is made", async ({ page }) => {
+        await openDatabasePage(page);
+        await openView(page, "Overview");
+        await expect(page.getByTestId("data-catalog-search-scope")).toContainText(
+            "This page searches the file index of"
+        );
+        await expect(page.getByText("How is this counted?").first()).toBeVisible();
+        await expect(page.getByText("The asset is not archived.")).toBeVisible();
+    });
+
+    test("Overview loads the Assets included list on demand", async ({ page }) => {
+        const { routes } = await openDatabasePage(page);
+        test.skip(
+            !routeAllowed(routes, "POST", "/addon/data-catalog/database/{databaseId}/queries"),
+            "This role may not start a database query"
+        );
+        await openView(page, "Overview");
+        const load = page.getByTestId("data-catalog-load-assets");
+        await expect(load).toBeEnabled({ timeout: 30_000 });
+        await load.click();
+        // The list is read, or the failure is shown; the table is never left blank.
+        const outcome = page.getByRole("button", { name: "Reload" });
+        const failed = page.getByText(/could not be read|permission/i).first();
+        await expect(outcome.or(failed)).toBeVisible({ timeout: 120_000 });
+        test.skip(await failed.isVisible(), "The list could not be read on this deployment");
+        const rows = await page.locator("table tbody tr").count();
+        test.skip(rows === 0, "This database has no cataloged assets to list");
+        await expect(
+            page.getByRole("columnheader", { name: /Files that form data tables/ })
+        ).toBeVisible();
+    });
+
+    test("Query offers an Assets filter", async ({ page }) => {
+        await openDatabasePage(page);
+        await openView(page, "Query");
+        await expect(page.getByText("Assets to search")).toBeVisible({ timeout: 30_000 });
+    });
+
+    test("no two controls overlap in any view", async ({ page }) => {
+        await openDatabasePage(page);
+        for (const name of ["Overview", "Tables", "Query"] as const) {
+            await openView(page, name);
+            await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+            expect(await overlappingControls(page), `${name} view`).toEqual([]);
+        }
     });
 
     test("shows the schema explorer and the query builder without running a query", async ({
@@ -84,6 +194,7 @@ test.describe("Asset Data Catalog database page", () => {
 
         await gotoFresh(page, `/#/databases/${encodeURIComponent(id!)}/data-catalog`);
         test.skip(!(await pageAllowed(page, /data/i)), "This role may not open the page");
+        await openView(page, "Query");
         await expect(page.getByRole("button", { name: "Run" })).toBeVisible({ timeout: 30_000 });
         await expect(page.getByText("Advanced", { exact: true }).first()).toBeVisible();
     });
@@ -104,6 +215,7 @@ test.describe("Asset Data Catalog database page", () => {
 
         await gotoFresh(page, `/#/databases/${encodeURIComponent(id!)}/data-catalog`);
         test.skip(!(await pageAllowed(page, /data catalog/i)), "This role may not open the page");
+        await openView(page, "Query");
         const picker = page.getByTestId("data-catalog-time-range");
         await expect(picker).toBeVisible({ timeout: 30_000 });
         await picker.click();
