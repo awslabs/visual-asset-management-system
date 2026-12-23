@@ -739,7 +739,6 @@ def non_empty_prefix_refusal(new_registrations, deployment_account_id):
             " registrations in all; the function's log names each one)"
     return message
 
-@audited_handler
 def serialized_size(data):
     """The bytes `data` takes in the response body, which the provider framework writes with
     `JSON.stringify`: no spaces, characters outside ASCII as UTF-8."""
@@ -780,6 +779,7 @@ def bounded_report_data(message, fields):
     return data
 
 
+@audited_handler
 def lambda_handler(event, context):
     """cr.Provider onEvent handler: write the configured registrations (Create, Update); a Delete leaves
     the table as it is."""

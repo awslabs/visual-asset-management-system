@@ -410,7 +410,10 @@ class TestUpdate:
         assert status == 409, (status, body)
         assert stored["status"] == "pending" and stored["validation"]["state"] == "running"
         assert "activatedAt" not in stored
-        assert [c for c in audit.call_args_list if c.args[1] == "bucketUpdate"] == []
+        # The validation request was recorded (the audit double saw calls) and the refused enable was not.
+        recorded = [c.args[1] for c in audit.call_args_list]
+        assert "bucketValidate" in recorded
+        assert "bucketUpdate" not in recorded
 
     def test_the_enable_condition_names_the_run_it_relies_on(self):
         # Control for the case above: with the run still the latest, the same enable succeeds, and its
