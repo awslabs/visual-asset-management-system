@@ -37,6 +37,8 @@ _MAX_TRANSFER_REASON_CHARS = 200
 # without it).
 _S3_ERROR_RESPONSE = re.compile(r"<\?xml|<Error\b", re.IGNORECASE)
 _URL_QUERY = re.compile(r"(https?://[^\s?#]*)[?#]\S*")
+# How much of a command's stdout and of its stderr the DEBUG log carries.
+_MAX_DEBUG_OUTPUT_CHARS = 500
 
 # The Amazon CA bundle an operator may place in the extension's certs directory (see certs/README.md).
 _BUNDLED_CA_FILE = os.path.normpath(
@@ -158,7 +160,7 @@ def _transfer_reason(value: Any) -> Optional[str]:
     error response>``, and the S3 response of an ``ExpiredToken`` refusal quotes the session token. The
     reason keeps what comes before the response (``<?xml`` or ``<Error``) and drops the query string of
     any URL, so neither a token nor a URL signature reaches the message, which the callers show and log.
-    The DEBUG lines of ``_execute_command`` still log the start of the raw report."""
+    The DEBUG lines of ``_execute_command`` make the same cut (``_debug_output``)."""
     if not isinstance(value, str):
         return None
     text = _S3_ERROR_RESPONSE.split(" ".join(value.split()), 1)[0]
@@ -168,6 +170,17 @@ def _transfer_reason(value: Any) -> Optional[str]:
     if len(text) > _MAX_TRANSFER_REASON_CHARS:
         text = text[:_MAX_TRANSFER_REASON_CHARS - 3] + "..."
     return text
+
+
+def _debug_output(text: Optional[str]) -> str:
+    """A command's stdout or stderr as the DEBUG log carries it: cut at the start of an Amazon S3
+    error response, with the query string of every URL dropped, then bounded. The cut runs on the
+    whole text before it is bounded, so a response or a query string that starts within the bound
+    is removed too."""
+    if not text:
+        return ""
+    text = _URL_QUERY.sub(r"\1", _S3_ERROR_RESPONSE.split(text, 1)[0])
+    return text[:_MAX_DEBUG_OUTPUT_CHARS]
 
 
 def _failed_transfer_entries(payload: Dict[str, Any]) -> List[Tuple[str, Optional[str]]]:
@@ -628,8 +641,8 @@ class VamsCliService:
             )
 
         logger.debug("Exit code: %d", result.returncode)
-        logger.debug("stdout: %s", result.stdout[:500] if result.stdout else "")
-        logger.debug("stderr: %s", result.stderr[:500] if result.stderr else "")
+        logger.debug("stdout: %s", _debug_output(result.stdout))
+        logger.debug("stderr: %s", _debug_output(result.stderr))
 
         if result.returncode != 0:
             error_msg, error_type = self._try_parse_error(result.stdout)
