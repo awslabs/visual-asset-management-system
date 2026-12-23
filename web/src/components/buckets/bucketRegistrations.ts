@@ -58,7 +58,7 @@ export interface BucketValidation {
     checks?: BucketValidationCheck[];
 }
 
-/** The caller's allowed actions on one row (`update`, `validate`, `delete`), as the API computes them. */
+/** The caller's allowed actions on one row (`update`, `validate`, `accessPolicy`, `delete`), as the API computes them. */
 export interface BucketRowPermissions {
     [permission: string]: boolean | undefined;
 }
@@ -186,7 +186,29 @@ export const bucketRowAllows = (
     return (permissions as BucketRowPermissions)[permission] === true;
 };
 
-export type BucketActionId = "edit" | "validate" | "enable" | "disable" | "delete";
+export type BucketActionId = "edit" | "validate" | "policy" | "enable" | "disable" | "delete";
+
+/** `GET /buckets/{bucketId}/accessPolicy`, and `accessPolicy` of the register answer. */
+export interface BucketAccessPolicy {
+    bucketId: string;
+    bucketName: string;
+    baseAssetsPrefix: string;
+    bucketRegion: string;
+    statementIdPrefix: string;
+    bucketPolicy: Record<string, unknown>;
+    bucketPolicyStatementIds?: string[];
+    bucketPolicySizeBytes: number;
+    bucketPolicySizeLimitBytes: number;
+    bucketPolicyFits: boolean;
+    bucketPolicySteps?: string[];
+    keyPolicyStatements?: Record<string, unknown>[];
+    keyPolicySteps?: string[];
+    eventBridge?: { notificationConfigurationEntry?: Record<string, unknown>; steps?: string[] };
+    cors?: { corsRule?: Record<string, unknown> | null; steps?: string[] };
+    notes?: string[];
+}
+
+export const BUCKET_ACCESS_POLICY_ROUTE = "/buckets/{bucketId}/accessPolicy";
 
 export interface BucketActionDefinition<Id extends string = BucketActionId> {
     id: Id;
@@ -228,6 +250,14 @@ export const BUCKET_ROW_ACTIONS: BucketActionDefinition[] = [
         requiresApiRoute: { method: "POST", path: "/buckets/{bucketId}/validate" },
         permission: "validate",
         deniedReason: "Your role does not allow validating buckets.",
+    },
+    {
+        id: "policy",
+        label: "Access policy",
+        featuresEnabledRestriction: RUNTIME_ONLY,
+        requiresApiRoute: { method: "GET", path: BUCKET_ACCESS_POLICY_ROUTE },
+        permission: "accessPolicy",
+        deniedReason: "Your role does not allow reading a bucket's access policy.",
     },
     {
         id: "enable",

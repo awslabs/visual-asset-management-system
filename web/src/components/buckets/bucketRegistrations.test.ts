@@ -36,7 +36,7 @@ import { changedSettings, settingsOf } from "./BucketModals";
 const ON = ["RUNTIMEBUCKETS"];
 const allowAll: RouteGate = { loading: false, failed: false, can: () => true };
 
-const ALL_ALLOWED = { update: true, validate: true, delete: true };
+const ALL_ALLOWED = { update: true, validate: true, accessPolicy: true, delete: true };
 
 /** A run-time row as GET /buckets answers it to a role that may take every action. */
 const runtimeRow = (patch: Partial<BucketRegistration> = {}): BucketRegistration => ({
@@ -91,7 +91,38 @@ describe("rowActionStates", () => {
     });
 
     it("lists every action the API allows on the row with the switch on", () => {
-        expect(listed(runtimeRow())).toEqual(["edit", "validate", "enable", "disable", "delete"]);
+        expect(listed(runtimeRow())).toEqual([
+            "edit",
+            "validate",
+            "policy",
+            "enable",
+            "disable",
+            "delete",
+        ]);
+    });
+
+    it("offers the access policy only on the server's accessPolicy decision, from its own route", () => {
+        expect(
+            listed(runtimeRow({ permissions: { ...ALL_ALLOWED, accessPolicy: false } }))
+        ).toEqual(["edit", "validate", "enable", "disable", "delete"]);
+        // [control] `update` alone does not stand in for it: the client derives no permission.
+        expect(listed(runtimeRow({ permissions: { update: true } }))).toEqual([
+            "edit",
+            "enable",
+            "disable",
+        ]);
+        expect(listed(runtimeRow({ permissions: { accessPolicy: true } }))).toEqual(["policy"]);
+        const policyRouteDenied: RouteGate = {
+            loading: false,
+            failed: false,
+            can: (method, path) =>
+                !(method === "GET" && path === "/buckets/{bucketId}/accessPolicy"),
+        };
+        expect(reasonOf(runtimeRow(), "policy", policyRouteDenied)).toBe(
+            "Your role does not allow reading a bucket's access policy."
+        );
+        expect(reasonOf(runtimeRow({ status: "active" }), "policy")).toBeUndefined();
+        expect(reasonOf(runtimeRow({ status: "disabled" }), "policy")).toBeUndefined();
     });
 
     it("lists no action on a row the API answered without per-row permissions", () => {
@@ -109,9 +140,9 @@ describe("rowActionStates", () => {
 
     it("drops an action only on the server's per-row decision", () => {
         const row = runtimeRow({
-            permissions: { update: true, validate: true, delete: false },
+            permissions: { update: true, validate: true, accessPolicy: true, delete: false },
         });
-        expect(listed(row)).toEqual(["edit", "validate", "enable", "disable"]);
+        expect(listed(row)).toEqual(["edit", "validate", "policy", "enable", "disable"]);
     });
 
     it("greys each action with the route listing's reason", () => {

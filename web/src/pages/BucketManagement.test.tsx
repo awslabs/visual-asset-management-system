@@ -27,6 +27,7 @@ jest.mock("../services/APIService", () => ({
     validateBucketRegistration: jest.fn(),
     deleteBucketRegistration: jest.fn(),
     fetchAllDatabases: jest.fn(),
+    fetchBucketAccessPolicy: jest.fn(),
 }));
 
 let mockRoutes: {
@@ -65,7 +66,50 @@ const STATIC_ROW = {
     permissions: { update: false, validate: false, delete: false },
 };
 /** The per-row decisions GET /buckets answers to a role that may take every action. */
-const ALL_ALLOWED = { update: true, validate: true, delete: true };
+const ALL_ALLOWED = { update: true, validate: true, accessPolicy: true, delete: true };
+
+/** The generated access of a registration, as GET /buckets/{bucketId}/accessPolicy answers it. */
+const accessPolicyOf = (bucketName: string, patch: Record<string, unknown> = {}) => ({
+    bucketId: "bbbbbbbb-2222-4222-8222-222222222222",
+    bucketName,
+    baseAssetsPrefix: "/",
+    bucketRegion: "us-east-1",
+    statementIdPrefix: "Vams",
+    bucketPolicy: {
+        Version: "2012-10-17",
+        Statement: [
+            {
+                Sid: "VamsWriteObjects0a1b2c3d",
+                Effect: "Allow",
+                Principal: "*",
+                Action: "s3:PutObject",
+                Resource: `arn:aws:s3:::${bucketName}/*`,
+            },
+        ],
+    },
+    bucketPolicyStatementIds: ["VamsWriteObjects0a1b2c3d"],
+    bucketPolicySizeBytes: 2944,
+    bucketPolicySizeLimitBytes: 20480,
+    bucketPolicyFits: true,
+    bucketPolicySteps: [
+        `Read the bucket policy: aws s3api get-bucket-policy --bucket ${bucketName}`,
+    ],
+    keyPolicyStatements: [],
+    keyPolicySteps: [],
+    eventBridge: {
+        notificationConfigurationEntry: { EventBridgeConfiguration: {} },
+        steps: [`aws s3api get-bucket-notification-configuration --bucket ${bucketName}`],
+    },
+    cors: {
+        corsRule: {
+            AllowedOrigins: ["https://web.example.com"],
+            AllowedMethods: ["GET", "PUT", "HEAD"],
+        },
+        steps: ["Add the rule below to the CORSRules list"],
+    },
+    notes: [],
+    ...patch,
+});
 const PENDING_ROW = {
     bucketId: "bbbbbbbb-2222-4222-8222-222222222222",
     bucketName: "scans",
@@ -209,10 +253,41 @@ describe("Bucket Management list", () => {
         renderPage(ON);
         await screen.findByText("scans");
         await openActionsFor(user, "scans/lidar/");
-        expect(menuLabels()).toEqual(["Edit settings", "Validate", "Enable", "Disable", "Delete"]);
+        expect(menuLabels()).toEqual([
+            "Edit settings",
+            "Validate",
+            "Access policy",
+            "Enable",
+            "Disable",
+            "Delete",
+        ]);
         await user.keyboard("{Escape}");
         await openActionsFor(user, "photos/");
         expect(menuLabels()).toEqual(["Edit settings", "Validate", "Enable", "Disable"]);
+    });
+
+    it("opens the access policy of a row from the route, and shows the API's refusal", async () => {
+        api.fetchBucketAccessPolicy.mockResolvedValueOnce([true, accessPolicyOf("scans")]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        await openActionsFor(user, "scans/lidar/");
+        await user.click(screen.getByRole("menuitem", { name: "Access policy" }));
+        expect(await screen.findByTestId("bucket-policy")).toHaveTextContent(
+            "VamsWriteObjects0a1b2c3d"
+        );
+        expect(api.fetchBucketAccessPolicy).toHaveBeenCalledWith({
+            bucketId: PENDING_ROW.bucketId,
+        });
+        expect(screen.getByRole("button", { name: "Copy bucket policy" })).toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: "Close" }));
+
+        api.fetchBucketAccessPolicy.mockResolvedValueOnce([false, "Not Authorized", 403]);
+        await openActionsFor(user, "scans/lidar/");
+        await user.click(screen.getByRole("menuitem", { name: "Access policy" }));
+        expect(await screen.findByTestId("access-policy-error")).toHaveTextContent(
+            "Not Authorized"
+        );
     });
 
     it("shows the API's 403 message when it refuses an enable", async () => {
@@ -331,6 +406,7 @@ describe("Register wizard", () => {
                 revived: true,
                 bucket: { ...DISABLED_ROW, status: "pending" },
                 nextSteps: [],
+                accessPolicy: accessPolicyOf("photos"),
             },
         ]);
         const user = userEvent.setup();
@@ -353,11 +429,65 @@ describe("Register wizard", () => {
         );
         expect(api.registerBucket.mock.calls[0][0]).not.toHaveProperty("assetLayout");
         expect(await screen.findByTestId("bucket-revived")).toHaveTextContent(REVIVE_MESSAGE);
+        // The panel shows the register answer's generated access; the page builds no policy of its own.
         expect(screen.getByTestId("access-policy-panel")).toBeInTheDocument();
-        expect(screen.getByTestId("eventbridge-command")).toHaveTextContent(
-            "put-bucket-notification-configuration --bucket photos"
+        expect(screen.getByTestId("bucket-policy")).toHaveTextContent("arn:aws:s3:::photos/*");
+        expect(screen.getByTestId("bucket-policy-size")).toHaveTextContent("2,944 of 20,480 bytes");
+        expect(screen.getByTestId("access-policy-residuals")).toHaveTextContent("HeadBucket");
+        expect(screen.getByTestId("eventbridge-entry")).toHaveTextContent(
+            "EventBridgeConfiguration"
         );
-        expect(screen.getByTestId("cors-rule")).toHaveTextContent(window.location.origin);
+        expect(screen.getByTestId("eventbridge-steps")).toHaveTextContent(
+            "get-bucket-notification-configuration --bucket photos"
+        );
+        expect(screen.getByTestId("cors-rule")).toHaveTextContent("https://web.example.com");
+        expect(screen.queryByTestId("key-policy-statements")).not.toBeInTheDocument();
+        for (const name of ["Copy bucket policy", "Copy EventBridge entry", "Copy CORS rule"]) {
+            expect(screen.getByRole("button", { name })).toBeInTheDocument();
+        }
+        expect(api.fetchBucketAccessPolicy).not.toHaveBeenCalled();
+    });
+
+    it("reads the access policy from the route when the register answer carries none", async () => {
+        api.registerBucket.mockResolvedValue([
+            true,
+            {
+                message: "Bucket registered as pending",
+                revived: false,
+                bucket: { ...DISABLED_ROW, status: "pending" },
+                nextSteps: [],
+                accessPolicy: null,
+            },
+        ]);
+        api.fetchBucketAccessPolicy.mockResolvedValue([
+            true,
+            accessPolicyOf("photos", {
+                bucketPolicyFits: false,
+                bucketPolicySizeBytes: 21000,
+                keyPolicyStatements: [{ Sid: "VamsKeyRead0a1b2c3d", Action: "kms:Decrypt" }],
+                keyPolicySteps: ["Read the key policy"],
+            }),
+        ]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        await user.click(screen.getByTestId("register-bucket-button"));
+        await user.type(screen.getByLabelText("Bucket name"), "photos");
+        await user.type(screen.getByLabelText("Region"), "us-east-1");
+        await user.type(screen.getByLabelText("Fallback database"), "lidar");
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        expect(await screen.findByTestId("key-policy-statements")).toHaveTextContent(
+            "VamsKeyRead0a1b2c3d"
+        );
+        expect(api.fetchBucketAccessPolicy).toHaveBeenCalledWith({
+            bucketId: DISABLED_ROW.bucketId,
+        });
+        expect(screen.getByTestId("bucket-policy-size")).toHaveTextContent(
+            "more than the bucket policy limit of 20,480 bytes"
+        );
+        expect(
+            screen.getByRole("button", { name: "Copy key policy statements" })
+        ).toBeInTheDocument();
     });
 
     it("keeps the details step and shows the API's message when registration is refused", async () => {

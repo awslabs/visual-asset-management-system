@@ -26,6 +26,7 @@ import { useValidationRun } from "./useValidationRun";
 import {
     allowedBucketRegions,
     BUCKET_ROW_ACTIONS,
+    BucketAccessPolicy,
     BucketRegistration,
     bucketNameError,
     LAYOUT_ASSET,
@@ -98,8 +99,6 @@ const actionDefinition = (id: string) => BUCKET_ROW_ACTIONS.find((action) => act
 
 export interface RegisterBucketWizardProps {
     routes: RouteGate;
-    /** The web app's origin, for the CORS rule. */
-    origin: string;
     /** Left without enabling; `registered` is the pending registration, when one was made. */
     onCancel: (registered: BucketRegistration | null) => void;
     /** Enabled; the API's message. */
@@ -298,7 +297,6 @@ const ValidateStep: React.FC<{ bucket: BucketRegistration; routes: RouteGate }> 
  */
 const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
     routes,
-    origin,
     onCancel,
     onFinished,
 }) => {
@@ -312,6 +310,7 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
     const [showErrors, setShowErrors] = useState(false);
     const [registered, setRegistered] = useState<BucketRegistration | null>(null);
     const [revived, setRevived] = useState(false);
+    const [accessPolicy, setAccessPolicy] = useState<BucketAccessPolicy | null>(null);
     const [busy, setBusy] = useState(false);
     const [registerError, setRegisterError] = useState<string | null>(null);
     const [enableError, setEnableError] = useState<string | null>(null);
@@ -329,6 +328,7 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
         }
         setRegistered(result[1]?.bucket ?? null);
         setRevived(result[1]?.revived === true);
+        setAccessPolicy((result[1]?.accessPolicy as BucketAccessPolicy | undefined) ?? null);
         return !!result[1]?.bucket;
     };
 
@@ -401,7 +401,11 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
                     title: "Access setup",
                     description: "What the bucket needs before the validation run.",
                     content: registered ? (
-                        <AccessSetupStep bucket={registered} revived={revived} origin={origin} />
+                        <AccessSetupStep
+                            bucket={registered}
+                            revived={revived}
+                            accessPolicy={accessPolicy}
+                        />
                     ) : (
                         <Box>Register the bucket first.</Box>
                     ),

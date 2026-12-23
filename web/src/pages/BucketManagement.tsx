@@ -54,6 +54,7 @@ import {
     STATUS_FILTER_VALUES,
 } from "../components/buckets/bucketRegistrations";
 import {
+    AccessPolicyModal,
     DeleteBucketModal,
     DisableBucketModal,
     EditBucketModal,
@@ -62,7 +63,10 @@ import {
 } from "../components/buckets/BucketModals";
 import RegisterBucketWizard from "../components/buckets/RegisterBucketWizard";
 
-type Dialog = { kind: "edit" | "delete" | "disable" | "validate"; bucket: BucketRegistration };
+type Dialog = {
+    kind: "edit" | "delete" | "disable" | "validate" | "policy";
+    bucket: BucketRegistration;
+};
 
 const ANY_SOURCE: SelectProps.Option = { value: "", label: "Any source" };
 const SOURCE_OPTIONS: SelectProps.Option[] = [
@@ -424,7 +428,6 @@ export default function BucketManagement() {
                     {registering ? (
                         <RegisterBucketWizard
                             routes={routes}
-                            origin={window.location.origin}
                             onCancel={(registered) => {
                                 setRegistering(false);
                                 if (registered) {
@@ -549,6 +552,9 @@ export default function BucketManagement() {
                     onDismiss={() => setDialog(null)}
                     onDone={done}
                 />
+            )}
+            {dialog?.kind === "policy" && (
+                <AccessPolicyModal bucket={dialog.bucket} onDismiss={() => setDialog(null)} />
             )}
             {dialog?.kind === "validate" && (
                 <ValidateBucketModal

@@ -1900,6 +1900,26 @@ export const fetchBucketRegistration = async ({
 };
 
 /**
+ * What a run-time registration's bucket needs so the deployment's roles reach it
+ * (`GET /buckets/{bucketId}/accessPolicy`): the generated bucket policy, key-policy statements, Amazon
+ * EventBridge step and CORS rule. The API answers 403 to a role that may not change the registration.
+ */
+export const fetchBucketAccessPolicy = async ({
+    bucketId,
+}: {
+    bucketId: string;
+}): Promise<BucketCallResult> => {
+    try {
+        const response = await apiClient.get(
+            `buckets/${encodeURIComponent(bucketId)}/accessPolicy`
+        );
+        return bucketCallAnswer(response, "Failed to read the access policy");
+    } catch (error: any) {
+        return bucketCallFailure(error, false, "Failed to read the access policy");
+    }
+};
+
+/**
  * Registers a bucket and prefix at run time (`POST /buckets/register`). Answers the registration as
  * pending, with `revived` true when the location was registered before and came back.
  */

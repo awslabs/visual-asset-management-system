@@ -15,6 +15,7 @@ import { deleteBucketRegistration, updateBucketRegistration } from "../../servic
 import Synonyms from "../../synonyms";
 import BucketSettingsFields, { BucketSettings, settingsError } from "./BucketSettingsFields";
 import ValidationPanel from "./ValidationPanel";
+import { AccessPolicyPanel } from "./AccessSetupStep";
 import { useValidationRun } from "./useValidationRun";
 import { BucketRegistration, deleteOutcome } from "./bucketRegistrations";
 
@@ -309,3 +310,25 @@ export const ValidateBucketModal: React.FC<
         </Modal>
     );
 };
+
+/** The generated bucket policy, key policy, EventBridge and CORS settings of a run-time registration. */
+export const AccessPolicyModal: React.FC<Omit<BucketModalProps, "onDone">> = ({
+    bucket,
+    onDismiss,
+}) => (
+    <Modal
+        visible
+        size="large"
+        onDismiss={onDismiss}
+        header={`Access policy of ${locationText(bucket)}`}
+        footer={
+            <Box float="right">
+                <Button variant="primary" onClick={onDismiss}>
+                    Close
+                </Button>
+            </Box>
+        }
+    >
+        <AccessPolicyPanel bucket={bucket} />
+    </Modal>
+);
