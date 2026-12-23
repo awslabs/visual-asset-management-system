@@ -8,7 +8,6 @@ log, the 422 mismatch paths, and nextToken paging walked to the end on every pag
 import importlib.util
 import os
 import pathlib
-import threading
 from unittest.mock import MagicMock
 
 import pytest
@@ -106,22 +105,24 @@ class TestD3RateCounterSpread:
         assert uf.RATE_LIMIT_ITEM_SORT_KEY == "VAMS#RATELIMIT" == us.RATE_LIMIT_SORT_KEY
 
     def test_the_counter_is_written_under_its_shard_and_counting_stays_atomic(self, env):
-        results, lock = [], threading.Lock()
-
-        def hit():
-            allowed = us.check_rate(env.uploads, "api", "alice", 5, 60, now=600)
-            with lock:
-                results.append(allowed)
-
-        threads = [threading.Thread(target=hit) for _ in range(12)]
-        [t.start() for t in threads]
-        [t.join() for t in threads]
+        # Calls run one after another: moto does not serialise concurrent conditional updates, so
+        # threads here made the test flaky. Atomicity is the single conditional UpdateItem, checked below.
+        results = [us.check_rate(env.uploads, "api", "alice", 5, 60, now=600) for _ in range(12)]
         assert results.count(True) == 5 and results.count(False) == 7
         item_key = us.rate_limit_item_key("api", "alice", 10)
         stored = env.uploads.get_item(Key=item_key).get("Item")
         assert stored and int(stored["requestCount"]) == 5
         counter_key = {"uploadId": item_key["uploadId"], "assetId": "VAMS#RATELIMIT"}
         assert env.uploads.get_item(Key=counter_key).get("Item") is None
+
+    def test_the_count_is_one_conditional_update(self):
+        table = MagicMock()
+        assert us.check_rate(table, "api", "alice", 5, 60, now=600) is True
+        assert table.update_item.call_count == 1
+        kwargs = table.update_item.call_args.kwargs
+        assert kwargs["UpdateExpression"].startswith("ADD requestCount :one")
+        assert "requestCount < :limit" in kwargs["ConditionExpression"]
+        assert kwargs["ExpressionAttributeValues"][":limit"] == 5
 
     def test_a_counter_stored_before_the_spread_is_ignored_and_the_period_counts_from_zero(self, env):
         env.uploads.put_item(Item={"uploadId": "RATE#UPLOADSESSION#api#alice#10", "assetId": "VAMS#RATELIMIT",
