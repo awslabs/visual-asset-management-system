@@ -21,44 +21,33 @@
  * The deploy-time values (`openSearch/*`, `web/*`, `location/*`) are published the same way, by the
  * search, static web and Location Service stacks, each only when its feature is deployed; the shipped
  * commercial configuration publishes all of them.
- * details.md is the one page that also states the grand total with the late-bound names included.
+ * details.md is the one page that also states the grand total with the late-bound names included; it
+ * states the shipped total and names the switch-gated keys apart from it. The counts come from
+ * `support/resourceNameCounts.ts`, which the core docs list test reads too.
  */
 
 import * as fs from "fs";
 import * as path from "path";
-import { RESOURCE_PARAM_KEYS } from "../../common/resourceParamKeys";
 import { documentedFigure, documentedFigures } from "../support/docFigures";
+import {
+    DEPLOY_TIME_SHIPPED,
+    DYNAMO,
+    INTEGRATION,
+    LAMBDAS,
+    LAMBDAS_SHIPPED,
+    LEGACY,
+    LOCATION,
+    LOGS,
+    OPENSEARCH,
+    PUBLISHED_BY_REGISTRY,
+    S3,
+    SHIPPED_TOTAL,
+    SWITCH_GATED,
+    WEB,
+} from "../support/resourceNameCounts";
 
 const REPO_ROOT = path.join(__dirname, "..", "..", "..");
 const read = (rel: string): string => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-
-const size = (category: object): number => Object.keys(category).length;
-const DYNAMO = size(RESOURCE_PARAM_KEYS.dynamoTables);
-const LEGACY = size(RESOURCE_PARAM_KEYS.dynamoTablesLegacy);
-const S3 = size(RESOURCE_PARAM_KEYS.s3Buckets);
-const LOGS = size(RESOURCE_PARAM_KEYS.cloudwatchLogGroups);
-const LAMBDAS = size(RESOURCE_PARAM_KEYS.lambdaFunctions);
-// Published only with a switch the shipped configuration leaves off, so not in its total: the rules
-// reconcile and the validation function of buckets registered at run time, and the web app's bucket
-// names the bucket routes refuse (app.assetBuckets.runtimeRegistration.enabled, #1735).
-const LAMBDAS_SWITCH_GATED = [
-    RESOURCE_PARAM_KEYS.lambdaFunctions.runtimeBucketRules,
-    RESOURCE_PARAM_KEYS.lambdaFunctions.bucketValidation,
-].length;
-const LAMBDAS_SHIPPED = LAMBDAS - LAMBDAS_SWITCH_GATED;
-const INTEGRATION = size(RESOURCE_PARAM_KEYS.integration);
-// `integration/workflowExecutionRoleArn` is published by ApiBuilder2, not through the registry.
-const INTEGRATION_LATE_BOUND = 1;
-const OPENSEARCH = size(RESOURCE_PARAM_KEYS.openSearch);
-const WEB = size(RESOURCE_PARAM_KEYS.web);
-const WEB_SWITCH_GATED = [
-    RESOURCE_PARAM_KEYS.web.bucketName,
-    RESOURCE_PARAM_KEYS.web.accessLogsBucketName,
-].length;
-const LOCATION = size(RESOURCE_PARAM_KEYS.location);
-const DEPLOY_TIME = OPENSEARCH + WEB - WEB_SWITCH_GATED + LOCATION;
-const PUBLISHED_BY_REGISTRY = DYNAMO + LEGACY + S3 + LOGS + INTEGRATION - INTEGRATION_LATE_BOUND;
-const GRAND_TOTAL = PUBLISHED_BY_REGISTRY + INTEGRATION_LATE_BOUND + LAMBDAS_SHIPPED + DEPLOY_TIME;
 
 const AWS_RESOURCES = "documentation/docusaurus-site/docs/architecture/aws-resources.md";
 const DETAILS = "documentation/docusaurus-site/docs/architecture/details.md";
@@ -133,7 +122,7 @@ describe("architecture/details.md states the resource-name parameter counts", ()
                 /— (\d+) in the shipped configuration \((\d+) DynamoDB tables/,
                 DETAILS
             )
-        ).toEqual([GRAND_TOTAL, DYNAMO + LEGACY]);
+        ).toEqual([SHIPPED_TOTAL, DYNAMO + LEGACY]);
         expect(
             documentedFigure(
                 md,
@@ -144,10 +133,19 @@ describe("architecture/details.md states the resource-name parameter counts", ()
         expect(documentedFigure(md, /(\d+) Lambda function names?;/, DETAILS)).toBe(
             LAMBDAS_SHIPPED
         );
-        expect(documentedFigure(md, /(\d+) deploy-time values under/, DETAILS)).toBe(DEPLOY_TIME);
+        expect(documentedFigure(md, /(\d+) deploy-time values under/, DETAILS)).toBe(
+            DEPLOY_TIME_SHIPPED
+        );
         expect(documentedFigure(md, /materializes (\d+) of them/, DETAILS)).toBe(
             PUBLISHED_BY_REGISTRY
         );
+    });
+
+    test("Resource Name Resolution: the switch-gated names, counted apart from the shipped total", () => {
+        const words = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight"];
+        const m = /(\w+) more are published only with run-time bucket registration on/i.exec(md);
+        expect(m).not.toBeNull();
+        expect(words.indexOf(m![1].toLowerCase())).toBe(SWITCH_GATED);
     });
 });
 
