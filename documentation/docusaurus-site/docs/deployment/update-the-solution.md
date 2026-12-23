@@ -1501,6 +1501,24 @@ The notes in this section apply only to a stack deployed from a `development` bu
 -   **The execution list can answer `500` for a few seconds.** A stack whose execution service already had the managed table-read policy may see the execution list answer `500` for several seconds while the update replaces that policy.
 -   **Configuration keys of earlier builds.** An `app.largeFileIngestion` block and an `app.pipelines.useZipDownloads.retentionDays` key deploy unchanged and are ignored; remove them. A block under `app.zipDownloads` is refused at deploy with a message naming `app.pipelines.useZipDownloads`: move it, with the same keys, under `app.pipelines`. `app.pipelines.usePreview3dThumbnail.mediaPreviews` is refused with a message naming `app.pipelines.useMediaPreviews`: move it there.
 
+### v2.7.0 to v2.7.1
+
+v2.7.1 is a patch release with no migration step: deploy it as in [In-place update](#in-place-update). A v2.6 deployment that updates straight to v2.7.1 follows [v2.6 to v2.7](#v26-to-v27) and runs that migration, as for v2.7.0.
+
+Review the items below before you deploy; the [revision history](../additional/revisions.md#271) lists every behavior change of the release.
+
+-   **Amazon EventBridge rules on the workflow queues.** Only the VAMS rule for each queue, in the deployment's own account, can deliver to the file-upload workflow trigger buffer and, with vector search on, to the vector indexer queue. A rule you added that targets either queue, or a rule in another account, stops delivering after the update. Point such a rule at a target of its own before you deploy.
+-   **Pre-created IAM roles.** A deployment with `app.iamRoleConfig.useCustomVamsStackRoles` keeps the statements of its existing roles, which go on working. The release's removal of unused Amazon SNS grants and its narrower OpenSearch service-linked role grant reach those roles only when you regenerate the role set, as [Upgrading with pre-created roles](#upgrading-with-pre-created-roles) describes.
+-   **Encoded `..` in file keys and paths.** A file key or path with a percent-encoded `..` path segment, such as `%2e%2e`, or a value percent-encoded more than three levels deep is refused with `400`, and so is a workflow launch whose output base path extension, once its tags are filled in, has such a segment. Send keys and paths decoded and without `..` segments. Two dots inside a name, such as `a..b.txt`, are accepted.
+-   **Asset version reverts start upload triggers.** A revert starts each matching `fileUpload` workflow for every file it copies forward, also when a workflow wrote the version being restored. Review the upload triggers of GPU and Amazon Bedrock pipelines before you revert a large version. A file whose user metadata, with the keys the revert records, would pass the 2 KB Amazon S3 user-metadata limit is skipped and listed in the response's `skippedFiles`.
+-   **Unknown-key error text.** The `400` for an unknown key in a pipeline, workflow or template request lists the allowed keys as `allow, exclude` instead of as a Python tuple. Update a script that parses that text.
+-   **vamscli download error text.** A download that Amazon S3 refuses is reported as `Download of <file> failed: Amazon S3 answered HTTP <status> (<code>)`. Update a script that matched `Download failed with status`.
+-   **Guardrail alarm.** With the SYSTEM GenAI metadata pipeline, the metric filter `{ $.event = "guardrail_intervention" }` also counts the video windows the Amazon Bedrock guardrail blocks. Review the threshold of an alarm on it.
+-   **Image to 3D input size.** An input image of more than 100,000,000 pixels, or one whose framed image would be larger, is refused before the model loads. Resize such an image before you run the pipeline.
+-   **Bucket sync folder names.** A new top-level folder whose name is longer than 255 bytes in UTF-8 no longer becomes an asset, so files written there belong to no asset. Copy them to a folder with a shorter name to import them.
+-   **Isaac Lab and GR00T image builds.** Both builds reach `snapshot.ubuntu.com`; see [v2.7.1 and later: Isaac Lab and GR00T image builds reach snapshot.ubuntu.com](#v271-and-later-isaac-lab-and-gr00t-image-builds-reach-snapshotubuntucom).
+-   **PlayCanvas Gaussian Splat Viewer.** A splat whose data is +Y up, which v2.7.0 showed upright in this viewer, opens upside down; Flip X with Flip Y shows it as v2.7.0 did.
+
 ## Breaking changes checklist
 
 Use this checklist to determine if additional actions are needed after updating.
