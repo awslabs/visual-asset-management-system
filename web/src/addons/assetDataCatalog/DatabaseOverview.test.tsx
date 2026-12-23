@@ -5,7 +5,13 @@
 
 import React from "react";
 import { render, screen } from "@testing-library/react";
-import DatabaseOverview, { NARROW_TABLE_BREAKPOINT_PX, tableFilesText } from "./DatabaseOverview";
+import { act } from "@testing-library/react";
+import DatabaseOverview, {
+    INCLUDED_CARDS_BELOW_PX,
+    INCLUDED_ID_COLUMN_FROM_PX,
+    includedLayout,
+    tableFilesText,
+} from "./DatabaseOverview";
 
 const ASSETS = [
     { assetId: "a1", fileCount: 12, tableFileCount: 3, tableFormats: ["parquet"] },
@@ -29,26 +35,56 @@ const renderOverview = (over: Record<string, unknown> = {}) =>
         />
     );
 
-const setWidth = (px: number) => {
-    Object.defineProperty(window, "matchMedia", {
-        configurable: true,
-        writable: true,
-        value: (query: string) => {
-            const min = Number(/min-width: (\d+)px/.exec(query)?.[1] ?? 0);
-            return {
-                matches: px >= min,
-                media: query,
-                addEventListener: jest.fn(),
-                removeEventListener: jest.fn(),
-                addListener: jest.fn(),
-                removeListener: jest.fn(),
-            };
-        },
-    });
+/**
+ * A ResizeObserver that reports `px` as the observed element's content width, the way a browser
+ * reports the list container (the viewport minus an open side navigation).
+ */
+let containerWidth = 0;
+const isList = (node: Element) => node.getAttribute("data-testid") === "data-catalog-included";
+const observers: { callback: ResizeObserverCallback; node?: Element }[] = [];
+const originalObserver = (globalThis as any).ResizeObserver;
+class FakeResizeObserver {
+    entry: { callback: ResizeObserverCallback; node?: Element };
+    constructor(callback: ResizeObserverCallback) {
+        this.entry = { callback };
+        observers.push(this.entry);
+    }
+    observe(node: Element) {
+        this.entry.node = node;
+        // Only the list container is measured here; Cloudscape's own observers get no reports.
+        if (!isList(node)) return;
+        this.entry.callback(
+            [{ contentRect: { width: containerWidth } } as ResizeObserverEntry],
+            this as unknown as ResizeObserver
+        );
+    }
+    unobserve() {
+        this.entry.node = undefined;
+    }
+    disconnect() {
+        this.entry.node = undefined;
+    }
+}
+const setContainerWidth = (px: number) => {
+    containerWidth = px;
+    (globalThis as any).ResizeObserver = FakeResizeObserver;
 };
+/** A later resize of the container (the side navigation opening, say). */
+const resizeContainer = (px: number) =>
+    act(() => {
+        containerWidth = px;
+        for (const entry of observers.filter((e) => e.node && isList(e.node))) {
+            entry.callback(
+                [{ contentRect: { width: px } } as ResizeObserverEntry],
+                {} as ResizeObserver
+            );
+        }
+    });
 
 afterEach(() => {
-    delete (window as any).matchMedia;
+    (globalThis as any).ResizeObserver = originalObserver;
+    observers.length = 0;
+    containerWidth = 0;
 });
 
 describe("tableFilesText", () => {
@@ -90,18 +126,31 @@ test("the cut alert says a summary query (and so this list) is refused over the 
     );
 });
 
-test("a wide viewport shows the asset id column, with the full id as a title", () => {
-    setWidth(1440);
+describe("includedLayout", () => {
+    it("picks cards, the compact table or the full table by the content width", () => {
+        expect(includedLayout(undefined)).toBe("table");
+        expect(includedLayout(320)).toBe("cards");
+        expect(includedLayout(INCLUDED_CARDS_BELOW_PX - 1)).toBe("cards");
+        expect(includedLayout(INCLUDED_CARDS_BELOW_PX)).toBe("compact");
+        expect(includedLayout(INCLUDED_ID_COLUMN_FROM_PX - 1)).toBe("compact");
+        expect(includedLayout(INCLUDED_ID_COLUMN_FROM_PX)).toBe("table");
+    });
+});
+
+test("a wide container shows the full table, with the full id as a title", () => {
+    setContainerWidth(1200);
     renderOverview();
+    expect(screen.getByTestId("data-catalog-included").getAttribute("data-layout")).toBe("table");
     expect(screen.getByRole("columnheader", { name: /Asset id/ })).toBeTruthy();
     const ids = screen.getAllByTestId("data-catalog-included-asset-id");
     expect(ids[0].getAttribute("title")).toBe("a1");
     expect(ids[0].style.textOverflow).toBe("ellipsis");
 });
 
-test("below the breakpoint the id column is left out and each name carries the id", () => {
-    setWidth(NARROW_TABLE_BREAKPOINT_PX - 1);
+test("a mid-width container leaves out the id column and keeps the other four", () => {
+    setContainerWidth(700);
     renderOverview();
+    expect(screen.getByTestId("data-catalog-included").getAttribute("data-layout")).toBe("compact");
     expect(screen.queryByRole("columnheader", { name: /Asset id/ })).toBeNull();
     for (const header of [
         /Asset name/,
@@ -114,4 +163,29 @@ test("below the breakpoint the id column is left out and each name carries the i
     expect(screen.getByRole("link", { name: "a1" }).closest("[title]")?.getAttribute("title")).toBe(
         "a1"
     );
+});
+
+test("a narrow container (a wide window with the side navigation open) stacks every field in a card", () => {
+    // The window can be wide; only the container's own width decides.
+    setContainerWidth(450);
+    renderOverview();
+    const list = screen.getByTestId("data-catalog-included");
+    expect(list.getAttribute("data-layout")).toBe("cards");
+    expect(screen.queryByRole("columnheader")).toBeNull();
+    for (const label of ["Asset id", "Files", "Files that form data tables", "Last catalogued"]) {
+        expect(screen.getAllByText(label).length).toBe(ASSETS.length);
+    }
+    expect(screen.getByRole("link", { name: "a1" })).toBeTruthy();
+    expect(screen.getByText("3 (parquet)")).toBeTruthy();
+});
+
+test("the layout follows a resize of the container", () => {
+    setContainerWidth(1200);
+    renderOverview();
+    const list = screen.getByTestId("data-catalog-included");
+    expect(list.getAttribute("data-layout")).toBe("table");
+    resizeContainer(450);
+    expect(screen.getByTestId("data-catalog-included").getAttribute("data-layout")).toBe("cards");
+    resizeContainer(1000);
+    expect(screen.getByTestId("data-catalog-included").getAttribute("data-layout")).toBe("table");
 });
