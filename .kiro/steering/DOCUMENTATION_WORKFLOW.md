@@ -661,6 +661,8 @@ npm run build
 npm run serve
 ````
 
+The site's `package.json` overrides `domutils` to `^4.1.2` for its security advisories. domutils 4 no longer re-exports the domhandler helpers (`isTag` and the rest) that `css-select` 4 and 5 use as their default adapter, so a `cheerio` selector query fails with `adapter.isTag is not a function`. Nothing the site uses reaches that path today: the only `cheerio` user is the blog plugin, which `docusaurus.config.ts` turns off (`blog: false`). Before you enable the blog or another plugin that uses `cheerio`, or upgrade Docusaurus, first move `cheerio` and `css-select` to releases that support domutils 4, then remove the override and check that the site still builds. Removing the override while any package still asks for domutils 2 or 3 brings back the domutils security advisories, and the site still builds; the CI npm audit covers only the root package, so it does not report them.
+
 ### **CI/CD Deployment**
 
 Documentation is deployed automatically via CI/CD when changes are pushed to `main` or `release/*` branches:
