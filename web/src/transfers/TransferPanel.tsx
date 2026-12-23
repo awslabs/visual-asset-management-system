@@ -23,24 +23,46 @@ import { HANDLE_COPY, STATE_COPY, TRANSFERS_PAGE_TITLE, detailFor, displayPath }
 import { sourcesForItem } from "./handover";
 import { reopenFiles, type HandleRecord } from "./handleStore";
 import { getHandleStore, getTransferEngine, useTransferSnapshot } from "./index";
+import { DownloadRow } from "./DownloadRow";
+import { DOWNLOAD_STATE_COPY, useDownloadSnapshot, type DownloadSnapshot } from "./downloads";
 import { StorageBlockedNotice } from "./StorageNotice";
 import { itemBytes } from "./store";
 import { TERMINAL_STATES, TransferItem, TransferSnapshot } from "./types";
 
-/** The Cloudscape TopNavigation utility that opens the panel. Absent when there is nothing to show. */
-export function transferUtility(snapshot: TransferSnapshot, open: boolean, onToggle: () => void) {
-    if (snapshot.items.length === 0) return null;
-    const busy = snapshot.activeCount > 0;
-    const text = busy ? `Transfers ${snapshot.aggregatePercent}%` : "Transfers";
+/** The combined percent of unfinished uploads and downloads, weighed by bytes. */
+export function combinedPercent(snapshot: TransferSnapshot, downloads?: DownloadSnapshot): number {
+    if (!downloads || downloads.activeCount === 0) return snapshot.aggregatePercent;
+    if (snapshot.activeCount === 0) return downloads.aggregatePercent;
+    const total = (snapshot.openBytesTotal ?? 0) + downloads.openBytesTotal;
+    const done = (snapshot.openBytesDone ?? 0) + downloads.openBytesDone;
+    return total === 0 ? 0 : Math.floor((done / total) * 100);
+}
+
+/**
+ * The Cloudscape TopNavigation utility that opens the panel. Absent when there is nothing to show.
+ * `downloads` adds the browser downloads the queue tracks (#2938) to the count and the percent.
+ */
+export function transferUtility(
+    snapshot: TransferSnapshot,
+    open: boolean,
+    onToggle: () => void,
+    downloads?: DownloadSnapshot
+) {
+    const itemCount = snapshot.items.length + (downloads?.items.length ?? 0);
+    if (itemCount === 0) return null;
+    const activeCount = snapshot.activeCount + (downloads?.activeCount ?? 0);
+    const percent = combinedPercent(snapshot, downloads);
+    const busy = activeCount > 0;
+    const text = busy ? `Transfers ${percent}%` : "Transfers";
     return {
         type: "button" as const,
         iconName: "upload" as const,
         text,
         title: "Transfers",
         ariaLabel: busy
-            ? `Transfers, ${snapshot.activeCount} in progress, ${
-                  snapshot.aggregatePercent
-              } percent sent. ${open ? "Close" : "Open"} the transfer list`
+            ? `Transfers, ${activeCount} in progress, ${percent} percent done. ${
+                  open ? "Close" : "Open"
+              } the transfer list`
             : `Transfers. ${open ? "Close" : "Open"} the transfer list`,
         badge: snapshot.needsAttention,
         onClick: onToggle,
@@ -295,6 +317,7 @@ function formatBytes(bytes: number): string {
  */
 export function TransferPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
     const snapshot = useTransferSnapshot();
+    const downloads = useDownloadSnapshot();
     const lastAnnounced = useRef("");
     const ref = useRef<HTMLDivElement>(null);
 
@@ -328,9 +351,14 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
     }, [open, onClose]);
 
     // A short sentence for assistive technology when the set of states changes, not on every byte.
-    const summary = snapshot.items
-        .map((item) => `${item.assetLabel || item.assetId}: ${STATE_COPY[item.state].label}`)
-        .join(". ");
+    const summary = [
+        ...snapshot.items.map(
+            (item) => `${item.assetLabel || item.assetId}: ${STATE_COPY[item.state].label}`
+        ),
+        ...downloads.items.map(
+            (item) => `${item.fileName}: ${DOWNLOAD_STATE_COPY[item.state].label}`
+        ),
+    ].join(". ");
     const announce = summary !== lastAnnounced.current ? summary : lastAnnounced.current;
     lastAnnounced.current = summary;
 
@@ -374,12 +402,15 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                         </SpaceBetween>
                         <OpenTransfersPageLink onFollow={onClose} />
                         <StorageBlockedNotice />
-                        {snapshot.items.length === 0 ? (
+                        {snapshot.items.length === 0 && downloads.items.length === 0 ? (
                             <Box color="text-body-secondary">No transfers.</Box>
                         ) : (
                             <ul style={{ margin: 0, padding: 0 }}>
                                 {snapshot.items.map((item) => (
                                     <TransferRow key={item.id} item={item} />
+                                ))}
+                                {downloads.items.map((item) => (
+                                    <DownloadRow key={item.id} item={item} />
                                 ))}
                             </ul>
                         )}

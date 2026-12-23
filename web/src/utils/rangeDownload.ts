@@ -37,6 +37,8 @@ export interface RangeDownloadOptions {
     getUrl: () => Promise<string>;
     writable: RangeWritable;
     onProgress?: (loaded: number, total: number) => void;
+    /** Called when the download waits to resume, refreshes its link or restarts. Progress ends it. */
+    onRetrying?: () => void;
     signal?: AbortSignal;
     fetchImpl?: typeof fetch;
     /** Dropped connections and refused links tolerated before the download fails. Default 5. */
@@ -86,7 +88,7 @@ function hostOf(url: string): string {
  * (or another status) with the CORS headers when its rules allow the request, so any readable response
  * proves Range and If-Match are allowed. A network error means the preflight was refused.
  */
-async function probeCors(url: string, fetchImpl: typeof fetch, signal?: AbortSignal) {
+export async function probeCors(url: string, fetchImpl?: typeof fetch, signal?: AbortSignal) {
     const host = hostOf(url);
     const known = probeResults.get(host);
     if (known === true) return;
@@ -94,7 +96,7 @@ async function probeCors(url: string, fetchImpl: typeof fetch, signal?: AbortSig
         throw new RangeDownloadUnsupportedError("The bucket does not allow Range and If-Match.");
     }
     try {
-        await fetchImpl(url, {
+        await (fetchImpl ?? fetch)(url, {
             method: "GET",
             headers: { Range: "bytes=0-0", "If-Match": '"vams-range-probe"' },
             credentials: "omit",
@@ -157,6 +159,7 @@ export async function rangeDownload(options: RangeDownloadOptions): Promise<numb
     let started = false;
 
     const restartFromZero = async () => {
+        options.onRetrying?.();
         if (++restarts > maxRestarts) throw new Error("The file changed during the download.");
         offset = 0;
         total = 0;
@@ -185,6 +188,7 @@ export async function rangeDownload(options: RangeDownloadOptions): Promise<numb
                     throw new RangeDownloadUnsupportedError("The first request was not readable.");
                 }
                 if (++resumes > maxResumes) throw error;
+                options.onRetrying?.();
                 await sleep(backoff(resumes), signal);
                 continue;
             }
@@ -194,6 +198,7 @@ export async function rangeDownload(options: RangeDownloadOptions): Promise<numb
                 if (++resumes > maxResumes) {
                     throw new Error(`The download link was refused (${response.status}).`);
                 }
+                options.onRetrying?.();
                 url = await options.getUrl();
                 continue;
             }
@@ -240,6 +245,7 @@ export async function rangeDownload(options: RangeDownloadOptions): Promise<numb
                 if (!started) throw new RangeDownloadUnsupportedError(`Status ${response.status}.`);
                 if (++resumes > maxResumes)
                     throw new Error(`Download failed (${response.status}).`);
+                options.onRetrying?.();
                 await sleep(backoff(resumes), signal);
                 continue;
             }
@@ -264,6 +270,7 @@ export async function rangeDownload(options: RangeDownloadOptions): Promise<numb
                     throw error;
                 }
                 if (++resumes > maxResumes) throw error;
+                options.onRetrying?.();
                 await sleep(backoff(resumes), signal);
                 continue;
             }
@@ -272,6 +279,7 @@ export async function rangeDownload(options: RangeDownloadOptions): Promise<numb
             if (total === 0 || offset >= total) break;
             // The body ended short of the object: resume the rest.
             if (++resumes > maxResumes) throw new Error("The download ended before the file did.");
+            options.onRetrying?.();
             await sleep(backoff(resumes), signal);
         }
         if (total && offset !== total) throw new Error("The downloaded size does not match.");

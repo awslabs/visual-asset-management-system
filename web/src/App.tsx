@@ -20,6 +20,7 @@ import { createAppQueryClient } from "./utils/queryRetry";
 import { useFeaturesEnabled } from "./context/RuntimeConfigContext";
 import { featuresEnabled } from "./common/constants/featuresEnabled";
 import { initTransfers, useTransferSnapshot } from "./transfers";
+import { useDownloadSnapshot } from "./transfers/downloads";
 import { TransferPanel, transferUtility } from "./transfers/TransferPanel";
 import { ToastProvider } from "./features/orchestration/components/ToastProvider";
 import {
@@ -48,8 +49,16 @@ function App() {
     const [transfersOpen, setTransfersOpen] = useState(false);
     const transfersEnabled = useFeaturesEnabled().includes(featuresEnabled.UPLOADSESSIONS);
     const transferSnapshot = useTransferSnapshot();
-    const transferButton = transfersEnabled
-        ? transferUtility(transferSnapshot, transfersOpen, () => setTransfersOpen((open) => !open))
+    const downloadSnapshot = useDownloadSnapshot();
+    // Downloads are tracked whatever the upload switch says, so the button shows for them too.
+    const showTransfers = transfersEnabled || downloadSnapshot.items.length > 0;
+    const transferButton = showTransfers
+        ? transferUtility(
+              transferSnapshot,
+              transfersOpen,
+              () => setTransfersOpen((open) => !open),
+              downloadSnapshot
+          )
         : null;
 
     useEffect(() => {
@@ -159,7 +168,7 @@ function App() {
                             overflowMenuTriggerText: "More",
                         }}
                     />
-                    {transfersEnabled && (
+                    {showTransfers && (
                         <TransferPanel
                             open={transfersOpen}
                             onClose={() => setTransfersOpen(false)}

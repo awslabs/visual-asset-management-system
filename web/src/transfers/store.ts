@@ -103,6 +103,8 @@ export function buildSnapshot(list: TransferItem[]): TransferSnapshot {
     return {
         items: items.map((item) => ({ ...item })),
         activeCount: open.length,
+        openBytesTotal: total,
+        openBytesDone: done,
         aggregatePercent: total === 0 ? (open.length ? 0 : 100) : Math.floor((done / total) * 100),
         needsAttention: open.some(
             (item) => item.state === "signInRequired" || item.state === "needsFiles"

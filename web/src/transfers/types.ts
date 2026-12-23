@@ -90,6 +90,9 @@ export interface TransferSnapshot {
     activeCount: number;
     /** Bytes sent over bytes declared for unfinished items, 0 to 100. */
     aggregatePercent: number;
+    /** Bytes declared and sent for unfinished items, so a combined percent can weigh uploads and downloads. */
+    openBytesTotal?: number;
+    openBytesDone?: number;
     /** True while any item waits for the user (sign-in, files). */
     needsAttention: boolean;
 }

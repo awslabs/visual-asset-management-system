@@ -5,6 +5,7 @@ import {
     isRangeDownloadSupported,
     rangeDownload,
 } from "../utils/rangeDownload";
+import { getDownloadQueue } from "../transfers/downloads";
 import { generateBulkDownloadUrlMap } from "../services/FileOperationsService";
 import { FileTree } from "../components/filemanager/types/FileManagerTypes";
 import { FileUploadTable, FileUploadTableItem } from "./AssetUpload/FileUploadTable";
@@ -159,8 +160,30 @@ const downloadSingleFile = async (
 ): Promise<boolean> => {
     let retries = 0;
 
+    // The file is one item in the transfer queue (#2938): it shows in the panel and on the Transfers
+    // page, shares the stream cap with uploads, and Retry runs this download again.
+    const tracked = getDownloadQueue().begin({
+        databaseId,
+        assetId,
+        fileName: file.relativePath.replace(/^\/+/, ""),
+        sizeBytes: file.size ?? 0,
+        retry: () =>
+            void downloadSingleFile(
+                assetId,
+                databaseId,
+                file,
+                directoryHandle,
+                dispatch,
+                flattenHierarchy,
+                assetVersionId,
+                maxRetries
+            ),
+    });
+
     while (retries <= maxRetries) {
         try {
+            // Waits for a free stream; rejects with AbortError when the item is cancelled
+            await tracked.acquire();
             // Update status to "In Progress"
             dispatch({
                 type: "UPDATE_STATUS",
@@ -236,7 +259,10 @@ const downloadSingleFile = async (
                             return requestUrl();
                         },
                         writable,
-                        onProgress: (loaded, total) =>
+                        signal: tracked.signal,
+                        onRetrying: () => tracked.retrying(),
+                        onProgress: (loaded, total) => {
+                            tracked.progress(loaded, total);
                             dispatch({
                                 type: "UPDATE_PROGRESS",
                                 payload: {
@@ -246,7 +272,8 @@ const downloadSingleFile = async (
                                     loaded,
                                     total,
                                 },
-                            }),
+                            });
+                        },
                     });
                 } catch (error) {
                     if (!(error instanceof RangeDownloadUnsupportedError)) throw error;
@@ -254,15 +281,18 @@ const downloadSingleFile = async (
                     firstUrl = downloadUrl;
                 }
             }
+            if (streamedSize === undefined) tracked.notResumable();
 
             if (streamedSize === undefined) {
                 const responseFile = await axios({
                     url: downloadUrl,
                     method: "GET",
                     responseType: "blob",
+                    signal: tracked.signal,
                     onDownloadProgress: (progressEvent) => {
                         // Only update progress if we have valid progress data
                         if (progressEvent.total && progressEvent.loaded !== undefined) {
+                            tracked.progress(progressEvent.loaded, progressEvent.total);
                             dispatch({
                                 type: "UPDATE_PROGRESS",
                                 payload: {
@@ -299,8 +329,22 @@ const downloadSingleFile = async (
                 },
             });
 
+            tracked.succeed();
             return true;
         } catch (error) {
+            tracked.release();
+            // The user cancelled the item in the transfer list: no retry, no new attempt
+            if (tracked.cancelled) {
+                dispatch({
+                    type: "UPDATE_STATUS",
+                    payload: {
+                        relativePath: file.relativePath,
+                        status: "Failed",
+                        error: "cancelled in the transfer list",
+                    },
+                });
+                return false;
+            }
             retries++;
             console.error(
                 // Console logging only: a % specifier in the interpolated value can at most garble
@@ -318,6 +362,7 @@ const downloadSingleFile = async (
                 error instanceof PermanentDownloadRefusal
             ) {
                 // Update status to "Failed" after all retries, with the reason the page shows
+                tracked.fail(describeDownloadError(error));
                 dispatch({
                     type: "UPDATE_STATUS",
                     payload: {
@@ -330,6 +375,7 @@ const downloadSingleFile = async (
             }
 
             // Wait before retrying (exponential backoff)
+            tracked.retrying();
             await new Promise((resolve) => setTimeout(resolve, 1000 * Math.pow(2, retries)));
         }
     }

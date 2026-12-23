@@ -18,7 +18,8 @@
  * imported bucket): the page then keeps the whole-file download, which the skip names. Opt-in variables:
  * none.
  *
- * What it proves: the object request carries a Range header, the first connection is cut after the
+ * What it proves: the download shows in the transfer panel and in the Transfers page's Downloads segment,
+ * the object request carries a Range header, the first connection is cut after the
  * response starts, the page resumes with Range from the received offset plus If-Match, and the written
  * file equals the stored bytes.
  */
@@ -96,6 +97,25 @@ test("a dropped connection resumes with Range and If-Match and the file is intac
     // A short body counts as a drop: the page asks for the rest with the offset and the ETag.
     const resumed = rangeHeaders.find((h) => /^bytes=[1-9]\d*-$/.test(h.range ?? ""));
     expect(resumed?.ifMatch).toBeTruthy();
+
+    // The download is an item in the transfer queue: the top-bar panel lists it as complete, and so
+    // does the Downloads segment of the Transfers page.
+    await page.getByRole("button", { name: /^Transfers/ }).click();
+    const panelRow = page.getByTestId("transfer-panel").getByTestId("download-row");
+    await expect(panelRow).toHaveCount(1);
+    await expect(panelRow).toHaveAttribute("data-download-state", "succeeded");
+    await expect(panelRow).toContainText("range-me.txt");
+    await page.keyboard.press("Escape");
+
+    // A hash change keeps the page session, so the in-memory queue and its row stay.
+    await page.evaluate(() => {
+        window.location.hash = "#/transfers";
+    });
+    await page.getByRole("tab", { name: "Downloads" }).click();
+    const pageRow = page.getByTestId("download-row");
+    await expect(pageRow).toHaveCount(1);
+    await expect(pageRow).toHaveAttribute("data-download-state", "succeeded");
+    await expect(page.getByText(/shows as Interrupted/)).toBeVisible();
 
     const written = await page.evaluate(async (folder: string) => {
         const root = await navigator.storage.getDirectory();

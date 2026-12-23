@@ -18,6 +18,7 @@ import { TransferStore } from "./store";
 import { TERMINAL_STATES } from "./types";
 
 let store: TransferStore | null = null;
+let scheduler: StreamScheduler | null = null;
 let engine: TransferEngine | null = null;
 let persistence: TransferPersistence | null = null;
 let handleBackend: HandleBackend | null = null;
@@ -57,18 +58,27 @@ export function getHandleStore(): HandleStore {
     return handleStore;
 }
 
+/**
+ * The tab's one stream scheduler. Upload parts and streaming downloads (#2938) both take a stream from
+ * it, so the cap (at most MAX_STREAMS, 6 at the start) covers uploads and downloads together.
+ */
+export function getStreamScheduler(): StreamScheduler {
+    if (!scheduler) scheduler = new StreamScheduler();
+    return scheduler;
+}
+
 /** The tab's one engine, created on first use. */
 export function getTransferEngine(): TransferEngine {
     if (engine) return engine;
     const theStore = getTransferStore();
-    const scheduler = new StreamScheduler();
-    const crossTab = new CrossTabCoordinator({ onChange: () => scheduler.kick() });
+    const theScheduler = getStreamScheduler();
+    const crossTab = new CrossTabCoordinator({ onChange: () => theScheduler.kick() });
     persistence = new TransferPersistence(new IndexedDbBackend(), undefined, getHandleBackend());
     engine = new TransferEngine({
         api: sessionApi,
         store: theStore,
         persistence,
-        scheduler,
+        scheduler: theScheduler,
         crossTab,
         putPart,
         userId: currentUserKey,
@@ -131,6 +141,7 @@ export function useTransferSnapshot() {
 /** @internal Test-only: forget the singletons. */
 export function __resetTransfersForTests(): void {
     store = null;
+    scheduler = null;
     engine = null;
     persistence = null;
     handleBackend = null;

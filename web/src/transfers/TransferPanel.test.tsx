@@ -4,12 +4,13 @@
  */
 
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
     colorBackgroundContainerContent,
     colorTextBodyDefault,
 } from "@cloudscape-design/design-tokens";
 import { STATE_COPY } from "./copy";
+import { __resetDownloadQueueForTests, buildDownloadSnapshot, getDownloadQueue } from "./downloads";
 import { buildSnapshot } from "./store";
 import { TransferPanel, transferUtility } from "./TransferPanel";
 import type { TransferItem, TransferState } from "./types";
@@ -35,11 +36,18 @@ const mockHandleStore = {
     remove: jest.fn(async () => undefined),
 };
 
-jest.mock("./index", () => ({
-    getTransferEngine: () => mockEngine,
-    getHandleStore: () => mockHandleStore,
-    useTransferSnapshot: () => mockSnapshot,
-}));
+jest.mock("./index", () => {
+    const { StreamScheduler: Scheduler } = jest.requireActual("./scheduler");
+    const sharedScheduler = new Scheduler(2);
+    return {
+        getTransferEngine: () => mockEngine,
+        getHandleStore: () => mockHandleStore,
+        useTransferSnapshot: () => mockSnapshot,
+        currentUserKey: () => "u",
+        getStreamScheduler: () => sharedScheduler,
+    };
+});
+jest.mock("../utils/sessionManager", () => ({ registerSignOutHook: jest.fn() }));
 
 function item(state: TransferState, overrides: Partial<TransferItem> = {}): TransferItem {
     return {
@@ -400,5 +408,102 @@ describe("TransferPanel live region", () => {
                 )
         );
         expect(visible).toHaveLength(0);
+    });
+});
+
+describe("downloads in the panel and the Transfers button (#2938)", () => {
+    beforeEach(() => {
+        sessionStorage.clear();
+        __resetDownloadQueueForTests();
+        mockSnapshot = buildSnapshot([]);
+    });
+
+    const start = (name: string, retry?: () => void) =>
+        getDownloadQueue().begin({
+            databaseId: "db",
+            assetId: "asset-1",
+            fileName: name,
+            sizeBytes: 100,
+            retry,
+        });
+
+    it("lists a download beside the uploads, with its state and Cancel", async () => {
+        mockSnapshot = buildSnapshot([item("active")]);
+        const h = start("scene/big.bin");
+        await h.acquire();
+        h.progress(50, 100);
+        render(<TransferPanel open onClose={() => undefined} />);
+        const row = screen.getByTestId("download-row");
+        expect(row.getAttribute("data-download-state")).toBe("active");
+        expect(row.textContent).toContain("scene/big.bin");
+        expect(screen.getAllByTestId("transfer-row")).toHaveLength(1);
+        fireEvent.click(within(row).getByRole("button", { name: "Cancel" }));
+        await waitFor(() =>
+            expect(screen.getByTestId("download-row").getAttribute("data-download-state")).toBe(
+                "cancelled"
+            )
+        );
+        expect(h.cancelled).toBe(true);
+    });
+
+    it("offers Retry on a failed download and runs it again", async () => {
+        const run = jest.fn();
+        const h = start("a.bin", run);
+        await h.acquire();
+        h.fail("The connection was lost");
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByText("The connection was lost")).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    it("says a fallback download cannot resume", async () => {
+        const h = start("plain.bin");
+        await h.acquire();
+        h.notResumable();
+        render(<TransferPanel open onClose={() => undefined} />);
+        expect(screen.getByTestId("download-no-resume").textContent).toMatch(/cannot pick up/);
+    });
+
+    it("shows an interrupted download after a reload and lets the user dismiss it", async () => {
+        const h = start("gone.bin");
+        await h.acquire();
+        h.progress(10, 100);
+        __resetDownloadQueueForTests();
+        render(<TransferPanel open onClose={() => undefined} />);
+        // A new page session reads the stored row.
+        getDownloadQueue().load();
+        await waitFor(() =>
+            expect(screen.getByTestId("download-row").getAttribute("data-download-state")).toBe(
+                "interrupted"
+            )
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+        await waitFor(() => expect(screen.queryByTestId("download-row")).toBeNull());
+    });
+
+    it("counts downloads in the Transfers button and weighs the percent by bytes", () => {
+        const open = (state: any, done: number) => ({
+            id: state + done,
+            userId: "u",
+            databaseId: "d",
+            assetId: "a",
+            fileName: "f",
+            sizeBytes: 100,
+            bytesDone: done,
+            state,
+            resumable: true,
+            createdAt: 1,
+            canRetry: false,
+        });
+        const downloads = buildDownloadSnapshot([open("active", 100)]);
+        // Uploads hold one unfinished 100-byte file with 40 sent; the download is complete bytes-wise.
+        const uploads = buildSnapshot([item("active")]);
+        const utility = transferUtility(uploads, false, jest.fn(), downloads)!;
+        expect(utility.ariaLabel).toContain("2 in progress");
+        expect(utility.text).toBe("Transfers 70%");
+        // Downloads alone still show the button.
+        const alone = transferUtility(buildSnapshot([]), false, jest.fn(), downloads)!;
+        expect(alone.text).toBe("Transfers 100%");
     });
 });

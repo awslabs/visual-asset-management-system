@@ -18,6 +18,12 @@ import { useAllowedRoutes } from "../features/orchestration/permissions/useAllow
 import { usePageTitle } from "../hooks/usePageTitle";
 import { STATE_COPY, TRANSFERS_PAGE_COPY, TRANSFERS_PAGE_TITLE } from "../transfers/copy";
 import { initTransfers, uploadSessionsEnabled, useTransferSnapshot } from "../transfers";
+import { DownloadRow } from "../transfers/DownloadRow";
+import {
+    DOWNLOAD_TERMINAL_STATES,
+    useDownloadSnapshot,
+    type DownloadState,
+} from "../transfers/downloads";
 import { TransferRow } from "../transfers/TransferPanel";
 import { StorageBlockedNotice } from "../transfers/StorageNotice";
 
@@ -65,14 +71,33 @@ function UploadsSegment() {
     );
 }
 
+/** One sentence for assistive technology: how many downloads there are and how many are unfinished. */
+export function downloadsSummary(items: { state: DownloadState }[]): string {
+    if (items.length === 0) return "No downloads.";
+    const active = items.filter((item) => !DOWNLOAD_TERMINAL_STATES.includes(item.state)).length;
+    return `${items.length} ${
+        items.length === 1 ? "download" : "downloads"
+    }, ${active} in progress.`;
+}
+
 function DownloadsSegment() {
-    // The client tracks no downloads of its own yet (streaming Range downloads are #2938), so the
-    // segment says so instead of showing an empty table that looks broken.
+    const snapshot = useDownloadSnapshot();
     return (
         <SpaceBetween size="s">
-            <Box color="text-body-secondary" data-testid="transfers-downloads-empty">
-                {TRANSFERS_PAGE_COPY.downloadsEmpty}
-            </Box>
+            <LiveRegion hidden={snapshot.items.length === 0}>
+                {downloadsSummary(snapshot.items)}
+            </LiveRegion>
+            {snapshot.items.length === 0 ? (
+                <Box color="text-body-secondary" data-testid="transfers-downloads-empty">
+                    {TRANSFERS_PAGE_COPY.downloadsEmpty}
+                </Box>
+            ) : (
+                <ul style={{ margin: 0, padding: 0 }} aria-label="Downloads">
+                    {snapshot.items.map((item) => (
+                        <DownloadRow key={item.id} item={item} />
+                    ))}
+                </ul>
+            )}
             <Box variant="small" color="text-body-secondary">
                 {TRANSFERS_PAGE_COPY.downloadsLimited}
             </Box>

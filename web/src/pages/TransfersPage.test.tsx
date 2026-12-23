@@ -41,6 +41,18 @@ jest.mock("../transfers", () => ({
 jest.mock("../transfers/TransferPanel", () => ({
     TransferRow: ({ item }: any) => <li data-testid="transfer-row">{item.id}</li>,
 }));
+const mockDownloads = { items: [] as any[] };
+jest.mock("../transfers/downloads", () => ({
+    ...jest.requireActual("../transfers/downloads"),
+    useDownloadSnapshot: () => mockDownloads,
+}));
+jest.mock("../transfers/DownloadRow", () => ({
+    DownloadRow: ({ item }: any) => (
+        <li data-testid="download-row" data-download-state={item.state}>
+            {item.fileName}
+        </li>
+    ),
+}));
 
 const config = (features: string[]) => appCache.setItem("config", { featuresEnabled: features });
 
@@ -97,12 +109,31 @@ describe("TransfersPage", () => {
         expect(screen.getAllByText("1 upload, 1 in progress.").length).toBeGreaterThan(0);
     });
 
-    it("shows an honest Downloads state", () => {
+    it("shows the empty Downloads state and what a reload does to a download", () => {
         config(["UPLOADSESSIONS"]);
+        mockDownloads.items = [];
         render(<TransfersPage />);
         fireEvent.click(screen.getByRole("tab", { name: "Downloads" }));
         expect(screen.getByTestId("transfers-downloads-empty")).toBeInTheDocument();
-        expect(screen.getByText(/not tracked here yet/)).toBeInTheDocument();
+        expect(screen.getByText(/shows as Interrupted/)).toBeInTheDocument();
+    });
+
+    it("lists each download the queue tracks in the Downloads segment", () => {
+        config(["UPLOADSESSIONS"]);
+        mockDownloads.items = [
+            { id: "a", fileName: "scene/a.bin", state: "active" },
+            { id: "b", fileName: "scene/b.bin", state: "interrupted" },
+        ];
+        render(<TransfersPage />);
+        fireEvent.click(screen.getByRole("tab", { name: "Downloads" }));
+        const rows = screen.getAllByTestId("download-row");
+        expect(rows.map((r) => r.getAttribute("data-download-state"))).toEqual([
+            "active",
+            "interrupted",
+        ]);
+        expect(screen.queryByTestId("transfers-downloads-empty")).toBeNull();
+        expect(screen.getAllByText("2 downloads, 1 in progress.").length).toBeGreaterThan(0);
+        mockDownloads.items = [];
     });
 
     it("offers Archive only with Download as Zip on and the API allowing the job list", () => {
