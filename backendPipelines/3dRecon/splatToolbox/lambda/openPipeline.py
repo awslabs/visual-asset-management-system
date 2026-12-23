@@ -43,10 +43,11 @@ BATCH_JOB_DEFINITION_NAME = os.environ.get("BATCH_JOB_DEFINITION_NAME", "")
 # The Batch state of this pipeline's state machine (its CDK construct id).
 BATCH_STATE_NAME = "SplatToolboxBatchJob"
 REGISTER_DETAIL_TYPE = "pipeline.execution.register"
-# The vamsExecute fields (output_viewer_data) that say where the output step lands this run's files and
-# where their viewer data goes, forwarded to constructPipeline as they are.
+# The vamsExecute fields (output_viewer_data) that say where the output step lands this run's files, where
+# their viewer data goes and which asset and execution write them, forwarded to constructPipeline as they are.
 OUTPUT_VIEWER_DATA_FIELDS = ("auxBucket", "auxPreviewPipelineSuffix", "outputTargetDatabaseId",
-                             "outputTargetAssetRootS3Key", "outputFileBaseExecutionPathExtension")
+                             "outputTargetAssetId", "outputTargetAssetRootS3Key",
+                             "outputFileBaseExecutionPathExtension", "workflowExecutionId")
 
 def abort_external_workflow(error, task_token):
     if (task_token != None and task_token != ""):

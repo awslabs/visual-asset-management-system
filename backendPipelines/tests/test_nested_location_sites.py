@@ -32,8 +32,11 @@ REVIEWED = {
         "lists the execution's run-job records in the auxiliary bucket, not an asset's location",
     "3dRecon/splatToolbox/container/vams_utils/camera_sidecar.py":
         "lists the run's own output files folder in the run bucket, not an asset's location; the output "
-        "asset's location it reads only names the key the output step gives each output, which a nested "
-        "asset's location refuses at the output step",
+        "asset's location it reads only names the key the output step gives each output. The output step "
+        "refuses an output whose key a nested asset's location holds, after the camera file is written, so "
+        "the camera file records the run's output asset and workflow execution, and the viewer uses it only "
+        "for a file of that asset whose viewed version that execution wrote, never for the nested asset's "
+        "file at that key",
 }
 
 

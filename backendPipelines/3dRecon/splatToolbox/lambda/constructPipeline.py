@@ -73,20 +73,24 @@ def bucket_regions(event) -> dict:
 
 def output_viewer_data(event):
     """The stage's ``outputViewerData`` block: where the workflow's output step lands this run's files (the
-    output asset's database and location in its bucket, and the run's output path extension) and the
-    auxiliary bucket and viewer subfolder their viewer data goes to, from the fields vamsExecute resolved
-    from the manifest. The container writes the camera file of each splat output into that output's viewer
-    data. None when the event names no auxiliary bucket, output database or output asset location (a run
+    output asset's database, id and location in its bucket, and the run's output path extension), the
+    auxiliary bucket and viewer subfolder their viewer data goes to, and the run's workflow execution, from
+    the fields vamsExecute resolved from the manifest. The container writes the camera file of each splat
+    output into that output's viewer data and records the asset and execution in it, so a viewer uses it only
+    for a file the run wrote. None when the event names no auxiliary bucket, output asset or execution (a run
     without a manifest, a run whose outputs go to no asset, an event from an older Lambda): the definition
     then carries no block, as before the block existed, and the container writes no camera file."""
     block = {
         "bucketName": event.get("auxBucket") or "",
         "databaseId": event.get("outputTargetDatabaseId") or "",
+        "assetId": event.get("outputTargetAssetId") or "",
         "assetRootS3Key": event.get("outputTargetAssetRootS3Key") or "",
         "fileBaseExecutionPathExtension": event.get("outputFileBaseExecutionPathExtension") or "/",
         "pipelineSuffix": event.get("auxPreviewPipelineSuffix") or "",
+        "executionId": event.get("workflowExecutionId") or "",
     }
-    if not (block["bucketName"] and block["databaseId"] and block["assetRootS3Key"]):
+    required = ("bucketName", "databaseId", "assetId", "assetRootS3Key", "executionId")
+    if not all(block[field] for field in required):
         return None
     return block
 

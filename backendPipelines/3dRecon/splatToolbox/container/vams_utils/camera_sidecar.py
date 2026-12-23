@@ -17,6 +17,12 @@ by how far away they are, so a blurred frame or one facing a nearby blank wall i
 the near plane the model was trained with; a viewer that draws closer than it shows floaters training never
 saw from the camera they sit in front of.
 
+``output`` names the asset the run writes the file into and the run's workflow execution. The camera file is
+written before the workflow's output step decides whether it lands each output, so an output it does not
+land (a refused write, an aborted run) still leaves a camera file at that output's path. A viewer therefore
+uses the document only for a file of that asset whose viewed version the execution wrote (the version's
+``changeWorkflowExecutionId``).
+
 Best-effort: a missing input, or a file whose map does not fit, gets no camera file."""
 
 import glob
@@ -364,9 +370,15 @@ class ViewerDataTarget(NamedTuple):
 
     bucket: str  # the auxiliary bucket the run's manifest names (auxBucket)
     database_id: str  # the output asset's database (outputTarget.databaseId)
+    asset_id: str  # the output asset (outputTarget.assetId)
     location: str  # the output asset's location in its bucket (outputTarget.assetRootS3Key)
     path_extension: str  # the run's output path extension (outputTarget.fileBaseExecutionPathExtension)
     pipeline_suffix: str  # the pipeline's viewer subfolder (auxPreviewPipelineSuffix), empty by default
+    execution_id: str  # the run's workflow execution, which the output step stamps on each output it lands
+
+    def output_record(self):
+        """The document's ``output`` block: the asset the run writes into and the run's execution."""
+        return {"databaseId": self.database_id, "assetId": self.asset_id, "executionId": self.execution_id}
 
     def camera_file_key(self, relative_path):
         """The auxiliary key of the camera file of the output staged at ``relative_path`` below the run's
@@ -381,17 +393,21 @@ class ViewerDataTarget(NamedTuple):
 
 def viewer_data_target(block):
     """The ``ViewerDataTarget`` of a stage's ``outputViewerData`` block, or None when the block names no
-    auxiliary bucket, output database or output asset location (a definition without the block: a run
-    without a manifest, a run whose outputs go to no asset, or a definition an older Lambda wrote)."""
+    auxiliary bucket, output asset (database, id and location) or workflow execution (a definition without
+    the block: a run without a manifest, a run whose outputs go to no asset, or a definition an older Lambda
+    wrote). Without the execution no viewer could tell the run's outputs from other files at their paths."""
     block = block if isinstance(block, dict) else {}
     target = ViewerDataTarget(
         bucket=str(block.get("bucketName") or ""),
         database_id=str(block.get("databaseId") or ""),
+        asset_id=str(block.get("assetId") or ""),
         location=str(block.get("assetRootS3Key") or ""),
         path_extension=str(block.get("fileBaseExecutionPathExtension") or output_locations.NO_EXTENSION),
         pipeline_suffix=str(block.get("pipelineSuffix") or ""),
+        execution_id=str(block.get("executionId") or ""),
     )
-    if not (target.bucket and target.database_id and target.location):
+    if not (target.bucket and target.database_id and target.asset_id and target.location
+            and target.execution_id):
         return None
     return target
 
@@ -427,11 +443,13 @@ def publish(dataset_path, code_path, output_bucket, output_prefix, output_client
 
     ``target`` (``viewer_data_target``) says where the workflow's output step lands each output and where its
     viewer data goes. Each document describes the one file whose viewer data holds it, so its ``files`` holds
-    that file's format only. Returns the auxiliary keys written. Never raises: the camera file is an aid to
-    viewing, not a run output."""
+    that file's format only, and its ``output`` names the asset and execution the file is written by.
+    Returns the auxiliary keys written. Never raises: the camera file is an aid to viewing, not a run
+    output."""
     try:
         if target is None:
-            log("Camera file skipped: the pipeline definition names no output asset to write it for")
+            log("Camera file skipped: the pipeline definition names no output asset or execution to "
+                "write it for")
             return []
         exports = os.path.join(dataset_path, "exports")
         transforms_path = os.path.join(dataset_path, "transforms.json")
@@ -494,7 +512,8 @@ def publish(dataset_path, code_path, output_bucket, output_prefix, output_client
             if key is None:
                 log(f"Camera file skipped for {name}: the output asset location names no key for it")
                 continue
-            body = dict(document, files={extension: document["files"][extension]})
+            body = dict(document, files={extension: document["files"][extension]},
+                        output=target.output_record())
             viewer_data_client.put_object(Bucket=target.bucket, Key=key,
                                           Body=json.dumps(body).encode("utf-8"),
                                           ContentType="application/json")

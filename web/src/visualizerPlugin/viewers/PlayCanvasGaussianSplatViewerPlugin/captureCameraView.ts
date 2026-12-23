@@ -11,8 +11,10 @@ import type { Vec3 } from "./splatOrientation";
  * The Splat Toolbox pipeline writes a camera file into the viewer data of each splat file it outputs
  * (`{file}/preview/cameras.json`, read through the auxiliary preview stream): the training cameras in the
  * trained model's frame, a matrix that maps that frame onto the file's stored coordinates, an
- * `initialView` naming the camera to open at and the point it looks at, and the `nearPlane` the splat was
- * trained with. The viewer opens at that camera when the file is present.
+ * `initialView` naming the camera to open at and the point it looks at, the `nearPlane` the splat was
+ * trained with, and the `output` asset and workflow execution the file is written by. The pipeline writes it
+ * before the workflow's output step decides whether to land the file, so the viewer opens at that camera
+ * only for a file of that asset whose viewed version that execution wrote.
  */
 
 export interface CaptureCameraView {
@@ -33,6 +35,14 @@ export interface OrbitView {
     pitch: number;
 }
 
+/** The file the viewer shows, as a camera file's `output` must name it. */
+export interface ViewedFile {
+    databaseId: string;
+    assetId: string;
+    /** The workflow execution that wrote the viewed version's content (`contentWriterExecution`). */
+    executionId?: string;
+}
+
 export const CAMERA_SIDECAR_SCHEMA = "vams.splat.cameras";
 export const CAMERA_SIDECAR_VERSION = 1;
 
@@ -45,6 +55,11 @@ export const NEAR_PLANE_RANGE = { min: 0.0001, max: 0.1 };
 
 /** Pitch limit the orbit controls keep the camera within, in radians. */
 export const ORBIT_PITCH_LIMIT = Math.PI / 2 - 0.1;
+
+/** The change source of a version that keeps the content of the version it was copied from. */
+const SAME_CONTENT_CHANGE_SOURCE = "fileMetadataUpdate";
+/** Metadata-only versions followed back before the content's writer is given up on. */
+const MAX_SAME_CONTENT_HOPS = 32;
 
 /** Lower-case extension of a file key, with its dot (`.sog`); empty when there is none. */
 export function fileExtension(key: string): string {
@@ -71,16 +86,84 @@ const multiply = (matrix: Vec3[], point: Vec3): Vec3 =>
     matrix.map((row) => row[0] * point[0] + row[1] * point[1] + row[2] * point[2]) as Vec3;
 
 /**
+ * The workflow execution that wrote the content of the viewed version of a file, from the file-info
+ * route's answer with its versions (`fetchFileInfo` with `includeVersions`); `undefined` when no workflow
+ * execution wrote it or the answer does not say.
+ *
+ * The viewed version is the one the asset version records (`versions[].assetVersionIds`), else the S3
+ * version, else the latest, the precedence the download applies. A primary-type change writes a version
+ * with the same content, recorded as copied from the version it kept (`fileMetadataUpdate`,
+ * `changeAssetFileVersionFrom`), so that chain is followed back. Any other version (an upload, a copy, a
+ * move, a rename, an unarchive) was not written by a workflow execution and names none.
+ */
+export function contentWriterExecution(
+    fileInfo: unknown,
+    versionId?: string,
+    assetVersionId?: string
+): string | undefined {
+    if (!fileInfo || typeof fileInfo !== "object") return undefined;
+    const info = fileInfo as Record<string, any>;
+    const versions: Record<string, any>[] = Array.isArray(info.versions)
+        ? info.versions.filter((entry: unknown) => !!entry && typeof entry === "object")
+        : [];
+    let version: Record<string, any> | undefined;
+    if (assetVersionId) {
+        version = versions.find(
+            (entry) =>
+                Array.isArray(entry.assetVersionIds) &&
+                entry.assetVersionIds.some((recorded: any) => recorded?.id === assetVersionId)
+        );
+    } else if (versionId) {
+        version = versions.find((entry) => entry.versionId === versionId);
+    } else {
+        // Without versions the answer's own fields are the latest version's
+        version = versions.find((entry) => entry.isLatest === true) ?? info;
+    }
+    for (let hop = 0; version && hop <= MAX_SAME_CONTENT_HOPS; hop++) {
+        if (version.changeSource !== SAME_CONTENT_CHANGE_SOURCE) {
+            const executionId = version.changeWorkflowExecutionId;
+            return typeof executionId === "string" && executionId ? executionId : undefined;
+        }
+        const from = version.changeAssetFileVersionFrom;
+        version =
+            typeof from === "string" && from
+                ? versions.find((entry) => entry.versionId === from)
+                : undefined;
+    }
+    return undefined;
+}
+
+/**
+ * Whether a camera file was written for the viewed file: its `output` names the file's database and asset
+ * and the workflow execution that wrote the viewed version. An output the workflow's output step did not
+ * land has no version that execution wrote, so its camera file is never used.
+ */
+function writtenForViewedFile(doc: Record<string, any>, viewed: ViewedFile): boolean {
+    const output = doc.output;
+    if (!output || typeof output !== "object") return false;
+    return (
+        typeof output.executionId === "string" &&
+        output.executionId !== "" &&
+        output.executionId === viewed.executionId &&
+        output.databaseId === viewed.databaseId &&
+        output.assetId === viewed.assetId
+    );
+}
+
+/**
  * The initial view a camera file describes, in the stored coordinates of a file with `extension`;
- * `null` when the document is not a camera file this viewer reads or has no map for that format.
+ * `null` when the document is not a camera file this viewer reads, was not written for the viewed file
+ * (`writtenForViewedFile`), or has no map for that format.
  */
 export function initialViewFromSidecar(
     document: unknown,
-    extension: string
+    extension: string,
+    viewed: ViewedFile
 ): CaptureCameraView | null {
     if (!document || typeof document !== "object") return null;
     const doc = document as Record<string, any>;
     if (doc.schema !== CAMERA_SIDECAR_SCHEMA || doc.version !== CAMERA_SIDECAR_VERSION) return null;
+    if (!writtenForViewedFile(doc, viewed)) return null;
 
     const matrix = asMatrix3(doc.files?.[extension]?.matrix);
     const index = doc.initialView?.camera;

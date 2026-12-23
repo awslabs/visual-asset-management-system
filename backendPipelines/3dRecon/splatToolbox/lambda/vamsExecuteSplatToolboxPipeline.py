@@ -26,21 +26,38 @@ sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'],
 OPEN_PIPELINE_FUNCTION_NAME = os.environ["OPEN_PIPELINE_FUNCTION_NAME"]
 
 
+def workflow_execution_id_from_event_prefix(orchestration_event_prefix):
+    """The workflow execution id in the orchestration event prefix
+    (``<source>.execution.<executionId>.pipeline.<pipelineExecutionId>``), or ``""`` when the prefix is
+    empty or unrecognized. VAMS builds every prefix from the run's workflow execution id
+    (``executionRecords.orchestration_event_prefix``), the id the output step stamps on each output it lands
+    (``changeWorkflowExecutionId``). The source may contain dots; the ids do not."""
+    head, marker, _ = (orchestration_event_prefix or "").rpartition(".pipeline.")
+    if not marker:
+        return ""
+    _, marker, execution_id = head.rpartition(".execution.")
+    return execution_id if marker else ""
+
+
 def output_viewer_data(manifest):
-    """Where the workflow's output step lands this run's files, and the auxiliary bucket and viewer subfolder
-    their viewer data goes to, from the manifest. constructPipeline hands them to the container, which writes
-    the camera file of each splat output into that output's viewer data. Every value is empty for a payload
-    without a manifest; the output asset's database and location are empty for a run whose outputs go to no
+    """Where the workflow's output step lands this run's files, the auxiliary bucket and viewer subfolder
+    their viewer data goes to, and the output asset and workflow execution the container records in each
+    camera file, from the manifest. constructPipeline hands them to the container, which writes the camera
+    file of each splat output into that output's viewer data. Every value is empty for a payload without a
+    manifest; the output asset's database, id and location are empty for a run whose outputs go to no
     asset."""
     manifest = manifest or {}
     target = manifest.get("outputTarget") or {}
     to_asset = (target.get("locationType") or "asset") == "asset"
+    event_prefix = (manifest.get("systemConfig") or {}).get("orchestrationEventPrefix", "") or ""
     return {
         "auxBucket": manifest.get("auxBucket", "") or "",
         "auxPreviewPipelineSuffix": manifest.get("auxPreviewPipelineSuffix", "") or "",
         "outputTargetDatabaseId": (target.get("databaseId", "") or "") if to_asset else "",
+        "outputTargetAssetId": (target.get("assetId", "") or "") if to_asset else "",
         "outputTargetAssetRootS3Key": (target.get("assetRootS3Key", "") or "") if to_asset else "",
         "outputFileBaseExecutionPathExtension": target.get("fileBaseExecutionPathExtension", "") or "",
+        "workflowExecutionId": workflow_execution_id_from_event_prefix(event_prefix),
     }
 
 

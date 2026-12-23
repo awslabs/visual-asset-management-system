@@ -5,11 +5,13 @@
 
 import {
     CaptureCameraView,
+    contentWriterExecution,
     fileExtension,
     initialViewFromSidecar,
     NEAR_PLANE_RANGE,
     OrbitView,
     orbitFor,
+    ViewedFile,
 } from "./captureCameraView";
 import type { Vec3 } from "./splatOrientation";
 
@@ -32,8 +34,12 @@ const sidecar = (overrides: Record<string, unknown> = {}) => ({
         { image: "a.png", position: [0, 0, 0], forward: [1, 0, 0], up: [0, 0, 1] },
         { image: "b.png", position: [4, 5, 6], forward: [0, 1, 0], up: [0, 0, 1], fovY: 38.5 },
     ],
+    output: { databaseId: "db-1", assetId: "asset-1", executionId: "exec-1" },
     ...overrides,
 });
+
+// The file the camera file was written for: its asset, and the execution that wrote the viewed version.
+const VIEWED: ViewedFile = { databaseId: "db-1", assetId: "asset-1", executionId: "exec-1" };
 
 describe("fileExtension", () => {
     it("is the lower-case extension of the viewed file, which selects its map", () => {
@@ -49,7 +55,7 @@ describe("fileExtension", () => {
 
 describe("initialViewFromSidecar", () => {
     it("maps the initial camera into the stored coordinates of the viewed format", () => {
-        const view = initialViewFromSidecar(sidecar(), ".sog") as CaptureCameraView;
+        const view = initialViewFromSidecar(sidecar(), ".sog", VIEWED) as CaptureCameraView;
         expect(view.position).toEqual([-4, -6, -5]);
         expect(view.target).toEqual([-1, -3, -2]);
         expect(view.fovY).toBe(38.5);
@@ -57,7 +63,7 @@ describe("initialViewFromSidecar", () => {
     });
 
     it("has no view for a format the file does not map", () => {
-        expect(initialViewFromSidecar(sidecar(), ".spz")).toBeNull();
+        expect(initialViewFromSidecar(sidecar(), ".spz", VIEWED)).toBeNull();
     });
 
     it.each([
@@ -67,18 +73,18 @@ describe("initialViewFromSidecar", () => {
         ["a target that is not three numbers", { initialView: { camera: 1, target: [1, 2] } }],
         ["a matrix with a non-numeric entry", { files: { ".sog": { matrix: [[1, 0, "x"]] } } }],
     ])("rejects %s", (_label, overrides) => {
-        expect(initialViewFromSidecar(sidecar(overrides), ".sog")).toBeNull();
+        expect(initialViewFromSidecar(sidecar(overrides), ".sog", VIEWED)).toBeNull();
     });
 
     it("rejects a document that is not an object", () => {
-        expect(initialViewFromSidecar(null, ".sog")).toBeNull();
-        expect(initialViewFromSidecar("cameras", ".sog")).toBeNull();
+        expect(initialViewFromSidecar(null, ".sog", VIEWED)).toBeNull();
+        expect(initialViewFromSidecar("cameras", ".sog", VIEWED)).toBeNull();
     });
 
     it("drops a field of view outside (0, 180)", () => {
         const doc = sidecar();
         (doc.cameras[1] as any).fovY = 200;
-        expect(initialViewFromSidecar(doc, ".sog")?.fovY).toBeUndefined();
+        expect(initialViewFromSidecar(doc, ".sog", VIEWED)?.fovY).toBeUndefined();
     });
 
     it.each([
@@ -89,13 +95,143 @@ describe("initialViewFromSidecar", () => {
         [0.01, 0.01],
         [0.05, 0.05],
     ])("keeps a near plane of %p inside the accepted range (%p)", (nearPlane, expected) => {
-        expect(initialViewFromSidecar(sidecar({ nearPlane }), ".sog")?.nearPlane).toBe(expected);
+        expect(initialViewFromSidecar(sidecar({ nearPlane }), ".sog", VIEWED)?.nearPlane).toBe(
+            expected
+        );
     });
 
     it.each([0, -1, "0.01", null])("drops a near plane of %p", (nearPlane) => {
-        const view = initialViewFromSidecar(sidecar({ nearPlane }), ".sog") as CaptureCameraView;
+        const view = initialViewFromSidecar(
+            sidecar({ nearPlane }),
+            ".sog",
+            VIEWED
+        ) as CaptureCameraView;
         expect(view).not.toBeNull();
         expect(view.nearPlane).toBeUndefined();
+    });
+});
+
+describe("initialViewFromSidecar: only for the file the camera file was written for", () => {
+    // The pipeline writes the camera file before the workflow's output step decides whether to land the
+    // splat, so a file at its path may be one the run never wrote.
+    it("uses a camera file whose output names the viewed file's asset and the execution that wrote it", () => {
+        expect(initialViewFromSidecar(sidecar(), ".sog", VIEWED)).not.toBeNull();
+    });
+
+    it.each([
+        ["another database", { ...VIEWED, databaseId: "db-2" }],
+        ["another asset", { ...VIEWED, assetId: "asset-2" }],
+        ["a version another execution wrote", { ...VIEWED, executionId: "exec-2" }],
+        ["a version no workflow execution wrote", { ...VIEWED, executionId: undefined }],
+    ])("frames the bounding box for a file of %s", (_case, viewed) => {
+        expect(initialViewFromSidecar(sidecar(), ".sog", viewed)).toBeNull();
+    });
+
+    it.each([
+        ["no output", { output: undefined }],
+        ["an output that is not an object", { output: "asset-1" }],
+        ["an output without an execution", { output: { databaseId: "db-1", assetId: "asset-1" } }],
+        [
+            "an output with an empty execution",
+            { output: { databaseId: "db-1", assetId: "asset-1", executionId: "" } },
+        ],
+    ])("frames the bounding box for a camera file with %s", (_case, overrides) => {
+        expect(initialViewFromSidecar(sidecar(overrides), ".sog", VIEWED)).toBeNull();
+        expect(
+            initialViewFromSidecar(sidecar(overrides), ".sog", { ...VIEWED, executionId: "" })
+        ).toBeNull();
+    });
+});
+
+describe("contentWriterExecution", () => {
+    const written = (
+        versionId: string,
+        executionId: string,
+        extra: Record<string, unknown> = {}
+    ) => ({
+        versionId,
+        isLatest: false,
+        changeSource: "workflowExecution",
+        changeWorkflowExecutionId: executionId,
+        assetVersionIds: [],
+        ...extra,
+    });
+    const info = (...versions: Record<string, unknown>[]) => ({ versions });
+
+    it("names the execution that wrote the latest version when no version is pinned", () => {
+        const answer = info(written("v2", "exec-2", { isLatest: true }), written("v1", "exec-1"));
+        expect(contentWriterExecution(answer)).toBe("exec-2");
+    });
+
+    it("reads the pinned S3 version", () => {
+        const answer = info(written("v2", "exec-2", { isLatest: true }), written("v1", "exec-1"));
+        expect(contentWriterExecution(answer, "v1")).toBe("exec-1");
+    });
+
+    it("reads the version an asset version records before the S3 version, as the download does", () => {
+        const answer = info(
+            written("v2", "exec-2", { isLatest: true }),
+            written("v1", "exec-1", { assetVersionIds: [{ id: "3", label: "v3" }] })
+        );
+        expect(contentWriterExecution(answer, "v2", "3")).toBe("exec-1");
+        expect(contentWriterExecution(answer, undefined, "4")).toBeUndefined();
+    });
+
+    it("follows a primary-type change back to the version whose content it kept", () => {
+        const answer = info(
+            {
+                versionId: "v3",
+                isLatest: true,
+                changeSource: "fileMetadataUpdate",
+                changeAssetFileVersionFrom: "v2",
+            },
+            {
+                versionId: "v2",
+                changeSource: "fileMetadataUpdate",
+                changeAssetFileVersionFrom: "v1",
+            },
+            written("v1", "exec-1")
+        );
+        expect(contentWriterExecution(answer)).toBe("exec-1");
+    });
+
+    it.each([
+        ["an upload", { changeSource: "upload", changeWorkflowExecutionId: "" }],
+        ["a move", { changeSource: "fileMove", changeAssetFileVersionFrom: "v0" }],
+        ["a copy", { changeSource: "fileCopy", changeAssetFileVersionFrom: "v0" }],
+        ["an unarchive", { changeSource: "fileUnarchive" }],
+    ])("names no execution for a version written by %s", (_case, fields) => {
+        const answer = info(
+            { versionId: "v2", isLatest: true, ...fields },
+            written("v0", "exec-1")
+        );
+        expect(contentWriterExecution(answer)).toBeUndefined();
+    });
+
+    it("names no execution for a metadata change whose source version is not listed or loops", () => {
+        const update = (versionId: string, from: string, isLatest = false) => ({
+            versionId,
+            isLatest,
+            changeSource: "fileMetadataUpdate",
+            changeAssetFileVersionFrom: from,
+        });
+        expect(contentWriterExecution(info(update("v2", "v1", true)))).toBeUndefined();
+        expect(
+            contentWriterExecution(info(update("v2", "v1", true), update("v1", "v2")))
+        ).toBeUndefined();
+    });
+
+    it("names no execution for a pinned version the answer does not list", () => {
+        expect(contentWriterExecution(info(written("v1", "exec-1")), "v9")).toBeUndefined();
+    });
+
+    it("reads the answer's own fields when it lists no versions", () => {
+        const answer = { changeSource: "workflowExecution", changeWorkflowExecutionId: "exec-1" };
+        expect(contentWriterExecution(answer)).toBe("exec-1");
+    });
+
+    it.each([null, undefined, "info", 7])("names no execution for an answer of %p", (answer) => {
+        expect(contentWriterExecution(answer)).toBeUndefined();
     });
 });
 

@@ -362,10 +362,11 @@ class RecordingS3:
 
 
 # The run's output files folder in the run bucket, and the output asset the output step lands them in:
-# an asset stored at asset-1/ in database db1, with the workflow's default /{{executionId}}/ extension.
+# asset-1, stored at asset-1/ in database db1, with the workflow's default /{{executionId}}/ extension.
 _PREFIX = "pipelines/3dRecon-splat-toolbox/job/output/exec-1/files/"
-_TARGET = camera_sidecar.ViewerDataTarget(bucket="aux-bucket", database_id="db1", location="asset-1/",
-                                          path_extension="/exec-1/", pipeline_suffix="")
+_TARGET = camera_sidecar.ViewerDataTarget(bucket="aux-bucket", database_id="db1", asset_id="asset-1",
+                                          location="asset-1/", path_extension="/exec-1/", pipeline_suffix="",
+                                          execution_id="exec-1")
 
 
 def _publish(tmp_path, outputs, viewer_data, prefix=_PREFIX, target=_TARGET, log=lambda message: None):
@@ -410,6 +411,15 @@ class TestPublish:
             assert document["schema"] == "vams.splat.cameras" and document["version"] == 1
             assert len(document["cameras"]) == 5
             assert 0 <= document["initialView"]["camera"] < 5
+
+    def test_each_camera_file_names_the_output_asset_and_the_execution(self, tmp_path):
+        """The file is written before the output step decides whether it lands each output, so a viewer
+        uses it only for a file of this asset whose viewed version this execution wrote."""
+        _write_run(tmp_path / "train", tmp_path / "code", _scene_points())
+        viewer_data = RecordingS3()
+        _publish(tmp_path, _staged("scene.ply", "scene.sog"), viewer_data)
+        assert [json.loads(put["Body"])["output"] for put in viewer_data.puts] == [
+            {"databaseId": "db1", "assetId": "asset-1", "executionId": "exec-1"}] * 2
 
     def test_the_pipelines_viewer_subfolder_holds_the_file(self, tmp_path):
         _write_run(tmp_path / "train", tmp_path / "code", _scene_points())
@@ -464,7 +474,7 @@ class TestPublish:
         _write_run(tmp_path / "train", tmp_path / "code", _scene_points())
         messages = []
         assert _publish(tmp_path, _staged("scene.sog"), None, target=None, log=messages.append) == []
-        assert any("no output asset" in message for message in messages)
+        assert any("no output asset or execution" in message for message in messages)
 
     def test_a_run_without_its_model_writes_nothing(self, tmp_path):
         _write_run(tmp_path / "train", tmp_path / "code", _scene_points())
@@ -522,14 +532,16 @@ class TestPublish:
 
 @pytest.mark.unit
 class TestViewerDataTarget:
-    _BLOCK = {"bucketName": "aux-bucket", "databaseId": "db1", "assetRootS3Key": "asset-1/",
-              "fileBaseExecutionPathExtension": "/exec-1/", "pipelineSuffix": ""}
+    _BLOCK = {"bucketName": "aux-bucket", "databaseId": "db1", "assetId": "asset-1",
+              "assetRootS3Key": "asset-1/", "fileBaseExecutionPathExtension": "/exec-1/", "pipelineSuffix": "",
+              "executionId": "exec-1"}
 
     def test_the_block_constructpipeline_writes_names_the_target(self):
         assert camera_sidecar.viewer_data_target(self._BLOCK) == _TARGET
 
-    @pytest.mark.parametrize("missing", ["bucketName", "databaseId", "assetRootS3Key"])
-    def test_a_block_without_a_bucket_database_or_location_names_none(self, missing):
+    @pytest.mark.parametrize("missing",
+                             ["bucketName", "databaseId", "assetId", "assetRootS3Key", "executionId"])
+    def test_a_block_without_a_bucket_asset_or_execution_names_none(self, missing):
         assert camera_sidecar.viewer_data_target(dict(self._BLOCK, **{missing: ""})) is None
 
     @pytest.mark.parametrize("block", [None, {}, "x"])

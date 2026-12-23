@@ -6,7 +6,9 @@
 The container writes a camera file into the viewer data of each splat file it outputs,
 ``{databaseId}/{file key}/preview`` in the auxiliary bucket plus the pipeline's viewer subfolder, so it needs
 the output asset's database and location, the run's output path extension, the auxiliary bucket and the
-subfolder. ``vamsExecute`` reads them from the manifest (``output_viewer_data``) and passes them to
+subfolder. It records the output asset and the run's workflow execution in the file, so a viewer uses it only
+for a file the run wrote. ``vamsExecute`` reads them from the manifest (``output_viewer_data``; the execution
+from the orchestration event prefix) and passes them to
 ``openPipeline``, which forwards them in the state-machine input; ``constructPipeline`` puts them on the
 stage's ``outputViewerData`` block. An event without them writes the definition as before, and the container
 then writes no camera file. Reuses the fixtures of ``test_manifest_refactor`` and
@@ -30,8 +32,11 @@ FIELDS = {
     "auxBucket": "aux",
     "auxPreviewPipelineSuffix": "",
     "outputTargetDatabaseId": "dbM",
+    "outputTargetAssetId": "xidM",
     "outputTargetAssetRootS3Key": "imports/xidM/",
     "outputFileBaseExecutionPathExtension": "/E1/",
+    # The manifest fixture's orchestration event prefix is vams.prod.execution.E1.pipeline.P1
+    "workflowExecutionId": "E1",
 }
 EMPTY = {field: "" for field in FIELDS}
 
@@ -65,18 +70,43 @@ class TestVamsExecuteResolvesTheViewerDataLocation:
         manifest["auxPreviewPipelineSuffix"] = "/SplatViewer"
         assert self._run(manifest)["auxPreviewPipelineSuffix"] == "/SplatViewer"
 
-    def test_a_run_whose_outputs_go_to_no_asset_sends_no_asset_location(self):
+    def test_a_run_whose_outputs_go_to_no_asset_sends_no_asset(self):
         resolved = self._run(_manifest(locationType="none", assetRootS3Key=""))
-        assert (resolved["outputTargetDatabaseId"], resolved["outputTargetAssetRootS3Key"]) == ("", "")
+        assert (resolved["outputTargetDatabaseId"], resolved["outputTargetAssetId"],
+                resolved["outputTargetAssetRootS3Key"]) == ("", "", "")
 
-    def test_a_manifest_without_an_output_target_sends_empty_values(self):
+    def test_a_manifest_without_an_output_target_sends_no_asset(self):
         manifest = refactor.TestVamsExecute()._manifest()
-        assert self._run(manifest) == dict(EMPTY, auxBucket="aux")
+        assert self._run(manifest) == dict(EMPTY, auxBucket="aux", workflowExecutionId="E1")
+
+    def test_a_manifest_without_an_event_prefix_sends_no_execution(self):
+        manifest = _manifest()
+        manifest["systemConfig"].pop("orchestrationEventPrefix")
+        assert self._run(manifest)["workflowExecutionId"] == ""
 
     def test_a_payload_without_a_manifest_sends_empty_values(self):
         body = refactor.TestVamsExecute()._body()
         body.pop("inputManifestS3Location")
         assert self._run(_manifest(), body=body) == EMPTY
+
+
+@pytest.mark.unit
+class TestWorkflowExecutionIdFromEventPrefix:
+    def _parse(self, prefix):
+        return refactor.TestVamsExecute()._load().workflow_execution_id_from_event_prefix(prefix)
+
+    @pytest.mark.parametrize("prefix,execution_id", [
+        ("vams.prod.execution.E1.pipeline.P1", "E1"),
+        # The deployment's source prefix is '<name>.<baseStackName>' and may hold more dots
+        ("vams.prod-stack.v2.execution.0a1b2c.pipeline.9f8e7d", "0a1b2c"),
+    ])
+    def test_the_execution_id_is_read_from_the_prefix(self, prefix, execution_id):
+        assert self._parse(prefix) == execution_id
+
+    @pytest.mark.parametrize("prefix", ["", None, "vams.prod", "vams.prod.pipeline.P1",
+                                        "vams.prod.execution.E1"])
+    def test_a_prefix_without_both_markers_names_no_execution(self, prefix):
+        assert self._parse(prefix) == ""
 
 
 @pytest.mark.unit
@@ -103,17 +133,20 @@ class TestConstructPipelinePutsTheViewerDataLocationOnTheStage:
         assert self._stage(**FIELDS)["outputViewerData"] == {
             "bucketName": "aux",
             "databaseId": "dbM",
+            "assetId": "xidM",
             "assetRootS3Key": "imports/xidM/",
             "fileBaseExecutionPathExtension": "/E1/",
             "pipelineSuffix": "",
+            "executionId": "E1",
         }
 
     def test_an_event_without_an_extension_lands_outputs_at_the_asset_root(self):
         stage = self._stage(**dict(FIELDS, outputFileBaseExecutionPathExtension=""))
         assert stage["outputViewerData"]["fileBaseExecutionPathExtension"] == "/"
 
-    @pytest.mark.parametrize("missing", ["auxBucket", "outputTargetDatabaseId", "outputTargetAssetRootS3Key"])
-    def test_an_event_without_a_bucket_database_or_location_writes_no_block(self, missing):
+    @pytest.mark.parametrize("missing", ["auxBucket", "outputTargetDatabaseId", "outputTargetAssetId",
+                                         "outputTargetAssetRootS3Key", "workflowExecutionId"])
+    def test_an_event_without_a_bucket_asset_or_execution_writes_no_block(self, missing):
         assert "outputViewerData" not in self._stage(**dict(FIELDS, **{missing: ""}))
 
     def test_an_event_from_an_older_lambda_writes_the_definition_development_writes(self):

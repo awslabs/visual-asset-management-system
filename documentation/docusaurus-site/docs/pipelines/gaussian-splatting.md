@@ -34,8 +34,11 @@ The camera file is not an asset file. The container writes it as the splat file'
 | `files`       | The extension of the file the camera file describes (`.ply`, `.sog` or `.spz`) with a 3x3 `matrix` that maps the model frame onto the coordinates stored in that file                  |
 | `initialView` | `camera`, the index of the training image in which COLMAP triangulated the most points, weighted by their median depth, and `target`, the point at that depth along its view direction |
 | `cameras`     | One entry per training image: `image`, `position`, `forward`, `up`, and `fovY` (vertical field of view, degrees) and `aspect` when the run recorded the intrinsics                     |
+| `output`      | The asset the run writes the file into (`databaseId`, `assetId`) and the run's workflow `executionId`                                                                                  |
 
 The pipeline measures each `matrix` by matching the file's gaussians against the trained model's, so it holds whichever export rotation settings the run used. The file is written for runs trained with nerfstudio (Splatfacto), which records the transform from the reconstruction to the model frame in `dataparser_transforms.json`. A run without that transform, or a file whose gaussians do not match the model, has no camera file, and the viewer frames the splat's bounding box instead. A failure to write the camera file is logged and does not fail the run.
+
+The container writes the camera file before the workflow's output step decides whether to store each splat file in the asset. An output the step does not store, for example one at a path that an asset nested in the output asset holds, or any output of a run that stops before that step, still leaves its camera file at that path. The viewer therefore uses a camera file only for a file of the asset that `output` names whose viewed version the `output` execution wrote: the file's version history names the execution that wrote each version. A primary-type change keeps the camera, because the version it writes has the same content as the version it was made from. A move, copy, rename or unarchive writes a version that no workflow execution wrote, and the viewer frames that file's bounding box.
 
 ## Architecture
 

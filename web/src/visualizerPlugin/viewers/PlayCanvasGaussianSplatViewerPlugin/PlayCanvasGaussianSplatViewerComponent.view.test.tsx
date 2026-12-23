@@ -6,9 +6,11 @@
 /**
  * The viewer displays the splat upright: PLY-space data rotated 180 degrees about Z. It opens at the
  * capture camera named in the camera file the Gaussian Splatting pipeline writes into the splat's viewer
- * data (`{file}/preview/cameras.json`, read through the auxiliary preview stream), and frames the
- * splat's bounding box when there is no such file, it cannot be read, or it is not a camera file. The
- * viewer runs over a stand-in PlayCanvas engine whose splat asset is ready at once.
+ * data (`{file}/preview/cameras.json`, read through the auxiliary preview stream), when that file names the
+ * splat's asset and the workflow execution that wrote the viewed version (the file's info). It frames the
+ * splat's bounding box when there is no such file, it cannot be read, it is not a camera file, or it was
+ * written for another file. The viewer runs over a stand-in PlayCanvas engine whose splat asset is ready
+ * at once.
  */
 
 import React from "react";
@@ -16,8 +18,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import PlayCanvasGaussianSplatViewerComponent from "./PlayCanvasGaussianSplatViewerComponent";
 
 const mockDownloadAsset = jest.fn();
+const mockFetchFileInfo = jest.fn();
 jest.mock("../../../services/APIService", () => ({
     downloadAsset: (...args: any[]) => mockDownloadAsset(...args),
+    fetchFileInfo: (...args: any[]) => mockFetchFileInfo(...args),
 }));
 jest.mock("../../../services/appCache", () => ({
     appCache: { getItem: () => ({ api: "https://api.example/api/" }) },
@@ -131,7 +135,19 @@ const SIDECAR = {
     cameras: [
         { image: "a.png", position: [1, 3, 0], forward: [0, -1, 0], up: [0, 0, 1], fovY: 40 },
     ],
+    output: { databaseId: "db-1", assetId: "asset-1", executionId: "exec-1" },
 };
+
+// One version of the viewed file as the file-info route lists it.
+const version = (versionId: string, executionId: string, extra: Record<string, unknown> = {}) => ({
+    versionId,
+    isLatest: false,
+    changeSource: executionId ? "workflowExecution" : "upload",
+    changeWorkflowExecutionId: executionId,
+    assetVersionIds: [],
+    ...extra,
+});
+const fileInfoAnswer = (...versions: Record<string, unknown>[]) => [true, { versions }];
 
 const props = { assetId: "asset-1", databaseId: "db-1", assetKey: "/run-1/scene.sog" } as any;
 
@@ -159,6 +175,10 @@ describe("PlayCanvasGaussianSplatViewerComponent view", () => {
         };
         originalFetch = (globalThis as any).fetch;
         mockDownloadAsset.mockResolvedValue([true, "https://example.test/scene.sog?sig=1"]);
+        // The run's execution wrote the latest version of the viewed file
+        mockFetchFileInfo.mockResolvedValue(
+            fileInfoAnswer(version("v1", "exec-1", { isLatest: true }))
+        );
     });
 
     afterEach(() => {
@@ -191,6 +211,13 @@ describe("PlayCanvasGaussianSplatViewerComponent view", () => {
 
         expect(fetchMock).toHaveBeenCalledWith(cameraFileUrl("/run-1/scene.sog"), {
             headers: { Authorization: "Bearer t" },
+        });
+        // The execution that wrote the viewed version comes from the file's info
+        expect(mockFetchFileInfo).toHaveBeenCalledWith({
+            databaseId: "db-1",
+            assetId: "asset-1",
+            fileKey: "/run-1/scene.sog",
+            includeVersions: true,
         });
         // The splat itself is still downloaded as an asset file; the camera file is not.
         expect(mockDownloadAsset).toHaveBeenCalledTimes(1);
@@ -272,6 +299,66 @@ describe("PlayCanvasGaussianSplatViewerComponent view", () => {
 
         expect(entities.Camera.lookAt).toHaveBeenLastCalledWith(1, 2, 3);
         expect(entities.Camera.camera.fov).toBe(75);
+    });
+
+    it.each([
+        [
+            "the run's output did not land and another upload holds the path",
+            fileInfoAnswer(version("v1", "", { isLatest: true })),
+        ],
+        [
+            "another execution wrote the viewed version",
+            fileInfoAnswer(version("v2", "exec-2", { isLatest: true }), version("v1", "exec-1")),
+        ],
+        ["the file's info cannot be read", [false, "Not Authorized", 403]],
+    ])(
+        "frames the bounding box when the camera file was not written for the viewed file: %s",
+        async (_case, answer) => {
+            serve(SIDECAR);
+            mockFetchFileInfo.mockResolvedValue(answer);
+            render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
+            await screen.findByTitle("Hide panel (Esc)");
+
+            expect(entities.Camera.lookAt).toHaveBeenLastCalledWith(1, 2, 3);
+            expect(entities.Camera.camera.fov).toBe(75);
+        }
+    );
+
+    it("frames the bounding box when the camera file names another asset", async () => {
+        serve({ ...SIDECAR, output: { ...SIDECAR.output, assetId: "asset-2" } });
+        render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
+        await screen.findByTitle("Hide panel (Esc)");
+
+        expect(entities.Camera.lookAt).toHaveBeenLastCalledWith(1, 2, 3);
+    });
+
+    it("opens at the capture camera for an earlier version the run wrote", async () => {
+        serve(SIDECAR);
+        mockFetchFileInfo.mockResolvedValue(
+            fileInfoAnswer(version("v2", "exec-2", { isLatest: true }), version("v1", "exec-1"))
+        );
+        render(<PlayCanvasGaussianSplatViewerComponent {...props} versionId="v1" />);
+        await screen.findByTitle("Hide panel (Esc)");
+
+        expect(lastCall(entities.Camera.setPosition)).toEqual([1, 0, -3]);
+    });
+
+    it("keeps the capture camera after a primary-type change, which keeps the content", async () => {
+        serve(SIDECAR);
+        mockFetchFileInfo.mockResolvedValue(
+            fileInfoAnswer(
+                version("v2", "", {
+                    isLatest: true,
+                    changeSource: "fileMetadataUpdate",
+                    changeAssetFileVersionFrom: "v1",
+                }),
+                version("v1", "exec-1")
+            )
+        );
+        render(<PlayCanvasGaussianSplatViewerComponent {...props} />);
+        await screen.findByTitle("Hide panel (Esc)");
+
+        expect(lastCall(entities.Camera.setPosition)).toEqual([1, 0, -3]);
     });
 
     it("frames the bounding box when the camera file has no map for the viewed format", async () => {
