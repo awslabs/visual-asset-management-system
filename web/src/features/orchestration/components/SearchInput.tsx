@@ -51,7 +51,7 @@ const SearchInput: React.FC<SearchInputProps> = ({
             placeholder={placeholder}
             value={value}
             onChange={onChange}
-            className="w-full pl-9 pr-3 py-1.5 text-sm border border-border-input rounded-lg bg-surface-input text-text-primary focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="box-border w-full pl-9 pr-3 py-1.5 text-sm border border-border-input rounded-lg bg-surface-input text-text-primary focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
     </div>
 );
