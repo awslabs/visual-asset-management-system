@@ -827,9 +827,18 @@ export class VPCBuilderNestedStack extends NestedStack {
                 (props.config.app.pipelines.useGenAiCadStepAgent?.enabled &&
                     props.config.app.pipelines.useGenAiCadStepAgent.runtime === "fargate") ||
                 props.config.app.pipelines.useImageTo3d?.enabled;
+            // The 3D Basic Conversion native CAD converter on its default NVIDIA GPU instances (EC2 launch type,
+            // isolated subnets): the instance's ECS agent registers through this endpoint and the two below.
+            // With `cpuOnlyWithLicense` the jobs are Fargate and need none of them.
+            const conv3dBasic = props.config.app.pipelines.useConversion3dBasic;
+            const needsEcsForCadGpu =
+                conv3dBasic.enabled &&
+                conv3dBasic.batchTier?.enabled &&
+                conv3dBasic.nvidiaCadConverter?.enabled &&
+                !conv3dBasic.nvidiaCadConverter.cpuOnlyWithLicense;
             const needsEcsIsolated = props.config.app.pipelines.useIsaacLabTraining?.enabled;
 
-            if (needsEcsPrivate || needsEcsIsolated) {
+            if (needsEcsPrivate || needsEcsIsolated || needsEcsForCadGpu) {
                 // VPC endpoints allow only one subnet per AZ. When both private and
                 // isolated subnets are needed, we deduplicate by AZ — private subnets
                 // take priority (marketplace/splat pipelines need egress), and isolated
@@ -845,7 +854,7 @@ export class VPCBuilderNestedStack extends NestedStack {
                         }
                     }
                 }
-                if (needsEcsIsolated) {
+                if (needsEcsIsolated || needsEcsForCadGpu) {
                     for (const subnet of this.isolatedSubnets) {
                         if (!azUsed.has(subnet.availabilityZone)) {
                             azUsed.add(subnet.availabilityZone);
@@ -864,10 +873,10 @@ export class VPCBuilderNestedStack extends NestedStack {
                 });
             }
 
-            // IsaacLab Pipeline Required Endpoints on Isolated Subnet
+            // IsaacLab Pipeline and native CAD GPU Required Endpoints on Isolated Subnet
             // Note: ECS Agent and ECS Telemetry are separate services from ECS,
             // so they don't conflict with the ECS endpoint above.
-            if (props.config.app.pipelines.useIsaacLabTraining?.enabled) {
+            if (props.config.app.pipelines.useIsaacLabTraining?.enabled || needsEcsForCadGpu) {
                 // Create VPC endpoint for ECS Agent
                 new ec2.InterfaceVpcEndpoint(this, "ECSAgentEndpoint", {
                     vpc: this.vpc,
