@@ -29,7 +29,15 @@ jest.mock("../services/APIService", () => ({
     fetchAllDatabases: jest.fn(),
 }));
 
-let mockRoutes = { loading: false, failed: false, allow: (_m: string, _p: string) => true };
+let mockRoutes: {
+    loading: boolean;
+    failed: boolean;
+    allow: (method: string, path: string) => boolean;
+} = {
+    loading: false,
+    failed: false,
+    allow: () => true,
+};
 jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
     useAllowedRoutes: () => ({
         loading: mockRoutes.loading,
