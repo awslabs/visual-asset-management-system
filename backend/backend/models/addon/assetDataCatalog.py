@@ -271,7 +271,7 @@ _TABLE_KEYS = ("name", "source", "format", "location", "match", "columns", "time
 class DataCatalogTableModel(BaseModel, extra="ignore"):
     name: constr(strict=True, regex=_TABLE_NAME_PATTERN)
     source: Literal["extract", "inPlace", "catalog"]
-    format: Literal["parquet", "csv", "jsonl", "mcap", "bag"]
+    format: Literal["parquet", "csv", "jsonl", "mcap", "bag", "db3"]
     location: constr(strict=True, min_length=1, max_length=1024, regex=_FOLDER_PATTERN)
     match: Optional[conlist(constr(strict=True, min_length=1, max_length=1024, regex=_GLOB_PATTERN),
                             min_items=1, max_items=32)] = None
@@ -321,8 +321,8 @@ class DataCatalogTableModel(BaseModel, extra="ignore"):
                 raise ValueError("a catalog table must be parquet")
             if location is not None and _COMPILED[_CATALOG_LOCATION_PATTERN].search(location) is None:
                 raise ValueError("a catalog table location must be catalog/tables/<name>/")
-        if fmt in ("mcap", "bag") and source is not None and source != "extract":
-            raise ValueError("an mcap or bag table must be an extract table")
+        if fmt in ("mcap", "bag", "db3") and source is not None and source != "extract":
+            raise ValueError("an mcap, bag or db3 table must be an extract table")
         if values.get("timeColumn") is not None and values.get("timeUnit") is None:
             raise ValueError("timeColumn requires timeUnit")
         return values

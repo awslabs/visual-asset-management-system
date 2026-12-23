@@ -105,7 +105,7 @@
                     "enum": ["extract", "inPlace", "catalog"]
                 },
                 "format": {
-                    "enum": ["parquet", "csv", "jsonl", "mcap", "bag"]
+                    "enum": ["parquet", "csv", "jsonl", "mcap", "bag", "db3"]
                 },
                 "location": {
                     "$ref": "#/$defs/relativeFolder"
@@ -231,7 +231,7 @@
                     "if": {
                         "properties": {
                             "format": {
-                                "enum": ["mcap", "bag"]
+                                "enum": ["mcap", "bag", "db3"]
                             }
                         }
                     },

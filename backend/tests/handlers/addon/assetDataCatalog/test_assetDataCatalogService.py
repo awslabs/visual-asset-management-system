@@ -545,7 +545,7 @@ def test_root_data_extensions_match_the_pipeline_inference():
     source = (Path(__file__).resolve().parents[5] / "backendPipelines" / "system" / "assetDataCatalog" / "lambda"
               / "catalogInference.py").read_text()
     kinds = re.search(r"_EXTENSION_KINDS = \{(.*?)\}", source, re.S).group(1)
-    assert set(re.findall(r'"(\.[a-z]+)":', kinds)) == set(svc.ROOT_DATA_FILE_EXTENSIONS)
+    assert set(re.findall(r'"(\.[a-z0-9]+)":', kinds)) == set(svc.ROOT_DATA_FILE_EXTENSIONS)
 
 
 def test_a1_body_keys(world):

@@ -101,13 +101,15 @@ REASON_CSV_RAGGED = "csvRaggedRows"
 REASON_CSV_NO_HEADER = "csvNoHeader"
 REASON_TRUNCATED = "truncatedContainer"
 REASON_UNREADABLE = "unreadableFile"
+# A valid file of a variant the reader refuses: a ROS 2 bag database in UTF-16 or with an unexpected table shape.
+REASON_UNSUPPORTED_VARIANT = "unsupportedVariant"
 REASON_EMPTY_SEGMENT = EMPTY_SEGMENT_REASON
 # Beyond the plan's list: raised only when a listing yields more candidate tables than a schema may hold.
 REASON_TABLE_LIMIT = "tableLimit"
 # Also beyond the plan's list: the document would pass ``DOCUMENT_BYTES_BUDGET`` (a schema file holds 262,144 bytes).
 REASON_DOCUMENT_TOO_LARGE = "documentTooLarge"
 SKIP_REASONS = (REASON_EMPTY_FILE, REASON_CSV_RAGGED, REASON_CSV_NO_HEADER, REASON_TRUNCATED, REASON_UNREADABLE,
-                REASON_EMPTY_SEGMENT, REASON_TABLE_LIMIT, REASON_DOCUMENT_TOO_LARGE)
+                REASON_UNSUPPORTED_VARIANT, REASON_EMPTY_SEGMENT, REASON_TABLE_LIMIT, REASON_DOCUMENT_TOO_LARGE)
 
 _TIME_SUFFIXES = ("time", "timestamp", "_ts", "_at")
 _DATE_SUFFIXES = ("date", "day")
@@ -116,7 +118,7 @@ _INTEGER = re.compile(r"^-?(0|[1-9][0-9]*)$")
 _FLOAT = re.compile(r"^-?((0|[1-9][0-9]*)(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$")
 _CONTROL = re.compile(r"[\x00-\x1f]")
 _EXTENSION_KINDS = {".parquet": "parquet", ".csv": "csv", ".jsonl": "jsonl", ".ndjson": "jsonl", ".mcap": "mcap",
-                    ".bag": "bag"}
+                    ".bag": "bag", ".db3": "db3"}
 
 _clock: Callable[[], float] = time.monotonic
 
@@ -1311,6 +1313,39 @@ def _read_bag(file: ListedFile, read_range) -> _Topics:
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# ROS 2 bag stored as SQLite (``.db3``): the topics and message definitions are read from the database file by
+# ``catalogRosDb3`` through ranged reads; no message is read.
+# ---------------------------------------------------------------------------------------------------------------
+
+DB3_CHUNK_BYTES = 256 * 1024                # read-ahead of the ranged page source
+DB3_READ_BYTES_LIMIT = 64 * 1024 * 1024     # bytes read to get the topics and definitions of one file
+
+
+def _db3_skip(error: Exception) -> "_Skip":
+    import catalogSqlite
+    reason = {catalogSqlite.KIND_EMPTY: REASON_EMPTY_FILE, catalogSqlite.KIND_TRUNCATED: REASON_TRUNCATED,
+              catalogSqlite.KIND_UNSUPPORTED: REASON_UNSUPPORTED_VARIANT}.get(getattr(error, "kind", ""),
+                                                                              REASON_UNREADABLE)
+    return _Skip(reason)
+
+
+def _read_db3(file: ListedFile, read_range, sidecar: Optional[Dict[str, bytes]] = None) -> _Topics:
+    import catalogRosDb3
+    import catalogSqlite
+    deadline = _Deadline(FILE_SECONDS_LIMIT)
+    if file.size == 0:
+        raise _Skip(REASON_EMPTY_FILE)
+    source = catalogSqlite.RangePageSource(lambda start, end: read_range(file, start, end), file.size,
+                                           DB3_CHUNK_BYTES, DB3_READ_BYTES_LIMIT)
+    try:
+        bag = catalogRosDb3.Db3Bag(source, file.size, deadline.check)
+        entries = catalogRosDb3.topic_entries(bag, sidecar)
+    except catalogSqlite.SqliteError as exc:
+        raise _db3_skip(exc) from exc
+    return _topics_from_definitions(entries, deadline)
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # Orchestration
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -1548,7 +1583,8 @@ def _container_tables(kind: str, folder: str, kind_files: List[ListedFile], read
     for item in sample:
         deadline()
         try:
-            topics = readers.guard(_read_mcap if kind == "mcap" else _read_bag, item, readers.range)
+            topics = readers.guard({"mcap": _read_mcap, "bag": _read_bag, "db3": _read_db3}[kind], item,
+                                   readers.range)
         except _Skip as skip:
             skipped.add(item.relative_key, skip.reason)
             continue
@@ -1692,7 +1728,7 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
         last_segment = folder[:-1].rsplit("/", 1)[-1]
         beyond = False
         try:
-            if kind in ("mcap", "bag"):
+            if kind in ("mcap", "bag", "db3"):
                 candidates, beyond = _container_tables(kind, folder, group, readers, total_deadline, skipped,
                                                        MAX_TABLES - len(tables))
                 named = [(name_for(topic), candidate) for topic, candidate in candidates]
