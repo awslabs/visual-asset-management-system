@@ -2407,8 +2407,8 @@ def list_upload_sessions(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Use to list your own upload sessions (filters: status, database_id, asset_id), each with
-    `canResume` / `canAbort`. `truncated`: pass `NextToken` as `starting_token`."""
+    """Use to list your own upload sessions (filter: status, database_id, asset_id) with
+    `canResume`/`canAbort`. `truncated`: `NextToken` as `starting_token`."""
 
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         page = CLIENT.api.list_upload_sessions(
@@ -2435,8 +2435,8 @@ def get_upload_session(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Use to read one upload session (`status`, `canResume`, `canAbort`). include_files=True adds a
-    `files` page (file_state filters); its `NextToken` is `starting_token`."""
+    """Use to read an upload session (status, `canResume`, `canAbort`); include_files=True adds a
+    `files` page (file_state filter), `NextToken` as `starting_token`."""
     head = CLIENT.api.get_upload_session(session_id)
     if not include_files:
         return head
@@ -4008,7 +4008,7 @@ if CONFIG.enable_destructive:
     @tool_result
     def cancel_upload_session(session_id: str) -> Dict[str, Any]:
         """Use only when asked to CANCEL an upload session. Not reversible: staged parts are removed.
-        An expired session answers `EXPIRED`."""
+        Expired: `EXPIRED`."""
         return CLIENT.api.cancel_upload_session(session_id)
     @mcp.tool(title="Delete compliance schema", annotations=DESTRUCTIVE)
     @tool_result
