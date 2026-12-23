@@ -86,9 +86,9 @@ export const UPLOAD_SESSION_FINALISER_MAPPING_ID_PREFIX = "SqsEventSource:";
 export const UPLOAD_SESSION_FINALISER_BATCH_SIZE = 5;
 export const UPLOAD_SESSION_FINALISER_TIMEOUT = Duration.minutes(5);
 
-/** The EventBridge detail types the session functions publish on the orchestration bus (backend common/uploadSessionEvents.py). */
 /** The detail type of the event a session that has ended publishes; the uploadSession workflow trigger fires on it (#2933). */
 export const UPLOAD_SESSION_COMPLETED_DETAIL_TYPE = "uploadSession.completed";
+/** The EventBridge detail types the session functions publish on the orchestration bus (backend common/uploadSessionEvents.py). */
 export const UPLOAD_SESSION_EVENT_DETAIL_TYPES = [
     UPLOAD_SESSION_COMPLETED_DETAIL_TYPE,
     "uploadSession.expired",

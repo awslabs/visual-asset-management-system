@@ -105,11 +105,24 @@ class _Env:
         self.arity = arity
         self.capabilities = capabilities
         self.workflow_row = workflow_row if workflow_row is not None else {"workflowId": "wf", "enabled": True}
+        self.started = set()  # the execution groups the execute handler started
 
     def invoke(self, client, function, payload, log):
         event = json.loads(payload.decode("utf-8"))
-        self.bodies.append(json.loads(event["body"]))
-        return self.answers.pop(0) if self.answers else _answer()
+        body = json.loads(event["body"])
+        self.bodies.append(body)
+        answer = self.answers.pop(0) if self.answers else _answer()
+        if isinstance(answer, Exception):
+            # The call timed out; `started` says whether the execute handler had already started the run.
+            if getattr(answer, "started", False):
+                self.started.add(body.get("executionGroupId", ""))
+            raise answer
+        if json.loads(answer["Payload"].getvalue())["statusCode"] == 200:
+            self.started.add(body.get("executionGroupId", ""))
+            answer["Payload"].seek(0)
+        else:
+            answer["Payload"].seek(0)
+        return answer
 
     def __enter__(self):
         asset = {"databaseId": "db", "assetId": "asset1", "assetName": "Chair-1"}
@@ -123,6 +136,7 @@ class _Env:
             patch.object(wd, "_workflow_input_file_arity", lambda database, workflow: self.arity),
             patch.object(wd.ewi, "invoke_execute_workflow", self.invoke),
             patch.object(wd, "_send_deferred_launch", self.sent),
+            patch.object(wd, "_execution_exists", lambda group: group in self.started),
             patch.object(wd, "_dispatch_queue_url", "q"), patch.object(wd, "_dispatch_dlq_url", "dlq"),
             patch.object(wd, "_event_source_prefix", PREFIX),
         ]
@@ -148,7 +162,7 @@ class TestFiring:
             launched, retry = wd._dispatch_upload_session(_detail(), [_row()])
         assert (launched, retry) == (1, False)
         body = env.bodies[0]
-        assert body["triggerType"] == "uploadSession" and body["executionGroupId"] == f"us-{SESSION}"
+        assert body["triggerType"] == "uploadSession" and body["executionGroupId"] == f"us-{SESSION}-{ust.claim_key(_row(), 0)}"
         assert [f["relativeFileKey"] for f in body["inputFiles"]] == ["/f0.glb", "/f1.glb", "/f2.glb"]
         assert [f["versionId"] for f in body["inputFiles"]] == ["v0", "v1", "v2"]
         assert all(f["databaseId"] == "db" and f["assetId"] == "asset1" for f in body["inputFiles"])
@@ -271,9 +285,9 @@ class TestClaimFirst:
         assert key in seen["claims"] and "launchedAt" not in seen["claims"][key]
         assert "launchedAt" in confirmed[key]
 
-    def test_a_failed_launch_releases_its_claim_and_asks_for_a_retry(self, tables):
+    def test_a_throttled_launch_releases_its_claim_and_asks_for_a_retry(self, tables):
         _land(tables[1], 2)
-        with _Env(tables, answers=[_answer(500, "boom")]) as env:
+        with _Env(tables, answers=[_answer(429, "busy")]) as env:
             assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (0, True)
             assert ust.claim_key(_row(), 0) not in env.claims()
             assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (1, False)
@@ -281,7 +295,7 @@ class TestClaimFirst:
 
     def test_one_failing_chunk_does_not_repeat_the_chunks_that_launched(self, tables):
         _land(tables[1], 2)
-        with _Env(tables, arity="one", answers=[_answer(), _answer(500, "boom")]) as env:
+        with _Env(tables, arity="one", answers=[_answer(), _answer(429, "busy")]) as env:
             assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (1, True)
             assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (1, False)
         assert [body["inputFiles"][0]["relativeFileKey"] for body in env.bodies] == ["/f0.glb", "/f1.glb", "/f1.glb"]
@@ -292,6 +306,140 @@ class TestClaimFirst:
         with _Env(tables) as env:
             assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (0, False)
         assert env.bodies == [] and tables[0].scan()["Count"] == 0
+
+
+def _timeout(started):
+    error = TimeoutError("read timed out")
+    error.started = started
+    return error
+
+
+@pytest.mark.unit
+class TestExecuteTimeout:
+    """An execute call that ends without an answer may follow an execution that started: the claim stays,
+    and a redelivered event must not launch a second run."""
+
+    def test_a_timeout_after_the_run_started_is_read_back_and_confirmed(self, tables):
+        _land(tables[1], 2)
+        with _Env(tables, answers=[_timeout(True)]) as env:
+            assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (1, False)
+            claims = env.claims()
+        assert "launchedAt" in claims[ust.claim_key(_row(), 0)]
+        assert len(env.bodies) == 1
+
+    def test_a_redelivery_after_a_timeout_that_started_a_run_launches_nothing(self, tables):
+        _land(tables[1], 2)
+        with _Env(tables, answers=[_timeout(True)]) as env:
+            wd._dispatch_upload_session(_detail(done=2), [_row()])
+            assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (0, False)
+        assert len(env.bodies) == 1
+
+    def test_a_timeout_before_anything_started_keeps_the_claim_and_asks_for_a_retry(self, tables):
+        _land(tables[1], 2)
+        with _Env(tables, answers=[_timeout(False)]) as env:
+            assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (0, True)
+            claims = env.claims()
+            # The redelivery finds a fresh claim and does not launch while the first call may still be running.
+            assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (0, False)
+        assert "launchedAt" not in claims[ust.claim_key(_row(), 0)]
+        assert len(env.bodies) == 1
+        assert wd._counters.snapshot()[dm.UPLOAD_SESSION_LAUNCHES_UNKNOWN] == 1
+
+    def test_a_stale_claim_whose_run_started_is_confirmed_not_launched_again(self, tables):
+        _land(tables[1], 2)
+        with _Env(tables, answers=[_timeout(False)]) as env:
+            wd._dispatch_upload_session(_detail(done=2), [_row()])
+            key = ust.claim_key(_row(), 0)
+            # The first call finished after all, and the claim has gone stale.
+            env.started.add(env.bodies[0]["executionGroupId"])
+            env.uploads.update_item(
+                Key={"uploadId": SESSION, "assetId": "asset1"},
+                UpdateExpression="SET #c.#k.claimedAt = :old", ExpressionAttributeNames={"#c": ust.CLAIMS_ATTRIBUTE, "#k": key},
+                ExpressionAttributeValues={":old": 1})
+            assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (0, False)
+            claims = env.claims()
+        assert len(env.bodies) == 1 and "launchedAt" in claims[key]
+
+    def test_a_stale_claim_with_no_run_is_launched_after_the_read_back(self, tables):
+        _land(tables[1], 2)
+        with _Env(tables, answers=[_timeout(False)]) as env:
+            wd._dispatch_upload_session(_detail(done=2), [_row()])
+            key = ust.claim_key(_row(), 0)
+            env.uploads.update_item(
+                Key={"uploadId": SESSION, "assetId": "asset1"},
+                UpdateExpression="SET #c.#k.claimedAt = :old", ExpressionAttributeNames={"#c": ust.CLAIMS_ATTRIBUTE, "#k": key},
+                ExpressionAttributeValues={":old": 1})
+            assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (1, False)
+        assert len(env.bodies) == 2
+
+    def test_a_5xx_answer_keeps_the_claim(self, tables):
+        _land(tables[1], 2)
+        with _Env(tables, answers=[_answer(500, "boom")]) as env:
+            assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (0, True)
+            assert ust.claim_key(_row(), 0) in env.claims()
+
+    def test_a_4xx_refusal_proves_nothing_started_and_releases_the_claim(self, tables):
+        _land(tables[1], 2)
+        with _Env(tables, answers=[_answer(403, "no")]) as env:
+            wd._dispatch_upload_session(_detail(done=2), [_row()])
+            assert ust.claim_key(_row(), 0) not in env.claims()
+
+    def test_each_launch_has_its_own_group_for_the_read_back(self, tables):
+        _land(tables[1], 3)
+        with _Env(tables, arity="one") as env:
+            wd._dispatch_upload_session(_detail(done=3), [_row()])
+        groups = [body["executionGroupId"] for body in env.bodies]
+        assert len(set(groups)) == 3 and all(len(g) <= 64 for g in groups)
+
+
+@pytest.mark.unit
+class TestDeadLetterVisibility:
+    def test_a_permanent_refusal_goes_to_the_dead_letter_queue_with_a_readable_reason(self, tables):
+        _land(tables[1], 2)
+        with _Env(tables, answers=[_answer(400, "Workflow is disabled and cannot be executed.")]) as env:
+            assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (0, False)
+            claims = env.claims()
+        args, kwargs = env.sent.call_args
+        assert args[0] == "dlq" and kwargs["reason"] == wd.LAUNCH_REFUSED_REASON == "launchRefused"
+        extra = kwargs["extra"]
+        assert extra["refusalStatus"] == 400
+        assert extra["refusalMessage"] == "Workflow is disabled and cannot be executed."
+        assert extra["sessionLaunch"]["sessionId"] == SESSION
+        assert ust.claim_key(_row(), 0) not in claims
+        assert wd._counters.snapshot()[dm.LAUNCHES_REFUSED_DEAD_LETTERED] == 1
+
+    def test_the_reason_is_a_message_attribute_of_the_real_send(self):
+        sent = MagicMock()
+        # The unpatched sender: reason becomes a message attribute and the refusal is in the body.
+        with patch.object(wd, "sqs_client", sent):
+            wd._send_deferred_launch("dlq", "db", "wf", {"triggerType": "uploadSession"}, 2,
+                                     reason=wd.LAUNCH_REFUSED_REASON,
+                                     extra={"refusalStatus": 400, "refusalMessage": "no"})
+        kwargs = sent.send_message.call_args.kwargs
+        assert kwargs["MessageAttributes"]["reason"]["StringValue"] == "launchRefused"
+        descriptor = json.loads(kwargs["MessageBody"])[wd.DEFERRED_LAUNCH_KEY]
+        assert descriptor["refusalMessage"] == "no" and descriptor["reason"] == "launchRefused"
+
+    def test_a_refusal_whose_dead_letter_send_fails_is_retried_not_lost(self, tables):
+        _land(tables[1], 2)
+        with _Env(tables, answers=[_answer(400, "no")]) as env:
+            env.sent.side_effect = RuntimeError("sqs down")
+            assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (0, True)
+
+    def test_a_file_upload_refusal_is_not_dead_lettered(self):
+        sent = MagicMock()
+        with patch.object(wd.ewi, "invoke_execute_workflow", lambda *a: _answer(400, "no")), \
+             patch.object(wd, "_send_deferred_launch", sent):
+            assert wd._invoke_execute("db", "wf", {"triggerType": "fileUpload"}) is False
+        sent.assert_not_called()
+
+    def test_a_redriven_refused_launch_starts_with_a_full_budget(self, tables):
+        with _Env(tables, answers=[_answer(400, el.LOCK_CONFLICT_MESSAGE)]) as env:
+            ust.ensure_claim_map(env.uploads, SESSION, "asset1")
+            wd._replay_deferred_launch(_descriptor(defer_count=lt.MAX_RATE_DEFERS, reason=wd.LAUNCH_REFUSED_REASON),
+                                       [], [_row()])
+        args, _ = env.sent.call_args
+        assert args[0] == "q" and args[4] == 1
 
 
 @pytest.mark.unit
@@ -407,7 +555,7 @@ class TestReplay:
         assert env.bodies == []
 
     def test_a_failed_replay_raises_so_the_message_is_retried(self, tables):
-        with _Env(tables, answers=[_answer(500, "boom")]) as env:
+        with _Env(tables, answers=[_answer(429, "busy")]) as env:
             ust.ensure_claim_map(env.uploads, SESSION, "asset1")
             with pytest.raises(RuntimeError):
                 wd._replay_deferred_launch(_descriptor(), [], [_row()])

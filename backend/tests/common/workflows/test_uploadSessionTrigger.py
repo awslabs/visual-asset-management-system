@@ -146,7 +146,7 @@ class TestPlan:
         assert body["inputFiles"] == [{"databaseId": "db", "assetId": "asset1", "relativeFileKey": "/a.glb",
                                        "versionId": "v-0"}]
         assert body["outputAssetId"] == "asset1" and body["outputDatabaseId"] == "db"
-        assert body["triggerType"] == "uploadSession" and body["executionGroupId"] == f"us-{SESSION}"
+        assert body["triggerType"] == "uploadSession" and body["executionGroupId"] == f"us-{SESSION}-{ust.claim_key(_row(), 0)}"
         assert len(body["executionGroupId"]) <= 64
 
     def test_the_body_takes_the_triggers_default_templates(self):
@@ -172,6 +172,19 @@ class TestRecords:
 
     def test_the_trigger_kinds_name_both_types(self):
         assert wr.TRIGGER_TYPES == ("fileUpload", "uploadSession")
+
+
+@pytest.mark.unit
+class TestExecutionLookup:
+    def test_a_group_with_an_execution_is_found_and_another_is_not(self):
+        from unittest.mock import MagicMock
+        table = MagicMock()
+        table.query.return_value = {"Items": [{"executionGroupId": "g1"}]}
+        assert ust.execution_in_group(table, "g1") is True
+        kwargs = table.query.call_args.kwargs
+        assert kwargs["IndexName"] == "WorkflowExecutionsByGroupGSI" and kwargs["Limit"] == 1
+        table.query.return_value = {"Items": []}
+        assert ust.execution_in_group(table, "g2") is False
 
 
 @pytest.fixture

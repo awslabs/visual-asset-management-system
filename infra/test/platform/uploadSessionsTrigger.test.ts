@@ -105,7 +105,10 @@ describe.each(TEMPLATES)("upload session trigger (%s), upload sessions on", (nam
         );
         expect(queries).toHaveLength(1);
         expect(actionsOf(queries[0])).toEqual(["dynamodb:Query"]);
-        expect(resourcesOf(queries[0]).join()).not.toContain("*");
+        // CDK merges the Query statements of one role; a wildcard may only be the index path of a table.
+        expect(
+            resourcesOf(queries[0]).filter((r) => r.includes("*") && !r.endsWith("/index/*"))
+        ).toEqual([]);
 
         // Nothing else of either table: no read of the head, no write of a file item, no delete.
         const touching = statementsOf(synth, fun).filter(
@@ -119,6 +122,16 @@ describe.each(TEMPLATES)("upload session trigger (%s), upload sessions on", (nam
             "dynamodb:Query",
             "dynamodb:UpdateItem",
         ]);
+    });
+
+    test("the dispatcher may look up a launch by its execution group, on the group index only", () => {
+        const fun = dispatcher(synth);
+        const lookups = tableGrants(synth, fun, "Query").filter((st) =>
+            JSON.stringify(st.Resource).includes("WorkflowExecutionsStorageTableV2")
+        );
+        expect(lookups).toHaveLength(1);
+        expect(actionsOf(lookups[0])).toEqual(["dynamodb:Query"]);
+        expect(resourcesOf(lookups[0]).join()).toContain("/index/*");
     });
 
     test("the dispatcher still has its file upload wiring", () => {
@@ -164,13 +177,41 @@ describe.each(TEMPLATES)("upload session trigger (%s), upload sessions off", (na
     });
 });
 
-describe("upload session trigger with the customer managed key", () => {
+describe.each(TEMPLATES)("upload session trigger (%s) with the customer managed key", (name) => {
+    let synth: SynthResult;
+    beforeAll(() => {
+        synth = synthTemplate(name, { mutate: kmsOn, mutateKey: "uploadSessionsTriggerKms" });
+    });
+
     test("the queue policy statements stay scoped per rule", () => {
-        const synth = synthTemplate("commercial", {
-            mutate: kmsOn,
-            mutateKey: "uploadSessionsTriggerKms",
-        });
         expect(sessionRules(synth)).toHaveLength(1);
         expect(eventsStatements(synth)).toHaveLength(2);
+    });
+
+    test("the tables the new grants name are encrypted with the key, and the role may use it", () => {
+        const fun = dispatcher(synth);
+        const tables = synth
+            .ofType("AWS::DynamoDB::Table")
+            .filter((r) =>
+                /^(AssetUploadsStorageTable|UploadSessionFilesStorageTable)/.test(r.logicalId)
+            );
+        expect(tables).toHaveLength(2);
+        const keys = new Set(
+            tables.map((r) => JSON.stringify(r.properties.SSESpecification?.KMSMasterKeyId))
+        );
+        // Both tables use the deployment key (one key, not undefined).
+        expect(keys.size).toBe(1);
+        expect([...keys][0]).not.toBe(undefined);
+        expect([...keys][0]).not.toBe("null");
+
+        const keyStatements = statementsOf(synth, fun).filter(
+            (st) =>
+                st.Effect === "Allow" &&
+                actionsOf(st).includes("kms:Decrypt") &&
+                actionsOf(st).includes("kms:GenerateDataKey*")
+        );
+        expect(keyStatements.length).toBeGreaterThan(0);
+        // The statement names the key, not a wildcard resource.
+        expect(resourcesOf(keyStatements[0]).join()).not.toBe("*");
     });
 });

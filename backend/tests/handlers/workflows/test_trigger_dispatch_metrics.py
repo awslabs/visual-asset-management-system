@@ -89,6 +89,8 @@ class TestDispatcherCounts:
             "UploadSessionLaunchesDuplicate": 0,
             "LaunchesLockDeferred": 0,
             "UploadSessionFilesNotLaunched": 0,
+            "LaunchesRefusedDeadLettered": 0,
+            "UploadSessionLaunchesUnknown": 0,
         }
 
     def test_the_counts_restart_for_each_invocation(self, capsys):

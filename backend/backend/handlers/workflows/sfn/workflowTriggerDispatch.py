@@ -333,7 +333,10 @@ def _invoke_execute(workflow_database_id, workflow_id, body, defer_count=0, outc
     An upload session launch passes `extra` (its session and claim, merged into a deferred descriptor),
     `defer_on_lock` (a lock refusal is sent back to the queue for a bounded number of delayed retries instead
     of dropped: no later upload will fire the trigger again) and `outcome`, a dict that receives
-    `deferred: True` when the launch now sits in the queue."""
+    `deferred: True` when the launch now sits in the queue. `outcome` also receives `unknown: True` when the
+    call may have started the execution (a timeout or error before an answer, no answer body, a 5xx), so the
+    caller keeps the claim, and `deadLettered: True` when a permanent refusal (a 4xx but 429) was moved to the
+    dead-letter queue with its reason (session launches only)."""
     try:
         invoke_event = {
             "requestContext": {
@@ -353,6 +356,8 @@ def _invoke_execute(workflow_database_id, workflow_id, body, defer_count=0, outc
         payload = response.get("Payload")
         if not payload:
             _counters.add(dm.LAUNCHES_FAILED)
+            if outcome is not None:
+                outcome["unknown"] = True
             return False
         inner = json.loads(payload.read().decode("utf-8"))
         status_code = inner.get("statusCode", 500)
@@ -389,11 +394,54 @@ def _invoke_execute(workflow_database_id, workflow_id, body, defer_count=0, outc
             f"fileUpload trigger for workflow {workflow_database_id}:{workflow_id} returned "
             f"status {status_code}" + (" (a skipped execution is recorded when possible)"
                                        if status_code == 409 else ""))
+        if outcome is not None:
+            if 400 <= status_code < 500 and status_code != 429 and defer_on_lock:
+                # A refusal that no retry changes (disabled workflow, invalid input, no permission): the
+                # execute handler started nothing. It goes to the dead-letter queue with a readable reason
+                # instead of being retried until the message itself is dead-lettered unexplained.
+                if _dead_letter_refusal(workflow_database_id, workflow_id, body, defer_count, inner, extra):
+                    outcome["deadLettered"] = True
+                    return False
+            elif status_code >= 500:
+                outcome["unknown"] = True
         _counters.add(dm.LAUNCHES_FAILED)
         return False
     except Exception as e:
         logger.exception(f"Error launching fileUpload trigger workflow {workflow_id}: {e}")
         _counters.add(dm.LAUNCHES_FAILED)
+        if outcome is not None:
+            # A timeout or a connection that broke after delivery may follow an execution that started.
+            outcome["unknown"] = True
+        return False
+
+
+def _refusal_text(inner):
+    """The execute handler's refusal message, bounded, or '' when it has none."""
+    try:
+        message = json.loads(inner.get("body") or "{}").get("message")
+    except (TypeError, ValueError, AttributeError):
+        return ""
+    return message[:256] if isinstance(message, str) else ""
+
+
+def _dead_letter_refusal(workflow_database_id, workflow_id, body, defer_count, inner, extra):
+    """Move a launch the execute handler refused for good to the dead-letter queue. The reason `launchRefused`
+    is the message attribute; the handler's own message and status are in the descriptor (`refusalMessage`,
+    `refusalStatus`), so an operator reads why without a log search. Returns whether it was sent."""
+    try:
+        if not _dispatch_dlq_url:
+            raise RuntimeError("no dead-letter queue URL")
+        details = dict(extra or {})
+        details["refusalStatus"] = int(inner.get("statusCode", 0))
+        details["refusalMessage"] = _refusal_text(inner)
+        _send_deferred_launch(_dispatch_dlq_url, workflow_database_id, workflow_id, body, defer_count,
+                              reason=LAUNCH_REFUSED_REASON, extra=details)
+        _counters.add(dm.LAUNCHES_REFUSED_DEAD_LETTERED)
+        logger.warning(f"Launch of workflow {workflow_database_id}:{workflow_id} was refused "
+                       f"(status {details['refusalStatus']}) and moved to the dead-letter queue")
+        return True
+    except Exception as e:
+        logger.error(f"Could not dead-letter a refused launch of workflow {workflow_database_id}:{workflow_id}: {e}")
         return False
 
 
@@ -437,6 +485,9 @@ def _send_deferred_launch(queue_url, workflow_database_id, workflow_id, body, de
 # The dead-letter reason of an upload session launch the workflow's concurrency restriction refused through every
 # deferral. A redrive brings it back with a full budget, as it does for a rate-limited launch.
 LOCK_DEFER_LIMIT_REASON = "lockConflictDeferLimit"
+# The dead-letter reason of an upload session launch the execute handler refused for good (a 4xx that is not a lock
+# conflict or a full queue). The descriptor carries the handler's message and status.
+LAUNCH_REFUSED_REASON = "launchRefused"
 QUEUE_FULL_MESSAGE = "The workflow execution queue is full. Try again later."
 QUEUE_FULL_DEFER_REASON = "The workflow execution queue stayed full through every deferral."
 
@@ -789,20 +840,65 @@ def _launch_session_chunk(workflow_database_id, workflow_id, body, session, defe
                     "claimed; skipped")
         _counters.add(dm.UPLOAD_SESSION_LAUNCHES_DUPLICATE)
         return "duplicate"
+    # A claim taken over after its writer stopped (or whose confirmation was lost) may stand for a launch that
+    # did start: an execution already in this launch's group means it did, and nothing more is started.
+    group_id = body.get("executionGroupId") or ""
+    if group_id and _execution_exists(group_id):
+        logger.info(f"Upload session launch {key} of workflow {workflow_database_id}:{workflow_id} already has an "
+                    "execution; not started again")
+        _confirm_session_launch(uploads, session_id, asset_id, key)
+        _counters.add(dm.UPLOAD_SESSION_LAUNCHES_DUPLICATE)
+        return "duplicate"
     outcome = {}
     launched = _invoke_execute(workflow_database_id, workflow_id, body, defer_count, outcome=outcome,
                                extra=extra, defer_on_lock=True)
     if launched:
-        try:
-            ust.confirm_launch(uploads, session_id, asset_id, key)
-        except Exception as e:
-            logger.warning(f"Could not confirm an upload session launch (the claim goes stale): {e}")
+        _confirm_session_launch(uploads, session_id, asset_id, key)
         return "launched"
+    if outcome.get("unknown"):
+        # The call may have started the execution (a timeout after the workflow service accepted it). Read
+        # back whether it did; when that cannot be told yet the claim stays, so a redelivered event does not
+        # launch a second time. The claim goes stale after CLAIM_STALE_SECONDS and the next delivery
+        # reads back again before it launches.
+        started = False
+        try:
+            started = bool(group_id) and _execution_exists(group_id)
+        except Exception as e:
+            logger.warning(f"Could not read back the execution of an upload session launch: {e}")
+        if started:
+            _confirm_session_launch(uploads, session_id, asset_id, key)
+            return "launched"
+        logger.warning(f"Upload session launch {key} of workflow {workflow_database_id}:{workflow_id} has an "
+                       "unknown outcome; its claim is kept")
+        _counters.add(dm.UPLOAD_SESSION_LAUNCHES_UNKNOWN)
+        return "failed"
+    # Nothing started: a refusal answer, a lock conflict or a full queue.
     try:
         ust.release_launch(uploads, session_id, asset_id, key)
     except Exception as e:
         logger.warning(f"Could not release the claim of an upload session launch (it goes stale): {e}")
+    if outcome.get("deadLettered"):
+        return "deadLettered"
     return "deferred" if outcome.get("deferred") else "failed"
+
+
+def _confirm_session_launch(uploads, session_id, asset_id, key):
+    try:
+        ust.confirm_launch(uploads, session_id, asset_id, key)
+    except Exception as e:
+        logger.warning(f"Could not confirm an upload session launch (the claim goes stale): {e}")
+
+
+_executions_table_handle = None
+
+
+def _execution_exists(group_id):
+    """Whether an execution of the given group exists (the executions table's group index; the group id of an
+    upload session launch names one launch)."""
+    global _executions_table_handle
+    if _executions_table_handle is None:
+        _executions_table_handle = dynamodb.Table(get_table_name(ResourceKeys.WORKFLOW_EXECUTIONS_STORAGE_TABLE_V2))
+    return ust.execution_in_group(_executions_table_handle, group_id)
 
 
 def _read_session_asset(database_id, asset_id):
@@ -869,7 +965,7 @@ def _dispatch_upload_session(detail, session_rows):
             except Exception as e:
                 logger.warning(f"Could not record the files left beyond the launch bound: {e}")
         for index, chunk in enumerate(chunks):
-            body = ust.build_execute_body(row, database_id, asset_id, chunk, session_id)
+            body = ust.build_execute_body(row, database_id, asset_id, chunk, session_id, index)
             session = {"sessionId": session_id, "assetId": asset_id, "claimKey": ust.claim_key(row, index)}
             result = _launch_session_chunk(workflow_database_id, workflow_id, body, session)
             if result == "launched":
@@ -910,7 +1006,7 @@ def _replay_session_launch(descriptor, session_rows):
                     "the asset now holds a capability the trigger excludes")
         _counters.add(dm.LAUNCHES_EXCLUDED_BY_CAPABILITY)
         return 0
-    if descriptor.get("reason") in (lt.RATE_DEFER_LIMIT_REASON, LOCK_DEFER_LIMIT_REASON):
+    if descriptor.get("reason") in (lt.RATE_DEFER_LIMIT_REASON, LOCK_DEFER_LIMIT_REASON, LAUNCH_REFUSED_REASON):
         defer_count = 0
     result = _launch_session_chunk(workflow_database_id, workflow_id, body, session, defer_count)
     if result == "failed":

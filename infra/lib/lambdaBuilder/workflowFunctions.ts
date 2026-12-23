@@ -1884,7 +1884,9 @@ export function buildWorkflowTriggerDispatchFunction(
         sessionRule.addTarget(new RuleScopedSqsTarget(dispatchQueue));
         // The dispatcher claims a launch on the session head (UpdateItem on the asset uploads table, the
         // table that holds the head) and reads the session's files (Query on the files table). Exact table
-        // ARNs and exact actions: it reads no head and writes no file item.
+        // ARNs and exact actions: it reads no head and writes no file item. The tables are encrypted with the
+        // deployment key when one is configured; the key access of the role comes from
+        // kmsKeyLambdaPermissionAddToResourcePolicy below.
         grantTableActions(
             fun,
             storageResources.dynamo.assetUploadsStorageTable,
@@ -1892,6 +1894,15 @@ export function buildWorkflowTriggerDispatchFunction(
             false
         );
         grantTableActions(fun, uploadSessions.filesStorageTable, ["Query"], false);
+        // A launch whose execute call timed out is looked up by its execution group before a later delivery
+        // launches again: Query on the executions table's group index (the index ARN, since a query on an
+        // index is denied without it).
+        grantTableActions(
+            fun,
+            storageResources.dynamo.workflowExecutionsStorageTableV2,
+            ["Query"],
+            true
+        );
     }
 
     // Launch rate limits: the per-minute counters are rows of the concurrency lock table (a TTL'd key-value

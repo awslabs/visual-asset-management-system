@@ -28,6 +28,7 @@ import fnmatch
 import hashlib
 from typing import Any, Dict, List, Optional, Tuple
 
+from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from common import uploadSessions as us
@@ -59,12 +60,14 @@ CLAIM_STALE_SECONDS = 20 * 60
 CLAIMS_ATTRIBUTE = "triggerLaunches"
 OVERFLOW_SUFFIX = "-overflow"
 
-# The execution group of a session's launches: `us-<session id>` (the ID rule, 39 characters).
+# The execution group of ONE launch: `us-<session id>-<claim key>` (the ID rule, 59 characters, under the 64
+# the execute request allows). One group per launch lets the dispatcher read back whether a launch whose call
+# timed out started an execution, by the executions table's group index.
 EXECUTION_GROUP_PREFIX = "us-"
 
 
-def execution_group_id(session_id: str) -> str:
-    return f"{EXECUTION_GROUP_PREFIX}{session_id}"
+def execution_group_id(session_id: str, key: str) -> str:
+    return f"{EXECUTION_GROUP_PREFIX}{session_id}-{key}"
 
 
 # ---------------------------------------------------------------------------
@@ -174,10 +177,11 @@ def plan_launches(files: List[dict], input_file_arity: str) -> Tuple[List[List[d
     return kept, overflow
 
 
-def build_execute_body(row: dict, database_id: str, asset_id: str, chunk: List[dict], session_id: str) -> dict:
+def build_execute_body(row: dict, database_id: str, asset_id: str, chunk: List[dict], session_id: str,
+                       chunk_index: int = 0) -> dict:
     """The execute request body for one launch. Each file carries the version it landed as (``finalVersionId``,
-    empty on an unversioned bucket, where the run reads the current object). Launches of one session share an
-    execution group so the lists show them together."""
+    empty on an unversioned bucket, where the run reads the current object). The execution group names the launch
+    (session, trigger and chunk), so a launch can be looked up."""
     return {
         "inputFiles": [{
             "databaseId": database_id,
@@ -188,7 +192,7 @@ def build_execute_body(row: dict, database_id: str, asset_id: str, chunk: List[d
         "outputAssetId": asset_id,
         "outputDatabaseId": database_id,
         "pipelineExecutionParameters": _default_template_params(row),
-        "executionGroupId": execution_group_id(session_id),
+        "executionGroupId": execution_group_id(session_id, claim_key(row, chunk_index)),
         "triggerType": TRIGGER_TYPE_UPLOAD_SESSION,
     }
 
@@ -205,6 +209,15 @@ def claim_key(row: dict, chunk_index: int) -> str:
 
 def overflow_key(row: dict) -> str:
     return f"{trigger_key(row)}{OVERFLOW_SUFFIX}"
+
+
+def execution_in_group(executions_table, group_id: str) -> bool:
+    """Whether any execution carries this group id (one consistent-enough read of the group index, which
+    holds an item from the moment the execution row is written, queued runs included)."""
+    response = executions_table.query(
+        IndexName="WorkflowExecutionsByGroupGSI",
+        KeyConditionExpression=Key("executionGroupId").eq(group_id), Limit=1)
+    return bool(response.get("Items"))
 
 
 # ---------------------------------------------------------------------------

@@ -37,6 +37,10 @@ Counters (all unit Count):
   or started them (an event repeat).
 - ``LaunchesLockDeferred``: upload session launches the workflow's concurrency restriction refused and sent back
   to the dispatch queue with a delay (one count per deferral).
+- ``LaunchesRefusedDeadLettered``: upload session launches the execute handler refused for good (a 4xx that is not
+  a lock conflict or a full queue), moved to the dispatch dead-letter queue with the reason ``launchRefused``.
+- ``UploadSessionLaunchesUnknown``: upload session launches whose call ended without an answer that proves
+  whether an execution started (a timeout, an error, a 5xx) and whose read-back found none; the claim is kept.
 - ``UploadSessionFilesNotLaunched``: files of a session beyond the bound of launches one trigger starts for one
   session. They are recorded on the session head and in the log; nothing launches them.
 
@@ -69,6 +73,8 @@ UPLOAD_SESSIONS_SEEN = "UploadSessionsSeen"
 UPLOAD_SESSION_LAUNCHES_DUPLICATE = "UploadSessionLaunchesDuplicate"
 LAUNCHES_LOCK_DEFERRED = "LaunchesLockDeferred"
 UPLOAD_SESSION_FILES_NOT_LAUNCHED = "UploadSessionFilesNotLaunched"
+LAUNCHES_REFUSED_DEAD_LETTERED = "LaunchesRefusedDeadLettered"
+UPLOAD_SESSION_LAUNCHES_UNKNOWN = "UploadSessionLaunchesUnknown"
 
 METRIC_NAMES = (
     FILES_SEEN,
@@ -87,6 +93,8 @@ METRIC_NAMES = (
     UPLOAD_SESSION_LAUNCHES_DUPLICATE,
     LAUNCHES_LOCK_DEFERRED,
     UPLOAD_SESSION_FILES_NOT_LAUNCHED,
+    LAUNCHES_REFUSED_DEAD_LETTERED,
+    UPLOAD_SESSION_LAUNCHES_UNKNOWN,
 )
 
 
