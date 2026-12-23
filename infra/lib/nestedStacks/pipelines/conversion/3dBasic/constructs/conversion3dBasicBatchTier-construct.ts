@@ -309,8 +309,8 @@ export class Conversion3dBasicBatchTier extends Construct {
          *
          * Where it runs depends on nvidiaCadConverter.cpuOnlyWithLicense. NVIDIA's terms license Omniverse
          * components to run on systems with NVIDIA Platforms, so by default the jobs run on an AWS Batch EC2
-         * compute environment of NVIDIA GPU instances that scales to zero when idle (we have asked NVIDIA to
-         * confirm that this satisfies the terms; the converter does not use the GPU). With cpuOnlyWithLicense
+         * compute environment of NVIDIA GPU instances that scales to zero when idle (VAMS has not confirmed with
+         * NVIDIA that an unused GPU satisfies the terms; the converter does not use the GPU). With cpuOnlyWithLicense
          * the jobs run on the Fargate queue instead, which may need a licence from NVIDIA that the customer
          * procures first. A
          * native CAD run (`nativeCad` in the state machine input) starts the chosen job definition.
