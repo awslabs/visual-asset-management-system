@@ -34,6 +34,11 @@ BATCH_JOB_DEFINITION_NAME = os.environ.get("BATCH_JOB_DEFINITION_NAME", "")
 # it (the construct writes this from the same list). A size the map does not hold runs the first state.
 BATCH_STATE_NAME = "ConversionBatchJob"
 BATCH_STATE_NAMES = json.loads(os.environ.get("BATCH_STATE_NAMES") or "{}")
+# The native CAD job definition (its log stream prefix) and the Batch state each job size runs for it; both
+# empty in a deployment without native CAD input.
+CAD_BATCH_JOB_DEFINITION_NAME = os.environ.get("CAD_BATCH_JOB_DEFINITION_NAME", "")
+CAD_BATCH_STATE_NAME = "ConversionCadBatchJob"
+CAD_BATCH_STATE_NAMES = json.loads(os.environ.get("CAD_BATCH_STATE_NAMES") or "{}")
 REGISTER_DETAIL_TYPE = "pipeline.execution.register"
 
 
@@ -48,33 +53,37 @@ def conversion_event(request, escalation_reason=None, required_memory_mib=None):
     return event
 
 
-def batch_state_name(selection):
-    """The Batch state the run is routed to, from the selected job size's memory."""
+def batch_state_name(selection, native_cad=False):
+    """The Batch state the run is routed to, from the selected job size's memory (the native CAD states for
+    a native CAD run)."""
     job_size = selection.get("jobSize") if isinstance(selection.get("jobSize"), dict) else {}
+    if native_cad:
+        return CAD_BATCH_STATE_NAMES.get(str(job_size.get("memoryMiB")), CAD_BATCH_STATE_NAME)
     return BATCH_STATE_NAMES.get(str(job_size.get("memoryMiB")), BATCH_STATE_NAME)
 
 
-def batch_container_log_entry(state_name):
+def batch_container_log_entry(state_name, native_cad=False):
     """The log source of the Batch task's container, under the state that runs it. None when the group
     or the job definition is not configured."""
-    if not (BATCH_JOB_LOG_GROUP_NAME or BATCH_JOB_LOG_GROUP_ARN) or not BATCH_JOB_DEFINITION_NAME:
+    job_definition = CAD_BATCH_JOB_DEFINITION_NAME if native_cad else BATCH_JOB_DEFINITION_NAME
+    if not (BATCH_JOB_LOG_GROUP_NAME or BATCH_JOB_LOG_GROUP_ARN) or not job_definition:
         return None
     return {
         "logGroupArn": BATCH_JOB_LOG_GROUP_ARN,
         "logGroupName": BATCH_JOB_LOG_GROUP_NAME,
         "logStreamName": "",
-        "logStreamPrefix": f"{BATCH_JOB_DEFINITION_NAME}/default/",
+        "logStreamPrefix": f"{job_definition}/default/",
         "stageName": state_name,
         "sourceType": "batch",
         "label": "Conversion job container (AWS Batch)",
     }
 
 
-def register_batch_log_source(orchestration_event_prefix, state_name):
+def register_batch_log_source(orchestration_event_prefix, state_name, native_cad=False):
     """Best-effort: add the Batch container's log source to the pipeline execution, under the one state
     the run takes. Every size's state submits the same job definition, so they share one stream prefix,
     and the registration keeps the first stage name a location was registered with."""
-    entry = batch_container_log_entry(state_name)
+    entry = batch_container_log_entry(state_name, native_cad)
     pipeline_execution_id = manifestHelper.pipeline_execution_id_from_event_prefix(orchestration_event_prefix)
     if not (ORCHESTRATION_BUS_NAME and entry and pipeline_execution_id):
         logger.info("Batch log source not registered: no orchestration bus, log group or pipeline execution")
@@ -105,7 +114,9 @@ def lambda_handler(event, context):
     if len(body.encode("utf-8")) > MAX_EVENT_BYTES:
         raise ValueError("The conversion request is too large to pass to the job.")
     logger.info("Constructed the conversion job request")
-    register_batch_log_source(event.get("orchestrationEventPrefix", ""), batch_state_name(selected))
+    native_cad = event.get("nativeCad") is True
+    register_batch_log_source(event.get("orchestrationEventPrefix", ""),
+                              batch_state_name(selected, native_cad), native_cad)
     return {
         "jobName": event.get("jobName"),
         "conversionEvent": body,

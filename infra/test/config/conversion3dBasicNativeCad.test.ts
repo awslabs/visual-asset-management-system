@@ -53,6 +53,60 @@ describe("resolveConversion3dBasicNvidiaCadConverter", () => {
         });
     });
 
+    test.each([
+        ["aws", [...Config.DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES]],
+        ["aws-us-gov", ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge"]],
+        ["aws-eusc", ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge"]],
+    ])(
+        "in the %s partition, an absent or null instanceTypes takes the partition's default",
+        (partition, expected) => {
+            for (const block of [{}, { nvidiaCadConverter: { instanceTypes: null } }]) {
+                const config = { ...appWith(block), env: { partition } };
+                config.app.pipelines.useConversion3dBasic.nvidiaCadConverter = {
+                    ...(block as any).nvidiaCadConverter,
+                    enabled: true,
+                };
+                const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+                try {
+                    resolve(config);
+                    expect(warn).not.toHaveBeenCalled();
+                } finally {
+                    warn.mockRestore();
+                }
+                expect(
+                    config.app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes
+                ).toEqual(expected);
+            }
+        }
+    );
+
+    test("the restricted-partition default is the list the GovCloud and EU Sovereign templates ship", () => {
+        expect([...Config.RESTRICTED_PARTITION_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES]).toEqual(
+            (govcloudTemplate as any).app.pipelines.useConversion3dBasic.nvidiaCadConverter
+                .instanceTypes
+        );
+        expect([...Config.RESTRICTED_PARTITION_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES]).toEqual(
+            (eusovereignTemplate as any).app.pipelines.useConversion3dBasic.nvidiaCadConverter
+                .instanceTypes
+        );
+        expect(Config.defaultNvidiaCadConverterInstanceTypes(undefined)).toEqual([
+            ...Config.DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES,
+        ]);
+    });
+
+    test("a list the config names is kept as written in every partition", () => {
+        for (const partition of ["aws", "aws-us-gov", "aws-eusc"]) {
+            const config = {
+                ...appWith({ nvidiaCadConverter: { instanceTypes: ["g5.8xlarge"] } }),
+                env: { partition },
+            };
+            resolve(config);
+            expect(
+                config.app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes
+            ).toEqual(["g5.8xlarge"]);
+        }
+    });
+
     test("null counts as absent, for the block and for each key", () => {
         const config = appWith(
             {
@@ -240,14 +294,57 @@ describe("the shipped config files and the ConfigBuilder", () => {
     test.each([
         ["GovCloud", govcloudTemplate],
         ["EU Sovereign", eusovereignTemplate],
-    ])("the %s template lists only 4xlarge and larger instance types", (_name, file: any) => {
+    ])("the %s template lists only g6 4xlarge and larger instance types", (_name, file: any) => {
+        // AWS GovCloud (US-West) offers no G5 instance type in any Availability Zone, and no source shows
+        // G5 in the EU Sovereign Cloud; G6 2xlarge to 16xlarge is offered in every GovCloud (US-West) AZ.
         const types: string[] =
             file.app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes;
-        expect(types.length).toBeGreaterThan(0);
-        for (const type of types) {
-            expect(type).toMatch(/^g[56]\.(4|8|16)xlarge$/);
-        }
+        expect(types).toEqual(["g6.4xlarge", "g6.8xlarge", "g6.16xlarge"]);
     });
+
+    test.each([
+        ["GovCloud", govcloudTemplate],
+        ["EU Sovereign", eusovereignTemplate],
+    ])(
+        "the %s template list passes the converter's checks with the converter on",
+        (_name, file: any) => {
+            const config = JSON.parse(JSON.stringify(file));
+            const block = config.app.pipelines.useConversion3dBasic;
+            block.batchTier.enabled = true;
+            block.nvidiaCadConverter.enabled = true;
+            const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+            try {
+                expect(() => resolve(config)).not.toThrow();
+                expect(warn).not.toHaveBeenCalled();
+            } finally {
+                warn.mockRestore();
+            }
+            expect(block.nvidiaCadConverter.instanceTypes).toEqual([
+                "g6.4xlarge",
+                "g6.8xlarge",
+                "g6.16xlarge",
+            ]);
+        }
+    );
+
+    test.each(["govcloud", "eusovereign"] as const)(
+        "the %s ConfigBuilder preset lists the same g6 instance types as its template",
+        (profile) => {
+            const cfg: any = makeDefaultConfig(profile);
+            const block = cfg.app.pipelines.useConversion3dBasic;
+            expect(block.nvidiaCadConverter.instanceTypes).toEqual([
+                "g6.4xlarge",
+                "g6.8xlarge",
+                "g6.16xlarge",
+            ]);
+            block.batchTier.enabled = true;
+            block.nvidiaCadConverter.enabled = true;
+            const fired = evaluateRules(cfg)
+                .map((rule: any) => rule.id)
+                .filter((id: string) => id.startsWith("conversion-3dbasic-native-cad"));
+            expect(fired).toEqual([]);
+        }
+    );
 
     test.each(["commercial", "govcloud", "eusovereign"] as const)(
         "the %s ConfigBuilder preset keeps the converter off",

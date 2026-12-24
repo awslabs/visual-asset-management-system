@@ -59,6 +59,12 @@ ignore:
     - { vulnerability: CVE-2026-111182, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1893" }
     - { vulnerability: CVE-2026-111186, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4404; reviewBy 2027-01-15; #1893" }
     - { vulnerability: CVE-2026-120506, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4406; reviewBy 2027-01-15; #1893" }
+    # The same three advisories under their GitHub ids, which grype reports as separate matches. Each rule
+    #   below has its CVE twin's scope, allowlist entry, reason and review date: GHSA-8w9h-qcf8-jg86 is
+    #   CVE-2026-111182, GHSA-gxwc-9pfr-x84p is CVE-2026-111186 and GHSA-x24x-6cph-g679 is CVE-2026-120506.
+    - { vulnerability: GHSA-8w9h-qcf8-jg86, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1893" }
+    - { vulnerability: GHSA-gxwc-9pfr-x84p, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4404; reviewBy 2027-01-15; #1893" }
+    - { vulnerability: GHSA-x24x-6cph-g679, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4406; reviewBy 2027-01-15; #1893" }
 
     # torch 2.7.1+cu128 (1 High)
     # reason: torch 2.7.1 is the version the Blender agent image installs today. #1726 locks the
@@ -87,6 +93,15 @@ ignore:
     #   entry is removed with it.
     # reviewBy: 2027-02-28. Tracking: #1726, #1874.
     - { vulnerability: GHSA-5rjg-fvgr-3xxf, package: { name: setuptools, version: "78.1.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2025-49; reviewBy 2027-02-28; #1726 #1874" }
+
+    # transformers 4.57.6
+    # reason: transformers is held at 4.57.6 in the Hunyuan3D-2 image because the tencent/Hunyuan3D-2
+    #   checkpoint needs the transformers 4 key layout. The advisory (GHSA-p9cj-vqc4-6qf6) affects only
+    #   the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move to
+    #   transformers 5. Hunyuan3D-2 is off by default. #1874 tracks the dependency moves for the
+    #   Hunyuan3D-2 image; this entry is removed with the move to transformers 5.
+    # reviewBy: 2027-02-28. Tracking: #1874.
+    - { vulnerability: GHSA-p9cj-vqc4-6qf6, package: { name: transformers, version: "4.57.6", location: "/backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d/uv.lock" }, reason: "python-audit-allowlist CVE-2026-145808; reviewBy 2027-02-28; #1874" }
 
     # transformers 4.57.6 (4 High)
     # reason: transformers is held at 4.57.6 in the Hunyuan3D-2 image because the tencent/Hunyuan3D-2
@@ -276,6 +291,9 @@ ignore:
     #   entry is removed when the image moves to a fixed release.
     # reviewBy: 2027-01-15. Tracking: #1909.
     - { vulnerability: CVE-2026-111182, package: { name: orjson, version: "3.10.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1909" }
+    # The same advisory under its GitHub id, GHSA-8w9h-qcf8-jg86 (CVE-2026-111182), which grype reports as a
+    #   separate match. The rule below has its CVE twin's scope, allowlist entry, reason and review date.
+    - { vulnerability: GHSA-8w9h-qcf8-jg86, package: { name: orjson, version: "3.10.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1909" }
 
     # pymongo 4.6.3 (2 High)
     # reason: pymongo 4.6.3 is the version the SAM 3D image's lock holds: the resolution of the image's
@@ -406,6 +424,14 @@ ignore:
     # reviewBy: 2027-02-28. Tracking: #1726, #1909.
     - { vulnerability: GHSA-53q9-r3pm-6pq6, package: { name: torch, version: 2.5.1+cu121, location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2025-41; reviewBy 2027-02-28; #1726 #1909" }
 
+    # transformers 4.39.3
+    # reason: transformers 4.39.3 is the version the SAM 3D image installs today. The advisory
+    #   (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the
+    #   fix (5.25.0) needs the move to transformers 5. SAM 3D is off by default. #1909 tracks the version
+    #   bumps for the SAM 3D image; this entry is removed with it.
+    # reviewBy: 2027-02-28. Tracking: #1909.
+    - { vulnerability: GHSA-p9cj-vqc4-6qf6, package: { name: transformers, version: "4.39.3", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist CVE-2026-145808; reviewBy 2027-02-28; #1909" }
+
     # transformers 4.39.3 (3 High)
     # reason: transformers 4.39.3 is the version the SAM 3D image's lock holds: the resolution of the
     #   image's inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there
@@ -465,6 +491,14 @@ ignore:
     - { vulnerability: GHSA-7wx4-6vff-v64p, package: { name: diffusers, version: "0.36.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/stable3dgen/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2446; reviewBy 2027-02-28; #1726 #1863" }
     - { vulnerability: GHSA-98h9-4798-4q5v, package: { name: diffusers, version: "0.36.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/stable3dgen/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-40; reviewBy 2027-02-28; #1726 #1863" }
 
+    # transformers 4.46.3
+    # reason: transformers 4.46.3 is the version the Stable3DGen image installs today. The advisory
+    #   (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the
+    #   fix (5.25.0) needs the move to transformers 5. Stable3DGen is off by default. #1863 tracks the
+    #   version bumps for the Stable3DGen image; this entry is removed with it.
+    # reviewBy: 2027-02-28. Tracking: #1863.
+    - { vulnerability: GHSA-p9cj-vqc4-6qf6, package: { name: transformers, version: "4.46.3", location: "/backendPipelines/genAi/imageTo3d/container/locks/stable3dgen/uv.lock" }, reason: "python-audit-allowlist CVE-2026-145808; reviewBy 2027-02-28; #1863" }
+
     # transformers 4.46.3 (6 High)
     # reason: transformers 4.46.3 is the version the Stable3DGen image installs today. #1726 locks the
     #   installed set exactly as built, so a rebuild ships the same code and the fix (newest listed: 5.5.0)
@@ -521,6 +555,14 @@ ignore:
     #   entry is removed with it.
     # reviewBy: 2027-02-28. Tracking: #1726, #1873.
     - { vulnerability: GHSA-5rjg-fvgr-3xxf, package: { name: setuptools, version: "78.1.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/step1x3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2025-49; reviewBy 2027-02-28; #1726 #1873" }
+
+    # transformers 4.48.0
+    # reason: transformers 4.48.0 is the version the Step1X-3D image installs today. The advisory
+    #   (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the
+    #   fix (5.25.0) needs the move to transformers 5. Step1X-3D is off by default. #1873 tracks the
+    #   version bumps for the Step1X-3D image; this entry is removed with it.
+    # reviewBy: 2027-02-28. Tracking: #1873.
+    - { vulnerability: GHSA-p9cj-vqc4-6qf6, package: { name: transformers, version: "4.48.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/step1x3d/uv.lock" }, reason: "python-audit-allowlist CVE-2026-145808; reviewBy 2027-02-28; #1873" }
 
     # transformers 4.48.0 (1 High)
     # reason: transformers 4.48.0 is the version the Step1X-3D image installs today. #1726 locks the
@@ -652,6 +694,14 @@ ignore:
     # reviewBy: 2027-02-28. Tracking: #1726, #1892.
     - { vulnerability: GHSA-63cw-57p8-fm3p, package: { name: torch, version: 2.6.0+cu124, location: "/backendPipelines/genAi/imageTo3d/container/locks/trellis2/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-1856/PYSEC-2026-2286; reviewBy 2027-02-28; #1726 #1892" }
 
+    # transformers 4.56.2
+    # reason: transformers 4.56.2 is the version the TRELLIS.2 image installs today. The advisory
+    #   (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve` command, which VAMS does not run; the
+    #   fix (5.25.0) needs the move to transformers 5. TRELLIS.2 is off by default. #1892 tracks the
+    #   version bumps for the TRELLIS.2 image; this entry is removed with it.
+    # reviewBy: 2027-02-28. Tracking: #1892.
+    - { vulnerability: GHSA-p9cj-vqc4-6qf6, package: { name: transformers, version: "4.56.2", location: "/backendPipelines/genAi/imageTo3d/container/locks/trellis2/uv.lock" }, reason: "python-audit-allowlist CVE-2026-145808; reviewBy 2027-02-28; #1892" }
+
     # transformers 4.56.2 (1 High)
     # reason: transformers 4.56.2 is the version the TRELLIS.2 image installs today. #1726 locks the
     #   installed set exactly as built, so a rebuild ships the same code and no fixed version is listed. The
@@ -707,6 +757,15 @@ ignore:
     #   removed with it.
     # reviewBy: 2027-02-28. Tracking: #1726, #1864.
     - { vulnerability: GHSA-5rjg-fvgr-3xxf, package: { name: setuptools, version: "78.1.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/triposr/uv.lock" }, reason: "python-audit-allowlist PYSEC-2025-49; reviewBy 2027-02-28; #1726 #1864" }
+
+    # transformers 4.35.0
+    # reason: transformers 4.35.0 is the version the TripoSR image installs today; TripoSR's
+    #   requirements.txt pins transformers==4.35.0 exactly. The advisory (GHSA-p9cj-vqc4-6qf6) affects
+    #   only the `transformers serve` command, which VAMS does not run; the fix (5.25.0) needs the move
+    #   to transformers 5. TripoSR is off by default. #1864 tracks the version bumps for the TripoSR
+    #   image; this entry is removed with it.
+    # reviewBy: 2027-02-28. Tracking: #1864.
+    - { vulnerability: GHSA-p9cj-vqc4-6qf6, package: { name: transformers, version: "4.35.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/triposr/uv.lock" }, reason: "python-audit-allowlist CVE-2026-145808; reviewBy 2027-02-28; #1864" }
 
     # transformers 4.35.0 (1 Critical, 7 High)
     # reason: transformers 4.35.0 is the version the TripoSR image installs today. #1726 locks the
@@ -818,6 +877,15 @@ ignore:
     #   commit and a Python 3.11+ base); the entry is removed with that change.
     # reviewBy: 2027-02-28. Tracking: #1816.
     - { vulnerability: GHSA-63cw-57p8-fm3p, package: { name: torch, version: "2.8.0", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-1856/PYSEC-2026-2286; reviewBy 2027-02-28; #1816" }
+
+    # transformers 4.51.3
+    # reason: transformers is held at 4.51.3 because the GR00T model code imports names that transformers
+    #   4.52 and later removed. The advisory (GHSA-p9cj-vqc4-6qf6) affects only the `transformers serve`
+    #   command, which VAMS does not run; the fix (5.25.0) needs the move to transformers 5. Tracked in
+    #   #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is
+    #   removed with that change.
+    # reviewBy: 2027-02-28. Tracking: #1816.
+    - { vulnerability: GHSA-p9cj-vqc4-6qf6, package: { name: transformers, version: "4.51.3", location: "/backendPipelines/genAi/nvidia/gr00t/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-145808; reviewBy 2027-02-28; #1816" }
 
     # transformers 4.51.3 (1 High)
     # reason: transformers is held at 4.51.3 because the GR00T model code imports names that

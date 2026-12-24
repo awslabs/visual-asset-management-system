@@ -6,16 +6,16 @@ Before deploying Visual Asset Management System (VAMS), ensure that your develop
 
 The following software must be installed on the machine used to build and deploy VAMS.
 
-| Software                   | Minimum version                    | Purpose                                                                                                            |
-| -------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Python                     | 3.12                               | AWS Lambda runtime, backend dependencies                                                                           |
-| Docker                     | Latest stable                      | Container builds for AWS Lambda layers and pipelines                                                               |
-| Git                        | Latest stable                      | Cloning the repository; the frontend install also clones the viewer repositories listed under Network requirements |
-| Node.js                    | 22.0.0 (`web/.nvmrc` pins 22.22.3) | Frontend build tooling, AWS CDK CLI                                                                                |
-| npm                        | 11.10.0 (npm 11 only, not npm 12)  | Package management for frontend and infrastructure. Node.js 22 bundles npm 10; install npm 11 separately           |
-| Node Version Manager (nvm) | Latest stable                      | Ensures the correct Node.js version is active                                                                      |
-| AWS CLI                    | v2 (latest)                        | AWS account authentication and resource management                                                                 |
-| AWS CDK CLI                | Pinned in `infra/package.json`     | Infrastructure-as-code deployment; run it as `npx cdk` from `infra/` so the pinned version is used                 |
+| Software                   | Minimum version                     | Purpose                                                                                                            |
+| -------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Python                     | 3.12                                | AWS Lambda runtime, backend dependencies                                                                           |
+| Docker                     | Latest stable                       | Container builds for AWS Lambda layers and pipelines                                                               |
+| Git                        | Latest stable                       | Cloning the repository; the frontend install also clones the viewer repositories listed under Network requirements |
+| Node.js                    | 22.12.0 (`web/.nvmrc` pins 22.22.3) | Frontend build tooling, AWS CDK CLI                                                                                |
+| npm                        | 11.10.0 (npm 11 only, not npm 12)   | Package management for frontend and infrastructure. Node.js 22 bundles npm 10; install npm 11 separately           |
+| Node Version Manager (nvm) | Latest stable                       | Ensures the correct Node.js version is active                                                                      |
+| AWS CLI                    | v2 (latest)                         | AWS account authentication and resource management                                                                 |
+| AWS CDK CLI                | Pinned in `infra/package.json`      | Infrastructure-as-code deployment; run it as `npx cdk` from `infra/` so the pinned version is used                 |
 
 :::tip[Verify installed versions]
 Run the following commands to confirm your tools are at the required versions:
@@ -24,7 +24,7 @@ Run the following commands to confirm your tools are at the required versions:
 python --version   # 3.12+
 docker --version
 git --version
-node --version     # v22.0.0 or later; `nvm use` in the web/ directory selects v22.22.3
+node --version     # v22.12.0 or later; `nvm use` in the web/ directory selects v22.22.3
 npm --version      # 11.10.0 or later, below 12
 nvm --version
 aws --version      # aws-cli/2.x
@@ -180,7 +180,7 @@ The build machine requires outbound internet access to download dependencies fro
 | Docker Hub / Amazon ECR Public                                                 | HTTPS        | Base container images for pipeline container builds (for example `nvidia/cuda`, `mambaorg/micromamba`)                                                                                                                                                                                                                                                                                                                          |
 | NVIDIA NGC (`nvcr.io`)                                                         | HTTPS        | Base image of the Isaac Lab training container                                                                                                                                                                                                                                                                                                                                                                                  |
 | Linux package mirrors (the base image's Ubuntu or Debian archives)             | HTTPS / HTTP | `apt-get` packages in every pipeline container build                                                                                                                                                                                                                                                                                                                                                                            |
-| Ubuntu snapshot archive (`snapshot.ubuntu.com`)                                | HTTPS        | The pinned glibc security update in the Isaac Lab training and GR00T container builds, read from one dated snapshot                                                                                                                                                                                                                                                                                                             |
+| Ubuntu snapshot archive (`snapshot.ubuntu.com`)                                | HTTPS        | The pinned security updates in the Isaac Lab training (glibc and shadow) and GR00T (glibc) container builds, read from dated snapshots                                                                                                                                                                                                                                                                                          |
 | Amazon Linux 2023 repository (`cdn.amazonlinux.com`)                           | HTTPS        | `dnf` packages in the Lambda container images (3D Basic Conversion, and the SYSTEM GenAI metadata 3D render, Blender and media images), including the upgrades from a named Amazon Linux release                                                                                                                                                                                                                                |
 | AWS CLI (`awscli.amazonaws.com`)                                               | HTTPS        | The AWS CLI installer in the NVIDIA and Image to 3D containers                                                                                                                                                                                                                                                                                                                                                                  |
 | Hugging Face (`huggingface.co`, `*.cdn.hf.co`)                                 | HTTPS        | Model code and weights the Image to 3D containers download at build time, and the fallback source of the SAM 2.1 checkpoint in the Gaussian Splatting container. A file download redirects to a regional CDN host under `cdn.hf.co` (for example `us.aws.cdn.hf.co`)                                                                                                                                                            |

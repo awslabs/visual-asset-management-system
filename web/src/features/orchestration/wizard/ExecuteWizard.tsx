@@ -27,6 +27,7 @@ import {
     useAllPipelines,
     useExecuteWorkflow,
     usePrefetchPipelineTemplates,
+    usePipelineTemplateOverrides,
 } from "../api/queries";
 import { resolvePipelineParams } from "./resolveTemplate";
 import { LAUNCH_OUTCOME_UNKNOWN_MESSAGE } from "../api/executions";
@@ -91,7 +92,7 @@ type InputFileFilters = { allow?: string[]; exclude?: string[] };
 // The effective-config merge lives in the pure resolveRestrictions module (a component module is the
 // wrong home for it: mocking this file in a test would strip the function out from under other
 // importers). Re-exported here because existing callers import it from the wizard.
-import { resolveEffectivePipelineConfig } from "./resolveRestrictions";
+import { resolveEffectivePipelineConfig, resolveStepConfig } from "./resolveRestrictions";
 
 export { resolveEffectivePipelineConfig };
 
@@ -291,6 +292,15 @@ export interface PipelineInputConstraints {
     /** False while this step requires a template that has not been chosen yet, so its overrides may
      *  still narrow the resolution. */
     templateKnown?: boolean;
+    /** The `overrides` of every template of the pipeline, used while the template is not yet known,
+     *  so a file one of them would accept is not reported as excluded before it is chosen. */
+    candidateTemplateOverrides?: Array<Record<string, any>>;
+    /** True while the pipeline's template list has not been read and the template is not chosen, so a
+     *  filter refusal would only be the pipeline's own rules and is not raised (the check is repeated
+     *  once the lists are in, and the server's check at launch is unchanged). */
+    filtersPending?: boolean;
+    /** Name of the chosen template, so a refusal names it. */
+    templateLabel?: string;
 }
 
 /**
@@ -353,19 +363,30 @@ export function validateInputSelection(
     // as the first step — it writes outputs a later step can read. A later step's own assetScope is
     // still judged against the selected entries that reach it, and a single-file later step is
     // refused when two or more selected files already pass its filters.
-    pipelineConstraints.forEach(({ label, systemConfig, templateOverrides }, position) => {
-        const effective = resolveEffectivePipelineConfig(systemConfig, templateOverrides);
+    pipelineConstraints.forEach((constraint, position) => {
+        const { label } = constraint;
+        const effective = resolveStepConfig(constraint);
+        const pendingFilters = !!constraint.filtersPending;
         const arity = effective.inputFileArity || "one";
         // A 'none' pipeline never consumes files, whatever the workflow selected.
         if (arity === "none") return;
 
-        const pipelineInputs = applyInputFileFilters(workflowInputs, effective.inputFileFilters);
+        const pipelineInputs = applyInputFileFilters(
+            workflowInputs,
+            pendingFilters ? undefined : effective.inputFileFilters
+        );
         if (position > 0) {
             errors.push(...scopeErrors(effective.assetScope, pipelineInputs, label, true));
             // The one later-step arity failure the selection already proves: two or more selected
             // files passing a single-file step's filters. Earlier steps' outputs only add entries or
             // replace one at the same path, so the step is certain to receive them all.
-            if (arity === "one") {
+            // While this step's template is not chosen, its filters are the union over its templates,
+            // which can admit files that no single template admits together: the count is judged once
+            // the template is chosen.
+            const unionOfTemplates =
+                constraint.templateKnown === false &&
+                !!constraint.candidateTemplateOverrides?.length;
+            if (arity === "one" && !unionOfTemplates && !pendingFilters) {
                 const reaching = laterStepSelectionEntries(
                     workflowInputs,
                     effective.inputFileFilters
@@ -381,8 +402,26 @@ export function validateInputSelection(
             return;
         }
         if (workflowInputs.length > 0 && pipelineInputs.length === 0) {
+            const withTemplate = constraint.templateLabel
+                ? ` with the template "${constraint.templateLabel}"`
+                : "";
+            const example = constraint.templateLabel
+                ? ` (for example ${
+                      workflowInputs[0]?.relativeFileKey || inputs[0]?.relativeFileKey
+                  })`
+                : "";
+            // D5: the validator text is generic. A DWG, DXF or Revit file has one reader, behind a
+            // deployment switch, so name it. This is a hint on a refusal; the API decides and enforces.
+            const autoCadHint = workflowInputs.some((entry) =>
+                /\.(dwg|dxf|rvt)$/i.test(entry.relativeFileKey || "")
+            )
+                ? " In a 3D Basic Conversion pipeline, DWG, DXF and Revit files are read only by the " +
+                  "AutoCAD and Revit to USD template, and only when an administrator has set " +
+                  "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled and " +
+                  "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enableAutoCadRevitInput to true."
+                : "";
             errors.push(
-                `${label} requires input files but its input-file filters exclude all selected inputs.`
+                `${label}${withTemplate} requires input files but its input-file filters exclude all selected inputs${example}.${autoCadHint}`
             );
             return;
         }
@@ -601,6 +640,9 @@ export const ExecuteWizardBody: React.FC<ExecuteWizardBodyProps> = ({
         [effectiveWorkflow.specifiedPipelines, pipelineData, databaseId]
     );
     usePrefetchPipelineTemplates(templatePrefetchTargets);
+    // The overrides of every template of each pipeline (the prefetch's own cache entries), so the Inputs
+    // step, which comes before the template step, offers a file any of them would accept.
+    const templateOverridesByPipeline = usePipelineTemplateOverrides(templatePrefetchTargets);
 
     // When the workflow allows output override and the selected inputs span more than one asset,
     // the output asset cannot be inferred from a single input asset, so it must be chosen explicitly
@@ -661,9 +703,20 @@ export const ExecuteWizardBody: React.FC<ExecuteWizardBodyProps> = ({
                     templateKnown:
                         !pipeline?.systemConfig?.requireTemplate ||
                         !!pipelineData[compositeKey]?.templateId,
+                    candidateTemplateOverrides:
+                        templateOverridesByPipeline[compositeKey] ?? undefined,
+                    templateLabel:
+                        pipelineData[compositeKey]?.templateName ||
+                        pipelineData[compositeKey]?.templateId,
                 };
             }),
-        [effectiveWorkflow.specifiedPipelines, pipelines, pipelineData, databaseId]
+        [
+            effectiveWorkflow.specifiedPipelines,
+            pipelines,
+            pipelineData,
+            databaseId,
+            templateOverridesByPipeline,
+        ]
     );
 
     // A disabled or archived workflow cannot run whatever is selected. The Inputs step is then its
@@ -707,6 +760,7 @@ export const ExecuteWizardBody: React.FC<ExecuteWizardBodyProps> = ({
                     systemConfig: c.systemConfig,
                     templateOverrides: c.templateOverrides,
                     templateKnown: c.templateKnown,
+                    candidateTemplateOverrides: c.candidateTemplateOverrides,
                 }))
             ),
         [effectiveWorkflow.systemConfig, pipelineInputConstraints]

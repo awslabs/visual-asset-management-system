@@ -30,9 +30,13 @@ _FORMATS_WITHOUT_A_LOADER = (".xaml", ".3dxml")
 # cascadio (opt-in); neither is written.
 _LOADS_BUT_DOES_NOT_EXPORT = (".xyz", ".usd", ".fbx", ".step", ".stp")
 
-# The seven templates the bundle ships: the five original ids (extended in place) and two grouped ones.
+# The seven mesh templates the bundle ships: the five original ids (extended in place) and two grouped ones.
 _TEMPLATE_IDS = {"convert-to-glb", "convert-to-gltf", "convert-to-obj", "convert-to-ply", "convert-to-stl",
                  "convert-to-usd", "convert-to-interchange"}
+# The CAD templates: native CAD (nvidiaCadConverter.enabled) and AutoCAD and Revit (nvidiaCadConverter.enabled and
+# nvidiaCadConverter.enableAutoCadRevitInput). Each is registered only with its switches on, has its own checks in
+# ``test_3dbasic_cad_templates.py``, and is not one of the mesh templates these checks describe.
+_CAD_TEMPLATE_IDS = {"convert-native-cad-to-usd", "convert-autocad-revit-to-usd"}
 
 
 def _declared_formats(name):
@@ -92,7 +96,8 @@ def _load(*relative_parts):
 def _template_files():
     """The bundle's template files. Only the top level is registered — the registration construct's
     schemaHash does not read a subdirectory — so only the top level is checked."""
-    return sorted(name for name in os.listdir(_TEMPLATES_ROOT) if name.endswith(".json"))
+    return sorted(name for name in os.listdir(_TEMPLATES_ROOT)
+                  if name.endswith(".json") and name[:-5] not in _CAD_TEMPLATE_IDS)
 
 
 @pytest.mark.unit
@@ -136,7 +141,9 @@ class Test3dBasicBundle:
         assert named, pipeline["description"]
         assert named <= allowed, sorted(named - allowed)
 
-    def test_the_templates_are_the_seven_planned_ones(self):
+    def test_the_templates_are_the_seven_planned_ones_and_the_cad_template(self):
+        every = {name[:-5] for name in os.listdir(_TEMPLATES_ROOT) if name.endswith(".json")}
+        assert every == _TEMPLATE_IDS | _CAD_TEMPLATE_IDS
         assert {name[:-5] for name in _template_files()} == _TEMPLATE_IDS
         for name in _template_files():
             assert _load("templates", name)["templateId"] == name[:-5], name
@@ -221,8 +228,9 @@ class Test3dBasicBundle:
             tags = {entry["tagKey"] for entry in _load("templates", name)["tagSchema"]}
             assert tags == {"SOURCE_UNITS", "SOURCE_UP_AXIS", "REFERENCE_HANDLING", "MISSING_REFERENCES"}, (name, tags)
 
-    def test_no_template_carries_input_filter_overrides(self):
-        # An override replaces the pipeline's whole filter list, so it would have to restate it.
+    def test_no_mesh_template_carries_input_filter_overrides(self):
+        # An override replaces the pipeline's whole filter list, so it would have to restate it. Only the
+        # native CAD template carries one, because it is the one that must NOT accept the mesh list.
         for name in _template_files():
             assert "overrides" not in _load("templates", name), name
 
