@@ -102,6 +102,8 @@ OUTPUT_ROWS_TRUNCATED_NOTE = (
 # Read timeout of the synchronous cross-calls (file completion, metadata service): above the 900 s
 # (15 minute) timeout of the invoked functions, so a call is never abandoned while it still runs.
 CROSS_CALL_READ_TIMEOUT_SECONDS = 910
+# Connect timeout of the same calls. It also bounds which closed connections are sent again: only an
+# attempt that failed within this many seconds (_invoke_request_response), so changing it moves that window.
 CROSS_CALL_CONNECT_TIMEOUT_SECONDS = 10
 # Attempts of a synchronous cross-call that Lambda throttled (refused before the function ran) or whose
 # connection failed (CONNECTION_ERRORS), and the base of the jittered backoff between them
@@ -381,9 +383,13 @@ def _invoke_request_response(function_name, payload):
                 raise
             error, reason = e, "was throttled"
         except CONNECTION_ERRORS as e:
-            if (isinstance(e, ConnectionClosedError)
-                    and _monotonic() - started > CROSS_CALL_CONNECT_TIMEOUT_SECONDS):
-                raise
+            if isinstance(e, ConnectionClosedError):
+                elapsed = _monotonic() - started
+                if elapsed > CROSS_CALL_CONNECT_TIMEOUT_SECONDS:
+                    logger.warning(f"Invoke of {function_name} failed on its connection (ConnectionClosedError) "
+                                   f"after {elapsed:.1f} s, over {CROSS_CALL_CONNECT_TIMEOUT_SECONDS} s; not "
+                                   f"sending it again (attempt {attempt + 1} of {CROSS_CALL_ATTEMPTS})")
+                    raise
             error, reason = e, f"failed on its connection ({type(e).__name__})"
         delay = _cross_call_delay(attempt)
         if attempt == CROSS_CALL_ATTEMPTS - 1 or not _cross_call_time_allows(delay):

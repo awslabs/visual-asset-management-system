@@ -284,14 +284,24 @@ class TestAConnectionFailureIsRetried:
                 result = e
         return result, invoke_client.invoke.call_count
 
-    def test_a_connection_closed_after_a_long_attempt_is_not_sent_again(self):
+    @pytest.mark.parametrize("over", [0.001, 1.0])
+    def test_a_connection_closed_after_a_long_attempt_is_not_sent_again(self, over):
         # A delivered call that ran a while: a repeat of the completion could wait for the first call's
-        # result past the step's time, so the failure stands.
-        result, calls = self._run_with_clock(
-            [ConnectionClosedError(endpoint_url="x"), {"Payload": "ok"}],
-            [0.0, po.CROSS_CALL_CONNECT_TIMEOUT_SECONDS + 1])
+        # result past the step's time, so the failure stands, and the log says why.
+        with patch.object(po.logger, "warning") as warning:
+            result, calls = self._run_with_clock(
+                [ConnectionClosedError(endpoint_url="x"), {"Payload": "ok"}],
+                [0.0, po.CROSS_CALL_CONNECT_TIMEOUT_SECONDS + over])
         assert isinstance(result, ConnectionClosedError)
         assert calls == 1
+        assert "not sending it again" in warning.call_args.args[0]
+
+    def test_a_connection_closed_at_the_bound_is_still_sent_again(self):
+        result, calls = self._run_with_clock(
+            [ConnectionClosedError(endpoint_url="x"), {"Payload": "ok"}],
+            [0.0, float(po.CROSS_CALL_CONNECT_TIMEOUT_SECONDS), 11.0])
+        assert result == {"Payload": "ok"}
+        assert calls == 2
 
     def test_a_fast_connection_drop_is_sent_again(self):
         result, calls = self._run_with_clock(
