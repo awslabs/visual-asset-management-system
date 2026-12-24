@@ -658,3 +658,63 @@ class TestHandler:
             response = self._run(env, {"Records": [record]}, [_row()])
         assert len(env.bodies) == 1
         assert json.loads(response["body"])["workflowsLaunched"] == 1
+
+
+def _raw_answer(status, body):
+    payload = json.dumps({"statusCode": status, "body": json.dumps(body)}).encode("utf-8")
+    return {"Payload": io.BytesIO(payload)}
+
+
+@pytest.mark.unit
+class TestStructuredRefusalText:
+    """W7-D1: a refusal whose body is structured reaches the dead-letter descriptor and the log readable."""
+
+    def test_a_structured_validation_refusal_is_dead_lettered_with_its_text(self, tables):
+        _land(tables[1], 2)
+        body = {"message": {"executionValidationErrors": [
+            "Pipeline 'db1:pipe1' is disabled and cannot run in this workflow."]}}
+        with _Env(tables, answers=[_raw_answer(400, body)]) as env, \
+             patch.object(wd.logger, "warning") as warn:
+            assert wd._dispatch_upload_session(_detail(done=2), [_row()]) == (0, False)
+        extra = env.sent.call_args.kwargs["extra"]
+        assert "is disabled and cannot run in this workflow" in extra["refusalMessage"]
+        assert "db1:pipe1" not in extra["refusalMessage"]
+        logged = " ".join(str(c.args[0]) for c in warn.call_args_list)
+        assert "is disabled and cannot run in this workflow" in logged and "db1:pipe1" not in logged
+
+    def test_a_template_refusal_is_dead_lettered_with_its_text(self, tables):
+        _land(tables[1], 2)
+        body = {"message": {"templateResolutionErrors": ["pipeline 'db1:pipe1': option 'x' is not allowed"]}}
+        with _Env(tables, answers=[_raw_answer(400, body)]) as env:
+            wd._dispatch_upload_session(_detail(done=2), [_row()])
+        text = env.sent.call_args.kwargs["extra"]["refusalMessage"]
+        assert "option 'x' is not allowed" in text and "db1:pipe1" not in text
+
+    def test_error_and_errors_fields_are_read_and_the_text_is_capped_and_masked(self):
+        assert wd._refusal_text(_json_inner({"error": "bad input"})) == "bad input"
+        assert wd._refusal_text(_json_inner({"errors": ["a", "b"]})) == "a; b"
+        assert wd._refusal_text(_json_inner({"message": "see https://x.example/k?sig=1 now"})) == "see <url> now"
+        assert len(wd._refusal_text(_json_inner({"message": "x" * 5000}))) == 512
+        assert wd._refusal_text({"body": "not json"}) == "" and wd._refusal_text({"body": "[1]"}) == ""
+
+
+def _json_inner(body):
+    return {"statusCode": 400, "body": json.dumps(body)}
+
+
+@pytest.mark.unit
+class TestLaunchLogNamesTheTrigger:
+    """W7-L1: the launch log line names the real trigger type."""
+
+    def test_an_upload_session_launch_is_not_logged_as_file_upload(self):
+        with patch.object(wd.ewi, "invoke_execute_workflow", lambda *a: _answer()), \
+             patch.object(wd.logger, "info") as info:
+            assert wd._invoke_execute("db", "wf", {"triggerType": "uploadSession"}) is True
+        logged = " ".join(str(c.args[0]) for c in info.call_args_list)
+        assert "uploadSession trigger launched" in logged and "fileUpload" not in logged
+
+    def test_a_file_upload_launch_still_says_file_upload(self):
+        with patch.object(wd.ewi, "invoke_execute_workflow", lambda *a: _answer()), \
+             patch.object(wd.logger, "info") as info:
+            wd._invoke_execute("db", "wf", {"triggerType": "fileUpload"})
+        assert "fileUpload trigger launched" in " ".join(str(c.args[0]) for c in info.call_args_list)

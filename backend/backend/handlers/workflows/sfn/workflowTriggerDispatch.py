@@ -22,6 +22,7 @@ at most twice (`common/workflows/executeWorkflowInvoke.py`), so the upload's wor
 import json
 import os
 import random
+import re
 from datetime import datetime, timezone
 
 import boto3
@@ -337,6 +338,7 @@ def _invoke_execute(workflow_database_id, workflow_id, body, defer_count=0, outc
     call may have started the execution (a timeout or error before an answer, no answer body, a 5xx), so the
     caller keeps the claim, and `deadLettered: True` when a permanent refusal (a 4xx but 429) was moved to the
     dead-letter queue with its reason (session launches only)."""
+    trigger_label = _trigger_label(body)
     try:
         invoke_event = {
             "requestContext": {
@@ -362,7 +364,7 @@ def _invoke_execute(workflow_database_id, workflow_id, body, defer_count=0, outc
         inner = json.loads(payload.read().decode("utf-8"))
         status_code = inner.get("statusCode", 500)
         if status_code == 200:
-            logger.info(f"fileUpload trigger launched workflow {workflow_database_id}:{workflow_id}")
+            logger.info(f"{trigger_label} trigger launched workflow {workflow_database_id}:{workflow_id}")
             _counters.add(dm.LAUNCHES_STARTED)
             return True
         if status_code == 429 and _is_queue_full(inner):
@@ -382,7 +384,7 @@ def _invoke_execute(workflow_database_id, workflow_id, body, defer_count=0, outc
             return False
         if conflict:
             logger.info(
-                f"fileUpload trigger for workflow {workflow_database_id}:{workflow_id} skipped: "
+                f"{trigger_label} trigger for workflow {workflow_database_id}:{workflow_id} skipped: "
                 f"{conflict}")
             _counters.add(dm.LAUNCHES_LOCK_REFUSED)
             return False
@@ -390,10 +392,12 @@ def _invoke_execute(workflow_database_id, workflow_id, body, defer_count=0, outc
         # date (or no longer exists). executeWorkflow records a redeploy refusal as a SKIPPED
         # execution carrying the reason when it can, so it shows in the executions lists; the next
         # upload retries the redeploy.
+        refusal = _refusal_text(inner)
         logger.warning(
-            f"fileUpload trigger for workflow {workflow_database_id}:{workflow_id} returned "
+            f"{trigger_label} trigger for workflow {workflow_database_id}:{workflow_id} returned "
             f"status {status_code}" + (" (a skipped execution is recorded when possible)"
-                                       if status_code == 409 else ""))
+                                       if status_code == 409 else "")
+            + (f": {refusal}" if refusal else ""))
         if outcome is not None:
             if 400 <= status_code < 500 and status_code != 429 and defer_on_lock:
                 # A refusal that no retry changes (disabled workflow, invalid input, no permission): the
@@ -407,7 +411,7 @@ def _invoke_execute(workflow_database_id, workflow_id, body, defer_count=0, outc
         _counters.add(dm.LAUNCHES_FAILED)
         return False
     except Exception as e:
-        logger.exception(f"Error launching fileUpload trigger workflow {workflow_id}: {e}")
+        logger.exception(f"Error launching {trigger_label} trigger workflow {workflow_id}: {e}")
         _counters.add(dm.LAUNCHES_FAILED)
         if outcome is not None:
             # A timeout or a connection that broke after delivery may follow an execution that started.
@@ -415,13 +419,52 @@ def _invoke_execute(workflow_database_id, workflow_id, body, defer_count=0, outc
         return False
 
 
+_REFUSAL_TEXT_LIMIT = 512
+_REFUSAL_URL = re.compile(r"https?://\S+")
+_REFUSAL_QUOTED_ID = re.compile(r"'[^'\s]*[:/][^'\s]*'")
+
+
+def _trigger_label(body):
+    """The trigger type a launch body carries (fileUpload when it names none), for the launch log lines."""
+    trigger_type = body.get("triggerType") if isinstance(body, dict) else None
+    return trigger_type if isinstance(trigger_type, str) and trigger_type.isalnum() else TRIGGER_TYPE_FILE_UPLOAD
+
+
+def _flatten_refusal(value, parts, depth=0):
+    """Collect the readable strings of a refusal body value (a string, a list, or a dict of those)."""
+    if depth > 3 or len(parts) >= 20:
+        return
+    if isinstance(value, str):
+        if value.strip():
+            parts.append(value.strip())
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _flatten_refusal(item, parts, depth + 1)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _flatten_refusal(item, parts, depth + 1)
+
+
 def _refusal_text(inner):
-    """The execute handler's refusal message, bounded, or '' when it has none."""
+    """The execute handler's refusal message, bounded, or '' when it has none. It reads the fields the API
+    returns to a user (`message`, then `error`, then `errors`), whether each is a string or a structured
+    value (a validation refusal carries a dict of error lists). URLs and quoted `a:b` or `a/b` identifiers
+    are masked so a log line or descriptor carries no key or id."""
     try:
-        message = json.loads(inner.get("body") or "{}").get("message")
+        body = json.loads(inner.get("body") or "{}")
     except (TypeError, ValueError, AttributeError):
         return ""
-    return message[:256] if isinstance(message, str) else ""
+    if not isinstance(body, dict):
+        return ""
+    parts = []
+    for field in ("message", "error", "errors"):
+        _flatten_refusal(body.get(field), parts)
+        if parts:
+            break
+    text = "; ".join(parts)
+    text = _REFUSAL_URL.sub("<url>", text)
+    text = _REFUSAL_QUOTED_ID.sub("'<id>'", text)
+    return text[:_REFUSAL_TEXT_LIMIT]
 
 
 def _dead_letter_refusal(workflow_database_id, workflow_id, body, defer_count, inner, extra):
@@ -438,7 +481,9 @@ def _dead_letter_refusal(workflow_database_id, workflow_id, body, defer_count, i
                               reason=LAUNCH_REFUSED_REASON, extra=details)
         _counters.add(dm.LAUNCHES_REFUSED_DEAD_LETTERED)
         logger.warning(f"Launch of workflow {workflow_database_id}:{workflow_id} was refused "
-                       f"(status {details['refusalStatus']}) and moved to the dead-letter queue")
+                       f"(status {details['refusalStatus']}"
+                       + (f": {details['refusalMessage']}" if details["refusalMessage"] else "")
+                       + ") and moved to the dead-letter queue")
         return True
     except Exception as e:
         logger.error(f"Could not dead-letter a refused launch of workflow {workflow_database_id}:{workflow_id}: {e}")
