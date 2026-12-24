@@ -1208,6 +1208,11 @@ line giving the number of earlier events left out when the stored log is longer.
 One request lists the asset's most recent executions across both directions. `pageSize` is honoured and is capped at 200, because each listed execution costs a record read and a permission check — ask for fewer and you get fewer; ask for more and you get 200. `NextToken` is present when that cap was reached with older executions still available — page with `startingToken` until the token is absent. A run that only wrote into the asset carries no input file, so its `inputAssetFileKey` is empty.
 
 :::note
+
+### The `QUEUED` status
+
+With `app.workflows.executionQueue.enabled` on, a launch over the run limit is accepted (`200`) and the execution is recorded with `executionStatus` `QUEUED`. A queued execution has an empty `workflow_execution_arn`, a `queuedAt` time and no pipeline running; `executionStartDate` is the time it was queued, and `runStartDate` is set when it starts and the status becomes `RUNNING`. `QUEUED` is not a final status: do not stop polling on it. A queued execution still holds the concurrency lock its launch took, so a conflicting launch is refused as before. Abort removes a queued execution from the queue and ends it `ABORTED`; it never starts. A queued execution older than `maxQueueWaitHours` ends `TIMED_OUT`. When a lane's queue is full, a launch answers `429` with the body `{"message": "The workflow execution queue is full. Try again later.", "code": "WORKFLOW_EXECUTION_QUEUE_FULL"}`, and nothing is recorded. The error code is stable: a client tells a full queue from throttling by it and should not retry at once. When many launches race for the same queue and none gets through within about 12 seconds, a launch answers `503` with `{"message": "The workflow execution queue is busy. Try again.", "code": "WORKFLOW_EXECUTION_QUEUE_BUSY"}` and nothing is recorded; the queue has room, so retry the launch. While an execution is `QUEUED`, the details view shows every pipeline execution `NEW` with no start date (also for a run queued by an earlier release, which stored its first step `RUNNING`); the first one becomes `RUNNING` when the run starts. With the queue off, a launch is never queued, but an execution queued before the queue was turned off stays `QUEUED` (nothing starts it) until it is aborted, or until the queue is turned on again. A `QUEUED` execution cannot be permanently deleted: abort it first (`400`).
+
 All executions are returned, both completed and running. Completed executions use the stored `startDate`, `stopDate`, and `executionStatus`; executions without a stored stop date are refreshed from AWS Step Functions, and once found to have stopped their status and dates are persisted.
 :::
 
@@ -1371,6 +1376,8 @@ Aborting a single execution returns:
 }
 ```
 
+Aborting a `QUEUED` execution removes it from the queue, so it never starts, and answers `Execution aborted`. When the abort arrives while the queue is starting that execution, the abort is recorded and the execution is stopped as soon as it has started, and the call still answers `Execution aborted`.
+
 The message is `Execution aborted` when the call stopped a running execution, also when another writer, such as the AWS Step Functions status change for the call's own stop, recorded `ABORTED` first. An execution that was not running keeps its status, and the call still returns `200` with a message that names that status. This covers an execution that had already finished (`SUCCEEDED`, `FAILED`, `ABORTED`, or `TIMED_OUT`) and one that finished on its own (`SUCCEEDED`, `FAILED`, or `TIMED_OUT`) while the abort ran. The status is `unknown` when the execution's record is gone:
 
 ```json
@@ -1428,7 +1435,7 @@ When `groupId` is supplied, every active execution in the group is aborted and t
 }
 ```
 
-`skippedInaccessibleCount` (members the caller is not authorized on, counted but not identified) and `moreRemaining` (more active authorized members remain beyond this request's cap — re-invoke to continue) are present only when non-zero/applicable.
+`skippedInaccessibleCount` (members the caller is not authorized on, counted but not identified) and `moreRemaining` (more active authorized members remain beyond this request's cap of 200 runs or about 18 seconds, whichever comes first — re-invoke to continue) are present only when non-zero/applicable.
 
 :::note[Authorization]
 Aborting an execution requires `GET` permission on the execution's workflow, `POST` permission on every asset the run read **and** on the asset it wrote to whenever the run wrote to one, and `GET` on every database whose metadata the run captured. Because the abort does not modify the workflow definition, only read access to the workflow is required; because it changes the run's effect on the processed assets, write (`POST`) access to those assets is required — the output asset included, since aborting the run changes what ends up written into it.

@@ -251,6 +251,9 @@ export interface storageResources {
         workflowStorageTableV2: dynamodb.Table;
         workflowTriggersStorageTable: dynamodb.Table;
         workflowExecutionLocksStorageTable: dynamodb.Table; // PK lockKey; TTL expiresAt; one row per concurrency lock a running execution holds
+        // Run cap and fair queue (PK lane, SK sortKey; TTL expiresAt): counter, group, queued and running-slot rows.
+        // Built whatever app.workflows.executionQueue.enabled says (reused when the queue is turned off and on).
+        workflowExecutionQueueStorageTable: dynamodb.Table;
         // Vector search tables
         vectorEmbeddingsStorageTable: dynamodb.Table;
         largeObjectCopyJobsStorageTable: dynamodb.Table; // PK jobId; TTL expiresAt; copy jobs + ingestion batch rows of the large object copy engine
@@ -1876,6 +1879,27 @@ export function storageResourcesBuilder(
         projectionType: dynamodb.ProjectionType.KEYS_ONLY,
     });
 
+    // Workflow Execution Queue — the run cap and fair queue (backend common/workflows/executionQueue.py). PK lane
+    // (user or system), SK sortKey: one COUNTER row per lane (inFlight, queued, vclock), one GROUP# row per
+    // fairness group, one Q# row per queued run in promotion order and one RUN# row per running slot. Every
+    // change is one TransactWriteItems. expiresAt is the TTL attribute (epoch seconds); no stream, no index.
+    //
+    // The table stays in the stack whatever app.workflows.executionQueue.enabled says, like the audit log
+    // queries table: it is retained on removal, so a table that followed the switch would leave a retained,
+    // unreferenced copy behind on every off-and-on cycle. It is empty and costs nothing idle (on-demand).
+    // Only the promoter, the rules, the grants, the queue environment and the SSM table-name parameter follow
+    // the switch, so with the queue off no function can reach it.
+    const workflowExecutionQueueStorageTable = new dynamodb.Table(
+        scope,
+        "WorkflowExecutionQueueStorageTable",
+        {
+            ...dynamodbDefaultProps,
+            partitionKey: { name: "lane", type: dynamodb.AttributeType.STRING },
+            sortKey: { name: "sortKey", type: dynamodb.AttributeType.STRING },
+            timeToLiveAttribute: "expiresAt",
+        }
+    );
+
     // Large Object Copy Jobs — the large object copy engine's state. One row per copy job (PK jobId:
     // `{executionId or uploadId}#{hash of the relative key}`): status, the destination multipart upload
     // id, the planned part size and count, the job's Step Functions execution ARN and its outcome. One
@@ -3206,6 +3230,7 @@ export function storageResourcesBuilder(
             workflowStorageTableV2: workflowStorageTableV2,
             workflowTriggersStorageTable: workflowTriggersStorageTable,
             workflowExecutionLocksStorageTable: workflowExecutionLocksStorageTable,
+            workflowExecutionQueueStorageTable: workflowExecutionQueueStorageTable,
             // Vector search tables
             vectorEmbeddingsStorageTable: vectorEmbeddingsStorageTable,
             largeObjectCopyJobsStorageTable: largeObjectCopyJobsStorageTable,
@@ -3943,6 +3968,10 @@ export function storageResourcesBuilder(
             storageResources.dynamo.workflowTriggersStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.workflowExecutionLocksStorage]:
             storageResources.dynamo.workflowExecutionLocksStorageTable.tableName,
+        // Published whatever the queue switch says, like the table itself: a run still QUEUED when the
+        // queue is turned off is aborted (and its status read) through this name.
+        [RESOURCE_PARAM_KEYS.dynamoTables.workflowExecutionQueueStorage]:
+            storageResources.dynamo.workflowExecutionQueueStorageTable.tableName,
         // Vector search tables
         [RESOURCE_PARAM_KEYS.dynamoTables.vectorEmbeddingsStorage]:
             storageResources.dynamo.vectorEmbeddingsStorageTable.tableName,

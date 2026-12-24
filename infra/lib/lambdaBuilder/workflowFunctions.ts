@@ -150,6 +150,252 @@ export function attachExecutionLockPolicy(fun: lambda.Function, statements: iam.
     attachHandlerPolicy(fun, EXECUTION_LOCK_POLICY_ID, statements);
 }
 
+/**
+ * Workflow execution queue (app.workflows.executionQueue). Every function that launches, aborts, ends or
+ * reconciles a run reads the same switch and caps from its environment, and calls the queue table only for
+ * what its code path does: the launch takes a slot or queues the run, the abort removes a queued run, every
+ * terminal site frees the slot. With the queue off none of this is added: no environment variable, no
+ * statement, no table.
+ */
+export const EXECUTION_QUEUE_POLICY_ID = "ExecutionQueuePolicy";
+export const EXECUTION_QUEUE_LAUNCH_ACTIONS = [
+    "dynamodb:GetItem",
+    "dynamodb:Query",
+    "dynamodb:PutItem",
+    "dynamodb:UpdateItem",
+    "dynamodb:DeleteItem",
+];
+/** Release and abort: a read of the run's slot or queued row, then the transaction that deletes it and updates
+ * the counter. */
+export const EXECUTION_QUEUE_RELEASE_ACTIONS = [
+    "dynamodb:GetItem",
+    "dynamodb:DeleteItem",
+    "dynamodb:UpdateItem",
+];
+
+export function executionQueueEnabled(config: Config.Config): boolean {
+    return config.app.workflows?.executionQueue?.enabled === true;
+}
+
+/** The queue settings as the backend reads them (common/workflows/executionQueue.py config_from_env). */
+export function executionQueueEnvironment(config: Config.Config): Record<string, string> {
+    const queue = config.app.workflows?.executionQueue;
+    if (!queue?.enabled) return {};
+    return {
+        EXECUTION_QUEUE_ENABLED: "true",
+        EXECUTION_QUEUE_MAX_IN_FLIGHT: String(queue.maxInFlight),
+        EXECUTION_QUEUE_SYSTEM_MAX_IN_FLIGHT: String(queue.systemMaxInFlight),
+        EXECUTION_QUEUE_MAX_QUEUED: String(queue.maxQueued),
+        EXECUTION_QUEUE_MAX_WAIT_HOURS: String(queue.maxQueueWaitHours),
+        EXECUTION_QUEUE_FAIRNESS: String(queue.fairness),
+    };
+}
+
+/**
+ * Gives a function the queue settings and the stated actions on the queue table (the table ARN alone, no
+ * index), as a policy of its own. A no-op with the queue off unless `opts.whenOff` is set.
+ */
+export function attachExecutionQueueAccess(
+    fun: lambda.Function,
+    storageResources: storageResources,
+    config: Config.Config,
+    actions: string[],
+    opts: { whenOff?: boolean } = {}
+) {
+    const table = storageResources.dynamo.workflowExecutionQueueStorageTable;
+    const enabled = executionQueueEnabled(config);
+    // `whenOff`: the grant stays with the queue off (the table is always deployed), so a run that was still
+    // QUEUED when the queue was turned off can be aborted and its status read. The queue settings follow the
+    // switch either way: with them unset the code takes no queue path.
+    if (!table || (!enabled && !opts.whenOff)) return;
+    for (const [name, value] of Object.entries(executionQueueEnvironment(config))) {
+        fun.addEnvironment(name, value);
+    }
+    attachHandlerPolicy(fun, EXECUTION_QUEUE_POLICY_ID, [
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions,
+            resources: [table.tableArn],
+        }),
+    ]);
+}
+
+/** Construct ids, for the tests and the resource list in documentation. */
+export const EXECUTION_QUEUE_PROMOTER_ID = "executionQueuePromoter";
+export const EXECUTION_QUEUE_STATUS_RULE_ID = "ExecutionQueueStatusChangeRule";
+export const EXECUTION_QUEUE_TICK_RULE_ID = "ExecutionQueueTickRule";
+
+/**
+ * The promoter and sweeper (handlers/workflows/executionQueuePromoter.py), deployed only with the queue on.
+ *
+ * Two rules invoke it: a rule on the default event bus for Step Functions "Execution Status Change" events of
+ * this deployment's workflow state machines (frees the slot of a run that ended, whoever stopped it, then
+ * promotes), and a one-minute schedule (the sweeper: expire stale queued runs, free leaked slots, start a run
+ * claimed but never started, rebuild the counter, then promote). Both rules have fixed names so a change set
+ * never replaces them, and a missed event costs at most a minute.
+ */
+export function buildExecutionQueuePromoterFunction(
+    scope: Construct,
+    lambdaCommonBaseLayer: LayerVersion,
+    storageResources: storageResources,
+    config: Config.Config,
+    vpc: ec2.IVpc,
+    subnets: ec2.ISubnet[]
+): lambda.Function | undefined {
+    const table = storageResources.dynamo.workflowExecutionQueueStorageTable;
+    if (!executionQueueEnabled(config) || !table) return undefined;
+    const fun = new lambda.Function(scope, EXECUTION_QUEUE_PROMOTER_ID, {
+        code: lambda.Code.fromAsset(path.join(__dirname, `../../../backend/backend`)),
+        handler: "handlers.workflows.executionQueuePromoter.lambda_handler",
+        runtime: LAMBDA_PYTHON_RUNTIME,
+        layers: [lambdaCommonBaseLayer],
+        timeout: Duration.minutes(3),
+        memorySize: Config.LAMBDA_MEMORY_SIZE,
+        // Concurrency is bounded in code, not by reserved concurrency (which a small account may not be able
+        // to set aside): each invocation frees its own slot, and only the holder of a lane's promoter lease
+        // (a conditional row in the queue table, 120 s) promotes; the other invocations of a burst of
+        // status-change events leave after one release. backend executionQueue.acquire_promoter_lease.
+        vpc:
+            config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
+                ? vpc
+                : undefined,
+        vpcSubnets:
+            config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
+                ? { subnets: subnets }
+                : undefined,
+        environment: {
+            ...executionQueueEnvironment(config),
+            // Test hook, read by the promoter and unset in every deployment: a sandbox sets it on this
+            // function alone (aws lambda update-function-configuration) to hold a claimed run before its start.
+        },
+    });
+    attachHandlerPolicy(fun, EXECUTION_QUEUE_POLICY_ID, [
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: EXECUTION_QUEUE_LAUNCH_ACTIONS,
+            resources: [table.tableArn],
+        }),
+    ]);
+    // The main execution row: read by key or by partition key, updated with the ARN, the status and the abort flag.
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"],
+            resources: [storageResources.dynamo.workflowExecutionsStorageTableV2.tableArn],
+        })
+    );
+    // The locks of a run that never started, and of one ended while it waited.
+    attachExecutionLockPolicy(fun, executionLockReleaseStatements(storageResources));
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: [
+                "states:StartExecution",
+                "states:StopExecution",
+                "states:DescribeExecution",
+                "states:DescribeStateMachine",
+            ],
+            resources: [
+                IAMArn("*" + config.name + "*").statemachine,
+                IAMArn("*" + config.name + "*").statemachineExecution,
+                IAMArn(BACKEND_GENERATED_NAME_PATTERN).statemachine,
+                IAMArn(BACKEND_GENERATED_NAME_PATTERN).statemachineExecution,
+            ],
+        })
+    );
+    // The stored Step Functions input is on the queued row itself, so the promoter reads no bucket. A run it
+    // ends is finished like an abort finishes one: its pipeline rows (index query, guarded update) and the
+    // workflow.execution.completed event on the orchestration bus.
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:Query"],
+            resources: [
+                `${storageResources.dynamo.pipelineExecutionsStorageTable.tableArn}/index/${PIPELINE_EXECUTIONS_BY_WORKFLOW_EXECUTION_INDEX}`,
+            ],
+        })
+    );
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:UpdateItem"],
+            resources: [storageResources.dynamo.pipelineExecutionsStorageTable.tableArn],
+        })
+    );
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["events:PutEvents"],
+            resources: [storageResources.eventBridge.orchestrationBus.eventBusArn],
+        })
+    );
+    fun.addEnvironment(
+        "ORCHESTRATION_BUS_ARN",
+        storageResources.eventBridge.orchestrationBus.eventBusArn
+    );
+    fun.addEnvironment(
+        "ORCHESTRATION_EVENT_SOURCE_PREFIX",
+        storageResources.eventBridge.eventSourcePrefix
+    );
+    kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
+    setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    globalLambdaEnvironmentsAndPermissions(fun, config);
+    suppressCdkNagLambda(fun);
+    suppressCdkNagErrorsByGrantReadWrite(fun);
+
+    const statusRule = new events.Rule(scope, EXECUTION_QUEUE_STATUS_RULE_ID, {
+        description: "Free the queue slot of a VAMS workflow execution that ended, then promote",
+        eventPattern: {
+            source: ["aws.states"],
+            detailType: ["Step Functions Execution Status Change"],
+            detail: {
+                status: WORKFLOW_STATUS_EVENT_STATUSES,
+                stateMachineArn: events.Match.prefix(
+                    IAMArn(WORKFLOW_STATE_MACHINE_NAME_PREFIX).statemachine
+                ),
+            },
+        },
+    });
+    (statusRule.node.defaultChild as events.CfnRule).name =
+        workflowStatusChangeRuleName(statusRule);
+    statusRule.addTarget(new eventsTargets.LambdaFunction(fun, { retryAttempts: 2 }));
+
+    const tickRule = new events.Rule(scope, EXECUTION_QUEUE_TICK_RULE_ID, {
+        description: "Sweep and promote the VAMS workflow execution queue every minute",
+        schedule: events.Schedule.rate(Duration.minutes(1)),
+    });
+    (tickRule.node.defaultChild as events.CfnRule).name = workflowStatusChangeRuleName(tickRule);
+    tickRule.addTarget(new eventsTargets.LambdaFunction(fun, { retryAttempts: 0 }));
+    return fun;
+}
+
+/** The environment variable naming the promoter (backend executionQueue.ENV_PROMOTER_FUNCTION). */
+export const EXECUTION_QUEUE_PROMOTER_FUNCTION_ENV = "EXECUTION_QUEUE_PROMOTER_FUNCTION_NAME";
+
+/**
+ * Lets each function that frees a queue slot (end-state step, error handler, abort, read-time reconcile) wake the
+ * promoter at once when runs are queued (backend executionQueue.wake_promoter): the promoter's name in its
+ * environment and lambda:InvokeFunction on the promoter's ARN alone, added to the function's existing
+ * ExecutionQueuePolicy. A no-op without a promoter (queue off).
+ */
+export function grantExecutionQueueWake(
+    promoter: lambda.Function | undefined,
+    releasers: lambda.Function[]
+) {
+    if (!promoter) return;
+    for (const fun of releasers) {
+        fun.addEnvironment(EXECUTION_QUEUE_PROMOTER_FUNCTION_ENV, promoter.functionName);
+        const statement = new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["lambda:InvokeFunction"],
+            resources: [promoter.functionArn],
+        });
+        const policy = fun.node.tryFindChild(EXECUTION_QUEUE_POLICY_ID) as iam.Policy | undefined;
+        if (policy) policy.addStatements(statement);
+        else attachHandlerPolicy(fun, EXECUTION_QUEUE_POLICY_ID, [statement]);
+    }
+}
+
 /** Attaches statements to a handler's role as a policy of their own (see attachExecutionLockPolicy). */
 function attachHandlerPolicy(fun: lambda.Function, id: string, statements: iam.PolicyStatement[]) {
     const policy = new iam.Policy(fun, id, { statements });
@@ -687,6 +933,13 @@ export function buildExecutionServiceFunction(
     // other lock holder's (owner decision 2026-11-14): CDK splits only a role's default policy, so its
     // overflow policies can never hold them.
     attachExecutionLockPolicy(fun, executionLockDeleteStatements(storageResources));
+    attachExecutionQueueAccess(
+        fun,
+        storageResources,
+        config,
+        [...EXECUTION_QUEUE_RELEASE_ACTIONS, "dynamodb:Query"],
+        { whenOff: true }
+    );
     suppressCdkNagErrorsByGrantReadWrite(fun);
 
     return fun;
@@ -769,6 +1022,7 @@ export function buildExecutionDetailsFunction(
     }
     addWorkflowLogCaptureGrant(fun, workflowsLogGroup, config);
     attachExecutionLockPolicy(fun, executionLockDeleteStatements(storageResources));
+    attachExecutionQueueAccess(fun, storageResources, config, EXECUTION_QUEUE_RELEASE_ACTIONS);
     suppressCdkNagErrorsByGrantReadWrite(fun);
 
     return fun;
@@ -1009,6 +1263,8 @@ export function buildExecuteWorkflowV2Function(
     attachExecutionLockPolicy(fun, [
         onExecutionLocksTable(storageResources, EXECUTION_LOCK_ACQUIRE_ACTIONS),
     ]);
+    // Run cap and fair queue (only with the queue on): the launch takes a slot or queues the run.
+    attachExecutionQueueAccess(fun, storageResources, config, EXECUTION_QUEUE_LAUNCH_ACTIONS);
     // metadataInputs.metadataSchema: the schema records and each schema database's restrict flag.
     attachHandlerPolicy(
         fun,
@@ -1114,6 +1370,7 @@ export function buildProcessWorkflowExecutionOutputFunction(
     );
     // The end-state step releases the run's concurrency locks.
     attachExecutionLockPolicy(fun, executionLockReleaseStatements(storageResources));
+    attachExecutionQueueAccess(fun, storageResources, config, EXECUTION_QUEUE_RELEASE_ACTIONS);
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
@@ -1279,6 +1536,7 @@ export function buildHandleExecutionErrorFunction(
     );
     // The error handler releases the failed run's concurrency locks.
     attachExecutionLockPolicy(fun, executionLockReleaseStatements(storageResources));
+    attachExecutionQueueAccess(fun, storageResources, config, EXECUTION_QUEUE_RELEASE_ACTIONS);
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,

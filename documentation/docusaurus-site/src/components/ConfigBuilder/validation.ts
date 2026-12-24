@@ -220,6 +220,23 @@ function isFargateCpuMemory(vcpu: unknown, memoryGiB: unknown): boolean {
 // infra/config/config.ts.
 const SUPPORTED_API_TYPES = ["APIGATEWAY_REST"];
 
+/** Mirrors infra/config/config.ts EXECUTION_QUEUE_DEFAULTS keys and EXECUTION_QUEUE_FAIRNESS_MODES. */
+export const EXECUTION_QUEUE_KEYS: readonly string[] = [
+    "enabled",
+    "maxInFlight",
+    "systemMaxInFlight",
+    "maxQueued",
+    "maxQueueWaitHours",
+    "fairness",
+];
+export const EXECUTION_QUEUE_FAIRNESS: readonly string[] = ["perAsset", "perWorkflow", "none"];
+
+function executionQueueUnknownKeys(cfg: ConfigShape): string[] {
+    const block = g(cfg, "app.workflows.executionQueue");
+    if (!block || typeof block !== "object" || Array.isArray(block)) return [];
+    return Object.keys(block).filter((key) => !EXECUTION_QUEUE_KEYS.includes(key));
+}
+
 /** Physna credentials supplied via an operator-managed secret ARN (config.ts: `hasSecretArn`). */
 function physnaHasSecretArn(cfg: ConfigShape): boolean {
     return !isUnset(g(cfg, "app.addons.usePhysnaSync.credentialsSecretArn"));
@@ -5100,6 +5117,63 @@ const CORE_RULES: Rule[] = [
         },
         message: `usePhysnaSync.${label} ${INTERNAL_ENDPOINT_HOST_MESSAGE}`,
     })),
+
+    // ----- Workflow execution queue
+    // (config.ts resolveExecutionQueueConfig: "app.workflows.executionQueue.<key> is not a setting",
+    // "enabled must be true or false (a JSON boolean)", "<key> must be a whole number of <min> or more",
+    // "fairness must be one of perAsset, perWorkflow, none") -----
+    {
+        id: "execution-queue-unknown-key",
+        severity: "error",
+        fieldPaths: ["app.workflows.executionQueue"],
+        appliesWhen: (c) => executionQueueUnknownKeys(c).length > 0,
+        message: `app.workflows.executionQueue takes only ${EXECUTION_QUEUE_KEYS.join(", ")}.`,
+        describe: (c) =>
+            `app.workflows.executionQueue.${
+                executionQueueUnknownKeys(c)[0]
+            } is not a setting. Use ` + `${EXECUTION_QUEUE_KEYS.join(", ")}.`,
+    },
+    {
+        id: "execution-queue-enabled-boolean",
+        severity: "error",
+        fieldPaths: ["app.workflows.executionQueue.enabled"],
+        appliesWhen: (c) => {
+            const value = g(c, "app.workflows.executionQueue.enabled");
+            return value !== undefined && value !== null && typeof value !== "boolean";
+        },
+        message: "app.workflows.executionQueue.enabled must be true or false (a JSON boolean).",
+    },
+    ...(
+        [
+            ["maxInFlight", 0],
+            ["systemMaxInFlight", 0],
+            ["maxQueued", 1],
+            ["maxQueueWaitHours", 1],
+        ] as Array<[string, number]>
+    ).map(([key, min]) => ({
+        id: `execution-queue-${key}-range`,
+        severity: "error" as const,
+        fieldPaths: [`app.workflows.executionQueue.${key}`],
+        appliesWhen: (c: ConfigShape) => {
+            const value = g(c, `app.workflows.executionQueue.${key}`);
+            if (value === undefined || value === null) return false;
+            return typeof value !== "number" || !Number.isSafeInteger(value) || value < min;
+        },
+        message: `app.workflows.executionQueue.${key} must be a whole number of ${min} or more.`,
+    })),
+    {
+        id: "execution-queue-fairness",
+        severity: "error",
+        fieldPaths: ["app.workflows.executionQueue.fairness"],
+        appliesWhen: (c) => {
+            const value = g(c, "app.workflows.executionQueue.fairness");
+            if (value === undefined || value === null) return false;
+            return !EXECUTION_QUEUE_FAIRNESS.includes(value as string);
+        },
+        message: `app.workflows.executionQueue.fairness must be one of ${EXECUTION_QUEUE_FAIRNESS.join(
+            ", "
+        )}.`,
+    },
 
     // ----- Download as Zip
     // (config.ts: "app.pipelines.useZipDownloads.<key> must be a whole number of",
