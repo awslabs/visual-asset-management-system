@@ -5,6 +5,7 @@
 row, release is idempotent, and the counter is rebuilt from the rows."""
 
 import os
+import threading
 from datetime import datetime, timezone
 
 import boto3
@@ -299,3 +300,78 @@ class TestPromoterWake:
         eq.wake_promoter(table, eq.LANE_USER, now=NOW, invoke=lambda n, p: None)
         assert eq.reconcile_counter(table, eq.LANE_USER) == (1, 1)
         assert [r["executionId"] for r in eq.list_queued(table, eq.LANE_USER)] == ["Q1"]
+
+
+# moto's in-memory DynamoDB is not thread-safe: every real call of the contention tests goes through this lock.
+MOTO_LOCK = threading.RLock()
+
+
+class _LockedTable:
+    """The table with each read under MOTO_LOCK (the races are injected, so the lock hides nothing)."""
+
+    def __init__(self, table):
+        self._table = table
+        self.name = table.name
+        self.meta = table.meta
+
+    def get_item(self, **kwargs):
+        with MOTO_LOCK:
+            return self._table.get_item(**kwargs)
+
+
+@pytest.mark.unit
+class TestEnqueueContention:
+    """D1: lost transaction races are not a full queue."""
+
+    @staticmethod
+    def _conflicting(table, monkeypatch, losses):
+        """Make the next ``losses`` transactions of each caller lose a race (a hot-row conflict)."""
+        real = eq._transact
+        local = threading.local()
+
+        def flaky(tbl, items):
+            count = getattr(local, "count", 0)
+            if count < losses:
+                local.count = count + 1
+                return ["TransactionConflict", "None", "TransactionConflict"]
+            with MOTO_LOCK:
+                return real(tbl, items)
+        monkeypatch.setattr(eq, "_transact", flaky)
+        monkeypatch.setattr(eq, "ENQUEUE_BACKOFF_BASE_SECONDS", 0.001)
+
+    def test_more_lost_races_than_the_old_retry_count_still_enqueue(self, table, monkeypatch):
+        self._conflicting(table, monkeypatch, losses=eq.MAX_TRANSACTION_RETRIES + 4)
+        _enqueue(table, "Q1", max_queued=1000)
+        assert eq.get_counter(table, eq.LANE_USER)["queued"] == 1
+
+    def test_fifty_parallel_enqueues_far_below_the_cap_all_succeed(self, table, monkeypatch):
+        self._conflicting(table, monkeypatch, losses=8)
+        errors, keys = [], []
+
+        def launch(i):
+            try:
+                keys.append(eq.enqueue(_LockedTable(table), eq.LANE_USER, "A" if i % 2 else "B", f"E{i:03d}", 5000,
+                                       {"stateMachineArn": "arn"}, "2026-12-23T00:00:00Z", TTL, now=NOW))
+            except Exception as error:  # noqa: BLE001
+                errors.append(error)
+        threads = [threading.Thread(target=launch, args=(i,)) for i in range(60)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        assert errors == []
+        assert len(set(keys)) == 60
+        assert eq.get_counter(table, eq.LANE_USER)["queued"] == 60
+
+    def test_a_really_full_queue_still_raises_queue_full_despite_earlier_conflicts(self, table, monkeypatch):
+        _enqueue(table, "Q1", max_queued=1)
+        self._conflicting(table, monkeypatch, losses=3)
+        with pytest.raises(eq.QueueFull):
+            _enqueue(table, "Q2", max_queued=1)
+        assert eq.get_counter(table, eq.LANE_USER)["queued"] == 1
+
+    def test_contention_past_the_budget_is_busy_not_full(self, table, monkeypatch):
+        monkeypatch.setattr(eq, "_transact", lambda tbl, items: ["TransactionConflict", "None", "TransactionConflict"])
+        monkeypatch.setattr(eq, "ENQUEUE_RETRY_BUDGET_SECONDS", 0.2)
+        monkeypatch.setattr(eq, "ENQUEUE_BACKOFF_BASE_SECONDS", 0.001)
+        with pytest.raises(eq.QueueBusy):
+            _enqueue(table, "Q1", max_queued=1000)
+        assert eq.get_counter(table, eq.LANE_USER)["queued"] == 0
