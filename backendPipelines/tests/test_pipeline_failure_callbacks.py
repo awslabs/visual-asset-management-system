@@ -2,6 +2,7 @@
 """Step Functions limits the complete error name, including the pipeline prefix."""
 
 import importlib
+import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -18,7 +19,12 @@ def callback(request, monkeypatch):
     pipeline, module = request.param
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / pipeline / "container"))
     monkeypatch.setenv("AWS_REGION", "us-east-1")
-    with patch("boto3.client"):
+    # Other containers also ship top-level packages such as vams_utils.
+    package = module.split(".", 1)[0]
+    with patch.dict(sys.modules), patch("boto3.client"):
+        for name in list(sys.modules):
+            if name == package or name.startswith(package + "."):
+                del sys.modules[name]
         sfn = importlib.import_module(module)
     monkeypatch.setattr(sfn, "task_token", "test-task")
     monkeypatch.setattr(sfn, "client", Mock())
