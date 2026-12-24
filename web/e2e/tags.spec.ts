@@ -23,6 +23,7 @@
 
 import { test, expect, Page } from "@playwright/test";
 import {
+    actionDisabledReason,
     collectPageErrors,
     expectSearchRendered,
     gotoSearch,
@@ -332,6 +333,10 @@ test.describe("asset tag picker labels and orders by scope", () => {
         const edit = page.getByRole("button", { name: /^Edit$/ }).first();
         await edit.waitFor({ state: "visible", timeout: 40000 }).catch(() => {});
         test.skip(!(await edit.count()), "Asset editing not permitted for this user");
+        // Edit is disabled while the route check runs, even for administrators.
+        const refusal = await actionDisabledReason(edit);
+        expect(refusal).not.toMatch(/could not be checked/i);
+        test.skip(refusal !== "", `Asset editing not permitted for this user: ${refusal}`);
         await edit.click();
         await expect(page.getByRole("dialog")).toBeVisible({ timeout: 30000 });
 
