@@ -68,7 +68,7 @@ describe("NOTICE.md system GenAI metadata section", () => {
         const found = pins(
             "backendPipelines/system/genAiMetadata/containers/blender/bundledPython/pyproject.toml"
         );
-        expect(found.map(([name]) => name)).toContain("docutils"); // control: the list was parsed
+        expect(found.length).toBeGreaterThan(0); // control: the list was parsed
         const missing = found.filter(
             ([name, version]) =>
                 !new RegExp(

@@ -14,7 +14,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Chores
 
--   **Security** Dependency update to resolve security advisories in the SYSTEM GenAI metadata Blender image: `docutils` 0.23.2 replaces the 0.22.4 that Blender 5.2.5 bundles in its own Python (GHSA-c3cf-rq9c-2hg9, GHSA-v94f-35v7-v735). Nothing in Blender or the pipeline imports it. ([#3099](https://github.com/awslabs/visual-asset-management-system/issues/3099))
+-   **Security** Dependency update to resolve security advisories in the SYSTEM GenAI metadata Blender image: `docutils` 0.23.2 replaces the 0.22.4 that Blender 5.2.5 bundles in its own Python (GHSA-c3cf-rq9c-2hg9, GHSA-v94f-35v7-v735). Nothing that Blender or the pipeline runs imports it. ([#3099](https://github.com/awslabs/visual-asset-management-system/issues/3099))
 
 ### Known Outstanding Issues
 

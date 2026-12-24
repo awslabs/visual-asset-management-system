@@ -50,7 +50,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Other changes:**
 
--   **Dependency security update: docutils in the SYSTEM GenAI metadata Blender image** — `docutils` 0.23.2 replaces the 0.22.4 that Blender 5.2.5 bundles in its own Python and resolves two security advisories (GHSA-c3cf-rq9c-2hg9, GHSA-v94f-35v7-v735). Nothing in Blender or the pipeline imports it. (issue #3099)
+-   **Dependency security update: docutils in the SYSTEM GenAI metadata Blender image** — `docutils` 0.23.2 replaces the 0.22.4 that Blender 5.2.5 bundles in its own Python and resolves two security advisories (GHSA-c3cf-rq9c-2hg9, GHSA-v94f-35v7-v735). Nothing that Blender or the pipeline runs imports it. (issue #3099)
 
 **Known issues:**
 
