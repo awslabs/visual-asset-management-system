@@ -379,3 +379,26 @@ class TestReviveAuthorization:
         checked = {(call[1], call[2]["bucketId"]) for call in enforcer.calls if call[0] == "bucket"}
         for bucket_id in (PRIMARY_ID, DUPLICATE_ID):
             assert ("GET", bucket_id) in checked and ("PUT", bucket_id) in checked
+
+
+@pytest.mark.unit
+class TestReviveDropsTheAdoption:
+    def test_a_revived_row_keeps_no_attribute_of_an_earlier_adoption(self):
+        # A configuration row that a deployment adopted from run time and a later one retired; written by a
+        # build whose retire kept the adoption's rollback record.
+        rows = _retired_location()
+        for row in rows:
+            row.update({"adoptedAt": "2026-11-20T00:00:00+00:00", "adoptedByDeployment": "deploy-hash",
+                        "adoptionUndo": {"values": {"source": "runtime", "status": "active",
+                                                    "defaultSyncDatabaseId": "old-db"},
+                                         "absent": ["adoptedAt"]}})
+        with world(service, RuleEnforcer(allow_all())) as (call, doubles, audit):
+            _seed(doubles, rows)
+            status, body = call(event("POST", "/buckets/register", body=REGISTER))
+            items = _items(doubles)
+        assert status == 200 and body["revived"] is True
+        assert body["bucket"]["adoptedAt"] is None
+        for bucket_id in (PRIMARY_ID, DUPLICATE_ID):
+            for field in ("adoptedAt", "adoptedByDeployment", "adoptionUndo"):
+                assert field not in items[bucket_id], (bucket_id, field)
+            assert items[bucket_id]["revivedFrom"] == "static"

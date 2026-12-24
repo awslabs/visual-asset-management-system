@@ -51,6 +51,7 @@ from common.auth.apiEvent import normalize_event
 from common.bucketRegistrations import (
     ASSET_LAYOUT_DATABASE_ASSET_ID,
     MAX_TRANSITIONS,
+    REGISTRATION_ADOPTION_FIELDS,
     REGISTRATION_DUPLICATE_OF_FIELD,
     REGISTRATION_RETIRED_FIELD,
     REGISTRATION_SOURCE_FIELD,
@@ -739,7 +740,11 @@ def _revive_update(request: RegisterBucketRequestModel, row: Dict[str, Any], use
             "autoCreateAssets = :autoAssets", "autoCreateDatabases = :autoDatabases",
             "tagSyncedObjects = :tag", "isDefault = :false", "registeredAt = :at", "registeredBy = :by",
             "revivedFrom = :from", "transitions = :transitions"]
-    removes = ["#retired", "retiredAt", "retiredBy", "validation", "isAccelerated"]
+    # The adoption attributes describe a deployment that took the location into its configuration; the
+    # revived row is a run-time registration again, so a later adoption's rollback snapshot must not carry
+    # them back.
+    removes = ["#retired", "retiredAt", "retiredBy", "validation", "isAccelerated",
+               *REGISTRATION_ADOPTION_FIELDS]
     if was_source == SOURCE_STATIC:
         # The static queue belongs to the configuration's bucket sync, which left with the pair.
         removes.append("syncCreatedQueueUrl")

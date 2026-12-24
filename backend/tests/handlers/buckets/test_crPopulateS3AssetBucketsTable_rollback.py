@@ -11,7 +11,10 @@ successful deployment's and whose OldResourceProperties are the failed one's. Wh
   attributes removed; a `transitions` entry and a system audit record written), instead of retiring it;
 - only the failed deployment's adoptions are reverted: a row adopted by an earlier deployment, one whose
   location the restored configuration names, and one changed after its adoption are left alone;
-- a forward deployment records what the rollback needs, and keeps working as before.
+- a forward deployment records what the rollback needs, and keeps working as before;
+- a registration adopted, then removed from the configuration and brought back at run time carries no
+  attribute of that adoption: a rollback of another deployment leaves it alone, and the rollback of a later
+  adoption puts it back as it was revived, not as the first adoption found it.
 """
 
 import json
@@ -23,8 +26,9 @@ import pytest
 
 from backend.backend.handlers.buckets import crPopulateS3AssetBucketsTable as populator
 from backend.tests.handlers.buckets.test_crPopulateS3AssetBucketsTable_adoption import (
-    ACCOUNT, ASSET_TABLE, REGION, RUNTIME_ID, SWITCH_ENV, _configured, _items, _runtime_row, deployment)
-from backend.tests.handlers.buckets._world import bucket_row
+    ACCOUNT, ASSET_TABLE, REGION, REGISTER, RUNTIME_ID, SWITCH_ENV, _configured, _items, _runtime_row, deployment,
+    routes_and_deployment)
+from backend.tests.handlers.buckets._world import bucket_row, event
 
 CONFIG_ID = "66666666-6666-4666-8666-666666666666"
 OTHER_RUNTIME_ID = "77777777-7777-4777-8777-777777777777"
@@ -215,3 +219,77 @@ class TestRollbackLeavesOtherRowsAlone:
         assert result["ok"], result
         assert after[OTHER_RUNTIME_ID] == before
         assert after[RUNTIME_ID]["source"] == "runtime"
+
+
+ADOPTION_FIELDS = ("adoptedAt", populator.ADOPTED_BY_DEPLOYMENT_FIELD, populator.ADOPTION_UNDO_FIELD)
+
+
+@pytest.mark.unit
+class TestRetireAndReviveDropTheAdoption:
+    def test_adopted_retired_and_revived_then_rollbacks_act_only_on_their_own_adoption(self):
+        with routes_and_deployment([_config_row(), _runtime_row()]) as (call, _unused, table):
+            _prepare_config_bucket()
+            deploys = Deployments(table.name)
+            assert deploys.forward([_config_entry()], "2026-12-20T00:00:00Z")["ok"]
+            adopting = deploys.forward([_config_entry(), _runtime_entry()], "2026-12-21T00:00:00Z")
+            adopted = _items(table)[RUNTIME_ID]
+            retiring = deploys.forward([_config_entry()], "2026-12-22T00:00:00Z")
+            retired = _items(table)[RUNTIME_ID]
+            status, body = call(event("POST", "/buckets/register", body=REGISTER))
+            revived = _items(table)[RUNTIME_ID]
+            # A deployment that changes nothing about the registration fails and rolls back.
+            assert deploys.forward([_config_entry()], "2026-12-23T00:00:00Z")["ok"]
+            unrelated = deploys.roll_back()
+            after_unrelated = _items(table)[RUNTIME_ID]
+            # The location is configured again, and that deployment fails and rolls back.
+            readopting = deploys.forward([_config_entry(), _runtime_entry()], "2026-12-24T00:00:00Z")
+            readopted = _items(table)[RUNTIME_ID]
+            readopting_identity = populator.deployment_identity(deploys.history[-1])
+            rolled_back = deploys.roll_back()
+            after = _items(table)[RUNTIME_ID]
+        assert adopting["ok"] and retiring["ok"], (adopting, retiring)
+        assert adopted["source"] == "static" and all(field in adopted for field in ADOPTION_FIELDS)
+        # Retired: the adopting deployment's rollback record is gone; when it was adopted stays as history.
+        assert retired["retired"] is True
+        assert populator.ADOPTED_BY_DEPLOYMENT_FIELD not in retired
+        assert populator.ADOPTION_UNDO_FIELD not in retired
+        assert retired["adoptedAt"] == adopted["adoptedAt"]
+        # Revived: a run-time registration again, with no attribute of the adoption.
+        assert status == 200 and body["revived"] is True and body["bucket"]["adoptedAt"] is None
+        assert revived["source"] == "runtime" and revived["status"] == "pending"
+        for field in ADOPTION_FIELDS:
+            assert field not in revived, field
+        # The unrelated deployment's rollback reverts nothing and leaves the row as revived.
+        assert unrelated["ok"], unrelated
+        assert unrelated["data"]["RevertedAdoptions"] == ""
+        assert after_unrelated == revived
+        # The new adoption's snapshot is of the revived row; its rollback restores exactly that.
+        assert readopting["ok"], readopting
+        assert "adoptedAt" in readopted[populator.ADOPTION_UNDO_FIELD]["absent"]
+        assert readopted[populator.ADOPTED_BY_DEPLOYMENT_FIELD] == readopting_identity
+        assert rolled_back["ok"], rolled_back
+        assert rolled_back["data"]["RevertedAdoptions"] == RUNTIME_ID
+        for field in set(revived) | set(after):
+            if field == "transitions":
+                continue
+            assert after.get(field) == revived.get(field), field
+        for field in ADOPTION_FIELDS:
+            assert field not in after, field
+        assert after["transitions"][0]["to"] == "runtime:pending"
+        assert after["transitions"][1]["to"] == "static:active"
+        assert after["transitions"][2:] == revived["transitions"]
+
+    def test_a_rollback_of_the_adopting_deployment_still_reverts_it(self):
+        with deployment([_config_row(), _runtime_row()]) as (_unused, table):
+            _prepare_config_bucket()
+            deploys = Deployments(table.name)
+            deploys.forward([_config_entry()], "2026-12-20T00:00:00Z")
+            before = _items(table)[RUNTIME_ID]
+            deploys.forward([_config_entry(), _runtime_entry()], "2026-12-21T00:00:00Z")
+            result = deploys.roll_back()
+            after = _items(table)[RUNTIME_ID]
+        assert result["ok"], result
+        assert result["data"]["RevertedAdoptions"] == RUNTIME_ID
+        for field in ADOPTION_FIELDS:
+            assert field not in after, field
+        assert after["source"] == "runtime" and after["status"] == before["status"]

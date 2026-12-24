@@ -556,14 +556,20 @@ def choose_primary(rows, sort_key, asset_table_name, asset_bucket_index):
 def retire_row(table, row, retired_at):
     """Mark a row whose registration left the configuration. The row is kept: an asset or a database
     that names its bucketId still resolves. The update is conditional on the row still existing, so a
-    row removed by hand is not written back."""
+    row removed by hand is not written back. An adopted row also loses what a rollback of the deployment
+    that adopted it would need (`adoptedByDeployment`, `adoptionUndo`): that deployment finished, and the
+    snapshot describes a run-time row the configuration has since dropped. `adoptedAt` stays, as the
+    history of the configuration row."""
     try:
         table.update_item(
             Key={'bucketId': row['bucketId'], SORT_KEY: row[SORT_KEY]},
-            UpdateExpression='SET #retired = :true, #isDefault = :false, #retiredAt = :at',
+            UpdateExpression='SET #retired = :true, #isDefault = :false, #retiredAt = :at '
+                             'REMOVE #adoptedBy, #adoptionUndo',
             ConditionExpression='attribute_exists(bucketId)',
             ExpressionAttributeNames={'#retired': RETIRED_FIELD, '#isDefault': 'isDefault',
-                                      '#retiredAt': RETIRED_AT_FIELD},
+                                      '#retiredAt': RETIRED_AT_FIELD,
+                                      '#adoptedBy': ADOPTED_BY_DEPLOYMENT_FIELD,
+                                      '#adoptionUndo': ADOPTION_UNDO_FIELD},
             ExpressionAttributeValues={':true': True, ':false': False, ':at': retired_at},
         )
     except ClientError as e:

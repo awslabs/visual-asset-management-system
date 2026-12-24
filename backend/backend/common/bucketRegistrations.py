@@ -59,6 +59,10 @@ REGISTRATION_RETIRED_FIELD = "retired"
 REGISTRATION_DUPLICATE_OF_FIELD = "duplicateOfBucketId"
 REGISTRATION_SOURCE_FIELD = "source"
 REGISTRATION_STATUS_FIELD = "status"
+# What a deployment's adoption of a run-time registration writes on the row (handlers/buckets/
+# crPopulateS3AssetBucketsTable.py): when it was adopted, and what a rollback of that deployment needs to
+# put the run-time row back. A row brought back at run time drops all three: it belongs to no adoption.
+REGISTRATION_ADOPTION_FIELDS = ("adoptedAt", "adoptedByDeployment", "adoptionUndo")
 
 SOURCE_STATIC = "static"
 SOURCE_RUNTIME = "runtime"
