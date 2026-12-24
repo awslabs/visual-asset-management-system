@@ -871,7 +871,7 @@ In AWS GovCloud (US), the policy accepts six ciphers: `TLS_AES_128_GCM_SHA256` a
 
 ### v2.7.1 and later: Isaac Lab and GR00T image builds reach snapshot.ubuntu.com
 
-The Isaac Lab training and GR00T container builds install their pinned glibc security update from the Ubuntu snapshot archive, `https://snapshot.ubuntu.com`, a new build-time host for both images. A build in AWS CodeBuild (`useCodeBuild: true`) reaches it through the NAT gateway of the pipeline subnets, as it reaches the base image registries and PyPI; a local build reaches it from the build machine. A deployment whose network allows only named hosts adds `snapshot.ubuntu.com` before it deploys either pipeline, or the image build stops at that step. See [Network requirements](prerequisites.md#network-requirements).
+The Isaac Lab training and GR00T container builds install their pinned security updates (glibc in both, shadow in Isaac Lab) from the Ubuntu snapshot archive, `https://snapshot.ubuntu.com`, a new build-time host for both images. A build in AWS CodeBuild (`useCodeBuild: true`) reaches it through the NAT gateway of the pipeline subnets, as it reaches the base image registries and PyPI; a local build reaches it from the build machine. A deployment whose network allows only named hosts adds `snapshot.ubuntu.com` before it deploys either pipeline, or the image build stops at that step. See [Network requirements](prerequisites.md#network-requirements).
 
 ### v2.7.0 and later: compliance roles built from pre-release templates
 
