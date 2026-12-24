@@ -68,10 +68,13 @@ describe("Isaac Lab instance types: configuration validation", () => {
         );
     };
 
-    // Isaac Lab needs the global VPC, and govcloud is the shipped template that already has it on.
+    // Isaac Lab needs the global VPC, so it is turned on in the commercial template. In the GovCloud and
+    // European Sovereign Cloud Regions getConfig() also warns about the G5 and G6e types of the default
+    // list, which those Regions do not offer (gpuPipelinePartitionOffering.test.ts).
     const loadConfig = (mutate?: (c: any) => void) => {
-        const config = JSON.parse(JSON.stringify(govcloudTemplate));
-        config.env.region = "us-gov-west-1";
+        const config = JSON.parse(JSON.stringify(commercialTemplate));
+        config.env.region = REGION;
+        config.app.useGlobalVpc.enabled = true;
         config.env.account = ACCOUNT;
         config.app.baseStackName = "vamstest";
         if (config.app.useAlb?.enabled) {
@@ -131,7 +134,7 @@ describe("Isaac Lab instance types: configuration validation", () => {
     });
 
     test("the default list is accepted and survives getConfig() unchanged", () => {
-        const run = withInstanceTypes([...Config.DEFAULT_ISAAC_LAB_INSTANCE_TYPES]);
+        const run = loadConfig();
         expect(run).not.toThrow();
         expect(run().app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(
             Config.DEFAULT_ISAAC_LAB_INSTANCE_TYPES
@@ -148,12 +151,12 @@ describe("Isaac Lab instance types: configuration validation", () => {
         expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("Isaac"));
     });
 
-    test("a config with no instanceTypes gets its partition's default list", () => {
+    test("a config with no instanceTypes gets the default list", () => {
         const run = loadConfig((c) => {
             delete c.app.pipelines.useIsaacLabTraining.instanceTypes;
         });
         expect(run().app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(
-            Config.defaultIsaacLabInstanceTypes("aws-us-gov")
+            Config.DEFAULT_ISAAC_LAB_INSTANCE_TYPES
         );
     });
 

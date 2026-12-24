@@ -496,10 +496,10 @@ describe("documented values match the code that produces them", () => {
     });
 
     describe("Restricted-partition caveat — NVIDIA GenAI pipelines", () => {
-        // getConfig() refuses a model tier in a Region that offers none of the GPU families it is sized
-        // for, and otherwise validates only the SHAPE of an enabled model variant (a non-empty
-        // instanceTypes array), so the pages that tell an operator to enable these pipelines are the
-        // only place the rest of the partition caveat can live.
+        // getConfig() refuses, in the GovCloud and European Sovereign Cloud Regions, a GPU list that names
+        // no type the Region offers, and otherwise validates only the SHAPE of an enabled model variant (a
+        // non-empty instanceTypes array), so the pages that tell an operator to enable these pipelines are
+        // the only place the rest of the partition caveat can live.
         const pages: Array<[string, string]> = [
             ["pipelines/nvidia-cosmos-3.md", "# NVIDIA Cosmos 3 Pipeline"],
             ["pipelines/nvidia-cosmos-predict.md", "# NVIDIA Cosmos Predict Pipeline"],
@@ -537,7 +537,9 @@ describe("documented values match the code that produces them", () => {
             (rel) => {
                 const body = admonitionBody(read(rel), PARTITION_CAVEAT_TITLE);
                 expect(body).toMatch(/refuses/);
-                expect(body).toMatch(/RUNNABLE/);
+                expect(body).toMatch(/could never (start|place)/);
+                // Unverified for these Regions, so the pages do not claim it (review finding L-2).
+                expect(body).not.toMatch(/without reporting an error/);
             }
         );
     });
@@ -608,8 +610,8 @@ describe("documented values match the code that produces them", () => {
 });
 
 /**
- * The control for the partition caveat above. getConfig() refuses only the model tiers whose GPU
- * families the Region does not offer; every other tier is guidance, not a guard. So in a
+ * The control for the partition caveat above. getConfig() refuses only a GPU list that names no type the
+ * Region offers, which is what the G6e-sized tiers ship with there; the rest is guidance, not a guard. So in a
  * restricted-partition template a tier the Region can run must still pass `getConfig()` and emit its
  * pipeline nested stack, a G6e-sized tier must be refused, and the shape check the pages describe must
  * keep firing.
@@ -668,7 +670,7 @@ describe("the guard on the NVIDIA GenAI pipelines in the restricted partitions",
 
     test.each(RESTRICTED_TEMPLATES)("%s refuses the tiers sized for G6e", (name: TemplateName) => {
         expect(runGetConfig(name, enableG6eSizedTiers)).toThrow(
-            /GPU instances this model tier is sized for in that Region/
+            /GPU instances this model tier is sized for there/
         );
     });
 

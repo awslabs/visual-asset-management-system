@@ -8,13 +8,16 @@
  * Region offers G5, G6e, P5e or P4de, AWS GovCloud (US-West) offers P5 and AWS GovCloud (US-East) does
  * not, and G6 is the European Sovereign Cloud's only accelerated family. So:
  *
- *  * an NVIDIA model tier sized for families the Region does not offer is refused by getConfig() there,
- *    with a message naming the tier and the fix (the rows below are the expected set, written out
- *    rather than read from config.ts, so a row dropped from the table fails here);
+ *  * getConfig() refuses a GPU instance type list that names no type the Region offers, which is what the
+ *    NVIDIA model tiers sized for G6e, G5 or P5 ship with there, with a message naming the key and the fix
+ *    (the rows below are the expected set, written out rather than read from config.ts, so a row dropped
+ *    from the table fails here);
+ *  * a list that names an offered type is accepted, with a warning for the types the Region does not offer
+ *    and, for a model tier, for offered types outside the families it is sized for;
  *  * the restricted templates list only offered types for the pipelines that can run there (Isaac Lab,
- *    Image to 3D, and the P5 tiers in GovCloud), and Isaac Lab and the Gaussian splat toolbox default
- *    to offered types when the config names none;
- *  * the ConfigBuilder mirrors each refusal as an error rule with the same words.
+ *    Image to 3D, and the P5 tiers in GovCloud), and Isaac Lab and the Gaussian splat toolbox default to
+ *    offered types when the config names none;
+ *  * the ConfigBuilder mirrors each error and warning with the same words.
  */
 
 import * as fs from "fs";
@@ -40,10 +43,21 @@ jest.mock("fs", () => {
     return { ...actual, readFileSync: jest.fn(actual.readFileSync) };
 });
 
+let warnSpy: jest.SpyInstance;
+beforeEach(() => {
+    warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+});
 afterEach(() => {
+    warnSpy.mockRestore();
     // Restored to delegating rather than cleared, or a later synth in this process reads nothing.
     (fs.readFileSync as unknown as jest.Mock).mockImplementation(realReadFileSync);
 });
+
+/** The GPU offering warnings getConfig() printed, without the other configuration warnings. */
+const gpuWarnings = (): string[] =>
+    warnSpy.mock.calls
+        .map((call) => String(call[0]))
+        .filter((m) => /^Configuration Warning: app\.pipelines\.\S+\.instanceTypes names /.test(m));
 
 const PARTITION_OF: Record<string, string> = {
     "us-east-1": "aws",
@@ -62,6 +76,7 @@ const TEMPLATE_FOR: Record<string, unknown> = {
     "us-gov-east-1": govcloudTemplate,
     "eusc-de-east-1": eusovereignTemplate,
 };
+const where = (region: string) => `${region} (${LABEL[PARTITION_OF[region]]})`;
 
 /** A deployable config from the Region's template, as configPartitionValidation.test.ts builds it. */
 function loadConfig(region: string, mutate?: (c: any) => void): () => Config.Config {
@@ -83,35 +98,56 @@ function loadConfig(region: string, mutate?: (c: any) => void): () => Config.Con
     return () => Config.getConfig(newTestApp());
 }
 
-/** Turns on `tier` of `pipeline`, alone, with a Hugging Face token secret ARN of the Region's partition. */
-function enableTier(c: any, pipeline: string, tier: string, region: string) {
+const hfArn = (region: string) =>
+    `arn:${PARTITION_OF[region]}:secretsmanager:${region}:123456789012:secret:vams-hf-token-AbCdEf`;
+
+/** Turns on `tier` of `pipeline`, with a Hugging Face token secret ARN of the Region's partition. */
+function enableTier(c: any, pipeline: string, tier: string, region: string, alone = true) {
     const block = c.app.pipelines[pipeline];
     block.enabled = true;
     block.huggingFaceToken = "";
-    block.huggingFaceTokenSecretArn = `arn:${PARTITION_OF[region]}:secretsmanager:${region}:123456789012:secret:vams-hf-token-AbCdEf`;
-    for (const group of Object.keys(block).filter((k) => k.startsWith("models"))) {
-        for (const model of Object.keys(block[group])) block[group][model].enabled = false;
+    block.huggingFaceTokenSecretArn = hfArn(region);
+    if (alone) {
+        for (const group of Object.keys(block).filter((k) => k.startsWith("models"))) {
+            for (const model of Object.keys(block[group])) block[group][model].enabled = false;
+        }
     }
     const [group, model] = tier.split(".");
     block[group][model].enabled = true;
 }
 
-const expectedMessage = (pipeline: string, tier: string, families: string, region: string) => {
+const listOf = (region: string, pipeline: string, tier: string): string[] => {
+    const [group, model] = tier.split(".");
+    return (TEMPLATE_FOR[region] as any).app.pipelines[pipeline][group][model].instanceTypes;
+};
+
+/** The refusal of a model tier whose sized-for families the Region does not offer. */
+const tierRefusal = (
+    pipeline: string,
+    tier: string,
+    families: string,
+    region: string,
+    elsewhere?: string
+) => {
     const path = `app.pipelines.${pipeline}.${tier}`;
     return (
-        `${path} is enabled while deploying to ${region} (${
-            LABEL[PARTITION_OF[region]]
-        }). AWS does ` +
-        `not offer the ${families} GPU instances this model tier is sized for in that Region, so AWS ` +
-        `Batch could never start its jobs and they would wait in RUNNABLE with no error. Set ` +
-        `${path}.enabled to false.`
+        `${path} is enabled while deploying to ${where(
+            region
+        )}. AWS does not offer the ${families} ` +
+        `GPU instances this model tier is sized for there${
+            elsewhere ? ` (${elsewhere} offers them)` : ""
+        }, and its instanceTypes (${listOf(region, pipeline, tier).join(", ")}) name no type the ` +
+        `Region offers, so AWS Batch could never start its jobs there. Set ${path}.enabled to false${
+            elsewhere ? `, or deploy to ${elsewhere}` : ""
+        }. A list that names a GPU type the Region offers is accepted with a warning, because VAMS has ` +
+        `not run this tier on one.`
     );
 };
 
 const ALL_RESTRICTED = ["us-gov-west-1", "us-gov-east-1", "eusc-de-east-1"];
 const NOT_IN_GOVCLOUD_EAST_OR_EUSC = ["us-gov-east-1", "eusc-de-east-1"];
 
-/** [pipeline, tier, families, Regions that refuse it, restricted Regions that accept it]. */
+/** [pipeline, tier, families, Regions that refuse the shipped list, restricted Regions that accept it]. */
 const TIERS: Array<[string, string, string, string[], string[]]> = [
     ["useNvidiaCosmos", "modelsPredict.text2world2B_v2", "G6e and G5", ALL_RESTRICTED, []],
     ["useNvidiaCosmos", "modelsPredict.video2world2B_v2", "G6e and G5", ALL_RESTRICTED, []],
@@ -163,6 +199,10 @@ const TIERS: Array<[string, string, string, string[], string[]]> = [
     ["useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", "G6e", ALL_RESTRICTED, []],
 ];
 
+/** The P5 tiers refused in AWS GovCloud (US-East) name US-West, which offers P5. */
+const elsewhereFor = (families: string, region: string) =>
+    region === "us-gov-east-1" && /\bP5\b/.test(families) ? "us-gov-west-1" : undefined;
+
 const REFUSED = TIERS.flatMap(([pipeline, tier, families, refused]) =>
     refused.map((region) => [pipeline, tier, families, region] as const)
 );
@@ -170,31 +210,241 @@ const ACCEPTED = TIERS.flatMap(([pipeline, tier, , , accepted]) =>
     accepted.map((region) => [pipeline, tier, region] as const)
 );
 
-describe("getConfig() refuses NVIDIA model tiers the Region cannot run", () => {
-    test.each(REFUSED)("%s.%s (%s) is refused in %s", (pipeline, tier, families, region) => {
-        const run = loadConfig(region, (c) => enableTier(c, pipeline, tier, region));
-        expect(run).toThrow(
-            new Error("Configuration Error: " + expectedMessage(pipeline, tier, families, region))
-        );
-    });
+/** Operator lists of an offered type for a tier sized for families the Region does not offer. */
+const UNTESTED: Array<[string, string, string, string[], string]> = [
+    ["useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", "us-gov-west-1", ["p5.48xlarge"], "G6e"],
+    ["useNvidiaCosmos", "modelsReason.reason2B", "us-gov-west-1", ["g6.12xlarge"], "G6e and G5"],
+    ["useNvidiaCosmos3", "modelsOmni.nano16B", "us-gov-west-1", ["p5.48xlarge"], "G6e"],
+    [
+        "useNvidiaCosmos",
+        "modelsPredict.text2world2B_v2",
+        "eusc-de-east-1",
+        ["g6.12xlarge"],
+        "G6e and G5",
+    ],
+];
+const untestedWarning = (block: string, listed: string[], families: string) =>
+    `Configuration Warning: app.pipelines.${block}.instanceTypes names ${listed.join(
+        ", "
+    )}, outside ` +
+    `the ${families} GPU families this model tier is sized for. VAMS has not run the tier on them: check ` +
+    `that each carries the GPU count and memory the tier needs, and evaluate the tier in a ` +
+    `non-production deployment.`;
+const unofferedWarning = (block: string, unoffered: string[], region: string) =>
+    `Configuration Warning: app.pipelines.${block}.instanceTypes names ${unoffered.join(
+        ", "
+    )}, which ` +
+    `${where(
+        region
+    )} does not offer. AWS Batch can set a compute environment that lists a type its ` +
+    `Region does not offer to INVALID, and then it starts no job on any of its types. Remove them.`;
+
+// The lists the v2.7.x restricted templates shipped, which an upgraded config.json still carries.
+const V27_ISAAC_LAB = [
+    "g6.4xlarge",
+    "g6.8xlarge",
+    "g6.16xlarge",
+    "gr6.4xlarge",
+    "gr6.8xlarge",
+    "g6e.2xlarge",
+    "g6e.4xlarge",
+    "g6e.8xlarge",
+    "g5.4xlarge",
+    "g5.8xlarge",
+    "g5.16xlarge",
+];
+const V27_IMAGE_TO_3D = [
+    "g6e.xlarge",
+    "g6e.2xlarge",
+    "g6e.4xlarge",
+    "g6.2xlarge",
+    "g6.4xlarge",
+    "g6.8xlarge",
+    "g5.2xlarge",
+    "g5.4xlarge",
+    "g5.8xlarge",
+];
+
+describe("getConfig() checks GPU instance type lists against the Region's offerings", () => {
+    test.each(REFUSED)(
+        "%s.%s (%s) with its shipped list is refused in %s",
+        (pipeline, tier, families, region) => {
+            const run = loadConfig(region, (c) => enableTier(c, pipeline, tier, region));
+            expect(run).toThrow(
+                new Error(
+                    "Configuration Error: " +
+                        tierRefusal(
+                            pipeline,
+                            tier,
+                            families,
+                            region,
+                            elsewhereFor(families, region)
+                        )
+                )
+            );
+        }
+    );
 
     test.each(ACCEPTED)(
         "%s.%s deploys in %s with the template's P5 list",
         (pipeline, tier, region) => {
             const run = loadConfig(region, (c) => enableTier(c, pipeline, tier, region));
             expect(run).not.toThrow();
+            expect(gpuWarnings()).toEqual([]);
         }
     );
 
     test.each(TIERS.map(([pipeline, tier]) => [pipeline, tier] as const))(
-        "%s.%s is not refused in the commercial partition",
+        "%s.%s is not checked in the commercial partition",
         (pipeline, tier) => {
             const run = loadConfig("us-east-1", (c) => enableTier(c, pipeline, tier, "us-east-1"));
-            expect(run).not.toThrow(/GPU instances this model tier is sized for/);
+            expect(run).not.toThrow(/names no type|sized for there/);
+            expect(gpuWarnings()).toEqual([]);
         }
     );
 
-    test("a tier whose pipeline is off is not refused", () => {
+    test.each(UNTESTED)(
+        "%s.%s in %s with %j is accepted with a warning that VAMS has not run it there",
+        (pipeline, tier, region, list, families) => {
+            const run = loadConfig(region, (c) => {
+                enableTier(c, pipeline, tier, region);
+                const [group, model] = tier.split(".");
+                c.app.pipelines[pipeline][group][model].instanceTypes = list;
+            });
+            expect(run).not.toThrow();
+            expect(gpuWarnings()).toEqual([untestedWarning(`${pipeline}.${tier}`, list, families)]);
+        }
+    );
+
+    test("all refused lists are reported in one error", () => {
+        const run = loadConfig("eusc-de-east-1", (c) => {
+            enableTier(c, "useNvidiaCosmos", "modelsTransfer.transfer2B", "eusc-de-east-1");
+            enableTier(c, "useNvidiaCosmos", "modelsReason.reason8B", "eusc-de-east-1", false);
+        });
+        expect(run).toThrow(
+            new Error(
+                [
+                    tierRefusal(
+                        "useNvidiaCosmos",
+                        "modelsTransfer.transfer2B",
+                        "G6e and P5",
+                        "eusc-de-east-1"
+                    ),
+                    tierRefusal(
+                        "useNvidiaCosmos",
+                        "modelsReason.reason8B",
+                        "G6e",
+                        "eusc-de-east-1"
+                    ),
+                ]
+                    .map((m) => "Configuration Error: " + m)
+                    .join("\n")
+            )
+        );
+    });
+
+    test("a pipeline list that names no offered type is refused", () => {
+        const run = loadConfig("us-gov-west-1", (c) => {
+            c.app.pipelines.useIsaacLabTraining.enabled = true;
+            c.app.pipelines.useIsaacLabTraining.acceptNvidiaEula = true;
+            c.app.pipelines.useIsaacLabTraining.instanceTypes = ["g6e.2xlarge", "g5.4xlarge"];
+        });
+        expect(run).toThrow(
+            new Error(
+                "Configuration Error: app.pipelines.useIsaacLabTraining.instanceTypes (g6e.2xlarge, " +
+                    `g5.4xlarge) names no type that ${where(
+                        "us-gov-west-1"
+                    )} offers, so AWS Batch could ` +
+                    "never start its jobs there. List types of the GPU families the Region offers (G4dn, " +
+                    "G6, G7, Gr6, P3dn, P4d, P5, P5en and P6-B200), or set " +
+                    "app.pipelines.useIsaacLabTraining.enabled to false."
+            )
+        );
+    });
+
+    test("a P5 tier list that names only unoffered types in US-West is refused as a list", () => {
+        const run = loadConfig("us-gov-west-1", (c) => {
+            enableTier(c, "useNvidiaCosmos", "modelsTransfer.transfer2B", "us-gov-west-1");
+            c.app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B.instanceTypes = [
+                "g6e.48xlarge",
+            ];
+        });
+        expect(run).toThrow(
+            /^Configuration Error: app\.pipelines\.useNvidiaCosmos\.modelsTransfer\.transfer2B\.instanceTypes \(g6e\.48xlarge\) names no type that us-gov-west-1/
+        );
+    });
+
+    test.each([
+        [
+            "us-gov-west-1",
+            [
+                "g6e.2xlarge",
+                "g6e.4xlarge",
+                "g6e.8xlarge",
+                "g5.4xlarge",
+                "g5.8xlarge",
+                "g5.16xlarge",
+            ],
+        ],
+        [
+            "eusc-de-east-1",
+            [
+                "gr6.4xlarge",
+                "gr6.8xlarge",
+                "g6e.2xlarge",
+                "g6e.4xlarge",
+                "g6e.8xlarge",
+                "g5.4xlarge",
+                "g5.8xlarge",
+                "g5.16xlarge",
+            ],
+        ],
+    ])(
+        "an upgraded %s config keeps its v2.7.x Isaac Lab and Image to 3D lists, with a warning",
+        (region, isaacUnoffered) => {
+            const run = loadConfig(region, (c) => {
+                Object.assign(c.app.pipelines.useIsaacLabTraining, {
+                    enabled: true,
+                    acceptNvidiaEula: true,
+                    instanceTypes: [...V27_ISAAC_LAB],
+                });
+                Object.assign(c.app.pipelines.useImageTo3d, {
+                    enabled: true,
+                    huggingFaceTokenSecretArn: hfArn(region),
+                    instanceTypes: [...V27_IMAGE_TO_3D],
+                });
+            });
+            expect(run().app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(V27_ISAAC_LAB);
+            expect(gpuWarnings()).toEqual([
+                unofferedWarning("useIsaacLabTraining", isaacUnoffered, region),
+                unofferedWarning(
+                    "useImageTo3d",
+                    V27_IMAGE_TO_3D.filter((t) => !t.startsWith("g6.")),
+                    region
+                ),
+            ]);
+        }
+    );
+
+    test("an upgraded GovCloud config keeps its v2.7.x P5 tier list in US-West, with a warning", () => {
+        const run = loadConfig("us-gov-west-1", (c) => {
+            enableTier(c, "useNvidiaCosmos", "modelsPredict.text2world14B_v2", "us-gov-west-1");
+            c.app.pipelines.useNvidiaCosmos.modelsPredict.text2world14B_v2.instanceTypes = [
+                "g6e.48xlarge",
+                "p5.48xlarge",
+            ];
+        });
+        expect(run).not.toThrow();
+        expect(gpuWarnings()).toEqual([
+            unofferedWarning(
+                "useNvidiaCosmos.modelsPredict.text2world14B_v2",
+                ["g6e.48xlarge"],
+                "us-gov-west-1"
+            ),
+        ]);
+    });
+
+    test("a tier whose pipeline is off is not checked", () => {
         const run = loadConfig("eusc-de-east-1", (c) => {
             enableTier(c, "useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", "eusc-de-east-1");
             c.app.pipelines.useNvidiaGr00t.enabled = false;
@@ -202,22 +452,28 @@ describe("getConfig() refuses NVIDIA model tiers the Region cannot run", () => {
         expect(run).not.toThrow();
     });
 
-    test("the table refuses exactly the expected tiers and locations", () => {
-        const fromConfig = Config.GPU_MODEL_TIERS_NOT_OFFERED.map((e) => ({
-            pipeline: e.pipeline,
-            tier: e.tier,
-            families: e.families,
-            partitions: [...e.partitions].sort(),
-            regions: [...e.regions].sort(),
-        }));
-        const expected = TIERS.map(([pipeline, tier, families, refused]) => ({
-            pipeline,
-            tier,
-            families,
-            partitions: refused.length === 3 ? ["aws-eusc", "aws-us-gov"] : ["aws-eusc"],
-            regions: refused.length === 3 ? [] : ["us-gov-east-1"],
-        }));
-        expect(fromConfig).toEqual(expected);
+    test("the offering table holds the families read for each Region", () => {
+        expect(Config.GPU_FAMILIES_OFFERED_BY_REGION).toEqual({
+            "us-gov-west-1": ["g4dn", "g6", "g7", "gr6", "p3dn", "p4d", "p5", "p5en", "p6-b200"],
+            "us-gov-east-1": ["g4dn", "g6", "gr6", "p3dn", "p6-b200", "p6-b300"],
+            "eusc-de-east-1": ["g6"],
+        });
+    });
+
+    test("every GPU list is checked, and each model tier names the families it is sized for", () => {
+        const sized: Record<string, string[]> = {
+            "G6e and G5": ["g6e", "g5"],
+            "G6e and P5": ["g6e", "p5"],
+            G6e: ["g6e"],
+            "P5, P5e and P4de": ["p5", "p5e", "p4de"],
+            "P5 and P5e": ["p5", "p5e"],
+        };
+        expect(Config.GPU_INSTANCE_TYPE_LISTS.map((e) => [e.block, e.sizedFor ?? null])).toEqual([
+            ["useConversion3dBasic.nvidiaCadConverter", null],
+            ["useIsaacLabTraining", null],
+            ["useImageTo3d", null],
+            ...TIERS.map(([pipeline, tier, families]) => [`${pipeline}.${tier}`, sized[families]]),
+        ]);
     });
 });
 
@@ -256,15 +512,17 @@ describe("the restricted templates list only offered GPU types", () => {
 
     test.each([
         ["us-gov-west-1", "GovCloud"],
+        ["us-gov-east-1", "GovCloud"],
         ["eusc-de-east-1", "EU Sovereign"],
-    ])("Isaac Lab and Image to 3D deploy from the %s template (%s)", (region) => {
+    ])("Isaac Lab and Image to 3D deploy from the %s template (%s) with no warning", (region) => {
         const run = loadConfig(region, (c) => {
             c.app.pipelines.useIsaacLabTraining.enabled = true;
             c.app.pipelines.useIsaacLabTraining.acceptNvidiaEula = true;
             c.app.pipelines.useImageTo3d.enabled = true;
-            c.app.pipelines.useImageTo3d.huggingFaceTokenSecretArn = `arn:${PARTITION_OF[region]}:secretsmanager:${region}:123456789012:secret:vams-hf-token-AbCdEf`;
+            c.app.pipelines.useImageTo3d.huggingFaceTokenSecretArn = hfArn(region);
         });
         expect(run).not.toThrow();
+        expect(gpuWarnings()).toEqual([]);
     });
 });
 
@@ -329,13 +587,11 @@ describe("partition defaults when the config names no instance types", () => {
 });
 
 describe("every GPU compute environment lists only types the Region offers", () => {
-    // GPU families offered in us-gov-west-1 (Amazon EC2 instance type offerings, read 2026-12-24) and in
-    // eusc-de-east-1 (the Amazon EC2 instance types by Region page). CPU types are not checked.
-    const OFFERED: Record<string, string[]> = {
-        govcloud: ["g4dn", "g6", "g7", "gr6", "p3dn", "p4d", "p5", "p5en", "p6-b200"],
-        eusovereign: ["g6"],
+    const OFFERED: Record<string, readonly string[]> = {
+        govcloud: Config.GPU_FAMILIES_OFFERED_BY_REGION["us-gov-west-1"],
+        eusovereign: Config.GPU_FAMILIES_OFFERED_BY_REGION["eusc-de-east-1"],
     };
-    const hfArn = (c: any) =>
+    const hfArnOf = (c: any) =>
         `arn:${c.env.partition}:secretsmanager:${c.env.region}:123456789012:secret:vams-hf-token-AbCdEf`;
 
     /**
@@ -351,11 +607,11 @@ describe("every GPU compute environment lists only types the Region offers", () 
             useCodeBuild: true,
         });
         Object.assign(p.useSplatToolbox, { enabled: true, useCodeBuild: true });
-        Object.assign(p.useImageTo3d, { enabled: true, huggingFaceTokenSecretArn: hfArn(c) });
+        Object.assign(p.useImageTo3d, { enabled: true, huggingFaceTokenSecretArn: hfArnOf(c) });
         if (c.env.partition !== "aws-us-gov") return;
-        Object.assign(p.useNvidiaCosmos, { enabled: true, huggingFaceTokenSecretArn: hfArn(c) });
+        Object.assign(p.useNvidiaCosmos, { enabled: true, huggingFaceTokenSecretArn: hfArnOf(c) });
         p.useNvidiaCosmos.modelsTransfer.transfer2B.enabled = true;
-        Object.assign(p.useNvidiaCosmos3, { enabled: true, huggingFaceTokenSecretArn: hfArn(c) });
+        Object.assign(p.useNvidiaCosmos3, { enabled: true, huggingFaceTokenSecretArn: hfArnOf(c) });
         p.useNvidiaCosmos3.modelsOmni.super64B.enabled = true;
     };
 
@@ -373,46 +629,107 @@ describe("every GPU compute environment lists only types the Region offers", () 
     });
 });
 
-describe("ConfigBuilder validation.ts mirrors the refusals", () => {
-    const ruleId = (pipeline: string, tier: string) =>
-        `gpu-model-tier-not-offered-${pipeline}-${tier}`;
-
-    test("one rule per refused tier, and no other", () => {
-        const ids = RULES.map((r) => r.id)
-            .filter((id) => id.startsWith("gpu-model-tier-not-offered-"))
-            .sort();
-        expect(ids).toEqual(TIERS.map(([pipeline, tier]) => ruleId(pipeline, tier)).sort());
-    });
-
+describe("ConfigBuilder validation.ts mirrors the checks", () => {
+    const blocks = [
+        "useConversion3dBasic.nvidiaCadConverter",
+        "useIsaacLabTraining",
+        "useImageTo3d",
+        ...TIERS.map(([pipeline, tier]) => `${pipeline}.${tier}`),
+    ];
     const presetFor = (region: string) =>
         makeDefaultConfig(region.startsWith("eusc") ? "eusovereign" : "govcloud");
+    const strip = (m: string) => m.replace(/^Configuration (Error|Warning): /, "");
+
+    test("an error and a warning per GPU list, and an untested-types warning per model tier", () => {
+        const ids = RULES.map((r) => r.id)
+            .filter(
+                (id) => id.startsWith("gpu-instance-types-") || id.startsWith("gpu-model-tier-")
+            )
+            .sort();
+        expect(ids).toEqual(
+            [
+                ...blocks.flatMap((b) => [
+                    `gpu-instance-types-not-offered-${b}`,
+                    `gpu-instance-types-partly-offered-${b}`,
+                ]),
+                ...TIERS.map(
+                    ([pipeline, tier]) => `gpu-model-tier-untested-types-${pipeline}.${tier}`
+                ),
+            ].sort()
+        );
+    });
 
     test.each(REFUSED)(
-        "%s.%s (%s) is an error in %s, in getConfig()'s words",
+        "%s.%s (%s) with its shipped list is an error in %s, in getConfig()'s words",
         (pipeline, tier, families, region) => {
             const cfg = presetFor(region);
             cfg.env.region = region;
             enableTier(cfg, pipeline, tier, region);
-            const fired = evaluateRules(cfg).filter((r) => r.id === ruleId(pipeline, tier));
-            expect(fired).toHaveLength(1);
-            expect(fired[0].severity).toBe("error");
-            expect(fired[0].message).toBe(expectedMessage(pipeline, tier, families, region));
+            const fired = evaluateRules(cfg).filter((r) => r.id.startsWith("gpu-"));
+            expect(fired.map((r) => [r.id, r.severity, r.message])).toEqual([
+                [
+                    `gpu-instance-types-not-offered-${pipeline}.${tier}`,
+                    "error",
+                    tierRefusal(pipeline, tier, families, region, elsewhereFor(families, region)),
+                ],
+            ]);
         }
     );
 
-    test.each(ACCEPTED)("%s.%s raises no such rule in %s", (pipeline, tier, region) => {
+    test.each(ACCEPTED)("%s.%s raises no GPU rule in %s", (pipeline, tier, region) => {
         const cfg = presetFor(region);
         cfg.env.region = region;
         enableTier(cfg, pipeline, tier, region);
-        const ids = evaluateRules(cfg).map((r) => r.id);
-        expect(ids.filter((id) => id.startsWith("gpu-model-tier-not-offered-"))).toEqual([]);
+        expect(evaluateRules(cfg).filter((r) => r.id.startsWith("gpu-"))).toEqual([]);
+    });
+
+    test.each(UNTESTED)(
+        "%s.%s in %s with %j is the untested-types warning only",
+        (pipeline, tier, region, list, families) => {
+            const cfg = presetFor(region);
+            cfg.env.region = region;
+            enableTier(cfg, pipeline, tier, region);
+            const [group, model] = tier.split(".");
+            cfg.app.pipelines[pipeline][group][model].instanceTypes = list;
+            const fired = evaluateRules(cfg).filter((r) => r.id.startsWith("gpu-"));
+            expect(fired.map((r) => [r.id, r.severity, r.message])).toEqual([
+                [
+                    `gpu-model-tier-untested-types-${pipeline}.${tier}`,
+                    "warning",
+                    strip(untestedWarning(`${pipeline}.${tier}`, list, families)),
+                ],
+            ]);
+        }
+    );
+
+    test("a v2.7.x Isaac Lab list in GovCloud is the partly-offered warning", () => {
+        const cfg = presetFor("us-gov-west-1");
+        cfg.env.region = "us-gov-west-1";
+        Object.assign(cfg.app.pipelines.useIsaacLabTraining, {
+            enabled: true,
+            acceptNvidiaEula: true,
+            instanceTypes: [...V27_ISAAC_LAB],
+        });
+        const fired = evaluateRules(cfg).filter((r) => r.id.startsWith("gpu-"));
+        expect(fired.map((r) => [r.id, r.severity, r.message])).toEqual([
+            [
+                "gpu-instance-types-partly-offered-useIsaacLabTraining",
+                "warning",
+                strip(
+                    unofferedWarning(
+                        "useIsaacLabTraining",
+                        V27_ISAAC_LAB.filter((t) => !/^(g6|gr6)\./.test(t)),
+                        "us-gov-west-1"
+                    )
+                ),
+            ],
+        ]);
     });
 
     test("silent while the region is unset", () => {
         const cfg = makeDefaultConfig("govcloud");
         cfg.env.region = null;
         enableTier(cfg, "useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", "us-gov-west-1");
-        const ids = evaluateRules(cfg).map((r) => r.id);
-        expect(ids).not.toContain(ruleId("useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B"));
+        expect(evaluateRules(cfg).filter((r) => r.id.startsWith("gpu-"))).toEqual([]);
     });
 });

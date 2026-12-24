@@ -639,7 +639,8 @@ function buildGovCloud(): ConfigShape {
     // Isaac Lab keeps its G6 and Gr6 sizes (config.ts RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES) and
     // Image to 3D its G6 sizes, and the Cosmos tiers sized for P5 list p5.48xlarge alone, which AWS
     // GovCloud (US-West) offers (P5e and P4de are offered in neither Region). The tiers sized for G6e or
-    // G5 keep the commercial lists: getConfig() refuses them here (GPU_MODEL_TIERS_NOT_OFFERED).
+    // G5 keep the commercial lists, which name no type offered here, so getConfig() refuses them
+    // (checkGpuInstanceTypeOfferings).
     cfg.app.pipelines.useIsaacLabTraining.instanceTypes = [
         "g6.4xlarge",
         "g6.8xlarge",
@@ -704,7 +705,8 @@ function buildEuSovereign(): ConfigShape {
     // The recording of audit events is not affected.
     cfg.app.auditLogging.search.enabled = false;
     // G6 is the partition's only accelerated family, so Isaac Lab lists G6 sizes alone. No P5 either:
-    // getConfig() refuses every Cosmos, Cosmos 3 and Gr00t tier here, so their lists stay commercial.
+    // getConfig() refuses every Cosmos, Cosmos 3 and Gr00t tier's shipped list here, so the lists stay
+    // commercial.
     cfg.app.pipelines.useIsaacLabTraining.instanceTypes = [
         "g6.4xlarge",
         "g6.8xlarge",
