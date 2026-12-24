@@ -20,7 +20,12 @@ jest.mock("./singleFileDownload", () => ({
 import { downloadAsset } from "../services/APIService";
 import { downloadFile } from "../components/filemanager/utils/FileManagerUtils";
 import { startBrowserDownload } from "./browserDownload";
-import { __resetDownloadQueueForTests, getDownloadQueue, HANDOFF_COPY } from "./downloads";
+import {
+    DOWNLOAD_STATE_COPY,
+    __resetDownloadQueueForTests,
+    getDownloadQueue,
+    HANDOFF_COPY,
+} from "./downloads";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const clicks: string[] = [];
@@ -43,7 +48,7 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 describe("Download File fallback rows (#2938)", () => {
-    it("lists a plain download as one Complete row that says it cannot resume", async () => {
+    it("lists a plain download as one Handed-to-browser row that says it cannot resume", async () => {
         mockStream.mockResolvedValue("unsupported");
         const result = await downloadFile(
             "asset",
@@ -57,7 +62,8 @@ describe("Download File fallback rows (#2938)", () => {
         expect(clicks).toEqual(["https://bucket.s3.example/key?sig=1"]);
         const [item] = getDownloadQueue().getSnapshot().items;
         expect(item.fileName).toBe("folder/model.glb");
-        expect(item.state).toBe("succeeded");
+        expect(item.state).toBe("handedOff");
+        expect(DOWNLOAD_STATE_COPY.handedOff.label).toBe("Handed to browser");
         expect(item.handoff).toBe(true);
         expect(item.resumable).toBe(false);
         expect(item.canRetry).toBe(true);
@@ -96,6 +102,35 @@ describe("Download File fallback rows (#2938)", () => {
         expect(clicks[1]).toContain("sig=2");
         // The first row was replaced by the new one.
         expect(queue.getSnapshot().items).toHaveLength(1);
+    });
+
+    it("shows the API's refusal on the row when Retry is refused, and clears it on the next Retry", async () => {
+        (downloadAsset as jest.Mock).mockResolvedValue([
+            true,
+            "https://bucket.s3.example/key?sig=1",
+        ]);
+        mockStream.mockResolvedValue("unsupported");
+        await downloadFile("asset", "db", "/a.txt", "v1", undefined, 5);
+        (downloadAsset as jest.Mock).mockResolvedValue([false, "File is quarantined", 403]);
+        const queue = getDownloadQueue();
+        const id = queue.getSnapshot().items[0].id;
+        queue.retry(id);
+        await flush();
+        const [row] = queue.getSnapshot().items;
+        expect(row.id).toBe(id);
+        expect(row.state).toBe("handedOff");
+        expect(row.message).toBe("Download refused (403): File is quarantined");
+        expect(clicks).toHaveLength(1);
+        // Allowed again: the new download replaces the row and the refusal is gone.
+        (downloadAsset as jest.Mock).mockResolvedValue([
+            true,
+            "https://bucket.s3.example/key?sig=3",
+        ]);
+        queue.retry(id);
+        await flush();
+        expect(queue.getSnapshot().items).toHaveLength(1);
+        expect(queue.getSnapshot().items[0].message).toBeUndefined();
+        expect(clicks).toHaveLength(2);
     });
 
     it("keeps the row when the API refuses a new link on Retry", async () => {

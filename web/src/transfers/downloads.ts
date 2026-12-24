@@ -31,12 +31,14 @@ export type DownloadState =
     | "offline"
     | "interrupted"
     | "succeeded"
+    | "handedOff"
     | "failed"
     | "cancelled";
 
 export const DOWNLOAD_TERMINAL_STATES: readonly DownloadState[] = [
     "interrupted",
     "succeeded",
+    "handedOff",
     "failed",
     "cancelled",
 ];
@@ -276,7 +278,7 @@ export class DownloadQueue {
     }
 
     /**
-     * Lists a download the browser performs itself (a plain link click) as one item that ends Complete when
+     * Lists a download the browser performs itself (a plain link click) as one item in the "Handed to browser" state (never "Complete": the file is not known to be on disk) when
      * the click handed the file over. The browser reports no progress for such a download, so the row has
      * no bar and no Cancel; it says the browser's own download list shows the progress. Retry starts the
      * plain download again.
@@ -294,7 +296,7 @@ export class DownloadQueue {
             fileName: request.fileName,
             sizeBytes: size,
             bytesDone: size,
-            state: "succeeded",
+            state: "handedOff",
             resumable: false,
             handoff: true,
             createdAt: (this.deps.now ?? Date.now)(),
@@ -304,6 +306,12 @@ export class DownloadQueue {
         if (!request.assetLabel) void this.resolveName(id, request.databaseId, request.assetId);
         this.publish(true);
         return id;
+    }
+
+    /** Shows why Retry of a browser-owned download could not start (the API's refusal); the row stays. */
+    setHandoffMessage(id: string, message?: string): void {
+        const item = this.items.get(id);
+        if (item?.handoff) this.update(id, { message });
     }
 
     private async resolveName(id: string, databaseId: string, assetId: string): Promise<void> {
@@ -333,7 +341,7 @@ export class DownloadQueue {
         const item = this.items.get(id);
         const run = this.retries.get(id);
         const again = item?.handoff
-            ? ["succeeded", "failed", "cancelled"]
+            ? ["handedOff", "failed", "cancelled"]
             : ["failed", "cancelled"];
         if (!item || !run || !again.includes(item.state)) return;
         // A browser-owned download keeps its row until the new link arrives (its retry replaces the row).
@@ -487,6 +495,11 @@ export const DOWNLOAD_STATE_COPY: Record<
         label: "Complete",
         detail: "The file was saved.",
         indicator: "success",
+    },
+    handedOff: {
+        label: "Handed to browser",
+        detail: "Your browser saves this file and shows its progress in its own download list.",
+        indicator: "in-progress",
     },
     failed: {
         label: "Failed",

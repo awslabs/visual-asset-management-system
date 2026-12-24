@@ -39,9 +39,7 @@ const DownloadRow: React.FC<{ item: DownloadItem; variant?: "compact" | "wide" }
     );
     const canRetry =
         item.canRetry &&
-        (item.state === "failed" ||
-            item.state === "cancelled" ||
-            (!!item.handoff && item.state === "succeeded"));
+        (item.state === "failed" || item.state === "cancelled" || item.state === "handedOff");
     const target = assetDisplayName(item);
 
     const actions: TransferAction[] = [];
@@ -73,7 +71,10 @@ const DownloadRow: React.FC<{ item: DownloadItem; variant?: "compact" | "wide" }
             state={item.state}
             stateLabel={copy.label}
             stateDetail={item.message || copy.detail}
-            detailShown={DOWNLOAD_STATES_NEEDING_USER.includes(item.state)}
+            detailShown={
+                DOWNLOAD_STATES_NEEDING_USER.includes(item.state) ||
+                (item.state === "handedOff" && !!item.message)
+            }
             title={item.fileName}
             caption={`${
                 terminal

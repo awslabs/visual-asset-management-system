@@ -36,14 +36,21 @@ export function startBrowserDownload(request: BrowserDownload): void {
         fileName: request.filePath.replace(/^\/+/, ""),
         sizeBytes: request.sizeBytes,
         retry: () => {
+            queue.setHandoffMessage(id, undefined);
             request
                 .requestUrl()
                 .then((url) => {
                     queue.dismiss(id);
                     startBrowserDownload({ ...request, url });
                 })
-                .catch(() => {
-                    // The API refused a new link; the row stays listed and can be retried again.
+                .catch((error) => {
+                    // The API refused a new link: the row stays and shows the reason; Retry works again.
+                    queue.setHandoffMessage(
+                        id,
+                        error instanceof Error && error.message
+                            ? error.message
+                            : "The download link could not be renewed."
+                    );
                 });
         },
     });

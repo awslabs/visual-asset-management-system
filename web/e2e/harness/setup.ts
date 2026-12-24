@@ -202,7 +202,7 @@ const base = (state: TransferState, extra: Partial<TransferItem> = {}): Transfer
     },
     downloadRetries: [] as string[],
     /** A plain browser download (Safari, Firefox, or a bucket without Range): the queue lists one row. */
-    startPlainDownload(fileName: string) {
+    startPlainDownload(fileName: string, refuseRetry = false) {
         startBrowserDownload({
             databaseId: "db-1",
             assetId: "Survey scan",
@@ -213,6 +213,7 @@ const base = (state: TransferState, extra: Partial<TransferItem> = {}): Transfer
             url: `${window.location.pathname}#plain-download`,
             requestUrl: async () => {
                 (window as any).__harness.downloadRetries.push(fileName);
+                if (refuseRetry) throw new Error("Download refused (403): File is quarantined");
                 return `${window.location.pathname}#plain-download`;
             },
         });

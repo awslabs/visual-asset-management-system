@@ -332,9 +332,10 @@ test.describe("Download rows function", () => {
             h.startPlainDownload("scene/plain-capture.laz");
             h.setOpen(true);
         });
-        const row = downloadRow(page, "succeeded");
+        const row = downloadRow(page, "handedOff");
         await expect(row).toBeVisible();
         await expect(row).toContainText("scene/plain-capture.laz");
+        await expect(row.getByTestId("transfer-state-pill")).toHaveText("Handed to browser");
         await expect(row.getByTestId("download-handoff")).toContainText(
             /browser.*download list.*cannot pick up/s
         );
@@ -352,8 +353,25 @@ test.describe("Download rows function", () => {
             .toBe(1);
         await expect(page.getByTestId("download-row")).toHaveCount(1);
 
-        await downloadRow(page, "succeeded").getByRole("button", { name: "Dismiss" }).click();
+        await downloadRow(page, "handedOff").getByRole("button", { name: "Dismiss" }).click();
         await expect(page.getByTestId("download-row")).toHaveCount(0);
+    });
+
+    test("Retry of a plain download that the API refuses shows the reason on the row", async ({
+        page,
+    }) => {
+        await open(page, "light");
+        await page.evaluate(() => {
+            const h = (window as any).__harness;
+            h.clearDownloads();
+            h.startPlainDownload("scene/quarantined.laz", true);
+            h.setOpen(true);
+        });
+        const row = downloadRow(page, "handedOff");
+        await row.getByRole("button", { name: "Retry" }).click();
+        await expect(row).toContainText("Download refused (403): File is quarantined");
+        await expect(page.getByTestId("download-row")).toHaveCount(1);
+        await expect(row.getByRole("button", { name: "Retry" })).toBeVisible();
     });
 
     test("a streaming download, a plain download and a Download Folder fallback each get a row", async ({

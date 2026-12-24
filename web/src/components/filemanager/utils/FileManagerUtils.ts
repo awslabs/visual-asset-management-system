@@ -843,8 +843,15 @@ export async function downloadFile(
                             assetVersionId: assetVersionId as any,
                             downloadType: "assetFile",
                         });
-                        if (next === false || !Array.isArray(next) || next[0] === false) {
+                        if (next === false || !Array.isArray(next)) {
                             throw new Error("The download link could not be renewed");
+                        }
+                        if (next[0] === false) {
+                            throw new Error(
+                                next[2]
+                                    ? `Download refused (${next[2]}): ${next[1] || "Unknown error"}`
+                                    : `Download refused: ${next[1] || "Unknown error"}`
+                            );
                         }
                         return next[1];
                     },

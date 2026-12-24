@@ -18,7 +18,7 @@ const YELLOW = "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-ye
 
 /** Tone and mark per state; the colours are the ones of the orchestration `StatusBadge`. */
 /** The states of a transfer row: an upload's, plus a download's "interrupted" (#2938). */
-export type PillState = TransferState | "interrupted";
+export type PillState = TransferState | "interrupted" | "handedOff";
 
 export const PILL_STYLES: Record<PillState, PillStyle> = {
     queued: {
@@ -44,6 +44,10 @@ export const PILL_STYLES: Record<PillState, PillStyle> = {
     cancelled: {
         tone: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300",
         mark: "slash",
+    },
+    handedOff: {
+        tone: "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300",
+        mark: "dot",
     },
     interrupted: {
         tone: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300",
