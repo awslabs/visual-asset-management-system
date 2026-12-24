@@ -272,4 +272,12 @@ regexes = [
     # as it stands in the file's history (the tree now uses a plain word): a hand-built stub of a viewer
     # key the mocked route returned. Anchored on both quotes.
     '''["]key\-1234567890abcdef["]''',  # pragma: allowlist secret
+
+    # Release automation test stub (tools/VamsReleaseAutomation/engine/tests/). `vams_abcdefgh123` is the
+    # API key a mocked Secrets Manager returns in test_config_and_topology.py, 16 characters spelling the
+    # alphabet; a minted key is `vams_` + 64 characters of random url-safe base64. The key stub is
+    # anchored on its closing quote so a longer value with the same prefix is still reported. The access
+    # key id test_freeze_restore_signing.py writes, `AKIAABCDEFGHIJKLMNOP`, is covered by the anchored
+    # AKIA/ASIA entry above.
+    '''vams_abcdefgh123["]''',
 ]
