@@ -208,11 +208,11 @@ test.describe("Roles page", () => {
         ).toBeVisible({
             timeout: 45_000,
         });
-        test.skip((await row.count()) === 0, "This deployment has no seeded admin role");
-        // Select the row whose role is exactly "admin": `selectRow` matches a substring, so it can
-        // take another role whose name or description contains "admin".
-        const seeded = row.first();
-        await seeded.getByRole("checkbox").or(seeded.getByRole("radio")).first().check();
+        // Filtering wraps matches in their own elements, even inside a longer description.
+        // The selection label uses the full role name without highlight markup.
+        const seeded = page.getByRole("checkbox", { name: "Select admin", exact: true });
+        test.skip(!(await seeded.count()), "This deployment has no seeded admin role");
+        await seeded.check();
         await page.getByRole("button", { name: "Edit", exact: true }).click();
         const edit = page.getByRole("dialog", { name: "Update Role" });
         await expect(edit.getByText("Default role")).toBeVisible();
