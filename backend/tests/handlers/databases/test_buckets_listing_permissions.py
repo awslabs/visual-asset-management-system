@@ -7,7 +7,11 @@ would do (#1735), so the Bucket Management page shows only the controls the API 
 `permissions` is computed server-side by the routes' own Tier 2 `bucket` decisions (`update` and
 `validate`: PUT, `delete`: DELETE), deny by default: all false for a configuration row and without the
 run-time routes. Only the rows of the page are decided, two decisions per run-time row. `deleteAction` is
-the route's rule: `remove` for a registration never active, `disconnect` for one that was."""
+the route's rule: `remove` for a registration never active, `disconnect` for one that was.
+
+The advisory decisions are made without the enforcer's own audit write (`service_object`, through the
+probe-marked batch of handlers/auth/routes.py): a refusal the caller never attempted is written once per
+page as a `[probe: GET /buckets]` denial, never as an ordinary one; an allowed check writes nothing."""
 
 from unittest.mock import MagicMock, patch
 
@@ -16,6 +20,7 @@ import pytest
 from moto import mock_aws
 
 from backend.backend.handlers.databases import databaseService
+from backend.tests.handlers.buckets._world import probe_denial_writes, probe_record_check
 from backend.tests.handlers.compliance import _cdkTables
 
 READER = {"tokens": ["reader"]}
@@ -34,17 +39,26 @@ DISCONNECTED = {"bucketId": "a0000000-0000-4000-8000-000000000005", "bucketName"
 ROWS = [STATIC, PENDING, DISABLED, REVIVED, DISCONNECTED]
 
 
-def _listing(rows=ROWS, decide=lambda obj, action: True, switch_on=True, query=None):
+def _listing(rows=ROWS, decide=lambda obj, action: True, switch_on=True, query=None, ordinary=None):
     """The rows of `GET /buckets?showInactive=true`, keyed by the last character of the bucketId, and every
-    decision the enforcer was asked (object's bucketId, action)."""
+    decision the enforcer was asked (object's bucketId, action). `ordinary`, when given, collects the
+    decisions made through `enforce` (the production enforcer writes their denials as ordinary records);
+    the others went through `service_object.enforce`, which writes none."""
     enforcer = MagicMock()
     asked = []
 
     def enforce(obj, action):
         asked.append((obj["bucketId"][-1], action))
+        if ordinary is not None:
+            ordinary.append((obj["bucketId"][-1], action))
+        return decide(obj, action)
+
+    def unaudited(obj, action):
+        asked.append((obj["bucketId"][-1], action))
         return decide(obj, action)
 
     enforcer.enforce.side_effect = enforce
+    enforcer.service_object.enforce.side_effect = unaudited
     # The deployment sets the variable only with the switch on; empty reads as off.
     with mock_aws(), patch.dict("os.environ", {SWITCH: "true" if switch_on else ""}):
         client = boto3.client("dynamodb", region_name="us-east-1")
@@ -124,11 +138,10 @@ class TestDeleteAction:
 
 @pytest.mark.unit
 class TestDecisionsAreAuditedInOneBatch:
-    """The page's decisions (Tier 2 GET per row, the advisory PUT and DELETE per run-time row) are recorded
-    inside one deferred_authorization_audit() block, so their refusals are one batched audit write, not a
-    synchronous CloudWatch call each."""
+    """The page's row reads (Tier 2 GET per row) are recorded inside one deferred_authorization_audit()
+    block, so their refusals are one batched audit write, not a synchronous CloudWatch call each."""
 
-    def test_every_decision_of_the_page_is_made_inside_one_deferred_block(self):
+    def test_every_row_read_of_the_page_is_made_inside_one_deferred_block(self):
         import contextlib
         state = {"open": 0, "blocks": 0, "inside": 0, "outside": 0}
 
@@ -145,8 +158,33 @@ class TestDecisionsAreAuditedInOneBatch:
             state["inside" if state["open"] else "outside"] += 1
             return action == "GET"
 
+        ordinary = []
         with patch.object(databaseService, "deferred_authorization_audit", deferring, create=True):
-            rows, asked = _listing(decide=decide)
+            rows, asked = _listing(decide=decide, ordinary=ordinary)
         assert state["blocks"] == 1 and state["outside"] == 0
         assert state["inside"] == len(asked) > len(ROWS)
+        assert sorted(ordinary) == sorted((key, "GET") for key in "12345")
         assert all(rows[key].permissions == NONE_ALLOWED for key in rows)
+
+
+@pytest.mark.unit
+class TestAdvisoryRefusalsAreProbeDenials:
+    def test_a_read_only_role_writes_its_refusals_once_each_with_the_probe_marker(self):
+        ordinary = []
+        with probe_denial_writes() as writes:
+            items, _ = _listing(decide=lambda obj, action: action == "GET", ordinary=ordinary)
+        assert all(item.permissions == NONE_ALLOWED for item in items.values())
+        # No ordinary refusal: the role reads every row, and the advisory checks are not ordinary.
+        assert sorted(ordinary) == sorted((key, "GET") for key in "12345")
+        # One write for the page, one record per refused advisory check, each probe-marked.
+        assert len(writes) == 1 and len(writes[0]) == 8
+        checks = [probe_record_check(record) for record in writes[0]]
+        assert {endpoint for endpoint, _action, _id in checks} == {"GET /buckets"}
+        assert sorted((bucket_id[-1], action) for _endpoint, action, bucket_id in checks) == sorted(
+            (key, action) for key in "2345" for action in ("PUT", "DELETE"))
+
+    def test_an_allowed_check_writes_nothing(self):
+        with probe_denial_writes() as writes:
+            items, _ = _listing()
+        assert items["2"].permissions == ALL_ALLOWED
+        assert writes == []

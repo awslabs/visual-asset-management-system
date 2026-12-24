@@ -51,6 +51,9 @@ from common.auth.apiEvent import normalize_event
 from common.bucketRegistrations import (
     ASSET_LAYOUT_DATABASE_ASSET_ID,
     MAX_TRANSITIONS,
+    PROBE_ENDPOINT_BUCKET,
+    PROBE_ENDPOINT_BUCKET_REGISTER,
+    PROBE_ENDPOINT_BUCKET_UPDATE,
     REGISTRATION_ADOPTION_FIELDS,
     REGISTRATION_DUPLICATE_OF_FIELD,
     REGISTRATION_RETIRED_FIELD,
@@ -64,6 +67,7 @@ from common.bucketRegistrations import (
     STATE_DISCONNECTED,
     STATE_PENDING,
     bucket_authorization_object,
+    advisory_permission_batch,
     bucket_listing_fields,
     bucket_row_permissions,
     database_id_reserved_on,
@@ -88,7 +92,7 @@ from common.runtimeBucketEvents import (
     request_validation,
     vams_owned_bucket_names,
 )
-from customLogging.auditLogging import audited_handler, deferred_authorization_audit, log_action
+from customLogging.auditLogging import audited_handler, log_action
 from customLogging.logger import safeLogger
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
@@ -359,12 +363,18 @@ def _validation_answer(row: Dict[str, Any]) -> Optional[BucketValidationModel]:
     )
 
 
-def _detail(row: Dict[str, Any], enforcer: CasbinEnforcer) -> BucketDetailModel:
+def _detail(row: Dict[str, Any], enforcer: CasbinEnforcer, claims_and_roles: Dict[str, Any],
+            probe_endpoint: str) -> BucketDetailModel:
     """A registration answer: the listing fields, the latest validation and the caller's allowed actions
     on it (these routes exist only with run-time registration on). The allowed actions are advisory
-    decisions, so their refusals are written as one batched authorization audit, not one call each."""
-    with deferred_authorization_audit():
-        permissions = bucket_row_permissions(enforcer, row, True)
+    decisions the caller did not attempt, so their refusals are written as one batch of probe-marked
+    denials of `probe_endpoint`, not as ordinary denials; the route's own decisions stay ordinary."""
+    advisory = advisory_permission_batch(claims_and_roles, enforcer, probe_endpoint)
+    try:
+        permissions = bucket_row_permissions(advisory, row, True)
+    finally:
+        if advisory is not None:
+            advisory.flush()
     return BucketDetailModel(**bucket_listing_fields(row), validation=_validation_answer(row),
                              permissions=permissions)
 
@@ -487,10 +497,10 @@ def _registration_for_route(event: Dict[str, Any], enforcer: CasbinEnforcer, act
 # Routes
 #######################
 
-def get_bucket(event, enforcer):
+def get_bucket(event, enforcer, claims_and_roles):
     row = _registration_for_route(event, enforcer, "GET")
     log_action(event, "bucketGet", entity_type="bucket", entity_id=row["bucketId"])
-    return success(body=_detail(row, enforcer).dict())
+    return success(body=_detail(row, enforcer, claims_and_roles, PROBE_ENDPOINT_BUCKET).dict())
 
 
 def _access_policy(row: Dict[str, Any]) -> BucketAccessPolicyModel:
@@ -605,7 +615,8 @@ def register_bucket(event, enforcer, claims_and_roles):
                details={"rulesReconcileRequested": reconciled})
     answer = RegisterBucketResponseModel(
         message="Bucket registration brought back as pending" if revived else "Bucket registered as pending",
-        revived=revived, bucket=_detail(primary, enforcer), nextSteps=NEXT_STEPS,
+        revived=revived, bucket=_detail(primary, enforcer, claims_and_roles, PROBE_ENDPOINT_BUCKET_REGISTER),
+        nextSteps=NEXT_STEPS,
         accessPolicy=_register_access_policy(primary))
     return success(status_code=200 if revived else 201, body=answer.dict())
 
@@ -865,7 +876,8 @@ def update_bucket(event, enforcer, claims_and_roles):
         previous[REGISTRATION_STATUS_FIELD] = current
         changes[REGISTRATION_STATUS_FIELD] = target
     if not sets and not removes:
-        return success(body=UpdateBucketResponseModel(message="No change", bucket=_detail(row, enforcer)).dict())
+        return success(body=UpdateBucketResponseModel(
+            message="No change", bucket=_detail(row, enforcer, claims_and_roles, PROBE_ENDPOINT_BUCKET_UPDATE)).dict())
     sets["modifiedAt"] = at
     sets["modifiedBy"] = user_id
 
@@ -880,7 +892,8 @@ def update_bucket(event, enforcer, claims_and_roles):
     log_action(event, "bucketUpdate", entity_type="bucket", entity_id=row["bucketId"],
                changes=changes, previous=previous, details=details or None)
     return success(body=UpdateBucketResponseModel(message="Bucket registration updated",
-                                                  bucket=_detail(updated, enforcer)).dict())
+                                                  bucket=_detail(updated, enforcer, claims_and_roles,
+                                                                 PROBE_ENDPOINT_BUCKET_UPDATE)).dict())
 
 
 def _update_entry(member: Dict[str, Any], sets: Dict[str, Any], removes: List[str], transition: bool,
@@ -1086,7 +1099,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 return get_bucket_access_policy(event, enforcer)
         elif API_BUCKET_BY_ID.matches(path):
             if method == 'GET':
-                return get_bucket(event, enforcer)
+                return get_bucket(event, enforcer, claims_and_roles)
             if method == 'PUT':
                 return update_bucket(event, enforcer, claims_and_roles)
             if method == 'DELETE':

@@ -7,7 +7,10 @@ decisions a test states per object type and action, and an event builder.
 
 The enforcer stands in for `CasbinEnforcer`: Tier 1 (`enforceAPI`) and Tier 2 (`enforce`) each answer
 from the test's rules and record every call, so a test can show which check refused a request. The
-production enforcer writes the authorization audit record inside those two calls.
+production enforcer writes the authorization audit record inside those two calls. Its `service_object`
+decides by the same rules without that record, as the production one does; the probe-marked batch of the
+advisory `permissions` (`handlers/auth/routes._DenialAuditBatch`) decides through it, and those decisions
+are recorded apart, in `unaudited`.
 """
 
 import contextlib
@@ -33,19 +36,61 @@ class RuleEnforcer:
         self.rules = rules if rules is not None else {}
         self.api = api
         self.calls: List[Tuple[str, str, Dict[str, Any], bool]] = []
+        self.unaudited: List[Tuple[str, str, Dict[str, Any], bool]] = []
+        self.service_object = _UnauditedDecisions(self)
+
+    def decide(self, obj, action) -> bool:
+        rule = self.rules.get((obj.get("object__type"), action))
+        return bool(rule and rule(obj))
 
     def enforceAPI(self, event):
         self.calls.append(("api", "route", {}, self.api))
         return self.api
 
     def enforce(self, obj, action):
-        rule = self.rules.get((obj.get("object__type"), action))
-        allowed = bool(rule and rule(obj))
+        allowed = self.decide(obj, action)
         self.calls.append((obj.get("object__type"), action, dict(obj), allowed))
         return allowed
 
     def denials(self):
+        """The refusals the production enforcer writes as ordinary authorization denials."""
         return [call for call in self.calls if not call[3]]
+
+
+class _UnauditedDecisions:
+    """`CasbinEnforcer.service_object`: the same decisions, with no audit record of their own."""
+
+    def __init__(self, owner: RuleEnforcer):
+        self._owner = owner
+
+    def enforce(self, obj, action):
+        allowed = self._owner.decide(obj, action)
+        self._owner.unaudited.append((obj.get("object__type"), action, dict(obj), allowed))
+        return allowed
+
+
+@contextlib.contextmanager
+def probe_denial_writes():
+    """Records what the probe-marked denial batch (handlers/auth/routes.py `_DenialAuditBatch`) writes:
+    yields a list that gains one list of records per write. The batch's log group resolves to a test name
+    and its CloudWatch writer is replaced; the records are formatted as the batch formats them."""
+    from handlers.auth.routes import _DenialAuditBatch
+    writes: List[List[str]] = []
+    batch_globals = _DenialAuditBatch.flush.__globals__
+
+    def write(log_group_name, messages, audit_event):
+        writes.append(list(messages))
+
+    with patch.dict(batch_globals, {"get_log_group_name": lambda key: "test-auditAuthorization"}), \
+            patch.object(batch_globals["auditLogging"], "_write_batch_to_cloudwatch", write, create=True):
+        yield writes
+
+
+def probe_record_check(record: str) -> Tuple[str, str, str]:
+    """(probe endpoint, refused action, bucketId) of one probe-marked record."""
+    endpoint = record.split("[probe: ", 1)[1].split("]", 1)[0]
+    payload = json.loads(record.split("[probe: ", 1)[1].split("] ", 1)[1])
+    return endpoint, payload["action"], payload["obj"]["bucketId"]
 
 
 def allow_all() -> Dict[Tuple[str, str], Callable[[Dict[str, Any]], bool]]:

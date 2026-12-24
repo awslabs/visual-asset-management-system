@@ -224,13 +224,36 @@ def delete_action(row: Optional[Dict[str, Any]]) -> Optional[str]:
     return DELETE_ACTION_DISCONNECT if ever_active(row) else DELETE_ACTION_REMOVE
 
 
+# The endpoints whose answers carry the advisory `permissions` of a registration. A refusal found there was
+# not attempted by the caller, so it is written as a probe-marked denial (`[probe: <endpoint>]`, the
+# batch of handlers/auth/routes.py `_DenialAuditBatch`), not as an ordinary one; the server sets the marker.
+PROBE_ENDPOINT_BUCKETS = "GET /buckets"
+PROBE_ENDPOINT_BUCKET = "GET /buckets/{bucketId}"
+PROBE_ENDPOINT_BUCKET_REGISTER = "POST /buckets/register"
+PROBE_ENDPOINT_BUCKET_UPDATE = "PUT /buckets/{bucketId}"
+
+
+def advisory_permission_batch(claims_and_roles: Dict[str, Any], enforcer: Any, probe_endpoint: str) -> Any:
+    """The decider for `bucket_row_permissions`: a `_DenialAuditBatch` on the caller's enforcer for
+    `probe_endpoint`, which decides without the enforcer's own audit write and keeps each refusal for one
+    probe-marked batch. Call its `flush()` once the answer is built (in a `finally`). None without an
+    enforcer (`bucket_row_permissions` then denies every action)."""
+    if enforcer is None:
+        return None
+    # Imported here: the batch lives with the permission-check endpoints of the auth routes handler, as for
+    # the audit search's hidden-group probe (handlers/audit/auditLogService.authorized_group_keys).
+    from handlers.auth.routes import _DenialAuditBatch
+    return _DenialAuditBatch(claims_and_roles or {}, enforcer, probe_endpoint)
+
+
 def bucket_row_permissions(enforcer: Any, row: Optional[Dict[str, Any]], routes_enabled: bool) -> Dict[str, bool]:
     """The caller's allowed actions on one registration, computed server-side so a client shows only the
     controls the API would accept: `update`, `validate` and `accessPolicy` (the routes' Tier 2 `bucket` PUT) and
     `delete` (`bucket` DELETE), decided on the row as the routes decide it. Deny by default: all false for a
     configuration row (the routes refuse it), without the run-time routes (`routes_enabled` false) and
     without an enforcer. Advisory: each route still decides its own call, on every row of the location
-    and on the row's state. Each refused decision writes the authorization audit record."""
+    and on the row's state. `enforcer` is the decider from `advisory_permission_batch`, so each refusal is a
+    probe-marked denial of the answering endpoint, written with the others when the batch is flushed."""
     denied = {"update": False, "validate": False, "accessPolicy": False, "delete": False}
     if not routes_enabled or enforcer is None or registration_source(row) != SOURCE_RUNTIME:
         return denied

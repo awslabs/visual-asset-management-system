@@ -15,7 +15,9 @@ from common.validators import validate
 from common.dynamodb import validate_pagination_info, to_update_expr, database_authorization_object
 from common.bucketRegistrations import (
     BUCKET_NOT_AVAILABLE_MESSAGE,
+    PROBE_ENDPOINT_BUCKETS,
     RESERVED_DATABASE_ID_MESSAGE,
+    advisory_permission_batch,
     bucket_authorization_object,
     bucket_listing_fields,
     bucket_row_permissions,
@@ -707,35 +709,42 @@ def get_buckets(query_params, claims_and_roles=None):
 
         items = []
         # The page decides each row (Tier 2 GET) and, for a run-time row, the advisory PUT and DELETE of
-        # its `permissions`. Their refusals are written as one batched authorization audit when the page
-        # is built, not one CloudWatch call each (backend/CLAUDE.md "Authorization Decisions and
-        # Permission-Check Endpoints").
-        with deferred_authorization_audit():
-            for item in response.get('Items', []):
-                deserialized_document = {k: deserializer.deserialize(v) for k, v in item.items()}
-                # Only an active registration is offered for a database. A retired one left the
-                # configuration (no bucket sync and no grants serve it; its row stays for the assets that
-                # name its bucketId), and a runtime one that is pending or disabled is not connected. A page
-                # can therefore hold fewer rows than its size; NextToken still continues the scan.
-                # With showDisconnected the registrations that left the configuration are listed too, and with
-                # showInactive every registration that is not active (disconnected, pending, disabled).
-                state = registration_state(deserialized_document)
-                if (state != STATE_ACTIVE and not request_model.showInactive
-                        and not (request_model.showDisconnected and state == STATE_DISCONNECTED)):
-                    continue
+        # its `permissions`. The row reads' refusals are written as one batched authorization audit when the
+        # page is built. The advisory refusals were not attempted by the caller, so they are one batch of
+        # probe-marked denials of GET /buckets, never ordinary ones (backend/CLAUDE.md "Authorization
+        # Decisions and Permission-Check Endpoints").
+        advisory = (advisory_permission_batch(claims_and_roles, casbin_enforcer, PROBE_ENDPOINT_BUCKETS)
+                    if casbin_enforcer is not None else None)
+        try:
+            with deferred_authorization_audit():
+                for item in response.get('Items', []):
+                    deserialized_document = {k: deserializer.deserialize(v) for k, v in item.items()}
+                    # Only an active registration is offered for a database. A retired one left the
+                    # configuration (no bucket sync and no grants serve it; its row stays for the assets that
+                    # name its bucketId), and a runtime one that is pending or disabled is not connected. A page
+                    # can therefore hold fewer rows than its size; NextToken still continues the scan.
+                    # With showDisconnected the registrations that left the configuration are listed too, and with
+                    # showInactive every registration that is not active (disconnected, pending, disabled).
+                    state = registration_state(deserialized_document)
+                    if (state != STATE_ACTIVE and not request_model.showInactive
+                            and not (request_model.showDisconnected and state == STATE_DISCONNECTED)):
+                        continue
 
-                # Tier 2: the row is listed only when the caller may read the registration.
-                if not (casbin_enforcer is not None and len(claims_and_roles["tokens"]) > 0
-                        and casbin_enforcer.enforce(bucket_authorization_object(deserialized_document), "GET")):
-                    continue
+                    # Tier 2: the row is listed only when the caller may read the registration.
+                    if not (casbin_enforcer is not None and len(claims_and_roles["tokens"]) > 0
+                            and casbin_enforcer.enforce(bucket_authorization_object(deserialized_document), "GET")):
+                        continue
 
-                # The caller's allowed actions on the row, computed server-side by the run-time routes' own
-                # Tier 2 decisions (deny by default; advisory, each route still decides its call).
-                bucket_model = BucketModel(
-                    **bucket_listing_fields(deserialized_document),
-                    permissions=bucket_row_permissions(casbin_enforcer, deserialized_document,
-                                                       runtime_registration_enabled()))
-                items.append(bucket_model)
+                    # The caller's allowed actions on the row, computed server-side by the run-time routes' own
+                    # Tier 2 decisions (deny by default; advisory, each route still decides its call).
+                    bucket_model = BucketModel(
+                        **bucket_listing_fields(deserialized_document),
+                        permissions=bucket_row_permissions(advisory, deserialized_document,
+                                                           runtime_registration_enabled()))
+                    items.append(bucket_model)
+        finally:
+            if advisory is not None:
+                advisory.flush()
 
         # Build response with nextToken
         result = GetBucketsResponseModel(Items=items)

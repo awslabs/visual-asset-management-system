@@ -233,7 +233,7 @@ backend/
 │   │   ├── assetLocationConversion.py              # A v2.6 to v2.7 move's record on the asset row and the
 │   │   │                                           #   delete of the old versions it left outside the
 │   │   │                                           #   location (legacy, with the single-file rules)
-│   │   ├── bucketRegistrations.py                  # A bucket registration row's state: disconnected (stored retired), require_connected, bucket_status, duplicateOfBucketId, source; delete_action and bucket_row_permissions (the advisory per-row `deleteAction` and `permissions` of every bucket answer; callers decide them inside `deferred_authorization_audit()`, so refusals are one batched audit write)
+│   │   ├── bucketRegistrations.py                  # A bucket registration row's state: disconnected (stored retired), require_connected, bucket_status, duplicateOfBucketId, source; delete_action and bucket_row_permissions (the advisory per-row `deleteAction` and `permissions` of every bucket answer; callers decide them through `advisory_permission_batch`, the `_DenialAuditBatch` of `handlers/auth/routes.py`, so a refusal the caller never attempted is a probe-marked denial of the answering endpoint (`PROBE_ENDPOINT_BUCKETS` and the others), written once per answer)
 │   │   │                                           #   (registration_state, active_registrations, primary_registrations,
 │   │   │                                           #   same_registration, find_registration, location_registration,
 │   │   │                                           #   bucket_authorization_object)
@@ -1174,7 +1174,7 @@ An endpoint that answers "may this user do X" (a permission check, as opposed to
 -   **Generic reasons only.** The UI may get a reason code for its tooltip ("not permitted"). The response never includes policy details or the constraint that matched.
 -   **The result is advisory.** The real call is still enforced on the server, so a stale answer can't grant anything. Cache the answer only briefly in the page, never across users.
 -   **Bounded cost.** Use a single-item read per object (no scan or query fan-out, Rules 14-15), validate the ids with the existing validators, and rely on API Gateway throttling.
--   **Audit.** Record denials through the existing batched probe audit (`_DenialAuditBatch` in `handlers/auth/routes.py`, with its probe marker).
+-   **Audit.** Record denials through the existing batched probe audit (`_DenialAuditBatch` in `handlers/auth/routes.py`, with its probe marker). This also holds for advisory decisions an answer carries beside its data, such as the `permissions` of a bucket answer (`common/bucketRegistrations.advisory_permission_batch`) and the audit search's hidden log groups: the caller did not attempt them, so they are never ordinary denials. A handler outside `routes.py` imports the batch where it uses it and names its own endpoint constant; `tests/conftest.py` registers the real `handlers.auth.routes` for the tests.
 -   **Reachability.** Put the endpoint under `/auth/routes/...` (for example `POST /auth/routes/api/evaluate`), behind the custom authorizer. Every shipped template, `database-readonly` included, already grants `POST` on `/auth/routes`, so no template changes are needed.
 
 The check identifies the user from the token, loads the object itself from the identifiers it is given, and evaluates the same Tier 1 and Tier 2 checks as the endpoint it answers for.

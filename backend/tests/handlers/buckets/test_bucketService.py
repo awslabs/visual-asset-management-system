@@ -24,7 +24,8 @@ import pytest
 from backend.backend.handlers.buckets import bucketService as service
 from backend.backend.common.bucketRegistrations import validation_settings_hash
 from backend.tests.handlers.buckets._world import (
-    RuleEnforcer, allow_all, bucket_row, event, world, DEPLOYMENT_ACCOUNT, USER_ID)
+    RuleEnforcer, allow_all, bucket_row, event, probe_denial_writes, probe_record_check, world, DEPLOYMENT_ACCOUNT,
+    USER_ID)
 
 STATIC_ID = "11111111-1111-4111-8111-111111111111"
 RUNTIME_ID = "22222222-2222-4222-8222-222222222222"
@@ -588,46 +589,67 @@ class TestValidate:
 
 
 @pytest.mark.unit
-class TestAdvisoryDecisionsAreBatched:
-    """The `permissions` of a registration answer are advisory: their decisions are made inside one
-    deferred_authorization_audit() block, so a refused PUT or DELETE the caller never attempted is one
-    batched audit write, not a synchronous one each."""
+class TestAdvisoryRefusalsAreProbeDenials:
+    """The `permissions` of a registration answer are advisory: the caller did not attempt the PUT or
+    DELETE they decide, so a refusal is decided without the enforcer's own audit write and written, with the
+    answer's other refusals, as one batch of denials marked with the answering endpoint. The route's own
+    decisions, and a PUT or DELETE the caller sends, stay ordinary denials."""
 
-    def test_the_answers_permissions_are_decided_inside_a_deferred_block(self):
-        import contextlib
-        state = {"open": 0, "blocks": 0}
+    @staticmethod
+    def _read_only():
         rules = allow_all()
         rules[("bucket", "PUT")] = lambda obj: False
         rules[("bucket", "DELETE")] = lambda obj: False
+        return RuleEnforcer(rules)
 
-        class Recording(RuleEnforcer):
-            def enforce(self, obj, action):
-                allowed = super().enforce(obj, action)
-                self.calls[-1] = self.calls[-1] + (state["open"] > 0,)
-                return allowed
+    @staticmethod
+    def _seed(doubles):
+        doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
+            RUNTIME_ID, "team-data", "projects/", source="runtime", status="pending"))
 
-        @contextlib.contextmanager
-        def deferring():
-            state["blocks"] += 1
-            state["open"] += 1
-            try:
-                yield
-            finally:
-                state["open"] -= 1
-
-        enforcer = Recording(rules)
-        with world(service, enforcer) as (call, doubles, _audit), \
-                patch.object(service, "deferred_authorization_audit", deferring, create=True):
-            doubles["s3AssetBucketsStorage"].put_item(Item=bucket_row(
-                RUNTIME_ID, "team-data", "projects/", source="runtime", status="pending"))
+    def test_a_read_only_role_writes_the_answers_refusals_once_with_the_probe_marker(self):
+        enforcer = self._read_only()
+        with world(service, enforcer) as (call, doubles, _audit), probe_denial_writes() as writes:
+            self._seed(doubles)
             status, body = call(event("GET", f"/buckets/{RUNTIME_ID}", bucket_id=RUNTIME_ID))
         assert status == 200
         assert body["permissions"] == {"update": False, "validate": False, "accessPolicy": False,
                                        "delete": False}
-        advisory = [c for c in enforcer.calls if c[0] == "bucket" and c[1] in ("PUT", "DELETE")]
-        assert len(advisory) == 2 and all(c[4] is True for c in advisory)
-        # The route's own decision (GET on the registration) is not deferred.
-        route = [c for c in enforcer.calls if c[0] == "bucket" and c[1] == "GET"]
-        assert len(route) >= 1
-        assert all(c[4] is False for c in route)
-        assert state["blocks"] == 1
+        # Not an ordinary refusal: the route's own decisions (Tier 1, GET on the row) were allowed.
+        assert enforcer.denials() == []
+        assert [(c[0], c[1], c[3]) for c in enforcer.unaudited] == [("bucket", "PUT", False),
+                                                                    ("bucket", "DELETE", False)]
+        assert len(writes) == 1
+        assert sorted(probe_record_check(record) for record in writes[0]) == [
+            ("GET /buckets/{bucketId}", "DELETE", RUNTIME_ID), ("GET /buckets/{bucketId}", "PUT", RUNTIME_ID)]
+
+    def test_an_allowed_check_writes_nothing(self):
+        enforcer = RuleEnforcer(allow_all())
+        with world(service, enforcer) as (call, doubles, _audit), probe_denial_writes() as writes:
+            self._seed(doubles)
+            status, body = call(event("GET", f"/buckets/{RUNTIME_ID}", bucket_id=RUNTIME_ID))
+        assert status == 200 and body["permissions"]["delete"] is True
+        assert enforcer.denials() == [] and writes == []
+
+    @pytest.mark.parametrize("method", ["PUT", "DELETE"])
+    def test_a_change_the_caller_sends_and_is_refused_is_an_ordinary_denial(self, method):
+        enforcer = self._read_only()
+        body = {"description": "new"} if method == "PUT" else None
+        with world(service, enforcer) as (call, doubles, _audit), probe_denial_writes() as writes:
+            self._seed(doubles)
+            status, _ = call(event(method, f"/buckets/{RUNTIME_ID}", RUNTIME_ID, body=body))
+        assert status == 403
+        assert [(d[0], d[1]) for d in enforcer.denials()] == [("bucket", method)]
+        assert writes == []
+
+    def test_an_update_answer_marks_its_refusals_with_the_update_endpoint(self):
+        rules = allow_all()
+        rules[("bucket", "DELETE")] = lambda obj: False
+        enforcer = RuleEnforcer(rules)
+        with world(service, enforcer) as (call, doubles, _audit), probe_denial_writes() as writes:
+            self._seed(doubles)
+            status, body = call(event("PUT", f"/buckets/{RUNTIME_ID}", RUNTIME_ID, body={"description": "new"}))
+        assert status == 200 and body["bucket"]["permissions"]["update"] is True
+        assert enforcer.denials() == []
+        assert [probe_record_check(record) for batch in writes for record in batch] == [
+            ("PUT /buckets/{bucketId}", "DELETE", RUNTIME_ID)]
