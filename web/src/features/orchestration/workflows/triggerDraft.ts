@@ -5,6 +5,16 @@
 
 import type { SpecifiedPipelineRef, WorkflowTrigger } from "../types";
 import { TRIGGER_TYPES, triggerBaseTypeOf } from "../types";
+import {
+    FILE_UPLOAD_TRIGGER_TYPE,
+    UPLOAD_SESSION_ASSET_NAME_PATTERN,
+    UPLOAD_SESSION_TRIGGER_MAX_LIMIT,
+    UPLOAD_SESSION_TRIGGER_TYPE,
+} from "../../../common/constants/uploadSessionTrigger";
+import type {
+    UploadSessionFileMatchMode,
+    UploadSessionOutcome,
+} from "../../../common/constants/uploadSessionTrigger";
 
 /**
  * The route template the allowed-routes API lists for the trigger endpoint (`API_WORKFLOW_TRIGGER`):
@@ -30,6 +40,14 @@ export interface TriggerDraft {
     defaultTemplateIds: Record<string, string>;
     /** Capability ids; an upload to an asset holding any of them does not fire the trigger. */
     excludeAssetCapabilities: string[];
+    /** uploadSession only. The limits are the text of the number inputs; "" is no limit. */
+    fileMatchMode: UploadSessionFileMatchMode;
+    outcome: UploadSessionOutcome;
+    assetNamePattern: string;
+    minFiles: string;
+    maxFiles: string;
+    minTotalBytes: string;
+    maxTotalBytes: string;
 }
 
 /** A trigger the workflow create flow could not write, with the server's reason. */
@@ -49,8 +67,24 @@ export function emptyDraft(baseType: string): TriggerDraft {
         exclude: [],
         defaultTemplateIds: {},
         excludeAssetCapabilities: [],
+        ...emptySessionFields(),
     };
 }
+
+function emptySessionFields() {
+    return {
+        fileMatchMode: "any" as UploadSessionFileMatchMode,
+        outcome: "any" as UploadSessionOutcome,
+        assetNamePattern: "",
+        minFiles: "",
+        maxFiles: "",
+        minTotalBytes: "",
+        maxTotalBytes: "",
+    };
+}
+
+const limitText = (value: number | undefined): string =>
+    value === undefined || value === null ? "" : String(value);
 
 export function draftFrom(trigger: WorkflowTrigger): TriggerDraft {
     const key = trigger.triggerType || "";
@@ -63,7 +97,87 @@ export function draftFrom(trigger: WorkflowTrigger): TriggerDraft {
         exclude: trigger.inputFileFilters?.exclude || [],
         defaultTemplateIds: trigger.defaultTemplateIds || {},
         excludeAssetCapabilities: trigger.excludeAssetCapabilities || [],
+        fileMatchMode: trigger.fileMatchMode || "any",
+        outcome: trigger.outcome || "any",
+        assetNamePattern: trigger.assetNamePattern || "",
+        minFiles: limitText(trigger.minFiles),
+        maxFiles: limitText(trigger.maxFiles),
+        minTotalBytes: limitText(trigger.minTotalBytes),
+        maxTotalBytes: limitText(trigger.maxTotalBytes),
     };
+}
+
+export const isUploadSessionDraft = (draft: TriggerDraft): boolean =>
+    draft.baseType === UPLOAD_SESSION_TRIGGER_TYPE;
+
+const LIMIT_FIELDS = [
+    ["minFiles", "Minimum files"],
+    ["maxFiles", "Maximum files"],
+    ["minTotalBytes", "Minimum total size"],
+    ["maxTotalBytes", "Maximum total size"],
+] as const;
+
+/** A limit's text as a number, or null when it is empty or not a whole number in range. */
+export function parseLimit(text: string): number | null {
+    const trimmed = text.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const value = Number(trimmed);
+    return Number.isSafeInteger(value) && value <= UPLOAD_SESSION_TRIGGER_MAX_LIMIT ? value : null;
+}
+
+/**
+ * What is wrong with an uploadSession draft's own fields, by field, or an empty object. A convenience
+ * check so the form says why before the request does; the API validates the same rules and decides.
+ */
+export function sessionFieldProblems(draft: TriggerDraft): Record<string, string> {
+    const problems: Record<string, string> = {};
+    if (!isUploadSessionDraft(draft)) return problems;
+    const pattern = draft.assetNamePattern;
+    if (pattern && !UPLOAD_SESSION_ASSET_NAME_PATTERN.test(pattern)) {
+        problems.assetNamePattern =
+            "Letters, numbers, spaces, _ . - and the wildcards * and ? only (up to 256).";
+    }
+    for (const [field, label] of LIMIT_FIELDS) {
+        const text = draft[field].trim();
+        if (text && parseLimit(text) === null) {
+            problems[
+                field
+            ] = `${label} must be a whole number from 0 to ${UPLOAD_SESSION_TRIGGER_MAX_LIMIT}.`;
+        }
+    }
+    for (const [low, high, label] of [
+        ["minFiles", "maxFiles", "files"],
+        ["minTotalBytes", "maxTotalBytes", "total size"],
+    ] as const) {
+        const a = parseLimit(draft[low]);
+        const b = parseLimit(draft[high]);
+        if (a !== null && b !== null && a > b && !problems[high]) {
+            problems[high] = `The maximum ${label} must not be below the minimum.`;
+        }
+    }
+    return problems;
+}
+
+/** The sibling-trigger overlap the API warns about on save, shown before it. Advisory only. */
+export function overlapWarning(draft: TriggerDraft, siblings: WorkflowTrigger[]): string {
+    if (!draft.enabled) return "";
+    const other =
+        draft.baseType === UPLOAD_SESSION_TRIGGER_TYPE
+            ? FILE_UPLOAD_TRIGGER_TYPE
+            : draft.baseType === FILE_UPLOAD_TRIGGER_TYPE
+            ? UPLOAD_SESSION_TRIGGER_TYPE
+            : "";
+    if (!other) return "";
+    const clash = siblings.some(
+        (t) =>
+            triggerBaseTypeOf(t) === other &&
+            t.enabled !== false &&
+            t.triggerType !== draft.editingKey
+    );
+    if (!clash) return "";
+    return draft.baseType === UPLOAD_SESSION_TRIGGER_TYPE
+        ? "This workflow also has an enabled file upload trigger. Files uploaded in a session fire the file upload trigger as each file lands and this trigger once when the session ends, so the workflow can run on the same files twice."
+        : "This workflow also has an enabled upload session trigger. Files uploaded in a session fire this trigger as each file lands and the upload session trigger once when the session ends, so the workflow can run on the same files twice.";
 }
 
 /** The key a draft writes to: the bare type, or "type#triggerId" for an additional trigger. */
@@ -120,7 +234,39 @@ export function draftToTrigger(draft: TriggerDraft): WorkflowTrigger {
         defaultTemplateIds: { ...draft.defaultTemplateIds },
         // Always sent: the form holds the stored list, so sending it keeps it and an emptied list clears it.
         excludeAssetCapabilities: [...draft.excludeAssetCapabilities],
+        ...(isUploadSessionDraft(draft) ? sessionBody(draft) : {}),
     };
+}
+
+/** The uploadSession fields a draft writes. An empty field is left out: a save replaces them as a whole. */
+function sessionBody(draft: TriggerDraft): Partial<WorkflowTrigger> {
+    const body: Partial<WorkflowTrigger> = {
+        fileMatchMode: draft.fileMatchMode,
+        outcome: draft.outcome,
+    };
+    if (draft.assetNamePattern.trim()) body.assetNamePattern = draft.assetNamePattern.trim();
+    for (const [field] of LIMIT_FIELDS) {
+        const value = parseLimit(draft[field]);
+        if (value !== null) body[field] = value;
+    }
+    return body;
+}
+
+/** The stored uploadSession fields of a trigger, to send back unchanged on a system workflow save. */
+export function storedSessionFields(stored: WorkflowTrigger): Partial<WorkflowTrigger> {
+    const body: Partial<WorkflowTrigger> = {};
+    for (const key of [
+        "fileMatchMode",
+        "outcome",
+        "assetNamePattern",
+        "minFiles",
+        "maxFiles",
+        "minTotalBytes",
+        "maxTotalBytes",
+    ] as const) {
+        if (stored[key] !== undefined) (body as any)[key] = stored[key];
+    }
+    return body;
 }
 
 /**

@@ -123,6 +123,38 @@ describe("workflows service", () => {
             expect((r[1] as any[])[0].triggerType).toBe("fileUpload");
         });
 
+        it("flattens the uploadSession settings and leaves a fileUpload row without them", async () => {
+            (apiClient.get as jest.Mock).mockResolvedValue({
+                message: {
+                    Items: [
+                        {
+                            triggerType: "uploadSession",
+                            enabled: true,
+                            triggerConfig: {
+                                inputFileFilters: { allow: [], exclude: [] },
+                                fileMatchMode: "all",
+                                outcome: "completed",
+                                assetNamePattern: "A*",
+                                minFiles: 0,
+                                maxTotalBytes: 10,
+                            },
+                        },
+                        { triggerType: "fileUpload", enabled: true, triggerConfig: {} },
+                    ],
+                },
+            });
+            const [, items] = (await listTriggers("db1", "w1")) as [boolean, any[]];
+            expect(items[0]).toMatchObject({
+                fileMatchMode: "all",
+                outcome: "completed",
+                assetNamePattern: "A*",
+                minFiles: 0,
+                maxTotalBytes: 10,
+            });
+            expect(items[0]).not.toHaveProperty("maxFiles");
+            expect(items[1]).not.toHaveProperty("fileMatchMode");
+        });
+
         it("flattens triggerConfig so filters/defaults survive a load→save round-trip", async () => {
             // Response nests the settings under triggerConfig (backend TriggerResponseModel shape).
             (apiClient.get as jest.Mock).mockResolvedValue({

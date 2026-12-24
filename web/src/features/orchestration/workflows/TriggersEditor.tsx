@@ -22,6 +22,8 @@ import {
     draftToTrigger,
     emptyDraft,
     excludeCapabilitiesProblem,
+    sessionFieldProblems,
+    storedSessionFields,
     typeLabel,
     validateDraft,
     withCurrentPipelineTemplates,
@@ -224,7 +226,13 @@ const TriggersEditor: React.FC<TriggersEditorProps> = ({
     const handleSave = () => {
         if (!draft || !workflowId) return;
         const { triggerIdInvalid, keyCollides } = validateDraft(draft, existingKeys);
-        if (triggerIdInvalid || keyCollides || excludeCapabilitiesProblem(draft)) return;
+        if (
+            triggerIdInvalid ||
+            keyCollides ||
+            excludeCapabilitiesProblem(draft) ||
+            Object.keys(sessionFieldProblems(draft)).length > 0
+        )
+            return;
         setSaveError(null);
         const key = draftKey(draft);
         const stored = systemLocked
@@ -243,6 +251,7 @@ const TriggersEditor: React.FC<TriggersEditorProps> = ({
                     ...(stored.excludeAssetCapabilities
                         ? { excludeAssetCapabilities: stored.excludeAssetCapabilities }
                         : {}),
+                    ...storedSessionFields(stored),
                 },
             });
             return;
@@ -296,6 +305,7 @@ const TriggersEditor: React.FC<TriggersEditorProps> = ({
                 pipelineRefs={pipelineRefs}
                 existingKeys={existingKeys}
                 locked={systemLocked}
+                siblingTriggers={triggers}
                 focusAfterSave={focusAfterSave}
             />
         );

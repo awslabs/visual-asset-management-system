@@ -161,6 +161,11 @@ const ExecutionsBoard: React.FC<ExecutionsBoardProps> = ({ scope, allowExecute =
         )
     );
     const [zipDownloadsEnabled] = useState(() => isZipDownloadsEnabled());
+    const [uploadSessionsEnabled] = useState(() =>
+        normalizeFeaturesEnabled(appCache.getItem("config")?.featuresEnabled).includes(
+            featuresEnabled.UPLOADSESSIONS
+        )
+    );
     // Workflow-database / workflow filters. Only meaningful in the global scope: a WORKFLOW-scoped
     // board already has these pinned by the scope (see useExecutions), so the controls are hidden
     // there rather than offering a choice that would be overridden.
@@ -831,6 +836,9 @@ const ExecutionsBoard: React.FC<ExecutionsBoardProps> = ({ scope, allowExecute =
                         <option value="">All triggers</option>
                         <option value="Manual">Manual</option>
                         <option value="File-Upload">File upload</option>
+                        {uploadSessionsEnabled && (
+                            <option value="Upload-Session">Upload session</option>
+                        )}
                         {vectorSearchEnabled && (
                             <option value="System-Reindex">System reindex</option>
                         )}

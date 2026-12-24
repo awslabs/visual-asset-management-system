@@ -91,6 +91,20 @@ export async function listTriggers(
             defaultTemplateIds: t.triggerConfig?.defaultTemplateIds ?? t.defaultTemplateIds,
             excludeAssetCapabilities:
                 t.triggerConfig?.excludeAssetCapabilities ?? t.excludeAssetCapabilities,
+            // uploadSession settings; absent on a fileUpload trigger.
+            ...Object.fromEntries(
+                [
+                    "fileMatchMode",
+                    "outcome",
+                    "assetNamePattern",
+                    "minFiles",
+                    "maxFiles",
+                    "minTotalBytes",
+                    "maxTotalBytes",
+                ]
+                    .map((key) => [key, t.triggerConfig?.[key] ?? t[key]])
+                    .filter(([, value]) => value !== undefined && value !== null)
+            ),
         }));
     });
 }

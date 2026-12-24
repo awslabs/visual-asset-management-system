@@ -72,6 +72,11 @@ web/
       workflows/            # WorkflowsPage.tsx WorkflowBuilder.tsx PipelineOrderList.tsx
                             #   TriggersEditor.tsx (live) TriggerDraftsEditor.tsx (create) over
                             #   TriggerList.tsx TriggerForm.tsx triggerDraft.ts triggerStyles.ts
+                            #   (the `uploadSession` trigger type: TRIGGER_TYPES carries a `feature`, so TriggerList offers its Add button only while the
+                            #   deployment's feature list has UPLOADSESSIONS (a stored one stays listed); TriggerForm shows the session conditions
+                            #   group, `sessionFieldProblems` repeats the API's checks for shape only, `overlapWarning` is the advisory for an enabled
+                            #   fileUpload plus uploadSession pair, and a system trigger sends its stored session fields back; constants in
+                            #   common/constants/uploadSessionTrigger.ts; look-and-feel harness e2e/harness/workflow-triggers.html)
                             #   (TriggerForm shows a stored default template the pipeline no longer has as a
                             #   'Missing template <id>' option; TriggersEditor toasts the save's `warnings`; the form's
                             #   'Skip assets with these capabilities' list is `excludeAssetCapabilities`, ids typed in and

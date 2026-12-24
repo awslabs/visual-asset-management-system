@@ -10,8 +10,23 @@ import InfoTooltip from "../components/InfoTooltip";
 import { BusyButton } from "../components/BusyControls";
 import { useFocusHandOff } from "../components/useFocusHandOff";
 import type { SpecifiedPipelineRef } from "../types";
-import { excludeCapabilitiesProblem, typeLabel, validateDraft } from "./triggerDraft";
+import Callout from "../components/Callout";
+import Synonyms from "../../../synonyms";
+import {
+    excludeCapabilitiesProblem,
+    isUploadSessionDraft,
+    overlapWarning,
+    sessionFieldProblems,
+    typeLabel,
+    validateDraft,
+} from "./triggerDraft";
 import type { TriggerDraft } from "./triggerDraft";
+import type { WorkflowTrigger } from "../types";
+import { UPLOAD_SESSION_TRIGGER_MAX_RUNS } from "../../../common/constants/uploadSessionTrigger";
+import type {
+    UploadSessionFileMatchMode,
+    UploadSessionOutcome,
+} from "../../../common/constants/uploadSessionTrigger";
 import { triggerBtnPrimary, triggerBtnSecondary, triggerCell } from "./triggerStyles";
 
 /**
@@ -28,8 +43,9 @@ const PipelineTemplateSelect: React.FC<{
     return (
         <select
             value={value}
+            aria-label={`Default template for ${pipelineDatabaseId}:${pipelineId}`}
             onChange={(e) => onChange(e.target.value)}
-            className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary"
+            className="orch-outline w-full box-border px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary text-sm"
         >
             <option value="">
                 {isLoading ? "Loading templates…" : "None (choose at run time)"}
@@ -64,6 +80,8 @@ interface TriggerFormProps {
      * templates are shown read-only (the backend answers 400 to any other change).
      */
     locked?: boolean;
+    /** The workflow's other triggers, for the advisory about a file upload and a session trigger both firing. */
+    siblingTriggers?: WorkflowTrigger[];
     /**
      * Names the element focus moves to when the form closes while focus is inside it; none leaves
      * focus to the browser.
@@ -85,11 +103,16 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
     pipelineRefs,
     existingKeys,
     locked = false,
+    siblingTriggers = [],
     focusAfterSave,
 }) => {
     const formRef = useFocusHandOff<HTMLDivElement>(() => focusAfterSave?.());
     const editing = !!draft.editingKey;
     const { triggerIdInvalid, keyCollides } = validateDraft(draft, existingKeys);
+    const isSession = isUploadSessionDraft(draft);
+    const sessionProblems = sessionFieldProblems(draft);
+    const hasSessionProblem = Object.keys(sessionProblems).length > 0;
+    const overlap = overlapWarning(draft, siblingTriggers);
 
     return (
         <div
@@ -110,6 +133,15 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                         <strong>System workflow:</strong> this trigger's filters and templates are
                         shipped with the deployment; only <em>Enabled</em> can be changed.
                     </div>
+                )}
+
+                {overlap && (
+                    <Callout tone="warning" title="Runs on the same files twice" aria-live="polite">
+                        <p className="mt-1">{overlap}</p>
+                        <p className="mt-1">
+                            Disable one of the triggers if that is not what you want.
+                        </p>
+                    </Callout>
                 )}
 
                 <div>
@@ -141,7 +173,7 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                             disabled={editing}
                             onChange={(e) => onChange({ ...draft, triggerId: e.target.value })}
                             placeholder="e.g. nightly (optional)"
-                            className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-60"
+                            className="orch-outline w-full box-border px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary text-sm disabled:opacity-60"
                         />
                         {triggerIdInvalid && (
                             <p className="mt-1 text-sm text-vams-error">
@@ -183,6 +215,138 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                             placeholder="e.g. *.tmp"
                         />
                     </div>
+
+                    {isSession && (
+                        <div
+                            className="space-y-4 border border-border-default rounded p-4"
+                            role="group"
+                            aria-label="Upload session conditions"
+                        >
+                            <div>
+                                <h3 className="text-sm font-semibold text-text-primary">
+                                    When a session ends
+                                </h3>
+                                <p className="text-xs text-text-secondary mt-1">
+                                    The workflow starts once per session, with the files that
+                                    landed. A session that ends with errors or fails never fires it.
+                                    One trigger starts at most {UPLOAD_SESSION_TRIGGER_MAX_RUNS}{" "}
+                                    runs for one session.
+                                </p>
+                            </div>
+
+                            <div>
+                                <div className="flex items-center gap-1.5 text-sm font-medium mb-1 text-text-primary">
+                                    <label htmlFor="trigger-outcome">Session outcome</label>
+                                    <InfoTooltip text="Any completed session fires. Choose 'no skipped files' to fire only when every file was stored, or 'with skipped files' to fire only when at least one file was skipped." />
+                                </div>
+                                <select
+                                    id="trigger-outcome"
+                                    value={draft.outcome}
+                                    onChange={(e) =>
+                                        onChange({
+                                            ...draft,
+                                            outcome: e.target.value as UploadSessionOutcome,
+                                        })
+                                    }
+                                    className="orch-outline w-full box-border px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary text-sm"
+                                >
+                                    <option value="any">Any completed session</option>
+                                    <option value="completed">
+                                        Completed with no skipped files
+                                    </option>
+                                    <option value="completedWithSkips">
+                                        Completed with skipped files
+                                    </option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <div className="flex items-center gap-1.5 text-sm font-medium mb-1 text-text-primary">
+                                    <label htmlFor="trigger-match-mode">File match</label>
+                                    <InfoTooltip text="Which landed files must pass the allow and exclude filters. 'Some file' fires when at least one passes and starts the run with the files that pass. 'Every file' fires only when all of them pass and starts the run with all of them." />
+                                </div>
+                                <select
+                                    id="trigger-match-mode"
+                                    value={draft.fileMatchMode}
+                                    onChange={(e) =>
+                                        onChange({
+                                            ...draft,
+                                            fileMatchMode: e.target
+                                                .value as UploadSessionFileMatchMode,
+                                        })
+                                    }
+                                    className="orch-outline w-full box-border px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary text-sm"
+                                >
+                                    <option value="any">Some file matches the filters</option>
+                                    <option value="all">Every file matches the filters</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <div className="flex items-center gap-1.5 text-sm font-medium mb-1 text-text-primary">
+                                    <label htmlFor="trigger-asset-name">
+                                        {Synonyms.Asset} name pattern
+                                    </label>
+                                    <InfoTooltip
+                                        text={`Fire only for a session on an ${Synonyms.asset} whose name matches. * stands for any characters and ? for one. Leave empty for every ${Synonyms.asset}.`}
+                                    />
+                                </div>
+                                <input
+                                    id="trigger-asset-name"
+                                    type="text"
+                                    value={draft.assetNamePattern}
+                                    onChange={(e) =>
+                                        onChange({ ...draft, assetNamePattern: e.target.value })
+                                    }
+                                    placeholder="e.g. Chair*"
+                                    aria-invalid={!!sessionProblems.assetNamePattern}
+                                    className="orch-outline w-full box-border px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary text-sm"
+                                />
+                                {sessionProblems.assetNamePattern && (
+                                    <p className="mt-1 text-sm text-vams-error">
+                                        {sessionProblems.assetNamePattern}
+                                    </p>
+                                )}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                {(
+                                    [
+                                        ["minFiles", "Minimum files", "files"],
+                                        ["maxFiles", "Maximum files", "files"],
+                                        ["minTotalBytes", "Minimum total size (bytes)", "bytes"],
+                                        ["maxTotalBytes", "Maximum total size (bytes)", "bytes"],
+                                    ] as const
+                                ).map(([field, label, unit]) => (
+                                    <div key={field}>
+                                        <label
+                                            htmlFor={`trigger-${field}`}
+                                            className="block text-sm font-medium mb-1 text-text-primary"
+                                        >
+                                            {label}
+                                        </label>
+                                        <input
+                                            id={`trigger-${field}`}
+                                            type="text"
+                                            inputMode="numeric"
+                                            value={draft[field]}
+                                            onChange={(e) =>
+                                                onChange({ ...draft, [field]: e.target.value })
+                                            }
+                                            placeholder={`no limit (${unit})`}
+                                            aria-invalid={!!sessionProblems[field]}
+                                            className="orch-outline w-full box-border px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary text-sm"
+                                        />
+                                        {sessionProblems[field] && (
+                                            <p className="mt-1 text-sm text-vams-error">
+                                                {sessionProblems[field]}
+                                            </p>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
 
                     <div>
                         <div className="flex items-center gap-1.5 text-sm font-medium mb-1 text-text-primary">
@@ -259,7 +423,7 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                         onClick={onSave}
                         busy={isSaving}
                         busyLabel="Saving..."
-                        disabled={triggerIdInvalid || keyCollides}
+                        disabled={triggerIdInvalid || keyCollides || hasSessionProblem}
                         className={`${triggerBtnPrimary} disabled:opacity-50`}
                     >
                         Save

@@ -156,3 +156,68 @@ describe("TriggerForm excluded asset capabilities", () => {
         screen.getAllByText("Add").forEach((b) => expect(b).toBeDisabled());
     });
 });
+
+describe("TriggerForm for an upload session trigger", () => {
+    const sessionDraft = () => emptyDraft("uploadSession");
+
+    it("shows the session fields only for that type", () => {
+        renderForm({ draft: emptyDraft("fileUpload") });
+        expect(screen.queryByLabelText("Session outcome")).not.toBeInTheDocument();
+    });
+
+    it("offers the session outcome, file match, name pattern and four limits", () => {
+        renderForm({ draft: sessionDraft() });
+        expect(
+            screen.getByRole("heading", { name: /add upload session trigger/i })
+        ).toBeInTheDocument();
+        expect(screen.getByLabelText("Session outcome")).toHaveValue("any");
+        expect(screen.getByLabelText("File match")).toHaveValue("any");
+        for (const label of [
+            /name pattern/i,
+            "Minimum files",
+            "Maximum files",
+            "Minimum total size (bytes)",
+            "Maximum total size (bytes)",
+        ]) {
+            expect(screen.getByLabelText(label)).toBeInTheDocument();
+        }
+    });
+
+    it("reports each choice and typed value through onChange", async () => {
+        const { onChange, draft } = renderForm({ draft: sessionDraft() });
+        await userEvent.selectOptions(
+            screen.getByLabelText("Session outcome"),
+            "completedWithSkips"
+        );
+        expect(onChange).toHaveBeenLastCalledWith({ ...draft, outcome: "completedWithSkips" });
+        await userEvent.selectOptions(screen.getByLabelText("File match"), "all");
+        expect(onChange).toHaveBeenLastCalledWith({ ...draft, fileMatchMode: "all" });
+        fireEvent.change(screen.getByLabelText("Minimum files"), { target: { value: "2" } });
+        expect(onChange).toHaveBeenLastCalledWith({ ...draft, minFiles: "2" });
+        fireEvent.change(screen.getByLabelText(/name pattern/i), { target: { value: "Chair*" } });
+        expect(onChange).toHaveBeenLastCalledWith({ ...draft, assetNamePattern: "Chair*" });
+    });
+
+    it("says why a value is refused and disables Save", () => {
+        renderForm({
+            draft: { ...sessionDraft(), minFiles: "5", maxFiles: "2", assetNamePattern: "a/b" },
+        });
+        expect(screen.getByText(/must not be below the minimum/i)).toBeInTheDocument();
+        expect(screen.getByText(/wildcards/i)).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    });
+
+    it("warns when an enabled file upload trigger would run the same files twice", () => {
+        renderForm({
+            draft: sessionDraft(),
+            siblingTriggers: [{ triggerType: "fileUpload", enabled: true }],
+        });
+        expect(screen.getByText(/runs on the same files twice/i)).toBeInTheDocument();
+        expect(screen.getByText(/also has an enabled file upload trigger/i)).toBeInTheDocument();
+    });
+
+    it("shows no warning without such a trigger", () => {
+        renderForm({ draft: sessionDraft(), siblingTriggers: [] });
+        expect(screen.queryByText(/same files twice/i)).not.toBeInTheDocument();
+    });
+});

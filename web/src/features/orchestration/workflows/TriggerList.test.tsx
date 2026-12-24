@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import TriggerList from "./TriggerList";
 import type { WorkflowTrigger } from "../types";
 import { TRIGGER_TYPES } from "../types";
+import { appCache } from "../../../services/appCache";
 
 const renderList = (over: Partial<React.ComponentProps<typeof TriggerList>> = {}) => {
     const props = {
@@ -29,6 +30,10 @@ const nightly: WorkflowTrigger = {
     enabled: true,
     inputFileFilters: { allow: ["*.glb"] },
 };
+
+beforeEach(() => {
+    appCache.setItem("config", { featuresEnabled: ["UPLOADSESSIONS"] });
+});
 
 describe("TriggerList", () => {
     it("shows the loading line, not the empty state, while loading", () => {
@@ -124,6 +129,8 @@ describe("TriggerList for a system workflow", () => {
         await user.keyboard("{Enter}");
         expect(onAdd).not.toHaveBeenCalled();
 
+        // The upload session add button comes second, then Edit, then Delete.
+        await user.tab();
         await user.tab();
         await user.tab();
         const del = screen.getByRole("button", { name: "Delete trigger fileUpload#nightly" });
@@ -217,5 +224,20 @@ describe("TriggerList route check", () => {
     it("adds no extra tab stop when the rows hold Edit and Delete", () => {
         renderList({ triggers: [nightly] });
         expect(screen.getByRole("region", { name: "Triggers" })).not.toHaveAttribute("tabindex");
+    });
+});
+
+describe("TriggerList on a deployment without upload sessions", () => {
+    it("offers the file upload type only, and still lists a stored upload session trigger", () => {
+        appCache.setItem("config", { featuresEnabled: [] });
+        renderList({ triggers: [{ triggerType: "uploadSession", enabled: true }] });
+        expect(
+            screen.getByRole("button", { name: /add file upload trigger/i })
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByRole("button", { name: /add upload session trigger/i })
+        ).not.toBeInTheDocument();
+        expect(screen.getByText("Upload session")).toBeInTheDocument();
+        expect(screen.getByText(/once, when a session ends/i)).toBeInTheDocument();
     });
 });
