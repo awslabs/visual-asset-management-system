@@ -26,6 +26,7 @@ jest.mock("../api/queries", () => ({
     useAllPipelines: jest.fn(() => ({ data: [] })),
     // The preset workflow is still loading, so the execute dialog shows its spinner and Cancel.
     useWorkflow: jest.fn(() => ({ data: undefined, isError: false })),
+    usePipelineTemplateOverrides: jest.fn().mockReturnValue({}),
 }));
 jest.mock("../permissions/useAllowedRoutes", () =>
     // eslint-disable-next-line @typescript-eslint/no-require-imports

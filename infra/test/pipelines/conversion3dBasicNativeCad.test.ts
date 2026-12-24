@@ -13,7 +13,8 @@
  *   `nvidiaCadConverter.useCodeBuild` is off;
  * - useCodeBuild on: a CodeBuild project that builds only the `batch-cad` target, a repository, a
  *   build trigger, and a job definition that names the tag the build pushes;
- * - the CAD job definition is not referenced by any state machine yet (the feature is inert).
+ * - the state machine routes a native CAD run (`nativeCad`) to its own Batch states on the CAD job
+ *   definition and the standard tier's queue; the standard states are unchanged.
  */
 
 import { spawnSync } from "child_process";
@@ -22,11 +23,18 @@ import { Annotations, Template, Match } from "aws-cdk-lib/assertions";
 import { Conversion3dBasicConstruct } from "../../lib/nestedStacks/pipelines/conversion/3dBasic/constructs/conversion3dBasic-construct";
 import * as Config from "../../config/config";
 import { makePipelineHarness } from "../support/pipelineConstructHarness";
+import {
+    jobDefinitionRefOf,
+    lambdaEnvironmentsByHandler,
+    parseAsl,
+    singleStateMachine,
+} from "../support/asl";
 
 interface Options {
     native: boolean;
     codeBuild?: boolean;
     /** nvidiaCadConverter.cpuOnlyWithLicense: Fargate CPU instead of NVIDIA GPU instances. */
+    autoCadRevit?: boolean;
     cpuOnly?: boolean;
     instanceTypes?: string[];
     /** Leave instanceTypes out and let config.ts resolve the block, as getConfig() does. */
@@ -44,7 +52,7 @@ function synth(id: string, options: Options): Template {
         block.batchTier = { enabled: true, maxMemoryGiB: 120 };
         block.nvidiaCadConverter = {
             enabled: options.native,
-            enableAutoCadRevitInput: false,
+            enableAutoCadRevitInput: options.autoCadRevit === true,
             cpuOnlyWithLicense: options.cpuOnly === true,
             useCodeBuild: options.codeBuild === true,
         } as any;
@@ -144,14 +152,127 @@ describe("native CAD on, CPU-only with a licence (Fargate), image built on the d
         expect(jobRoles).toHaveLength(1);
     });
 
-    test("nothing starts a CAD job yet: no state machine or Lambda names the CAD job definition", () => {
-        const cadId = Object.keys(template.findResources("AWS::Batch::JobDefinition")).find((id) =>
-            /NativeCad/.test(id)
-        )!;
-        const machines = template.findResources("AWS::StepFunctions::StateMachine");
-        const lambdas = template.findResources("AWS::Lambda::Function");
-        expect(JSON.stringify(machines)).not.toContain(cadId);
-        expect(JSON.stringify(lambdas)).not.toContain(cadId);
+    test("the CAD job definition shares the standard tier's queue and compute environment", () => {
+        // One Fargate compute environment, so one 128 vCPU ceiling for both definitions.
+        template.resourceCountIs("AWS::Batch::ComputeEnvironment", 1);
+        template.resourceCountIs("AWS::Batch::JobQueue", 1);
+        template.hasResourceProperties("AWS::Batch::ComputeEnvironment", {
+            ComputeResources: Match.objectLike({ MaxvCpus: 128, Type: "FARGATE" }),
+        });
+    });
+
+    test("the AutoCAD and Revit switch is environment of the CAD job definition, not a build argument", () => {
+        const environment = (t: Template) => {
+            const [cad] = cadJobDefinitions(t);
+            return Object.fromEntries(
+                cad.Properties.ContainerProperties.Environment.map((e: any) => [e.Name, e.Value])
+            );
+        };
+        expect(environment(template).ENABLE_AUTOCAD_REVIT_INPUT).toBe("false");
+        expect(
+            environment(synth("t2852ar", { native: true, autoCadRevit: true }))
+                .ENABLE_AUTOCAD_REVIT_INPUT
+        ).toBe("true");
+        // The standard job definition never carries it.
+        const all = Object.values<any>(template.findResources("AWS::Batch::JobDefinition"));
+        const [cad] = cadJobDefinitions(template);
+        const standard = all.find((r) => r !== cad);
+        expect(JSON.stringify(standard.Properties.ContainerProperties.Environment)).not.toContain(
+            "AUTOCAD"
+        );
+    });
+
+    test("a native CAD run is routed to its own Batch states, on the CAD job definition and the shared queue", () => {
+        const asl = parseAsl(singleStateMachine(template));
+        const start = asl.States.ComputeTierChoice;
+        // The CAD branch is the first choice, so it wins over a forced tier.
+        expect(start.Choices[0].Next).toBe("UseNativeCadJobSize");
+        expect(JSON.stringify(start.Choices[0])).toContain("$.nativeCad");
+        expect(asl.States.UseNativeCadJobSize.Next).toBe("ConstructCadPipelineTask");
+        expect(asl.States.ConstructCadPipelineTask.Next).toBe("CadJobSizeChoice");
+        const choice = asl.States.CadJobSizeChoice;
+        const targets = [...choice.Choices.map((c: any) => c.Next), choice.Default].sort();
+        expect(targets).toEqual([
+            "ConversionCadBatchJob",
+            "ConversionCadBatchJob16Vcpu",
+            "ConversionCadBatchJob8Vcpu",
+        ]);
+        // The definitions are tokens in the rendered ASL, so they are counted in the CloudFormation definition:
+        // three CAD states name the CAD job definition and three standard states the standard one.
+        const definition = JSON.stringify(singleStateMachine(template).DefinitionString);
+        const ids = Object.keys(template.findResources("AWS::Batch::JobDefinition"));
+        const cadId = ids.find((id) => /NativeCad/.test(id))!;
+        const standardId = ids.find((id) => !/NativeCad/.test(id))!;
+        const count = (id: string) => definition.split(`{"Ref":"${id}"}`).length - 1;
+        expect(count(cadId)).toBe(3);
+        expect(count(standardId)).toBe(3);
+        const states = targets.map((name) => asl.States[name]);
+        for (const state of states) {
+            expect(state.Next).toBe("PipelineEndTask");
+            expect(state.Catch?.[0]?.Next).toBe("HandleError");
+        }
+        // The same sizes as the standard states.
+        const memory = states.map(
+            (state: any) => state.Parameters.ContainerOverrides.ResourceRequirements
+        );
+        expect(JSON.stringify(memory)).toContain("30720");
+        expect(JSON.stringify(memory)).toContain("122880");
+    });
+
+    test("the standard states and their ids are unchanged", () => {
+        const asl = parseAsl(singleStateMachine(template));
+        for (const name of [
+            "ConversionBatchJob",
+            "ConversionBatchJob8Vcpu",
+            "ConversionBatchJob16Vcpu",
+        ]) {
+            expect(asl.States[name]).toBeDefined();
+        }
+        expect(JSON.stringify(asl.States.ConstructPipelineTask)).not.toContain("Cad");
+        expect(asl.States.JobSizeChoice.Default).toBe("ConversionBatchJob");
+    });
+
+    test("openPipeline carries the switches and the CAD extensions, and constructPipeline the CAD definition", () => {
+        const [open] = lambdaEnvironmentsByHandler(template, "openPipeline.lambda_handler");
+        expect(open.ENABLE_NATIVE_CAD_INPUT).toBe("true");
+        expect(open.ENABLE_AUTOCAD_REVIT_INPUT).toBe("false");
+        const extensions = open.ALLOWED_INPUT_FILEEXTENSIONS.split(",");
+        expect(extensions).toEqual(
+            expect.arrayContaining([".sldprt", ".catpart", ".jt", ".ifc", ".igs"])
+        );
+        expect(extensions).not.toEqual(expect.arrayContaining([".dwg"]));
+        const [construct] = lambdaEnvironmentsByHandler(
+            template,
+            "constructPipeline.lambda_handler"
+        );
+        expect(construct.CAD_BATCH_JOB_DEFINITION_NAME).toBeDefined();
+        expect(JSON.parse(construct.CAD_BATCH_STATE_NAMES)).toEqual({
+            "30720": "ConversionCadBatchJob",
+            "61440": "ConversionCadBatchJob8Vcpu",
+            "122880": "ConversionCadBatchJob16Vcpu",
+        });
+        // The log stream prefix is built from the physical name of the CAD definition, not its ARN.
+        expect(jobDefinitionRefOf(construct.CAD_BATCH_JOB_DEFINITION_NAME)).toMatch(/NativeCad/);
+    });
+
+    test("with AutoCAD and Revit on, openPipeline accepts DWG, DXF and Revit", () => {
+        const on = synth("t2852arx", { native: true, autoCadRevit: true });
+        const [open] = lambdaEnvironmentsByHandler(on, "openPipeline.lambda_handler");
+        expect(open.ENABLE_AUTOCAD_REVIT_INPUT).toBe("true");
+        expect(open.ALLOWED_INPUT_FILEEXTENSIONS.split(",")).toEqual(
+            expect.arrayContaining([".dwg", ".dxf", ".rvt", ".rfa"])
+        );
+    });
+
+    test("the job role holds no new action: still no Step Functions action and the same write prefix", () => {
+        const roles = Object.entries<any>(template.findResources("AWS::IAM::Role")).filter(([id]) =>
+            /Conversion3dBasicBatchJobRole/.test(id)
+        );
+        expect(roles).toHaveLength(1);
+        const actions = roles[0][1].Properties.Policies.flatMap((p: any) =>
+            p.PolicyDocument.Statement.flatMap((st: any) => st.Action)
+        );
+        expect(actions.filter((a: string) => a.startsWith("states:"))).toEqual([]);
     });
 
     test("no CodeBuild project is created", () => {
@@ -384,5 +505,78 @@ describe("cpuOnlyWithLicense: the licence warning and the Fargate route", () => 
         const envs = Object.values<any>(template.findResources("AWS::Batch::ComputeEnvironment"));
         expect(envs.filter((e) => e.Properties.ComputeResources.Type === "EC2")).toHaveLength(0);
         expect(JSON.stringify(template.toJSON())).not.toContain("VAMS-GPU-Queue");
+    });
+});
+
+describe("native CAD on, the default GPU mode: routing, queue and log registration", () => {
+    const template = synth("t2852gpuroute", { native: true });
+    const gpuJobId = () =>
+        Object.entries<any>(template.findResources("AWS::Batch::JobDefinition")).find(
+            ([, r]) => r.Properties.PlatformCapabilities === undefined
+        )!;
+
+    test("the three CAD states submit to the GPU job definition and the GPU queue, the standard states to the Fargate ones", () => {
+        const definition = JSON.stringify(singleStateMachine(template).DefinitionString);
+        const [gpuId] = gpuJobId();
+        const queues = Object.entries<any>(template.findResources("AWS::Batch::JobQueue"));
+        const gpuQueueId = queues.find(([, q]) => /VAMS-GPU-Queue-/.test(JSON.stringify(q)))![0];
+        const fargateQueueId = queues.find(([id]) => id !== gpuQueueId)![0];
+        const count = (id: string) => definition.split(`{"Ref":"${id}"}`).length - 1;
+        expect(count(gpuId)).toBe(3);
+        expect(count(gpuQueueId)).toBe(3);
+        expect(definition.split(`"${fargateQueueId}"`).length - 1).toBe(3);
+    });
+
+    test("each CAD state overrides vCPU and memory with the ladder's sizes", () => {
+        const asl = parseAsl(singleStateMachine(template));
+        const sizes = [
+            "ConversionCadBatchJob",
+            "ConversionCadBatchJob8Vcpu",
+            "ConversionCadBatchJob16Vcpu",
+        ].map((name) => JSON.stringify(asl.States[name].Parameters.ContainerOverrides));
+        expect(sizes[0]).toContain("30720");
+        expect(sizes[1]).toContain("61440");
+        expect(sizes[2]).toContain("122880");
+    });
+
+    test("openPipeline and constructPipeline carry the same names as in Fargate mode, and the log prefix matches the job definition", () => {
+        const [open] = lambdaEnvironmentsByHandler(template, "openPipeline.lambda_handler");
+        expect(open.ENABLE_NATIVE_CAD_INPUT).toBe("true");
+        const [construct] = lambdaEnvironmentsByHandler(
+            template,
+            "constructPipeline.lambda_handler"
+        );
+        expect(JSON.parse(construct.CAD_BATCH_STATE_NAMES)).toEqual({
+            "30720": "ConversionCadBatchJob",
+            "61440": "ConversionCadBatchJob8Vcpu",
+            "122880": "ConversionCadBatchJob16Vcpu",
+        });
+        const [, job] = gpuJobId();
+        const prefix =
+            job.Properties.ContainerProperties.LogConfiguration.Options["awslogs-stream-prefix"];
+        // The registered stream prefix is the job definition's own name, the prefix the container logs under.
+        expect(construct.CAD_BATCH_JOB_DEFINITION_NAME).toBe(prefix);
+        expect(job.Properties.JobDefinitionName).toBe(prefix);
+    });
+
+    test("the AutoCAD and Revit switch reaches the GPU job definition as environment", () => {
+        const on = synth("t2852gpuar", { native: true, autoCadRevit: true });
+        const [job] = Object.values<any>(on.findResources("AWS::Batch::JobDefinition")).filter(
+            (r) => r.Properties.PlatformCapabilities === undefined
+        );
+        const env = Object.fromEntries(
+            job.Properties.ContainerProperties.Environment.map((e: any) => [e.Name, e.Value])
+        );
+        expect(env.ENABLE_AUTOCAD_REVIT_INPUT).toBe("true");
+    });
+
+    test("the GPU job role is the standard job's role, so no wider IAM", () => {
+        const [, job] = gpuJobId();
+        const fargate = Object.values<any>(
+            template.findResources("AWS::Batch::JobDefinition")
+        ).find((r) => r.Properties.PlatformCapabilities !== undefined);
+        expect(job.Properties.ContainerProperties.JobRoleArn).toEqual(
+            fargate.Properties.ContainerProperties.JobRoleArn
+        );
     });
 });
