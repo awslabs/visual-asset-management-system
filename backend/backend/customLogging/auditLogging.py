@@ -8,7 +8,8 @@ This module provides functions to log audit events to CloudWatch Log Groups.
 All functions implement silent failure - if logging fails, the error is logged
 locally but the lambda execution continues without disruption. An entry that
 cannot be delivered to its audit log group is written to the function's own log
-as one auditFallback line and counted in the VAMS/Audit AuditWriteFailures metric.
+as one auditFallback line and counted in the VAMS/Audit AuditWriteFailures metric
+(AuditWriteUnconfirmed for an entry whose write was still running at the flush deadline).
 
 log_action writes action records in the record contract (auditVersion 1): the
 action, its outcome, the actor, the request and the entity, with what a write
@@ -143,6 +144,11 @@ _audit_log_types_by_name: Dict[str, str] = {}
 # the function's own log delivery.
 AUDIT_METRIC_NAMESPACE = "VAMS/Audit"
 AUDIT_METRIC_WRITE_FAILURES = "AuditWriteFailures"
+# An entry whose write was still running at the flush deadline is written to the function log as well
+# and counted in AuditWriteUnconfirmed instead of AuditWriteFailures; when its write ends, it is counted
+# in AuditWriteLateDeliveries if it landed, and in AuditWriteFailures (by the write) if it failed.
+AUDIT_METRIC_WRITE_UNCONFIRMED = "AuditWriteUnconfirmed"
+AUDIT_METRIC_LATE_DELIVERIES = "AuditWriteLateDeliveries"
 AUDIT_METRIC_DIMENSION = "AuditLogType"
 
 
@@ -209,16 +215,36 @@ def _fallback_record(record: Optional[str]) -> Optional[str]:
     return record[:budget // 6 - len(marker)] + marker
 
 
-def report_undelivered_audit_records(log_type: Any, reason: str, records: List[Optional[str]]) -> None:
+def _write_audit_metric_line(metric: str, log_type: str, count: int, reason: str) -> None:
+    """One embedded-metric line counting `count` entries of `log_type` in `metric`."""
+    _write_function_log_line(_serialize_json({
+        "_aws": {
+            "Timestamp": int(utc_now().timestamp() * 1000),
+            "CloudWatchMetrics": [{
+                "Namespace": AUDIT_METRIC_NAMESPACE,
+                "Dimensions": [[AUDIT_METRIC_DIMENSION]],
+                "Metrics": [{"Name": metric, "Unit": "Count"}],
+            }],
+        },
+        AUDIT_METRIC_DIMENSION: log_type,
+        metric: count,
+        "reason": reason,
+    }))
+
+
+def report_undelivered_audit_records(log_type: Any, reason: str, records: List[Optional[str]],
+                                     metric: str = AUDIT_METRIC_WRITE_FAILURES) -> None:
     """
     Write audit entries that did not reach their audit log group to the function's own log, one
-    JSON line per entry marked auditFallback, and count them in the AuditWriteFailures metric
-    (one embedded-metric line per call). Never raises.
+    JSON line per entry marked auditFallback, and count them in `metric` (AuditWriteFailures by
+    default; one embedded-metric line per call). Never raises.
 
     Args:
         log_type: The audit log type (e.g. "auditActions"), or the ResourceKeys entry it comes from
         reason: Why the entries were not delivered, e.g. "putLogEventsFailed"
         records: The entries as they would have been written; None for an entry not formatted
+        metric: The metric the entries are counted in; AuditWriteUnconfirmed for entries whose write
+            was still running at the flush deadline
     """
     try:
         if not records:
@@ -232,19 +258,7 @@ def report_undelivered_audit_records(log_type: Any, reason: str, records: List[O
                 "reason": reason,
                 "record": _fallback_record(record),
             }))
-        _write_function_log_line(_serialize_json({
-            "_aws": {
-                "Timestamp": int(utc_now().timestamp() * 1000),
-                "CloudWatchMetrics": [{
-                    "Namespace": AUDIT_METRIC_NAMESPACE,
-                    "Dimensions": [[AUDIT_METRIC_DIMENSION]],
-                    "Metrics": [{"Name": AUDIT_METRIC_WRITE_FAILURES, "Unit": "Count"}],
-                }],
-            },
-            AUDIT_METRIC_DIMENSION: log_type,
-            AUDIT_METRIC_WRITE_FAILURES: len(records),
-            "reason": reason,
-        }))
+        _write_audit_metric_line(metric, log_type, len(records), reason)
     except Exception as e:
         try:
             logger.error(f"Failed to report {len(records)} undelivered audit entries: {e}")
@@ -349,12 +363,22 @@ def _write_audit_entry(key, event_type: str, user_context: Dict[str, Any], custo
         _enqueue_records(ctx, log_type, _records_with_echo([message], echo_event), buffer=buffer)
         return
 
+    # Whether the caller stopped waiting, and the write's result: under one lock, so a write that
+    # ends after the deadline reports its late delivery exactly when the record was reported unconfirmed.
+    outcome = {"gaveUp": False, "done": False, "delivered": 0}
+    outcome_lock = threading.Lock()
+
     def write() -> None:
         log_group_name = _audit_log_group(key)
         if not log_group_name:
             _report_unresolved_log_group(key, [message], echo_event)
             return
-        _write_to_cloudwatch(log_group_name, message, echo_event)
+        delivered = _write_to_cloudwatch(log_group_name, message, echo_event)
+        with outcome_lock:
+            outcome.update(done=True, delivered=delivered)
+            late = outcome["gaveUp"]
+        if late and delivered:
+            _report_late_delivery_count(log_type, delivered, "writeDeadlineExceeded")
 
     if deadline_seconds is None:
         write()
@@ -362,12 +386,19 @@ def _write_audit_entry(key, event_type: str, user_context: Dict[str, Any], custo
     try:
         call_with_deadline(write, deadline_seconds)
     except DeadlineExceeded:
-        logger.error(f"Audit write deadline passed with 1 {log_type} record unconfirmed")
-        try:
-            records = _records_with_echo([message], echo_event)
-        except Exception:
-            records = [message]
-        report_undelivered_audit_records(log_type, "writeDeadlineExceeded", records)
+        # Reported under the lock, so a late delivery line always follows the unconfirmed one.
+        with outcome_lock:
+            if outcome["done"]:
+                # The write ended between the deadline and here: its own result stands.
+                return
+            outcome["gaveUp"] = True
+            logger.warning(f"Audit write deadline passed with 1 {log_type} record unconfirmed")
+            try:
+                records = _records_with_echo([message], echo_event)
+            except Exception:
+                records = [message]
+            report_undelivered_audit_records(log_type, "writeDeadlineExceeded", records,
+                                             metric=AUDIT_METRIC_WRITE_UNCONFIRMED)
 
 
 def _extract_user_context(event: Dict[str, Any]) -> Dict[str, Any]:
@@ -602,7 +633,7 @@ def _chunk_log_events(prepared_events: List[tuple]) -> List[List[Dict[str, Any]]
     return batches
 
 
-def _write_to_cloudwatch(log_group_name: str, message: str, event: Dict[str, Any]) -> None:
+def _write_to_cloudwatch(log_group_name: str, message: str, event: Dict[str, Any]) -> int:
     """
     Write audit log entry to CloudWatch with silent failure.
 
@@ -610,8 +641,11 @@ def _write_to_cloudwatch(log_group_name: str, message: str, event: Dict[str, Any
         log_group_name: The CloudWatch log group name
         message: The formatted log message
         event: The original event (for masking sensitive data)
+
+    Returns:
+        The number of entries written to the log group (0 or 1)
     """
-    _write_batch_to_cloudwatch(log_group_name, [message], event)
+    return _write_batch_to_cloudwatch(log_group_name, [message], event)
 
 
 def _records_with_echo(messages: List[str], event: Optional[Dict[str, Any]]) -> List[str]:
@@ -631,7 +665,7 @@ def _records_with_echo(messages: List[str], event: Optional[Dict[str, Any]]) -> 
             for index, message in enumerate(messages)]
 
 
-def _put_audit_records(log_group_name: str, records: List[str], client: Any) -> None:
+def _put_audit_records(log_group_name: str, records: List[str], client: Any) -> int:
     """
     Write complete records (event echo included) to one audit log group with silent failure.
 
@@ -642,13 +676,17 @@ def _put_audit_records(log_group_name: str, records: List[str], client: Any) -> 
         log_group_name: The CloudWatch log group name
         records: The records, in the order they should be written
         client: The CloudWatch Logs client to write with; None reports the records undelivered
+
+    Returns:
+        The number of records written to the log group
     """
     log_type = _audit_log_types_by_name.get(log_group_name, "unknown")
+    delivered = 0
     try:
         if not client:
             logger.error("CloudWatch Logs client not initialized, cannot write audit log")
             report_undelivered_audit_records(log_type, "clientUnavailable", records)
-            return
+            return 0
 
         # Create log stream name based on current date
         log_stream_name = utc_now().strftime("%Y/%m/%d")
@@ -666,7 +704,7 @@ def _put_audit_records(log_group_name: str, records: List[str], client: Any) -> 
             except Exception as e:
                 logger.exception(f"Failed to create log stream {log_stream_name} in {log_group_name}: {e}")
                 report_undelivered_audit_records(log_type, "createLogStreamFailed", records)
-                return
+                return 0
             _created_log_streams[log_group_name] = log_stream_name
 
         timestamp = int(utc_now().timestamp() * 1000)
@@ -683,6 +721,7 @@ def _put_audit_records(log_group_name: str, records: List[str], client: Any) -> 
                     logStreamName=log_stream_name,
                     logEvents=batch
                 )
+                delivered += len(batch)
             except Exception as e:
                 # The stream may have gone away under the entry recorded above, so the entry goes
                 # to the function log instead and the write after this one creates the stream again.
@@ -698,9 +737,10 @@ def _put_audit_records(log_group_name: str, records: List[str], client: Any) -> 
         # Silent failure - log locally but don't raise
         logger.exception(f"Failed to write audit log to CloudWatch log group {log_group_name}: {e}")
         report_undelivered_audit_records(log_type, "unexpectedError", records)
+    return delivered
 
 
-def _write_batch_to_cloudwatch(log_group_name: str, messages: list, event: Dict[str, Any]) -> None:
+def _write_batch_to_cloudwatch(log_group_name: str, messages: list, event: Dict[str, Any]) -> int:
     """
     Write multiple audit log entries to CloudWatch with silent failure.
 
@@ -720,6 +760,9 @@ def _write_batch_to_cloudwatch(log_group_name: str, messages: list, event: Dict[
         log_group_name: The CloudWatch log group name
         messages: The formatted log messages
         event: The original event (for masking sensitive data; appended to each entry)
+
+    Returns:
+        The number of entries written to the log group
     """
     log_type = _audit_log_types_by_name.get(log_group_name, "unknown")
     # What is reported as undelivered if the write stops before any batch is sent.
@@ -730,8 +773,8 @@ def _write_batch_to_cloudwatch(log_group_name: str, messages: list, event: Dict[
         # Silent failure - log locally but don't raise
         logger.exception(f"Failed to write audit log to CloudWatch log group {log_group_name}: {e}")
         report_undelivered_audit_records(log_type, "unexpectedError", records)
-        return
-    _put_audit_records(log_group_name, records, cloudwatch_logs)
+        return 0
+    return _put_audit_records(log_group_name, records, cloudwatch_logs)
 
 
 def log_authentication(event: Dict[str, Any], authenticated: bool, custom_data: Optional[Any] = None) -> None:
@@ -2062,13 +2105,54 @@ def _flush_deadline_seconds(ctx: Optional[AuditContext]) -> float:
     return max(0.0, min(AUDIT_FLUSH_DEADLINE_SECONDS, left_seconds))
 
 
+def _report_late_delivery_count(log_type: str, delivered: int, reason: str) -> None:
+    """One auditLateDelivery line and an AuditWriteLateDeliveries count for `delivered` records that
+    were reported unconfirmed with `reason` and then written. Never raises."""
+    try:
+        _write_function_log_line(_serialize_json({
+            "auditLateDelivery": True,
+            "logGroupKey": log_type,
+            "delivered": delivered,
+            "reason": reason,
+        }))
+        _write_audit_metric_line(AUDIT_METRIC_LATE_DELIVERIES, log_type, delivered, reason)
+    except Exception as e:
+        try:
+            logger.error(f"Failed to report the late delivery of {log_type} audit records: {e}")
+        except Exception:
+            pass
+
+
+def _report_late_delivery(log_type: str, records: List[str], future: Any) -> None:
+    """
+    When a write that passed its flush deadline ends: the records it wrote are reported as a late
+    delivery. The records it failed to write were reported by the write itself (AuditWriteFailures).
+    Never raises.
+    """
+    try:
+        error = future.exception()
+        if error is not None:
+            report_undelivered_audit_records(log_type, "unexpectedError", records)
+            return
+        delivered = future.result()
+        if delivered:
+            _report_late_delivery_count(log_type, delivered, "flushDeadlineExceeded")
+    except Exception as e:
+        try:
+            logger.error(f"Failed to report the late delivery of {log_type} audit records: {e}")
+        except Exception:
+            pass
+
+
 def _deliver_records(records_by_type: Dict[str, List[str]], client: Any,
                      deadline_seconds: float = AUDIT_FLUSH_DEADLINE_SECONDS) -> None:
     """
     Write records to their audit log groups: one write per group, the groups in parallel, the whole
-    bounded by ``deadline_seconds`` (see _flush_deadline_seconds). A group whose write is not
-    confirmed by the deadline is reported as undelivered (its write may still land, so delivery is
-    at least once; recordId identifies a duplicate). Never raises.
+    bounded by ``deadline_seconds`` (see _flush_deadline_seconds). The records of a group whose write
+    is not confirmed by the deadline are written to the function log (reason flushDeadlineExceeded)
+    and counted in AuditWriteUnconfirmed; the write goes on, and when it ends it reports a failure
+    itself or the late delivery (_report_late_delivery). An entry can then be in both logs; recordId
+    identifies it. Never raises.
     """
     work = []
     for log_type, records in records_by_type.items():
@@ -2096,8 +2180,10 @@ def _deliver_records(records_by_type: Dict[str, List[str]], client: Any,
     done, not_done = wait_for_futures(futures, timeout=deadline_seconds)
     for future in not_done:
         log_type, records = futures[future]
-        logger.error(f"Audit flush deadline passed with {len(records)} {log_type} records unconfirmed")
-        report_undelivered_audit_records(log_type, "flushDeadlineExceeded", records)
+        logger.warning(f"Audit flush deadline passed with {len(records)} {log_type} records unconfirmed")
+        report_undelivered_audit_records(log_type, "flushDeadlineExceeded", records,
+                                         metric=AUDIT_METRIC_WRITE_UNCONFIRMED)
+        future.add_done_callback(functools.partial(_report_late_delivery, log_type, records))
     for future in done:
         error = future.exception()
         if error is not None:
