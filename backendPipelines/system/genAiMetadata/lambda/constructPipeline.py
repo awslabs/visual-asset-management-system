@@ -9,6 +9,7 @@ import os
 import re
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 from customLogging.logger import safeLogger
 import executionLogKeys
 import manifestHelper
@@ -72,6 +73,14 @@ DEFAULT_CONTENT_CHUNKING = True
 RESOLVE_DEPENDENCIES_KEY = "resolveDependencies"
 LEGACY_RESOLVE_DEPENDENCIES_KEY = "includeSiblingFiles"
 
+# The input's HeadObject answers these when the file is gone: no such key or version (a HEAD carries no error body,
+# so the code is the HTTP status), or 405 for a version id that names the delete marker of an archived file.
+INPUT_MISSING_ERROR_CODES = frozenset({"404", "NoSuchKey", "NoSuchVersion", "NotFound", "405", "MethodNotAllowed"})
+ERROR_INPUT_FILE_MISSING = "InputFileMissing"
+INPUT_FILE_MISSING_CAUSE = "The input file no longer exists; it was deleted before the run started."
+# Set on the state of a run whose input is gone; the render Choice sends that state straight to PipelineEndTask.
+INPUT_FILE_MISSING_STATE_KEY = "inputFileMissing"
+
 
 def _version_kwargs(version_id):
     """``VersionId`` for a read of the input at the run's version. ``"null"`` is the version S3 reports
@@ -84,6 +93,12 @@ def _version_kwargs(version_id):
 
 def _head(bucket, key, version_id, s3=None):
     return (s3 or s3_client).head_object(Bucket=bucket, Key=key, **_version_kwargs(version_id))
+
+
+def is_missing_input(error) -> bool:
+    """Whether a HeadObject ``ClientError`` says the input file (or its version) no longer exists."""
+    code = str(((getattr(error, "response", None) or {}).get("Error") or {}).get("Code") or "")
+    return code in INPUT_MISSING_ERROR_CODES
 
 
 def _sniffer(bucket, key, version_id, s3=None):
@@ -308,7 +323,20 @@ def lambda_handler(event, context):
     version_id = event.get("versionId", "") or ""
     input_region = event.get("inputBucketRegion", "") or ""
     input_s3 = _input_client(input_region)
-    head = _head(bucket, key, version_id, input_s3)
+    try:
+        head = _head(bucket, key, version_id, input_s3)
+    except ClientError as e:
+        if not is_missing_input(e):
+            raise
+        # The file was deleted before the run reached this step. The run ends with a plain reason the
+        # process-output step records as the execution's error; the trace stays in this function's log.
+        logger.warning(f"Input file missing: s3://{bucket}/{key} (version {version_id or 'current'})",
+                       exc_info=True)
+        common.write_execution_status(s3_client, event["outputS3AssetResultsPath"], ERROR_INPUT_FILE_MISSING,
+                                      INPUT_FILE_MISSING_CAUSE)
+        state = dict(event)
+        state[INPUT_FILE_MISSING_STATE_KEY] = True
+        return state
     version_id = version_id or (head.get("VersionId", "") or "")
 
     name = key.rsplit("/", 1)[-1]

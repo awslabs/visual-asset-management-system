@@ -238,12 +238,25 @@ describe("SYSTEM GenAI metadata pipeline construct", () => {
         expect(asl.States.MediaExtractTask.Next).toBe("GenerateMetadataTask");
     });
 
+    test("RenderBranchChoice sends a run whose input is gone straight to PipelineEndTask (#3094)", () => {
+        // First, so a state without renderBranch is never tested on it.
+        for (const a of [asl, aslFargate]) {
+            const [first] = a.States.RenderBranchChoice.Choices;
+            expect(first).toEqual({
+                And: [
+                    { Variable: "$.inputFileMissing", IsPresent: true },
+                    { Variable: "$.inputFileMissing", BooleanEquals: true },
+                ],
+                Next: "PipelineEndTask",
+            });
+        }
+    });
+
     test("RenderBranchChoice routes on $.renderBranch and defaults to NoRenderPass", () => {
+        const branchRules = (a: any) => a.States.RenderBranchChoice.Choices.slice(1);
         const route = (a: any) =>
-            Object.fromEntries(
-                a.States.RenderBranchChoice.Choices.map((c: any) => [c.StringEquals, c.Next])
-            );
-        for (const c of asl.States.RenderBranchChoice.Choices) {
+            Object.fromEntries(branchRules(a).map((c: any) => [c.StringEquals, c.Next]));
+        for (const c of branchRules(asl)) {
             expect(c.Variable).toBe("$.renderBranch");
         }
         expect(route(asl)).toEqual({
