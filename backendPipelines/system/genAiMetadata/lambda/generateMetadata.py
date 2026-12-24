@@ -108,6 +108,9 @@ MAX_IMAGES = 8
 MAX_IMAGE_BYTES = 3_750_000
 MAX_ATTEMPTS = 3
 RETRY_BACKOFF_SECONDS = (2, 4)
+# The analysis summary's warning when every attempt's reply was unusable (BedrockNoUsableReply).
+NO_USABLE_REPLY_WARNING = (f"The model gave no usable reply in {MAX_ATTEMPTS} attempts, so no generated metadata "
+                           "was written; the file's attributes were.")
 # The deployment's inference settings (bedrockModels.inference): maxTokens defaults to 2048, and a temperature
 # the deployment leaves unset is not sent, so the model's own default applies. A malformed value is the
 # default, with one warning at cold start.
@@ -702,6 +705,15 @@ def guardrail_assessment_line(response, tool_output_filters=()):
     return json.dumps(summary, default=str, separators=(",", ":"), sort_keys=True)
 
 
+def reply_shape(response, text, from_tool):
+    """A log description of a reply the step could not read: its form, the stop reason, its length and whether it
+    held a brace. Never the text, which is file-derived and may carry what the guardrail would mask."""
+    text = text or ""
+    return (f"reply {REPLY_FORMAT_TOOL if from_tool else REPLY_FORMAT_TEXT}, "
+            f"stopReason {(response or {}).get('stopReason') or 'none'}, {len(text)} characters, "
+            f"opening brace {'{' in text}, closing brace {'}' in text}")
+
+
 def request_model_id(image_blocks):
     """The model a request goes to: the analysis model when it carries an image, the text model otherwise."""
     return BEDROCK_ANALYSIS_MODEL_ID if image_blocks else BEDROCK_TEXT_MODEL_ID
@@ -710,7 +722,8 @@ def request_model_id(image_blocks):
 def analyze(user_blocks, image_blocks, model_id=None, tool=None, system_prompt=None, client=None):
     """``(result, usage, masked_types, reply_format)`` after at most MAX_ATTEMPTS Converse calls. A throttle backs
     off and retries, an unparsable reply is re-asked; every other Bedrock error, a guardrail intervention and an
-    exhausted attempt budget are a BedrockAnalysisFailure the caller records. With a guardrail configured the
+    exhausted attempt budget are a BedrockAnalysisFailure the caller records (``BedrockNoUsableReply`` when every
+    attempt's reply was unusable, which the caller reports as a skipped file). With a guardrail configured the
     file-derived text travels in ``guardContent`` blocks and the images as plain ``image`` blocks, which the
     input filters do not evaluate (``bedrockGuardrail.user_image_blocks``). ``masked_types`` names the entity
     types the guardrail anonymized in the prompt or the reply (empty when none): a masked reply is a complete
@@ -785,7 +798,8 @@ def analyze(user_blocks, image_blocks, model_id=None, tool=None, system_prompt=N
             result = parse_model_json(text)
         except ModelResponseError as e:
             last_parse_error = e
-            logger.warning(f"Attempt {attempt}: {e}")
+            # The reply's shape, never its text: a cut-off reply (stopReason max_tokens) is told apart from prose.
+            logger.warning(f"Attempt {attempt}: {e} ({reply_shape(response, text, from_tool)})")
             continue
         if GUARDRAIL_CONFIG:
             # The one line that makes the screening auditable: which filters acted on the prompt and on the reply,
@@ -793,8 +807,8 @@ def analyze(user_blocks, image_blocks, model_id=None, tool=None, system_prompt=N
             logger.info(f"Guardrail assessment: {guardrail_assessment_line(response, tool_output_filters)}")
         return result, usage, masked_types, REPLY_FORMAT_TOOL if from_tool else REPLY_FORMAT_TEXT
     raise BedrockAnalysisFailure(
-        common.ERROR_BEDROCK_MODEL,
-        f"model returned no parsable JSON after {MAX_ATTEMPTS} attempts: {last_parse_error}")
+        common.ERROR_BEDROCK_NO_USABLE_REPLY,
+        f"model returned no usable reply after {MAX_ATTEMPTS} attempts: {last_parse_error}")
 
 
 def result_values(result):
@@ -1263,13 +1277,17 @@ def lambda_handler(event, context):
             common.write_json(s3_client, metadata_uri, metadata_file_body(location_row, segments))
             event["metadataFileS3Location"] = metadata_uri
             summary["metadataFile"] = metadata_uri
-        if common.is_content_filter_block(failure.code):
-            # The guardrail's content filter refused this file. Report it skipped with the reason and let the run
-            # finish: no execution.status.json, so the execution is not recorded FAILED.
+        skipped_reason = common.skipped_reason(failure.code)
+        if skipped_reason:
+            # The guardrail's content filter refused this file, or the model gave no usable reply. Report it skipped
+            # with the reason and let the run finish: no execution.status.json, so the execution is not recorded
+            # FAILED, and no generated metadata is written.
             common.write_skipped_record(s3_client, event["outputS3AssetResultsPath"], failure.code, failure.cause)
             summary["status"] = common.STATUS_SKIPPED
             summary["error"] = failure.code
-            summary["skippedReason"] = common.SKIPPED_CONTENT_FILTER_REASON
+            summary["skippedReason"] = skipped_reason
+            if failure.code == common.ERROR_BEDROCK_NO_USABLE_REPLY:
+                warnings.append(NO_USABLE_REPLY_WARNING)
             event["analysisStatus"] = common.STATUS_SKIPPED
         else:
             common.write_execution_status(s3_client, event["outputS3AssetResultsPath"], failure.code, failure.cause)

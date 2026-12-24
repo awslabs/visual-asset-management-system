@@ -281,6 +281,18 @@ class TestSummary:
         assert s3.json_at("abkt", STATUS_KEY)["error"] == "BedrockAccessDenied"
         assert _rows(s3) is None
 
+    def test_three_unusable_replies_skip_the_summary_with_a_warning(self):
+        """#3091: the summary's analysis shares the per-file analysis's attempt budget and outcome."""
+        mod, s3, bedrock, state = _summarize(script=[h.converse_response("no summary for you")] * 3)
+        assert len(bedrock.calls) == 3 and state["analysisStatus"] == "SKIPPED"
+        assert ("abkt", STATUS_KEY) not in s3.puts
+        record = s3.json_at("abkt", SKIPPED_KEY)
+        assert record["error"] == "BedrockNoUsableReply" and record["reason"] == "skipped: no usable model reply"
+        summary = s3.json_at("abkt", SUMMARY_KEY)
+        assert summary["status"] == "SKIPPED" and summary["skippedReason"] == "skipped: no usable model reply"
+        assert mod.SUMMARY_NO_USABLE_REPLY_WARNING in summary["warnings"]
+        assert _rows(s3) is None
+
     def test_an_envelope_without_expanded_records_is_said(self):
         envelope = _envelope()
         envelope["assets"][0].pop("fileExpansion")

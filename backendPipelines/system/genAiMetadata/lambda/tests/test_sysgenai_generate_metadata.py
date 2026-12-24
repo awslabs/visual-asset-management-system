@@ -1087,15 +1087,91 @@ class TestReplyParsing:
         assert len(bedrock.calls) == 2
         mod.time.sleep.assert_not_called()
 
-    def test_three_unparsable_replies_are_a_model_error(self):
+    def test_three_unparsable_replies_skip_the_file_with_a_warning(self):
+        """#3091: a model that never answers with a usable JSON object reports the file skipped with the reason and
+        a plain warning; the run is not failed and no generated metadata is written."""
         s3 = _seed(h.FakeS3())
-        bedrock = h.FakeBedrock([h.converse_response("nope")] * 3)
-        _mod, state = _run(_state(), s3, bedrock)
+        bedrock = h.FakeBedrock([h.converse_response("I would describe the pump7 secret part as blue.")] * 3)
+        mod, state = _run(_state(), s3, bedrock)
         assert len(bedrock.calls) == 3
+        assert state["analysisStatus"] == "SKIPPED"
+        assert ("abkt", STATUS_KEY) not in s3.puts
+        record = s3.json_at("abkt", SKIPPED_KEY)
+        assert record["status"] == "SKIPPED" and record["reason"] == "skipped: no usable model reply"
+        assert record["error"] == "BedrockNoUsableReply" and "3 attempts" in record["cause"]
+        summary = s3.json_at("abkt", SUMMARY_KEY)
+        assert summary["status"] == "SKIPPED" and summary["error"] == "BedrockNoUsableReply"
+        assert summary["skippedReason"] == "skipped: no usable model reply"
+        assert mod.NO_USABLE_REPLY_WARNING in summary["warnings"]
+        # No generated metadata: no descriptive rows, no analysis result for the embedding step.
+        assert ("abkt", METADATA_FILE_KEY) not in s3.puts
+        assert (AUX, AUX_PREFIX + "analysis-result.json") not in s3.puts
+        assert "analysisResultS3Location" not in state and summary["metadataFile"] is None
+        assert not [key for key in _keys(s3, ATTRIBUTE_KEY) if key in ("genai_complexity", "genai_context_digest")]
+        # The deterministic attributes still land.
+        assert [key for key in _keys(s3, ATTRIBUTE_KEY) if key.startswith("ext_")] == MESH_EXT_KEYS
+        # The guardrail's metric-filter event is the content filter's alone.
+        assert not [call for call in mod.common.logger.warning.call_args_list
+                    if (call.kwargs.get("extra") or {}).get("event") == "guardrail_intervention"]
+
+    def test_an_unusable_reply_logs_its_shape_and_never_its_text(self):
+        s3 = _seed(h.FakeS3())
+        cut_off = h.converse_response('{"title": "pump7 secret part", "description": "A brass')
+        cut_off["stopReason"] = "max_tokens"
+        mod, state = _run(_state(), s3, h.FakeBedrock([cut_off] * 3))
+        assert state["analysisStatus"] == "SKIPPED"
+        attempts = [str(call.args[0]) for call in mod.logger.warning.call_args_list
+                    if str(call.args[0]).startswith("Attempt ")]
+        assert len(attempts) == 3
+        assert "stopReason max_tokens" in attempts[0] and "reply text" in attempts[0]
+        assert "opening brace True, closing brace False" in attempts[0]
+        logged = " ".join(str(call) for call in mod.logger.mock_calls)
+        assert "pump7" not in logged and "brass" not in logged
+
+    @pytest.mark.parametrize("replies", [
+        ["no braces here", '{"description": "x"}', "{not json}"],  # no object, no keywords, invalid JSON
+        ['["a list"]'] * 3,
+    ])
+    def test_every_kind_of_unusable_reply_is_a_skip(self, replies):
+        s3 = _seed(h.FakeS3())
+        _mod, state = _run(_state(), s3, h.FakeBedrock([h.converse_response(text) for text in replies]))
+        assert state["analysisStatus"] == "SKIPPED"
+        assert s3.json_at("abkt", SKIPPED_KEY)["error"] == "BedrockNoUsableReply"
+        assert ("abkt", STATUS_KEY) not in s3.puts
+
+    def test_a_tool_answer_without_a_description_is_a_skip_too(self):
+        s3 = _seed(h.FakeS3())
+        mod, state = _run(_state(), s3, h.FakeBedrock([h.converse_tool_response({"title": "Pump"})] * 3))
+        assert state["analysisStatus"] == "SKIPPED"
+        assert s3.json_at("abkt", SKIPPED_KEY)["error"] == "BedrockNoUsableReply"
+        attempts = [str(call.args[0]) for call in mod.logger.warning.call_args_list
+                    if str(call.args[0]).startswith("Attempt ")]
+        assert attempts and "reply tool, stopReason tool_use" in attempts[0]
+
+    def test_another_model_error_still_fails_the_run(self):
+        s3 = _seed(h.FakeS3())
+        _mod, state = _run(_state(), s3, h.FakeBedrock([h.client_error("ModelErrorException", "model fault")]))
         assert state["analysisStatus"] == "FAILED"
-        status = s3.json_at("abkt", STATUS_KEY)
-        assert status["status"] == "FAILED" and status["error"] == "BedrockModelError"
-        assert "3 attempts" in status["cause"]
+        assert s3.json_at("abkt", STATUS_KEY)["error"] == "BedrockModelError"
+        assert ("abkt", SKIPPED_KEY) not in s3.puts
+
+    def test_an_unusable_reply_then_a_usable_one_succeeds(self):
+        s3 = _seed(h.FakeS3())
+        bedrock = h.FakeBedrock([h.converse_response("I cannot see the file."),
+                                 h.converse_response("still no JSON"), _reply()])
+        mod, state = _run(_state(), s3, bedrock)
+        assert state["analysisStatus"] == "SUCCEEDED" and len(bedrock.calls) == 3
+        assert ("abkt", SKIPPED_KEY) not in s3.puts and ("abkt", STATUS_KEY) not in s3.puts
+        assert mod.NO_USABLE_REPLY_WARNING not in s3.json_at("abkt", SUMMARY_KEY)["warnings"]
+        assert _rows(s3, METADATA_FILE_KEY)["genai_description"]["metadataValue"] == MODEL_REPLY["description"]
+
+    def test_a_skip_after_unusable_replies_still_writes_the_location(self):
+        """The deterministic layer does not depend on the model, so a skipped analysis keeps the location row."""
+        s3 = _seed(h.FakeS3(), manifest=_image_manifest())
+        _mod, state = _run(_state(fileClass="image", renderBranch="MEDIA"), s3,
+                           h.FakeBedrock([h.converse_response("nope")] * 3))
+        assert state["analysisStatus"] == "SKIPPED"
+        assert _keys(s3, METADATA_FILE_KEY) == ["location"]
 
     def test_parse_model_json_normalises_the_reply(self):
         mod = h.load_handler("generateMetadata")

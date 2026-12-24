@@ -157,6 +157,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **3D render step names why it skipped a file** — The SYSTEM GenAI metadata pipeline's 3D render step records a USD file that holds a Gaussian splat, and a COLLADA file over its 2 GiB size limit, as a skipped render with that reason, instead of saying the file could not be read. (PR #3027)
 -   **Isaac Sim connector keeps tokens out of transfer failures** — A transfer failure reported by vamscli before 2.7.1, and the reason the open, import and download actions give for a file that did not download, leave out the Amazon S3 error response, which quotes the session token of an expired-token refusal, and the query string of any URL. (PR #3027, PR #3053)
 -   **Isaac Sim connector DEBUG log keeps tokens out** — The connector's DEBUG log of a vamscli command's output leaves out the Amazon S3 error response and the query string of any URL, as its transfer failure messages do. (PR #3062)
+-   **GenAI metadata skips a file the model gave no usable reply for** — The SYSTEM GenAI metadata pipeline reports a file skipped, with the reason `skipped: no usable model reply` and a warning, when none of the model's three replies holds a usable JSON answer, instead of recording the execution FAILED. No generated metadata is written; the file's attributes are. The asset summary step does the same. (issue #3091)
 
 **Other changes:**
 
