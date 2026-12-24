@@ -43,6 +43,12 @@ export const BUCKET_POLICY_SIZE_LIMIT_TEXT = "20 KB";
 export const MAX_PREFIX_LENGTH = 256;
 export const MAX_DESCRIPTION_LENGTH = 256;
 
+/**
+ * Below this width of the page's content (px), the list shows one card per registration instead of
+ * the table, whose nine columns need about this much room; the side navigation narrows the content.
+ */
+export const BUCKET_CARD_LAYOUT_BELOW_PX = 1280;
+
 /** How long a copy button says "Copied". */
 export const COPIED_NOTICE_MS = 2000;
 
@@ -237,6 +243,7 @@ export const PAGE_TEXT = {
     noMatchBody: "No bucket loaded so far matches the search and filters.",
     noMatchLoadMore: "Load more to keep looking.",
     tableLabel: "Buckets",
+    cardListLabel: "Buckets",
     count: (shown: number, loaded: number, filtered: boolean, more: boolean) => {
         const noun = (n: number) => (n === 1 ? "bucket" : "buckets");
         const base = filtered

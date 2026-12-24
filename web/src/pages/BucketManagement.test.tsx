@@ -279,10 +279,10 @@ describe("Bucket Management list", () => {
         await screen.findByText("renders");
         expect(screen.getByText("VAMS default")).toBeInTheDocument();
         expect(screen.getByText("Accelerated")).toBeInTheDocument();
-        expect(screen.getByText("KMS key 0a1b2c3d-1111-4222-8333-444455556666")).toHaveAttribute(
-            "title",
-            ACTIVE_ROW.bucketKmsKeyArn
-        );
+        // The id truncates inside its chip; the chip carries the full ARN as its title.
+        expect(
+            screen.getByText("KMS key 0a1b2c3d-1111-4222-8333-444455556666").closest("[title]")
+        ).toHaveAttribute("title", ACTIVE_ROW.bucketKmsKeyArn);
     });
 
     it("shows the API's message when the list cannot be loaded, and Retry reads it again", async () => {
