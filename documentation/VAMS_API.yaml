@@ -4792,7 +4792,8 @@ paths:
                                         systemConfig.defaultOutputFileBaseExecutionPathExtension; send an empty
                                         string or '/' to write at the asset root regardless of that default. Must
                                         not contain a '..' path segment, as written or percent-encoded ('%2e%2e'),
-                                        or backslashes; two dots inside a name ('v1..2') are allowed.
+                                        or backslashes; a segment that holds '..' inside a longer name ('v1..2',
+                                        '...') is allowed.
                                 pipelineExecutionParameters:
                                     type: object
                                     description: >
