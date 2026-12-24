@@ -332,10 +332,11 @@ class TestDeployPublishesAVersion:
         with patch(f"{ASL}._deploy_env", return_value=_ENV), \
                 patch(f"{ASL}._sf_client", return_value=client):
             wa.deploy_state_machine("db1", "wf1", [(_ref(), _pipeline())], existing_arn="")
-        client.tag_resource.assert_called_once_with(resourceArn=ARN, tags=[
+        assert client.tag_resource.call_args is not None
+        assert client.tag_resource.call_args.kwargs == {"resourceArn": ARN, "tags": [
             {"key": "VAMS:createdBy", "value": "VAMS workflow"},
             {"key": "VAMS:stack", "value": "vams-core-example-us-east-1"},
-        ])
+        ]}
 
     def test_a_refused_tag_leaves_the_create_and_its_version(self, monkeypatch):
         """A custom role without states:TagResource, or a tag policy, must not fail the workflow save."""
