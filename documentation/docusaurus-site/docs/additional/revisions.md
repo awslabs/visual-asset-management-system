@@ -157,6 +157,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **3D render step names why it skipped a file** — The SYSTEM GenAI metadata pipeline's 3D render step records a USD file that holds a Gaussian splat, and a COLLADA file over its 2 GiB size limit, as a skipped render with that reason, instead of saying the file could not be read. (PR #3027)
 -   **Isaac Sim connector keeps tokens out of transfer failures** — A transfer failure reported by vamscli before 2.7.1, and the reason the open, import and download actions give for a file that did not download, leave out the Amazon S3 error response, which quotes the session token of an expired-token refusal, and the query string of any URL. (PR #3027, PR #3053)
 -   **Isaac Sim connector DEBUG log keeps tokens out** — The connector's DEBUG log of a vamscli command's output leaves out the Amazon S3 error response and the query string of any URL, as its transfer failure messages do. (PR #3062)
+-   **Potree sidebar and annotation titles reachable with the mouse** — In the Potree viewer the menu toggle, the sidebar it opens (the annotation tool and the scene tree) and the title of an annotation added after the point cloud loads take mouse clicks: the notice that the viewer shows the latest file sits in its own row above the viewer, and annotation labels in Potree's annotation layer take the mouse, so a title click moves the camera to the annotation's saved view. (issue #3093)
 
 **Other changes:**
 
