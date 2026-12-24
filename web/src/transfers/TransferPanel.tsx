@@ -55,8 +55,8 @@ export function transferUtility(snapshot: TransferSnapshot, open: boolean, onTog
 }
 
 /**
- * The floating transfer list under the top bar (Tailwind + Radix lane, design spec
- * planning/feature-1528-upload-sessions-resume/specs/2026-12-23-transfers-design-spec.md). It overlays
+ * The floating transfer list under the top bar (Tailwind + Radix lane; design scales in
+ * web/e2e/support/lookAndFeel.ts). It overlays
  * the page instead of pushing it, so it cannot collide with the toasts, and it fits a 390 px screen.
  * Escape closes it. A transfer that ends raises a toast through the app's toast layer.
  */
