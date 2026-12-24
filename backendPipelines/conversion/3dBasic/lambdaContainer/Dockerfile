@@ -14,7 +14,7 @@
 #
 # The builder stage starts from the same digest as the final image, so the Assimp binary it compiles is
 # linked against the glibc and libstdc++ the function runs with.
-FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:b327a528f50b83d3f53d7a6179de586e6439893dba7647c10746aade8cfff4c9 AS assimp-builder
+FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:f2f1d47d1c51bb8d9b23406641644cec5a593d19798eb03221e8d705cddc6c44 AS assimp-builder
 
 # FBX input is read by the Assimp command-line tool. Assimp publishes no prebuilt Linux command-line
 # binary (its linux-x64 release archive holds only the shared library) and no source archive of its own
@@ -45,7 +45,7 @@ RUN git -c advice.detachedHead=false clone --quiet --depth 1 --branch "${ASSIMP_
 # `base-with-code` is shared, so both targets hold the same glibc, libstdc++, Assimp binary, locked
 # wheels and conversion code; they differ only in the last layer (how the container starts). A build
 # without --target produces the last stage, `lambda`, which is the image the function has always run.
-FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:b327a528f50b83d3f53d7a6179de586e6439893dba7647c10746aade8cfff4c9 AS base-with-code
+FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:f2f1d47d1c51bb8d9b23406641644cec5a593d19798eb03221e8d705cddc6c44 AS base-with-code
 
 #Note: Lambda containers automatically use a non-root user that is created in the base image
 
@@ -127,6 +127,13 @@ WORKDIR /var/task
 # one copy. The Assimp binary is not carried over; this target reads no FBX.
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r requirements.txt
+# The Debian base carries no boto3 (the Amazon Linux Lambda base does). Its pins are their own project and
+# lock, native_cad_deps/ (uv.lock and pyproject.toml stay out of the build context through .dockerignore),
+# because botocore requires python-dateutil below 3 and the lock above must not change. They are installed
+# by hash after the requirements above, in this stage only; python-dateutil is therefore the SDK's version
+# here, which the conversion code does not mind.
+COPY native_cad_deps/requirements.txt ./requirements-native-cad.txt
+RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r requirements-native-cad.txt
 COPY . .
 
 # The converter lives in its own virtual environment: it bundles an OpenUSD that conflicts with other
@@ -164,12 +171,14 @@ RUN SITE="$(/opt/cad-venv/bin/python -c 'import sysconfig; print(sysconfig.get_p
     && cp -r "${SITE}/PACKAGE-LICENSES" /licenses/native-cad/PACKAGE-LICENSES \
     && chmod -R a+rX /licenses/native-cad
 
-# Not routed yet: no workflow starts this image, and the entrypoint says so instead of doing nothing. The
-# worker arrives with the routing change.
+# The entrypoint is native_cad_entry.py: batch_entry.main (the Batch task hardening, stop signals and exit
+# statuses) with the native CAD worker, native_cad.py, in place of the mesh conversion. The AutoCAD and
+# Revit switch (enableAutoCadRevitInput) reaches it as the ENABLE_AUTOCAD_REVIT_INPUT environment variable
+# of the CAD job definition, not as a build argument, so the image tag does not depend on it.
 RUN groupadd --gid 10001 vams && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin vams \
     && chmod -R a+rX /var/task
 USER 10001:10001
-ENTRYPOINT ["python", "-u", "-c", "import sys; sys.stderr.write('VAMS_CONVERSION_ERROR: native CAD conversion is not routed to this image yet; it arrives in a later change.\\n'); sys.exit(1)"]
+ENTRYPOINT ["python", "-u", "native_cad_entry.py"]
 CMD []
 
 # The Lambda target, last so that a build without --target produces it. It is the previous final stage

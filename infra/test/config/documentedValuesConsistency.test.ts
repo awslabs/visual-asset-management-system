@@ -105,8 +105,24 @@ const TARGET_CAVEAT_TITLE =
 const DEPLOY_WINDOW_CAVEAT_TITLE =
     ":::warning[Wait for every stack to complete before using the deployment]";
 
-/** Enable one model variant per NVIDIA pipeline, which is the minimum getConfig() accepts. */
+/**
+ * Enable, per NVIDIA pipeline, one model variant the template's Region can run. getConfig() refuses a
+ * tier where AWS offers none of the GPU families it is sized for (gpuPipelinePartitionOffering.test.ts):
+ * in AWS GovCloud (US-West) that leaves the P5 tiers of Cosmos and Cosmos 3 and no Gr00t tier, and in the
+ * European Sovereign Cloud, whose only accelerated family is G6, no tier of the three.
+ */
 const enableNvidiaPipelines = (c: any) => {
+    if (c.env.region !== "us-gov-west-1") return;
+    c.app.pipelines.useNvidiaCosmos.enabled = true;
+    c.app.pipelines.useNvidiaCosmos.huggingFaceToken = "/vams/test/hf-token";
+    c.app.pipelines.useNvidiaCosmos.modelsPredict.text2world14B_v2.enabled = true;
+    c.app.pipelines.useNvidiaCosmos3.enabled = true;
+    c.app.pipelines.useNvidiaCosmos3.huggingFaceToken = "/vams/test/hf-token";
+    c.app.pipelines.useNvidiaCosmos3.modelsOmni.super64B.enabled = true;
+};
+
+/** The tiers sized for G6e, which neither GovCloud Region nor the European Sovereign Cloud offers. */
+const enableG6eSizedTiers = (c: any) => {
     c.app.pipelines.useNvidiaCosmos.enabled = true;
     c.app.pipelines.useNvidiaCosmos.huggingFaceToken = "/vams/test/hf-token";
     c.app.pipelines.useNvidiaCosmos.modelsPredict.text2world2B_v2.enabled = true;
@@ -480,9 +496,10 @@ describe("documented values match the code that produces them", () => {
     });
 
     describe("Restricted-partition caveat — NVIDIA GenAI pipelines", () => {
-        // getConfig() validates the SHAPE of an enabled model variant (a non-empty instanceTypes array)
-        // and nothing about availability, so the pages that tell an operator to enable these pipelines
-        // are the only place the partition caveat can live.
+        // getConfig() refuses, in the GovCloud and European Sovereign Cloud Regions, a GPU list that names
+        // no type the Region offers, and otherwise validates only the SHAPE of an enabled model variant (a
+        // non-empty instanceTypes array), so the pages that tell an operator to enable these pipelines are
+        // the only place the rest of the partition caveat can live.
         const pages: Array<[string, string]> = [
             ["pipelines/nvidia-cosmos-3.md", "# NVIDIA Cosmos 3 Pipeline"],
             ["pipelines/nvidia-cosmos-predict.md", "# NVIDIA Cosmos Predict Pipeline"],
@@ -514,6 +531,17 @@ describe("documented values match the code that produces them", () => {
             expect(body).toMatch(/European Sovereign/);
             expect(body).toMatch(/evaluate/i);
         });
+
+        test.each(pages)(
+            "%s states that validation refuses the tiers the Region cannot run",
+            (rel) => {
+                const body = admonitionBody(read(rel), PARTITION_CAVEAT_TITLE);
+                expect(body).toMatch(/refuses/);
+                expect(body).toMatch(/could never (start|place)/);
+                // Unverified for these Regions, so the pages do not claim it (review finding L-2).
+                expect(body).not.toMatch(/without reporting an error/);
+            }
+        );
     });
 
     describe("Execution-target caveat — pipeline authoring reach", () => {
@@ -582,12 +610,13 @@ describe("documented values match the code that produces them", () => {
 });
 
 /**
- * The negative control for the partition caveat above: the caveat is guidance, not a guard, and the
- * documentation is only correct while that stays true. Enabling the NVIDIA GenAI pipelines in a
- * restricted-partition template must still pass `getConfig()` and still emit the pipeline nested stacks.
- * A hard guard added later would make every one of those pages wrong.
+ * The control for the partition caveat above. getConfig() refuses only a GPU list that names no type the
+ * Region offers, which is what the G6e-sized tiers ship with there; the rest is guidance, not a guard. So in a
+ * restricted-partition template a tier the Region can run must still pass `getConfig()` and emit its
+ * pipeline nested stack, a G6e-sized tier must be refused, and the shape check the pages describe must
+ * keep firing.
  */
-describe("no partition guard blocks the NVIDIA GenAI pipelines", () => {
+describe("the guard on the NVIDIA GenAI pipelines in the restricted partitions", () => {
     const TEMPLATES: Record<string, { base: unknown; region: string }> = {
         govcloud: { base: govcloudTemplate, region: "us-gov-west-1" },
         eusovereign: { base: eusovereignTemplate, region: "eusc-de-east-1" },
@@ -635,34 +664,30 @@ describe("no partition guard blocks the NVIDIA GenAI pipelines", () => {
         }
     );
 
-    test.each(RESTRICTED_TEMPLATES)(
-        "%s accepts the NVIDIA GenAI pipelines when enabled",
-        (name: TemplateName) => {
-            expect(runGetConfig(name, enableNvidiaPipelines)).not.toThrow();
-        }
-    );
+    test("govcloud accepts the P5 tiers of Cosmos and Cosmos 3 when enabled", () => {
+        expect(runGetConfig("govcloud", enableNvidiaPipelines)).not.toThrow();
+    });
 
-    test.each(RESTRICTED_TEMPLATES)(
-        "%s still rejects an enabled variant with an empty instanceTypes array",
-        (name: TemplateName) => {
-            // The shape validation the documentation describes as the only check must keep firing, so a
-            // doc change cannot coincide with a validation regression.
-            const run = runGetConfig(name, (c) => {
-                enableNvidiaPipelines(c);
-                c.app.pipelines.useNvidiaCosmos3.modelsOmni.nano16B.instanceTypes = [];
-            });
-            expect(run).toThrow(/nano16B\.instanceTypes must be a non-empty array/);
-        }
-    );
+    test.each(RESTRICTED_TEMPLATES)("%s refuses the tiers sized for G6e", (name: TemplateName) => {
+        expect(runGetConfig(name, enableG6eSizedTiers)).toThrow(
+            /GPU instances this model tier is sized for there/
+        );
+    });
 
-    test.each(RESTRICTED_TEMPLATES)(
-        "%s emits the Cosmos and Gr00t pipeline nested stacks",
-        (name: TemplateName) => {
-            const stacks = Object.keys(synthWithNvidia(name).templates);
-            expect(stacks.filter((s) => /CosmosBuilder/i.test(s))).not.toEqual([]);
-            expect(stacks.filter((s) => /Gr00tBuilder/i.test(s))).not.toEqual([]);
-        }
-    );
+    test("govcloud still rejects an enabled variant with an empty instanceTypes array", () => {
+        // The shape validation the documentation describes for the accepted tiers must keep firing, so
+        // a doc change cannot coincide with a validation regression.
+        const run = runGetConfig("govcloud", (c) => {
+            enableNvidiaPipelines(c);
+            c.app.pipelines.useNvidiaCosmos3.modelsOmni.super64B.instanceTypes = [];
+        });
+        expect(run).toThrow(/super64B\.instanceTypes must be a non-empty array/);
+    });
+
+    test("govcloud emits the Cosmos pipeline nested stack", () => {
+        const stacks = Object.keys(synthWithNvidia("govcloud").templates);
+        expect(stacks.filter((s) => /CosmosBuilder/i.test(s))).not.toEqual([]);
+    });
 });
 
 /**

@@ -17,7 +17,9 @@ export interface RuleScopedSqsTargetProps {
 /**
  * An EventBridge rule target for an SQS queue. The queue policy statement lets the EventBridge service
  * principal send only on behalf of the one rule that targets the queue (aws:SourceArn) in this account
- * (aws:SourceAccount). The queue's key policy grant, when it has a key, carries the same conditions.
+ * (aws:SourceAccount). The target writes no key policy grant: with a customer managed key, delivery
+ * relies on the key's own policy statement, which admits the EventBridge service principal with no
+ * condition (kmsKeyPolicyStatementPrincipalGenerator in security.ts).
  */
 export class RuleScopedSqsTarget implements events.IRuleTarget {
     constructor(

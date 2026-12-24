@@ -1247,7 +1247,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-standard",
         advanced: true,
-        help: "Read native CAD formats (Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC, IGES) through a separate AWS Batch image that holds NVIDIA's usd-convert-cad converter, fetched by hash from PyPI at build time. Requires the AWS Batch tier. Building the image means you accept the converter's license terms. By default the jobs run on NVIDIA GPU instances in AWS Batch, because NVIDIA's terms license Omniverse components to run on NVIDIA Platforms.",
+        help: "Read native CAD formats (Creo, JT, CATIA, NX, SolidWorks, Inventor, Solid Edge, Parasolid, ACIS, DGN, IFC, IGES) through a separate AWS Batch image that holds NVIDIA's usd-convert-cad converter, fetched by hash from PyPI at build time. Requires the AWS Batch tier. Building the image means you accept the converter's license terms. By default the jobs run on NVIDIA GPU instances in AWS Batch, because NVIDIA's terms license Omniverse components to run on NVIDIA Platforms. A CAD file is refused naming this key while it is off. The Native CAD to USD template is registered only while this is on.",
         visibleWhen: (c) =>
             !!getByPath(c, "app.pipelines.useConversion3dBasic.enabled") &&
             !!getByPath(c, "app.pipelines.useConversion3dBasic.batchTier.enabled"),
@@ -1258,7 +1258,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-standard",
         advanced: true,
-        help: "Also read DWG, DXF, RVT and RFA through the NVIDIA converter. Requires the NVIDIA converter.",
+        help: "Also read DWG, DXF, RVT and RFA through the NVIDIA converter. Requires the NVIDIA converter. A DWG, DXF or Revit file is refused naming this key while it is off.",
         visibleWhen: (c) =>
             !!getByPath(c, "app.pipelines.useConversion3dBasic.nvidiaCadConverter.enabled"),
     },
