@@ -12,6 +12,7 @@
 
 import React from "react";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { FileVersionsTable } from "./FileVersionsTable";
 import { PERMISSIONS_LOADING_REASON } from "../../../features/orchestration/permissions/routeDisabledReason";
@@ -29,7 +30,14 @@ jest.mock("../../../features/orchestration/permissions/useAllowedRoutes", () => 
     useAllowedRoutes: () => mockState,
 }));
 
+const mockNavigate = jest.fn();
+jest.mock("react-router", () => ({
+    ...jest.requireActual("react-router"),
+    useNavigate: () => mockNavigate,
+}));
+
 const { fetchFileVersions } = require("../../../services/AssetVersionService");
+const { downloadAsset } = require("../../../services/APIService");
 
 const DOWNLOAD = "/database/{databaseId}/assets/{assetId}/download";
 const REVERT = "/database/{databaseId}/assets/{assetId}/revertFileVersion/{versionId}";
@@ -71,8 +79,23 @@ const allow = (...routes: string[]) => ({
     can: (_method: string, path: string) => routes.includes(path),
 });
 
-async function renderTable(isDistributable?: boolean) {
-    fetchFileVersions.mockResolvedValue([true, { versions }]);
+// Archived, then unarchived: the marker sits between a live latest row (v3) and the older content.
+const unarchived = [
+    {
+        versionId: "v3",
+        lastModified: "2026-09-14T15:30:18+00:00",
+        size: 10,
+        isLatest: true,
+        storageClass: "STANDARD",
+        isArchived: false,
+    },
+    { ...versions[0], isLatest: false },
+    versions[1],
+    versions[2],
+];
+
+async function renderTable(isDistributable?: boolean, rows: any[] = versions) {
+    fetchFileVersions.mockResolvedValue([true, { versions: rows }]);
     render(
         <MemoryRouter>
             <FileVersionsTable
@@ -152,6 +175,37 @@ describe("FileVersionsTable archive marker row", () => {
             expect(isDisabled(download)).toBe(true);
             expect(describedReason(download)).toMatch(/is not distributable/);
         }
+    });
+
+    it("says so on a marker row under a live latest row (archived, then unarchived)", async () => {
+        mockState = allow(DOWNLOAD, REVERT);
+        await renderTable(true, unarchived);
+
+        expect(describedReason(rowAction("Download", "m3"))).toBe(MARKER_DOWNLOAD);
+        expect(describedReason(rowAction("View", "m3"))).toBe(MARKER_VIEW);
+        for (const versionId of ["v3", "v2", "v1"]) {
+            expect(isDisabled(rowAction("Download", versionId))).toBe(false);
+            expect(describedReason(rowAction("Download", versionId))).toBe("");
+        }
+    });
+
+    it("does nothing on a click or Enter on the marker row's Download and View", async () => {
+        mockState = allow(DOWNLOAD, REVERT);
+        await renderTable(true);
+        const user = userEvent.setup();
+
+        for (const action of ["Download", "View"]) {
+            const button = rowAction(action, "m3");
+            await user.click(button);
+            button.focus();
+            await user.keyboard("{Enter}");
+        }
+        expect(downloadAsset).not.toHaveBeenCalled();
+        expect(mockNavigate).not.toHaveBeenCalled();
+
+        // The same clicks on a content row act, so the two expectations above are not vacuous.
+        await user.click(rowAction("View", "v2"));
+        expect(mockNavigate).toHaveBeenCalled();
     });
 
     it("says the check is running while the allowed routes load, on every row", async () => {
