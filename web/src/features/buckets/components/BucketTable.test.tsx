@@ -16,6 +16,7 @@ import React from "react";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import BucketTable from "./BucketTable";
+import { filterRowClasses } from "./bucketStyles";
 import {
     BUCKET_CARD_FOUR_COLUMNS_FROM_PX,
     BUCKET_CARD_LAYOUT_BELOW_PX,
@@ -123,7 +124,11 @@ describe("BucketTable layouts", () => {
         expect(within(cards[1]).getByText("scans")).toBeInTheDocument();
         expect(within(cards[1]).getByText("lidar/")).toBeInTheDocument();
         expect(within(cards[1]).getByText("Pending")).toBeInTheDocument();
-        expect(within(cards[1]).getByText("{databaseId}/{assetId}")).toBeInTheDocument();
+        expect(
+            within(cards[1])
+                .getAllByTestId("bucket-path-value")
+                .map((value) => value.textContent)
+        ).toContain("{databaseId}/{assetId}");
         expect(within(cards[1]).getByText("Added at run time on 2027-01-05")).toBeInTheDocument();
         expect(
             within(cards[0]).getByText("Defined in the deployment configuration")
@@ -176,11 +181,53 @@ describe("BucketTable layouts", () => {
         const values = within(card).getAllByTestId("bucket-path-value");
         const layout = values.find((value) => value.textContent === "{databaseId}/{assetId}")!;
         expect(layout).toBeDefined();
-        // The only break opportunity is the one after the slash, and the value does not break
-        // anywhere else.
-        expect(layout.innerHTML).toBe("{databaseId}/<wbr>{assetId}");
+        // A break opportunity after the slash; each segment, slash included, an inline block no wider
+        // than the line, so it moves to the next line whole and wraps inside only when longer than
+        // the line.
+        expect(layout.innerHTML).toBe(
+            '<span><span class="inline-block max-w-full" data-testid="bucket-path-segment">{databaseId}/</span>' +
+                '<wbr><span class="inline-block max-w-full" data-testid="bucket-path-segment">{assetId}</span></span>'
+        );
         expect(layout.className).toContain("[overflow-wrap:break-word]");
         expect(layout.className).not.toContain("anywhere");
+        const prefix = values.find((value) => value.textContent === "lidar/")!;
+        expect(
+            within(prefix)
+                .getAllByTestId("bucket-path-segment")
+                .map((segment) => segment.textContent)
+        ).toEqual(["lidar/"]);
+    });
+
+    it("puts a card's status and actions on a row of their own, above the location", () => {
+        const duplicate = {
+            ...PENDING_ROW,
+            bucketId: "dddddddd-4444-4444-8444-444444444444",
+            baseAssetsPrefix: "a-long-folder/with-hyphens/",
+            duplicateOfBucketId: PENDING_ROW.bucketId,
+        } as unknown as BucketRegistration;
+        renderTable(jest.fn(), false, [duplicate]);
+        resizeTo(310);
+        const card = within(screen.getByRole("list", { name: "Buckets" })).getByRole("listitem");
+        const header = within(card).getByTestId("bucket-card-header");
+        const location = within(card).getByTestId("bucket-card-location");
+        // The header holds the status and the actions and nothing of the location.
+        expect(within(header).getByText("Pending")).toBeInTheDocument();
+        expect(within(header).getByLabelText(/^Actions for /)).toBeInTheDocument();
+        expect(header).not.toHaveTextContent("scans");
+        // The location (name, prefix, duplicate note) follows it, a sibling, not beside it.
+        expect(header.nextElementSibling).toBe(location);
+        expect(within(location).getByText("scans")).toBeInTheDocument();
+        expect(within(location).getByTestId("bucket-path-value")).toHaveTextContent(
+            "a-long-folder/with-hyphens/"
+        );
+        expect(within(location).getByTestId("bucket-duplicate")).toHaveTextContent(
+            "Second record of scans/a-long-folder/with-hyphens/"
+        );
+        expect(
+            within(within(location).getByTestId("bucket-duplicate"))
+                .getAllByTestId("bucket-path-segment")
+                .map((segment) => segment.textContent)
+        ).toEqual(["scans/", "a-long-folder/", "with-hyphens/"]);
     });
 
     it("names the location a duplicate row is a second record of, not the other row's ID", () => {
@@ -198,6 +245,31 @@ describe("BucketTable layouts", () => {
             expect(note).toHaveAttribute("title", PENDING_ROW.bucketId);
             unmount();
         }
+    });
+
+    it("lays the filter row out by the list's band: stacked in equal halves beside cards, one row beside a table", () => {
+        // Where the list shows cards (a phone, a tablet, a narrowed laptop) the search row and then
+        // the two filters in two equal halves span the list's width, as the cards do.
+        for (const width of [310, 447, 700, BUCKET_CARD_LAYOUT_BELOW_PX - 1]) {
+            const classes = filterRowClasses(width);
+            expect(classes.row).toContain("flex-col");
+            expect(classes.search).toContain("w-full");
+            expect(classes.searchInput).toContain("flex-1");
+            expect(classes.filters).toContain("grid-cols-2");
+            expect(classes.filters).toContain("[&>select]:w-full");
+            // No viewport breakpoint: the content width alone decides.
+            expect(Object.values(classes).join(" ")).not.toContain("sm:");
+        }
+        // Beside a table, one row: search on the left, the filters on the right.
+        for (const width of [BUCKET_CARD_LAYOUT_BELOW_PX, 1599]) {
+            const classes = filterRowClasses(width);
+            expect(classes.row).toContain("justify-between");
+            expect(classes.row).not.toContain("flex-col");
+            expect(classes.filters).toContain("justify-end");
+            expect(classes.filters).not.toContain("grid");
+        }
+        // Before the width is measured, the viewport decides (the stacked rows below `sm`).
+        expect(filterRowClasses(null).filters).toContain("sm:flex");
     });
 
     it("returns to the table when the content widens again", () => {

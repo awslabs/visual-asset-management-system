@@ -221,6 +221,88 @@ describe("historyLine", () => {
     it("is empty for a row that records no change", () => {
         expect(historyLine(staticRow())).toBeNull();
     });
+
+    it("says when a revived row was brought back, after when it was enabled and deleted", () => {
+        const revived = runtimeRow({
+            status: "active",
+            registeredAt: "2027-03-02T09:00:00Z",
+            activatedAt: "2027-01-06T09:00:00Z",
+            transitions: [
+                {
+                    at: "2027-03-02T10:00:00Z",
+                    from: "runtime:pending",
+                    to: "runtime:active",
+                    by: "admin",
+                },
+                {
+                    at: "2027-03-02T09:00:00Z",
+                    from: "runtime:disconnected",
+                    to: "runtime:pending",
+                    by: "admin",
+                },
+                {
+                    at: "2027-03-01T09:00:00Z",
+                    from: "runtime:disabled",
+                    to: "runtime:disconnected",
+                    by: "admin",
+                },
+            ],
+        });
+        expect(historyLine(revived)).toBe(
+            "Enabled on 2027-01-06, deleted on 2027-03-01, brought back at run time on 2027-03-02"
+        );
+    });
+
+    it("names a row brought back from the configuration as having left it", () => {
+        const revived = runtimeRow({
+            registeredAt: "2027-03-02T09:00:00Z",
+            transitions: [
+                {
+                    at: "2027-03-02T09:00:00Z",
+                    from: "static:disconnected",
+                    to: "runtime:pending",
+                    by: "admin",
+                },
+                {
+                    at: "2027-03-01T09:00:00Z",
+                    from: "static:active",
+                    to: "static:disconnected",
+                    by: "deployment",
+                },
+            ],
+        });
+        expect(historyLine(revived)).toBe(
+            "Removed from the deployment configuration on 2027-03-01, brought back at run time on 2027-03-02"
+        );
+    });
+
+    it("counts a row enabled before it was registered as brought back when its history is gone", () => {
+        expect(
+            historyLine(
+                runtimeRow({
+                    registeredAt: "2026-12-24T01:00:00Z",
+                    activatedAt: "2026-12-23T09:00:00Z",
+                })
+            )
+        ).toBe("Enabled on 2026-12-23, brought back at run time on 2026-12-24");
+        // A row registered once reads as before.
+        expect(
+            historyLine(
+                runtimeRow({
+                    registeredAt: "2027-01-05T09:00:00Z",
+                    activatedAt: "2027-01-06T09:00:00Z",
+                    transitions: [
+                        {
+                            at: "2027-01-05T09:00:00Z",
+                            from: "none",
+                            to: "runtime:pending",
+                            by: "admin",
+                        },
+                    ],
+                })
+            )
+        ).toBe("Added at run time on 2027-01-05, enabled on 2027-01-06");
+    });
 });
 
 describe("allowedBucketRegions", () => {

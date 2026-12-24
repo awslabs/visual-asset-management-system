@@ -16,6 +16,7 @@ import LoadMoreButton from "../../orchestration/components/LoadMoreButton";
 import RefreshButton from "../../orchestration/components/RefreshButton";
 import SearchInput from "../../orchestration/components/SearchInput";
 import { DisabledReasonButton } from "../../orchestration/components/DisabledReason";
+import { PERMISSIONS_LOADING_REASON } from "../../orchestration/permissions/routeDisabledReason";
 import { btnPrimary, btnSecondary } from "../../orchestration/components/controlStyles";
 import {
     controlNamed,
@@ -47,7 +48,7 @@ import {
     rowActionReason,
     statusDisplay,
 } from "../bucketRegistrations";
-import BucketTable from "./BucketTable";
+import BucketTable, { useContentWidth } from "./BucketTable";
 import {
     AccessPolicyDialog,
     DeleteBucketDialog,
@@ -57,7 +58,7 @@ import {
     ValidateBucketDialog,
 } from "./BucketDialogs";
 import RegisterBucketWizard from "./RegisterBucketWizard";
-import { linkButton, pageDescription } from "./bucketStyles";
+import { filterRowClasses, linkButton, pageDescription } from "./bucketStyles";
 
 type OpenDialog = { kind: BucketActionId; bucket: BucketRegistration };
 
@@ -115,6 +116,8 @@ const BucketManagementPage: React.FC = () => {
     const enabledFeatures = useFeaturesEnabled();
     // The API's route decisions (fail closed while loading or after a failed check).
     const routes: RouteGate = useAllowedRoutes();
+    const toolbar = useContentWidth<HTMLDivElement>();
+    const toolbarClasses = filterRowClasses(toolbar.width);
     const registerShown = featuresAllow(REGISTER_ACTION, enabledFeatures);
     const registerReason = routeReason(REGISTER_ACTION, routes);
     const readOnly = !registerShown;
@@ -283,16 +286,29 @@ const BucketManagementPage: React.FC = () => {
                     <h1 className="text-text-primary">{BUCKET_MANAGEMENT_TITLE}</h1>
                     <p className={pageDescription}>{PAGE_TEXT.description()}</p>
                 </div>
-                {registerShown && (
-                    <DisabledReasonButton
-                        disabledReason={registerReason}
-                        onClick={() => setWizard(true)}
-                        className={btnPrimary}
-                        data-testid="register-bucket-button"
-                    >
-                        {REGISTER_ACTION.label}
-                    </DisabledReasonButton>
-                )}
+                {registerShown &&
+                    (routes.loading ? (
+                        // While the route listing loads, the skeleton the kit shows for a control
+                        // that waits on it (the workflow builder's triggers step), the size of the
+                        // button, so a slow answer does not read as a refusal.
+                        <div
+                            role="status"
+                            aria-busy="true"
+                            aria-label={PERMISSIONS_LOADING_REASON}
+                            title={PERMISSIONS_LOADING_REASON}
+                            className="orch-outline h-8 w-[8.75rem] shrink-0 rounded-lg border border-border-default bg-surface-secondary animate-pulse"
+                            data-testid="register-bucket-loading"
+                        />
+                    ) : (
+                        <DisabledReasonButton
+                            disabledReason={registerReason}
+                            onClick={() => setWizard(true)}
+                            className={btnPrimary}
+                            data-testid="register-bucket-button"
+                        >
+                            {REGISTER_ACTION.label}
+                        </DisabledReasonButton>
+                    ))}
             </div>
 
             {readOnly && (
@@ -302,13 +318,15 @@ const BucketManagementPage: React.FC = () => {
             )}
 
             {/* One aligned filter row (the Pipelines and Executions layout): search and refresh on the
-                left, the filter drop-downs and Clear on the right. */}
-            {/* On a phone (below `sm`) the search box and refresh take one full-width row and the
-                filters a second one in two equal halves, so their edges line up. */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-wrap">
+                left, the filter drop-downs and Clear on the right. Where the list shows cards (the
+                content width the list measures, which the side navigation narrows) the search box
+                and refresh take one full-width row and the filters a second one in two equal
+                halves, so their edges line up with the cards; until the width is measured, the
+                viewport decides (below `sm` the stacked rows). */}
+            <div ref={toolbar.ref} className={toolbarClasses.row} data-testid="bucket-toolbar">
+                <div className={toolbarClasses.search}>
                     <SearchInput
-                        className="min-w-0 flex-1 sm:w-64 sm:flex-none"
+                        className={toolbarClasses.searchInput}
                         value={filters.searchText}
                         onChange={(event) =>
                             setFilters((previous) => ({
@@ -325,10 +343,7 @@ const BucketManagementPage: React.FC = () => {
                         ariaLabel={PAGE_TEXT.refreshLabel}
                     />
                 </div>
-                <div
-                    className="grid w-full grid-cols-2 items-center gap-2 [&>select]:w-full sm:flex sm:w-auto sm:flex-wrap sm:justify-end sm:[&>select]:w-auto"
-                    data-testid="bucket-filters"
-                >
+                <div className={toolbarClasses.filters} data-testid="bucket-filters">
                     <FilterFacets value={filters} onChange={setFilters} facets={FACETS()} />
                     {filtersActive && (
                         <button

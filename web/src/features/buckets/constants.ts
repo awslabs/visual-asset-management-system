@@ -92,6 +92,8 @@ export const STATUS_ACTIVE = "active";
 export const STATUS_PENDING = "pending";
 export const STATUS_DISABLED = "disabled";
 export const STATUS_DISCONNECTED = "disconnected";
+/** A history entry's state label, `<source>:<state>` (the API's `transitions`). */
+export const transitionLabel = (source: string, state: string) => `${source}:${state}`;
 export const STATUS_FILTER_VALUES = [
     STATUS_ACTIVE,
     STATUS_PENDING,
@@ -230,6 +232,9 @@ export const FIELD_ERRORS = {
 
 export const HISTORY_TEXT = {
     registered: "added at run time",
+    // A registration of a location that was deleted or left the configuration, registered again (the
+    // word the revive toast uses).
+    revived: "brought back at run time",
     activated: "enabled",
     adopted: "adopted by the deployment",
     retiredConfiguration: "removed from the deployment configuration",

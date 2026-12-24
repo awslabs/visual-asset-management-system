@@ -180,7 +180,7 @@ describe("Bucket Management list", () => {
         expect(screen.getByLabelText("Actions for scans/lidar/")).toBeInTheDocument();
     });
 
-    it("greys Register with the route listing's reason, and while the check loads", async () => {
+    it("greys Register with the route listing's reason, and shows the loading state while the check loads", async () => {
         mockRoutes.allow = (method, path) => !(method === "POST" && path === "/buckets/register");
         const { unmount } = renderPage(ON);
         await screen.findByText("scans");
@@ -193,12 +193,76 @@ describe("Bucket Management list", () => {
         );
         unmount();
         mockRoutes = { loading: true, failed: false, allow: () => true };
-        renderPage(ON);
+        const loading = renderPage(ON);
         await screen.findByText("scans");
+        // While the listing loads: no greyed button that reads as a refusal, but the kit's busy
+        // skeleton in its place, named with the site's loading text.
+        expect(screen.queryByTestId("register-bucket-button")).not.toBeInTheDocument();
+        const pending = screen.getByTestId("register-bucket-loading");
+        expect(pending).toHaveAttribute("aria-busy", "true");
+        expect(pending).toHaveAttribute("role", "status");
+        expect(pending).toHaveAccessibleName("Checking your permissions.");
+        expect(pending.className).toContain("animate-pulse");
+        // Once the listing answers, the button takes its place.
+        mockRoutes = { loading: false, failed: false, allow: () => true };
+        loading.rerender(
+            <MemoryRouter initialEntries={["/buckets/"]}>
+                <RuntimeConfigContext.Provider value={{ featuresEnabled: ON }}>
+                    <BucketManagement />
+                </RuntimeConfigContext.Provider>
+            </MemoryRouter>
+        );
+        expect(await screen.findByTestId("register-bucket-button")).not.toHaveAttribute(
+            "aria-disabled"
+        );
+        expect(screen.queryByTestId("register-bucket-loading")).not.toBeInTheDocument();
+        // A failed listing still greys it with the reason to try again.
+        mockRoutes = { loading: false, failed: true, allow: () => false };
+        loading.rerender(
+            <MemoryRouter initialEntries={["/buckets/"]}>
+                <RuntimeConfigContext.Provider value={{ featuresEnabled: ON }}>
+                    <BucketManagement />
+                </RuntimeConfigContext.Provider>
+            </MemoryRouter>
+        );
         expect(screen.getByTestId("register-bucket-button")).toHaveAttribute(
             "aria-description",
-            "Checking your permissions."
+            expect.stringContaining("could not be checked")
         );
+    });
+
+    it("lines the filter row up with the cards at a tablet width the side navigation narrows", async () => {
+        // The content measures 447 px (a 768 px tablet with the navigation open): the list shows
+        // cards, and the search row and the two filters in two equal halves span its width.
+        const original = (globalThis as any).ResizeObserver;
+        (globalThis as any).ResizeObserver = class {
+            private callback: (entries: unknown[]) => void;
+            constructor(callback: (entries: unknown[]) => void) {
+                this.callback = callback;
+            }
+            observe() {
+                this.callback([{ contentRect: { width: 447 } }]);
+            }
+            unobserve() {
+                return undefined;
+            }
+            disconnect() {
+                return undefined;
+            }
+        };
+        try {
+            renderPage(ON);
+            await screen.findByText("scans");
+            expect(screen.getByTestId("bucket-table")).toHaveAttribute("data-layout", "cards");
+            const toolbar = screen.getByTestId("bucket-toolbar");
+            expect(toolbar.className).toContain("flex-col");
+            const filters = screen.getByTestId("bucket-filters");
+            expect(filters.className).toContain("grid-cols-2");
+            expect(filters.className).not.toContain("sm:");
+            expect(toolbar.firstElementChild?.className).toContain("w-full");
+        } finally {
+            (globalThis as any).ResizeObserver = original;
+        }
     });
 
     it("shows a restricted role only the actions the API allows on each row", async () => {
@@ -389,7 +453,9 @@ describe("Bucket Management list", () => {
         renderPage(ON);
         const name = await screen.findByText(long);
         expect(name.className).toContain("[overflow-wrap:anywhere]");
-        expect(screen.getByText("測試/données/scan-ü/")).toBeInTheDocument();
+        expect(
+            screen.getAllByTestId("bucket-path-value").map((value) => value.textContent)
+        ).toContain("測試/données/scan-ü/");
         expect(
             screen.getByLabelText(`Actions for ${long}/測試/données/scan-ü/`)
         ).toBeInTheDocument();

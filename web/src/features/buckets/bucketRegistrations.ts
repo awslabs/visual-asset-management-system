@@ -48,6 +48,8 @@ import {
     STATUS_ACTIVE,
     STATUS_DISCONNECTED,
     STATUS_DISPLAY,
+    STATUS_PENDING,
+    transitionLabel,
 } from "./constants";
 
 export interface BucketTransition {
@@ -171,10 +173,41 @@ export const timeOnly = (value: string | null | undefined): string | null => {
     return new Date(ms).toISOString().slice(11, 19);
 };
 
+const endsDisconnected = (label: string | null | undefined) =>
+    typeof label === "string" && label.endsWith(`:${STATUS_DISCONNECTED}`);
+
+/**
+ * When a revived row left before it was registered again: the `transitions` entry (newest first) that
+ * brought it back at `registeredAt` (from a disconnected state to run-time pending), and the one that
+ * disconnected it before. `revived` false for a row registered once. A row whose history no longer
+ * holds the entry (the API keeps the newest 10) but that was enabled before it was registered counts
+ * as revived too: only a revive keeps an earlier `activatedAt`.
+ */
+const reviveOf = (
+    row: BucketRegistration
+): { revived: boolean; leftAt?: string | null; leftFrom?: string | null } => {
+    const transitions = Array.isArray(row.transitions) ? row.transitions : [];
+    const registered = Date.parse(row.registeredAt ?? "");
+    const index = transitions.findIndex(
+        (entry) =>
+            entry?.to === transitionLabel(SOURCE_RUNTIME, STATUS_PENDING) &&
+            endsDisconnected(entry.from) &&
+            Date.parse(entry.at ?? "") === registered
+    );
+    if (index >= 0) {
+        const left = transitions.slice(index + 1).find((entry) => endsDisconnected(entry?.to));
+        return { revived: true, leftAt: left?.at, leftFrom: left?.from };
+    }
+    const activated = Date.parse(row.activatedAt ?? "");
+    return { revived: !isNaN(registered) && !isNaN(activated) && activated < registered };
+};
+
 /**
  * The row's history in one line, oldest first, from the timestamps the API answers:
- * "Added at run time on 2027-01-05, adopted by the deployment on 2027-02-01". Null when the row
- * records none (a configuration row that never moved).
+ * "Added at run time on 2027-01-05, adopted by the deployment on 2027-02-01". A revived row says when it
+ * was brought back, after when it was enabled and left: "Enabled on 2027-01-06, deleted on
+ * 2027-03-01, brought back at run time on 2027-03-02". Null when the row records none (a
+ * configuration row that never moved).
  */
 export const historyLine = (row: BucketRegistration): string | null => {
     const events: { at: number; text: string }[] = [];
@@ -182,7 +215,16 @@ export const historyLine = (row: BucketRegistration): string | null => {
         const day = dateOnly(value);
         if (day) events.push({ at: Date.parse(value as string), text: HISTORY_TEXT.on(text, day) });
     };
-    add(row.registeredAt, HISTORY_TEXT.registered);
+    const revive = reviveOf(row);
+    add(row.registeredAt, revive.revived ? HISTORY_TEXT.revived : HISTORY_TEXT.registered);
+    if (revive.leftAt) {
+        add(
+            revive.leftAt,
+            revive.leftFrom?.startsWith(`${SOURCE_STATIC}:`)
+                ? HISTORY_TEXT.retiredConfiguration
+                : HISTORY_TEXT.retiredRuntime
+        );
+    }
     add(row.activatedAt, HISTORY_TEXT.activated);
     add(row.adoptedAt, HISTORY_TEXT.adopted);
     add(

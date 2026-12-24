@@ -12,7 +12,7 @@
  * and `Callout`, which carry their own dark variants.
  */
 
-import type { BucketTone } from "../constants";
+import { BUCKET_CARD_LAYOUT_BELOW_PX, type BucketTone } from "../constants";
 
 /** A text field or textarea of a form (the PipelineForm field look, with a visible focus ring). */
 export const fieldInput =
@@ -105,4 +105,35 @@ export const TONE_ICONS: Partial<Record<BucketTone, string>> = {
     error: "✕",
     warning: "!",
     stopped: "⊘",
+};
+
+/**
+ * The filter row's classes at a content width: stacked (the search row, then the filters in two equal
+ * halves) where the list shows cards, one row where it shows a table, and by the viewport (`sm`)
+ * before the width is measured.
+ */
+export const filterRowClasses = (width: number | null) => {
+    if (width === null) {
+        return {
+            row: "flex flex-wrap items-center justify-between gap-2",
+            search: "flex w-full items-center gap-2 sm:w-auto sm:flex-wrap",
+            searchInput: "min-w-0 flex-1 sm:w-64 sm:flex-none",
+            filters:
+                "grid w-full grid-cols-2 items-center gap-2 [&>select]:w-full sm:flex sm:w-auto sm:flex-wrap sm:justify-end sm:[&>select]:w-auto",
+        };
+    }
+    if (width < BUCKET_CARD_LAYOUT_BELOW_PX) {
+        return {
+            row: "flex flex-col gap-2",
+            search: "flex w-full items-center gap-2",
+            searchInput: "min-w-0 flex-1",
+            filters: "grid w-full grid-cols-2 items-center gap-2 [&>select]:w-full",
+        };
+    }
+    return {
+        row: "flex flex-wrap items-center justify-between gap-2",
+        search: "flex items-center gap-2",
+        searchInput: "w-64 flex-none",
+        filters: "flex flex-wrap items-center justify-end gap-2 [&>select]:w-auto",
+    };
 };
