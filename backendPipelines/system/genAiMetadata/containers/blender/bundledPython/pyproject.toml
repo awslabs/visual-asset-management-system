@@ -11,8 +11,9 @@ requires-python = "==3.13.*"
 dependencies = [
     "urllib3==2.8.0",
     "setuptools==84.2.1",
-    # Blender ships docutils as a standalone package: nothing in Blender or this pipeline imports it (only
-    # pip's vendored Sphinx extension and setuptools' optional `check -r`), so the upgrade changes no behaviour.
+    # Blender ships docutils as a standalone package: nothing Blender or this pipeline runs imports it (in
+    # Blender's tree only pip's vendored Sphinx extension and setuptools' optional `check -r` do), so the upgrade
+    # changes no behaviour.
     "docutils==0.23.2",
 ]
 

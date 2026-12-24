@@ -355,7 +355,7 @@ release's PyPI metadata.
 | usd-core              | 26.8    | Modified Apache-2.0 (TOST-1.0) | OpenUSD Python bindings: the handler reads USD layers to find the files a scene references                                       |
 | urllib3               | 2.8.0   | MIT                            | Installed into Blender's bundled Python, replacing the release the Blender archive ships                                         |
 | setuptools            | 84.2.1  | MIT                            | Installed into Blender's bundled Python, replacing the release the Blender archive ships                                         |
-| docutils              | 0.23.2  | Public domain; BSD; GPL-3.0    | Installed into Blender's bundled Python, replacing the release the Blender archive ships; license per file in its COPYING.rst    |
+| docutils              | 0.23.2  | Public domain; BSD-2-Clause    | Installed into Blender's bundled Python, replacing the release the Blender archive ships; license per file in its COPYING.rst    |
 
 **3D render Lambda image (Dockerfile.lambda)**
 

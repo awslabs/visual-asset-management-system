@@ -286,6 +286,11 @@ def test_blenders_bundled_python_takes_the_hash_locked_package_upgrades():
         assert probe in run, probe
     for name in ("urllib3", "setuptools", "docutils"):
         assert f"'{name}'" in run, f"the world-readable check skips {name}"
+    # Each pinned package must be installed once, at its pin: a second copy on Blender's sys.path would keep
+    # the advisory the pin is there for (#3099).
+    for probe in ("open('/tmp/blender-python-requirements.txt')", "md.distributions()", "versions != [pins[name]]",
+                  "assert pins and not wrong"):
+        assert probe in run, probe
     download = next(i for i, x in enumerate(instructions) if "sha256sum -c" in x)
     probe = next(i for i, x in enumerate(instructions) if "get_rna_type()" in x)
     assert download < instructions.index(copy) < instructions.index(run) < probe
