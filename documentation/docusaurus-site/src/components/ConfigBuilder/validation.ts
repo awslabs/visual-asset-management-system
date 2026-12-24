@@ -1959,9 +1959,9 @@ const CORE_RULES: Rule[] = [
         }
         return rules;
     }),
-    // The Gaussian splat toolbox has no instanceTypes key (config.ts checkGpuInstanceTypeOfferings: "the GPU
-    // instance types the Gaussian splat toolbox runs on"). The types its compute environment leaves out are a
-    // synth warning only.
+    // The Gaussian splat toolbox has no instanceTypes key (config.ts checkGpuInstanceTypeOfferings: "The Gaussian
+    // splat toolbox has no instanceTypes key: its compute environment takes VAMS's list without the types the
+    // Region does not offer"). The types its compute environment leaves out are a synth warning only.
     {
         id: "gpu-splat-toolbox-not-offered",
         severity: "error",
