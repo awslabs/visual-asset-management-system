@@ -8561,6 +8561,59 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+    /workflows/executions/queue:
+        get:
+            summary: "Workflow execution queue status."
+            description: "Aggregate figures of the workflow execution queue (app.workflows.executionQueue), per lane (user, system): the runs in flight, the runs waiting, the age of the oldest waiting run and the caps. No execution, workflow or asset is named, so the answer reveals nothing about runs the caller cannot read. The figures are advisory: the queue itself decides every launch. With the queue off the answer is enabled false with no lanes. A caller the route is not granted to gets 403; a queue read that fails gets 503 with a generic message."
+            responses:
+                "200":
+                    description: The queue figures.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                properties:
+                                    message:
+                                        type: object
+                                        properties:
+                                            enabled:
+                                                type: boolean
+                                            fairness:
+                                                type: string
+                                                enum: [perAsset, perWorkflow, none]
+                                            maxQueueWaitHours:
+                                                type: integer
+                                            lanes:
+                                                type: array
+                                                items:
+                                                    type: object
+                                                    properties:
+                                                        lane:
+                                                            type: string
+                                                            enum: [user, system]
+                                                        inFlight:
+                                                            type: integer
+                                                        queued:
+                                                            type: integer
+                                                        oldestQueuedAgeSeconds:
+                                                            type: integer
+                                                        maxInFlight:
+                                                            type: integer
+                                                            description: "0 is unlimited."
+                                                        maxQueued:
+                                                            type: integer
+                "403":
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: The queue could not be read right now.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
     /workflows/executions/{executionId}:
         delete:
             summary: "Abort a running workflow execution (or a whole group)."

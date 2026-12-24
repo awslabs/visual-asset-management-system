@@ -1331,6 +1331,42 @@ A listing scoped to one workflow (`workflowId` with `workflowDatabaseId`) or to 
 
 ---
 
+## Workflow execution queue status
+
+`GET /workflows/executions/queue`
+
+The aggregate figures of the workflow execution queue (`app.workflows.executionQueue`), one entry per lane (`user` and `system`). No execution, workflow or asset is named, so the answer reveals nothing about runs the caller cannot read. The figures are advisory: the queue decides every launch.
+
+```json
+{
+    "message": {
+        "enabled": true,
+        "fairness": "perAsset",
+        "maxQueueWaitHours": 24,
+        "lanes": [
+            {
+                "lane": "user",
+                "inFlight": 5,
+                "queued": 7,
+                "oldestQueuedAgeSeconds": 42,
+                "maxInFlight": 5,
+                "maxQueued": 5000
+            },
+            {
+                "lane": "system",
+                "inFlight": 0,
+                "queued": 0,
+                "oldestQueuedAgeSeconds": 0,
+                "maxInFlight": 25,
+                "maxQueued": 5000
+            }
+        ]
+    }
+}
+```
+
+With the queue off the answer is `{"enabled": false, "lanes": []}`. `maxInFlight` 0 is unlimited. A caller the route is not granted to gets `403`; a queue read that fails gets `503` with a generic message. The shipped global roles (administrator and global read-only) can read it. The database-scoped permission templates (database admin, database user, database read-only) deny it, because the figures cover every database; grant it to such a role with an API route constraint on `/workflows/executions/queue`.
+
 ## Execution identifiers
 
 Every route that takes an `executionId` path parameter accepts the identifier in either shape an execution can carry:
