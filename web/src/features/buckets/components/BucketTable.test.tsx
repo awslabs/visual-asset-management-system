@@ -79,6 +79,16 @@ describe("BucketTable layouts", () => {
         expect(screen.queryByTestId("bucket-compact-detail")).not.toBeInTheDocument();
     });
 
+    it("gives a 1280 px laptop with the side navigation open (959 px of content) the table, and 900 px cards", () => {
+        renderTable();
+        resizeTo(959);
+        expect(screen.getByTestId("bucket-table")).toHaveAttribute("data-layout", "compact");
+        expect(screen.getByRole("table", { name: "Buckets" })).toBeInTheDocument();
+        resizeTo(900);
+        expect(screen.getByTestId("bucket-table")).toHaveAttribute("data-layout", "cards");
+        expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    });
+
     it("leaves out Source, Settings and History between the two thresholds, keeping their values", () => {
         renderTable();
         for (const width of [BUCKET_CARD_LAYOUT_BELOW_PX, BUCKET_COMPACT_TABLE_BELOW_PX - 1]) {

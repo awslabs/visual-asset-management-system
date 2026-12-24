@@ -233,10 +233,10 @@ test.describe("Bucket Management: look", () => {
                         tableOverflow: scroller ? scroller.scrollWidth - scroller.clientWidth : 0,
                     };
                 });
-                // The page's bands (features/buckets/constants.ts): cards below 960 px of content,
+                // The page's bands (features/buckets/constants.ts): cards below 920 px of content,
                 // the table without its lower-priority columns below 1440 px, every column above.
                 const expected =
-                    band.width >= 1440 ? "table" : band.width >= 960 ? "compact" : "cards";
+                    band.width >= 1440 ? "table" : band.width >= 920 ? "compact" : "cards";
                 expect(band.layout, `${theme} at ${viewport.width}px`).toBe(expected);
                 expect(band.tableOverflow, `${theme} at ${viewport.width}px: table`).toBe(0);
             }

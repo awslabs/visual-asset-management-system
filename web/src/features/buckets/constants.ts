@@ -45,10 +45,11 @@ export const MAX_DESCRIPTION_LENGTH = 256;
 
 /**
  * Below this width of the page's content (px), the list shows one card per registration instead of
- * the table; the side navigation narrows the content (a 1440 px laptop with it open leaves about
- * 1,150 px, so the table shows there as the Pipelines and Executions tables do).
+ * the table; the side navigation narrows the content (a 1280 px laptop with it open leaves about
+ * 960 px, a 1440 px one about 1,120 px), so the table shows there as the Pipelines and Executions
+ * tables do. The compact table needs about 910 px.
  */
-export const BUCKET_CARD_LAYOUT_BELOW_PX = 960;
+export const BUCKET_CARD_LAYOUT_BELOW_PX = 920;
 
 /**
  * Below this content width (px) the table leaves out its lower-priority columns (Source, Settings and
