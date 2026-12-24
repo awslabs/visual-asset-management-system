@@ -19,6 +19,7 @@ jest.mock("../api/queries", () => ({
     // A no-op here: prefetching only warms caches, so the wizard must render identically without
     // it. Its own contract is covered in prefetchTemplates.test.tsx.
     usePrefetchPipelineTemplates: jest.fn(),
+    usePipelineTemplateOverrides: jest.fn().mockReturnValue({}),
     useExecuteWorkflow: jest.fn(),
     // WizardInputStage's cascading selectors call these; default to idle/empty so the wizard
     // renders. Individual tests can override if they exercise the input selectors.
