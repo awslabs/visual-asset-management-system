@@ -693,3 +693,39 @@ describe("the list's order", () => {
         expect(screen.getByText("Sorted within the 5 buckets loaded so far.")).toBeInTheDocument();
     });
 });
+
+describe("the whole table's Source column", () => {
+    it('keeps "Added at run time" on one line, and lets "Deployment configuration" break between its words', () => {
+        renderTable();
+        resizeTo(1500);
+        const table = screen.getByRole("table", { name: "Buckets" });
+        const index = headers().indexOf("Source");
+        const labels = within(table)
+            .getAllByRole("row")
+            .slice(1)
+            .map((row) => within(row).getAllByRole("cell")[index].firstElementChild as HTMLElement);
+        expect(labels.map((label) => label.textContent).sort()).toEqual([
+            "Added at run time",
+            "Added at run time",
+            "Deployment configuration",
+        ]);
+        for (const label of labels) {
+            if (label.textContent === "Added at run time") {
+                expect(label).toHaveClass("whitespace-nowrap");
+            } else {
+                expect(label).not.toHaveClass("whitespace-nowrap");
+            }
+        }
+    });
+
+    it("lets a removed configuration row's longer note take more of the Actions column's room", () => {
+        renderTable(jest.fn(), false, [REMOVED_ROW, CREATED_ROW]);
+        resizeTo(1500);
+        const notes = screen.getAllByTestId("bucket-configuration-note");
+        const removed = notes.find((note) => note.textContent === REMOVED_NOTE)!;
+        const active = notes.find((note) => note.textContent !== REMOVED_NOTE)!;
+        // The same least width (the narrowest whole table does not grow), a wider cap.
+        expect(removed).toHaveClass("min-w-[8rem]", "max-w-[24rem]");
+        expect(active).toHaveClass("min-w-[8rem]", "max-w-[10rem]");
+    });
+});

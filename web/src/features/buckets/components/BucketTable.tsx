@@ -18,6 +18,7 @@ import {
     EMPTY_VALUE,
     HISTORY_TEXT,
     PAGE_TEXT,
+    STATUS_DISCONNECTED,
 } from "../constants";
 import {
     BucketActionId,
@@ -170,9 +171,13 @@ const RowActions: React.FC<{
     onAction: (id: BucketActionId, bucket: BucketRegistration) => void;
 }> = ({ row, enabledFeatures, routes, onAction }) => {
     if (isConfigurationRow(row)) {
+        // The removed row's longer note may take up to 16rem where the table has room (its least width
+        // stays 8rem, so the narrowest whole table does not grow).
         return (
             <span
-                className={`${cellSecondary} block min-w-[8rem] max-w-[10rem]`}
+                className={`${cellSecondary} block min-w-[8rem] ${
+                    statusOf(row) === STATUS_DISCONNECTED ? "max-w-[24rem]" : "max-w-[10rem]"
+                }`}
                 data-testid="bucket-configuration-note"
             >
                 {configurationNote(row)}
@@ -446,7 +451,14 @@ const BucketTable: React.FC<BucketTableProps> = ({
                 id: "source",
                 header: COLUMN_TEXT.source,
                 accessorFn: (row) => sourceLabel(row),
-                cell: ({ row: { original: row } }) => sourceLabel(row),
+                // "Added at run time" on one line, so a run-time row is no taller than its Bucket cell for
+                // its source; "Deployment configuration" may break at its space, between two whole words,
+                // which keeps the column narrow enough for the whole table at 1440 px without scrolling.
+                cell: ({ row: { original: row } }) => (
+                    <span className={isConfigurationRow(row) ? undefined : "whitespace-nowrap"}>
+                        {sourceLabel(row)}
+                    </span>
+                ),
             });
             definitions.push(
                 {
