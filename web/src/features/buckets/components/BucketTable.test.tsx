@@ -70,10 +70,27 @@ const renderTable = (onAction = jest.fn(), readOnly = false, rows = ROWS) =>
         />
     );
 
+/** A column header's name as shown, without the sort arrow (aria-hidden) the sorted column carries. */
+const headerName = (header: HTMLElement) => (header.textContent ?? "").replace(/[↑↓]/g, "").trim();
+
 const headers = () =>
     within(screen.getByRole("table", { name: "Buckets" }))
         .getAllByRole("columnheader")
-        .map((header) => header.textContent?.trim());
+        .map(headerName);
+
+/** The table row of a bucket (the table sorts by bucket, then prefix, so rows are found by name). */
+const rowOf = (table: HTMLElement, bucketName: string) => {
+    const found = within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .find((row) => within(row).queryByText(bucketName, { selector: ".font-medium" }));
+    if (!found) throw new Error(`no row for ${bucketName}`);
+    return found;
+};
+
+/** The compact detail (source, settings, history) of a bucket's row. */
+const detailOf = (table: HTMLElement, bucketName: string) =>
+    within(rowOf(table, bucketName)).getByTestId("bucket-compact-detail");
 
 describe("BucketTable layouts", () => {
     it("shows every column from the compact threshold and wider", () => {
@@ -517,5 +534,76 @@ describe("a configuration row the deployment created", () => {
             ).toEqual(["on 2027-01-04"]);
             unmount();
         }
+    });
+});
+
+/** The same row after a deployment removed it from the configuration on 2027-03-01. */
+const REMOVED_ROW = {
+    ...CREATED_ROW,
+    bucketId: "dddddddd-5555-4444-8444-444444444444",
+    bucketName: "removed",
+    status: "disconnected",
+    retiredAt: "2027-03-01T09:00:00Z",
+    transitions: [
+        {
+            at: "2027-03-01T09:00:00Z",
+            from: "static:active",
+            to: "static:disconnected",
+            by: "deployment",
+        },
+        ...(CREATED_ROW.transitions ?? []),
+    ],
+} as unknown as BucketRegistration;
+
+const REMOVED_NOTE =
+    "Removed from the deployment configuration. Register the same bucket and prefix at run time, or add it to the configuration again, to bring it back.";
+
+describe("a configuration row the deployment removed", () => {
+    it("says a removed configuration row was removed and how to bring it back, where the note stands", () => {
+        // The whole table: the Actions cell; the compact table: the Bucket cell; the cards: the foot.
+        for (const [width, place] of [
+            [1500, "Actions"],
+            [1000, "Bucket"],
+            [500, "card"],
+        ] as const) {
+            const { unmount } = renderTable(jest.fn(), false, [REMOVED_ROW, CREATED_ROW]);
+            resizeTo(width);
+            const notes = screen.getAllByTestId("bucket-configuration-note");
+            expect(notes).toHaveLength(2);
+            expect(notes.map((note) => note.textContent).sort()).toEqual(
+                ["Defined in the deployment configuration", REMOVED_NOTE].sort()
+            );
+            const removedNote = notes.find((note) => note.textContent === REMOVED_NOTE)!;
+            if (place === "card") {
+                const card = removedNote.closest("li") as HTMLElement;
+                expect(within(card).getByText("removed")).toBeInTheDocument();
+                expect(card).toHaveTextContent("Disconnected");
+            } else {
+                const table = screen.getByRole("table", { name: "Buckets" });
+                const cells = within(rowOf(table, "removed")).getAllByRole("cell");
+                expect(cells[headers().indexOf(place)]).toContainElement(removedNote);
+            }
+            // The active row keeps its note; the removed row reads its creation and removal.
+            expect(screen.getAllByText("Defined in the deployment configuration")).toHaveLength(1);
+            expect(
+                screen
+                    .getAllByTestId("bucket-history")
+                    .map((line) => line.textContent)
+                    .sort()
+            ).toEqual(
+                [
+                    "Added by the deployment on 2027-01-04",
+                    "Added by the deployment on 2027-01-04, removed from the deployment configuration on 2027-03-01",
+                ].sort()
+            );
+            unmount();
+        }
+    });
+
+    it("keeps the source line of a removed configuration row read-only", () => {
+        renderTable(jest.fn(), true, [REMOVED_ROW]);
+        resizeTo(1000);
+        expect(screen.queryByTestId("bucket-configuration-note")).not.toBeInTheDocument();
+        expect(screen.getByText("Deployment configuration")).toBeInTheDocument();
     });
 });

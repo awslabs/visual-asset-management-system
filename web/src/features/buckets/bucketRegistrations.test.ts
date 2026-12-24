@@ -16,6 +16,7 @@ import {
     bucketNameError,
     bucketRowAllows,
     changedSettings,
+    configurationNote,
     databaseIdError,
     deleteOutcome,
     detailsError,
@@ -33,6 +34,7 @@ import {
     runReplaced,
     settingsOf,
     sourceLabel,
+    stateReason,
     statusDisplay,
 } from "./bucketRegistrations";
 import { PAGE_TEXT } from "./constants";
@@ -493,6 +495,21 @@ describe("historyLine of a configuration row a deployment created", () => {
         expect(historyLine(staticRow({ transitions: [{ ...creation, by: "admin" }] }))).toBeNull();
         // A row an earlier version created records no date, and is not given one.
         expect(historyLine(staticRow({ transitions: [] }))).toBeNull();
+    });
+});
+
+describe("configurationNote", () => {
+    it("says the configuration defines an active row, and how to bring back one it removed", () => {
+        expect(configurationNote(staticRow())).toBe("Defined in the deployment configuration");
+        expect(configurationNote({})).toBe("Defined in the deployment configuration");
+        const removed = staticRow({ status: "disconnected", retiredAt: "2027-03-01T09:00:00Z" });
+        expect(configurationNote(removed)).toBe(
+            "Removed from the deployment configuration. Register the same bucket and prefix at run time, or add it to the configuration again, to bring it back."
+        );
+        expect(PAGE_TEXT.configurationRowRemoved).toContain("Register the same bucket and prefix");
+        // The row's state reason is the same note.
+        expect(stateReason("edit", removed)).toBe(PAGE_TEXT.configurationRowRemoved);
+        expect(stateReason("edit", staticRow())).toBe(PAGE_TEXT.configurationRow);
     });
 });
 

@@ -265,6 +265,10 @@ export const PAGE_TEXT = {
     readOnly:
         "Run-time bucket registration is not turned on for this deployment, so buckets are listed read-only.",
     configurationRow: "Defined in the deployment configuration",
+    // A configuration row a deployment removed (Disconnected), as a deleted run-time row says how to bring
+    // it back (STATE_REASONS.disconnected).
+    configurationRowRemoved:
+        "Removed from the deployment configuration. Register the same bucket and prefix at run time, or add it to the configuration again, to bring it back.",
     searchLabel: "Search buckets",
     searchPlaceholder: "Search buckets",
     refreshLabel: "Refresh buckets",

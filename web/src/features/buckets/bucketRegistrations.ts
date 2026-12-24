@@ -142,6 +142,15 @@ export const locationText = (bucket: Pick<BucketRegistration, "bucketName" | "ba
 export const isConfigurationRow = (row: Pick<BucketRegistration, "source">): boolean =>
     (row.source ?? SOURCE_STATIC) !== SOURCE_RUNTIME;
 
+/**
+ * What a configuration row says in place of its actions: that the deployment configuration defines it,
+ * or, once a deployment removed it from the configuration (Disconnected), that and how to bring it back.
+ */
+export const configurationNote = (row: Pick<BucketRegistration, "status">): string =>
+    (row.status ?? STATUS_ACTIVE) === STATUS_DISCONNECTED
+        ? PAGE_TEXT.configurationRowRemoved
+        : PAGE_TEXT.configurationRow;
+
 /** The row's source as the filters compare it. */
 export const sourceOf = (row: Pick<BucketRegistration, "source">): string =>
     isConfigurationRow(row) ? SOURCE_STATIC : SOURCE_RUNTIME;
@@ -449,7 +458,7 @@ export const stateReason = (
     action: BucketActionId,
     row: BucketRegistration
 ): string | undefined => {
-    if (isConfigurationRow(row)) return PAGE_TEXT.configurationRow;
+    if (isConfigurationRow(row)) return configurationNote(row);
     const status = statusOf(row);
     if (status === STATUS_DISCONNECTED) return STATE_REASONS.disconnected;
     switch (action) {

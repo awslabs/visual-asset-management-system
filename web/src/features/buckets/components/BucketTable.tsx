@@ -22,6 +22,7 @@ import {
 import {
     BucketActionId,
     BucketRegistration,
+    configurationNote,
     historyStepText,
     historySteps,
     isConfigurationRow,
@@ -139,17 +140,22 @@ const HistoryText: React.FC<{
 /**
  * The values of the columns a compact table leaves out (Source, Settings, History), under the row's
  * location, so a narrower table shows every value without scrolling sideways. With actions, a
- * configuration row says "Defined in the deployment configuration" here, in place of its source, and
- * its Actions cell stays narrow.
+ * configuration row says its note here ("Defined in the deployment configuration", or, once a deployment
+ * removed it, how to bring it back; `configurationNote`), in place of its source, and its Actions cell
+ * stays narrow.
  */
 const CompactDetail: React.FC<{ row: BucketRegistration; readOnly: boolean }> = ({
     row,
     readOnly,
 }) => (
     <div className="mt-1.5 space-y-1" data-testid="bucket-compact-detail">
-        <div className={cellSecondary}>
-            {!readOnly && isConfigurationRow(row) ? PAGE_TEXT.configurationRow : sourceLabel(row)}
-        </div>
+        {!readOnly && isConfigurationRow(row) ? (
+            <div className={cellSecondary} data-testid="bucket-configuration-note">
+                {configurationNote(row)}
+            </div>
+        ) : (
+            <div className={cellSecondary}>{sourceLabel(row)}</div>
+        )}
         {(row.isDefault || row.isAccelerated || row.bucketKmsKeyArn) && <SettingsChips row={row} />}
         <HistoryText row={row} />
     </div>
@@ -164,8 +170,11 @@ const RowActions: React.FC<{
 }> = ({ row, enabledFeatures, routes, onAction }) => {
     if (isConfigurationRow(row)) {
         return (
-            <span className={`${cellSecondary} block min-w-[8rem] max-w-[10rem]`}>
-                {PAGE_TEXT.configurationRow}
+            <span
+                className={`${cellSecondary} block min-w-[8rem] max-w-[10rem]`}
+                data-testid="bucket-configuration-note"
+            >
+                {configurationNote(row)}
             </span>
         );
     }
@@ -321,7 +330,9 @@ const BucketCards: React.FC<Omit<BucketTableProps, "sortScopeNote"> & { width: n
                     )}
                     <HistoryText row={row} as="p" />
                     {!readOnly && isConfigurationRow(row) && (
-                        <p className={cellSecondary}>{PAGE_TEXT.configurationRow}</p>
+                        <p className={cellSecondary} data-testid="bucket-configuration-note">
+                            {configurationNote(row)}
+                        </p>
                     )}
                 </li>
             );
