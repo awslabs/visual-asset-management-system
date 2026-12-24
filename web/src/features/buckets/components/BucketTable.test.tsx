@@ -23,7 +23,13 @@ import {
     BUCKET_COMPACT_TABLE_BELOW_PX,
 } from "../constants";
 import { BucketRegistration } from "../bucketRegistrations";
-import { ACTIVE_ROW, PENDING_ROW, STATIC_ROW } from "../bucketRegistrations.testdata";
+import {
+    ACTIVE_ROW,
+    PENDING_ROW,
+    shownText,
+    spokenBy,
+    STATIC_ROW,
+} from "../bucketRegistrations.testdata";
 
 type Callback = (entries: { contentRect: { width: number } }[]) => void;
 let observed: Callback[] = [];
@@ -182,12 +188,16 @@ describe("BucketTable layouts", () => {
         const cards = within(list).getAllByRole("listitem");
         expect(cards).toHaveLength(3);
         expect(within(cards[1]).getByText("scans")).toBeInTheDocument();
-        expect(within(cards[1]).getByText("lidar/")).toBeInTheDocument();
+        expect(
+            within(cards[1])
+                .getAllByTestId("bucket-path-segment")
+                .map((segment) => segment.textContent)
+        ).toContain("lidar/");
         expect(within(cards[1]).getByText("Pending")).toBeInTheDocument();
         expect(
             within(cards[1])
                 .getAllByTestId("bucket-path-value")
-                .map((value) => value.textContent)
+                .map((value) => shownText(value))
         ).toContain("{databaseId}/{assetId}");
         expect(within(cards[1]).getByTestId("bucket-history")).toHaveTextContent(
             /^Registered on 2027-01-05$/
@@ -241,18 +251,20 @@ describe("BucketTable layouts", () => {
             "listitem"
         )[1];
         const values = within(card).getAllByTestId("bucket-path-value");
-        const layout = values.find((value) => value.textContent === "{databaseId}/{assetId}")!;
+        const layout = values.find((value) => shownText(value) === "{databaseId}/{assetId}")!;
         expect(layout).toBeDefined();
         // A break opportunity after the slash; each segment, slash included, an inline block no wider
         // than the line, so it moves to the next line whole and wraps inside only when longer than
-        // the line.
+        // the line. Hidden from assistive technology, which reads the text as written beside it.
         expect(layout.innerHTML).toBe(
-            '<span><span class="inline-block max-w-full" data-testid="bucket-path-segment">{databaseId}/</span>' +
-                '<wbr><span class="inline-block max-w-full" data-testid="bucket-path-segment">{assetId}</span></span>'
+            '<span><span aria-hidden="true" data-testid="bucket-path-shown">' +
+                '<span class="inline-block max-w-full" data-testid="bucket-path-segment">{databaseId}/</span>' +
+                '<wbr><span class="inline-block max-w-full" data-testid="bucket-path-segment">{assetId}</span></span>' +
+                '<span class="sr-only select-none" data-testid="bucket-path-spoken">{databaseId}/{assetId}</span></span>'
         );
         expect(layout.className).toContain("[overflow-wrap:break-word]");
         expect(layout.className).not.toContain("anywhere");
-        const prefix = values.find((value) => value.textContent === "lidar/")!;
+        const prefix = values.find((value) => shownText(value) === "lidar/")!;
         expect(
             within(prefix)
                 .getAllByTestId("bucket-path-segment")
@@ -340,6 +352,61 @@ describe("BucketTable layouts", () => {
         expect(screen.queryByRole("table")).not.toBeInTheDocument();
         resizeTo(1500);
         expect(screen.getByRole("table", { name: "Buckets" })).toBeInTheDocument();
+    });
+});
+
+describe("what assistive technology reads of a location", () => {
+    const NESTED = "deeply/nested-folder/測試/données/ü/";
+    const ROW = {
+        ...PENDING_ROW,
+        baseAssetsPrefix: NESTED,
+        duplicateOfBucketId: STATIC_ROW.bucketId,
+    } as unknown as BucketRegistration;
+
+    it("is the location as written in the table, the compact table and the cards, the break points shown", () => {
+        for (const width of [1500, 1000, 500]) {
+            const { unmount } = renderTable(jest.fn(), false, [ROW]);
+            resizeTo(width);
+            const values = screen.getAllByTestId("bucket-path-value");
+            const prefix = values.find((value) => shownText(value) === NESTED)!;
+            expect(prefix).toBeDefined();
+            // Read as written: no space at a "/".
+            expect(spokenBy(prefix)).toHaveAccessibleName(NESTED);
+            // The layout breaks after its "/" in the compact table and on a card (one line in the full
+            // table, as plain text).
+            const layout = values.find((value) => shownText(value) === "{databaseId}/{assetId}");
+            expect(layout === undefined).toBe(width >= 1440);
+            if (layout) expect(spokenBy(layout)).toHaveAccessibleName("{databaseId}/{assetId}");
+            // The duplicate note: its words and the location it names, as written.
+            const note = screen.getByTestId("bucket-duplicate");
+            expect(spokenBy(note)).toHaveAccessibleName(`Second record of scans/${NESTED}`);
+            expect(shownText(note)).toBe(`Second record of scans/${NESTED}`);
+            // The break points are still there, hidden from assistive technology.
+            expect(within(prefix).getAllByTestId("bucket-path-segment")).toHaveLength(5);
+            expect(within(prefix).getByTestId("bucket-path-shown")).toHaveAttribute(
+                "aria-hidden",
+                "true"
+            );
+            // The copy it reads is visually hidden and not selectable, so a copy holds the text once.
+            expect(within(prefix).getByTestId("bucket-path-spoken")).toHaveClass(
+                "sr-only",
+                "select-none"
+            );
+            unmount();
+        }
+    });
+
+    it("names a compact Layout cell by its layout as written", () => {
+        renderTable(jest.fn(), false, [ROW]);
+        resizeTo(1000);
+        const table = screen.getByRole("table", { name: "Buckets" });
+        const names = within(table)
+            .getAllByRole("columnheader")
+            .map((header) => header.textContent?.trim() ?? "");
+        const cell = within(within(table).getAllByRole("row")[1]).getAllByRole("cell")[
+            names.indexOf("Layout")
+        ];
+        expect(cell).toHaveAccessibleName("{databaseId}/{assetId}");
     });
 });
 

@@ -69,6 +69,11 @@ const textWidth = (text: string, element: HTMLElement): number | null => {
  * as `{assetId}` never breaks at a hyphen. A segment longer than the line (measured in its font against
  * the width of the block it wraps in, again when that width changes) flows as text from where the line
  * stands and breaks at a hyphen, else anywhere, so no short line is left before or after it.
+ *
+ * Assistive technology reads every break point (a `<wbr>`, an inline block) as a space ("scans/ lidar/"),
+ * so the broken text is hidden from it (`aria-hidden`) and the text as written follows in the site's
+ * visually hidden `sr-only` span. That span is not selectable (`select-none`), so a copy of the value
+ * holds it once, as shown.
  */
 export const SlashBreaks: React.FC<{ text: string }> = ({ text }) => {
     const ref = useRef<HTMLSpanElement>(null);
@@ -102,17 +107,22 @@ export const SlashBreaks: React.FC<{ text: string }> = ({ text }) => {
     }, [text]);
     return (
         <span ref={ref}>
-            {segments.map((segment, index) => (
-                <React.Fragment key={index}>
-                    {index > 0 && <wbr />}
-                    <span
-                        className={long[index] ? "inline" : "inline-block max-w-full"}
-                        data-testid="bucket-path-segment"
-                    >
-                        {segment}
-                    </span>
-                </React.Fragment>
-            ))}
+            <span aria-hidden="true" data-testid="bucket-path-shown">
+                {segments.map((segment, index) => (
+                    <React.Fragment key={index}>
+                        {index > 0 && <wbr />}
+                        <span
+                            className={long[index] ? "inline" : "inline-block max-w-full"}
+                            data-testid="bucket-path-segment"
+                        >
+                            {segment}
+                        </span>
+                    </React.Fragment>
+                ))}
+            </span>
+            <span className="sr-only select-none" data-testid="bucket-path-spoken">
+                {text}
+            </span>
         </span>
     );
 };

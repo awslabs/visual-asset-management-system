@@ -8,6 +8,33 @@
  * Management tests. Test data only: imported by tests, never by the page.
  */
 
+/**
+ * The text an element shows on screen: its text without the visually hidden copies that assistive
+ * technology reads in place of a location's broken text.
+ */
+export const shownText = (element: Element): string => {
+    const copy = element.cloneNode(true) as Element;
+    copy.querySelectorAll("[data-testid='bucket-path-spoken']").forEach((spoken) =>
+        spoken.remove()
+    );
+    return copy.textContent ?? "";
+};
+
+let probes = 0;
+/**
+ * An element named by `element`'s content (`aria-labelledby`), so a test reads the text assistive
+ * technology gets from any element, whatever its role: `expect(spokenBy(el)).toHaveAccessibleName(..)`.
+ */
+export const spokenBy = (element: HTMLElement): HTMLElement => {
+    probes += 1;
+    if (!element.id) element.id = `spoken-probe-target-${probes}`;
+    const probe = document.createElement("span");
+    probe.setAttribute("role", "button");
+    probe.setAttribute("aria-labelledby", element.id);
+    document.body.appendChild(probe);
+    return probe;
+};
+
 /** The per-row decisions GET /buckets answers to a role that may take every action. */
 export const ALL_ALLOWED = { update: true, validate: true, accessPolicy: true, delete: true };
 export const NONE_ALLOWED = { update: false, validate: false, accessPolicy: false, delete: false };

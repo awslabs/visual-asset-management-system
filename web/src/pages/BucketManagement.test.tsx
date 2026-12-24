@@ -26,6 +26,8 @@ import {
     DISCONNECTED_ROW,
     PASSED_RUN,
     PENDING_ROW,
+    shownText,
+    spokenBy,
     STATIC_ROW,
 } from "../features/buckets/bucketRegistrations.testdata";
 
@@ -457,9 +459,11 @@ describe("Bucket Management list", () => {
         renderPage(ON);
         const name = await screen.findByText(long);
         expect(name.className).toContain("[overflow-wrap:anywhere]");
-        expect(
-            screen.getAllByTestId("bucket-path-value").map((value) => value.textContent)
-        ).toContain("測試/données/scan-ü/");
+        const prefix = screen
+            .getAllByTestId("bucket-path-value")
+            .find((value) => shownText(value) === "測試/données/scan-ü/");
+        expect(prefix).toBeDefined();
+        expect(spokenBy(prefix!)).toHaveAccessibleName("測試/données/scan-ü/");
         expect(
             screen.getByLabelText(`Actions for ${long}/測試/données/scan-ü/`)
         ).toBeInTheDocument();
@@ -482,7 +486,7 @@ describe("Row action dialogs", () => {
             // The title is the dialog's name, as written: the markup adds no space at a "/".
             expect(dialog).toHaveAccessibleName(title);
             const heading = within(dialog).getByRole("heading", { name: title });
-            expect(heading).toHaveTextContent(new RegExp(`^${title}$`));
+            expect(shownText(heading)).toBe(title);
             // The words wrap as text; each "/"-segment of the location is one inline block, so a
             // segment that fits the line moves to the next one whole instead of breaking at a hyphen.
             expect(
