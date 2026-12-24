@@ -50,7 +50,6 @@ from common.bucketAccessPolicy import AccessPolicyError, deployment_from_environ
 from common.auth.apiEvent import normalize_event
 from common.bucketRegistrations import (
     ASSET_LAYOUT_DATABASE_ASSET_ID,
-    MAX_TRANSITIONS,
     PROBE_ENDPOINT_BUCKET,
     PROBE_ENDPOINT_BUCKET_REGISTER,
     PROBE_ENDPOINT_BUCKET_UPDATE,
@@ -70,6 +69,7 @@ from common.bucketRegistrations import (
     bucket_authorization_object,
     transition_time,
     with_recorded_removal,
+    with_transition,
     advisory_permission_batch,
     bucket_listing_fields,
     bucket_row_permissions,
@@ -249,10 +249,10 @@ def _state_label(row: Optional[Dict[str, Any]]) -> str:
 
 
 def _with_transition(row: Dict[str, Any], to_label: str, user_id: str, at: str) -> List[Dict[str, str]]:
-    """The row's history with one change added in front, at most MAX_TRANSITIONS entries."""
-    previous = row.get("transitions") if isinstance(row.get("transitions"), list) else []
+    """The row's history with one change added in front, trimmed by the rule every writer keeps
+    (`with_transition`). `at` is the change's `transition_time`."""
     entry = {"at": at, "from": _state_label(row), "to": to_label, "by": user_id}
-    return [entry] + list(previous)[:MAX_TRANSITIONS - 1]
+    return with_transition(row.get("transitions"), entry)
 
 
 # A revive records its history from the row with the removal an earlier version left unrecorded.

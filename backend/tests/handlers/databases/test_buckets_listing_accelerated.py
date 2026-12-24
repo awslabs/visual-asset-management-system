@@ -116,6 +116,7 @@ class TestBucketsListingIsAccelerated:
             "tagSyncedObjects": True,
             "bucketKmsKeyArn": None,
             "description": None,
+            "createdAt": None,
             "registeredAt": None,
             "activatedAt": None,
             "adoptedAt": None,

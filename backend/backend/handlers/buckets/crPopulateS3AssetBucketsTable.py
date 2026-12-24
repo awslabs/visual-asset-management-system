@@ -36,7 +36,6 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from common.bucketRegistrations import (
-    MAX_TRANSITIONS,
     STATE_ACTIVE,
     STATE_DISCONNECTED,
     TRANSITION_BY_DEPLOYMENT,
@@ -50,6 +49,7 @@ from common.bucketRegistrations import (
     runtime_registration_pair,
     transition_time,
     with_recorded_removal,
+    with_transition,
 )
 from common.runtimeBucketEvents import ENV_RULES_FUNCTION_NAME, request_rules_reconcile
 from customLogging.auditLogging import audited_handler, log_action
@@ -103,7 +103,8 @@ LAYOUT_EXPLICIT_FIELD = 'layoutExplicit'
 LAYOUT_ASSET_ID = '{assetId}'
 LAYOUT_DATABASE_ASSET_ID = '{databaseId}/{assetId}'
 # A run-time registration's own attributes that an adoption removes (it is a configuration row then) and
-# the ones it sets. `transitions` keeps the newest first, at most MAX_TRANSITIONS.
+# the ones it sets. `transitions` keeps the newest first, trimmed as every writer trims it
+# (`with_transition`), each entry at its `transition_time`.
 STATUS_FIELD = 'status'
 VALIDATION_FIELD = 'validation'
 RETIRED_BY_FIELD = 'retiredBy'
@@ -361,11 +362,10 @@ def state_label(row):
     return registration_source(row) + ':' + registration_state(row)
 
 def deployment_transitions(row, at, to_label):
-    """The read row's history with a change this deployment makes added in front (`by` deployment), at most
-    MAX_TRANSITIONS entries."""
-    previous = row.get(TRANSITIONS_FIELD) if isinstance(row.get(TRANSITIONS_FIELD), list) else []
+    """The read row's history with a change this deployment makes added in front (`by` deployment), trimmed
+    by the rule every writer keeps (`with_transition`)."""
     entry = {'at': at, 'from': state_label(row), 'to': to_label, 'by': TRANSITION_BY_DEPLOYMENT}
-    return [entry] + list(previous)[:MAX_TRANSITIONS - 1]
+    return with_transition(row.get(TRANSITIONS_FIELD), entry)
 
 def creation_transitions(created_at):
     """The history of a configuration row this deployment creates: one entry, from no row to an active
@@ -373,7 +373,7 @@ def creation_transitions(created_at):
     return [{'at': created_at, 'from': TRANSITION_FROM_NONE, 'to': CREATED_TO, 'by': TRANSITION_BY_DEPLOYMENT}]
 
 def adoption_transitions(row, adopted_at):
-    """The read row's history with the adoption added in front, at most MAX_TRANSITIONS entries."""
+    """The read row's history with the adoption added in front (`deployment_transitions`)."""
     return deployment_transitions(row, adopted_at, ADOPTED_TO)
 
 def deployment_identity(properties):
@@ -412,9 +412,8 @@ def revert_adoptions(table_name, failed_identity, configured_pairs, reverted_at)
         restored = {**row, **values}
         for field in absent:
             restored.pop(field, None)
-        history = row.get(TRANSITIONS_FIELD) if isinstance(row.get(TRANSITIONS_FIELD), list) else []
-        values[TRANSITIONS_FIELD] = [{'at': reverted_at, 'from': ADOPTED_TO, 'to': state_label(restored),
-                                      'by': ADOPTED_BY}] + list(history)[:MAX_TRANSITIONS - 1]
+        values[TRANSITIONS_FIELD] = with_transition(row.get(TRANSITIONS_FIELD), {
+            'at': reverted_at, 'from': ADOPTED_TO, 'to': state_label(restored), 'by': ADOPTED_BY})
         names = {'#c0': ADOPTED_BY_DEPLOYMENT_FIELD, '#c1': ADOPTED_AT_FIELD, '#c2': SOURCE_FIELD,
                  '#c3': RETIRED_FIELD}
         placeholders = {':c0': failed_identity, ':c1': row.get(ADOPTED_AT_FIELD), ':c2': SOURCE_STATIC}

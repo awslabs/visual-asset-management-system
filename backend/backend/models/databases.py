@@ -263,10 +263,14 @@ class BucketModel(BaseModel, extra='ignore'):
     # The customer managed key the bucket encrypts with, as the registration records it (a run-time
     # registration validates against it); None for SSE-S3 or a row that does not record one.
     bucketKmsKeyArn: Optional[str] = None
-    # A run-time registration's own text, and the history of the registration: when it was registered
-    # at run time, first enabled, adopted by the deployment configuration and disconnected, and its
-    # latest changes of kind or state (newest first, at most 10; `by` is `deployment` or a user id).
+    # A run-time registration's own text, and the history of the registration: when a run-time
+    # registration created the row (a revive keeps it; None on a row a deployment created), when it was
+    # last registered at run time, first enabled, adopted by the deployment configuration and
+    # disconnected, and its changes of kind or state (newest first, at most 10, the changes the history
+    # line does not name dropped first: common.bucketRegistrations.trimmed_transitions; `by` is
+    # `deployment` or a user id).
     description: Optional[str] = None
+    createdAt: Optional[str] = None
     registeredAt: Optional[str] = None
     activatedAt: Optional[str] = None
     adoptedAt: Optional[str] = None

@@ -645,6 +645,98 @@ describe("historyLine reads every step the transitions hold", () => {
     });
 });
 
+describe("historyLine keeps the first registration through a revive", () => {
+    const t = (at: string, from: string, to: string, by = "admin") => ({ at, from, to, by });
+    // A disable on 2027-01-07 and re-enables and disables to 2027-01-12, newest first (as the API answers).
+    const toggles = Array.from({ length: 6 }, (_, i) =>
+        i % 2 === 0
+            ? t(
+                  `2027-01-${String(12 - i).padStart(2, "0")}T09:00:00Z`,
+                  "runtime:disabled",
+                  "runtime:active"
+              )
+            : t(
+                  `2027-01-${String(12 - i).padStart(2, "0")}T09:00:00Z`,
+                  "runtime:active",
+                  "runtime:disabled"
+              )
+    );
+    const afterTheRevive = [
+        t("2027-01-17T09:00:00Z", "runtime:pending", "runtime:active"),
+        t("2027-01-16T09:00:00Z", "runtime:disconnected", "runtime:pending"),
+        t("2027-01-15T09:00:00Z", "runtime:disabled", "runtime:disconnected"),
+        t("2027-01-14T09:00:00Z", "runtime:active", "runtime:disabled"),
+    ];
+    const FULL_LINE =
+        "Registered on 2027-01-05, enabled on 2027-01-06, deleted on 2027-01-15, brought back at run time on 2027-01-16, enabled on 2027-01-17";
+
+    it("names the first registration of a row whose history the toggles filled (an earlier head kept the newest 10)", () => {
+        const filled = runtimeRow({
+            status: "active",
+            createdAt: "2027-01-05T09:00:00Z",
+            registeredAt: "2027-01-16T09:00:00Z",
+            activatedAt: "2027-01-06T09:00:00Z",
+            transitions: [...afterTheRevive, ...toggles],
+        });
+        expect(filled.transitions).toHaveLength(10);
+        expect(historyLine(filled)).toBe(FULL_LINE);
+        // Without `createdAt` (an answer from before it was sent) the line starts at the first enable.
+        expect(historyLine({ ...filled, createdAt: undefined })).toBe(
+            "Enabled on 2027-01-06, deleted on 2027-01-15, brought back at run time on 2027-01-16, enabled on 2027-01-17"
+        );
+    });
+
+    it("reads the history the API keeps now (the toggles dropped first) without a second registration", () => {
+        const kept = runtimeRow({
+            status: "active",
+            createdAt: "2027-01-05T09:00:00Z",
+            registeredAt: "2027-01-16T09:00:00Z",
+            activatedAt: "2027-01-06T09:00:00Z",
+            transitions: [
+                ...afterTheRevive,
+                ...toggles.slice(0, 4),
+                t("2027-01-06T09:00:00Z", "runtime:pending", "runtime:active"),
+                t("2027-01-05T09:00:00Z", "none", "runtime:pending"),
+            ],
+        });
+        expect(kept.transitions).toHaveLength(10);
+        expect(historyLine(kept)).toBe(FULL_LINE);
+        expect(historyLine({ ...kept, createdAt: undefined })).toBe(FULL_LINE);
+    });
+
+    it("says the first registration of a row the deployment adopted since as added at run time", () => {
+        const adopted = staticRow({
+            createdAt: "2027-01-05T09:00:00Z",
+            registeredAt: "2027-01-16T09:00:00Z",
+            activatedAt: "2027-01-06T09:00:00Z",
+            adoptedAt: "2027-01-20T09:00:00Z",
+            transitions: [
+                t("2027-01-20T09:00:00Z", "runtime:active", "static:active", "deployment"),
+                ...afterTheRevive,
+                ...toggles.slice(0, 5),
+            ],
+        });
+        expect(historyLine(adopted)).toBe(
+            "Added at run time on 2027-01-05, enabled on 2027-01-06, deleted on 2027-01-15, brought back at run time on 2027-01-16, enabled on 2027-01-17, adopted by the deployment on 2027-01-20"
+        );
+    });
+
+    it("adds nothing for a first registration its entry names, or for a row a deployment created", () => {
+        const registered = runtimeRow({
+            status: "pending",
+            createdAt: "2027-01-05T09:00:00Z",
+            registeredAt: "2027-01-05T09:00:00Z",
+            transitions: [t("2027-01-05T09:00:00Z", "none", "runtime:pending")],
+        });
+        expect(historyLine(registered)).toBe("Registered on 2027-01-05");
+        const created = staticRow({
+            createdAt: null,
+            transitions: [t("2027-01-04T08:00:00Z", "none", "static:active", "deployment")],
+        });
+        expect(historyLine(created)).toBe("Added by the deployment on 2027-01-04");
+    });
+});
+
 describe("configurationNote", () => {
     it("says the configuration defines an active row, and how to bring back one it removed", () => {
         expect(configurationNote(staticRow())).toBe("Defined in the deployment configuration");

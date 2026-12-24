@@ -357,7 +357,10 @@ def validation_settings_hash(row: Optional[Dict[str, Any]]) -> str:
     return hashlib.sha256(json.dumps(settings, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-# The most transitions a registration row keeps (newest first).
+# The most transitions a registration row keeps (newest first). `trimmed_transitions` decides which go. The
+# largest stored list is these 10 entries: four strings each (`at` 20 characters, `from` and `to` at most 20,
+# `by` `deployment` or a user id of at most 256), under 4 KB in all, under 1% of the 400 KB a DynamoDB item
+# allows.
 MAX_TRANSITIONS = 10
 # The `by` of a transition a deployment made (the creation of a configuration row, an adoption, the removal
 # of a configuration row and its return to the configuration, the rollback of an adoption); a route records
@@ -379,6 +382,97 @@ def transition_time(now: Optional[datetime] = None) -> str:
     return (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime(TRANSITION_TIME_FORMAT)
 
 
+# The `<source>:<state>` labels the history line reads its steps from.
+_CONFIGURED_LABEL = f"{SOURCE_STATIC}:{STATE_ACTIVE}"
+_RUNTIME_PENDING_LABEL = f"{SOURCE_RUNTIME}:{STATE_PENDING}"
+_RUNTIME_ACTIVE_LABEL = f"{SOURCE_RUNTIME}:{STATE_ACTIVE}"
+
+
+def _ends_disconnected(label: Any) -> bool:
+    return isinstance(label, str) and label.endswith(f":{STATE_DISCONNECTED}")
+
+
+def _transition_step(entry: Any, awaiting_enable: bool) -> Optional[str]:
+    """The step of the web page's history line one entry names (`transitionStep` in
+    web/src/features/buckets/bucketRegistrations.ts reads the same rule), or None for a change the line does
+    not name: a disable, a re-enable, an enable after a key change, or an entry that is not a change."""
+    if not isinstance(entry, dict):
+        return None
+    source = entry.get("from") if isinstance(entry.get("from"), str) else ""
+    target = entry.get("to") if isinstance(entry.get("to"), str) else ""
+    if source == TRANSITION_FROM_NONE and target == _CONFIGURED_LABEL:
+        return "created" if entry.get("by") == TRANSITION_BY_DEPLOYMENT else None
+    if target == _RUNTIME_PENDING_LABEL and (source == TRANSITION_FROM_NONE or _ends_disconnected(source)):
+        return "registration"
+    if target == _RUNTIME_ACTIVE_LABEL and source == _RUNTIME_PENDING_LABEL and awaiting_enable:
+        return "enabled"
+    if target == _CONFIGURED_LABEL and source.startswith(f"{SOURCE_RUNTIME}:"):
+        return "adopted"
+    if target == _CONFIGURED_LABEL and _ends_disconnected(source) and source.startswith(f"{SOURCE_STATIC}:"):
+        return "returned"
+    if source.startswith(f"{SOURCE_STATIC}:") and target.startswith(f"{SOURCE_RUNTIME}:"):
+        return "rolledBack"
+    if _ends_disconnected(target) and not _ends_disconnected(source):
+        return "left"
+    return None
+
+
+def transition_steps(transitions: List[Any]) -> List[Optional[str]]:
+    """For each entry of a history (newest first, as stored), the step of the history line it names, or
+    None. Read oldest first: an enable is a step only as the first one after a registration or a revive."""
+    steps: List[Optional[str]] = [None] * len(transitions)
+    awaiting_enable = False
+    for index in range(len(transitions) - 1, -1, -1):
+        entry = transitions[index]
+        step = _transition_step(entry, awaiting_enable)
+        steps[index] = step
+        if step == "registration":
+            awaiting_enable = True
+        target = entry.get("to") if isinstance(entry, dict) else None
+        if target == _RUNTIME_ACTIVE_LABEL or _ends_disconnected(target):
+            awaiting_enable = False
+    return steps
+
+
+def _without_one_entry(transitions: List[Any]) -> List[Any]:
+    """The history with one entry dropped to make room: the oldest one the line does not name, else the
+    oldest named one after the first named step; never the newest entry (the latest change), and never one
+    whose removal changes the step another kept entry names (when another choice exists)."""
+    steps = transition_steps(transitions)
+    named = [index for index, step in enumerate(steps) if step]
+    first_step = max(named) if named else None
+    oldest_first = range(len(transitions) - 1, 0, -1)
+    choices = ([index for index in oldest_first if not steps[index]] +
+               [index for index in oldest_first if steps[index] and index != first_step])
+    for index in choices:
+        rest = transitions[:index] + transitions[index + 1:]
+        if transition_steps(rest) == steps[:index] + steps[index + 1:]:
+            return rest
+    index = choices[0] if choices else len(transitions) - 1
+    return transitions[:index] + transitions[index + 1:]
+
+
+def trimmed_transitions(transitions: Any) -> List[Any]:
+    """A history (newest first) cut to at most MAX_TRANSITIONS entries, the one rule every writer keeps
+    (the routes, the deploy-time populator and its rollback, `with_recorded_removal`). Entries the history
+    line does not name (a disable, a re-enable, an enable after a key change) go first, oldest first, so
+    the steps the line reads stay: the registration or the deployment's creation, each first enable,
+    deletion, revive, adoption, removal from the configuration, return and rollback. Only a row whose named
+    steps alone pass the cap loses one of them, the oldest after the first step, which is kept until the
+    end. The newest entry always stays. A value that is not a list is no history."""
+    entries = list(transitions) if isinstance(transitions, list) else []
+    while len(entries) > MAX_TRANSITIONS:
+        entries = _without_one_entry(entries)
+    return entries
+
+
+def with_transition(transitions: Any, entry: Dict[str, Any]) -> List[Any]:
+    """The history `transitions` (newest first) with `entry` added in front, trimmed by
+    `trimmed_transitions`."""
+    previous = transitions if isinstance(transitions, list) else []
+    return trimmed_transitions([entry] + list(previous))
+
+
 def with_recorded_removal(row: Dict[str, Any]) -> Dict[str, Any]:
     """The row as the next change records its history from: a configuration row an earlier version removed
     from the configuration has `retiredAt` and no `transitions` entry for it (a deployment records the
@@ -395,7 +489,7 @@ def with_recorded_removal(row: Dict[str, Any]) -> Dict[str, Any]:
         return row
     removal = {"at": retired_at, "from": f"{SOURCE_STATIC}:{STATE_ACTIVE}",
                "to": f"{SOURCE_STATIC}:{STATE_DISCONNECTED}", "by": TRANSITION_BY_DEPLOYMENT}
-    return {**row, "transitions": [removal] + list(previous)[:MAX_TRANSITIONS - 1]}
+    return {**row, "transitions": with_transition(previous, removal)}
 
 
 def bucket_listing_fields(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -423,11 +517,13 @@ def bucket_listing_fields(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "tagSyncedObjects": row.get("tagSyncedObjects") is not False,
         "bucketKmsKeyArn": row.get("bucketKmsKeyArn") or None,
         "description": row.get("description") or None,
+        # When a run-time registration created the row: a revive keeps it (it sets `registeredAt`), so the
+        # history keeps the first registration; None on a row a deployment created.
+        "createdAt": row.get("createdAt") or None,
         "registeredAt": row.get("registeredAt") or None,
         "activatedAt": row.get("activatedAt") or None,
         "adoptedAt": row.get("adoptedAt") or None,
         "retiredAt": row.get("retiredAt") or None,
-        "transitions": [dict(entry) for entry in transitions[:MAX_TRANSITIONS]]
-        if isinstance(transitions, list) else [],
+        "transitions": [dict(entry) for entry in trimmed_transitions(transitions)],
         "deleteAction": delete_action(row),
     }

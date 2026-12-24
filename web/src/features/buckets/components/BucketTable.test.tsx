@@ -508,6 +508,32 @@ describe("the history line", () => {
     });
 });
 
+describe("the first registration a revive keeps", () => {
+    it("starts the line of a row whose history no longer holds its registration with it, in every layout", () => {
+        // The revived row above, as the API answers it with `createdAt` (its first registration).
+        const row = {
+            ...REVIVED_ROW,
+            createdAt: "2026-12-22T08:00:00Z",
+        } as unknown as BucketRegistration;
+        for (const [width, layout] of [
+            [1500, "table"],
+            [1000, "compact"],
+            [500, "cards"],
+        ] as const) {
+            const { unmount } = renderTable(jest.fn(), false, [row]);
+            resizeTo(width);
+            expect(screen.getByTestId("bucket-table")).toHaveAttribute("data-layout", layout);
+            expect(screen.getByTestId("bucket-history")).toHaveTextContent(
+                /^Registered on 2026-12-22, enabled on 2026-12-23, deleted on 2026-12-24, brought back at run time on 2026-12-24$/
+            );
+            expect(
+                screen.getAllByTestId("bucket-history-date").map((date) => date.textContent)
+            ).toEqual(["on 2026-12-22", "on 2026-12-23", "on 2026-12-24", "on 2026-12-24"]);
+            unmount();
+        }
+    });
+});
+
 /** A configuration row a deployment created on 2027-01-04 (the populator's creation entry). */
 const CREATED_ROW = {
     ...STATIC_ROW,

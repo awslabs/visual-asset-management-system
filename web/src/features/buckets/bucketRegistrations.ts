@@ -101,6 +101,8 @@ export interface BucketRegistration {
     tagSyncedObjects?: boolean;
     bucketKmsKeyArn?: string | null;
     description?: string | null;
+    /** When a run-time registration created the row; a revive keeps it. Null on a row a deployment wrote. */
+    createdAt?: string | null;
     registeredAt?: string | null;
     activatedAt?: string | null;
     adoptedAt?: string | null;
@@ -217,6 +219,8 @@ type StepKind =
  * The step of one `transitions` entry, or null for a change the line does not name (a disable, an enable
  * after a disable or a key change: the Status column holds the current state). `awaitingEnable`: the
  * entry follows a registration or a revive that no enable has followed yet, so its enable is a step.
+ * The API trims a row's history by the same rule (`transition_steps` in the backend's
+ * `common/bucketRegistrations.py`): the entries this names null go first.
  */
 const transitionStep = (
     entry: BucketTransition,
@@ -277,11 +281,12 @@ const transitionStep = (
  * starts with when it was registered ("registered on 2027-01-05, enabled on 2027-01-06"): its source
  * already says it was added at run time; a configuration row the deployment adopted says it ("added at
  * run time on 2027-01-05, adopted by the deployment on 2027-02-01"). "Enabled" is the first enable after
- * each registration or revive. The API keeps the newest 10 entries, so the row's timestamps
- * (`registeredAt`, `activatedAt`, `adoptedAt`, `retiredAt`) add the steps the entries no longer hold, and
- * are the whole history of a row an earlier version wrote: a row enabled before it was registered was
- * brought back (only a revive keeps an earlier `activatedAt`). Empty when the row records none (a
- * configuration row an earlier version created that never moved).
+ * each registration or revive. The API keeps at most 10 entries and drops the ones the line does not name
+ * first, so the row's timestamps add the steps the entries no longer hold (`createdAt`, the first
+ * registration, which a revive keeps; `registeredAt`, the latest; `activatedAt`, `adoptedAt`,
+ * `retiredAt`), and are the whole history of a row an earlier version wrote: a row enabled before it was
+ * registered was brought back (only a revive keeps an earlier `activatedAt`). Empty when the row records
+ * none (a configuration row an earlier version created that never moved).
  */
 export const historySteps = (row: BucketRegistration): HistoryStep[] => {
     const steps: (HistoryStep & { kind: StepKind })[] = [];
@@ -306,6 +311,11 @@ export const historySteps = (row: BucketRegistration): HistoryStep[] => {
     const fallback = (value: string | null | undefined, kind: StepKind, text: string) => {
         if (!named(value, kind)) add(value, kind, text);
     };
+    const registeredText = isConfigurationRow(row)
+        ? HISTORY_TEXT.registeredAtRunTime
+        : HISTORY_TEXT.registered;
+    // The first registration, which a revive keeps (a revive sets `registeredAt`).
+    fallback(row.createdAt, "registration", registeredText);
     const registered = Date.parse(row.registeredAt ?? "");
     const activated = Date.parse(row.activatedAt ?? "");
     fallback(
@@ -313,9 +323,7 @@ export const historySteps = (row: BucketRegistration): HistoryStep[] => {
         "registration",
         !isNaN(registered) && !isNaN(activated) && activated < registered
             ? HISTORY_TEXT.revived
-            : isConfigurationRow(row)
-            ? HISTORY_TEXT.registeredAtRunTime
-            : HISTORY_TEXT.registered
+            : registeredText
     );
     fallback(row.activatedAt, "enabled", HISTORY_TEXT.activated);
     fallback(row.adoptedAt, "adopted", HISTORY_TEXT.adopted);
