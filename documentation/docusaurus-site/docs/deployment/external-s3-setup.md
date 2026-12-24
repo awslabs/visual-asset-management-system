@@ -920,6 +920,17 @@ A bucket and prefix keep one `bucketId` whichever way they are registered, so th
 
 **Turning run-time registration off.** With `app.assetBuckets.runtimeRegistration.enabled` set to `false`, a deployment fails before it writes any row while a run-time registration the configuration does not name is active: `Configuration Error: <n> run-time bucket registrations are active and app.assetBuckets.runtimeRegistration.enabled is false.` Disable or delete those registrations first (with the setting still `true`), add their buckets to the configuration, or keep the setting `true`. A rollback and a stack delete are never refused.
 
+The deployment that turns the setting off removes the run-time ingest resources of the core stack, but not the per-Region stack of each Region in `app.assetBuckets.runtimeRegistration.regions`, named `<name>-xregion-<baseStackName>-<region>-<listed Region>` (deployment Region first, as for [the per-Region notification stack](#the-per-region-notification-stack)). The app no longer defines that stack, and `cdk deploy --all` deletes no stack that has left the app, so it stays deployed in its Region with its forwarding rules and their IAM role, and keeps forwarding the events of the buckets its rules last listed to the deployment Region's default event bus. Once the deployment has finished, delete it in each listed Region:
+
+```bash
+aws cloudformation delete-stack --region <listed Region> \
+    --stack-name <name>-xregion-<baseStackName>-<region>-<listed Region>
+```
+
+A listed Region that also holds a bucket of `app.assetBuckets.externalAssetBuckets` keeps its stack in the app: the deployment removes only the run-time rules and their role from it, and there is nothing to delete. Turning the setting on again deploys the stacks again, whether or not you deleted them.
+
+**Removing a Region from `regions`.** A registration stays in the Region it was stored with, and a deployment whose `regions` no longer lists that Region stops serving it. From the next run of the rules reconcile function (every hour, and after each registration change), the deployment Region's rules no longer list the Region's run-time buckets, the function logs `<n> run-time bucket(s) in Region <Region> are in no rule group; their events are not received`, and files written to those buckets directly are no longer added to VAMS. Disable or delete the Region's registrations first, or keep the Region listed. The Region's per-Region stack has left the app as when the setting is turned off: delete it with the command above once the deployment has finished, unless the Region holds a bucket of `app.assetBuckets.externalAssetBuckets`.
+
 ## Verification
 
 After deployment, use the following checklist to verify the external bucket integration end to end.
