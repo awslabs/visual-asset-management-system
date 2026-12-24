@@ -49,6 +49,8 @@ import {
     STATUS_DISCONNECTED,
     STATUS_DISPLAY,
     STATUS_PENDING,
+    TRANSITION_BY_DEPLOYMENT,
+    TRANSITION_FROM_NONE,
     transitionLabel,
 } from "./constants";
 
@@ -182,6 +184,12 @@ const isAdoption = (entry: BucketTransition | null | undefined) =>
     typeof entry.from === "string" &&
     entry.from.startsWith(`${SOURCE_RUNTIME}:`);
 
+/** A deployment's creation of a configuration row: from no row to an active configuration row. */
+const isCreationByDeployment = (entry: BucketTransition | null | undefined) =>
+    entry?.from === TRANSITION_FROM_NONE &&
+    entry.to === transitionLabel(SOURCE_STATIC, STATUS_ACTIVE) &&
+    entry.by === TRANSITION_BY_DEPLOYMENT;
+
 /**
  * When a revived row left before it was registered again: the `transitions` entry (newest first) that
  * brought it back at `registeredAt` (from a disconnected state to run-time pending), the one that
@@ -226,13 +234,14 @@ export interface HistoryStep {
 }
 
 /**
- * The row's history, oldest first, from the timestamps and the `transitions` the API answers. A run-time
- * row starts with when it was registered ("registered on 2027-01-05, enabled on 2027-01-06"): its source
- * already says it was added at run time. A configuration row the deployment adopted says it: "added at
- * run time on 2027-01-05, adopted by the deployment on 2027-02-01". A revived row says when it was
- * brought back, after when it was enabled, adopted and left: "enabled on 2027-01-06, deleted on
+ * The row's history, oldest first, from the timestamps and the `transitions` the API answers. A
+ * configuration row a deployment created starts with it ("added by the deployment on 2027-01-04"). A
+ * run-time row starts with when it was registered ("registered on 2027-01-05, enabled on 2027-01-06"):
+ * its source already says it was added at run time. A configuration row the deployment adopted says it:
+ * "added at run time on 2027-01-05, adopted by the deployment on 2027-02-01". A revived row says when it
+ * was brought back, after when it was enabled, adopted and left: "enabled on 2027-01-06, deleted on
  * 2027-03-01, brought back at run time on 2027-03-02". Empty when the row records none (a
- * configuration row that never moved).
+ * configuration row an earlier version created that never moved).
  */
 export const historySteps = (row: BucketRegistration): HistoryStep[] => {
     const steps: HistoryStep[] = [];
@@ -240,6 +249,12 @@ export const historySteps = (row: BucketRegistration): HistoryStep[] => {
         const day = dateOnly(value);
         if (day) steps.push({ at: Date.parse(value as string), text, day });
     };
+    const transitions = Array.isArray(row.transitions) ? row.transitions : [];
+    // The oldest creation entry (newest first), first among the steps of its instant.
+    add(
+        [...transitions].reverse().find(isCreationByDeployment)?.at,
+        HISTORY_TEXT.addedByDeployment
+    );
     const revive = reviveOf(row);
     add(
         row.registeredAt,

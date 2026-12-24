@@ -67,6 +67,7 @@ from common.bucketRegistrations import (
     STATE_DISCONNECTED,
     STATE_PENDING,
     TRANSITION_BY_DEPLOYMENT,
+    TRANSITION_FROM_NONE,
     bucket_authorization_object,
     advisory_permission_batch,
     bucket_listing_fields,
@@ -242,7 +243,7 @@ def _user_id(claims_and_roles: Dict[str, Any]) -> str:
 def _state_label(row: Optional[Dict[str, Any]]) -> str:
     """`<source>:<state>` of a row for its history (`none` when there is no row)."""
     if not row:
-        return "none"
+        return TRANSITION_FROM_NONE
     return f"{registration_source(row)}:{registration_state(row)}"
 
 

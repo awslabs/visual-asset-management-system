@@ -94,6 +94,10 @@ export const STATUS_DISABLED = "disabled";
 export const STATUS_DISCONNECTED = "disconnected";
 /** A history entry's state label, `<source>:<state>` (the API's `transitions`). */
 export const transitionLabel = (source: string, state: string) => `${source}:${state}`;
+/** The `from` of the history entry that created a row (there was no row before). */
+export const TRANSITION_FROM_NONE = "none";
+/** The `by` of a history entry a deployment made (a route records the caller's user id). */
+export const TRANSITION_BY_DEPLOYMENT = "deployment";
 export const STATUS_FILTER_VALUES = [
     STATUS_ACTIVE,
     STATUS_PENDING,
@@ -233,6 +237,8 @@ export const FIELD_ERRORS = {
 /** The word between a history step and its date ("enabled on 2027-01-06"). */
 const HISTORY_DATE_WORD = "on";
 export const HISTORY_TEXT = {
+    // When a deployment created a configuration row (rows an earlier version created record no date).
+    addedByDeployment: "added by the deployment",
     // When a row now in the configuration was registered at run time: its source does not say it.
     registeredAtRunTime: "added at run time",
     // When a run-time row was registered: its source already says "Added at run time", so the history

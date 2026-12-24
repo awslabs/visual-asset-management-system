@@ -18,8 +18,8 @@ It runs on every deployment (a synth timestamp property) and:
   `app.assetBuckets.runtimeRegistration.enabled` false, a deployment while a run-time registration is
   active (none of these on a rollback or a Delete);
 - merges the owned fields into each configured row (stored layout wins) and retires, never deletes, the
-  rows whose registration left the configuration; the removal, and the return of a retired row the
-  configuration names again, are recorded in the row's `transitions` (`by` deployment).
+  rows whose registration left the configuration; the creation of a row, its removal, and the return of a
+  retired row the configuration names again, are recorded in the row's `transitions` (`by` deployment).
 
 A Delete leaves the table as it is. The run-time registrations themselves are written by
 `handlers/buckets/bucketService.py`.
@@ -41,6 +41,7 @@ from common.bucketRegistrations import (
     STATE_ACTIVE,
     STATE_DISCONNECTED,
     TRANSITION_BY_DEPLOYMENT,
+    TRANSITION_FROM_NONE,
     canonical_prefix,
     is_retired,
     location_prefix,
@@ -114,6 +115,9 @@ ADOPTED_TO = SOURCE_STATIC + ':' + STATE_ACTIVE
 # later revive at run time, which removes `retiredAt`.
 RETIRED_TO = SOURCE_STATIC + ':' + STATE_DISCONNECTED
 CONFIGURED_AGAIN_TO = SOURCE_STATIC + ':' + STATE_ACTIVE
+# The entry of a configuration row this deployment creates (`creation_transitions`), so its history starts
+# with the deployment that added it. A row an earlier version created has none and is not given one.
+CREATED_TO = SOURCE_STATIC + ':' + STATE_ACTIVE
 # What an adoption records so that a rollback of the deployment that made it can put the registration back
 # as it was at run time: the identity of that deployment (`deployment_identity`) and, for every attribute
 # the adoption writes or removes, the value the run-time row had (`values`) or that it had none (`absent`).
@@ -361,6 +365,11 @@ def deployment_transitions(row, at, to_label):
     previous = row.get(TRANSITIONS_FIELD) if isinstance(row.get(TRANSITIONS_FIELD), list) else []
     entry = {'at': at, 'from': state_label(row), 'to': to_label, 'by': TRANSITION_BY_DEPLOYMENT}
     return [entry] + list(previous)[:MAX_TRANSITIONS - 1]
+
+def creation_transitions(created_at):
+    """The history of a configuration row this deployment creates: one entry, from no row to an active
+    configuration row, by the deployment. Written with `if_not_exists`, so it never replaces a history."""
+    return [{'at': created_at, 'from': TRANSITION_FROM_NONE, 'to': CREATED_TO, 'by': TRANSITION_BY_DEPLOYMENT}]
 
 def adoption_transitions(row, adopted_at):
     """The read row's history with the adoption added in front, at most MAX_TRANSITIONS entries."""
@@ -929,6 +938,9 @@ def lambda_handler(event, context):
         layout_warnings = []
         adoption_reports = []
         adopted_at = datetime.now(timezone.utc).isoformat()
+        # A creation is recorded to the second, as a removal is (`retired_at`), so a row created and removed
+        # within one second keeps its creation first.
+        created_at = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
         for bucket in buckets:
             bucket_name = bucket.get('bucketName')
             prefix = canonical_prefix(bucket.get('prefix'))
@@ -988,7 +1000,8 @@ def lambda_handler(event, context):
             configured_layout = bucket.get('assetLayout') or LAYOUT_DATABASE_ASSET_ID
             layout_explicit = bool(bucket.get('layoutExplicit'))
             if primary_row is None:
-                write_if_absent = {LAYOUT_FIELD: configured_layout, LAYOUT_EXPLICIT_FIELD: layout_explicit}
+                write_if_absent = {LAYOUT_FIELD: configured_layout, LAYOUT_EXPLICIT_FIELD: layout_explicit,
+                                   TRANSITIONS_FIELD: creation_transitions(created_at)}
                 logger.info(f"New registration {sort_key} gets the layout {configured_layout}")
             else:
                 write_if_absent = {LAYOUT_FIELD: LAYOUT_ASSET_ID}
@@ -1117,7 +1130,8 @@ def lambda_handler(event, context):
                 logger.info(f"Generating new bucketId for {sort_key}: {bucket_id}")
                 write_owned_fields(table, {'bucketId': bucket_id, SORT_KEY: sort_key},
                                    owned_fields(bucket_id, bucket_id, None),
-                                   {LAYOUT_FIELD: configured_layout, LAYOUT_EXPLICIT_FIELD: layout_explicit})
+                                   {LAYOUT_FIELD: configured_layout, LAYOUT_EXPLICIT_FIELD: layout_explicit,
+                                    TRANSITIONS_FIELD: creation_transitions(created_at)})
             logger.info(f"Successfully added/updated record for bucket: {bucket_name} (region: {bucket_region}, versioning: {is_versioning_enabled}, default: {is_default})")
 
         # Rows whose registration left the configuration are retired, never deleted. Only on Create

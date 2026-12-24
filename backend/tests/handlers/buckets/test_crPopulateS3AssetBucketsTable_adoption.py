@@ -328,6 +328,9 @@ class TestDeploymentAndRouteAtTheSameTime:
         assert len(items) == 1 and RUNTIME_ID not in items
         row = next(iter(items.values()))
         assert row["source"] == "static" and row["assetLayout"] == "{databaseId}/{assetId}"
+        # The new row's history starts with its creation by the deployment (no adoption entry).
+        assert [(entry["from"], entry["to"], entry["by"]) for entry in row["transitions"]] == [
+            ("none", "static:active", "deployment")]
         assert data["AdoptedRegistrations"] == ""
         assert deploy.adoption_records() == []
 

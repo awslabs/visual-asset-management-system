@@ -491,3 +491,31 @@ describe("the history line", () => {
         expect(cells[historyIndex]).toHaveTextContent(/^-$/);
     });
 });
+
+/** A configuration row a deployment created on 2027-01-04 (the populator's creation entry). */
+const CREATED_ROW = {
+    ...STATIC_ROW,
+    bucketId: "dddddddd-4444-4444-8444-444444444444",
+    bucketName: "configured",
+    baseAssetsPrefix: "cfg/",
+    isDefault: false,
+    transitions: [
+        { at: "2027-01-04T08:00:00Z", from: "none", to: "static:active", by: "deployment" },
+    ],
+} as unknown as BucketRegistration;
+
+describe("a configuration row the deployment created", () => {
+    it("says the deployment added it, in the table, the compact table and the cards", () => {
+        for (const width of [1500, 1000, 500]) {
+            const { unmount } = renderTable(jest.fn(), false, [CREATED_ROW]);
+            resizeTo(width);
+            expect(screen.getByTestId("bucket-history")).toHaveTextContent(
+                /^Added by the deployment on 2027-01-04$/
+            );
+            expect(
+                screen.getAllByTestId("bucket-history-date").map((date) => date.textContent)
+            ).toEqual(["on 2027-01-04"]);
+            unmount();
+        }
+    });
+});

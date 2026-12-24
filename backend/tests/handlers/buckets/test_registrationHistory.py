@@ -6,10 +6,15 @@ from the deployment configuration and a revive at run time (#1735), on moto tabl
 storage stack's definitions, with the table populator and the registration routes on one buckets table.
 
 What each case pins:
+- a deployment that creates a configuration row records the creation (`none` to `static:active` by the
+  deployment), once: a later deployment adds nothing, and a row an earlier version created stays undated;
+  the rollback of the deployment that created it removes it from the configuration again, so its latest
+  entry is that removal;
 - a configuration row the deployment created, then removed from the configuration, then brought back at
-  run time answers both steps in `transitions`, in order: `static:active` to `static:disconnected` by the
-  deployment at the removal, then `static:disconnected` to `runtime:pending` by the caller at the revive
-  (`registeredAt`); the revive still removes `retiredAt` and every adoption attribute;
+  run time answers the three steps in `transitions`, in order: the creation, `static:active` to
+  `static:disconnected` by the deployment at the removal, then `static:disconnected` to `runtime:pending`
+  by the caller at the revive (`registeredAt`); the revive still removes `retiredAt` and every adoption
+  attribute;
 - a configuration row removed and then named by the configuration again records its return, so the
   latest entry matches its state; so does the rollback of the deployment that removed it;
 - a configuration row an earlier version removed (`retiredAt`, no entry) gets the removal entry from
@@ -17,7 +22,7 @@ What each case pins:
 - a run-time row deleted and brought back reads as before: one disconnection entry, the delete's.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict
 
 import boto3
@@ -62,9 +67,61 @@ def _chain(transitions):
     return [oldest_first[0]["from"]] + [entry["to"] for entry in oldest_first]
 
 
+def _creation(entry):
+    return (entry["from"], entry["to"], entry["by"]) == ("none", "static:active", "deployment")
+
+
+@pytest.mark.unit
+class TestAConfigurationRowTheDeploymentCreates:
+    def test_the_creation_is_recorded_once_by_the_deployment(self):
+        with routes_and_deployment([_default_row()]) as (call, deploy, table):
+            boto3.client("s3", region_name=REGION).create_bucket(Bucket="vams-default")
+            before = datetime.now(timezone.utc)
+            created = deploy.run([DEFAULT_ENTRY, _projects_entry()])
+            after = datetime.now(timezone.utc)
+            configured = _projects_row(table)
+            again = deploy.run([DEFAULT_ENTRY, _projects_entry()])
+            still = _projects_row(table)
+            default = _items(table)[DEFAULT_ID]
+            answer_status, answer = call(event("GET", f"/buckets/{configured['bucketId']}", configured["bucketId"]))
+        assert created["ok"] and again["ok"], (created, again)
+        assert len(configured["transitions"]) == 1 and _creation(configured["transitions"][0])
+        assert before.replace(microsecond=0) <= _at(configured["transitions"][0]["at"]) <= after
+        assert configured["transitions"][0]["at"].endswith("Z")
+        # A later deployment that names the row again changes nothing about its history.
+        assert still["transitions"] == configured["transitions"]
+        # The row an earlier version created keeps no history: no date is made up for it.
+        assert "transitions" not in default
+        assert answer_status == 200 and answer["transitions"] == configured["transitions"]
+        assert answer["registeredAt"] is None and answer["retiredAt"] is None
+
+    def test_the_rollback_of_the_deployment_that_created_it_records_its_removal_last(self):
+        """The failed deployment created the row; its rollback (the previous configuration, which does not
+        name it) removes it from the configuration again, so the latest entry is the removal, not the
+        creation, and no other row gains an entry."""
+        with routes_and_deployment([_default_row()]) as (_call, _deploy, table):
+            boto3.client("s3", region_name=REGION).create_bucket(Bucket="vams-default")
+            deploys = Deployments(table.name)
+            assert deploys.forward([DEFAULT_ENTRY], "2026-12-20T00:00:00Z")["ok"]
+            assert deploys.forward([DEFAULT_ENTRY, _projects_entry()], "2026-12-21T00:00:00Z")["ok"]
+            created = _projects_row(table)
+            rolled_back = deploys.roll_back()
+            after = _projects_row(table)
+            default = _items(table)[DEFAULT_ID]
+        assert rolled_back["ok"], rolled_back
+        assert after["bucketId"] == created["bucketId"] and after["retired"] is True
+        assert _chain(after["transitions"]) == ["none", "static:active", "static:disconnected"]
+        latest = after["transitions"][0]
+        assert (latest["from"], latest["to"], latest["by"]) == ("static:active", "static:disconnected", "deployment")
+        assert latest["at"] == after["retiredAt"]
+        assert after["transitions"][1:] == created["transitions"]
+        assert sum(1 for entry in after["transitions"] if _creation(entry)) == 1
+        assert "transitions" not in default
+
+
 @pytest.mark.unit
 class TestAConfigurationRowRemovedAndBroughtBack:
-    def test_the_answer_keeps_the_removal_and_the_revive_in_order(self):
+    def test_the_answer_keeps_the_creation_the_removal_and_the_revive_in_order(self):
         with routes_and_deployment([_default_row()]) as (call, deploy, table):
             boto3.client("s3", region_name=REGION).create_bucket(Bucket="vams-default")
             deployed = deploy.run([DEFAULT_ENTRY, _projects_entry()])
@@ -76,11 +133,12 @@ class TestAConfigurationRowRemovedAndBroughtBack:
             bucket_id = revived["bucketId"]
             answer_status, answer = call(event("GET", f"/buckets/{bucket_id}", bucket_id))
         assert deployed["ok"] and removed["ok"], (deployed, removed)
-        assert configured["source"] == "static" and "transitions" not in configured
-        # The removal is recorded by the deployment, at retiredAt.
+        assert configured["source"] == "static"
+        assert len(configured["transitions"]) == 1 and _creation(configured["transitions"][0])
+        # The removal is recorded by the deployment, at retiredAt, after the creation.
         assert retired["retired"] is True
         assert retired["transitions"] == [{"at": retired["retiredAt"], "from": "static:active",
-                                           "to": "static:disconnected", "by": "deployment"}]
+                                           "to": "static:disconnected", "by": "deployment"}] + configured["transitions"]
         assert status == 200 and body["revived"] is True and body["bucket"]["bucketId"] == configured["bucketId"]
         # The revive removes retiredAt (and every adoption attribute) and keeps the removal entry.
         assert "retiredAt" not in revived and "retired" not in revived
@@ -92,11 +150,13 @@ class TestAConfigurationRowRemovedAndBroughtBack:
         assert [(entry["from"], entry["to"], entry["by"] == "deployment") for entry in transitions] == [
             ("static:disconnected", "runtime:pending", False),
             ("static:active", "static:disconnected", True),
+            ("none", "static:active", True),
         ]
-        assert _chain(transitions) == ["static:active", "static:disconnected", "runtime:pending"]
+        assert _chain(transitions) == ["none", "static:active", "static:disconnected", "runtime:pending"]
         assert transitions[0]["at"] == answer["registeredAt"]
         assert transitions[1]["at"] == retired["retiredAt"]
-        assert _at(transitions[1]["at"]) <= _at(transitions[0]["at"])
+        assert transitions[2] == configured["transitions"][0]
+        assert _at(transitions[2]["at"]) <= _at(transitions[1]["at"]) <= _at(transitions[0]["at"])
 
     def test_a_registration_adopted_removed_and_brought_back_keeps_every_step(self):
         runtime = bucket_row(RUNTIME_ID, BUCKET, "projects/", source="runtime", status="active", bucketRegion=REGION,
@@ -155,7 +215,7 @@ class TestAConfigurationRowNamedAgain:
             after = _projects_row(table)
         assert rolled_back["ok"], rolled_back
         assert "retired" not in after
-        assert _chain(after["transitions"]) == ["static:active", "static:disconnected", "static:active"]
+        assert _chain(after["transitions"]) == ["none", "static:active", "static:disconnected", "static:active"]
         assert after["transitions"][1:] == retired["transitions"]
 
 

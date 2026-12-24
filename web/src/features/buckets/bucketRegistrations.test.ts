@@ -416,6 +416,86 @@ describe("historyLine", () => {
     });
 });
 
+describe("historyLine of a configuration row a deployment created", () => {
+    // The entries the table populator records, newest first.
+    const creation = {
+        at: "2027-01-04T08:00:00Z",
+        from: "none",
+        to: "static:active",
+        by: "deployment",
+    };
+    const removal = {
+        at: "2027-03-01T09:00:00Z",
+        from: "static:active",
+        to: "static:disconnected",
+        by: "deployment",
+    };
+
+    it("starts with the deployment that added it", () => {
+        expect(historyLine(staticRow({ transitions: [creation] }))).toBe(
+            "Added by the deployment on 2027-01-04"
+        );
+    });
+
+    it("keeps the creation before the removal, and after a rollback that removed it again", () => {
+        const removed = staticRow({
+            status: "disconnected",
+            retiredAt: removal.at,
+            transitions: [removal, creation],
+        });
+        expect(historyLine(removed)).toBe(
+            "Added by the deployment on 2027-01-04, removed from the deployment configuration on 2027-03-01"
+        );
+        // A rollback within the same second: the creation still reads first.
+        const sameInstant = staticRow({
+            status: "disconnected",
+            retiredAt: creation.at,
+            transitions: [{ ...removal, at: creation.at }, creation],
+        });
+        expect(historyLine(sameInstant)).toBe(
+            "Added by the deployment on 2027-01-04, removed from the deployment configuration on 2027-01-04"
+        );
+    });
+
+    it("reads the three steps in order once created, removed and brought back at run time", () => {
+        const revived = runtimeRow({
+            status: "pending",
+            registeredAt: "2027-03-02T09:00:00+00:00",
+            retiredAt: null,
+            transitions: [
+                {
+                    at: "2027-03-02T09:00:00+00:00",
+                    from: "static:disconnected",
+                    to: "runtime:pending",
+                    by: "admin",
+                },
+                removal,
+                creation,
+            ],
+        });
+        expect(historyLine(revived)).toBe(
+            "Added by the deployment on 2027-01-04, removed from the deployment configuration on 2027-03-01, brought back at run time on 2027-03-02"
+        );
+    });
+
+    it("counts only the deployment's creation of a configuration row", () => {
+        // A run-time registration's own creation (by its caller) reads as its registration.
+        expect(
+            historyLine(
+                runtimeRow({
+                    registeredAt: "2027-01-05T09:00:00Z",
+                    transitions: [
+                        { at: "2027-01-05T09:00:00Z", from: "none", to: "runtime:pending", by: "admin" },
+                    ],
+                })
+            )
+        ).toBe("Registered on 2027-01-05");
+        expect(historyLine(staticRow({ transitions: [{ ...creation, by: "admin" }] }))).toBeNull();
+        // A row an earlier version created records no date, and is not given one.
+        expect(historyLine(staticRow({ transitions: [] }))).toBeNull();
+    });
+});
+
 describe("allowedBucketRegions", () => {
     it("reads the secure config's runtimeBucketRegions as answered, in order", () => {
         expect(allowedBucketRegions({ runtimeBucketRegions: ["us-east-1", "eu-west-1"] })).toEqual([
