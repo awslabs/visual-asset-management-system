@@ -26,6 +26,9 @@ type LogSource = "full" | "truncated";
 // pipelineExecutionId scoping the search to that single pipeline step.
 const WHOLE_EXECUTION = "__execution__";
 
+// Match the default query limit in backend/backend/handlers/workflows/executionService.py.
+const DEFAULT_LOG_PAGE_SIZE = 100;
+
 // logsSource values the endpoint reports for the text it returned.
 const LOGS_SOURCE_LABELS: Record<string, string> = {
     stored: "Stored",
@@ -279,10 +282,10 @@ const ExecutionLogViewer: React.FC<ExecutionLogViewerProps> = ({ executionId, pi
             {canPickLogSource &&
                 !logId &&
                 availableLogs.length > 0 &&
-                logSources.some((s) => (s.eventCount ?? 0) >= 100) && (
+                logSources.some((s) => (s.eventCount ?? 0) >= DEFAULT_LOG_PAGE_SIZE) && (
                     <p className="text-sm text-text-secondary">
-                        This view shows up to 100 events per registered log. Select a single log
-                        source to load more from it.
+                        This view shows up to {DEFAULT_LOG_PAGE_SIZE} events per registered log.
+                        Select a single log source to load more from it.
                     </p>
                 )}
 
