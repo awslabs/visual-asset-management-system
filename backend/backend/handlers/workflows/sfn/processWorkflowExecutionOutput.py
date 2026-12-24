@@ -383,6 +383,10 @@ def _invoke_request_response(function_name, payload):
                 raise
             error, reason = e, "was throttled"
         except CONNECTION_ERRORS as e:
+            # shortcut: the bound times this client's attempt, not the callee's run, so a fast close of a
+            # delivered long completion is still sent again and its repeat can wait past this step's time
+            # (the step then times out and the workflow's retry ingests the rest once). Upgrade when that
+            # shows up: send the step's deadline with the completion so its repeat wait stops in time.
             if isinstance(e, ConnectionClosedError):
                 elapsed = _monotonic() - started
                 if elapsed > CROSS_CALL_CONNECT_TIMEOUT_SECONDS:
