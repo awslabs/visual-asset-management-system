@@ -276,6 +276,95 @@ describe("historyLine", () => {
         );
     });
 
+    it("keeps the removal of a configuration row a deployment recorded, through the revive", () => {
+        // The answer of a configuration row removed by a deploy and brought back at run time: the revive
+        // removed retiredAt and the adoption fields; the deployment's entry holds the removal.
+        const revived = runtimeRow({
+            status: "pending",
+            registeredAt: "2027-03-02T09:00:00+00:00",
+            activatedAt: null,
+            adoptedAt: null,
+            retiredAt: null,
+            transitions: [
+                {
+                    at: "2027-03-02T09:00:00+00:00",
+                    from: "static:disconnected",
+                    to: "runtime:pending",
+                    by: "admin",
+                },
+                {
+                    at: "2027-03-01T09:00:00Z",
+                    from: "static:active",
+                    to: "static:disconnected",
+                    by: "deployment",
+                },
+            ],
+        });
+        expect(historyLine(revived)).toBe(
+            "Removed from the deployment configuration on 2027-03-01, brought back at run time on 2027-03-02"
+        );
+        // Enabled after the revive: the three steps in date order.
+        expect(historyLine({ ...revived, activatedAt: "2027-03-03T09:00:00Z" })).toBe(
+            "Removed from the deployment configuration on 2027-03-01, brought back at run time on 2027-03-02, enabled on 2027-03-03"
+        );
+    });
+
+    it("says when a revived row was adopted, from the deployment's entry", () => {
+        const revived = runtimeRow({
+            status: "pending",
+            registeredAt: "2027-03-02T09:00:00+00:00",
+            activatedAt: "2027-01-06T09:00:00+00:00",
+            adoptedAt: null,
+            transitions: [
+                {
+                    at: "2027-03-02T09:00:00+00:00",
+                    from: "static:disconnected",
+                    to: "runtime:pending",
+                    by: "admin",
+                },
+                {
+                    at: "2027-03-01T09:00:00Z",
+                    from: "static:active",
+                    to: "static:disconnected",
+                    by: "deployment",
+                },
+                {
+                    at: "2027-02-01T09:00:00+00:00",
+                    from: "runtime:active",
+                    to: "static:active",
+                    by: "deployment",
+                },
+                {
+                    at: "2027-01-06T09:00:00+00:00",
+                    from: "runtime:pending",
+                    to: "runtime:active",
+                    by: "admin",
+                },
+            ],
+        });
+        expect(historyLine(revived)).toBe(
+            "Enabled on 2027-01-06, adopted by the deployment on 2027-02-01, removed from the deployment configuration on 2027-03-01, brought back at run time on 2027-03-02"
+        );
+        // A configuration row named again (static to static) is no adoption.
+        const returned = runtimeRow({
+            ...revived,
+            activatedAt: null,
+            transitions: [
+                revived.transitions![0],
+                revived.transitions![1],
+                {
+                    at: "2027-02-01T09:00:00+00:00",
+                    from: "static:disconnected",
+                    to: "static:active",
+                    by: "deployment",
+                },
+            ],
+        });
+        expect(historyLine(returned)).toBe(
+            "Removed from the deployment configuration on 2027-03-01, brought back at run time on 2027-03-02"
+        );
+    });
+
     it("counts a row enabled before it was registered as brought back when its history is gone", () => {
         expect(
             historyLine(

@@ -94,6 +94,32 @@ class TestRegistrationsThatLeftTheConfiguration:
         # It also loses retiredAt and becomes a configuration row.
         assert result["rows"][0]["retiredAt"] is None and result["rows"][0]["source"] == "static"
 
+    def test_the_removal_is_recorded_in_front_of_the_rows_history(self):
+        older = [{"at": "2026-01-01T00:00:00+00:00", "from": "runtime:active", "to": "static:active",
+                  "by": "deployment"}]
+        result = run_case([row("id-a", "b", "a/", isDefault=True),
+                           row("id-x", "c", "x/", source="static", transitions=older),
+                           row("id-y", "c", "y/")],
+                          [bucket("b", "a/", default=True)])
+        assert result["ok"] is True
+        for bucket_id, previous in (("id-x", older), ("id-y", [])):
+            item = result["items"][bucket_id + "|c:" + bucket_id[-1] + "/"]
+            assert item["transitions"] == [{"at": item["retiredAt"], "from": "static:active",
+                                            "to": "static:disconnected", "by": "deployment"}] + previous
+        # The row the configuration names records nothing.
+        assert "transitions" not in result["items"]["id-a|b:a/"]
+
+    def test_a_retired_row_configured_again_records_its_return(self):
+        removal = [{"at": "2026-01-01T00:00:00Z", "from": "static:active", "to": "static:disconnected",
+                    "by": "deployment"}]
+        result = run_case([row("id-a", "b", "a/", retired=True, retiredAt="2026-01-01T00:00:00Z",
+                               transitions=removal)],
+                          [bucket("b", "a/", default=True)])
+        item = result["items"]["id-a|b:a/"]
+        assert item["transitions"][1:] == removal
+        assert {key: item["transitions"][0][key] for key in ("from", "to", "by")} == {
+            "from": "static:disconnected", "to": "static:active", "by": "deployment"}
+
     def test_a_row_already_retired_is_not_written_again(self):
         result = run_case([row("id-a", "b", "a/", isDefault=True), row("id-x", "c", "x/", retired=True)],
                           [bucket("b", "a/", default=True)])

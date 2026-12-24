@@ -176,16 +176,29 @@ export const timeOnly = (value: string | null | undefined): string | null => {
 const endsDisconnected = (label: string | null | undefined) =>
     typeof label === "string" && label.endsWith(`:${STATUS_DISCONNECTED}`);
 
+/** A deployment's adoption of a run-time registration: from a run-time state to an active configuration row. */
+const isAdoption = (entry: BucketTransition | null | undefined) =>
+    entry?.to === transitionLabel(SOURCE_STATIC, STATUS_ACTIVE) &&
+    typeof entry.from === "string" &&
+    entry.from.startsWith(`${SOURCE_RUNTIME}:`);
+
 /**
  * When a revived row left before it was registered again: the `transitions` entry (newest first) that
- * brought it back at `registeredAt` (from a disconnected state to run-time pending), and the one that
- * disconnected it before. `revived` false for a row registered once. A row whose history no longer
- * holds the entry (the API keeps the newest 10) but that was enabled before it was registered counts
- * as revived too: only a revive keeps an earlier `activatedAt`.
+ * brought it back at `registeredAt` (from a disconnected state to run-time pending), the one that
+ * disconnected it before (a delete at run time, or the deployment that removed it from the
+ * configuration) and, older than that, the adoption by a deployment (the revive removes `adoptedAt`).
+ * `revived` false for a row registered once. A row whose history no longer holds the entry (the API
+ * keeps the newest 10) but that was enabled before it was registered counts as revived too: only a
+ * revive keeps an earlier `activatedAt`.
  */
 const reviveOf = (
     row: BucketRegistration
-): { revived: boolean; leftAt?: string | null; leftFrom?: string | null } => {
+): {
+    revived: boolean;
+    leftAt?: string | null;
+    leftFrom?: string | null;
+    adoptedAt?: string | null;
+} => {
     const transitions = Array.isArray(row.transitions) ? row.transitions : [];
     const registered = Date.parse(row.registeredAt ?? "");
     const index = transitions.findIndex(
@@ -195,18 +208,21 @@ const reviveOf = (
             Date.parse(entry.at ?? "") === registered
     );
     if (index >= 0) {
-        const left = transitions.slice(index + 1).find((entry) => endsDisconnected(entry?.to));
-        return { revived: true, leftAt: left?.at, leftFrom: left?.from };
+        const older = transitions.slice(index + 1);
+        const leftIndex = older.findIndex((entry) => endsDisconnected(entry?.to));
+        const left = leftIndex >= 0 ? older[leftIndex] : undefined;
+        const adoption = leftIndex >= 0 ? older.slice(leftIndex + 1).find(isAdoption) : undefined;
+        return { revived: true, leftAt: left?.at, leftFrom: left?.from, adoptedAt: adoption?.at };
     }
     const activated = Date.parse(row.activatedAt ?? "");
     return { revived: !isNaN(registered) && !isNaN(activated) && activated < registered };
 };
 
 /**
- * The row's history in one line, oldest first, from the timestamps the API answers:
- * "Added at run time on 2027-01-05, adopted by the deployment on 2027-02-01". A revived row says when it
- * was brought back, after when it was enabled and left: "Enabled on 2027-01-06, deleted on
- * 2027-03-01, brought back at run time on 2027-03-02". Null when the row records none (a
+ * The row's history in one line, oldest first, from the timestamps and the `transitions` the API
+ * answers: "Added at run time on 2027-01-05, adopted by the deployment on 2027-02-01". A revived row
+ * says when it was brought back, after when it was enabled, adopted and left: "Enabled on 2027-01-06,
+ * deleted on 2027-03-01, brought back at run time on 2027-03-02". Null when the row records none (a
  * configuration row that never moved).
  */
 export const historyLine = (row: BucketRegistration): string | null => {
@@ -226,7 +242,7 @@ export const historyLine = (row: BucketRegistration): string | null => {
         );
     }
     add(row.activatedAt, HISTORY_TEXT.activated);
-    add(row.adoptedAt, HISTORY_TEXT.adopted);
+    add(row.adoptedAt || revive.adoptedAt, HISTORY_TEXT.adopted);
     add(
         row.retiredAt,
         isConfigurationRow(row) ? HISTORY_TEXT.retiredConfiguration : HISTORY_TEXT.retiredRuntime

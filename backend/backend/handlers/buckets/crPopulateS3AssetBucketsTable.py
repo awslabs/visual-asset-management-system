@@ -18,7 +18,8 @@ It runs on every deployment (a synth timestamp property) and:
   `app.assetBuckets.runtimeRegistration.enabled` false, a deployment while a run-time registration is
   active (none of these on a rollback or a Delete);
 - merges the owned fields into each configured row (stored layout wins) and retires, never deletes, the
-  rows whose registration left the configuration.
+  rows whose registration left the configuration; the removal, and the return of a retired row the
+  configuration names again, are recorded in the row's `transitions` (`by` deployment).
 
 A Delete leaves the table as it is. The run-time registrations themselves are written by
 `handlers/buckets/bucketService.py`.
@@ -38,7 +39,10 @@ from botocore.exceptions import ClientError
 from common.bucketRegistrations import (
     MAX_TRANSITIONS,
     STATE_ACTIVE,
+    STATE_DISCONNECTED,
+    TRANSITION_BY_DEPLOYMENT,
     canonical_prefix,
+    is_retired,
     location_prefix,
     prefixes_overlap,
     registration_source,
@@ -103,8 +107,13 @@ VALIDATION_FIELD = 'validation'
 RETIRED_BY_FIELD = 'retiredBy'
 ADOPTED_AT_FIELD = 'adoptedAt'
 TRANSITIONS_FIELD = 'transitions'
-ADOPTED_BY = 'deployment'
+ADOPTED_BY = TRANSITION_BY_DEPLOYMENT
 ADOPTED_TO = SOURCE_STATIC + ':' + STATE_ACTIVE
+# The `transitions` entries of a configuration row that leaves the configuration (`retire_row`) and of a
+# disconnected one the configuration names again, so the history the API answers keeps both through a
+# later revive at run time, which removes `retiredAt`.
+RETIRED_TO = SOURCE_STATIC + ':' + STATE_DISCONNECTED
+CONFIGURED_AGAIN_TO = SOURCE_STATIC + ':' + STATE_ACTIVE
 # What an adoption records so that a rollback of the deployment that made it can put the registration back
 # as it was at run time: the identity of that deployment (`deployment_identity`) and, for every attribute
 # the adoption writes or removes, the value the run-time row had (`values`) or that it had none (`absent`).
@@ -346,11 +355,16 @@ def state_label(row):
     """`<source>:<state>` of a row, as the registration routes record it in `transitions`."""
     return registration_source(row) + ':' + registration_state(row)
 
+def deployment_transitions(row, at, to_label):
+    """The read row's history with a change this deployment makes added in front (`by` deployment), at most
+    MAX_TRANSITIONS entries."""
+    previous = row.get(TRANSITIONS_FIELD) if isinstance(row.get(TRANSITIONS_FIELD), list) else []
+    entry = {'at': at, 'from': state_label(row), 'to': to_label, 'by': TRANSITION_BY_DEPLOYMENT}
+    return [entry] + list(previous)[:MAX_TRANSITIONS - 1]
+
 def adoption_transitions(row, adopted_at):
     """The read row's history with the adoption added in front, at most MAX_TRANSITIONS entries."""
-    previous = row.get(TRANSITIONS_FIELD) if isinstance(row.get(TRANSITIONS_FIELD), list) else []
-    entry = {'at': adopted_at, 'from': state_label(row), 'to': ADOPTED_TO, 'by': ADOPTED_BY}
-    return [entry] + list(previous)[:MAX_TRANSITIONS - 1]
+    return deployment_transitions(row, adopted_at, ADOPTED_TO)
 
 def deployment_identity(properties):
     """The identity of one deployment of this custom resource: a hash of its resource properties. They
@@ -556,21 +570,25 @@ def choose_primary(rows, sort_key, asset_table_name, asset_bucket_index):
 def retire_row(table, row, retired_at):
     """Mark a row whose registration left the configuration. The row is kept: an asset or a database
     that names its bucketId still resolves. The update is conditional on the row still existing, so a
-    row removed by hand is not written back. An adopted row also loses what a rollback of the deployment
-    that adopted it would need (`adoptedByDeployment`, `adoptionUndo`): that deployment finished, and the
-    snapshot describes a run-time row the configuration has since dropped. `adoptedAt` stays, as the
-    history of the configuration row."""
+    row removed by hand is not written back. The removal is recorded in `transitions` (`static:active` to
+    `static:disconnected`, by the deployment, at `retiredAt`), as the routes and the adoption record theirs,
+    so the history keeps it when the row is brought back at run time (the revive removes `retiredAt`). An
+    adopted row also loses what a rollback of the deployment that adopted it would need
+    (`adoptedByDeployment`, `adoptionUndo`): that deployment finished, and the snapshot describes a run-time
+    row the configuration has since dropped. `adoptedAt` stays, as the history of the configuration row."""
     try:
         table.update_item(
             Key={'bucketId': row['bucketId'], SORT_KEY: row[SORT_KEY]},
-            UpdateExpression='SET #retired = :true, #isDefault = :false, #retiredAt = :at '
-                             'REMOVE #adoptedBy, #adoptionUndo',
+            UpdateExpression='SET #retired = :true, #isDefault = :false, #retiredAt = :at, '
+                             '#transitions = :transitions REMOVE #adoptedBy, #adoptionUndo',
             ConditionExpression='attribute_exists(bucketId)',
             ExpressionAttributeNames={'#retired': RETIRED_FIELD, '#isDefault': 'isDefault',
                                       '#retiredAt': RETIRED_AT_FIELD,
+                                      '#transitions': TRANSITIONS_FIELD,
                                       '#adoptedBy': ADOPTED_BY_DEPLOYMENT_FIELD,
                                       '#adoptionUndo': ADOPTION_UNDO_FIELD},
-            ExpressionAttributeValues={':true': True, ':false': False, ':at': retired_at},
+            ExpressionAttributeValues={':true': True, ':false': False, ':at': retired_at,
+                                       ':transitions': deployment_transitions(row, retired_at, RETIRED_TO)},
         )
     except ClientError as e:
         if e.response.get('Error', {}).get('Code') != 'ConditionalCheckFailedException':
@@ -1050,13 +1068,21 @@ def lambda_handler(event, context):
             # attribute something else stored on the row stays; a row that was retired and is
             # configured again loses the retired flag here, because the item does not carry it. A
             # run-time row of the location is adopted: written only while it exists, and recorded.
+            # A disconnected configuration row the configuration names again (a later deployment, or the
+            # rollback of one that removed it) records its return in `transitions`, after the removal
+            # `retire_row` recorded, so the latest entry matches its state.
             gone = []
+            stored_rows = {row['bucketId']: row for row in group}
             for row_key in rows_to_write:
                 key = {'bucketId': row_key['bucketId'], SORT_KEY: row_key[SORT_KEY]}
                 fields = owned_fields(row_key['bucketId'], bucket_id, duplicate_of)
                 read_row = adopted.get(row_key['bucketId'])
                 if read_row is None:
-                    write_owned_fields(table, key, fields, write_if_absent)
+                    stored_row = stored_rows.get(row_key['bucketId'])
+                    returning = stored_row is not None and is_retired(stored_row)
+                    write_owned_fields(table, key, fields, write_if_absent, extra_sets={
+                        TRANSITIONS_FIELD: deployment_transitions(stored_row, adopted_at, CONFIGURED_AGAIN_TO)
+                    } if returning else None)
                     continue
                 if not adopt_row(table, key, fields, write_if_absent, read_row, adopted_at,
                                  deployment_identity(resource_properties)):

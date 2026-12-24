@@ -358,6 +358,9 @@ def validation_settings_hash(row: Optional[Dict[str, Any]]) -> str:
 
 # The most transitions a registration row keeps (newest first).
 MAX_TRANSITIONS = 10
+# The `by` of a transition a deployment made (an adoption, the removal of a configuration row and its
+# return to the configuration, the rollback of an adoption); a route records the caller's user id.
+TRANSITION_BY_DEPLOYMENT = "deployment"
 
 
 def bucket_listing_fields(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
