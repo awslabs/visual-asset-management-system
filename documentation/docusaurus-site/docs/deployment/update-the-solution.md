@@ -272,7 +272,7 @@ Use A/B deployment when the update involves changes that cannot be safely applie
 
 8. **Switch DNS.** Update DNS records to point to Stack B endpoints.
 
-9. **Decommission Stack A.** After confirming Stack B is stable, destroy Stack A following the [uninstall procedure](uninstall.md).
+9. **Decommission Stack A.** After confirming Stack B is stable, destroy Stack A following the [uninstall procedure](uninstall.md). Stack B keeps using Stack A's asset subscription topics, and its copied workflows keep using Stack A's state machines until it saves them. Run the uninstall's [workflow state machines and asset subscription topics](uninstall.md#pre-uninstall-workflow-state-machines-and-asset-subscription-topics) step while Stack B is deployed: it keeps every state machine and topic that Stack B's tables record. Never delete Stack A's run-time resources by their `VAMS:stack` tag.
 
 :::warning[ALB deployment consideration]
 When using the ALB configuration, the web application S3 bucket is named after the domain. This creates a naming conflict during A/B deployment. You must delete the web app bucket from Stack A before deploying Stack B with the same domain, then restore the bucket contents after deployment.
