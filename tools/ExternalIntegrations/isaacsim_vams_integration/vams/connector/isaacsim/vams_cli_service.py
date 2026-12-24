@@ -33,12 +33,23 @@ _MATCH_EVERYTHING_PATTERNS = ("*", "**", "*.*", "/*", "/**")
 _MAX_NAMED_TRANSFER_FAILURES = 5
 # The longest failure reason a transfer-failure message carries for one file.
 _MAX_TRANSFER_REASON_CHARS = 200
-# The start of an Amazon S3 XML error response, and a URL with its query string (group 1 is the URL
-# without it).
-_S3_ERROR_RESPONSE = re.compile(r"<\?xml|<Error\b", re.IGNORECASE)
+# The start of an Amazon S3 error response: XML (also HTML-escaped), a JSON body, or the plain
+# ``Code: ... Message: ...`` / ``Token-<n>:`` text form. And a URL with its query string (group 1 is
+# the URL without it), and a bare ``x-amz-*`` or token ``key=value`` pair outside a URL.
+_S3_ERROR_RESPONSE = re.compile(
+    r"(?:<|&lt;)(?:\?xml|Error\b)"
+    r"|\{\s*\"(?:Code|Token-\d+|__type)\"\s*:"
+    r"|\"Error\"\s*:\s*\{"
+    r"|\bCode:\s*\w+\s+Message:"
+    r"|\bToken-\d+\s*:",
+    re.IGNORECASE)
 _URL_QUERY = re.compile(r"(https?://[^\s?#]*)[?#]\S*")
+_SECRET_PAIR = re.compile(
+    r"\b(x-amz-[a-z0-9-]+|(?:session|security)[_-]?token)(\s*[=:]\s*)[^\s&\"',;]+", re.IGNORECASE)
 # How much of a command's stdout and of its stderr the DEBUG log carries.
 _MAX_DEBUG_OUTPUT_CHARS = 500
+# How much of a command's stderr or of a CLI error document an error message carries.
+_MAX_ERROR_OUTPUT_CHARS = 500
 
 # The Amazon CA bundle an operator may place in the extension's certs directory (see certs/README.md).
 _BUNDLED_CA_FILE = os.path.normpath(
@@ -163,8 +174,7 @@ def _transfer_reason(value: Any) -> Optional[str]:
     The DEBUG lines of ``_execute_command`` make the same cut (``_debug_output``)."""
     if not isinstance(value, str):
         return None
-    text = _S3_ERROR_RESPONSE.split(" ".join(value.split()), 1)[0]
-    text = _URL_QUERY.sub(r"\1", text).rstrip(" :")
+    text = _scrub_output(" ".join(value.split()), _MAX_TRANSFER_REASON_CHARS + 1).rstrip(" :")
     if not text:
         return None
     if len(text) > _MAX_TRANSFER_REASON_CHARS:
@@ -172,15 +182,24 @@ def _transfer_reason(value: Any) -> Optional[str]:
     return text
 
 
-def _debug_output(text: Optional[str]) -> str:
-    """A command's stdout or stderr as the DEBUG log carries it: cut at the start of an Amazon S3
-    error response, with the query string of every URL dropped, then bounded. The cut runs on the
-    whole text before it is bounded, so a response or a query string that starts within the bound
-    is removed too."""
+def _scrub_output(text: Optional[str], limit: int) -> str:
+    """A command's output or error text as a log line or message carries it: cut at the start of an
+    Amazon S3 error response, with the query string of every URL and any bare ``x-amz-*`` or token
+    value dropped, then bounded to ``limit`` characters. The cut runs on the whole text before it is
+    bounded, so a response that starts within the bound is removed too. Every place that shows or logs
+    command output goes through here."""
     if not text:
         return ""
-    text = _URL_QUERY.sub(r"\1", _S3_ERROR_RESPONSE.split(text, 1)[0])
-    return text[:_MAX_DEBUG_OUTPUT_CHARS]
+    text = _S3_ERROR_RESPONSE.split(text, 1)[0]
+    text = _SECRET_PAIR.sub(r"\1\2<redacted>", _URL_QUERY.sub(r"\1", text))
+    if len(text) > limit:
+        text = text[:limit]
+    return text
+
+
+def _debug_output(text: Optional[str]) -> str:
+    """A command's stdout or stderr as the DEBUG log carries it."""
+    return _scrub_output(text, _MAX_DEBUG_OUTPUT_CHARS)
 
 
 def _failed_transfer_entries(payload: Dict[str, Any]) -> List[Tuple[str, Optional[str]]]:
@@ -299,6 +318,7 @@ _ACCESS_DENIED_WORDING = ("Authentication failed", "Override token authenticatio
 def _cli_error(message: str, error_type: str, exit_code: int = 1) -> VamsCliError:
     """The exception for an error document the CLI printed."""
     text = str(message)
+    message = _scrub_output(text, _MAX_ERROR_OUTPUT_CHARS)
     refused = (error_type in _ACCESS_DENIED_ERROR_TYPES
                or text.startswith(_ACCESS_DENIED_HEADINGS)
                or any(wording in text for wording in _ACCESS_DENIED_WORDING))
@@ -660,7 +680,8 @@ class VamsCliService:
                     exit_code=result.returncode,
                 )
             raise VamsCliError(
-                f"Command failed (exit {result.returncode}): {result.stderr.strip()}",
+                f"Command failed (exit {result.returncode}): "
+                f"{_scrub_output(result.stderr.strip(), _MAX_ERROR_OUTPUT_CHARS)}",
                 exit_code=result.returncode,
             )
 
