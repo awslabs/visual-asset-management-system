@@ -48,6 +48,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **BOM assembly** — `bomassemble` keeps usable parts when another part fails GLB combination and reports omitted parts in text warnings or JSON `skipped_parts` (#2915).
+
 **Other changes:**
 
 **Known issues:**
