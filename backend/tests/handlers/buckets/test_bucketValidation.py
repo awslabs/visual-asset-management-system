@@ -648,9 +648,134 @@ class TestProbeCleanup:
                 removed = validation.remove_probe(s3, BUCKET, PROBE_KEY)
             after = s3.list_object_versions(Bucket=BUCKET, Prefix=PREFIX)
         assert len(before.get("Versions", [])) == 2 and len(before.get("DeleteMarkers", [])) == 1
-        assert removed is True
+        assert removed == validation.REMOVAL_DONE
         assert [v["Key"] for v in after.get("Versions", [])] == [PREFIX + "keep.glb"]
         assert not after.get("DeleteMarkers")
+
+
+def _refuse_probe_versions(kwargs):
+    """A version listing refused under the test folder only (the layout check lists the prefix itself)."""
+    return DENIED if kwargs.get("Prefix", "").startswith(PREFIX + ".vams-validation/") else None
+
+
+@pytest.mark.unit
+class TestProbeFirstFailure:
+    """The probe check names the first step that failed. The removal in the run's finally reports a failure of
+    its own only for a test object that exists and could not be removed: a refused write whose cleanup listing
+    is refused too (the bucket policy holds no statement for the prefix) is a refused write, not a removal."""
+
+    def _run(self, s3, **attributes):
+        with run_world(s3) as (run, table, s3, canary, audit, clock):
+            _ready(table, **attributes)
+            answer = run()
+            checks = _checks(_stored(table))
+        return answer, checks, s3
+
+    def test_a_refused_write_whose_cleanup_listing_is_refused_too_is_reported_as_the_write(self):
+        """A registration brought back (its layout check lists nothing) whose bucket policy holds no statement
+        for the prefix: the write and every listing are refused."""
+        answer, checks, s3 = self._run(FakeS3(errors={"put_object": DENIED, "list_object_versions": DENIED,
+                                                      "list_objects_v2": DENIED}),
+                                       revivedFrom="static:disconnected")
+        assert answer["state"] == "failed"
+        assert checks["probeReadWrite"] == {"check": "probeReadWrite", "result": "fail",
+                                            "reason": validation.PROBE_WRITE}
+        assert checks["layout"]["reason"] == validation.LAYOUT_REVIVED
+        assert "list_object_versions" in s3.ops() and "delete_object" not in s3.ops()
+        assert PROBE_KEY not in s3.versions
+        for check in ("canaryDenied", "events"):
+            assert checks[check]["reason"] == validation.NOT_RUN
+
+    def test_a_refused_write_whose_cleanup_finds_nothing_is_reported_as_the_write(self):
+        _answer, checks, _s3 = self._run(FakeS3(errors={"put_object": DENIED}))
+        assert checks["probeReadWrite"]["reason"] == validation.PROBE_WRITE
+
+    def test_the_refused_write_names_the_statements_of_the_access_policy_it_needs(self):
+        reason = validation.PROBE_WRITE
+        assert reason.startswith("This deployment could not write a test object under the prefix")
+        for name in ("VamsWriteObjects", "VamsList", "VamsKeyWrite", "Access policy in Bucket Management",
+                     "vamscli bucket access-policy"):
+            assert name in reason, name
+        assert "delete" not in reason
+
+    def test_the_statement_names_are_the_ones_the_access_policy_generates(self):
+        sids = [statement["Sid"] for statement in generated_statements()]
+        for name in ("VamsList", "VamsReadObjects", "VamsWriteObjects"):
+            assert any(sid.startswith(name) for sid in sids), name
+        key_row = {"bucketName": BUCKET, "baseAssetsPrefix": PREFIX, "bucketRegion": "us-east-1",
+                   "bucketKmsKeyArn": KMS_KEY}
+        key_sids = [statement["Sid"] for statement in bap.key_policy_statements(key_row, ACCESS_DEPLOYMENT)]
+        for name in ("VamsKeyRead", "VamsKeyWrite"):
+            assert any(sid.startswith(name) for sid in key_sids), name
+        assert "VamsReadObjects" in validation.PROBE_READ and "VamsKeyRead" in validation.PROBE_READ
+        assert "VamsList" in validation.PROBE_LIST
+        assert "VamsList" in validation.PROBE_REMOVE and "VamsWriteObjects" in validation.PROBE_REMOVE
+
+    def test_a_refused_read_after_an_accepted_write_leads_with_the_read_and_names_the_object_left(self):
+        """The write was accepted, so the object exists; the cleanup cannot list it (no list statement)."""
+        answer, checks, s3 = self._run(FakeS3(errors={"get_object": DENIED, "list_object_versions": _refuse_probe_versions}))
+        assert answer["state"] == "failed"
+        assert checks["probeReadWrite"]["reason"].startswith(validation.PROBE_READ)
+        assert checks["probeReadWrite"] == {"check": "probeReadWrite", "result": "fail",
+                                            "reason": f"{validation.PROBE_READ}. {validation.PROBE_LEFT}"}
+        assert PROBE_KEY in s3.versions
+
+    def test_a_refused_read_whose_object_is_removed_is_reported_as_the_read(self):
+        _answer, checks, s3 = self._run(FakeS3(errors={"get_object": DENIED}))
+        assert checks["probeReadWrite"]["reason"] == validation.PROBE_READ
+        assert PROBE_KEY not in s3.versions
+
+    def test_a_written_object_that_cannot_be_removed_after_a_refused_read_keeps_the_read_first(self):
+        """The cleanup lists the object and its delete is refused: the read stays the reason, the object left
+        is named after it."""
+        answer, checks, s3 = self._run(FakeS3(errors={"get_object": DENIED, "delete_object": DENIED}))
+        assert answer["state"] == "failed"
+        assert checks["probeReadWrite"]["reason"].startswith(validation.PROBE_READ)
+        assert checks["probeReadWrite"]["reason"] == f"{validation.PROBE_READ}. {validation.PROBE_LEFT}"
+        assert PROBE_KEY in s3.versions
+
+    def test_a_written_object_that_cannot_be_removed_after_every_step_passed_is_the_removal(self):
+        _answer, checks, s3 = self._run(FakeS3(errors={"delete_object": DENIED}))
+        assert checks["probeReadWrite"] == {"check": "probeReadWrite", "result": "fail",
+                                            "reason": validation.PROBE_REMOVE}
+        assert PROBE_KEY in s3.versions
+
+    def test_a_written_object_whose_listing_is_refused_after_every_step_passed_is_the_removal(self):
+        """list_objects_v2 is allowed (the probe's list passes) and list_object_versions is refused."""
+        _answer, checks, s3 = self._run(FakeS3(errors={"list_object_versions": _refuse_probe_versions}))
+        assert checks["probeReadWrite"]["reason"] == validation.PROBE_REMOVE
+
+    def test_the_removal_reports_what_it_found(self):
+        listed = FakeS3(errors={"delete_object": DENIED})
+        listed.seed(PROBE_KEY)
+        unlisted = FakeS3(errors={"list_object_versions": DENIED})
+        unlisted.seed(PROBE_KEY)
+        with patch.object(validation, "DEPLOYMENT_ACCOUNT_ID", DEPLOYMENT_ACCOUNT):
+            assert validation.remove_probe(FakeS3(), BUCKET, PROBE_KEY) == validation.REMOVAL_DONE
+            assert validation.remove_probe(listed, BUCKET, PROBE_KEY) == validation.REMOVAL_LEFT
+            assert validation.remove_probe(unlisted, BUCKET, PROBE_KEY) == validation.REMOVAL_UNLISTED
+
+    @pytest.mark.parametrize("written, removal, expected", [
+        (False, "unlisted", "first"),
+        (False, "removed", "first"),
+        (False, "left", "left"),
+        (True, "removed", "first"),
+        (True, "unlisted", "left"),
+        (True, "left", "left"),
+    ])
+    def test_probe_after_removal_keeps_the_first_failure_unless_an_object_is_left(self, written, removal, expected):
+        first = validation._entry("probeReadWrite", "fail", validation.PROBE_READ)
+        passed = validation._entry("probeReadWrite", "pass", validation.PROBE_PASS)
+        removal = {"unlisted": validation.REMOVAL_UNLISTED, "removed": validation.REMOVAL_DONE,
+                   "left": validation.REMOVAL_LEFT}[removal]
+        after_failure = validation.probe_after_removal(first, written, removal)
+        after_pass = validation.probe_after_removal(passed, written, removal)
+        if expected == "first":
+            assert after_failure == first and after_pass == passed
+        else:
+            assert after_failure["reason"] == f"{validation.PROBE_READ}. {validation.PROBE_LEFT}"
+            assert after_pass == {"check": "probeReadWrite", "result": "fail", "reason": validation.PROBE_REMOVE}
+            assert validation.probe_after_removal(after_failure, written, removal) == after_failure
 
 
 @pytest.mark.unit

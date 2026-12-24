@@ -363,6 +363,9 @@ backend/
 │   │   │                                           #   concurrency 2): spec-6 checks in order, fixed reasons, ExpectedBucketOwner
 │   │   │                                           #   on every S3 call; test object only after ownerAndRegion, layout and
 │   │   │                                           #   location pass, removed (every version and marker) in a finally;
+│   │   │                                           #   the probe reason is its first failed step (a refused write stays
+│   │   │                                           #   when the removal cannot list either); a written object the
+│   │   │                                           #   removal leaves fails it (probe_after_removal, PROBE_LEFT);
 │   │   │                                           #   canary role (no policy, no access tag) must be refused; waits <=90 s
 │   │   │                                           #   for validation.probeCreated; result on every run-time row of the
 │   │   │                                           #   location, conditional on validation.runId; audit bucketValidationRun

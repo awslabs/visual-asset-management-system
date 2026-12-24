@@ -28,7 +28,10 @@ Checks (spec 6), in order:
                          and it is the layout VAMS wrote the prefix's files with).
   6. ``probeReadWrite``  a test object ``{prefix}.vams-validation/{runId}`` is written with a checksum,
                          read, listed, and at the end every version and delete marker of it is removed,
-                         also when a later check fails or the run stops on an error (``finally``).
+                         also when a later check fails or the run stops on an error (``finally``). The
+                         reason is the first step that failed (a refused write stays the reason when the
+                         removal cannot list the key either); a written object the removal leaves behind
+                         fails the check (PROBE_REMOVE, or PROBE_LEFT after the first failure).
   7. ``prefixScope``     a list under a prefix outside the registration is refused (root: not applicable).
   8. ``canaryDenied``    under the canary role (no permission policy, none of the deployment's access
                          tags, trusted only by this function's role), reading the test object and
@@ -180,12 +183,24 @@ LAYOUT_NOT_EMPTY = ("The prefix holds objects or deleted versions; delete this r
                     "again with an explicit assetLayout")
 LAYOUT_DENIED = "The bucket policy does not let this deployment list object versions under the prefix"
 PROBE_PASS = "A test object was written, read, listed and removed"
-PROBE_WRITE = "This deployment could not write a test object under the prefix (bucket policy or key policy)"
-PROBE_READ = "This deployment could not read the test object back (bucket policy or key policy)"
+# The statements a probe step needs are named as the registration's access policy names them (their Sids
+# start with these names; common/bucketAccessPolicy.py).
+PROBE_WRITE = ("This deployment could not write a test object under the prefix; apply the registration's access "
+               "policy (Access policy in Bucket Management, or vamscli bucket access-policy): its VamsWriteObjects "
+               "and VamsList statements in the bucket policy and, when the registration names a KMS key, its "
+               "VamsKeyWrite statement in the key policy")
+PROBE_READ = ("This deployment could not read the test object back; apply the registration's access policy "
+              "(Access policy in Bucket Management, or vamscli bucket access-policy): its VamsReadObjects statement "
+              "in the bucket policy and, when the registration names a KMS key, its VamsKeyRead statement in the "
+              "key policy")
 PROBE_MISMATCH = "The test object read back differs from the one written"
-PROBE_LIST = "This deployment could not list the test object under the prefix"
-PROBE_REMOVE = ("The test object could not be removed; allow this deployment to delete object versions under "
-                "the prefix")
+PROBE_LIST = ("This deployment could not list the test object under the prefix; apply the registration's access "
+              "policy (Access policy in Bucket Management, or vamscli bucket access-policy): its VamsList statement "
+              "in the bucket policy")
+PROBE_REMOVE = ("The test object could not be removed; allow this deployment to list and delete object versions "
+                "under the prefix (the VamsList and VamsWriteObjects statements of the registration's access policy)")
+# Added to the first failure of a probe whose written test object could not be removed (`probe_after_removal`).
+PROBE_LEFT = "A test object is left under .vams-validation/ in the prefix: this deployment could not remove it"
 SCOPE_ROOT = "The registration is the whole bucket"
 SCOPE_PASS = "Listing outside the prefix is refused"
 SCOPE_FAIL = "The bucket policy lets this deployment list keys outside the registered prefix"
@@ -447,29 +462,30 @@ def check_layout(s3, bucket: str, row: Dict[str, Any]) -> Dict[str, str]:
     return _entry(CHECK_LAYOUT, PASS, LAYOUT_EMPTY)
 
 
-def write_probe(s3, bucket: str, probe_key: str) -> Dict[str, str]:
-    """Write, read back and list the test object (the removal is `remove_probe`, in the run's finally)."""
+def write_probe(s3, bucket: str, probe_key: str) -> Tuple[Dict[str, str], bool]:
+    """Write, read back and list the test object (the removal is `remove_probe`, in the run's finally).
+    Returns the check and whether Amazon S3 accepted the write (the object then exists until removed)."""
     try:
         s3.put_object(Bucket=bucket, Key=probe_key, Body=_PROBE_BODY, ChecksumAlgorithm="SHA256",
                       ContentType="text/plain", ExpectedBucketOwner=DEPLOYMENT_ACCOUNT_ID)
     except ClientError:
-        return _entry(CHECK_PROBE, FAIL, PROBE_WRITE)
+        return _entry(CHECK_PROBE, FAIL, PROBE_WRITE), False
     try:
         response = s3.get_object(Bucket=bucket, Key=probe_key, ChecksumMode="ENABLED",
                                  ExpectedBucketOwner=DEPLOYMENT_ACCOUNT_ID)
         body = response["Body"].read()
     except ClientError:
-        return _entry(CHECK_PROBE, FAIL, PROBE_READ)
+        return _entry(CHECK_PROBE, FAIL, PROBE_READ), True
     if body != _PROBE_BODY:
-        return _entry(CHECK_PROBE, FAIL, PROBE_MISMATCH)
+        return _entry(CHECK_PROBE, FAIL, PROBE_MISMATCH), True
     try:
         listed = s3.list_objects_v2(Bucket=bucket, Prefix=probe_key, MaxKeys=1,
                                     ExpectedBucketOwner=DEPLOYMENT_ACCOUNT_ID)
     except ClientError:
-        return _entry(CHECK_PROBE, FAIL, PROBE_LIST)
+        return _entry(CHECK_PROBE, FAIL, PROBE_LIST), True
     if not any(item.get("Key") == probe_key for item in listed.get("Contents") or []):
-        return _entry(CHECK_PROBE, FAIL, PROBE_LIST)
-    return _entry(CHECK_PROBE, PASS, PROBE_PASS)
+        return _entry(CHECK_PROBE, FAIL, PROBE_LIST), True
+    return _entry(CHECK_PROBE, PASS, PROBE_PASS), True
 
 
 def _probe_versions(s3, bucket: str, probe_key: str) -> List[Dict[str, Any]]:
@@ -478,22 +494,49 @@ def _probe_versions(s3, bucket: str, probe_key: str) -> List[Dict[str, Any]]:
             if item.get("Key") == probe_key]
 
 
-def remove_probe(s3, bucket: str, probe_key: str) -> bool:
-    """Remove every version and delete marker of the test object. Returns whether none is left."""
+# What `remove_probe` found.
+REMOVAL_DONE = "removed"  # no version or delete marker of the key is left
+REMOVAL_UNLISTED = "unlisted"  # the versions could not be listed, so nothing was found to remove
+REMOVAL_LEFT = "left"  # a version or delete marker it listed is still there (a delete or a later list refused)
+
+
+def remove_probe(s3, bucket: str, probe_key: str) -> str:
+    """Remove every version and delete marker of the key: REMOVAL_DONE, REMOVAL_UNLISTED or REMOVAL_LEFT."""
+    listed = False
     try:
         for _attempt in range(3):
             items = _probe_versions(s3, bucket, probe_key)
+            listed = True
             if not items:
-                return True
+                return REMOVAL_DONE
             for item in items:
                 kwargs = {"Bucket": bucket, "Key": probe_key, "ExpectedBucketOwner": DEPLOYMENT_ACCOUNT_ID}
                 if item.get("VersionId"):
                     kwargs["VersionId"] = item["VersionId"]
                 s3.delete_object(**kwargs)
-        return not _probe_versions(s3, bucket, probe_key)
+        return REMOVAL_LEFT if _probe_versions(s3, bucket, probe_key) else REMOVAL_DONE
     except ClientError as error:
-        logger.warning(f"The test object could not be removed ({_error_code(error) or type(error).__name__})")
-        return False
+        code = _error_code(error) or type(error).__name__
+        if listed:
+            logger.warning(f"The test object could not be removed ({code})")
+            return REMOVAL_LEFT
+        logger.warning(f"The test object's versions could not be listed for its removal ({code})")
+        return REMOVAL_UNLISTED
+
+
+def probe_after_removal(entry: Optional[Dict[str, str]], written: bool, removal: str) -> Optional[Dict[str, str]]:
+    """The probe check once the run removed a key it wrote or tried to write (`written`: Amazon S3 accepted the
+    write). A key is left when the removal listed a version it could not remove, or when an accepted write could
+    not be listed for its removal. A key left fails the check: with PROBE_REMOVE when every probe step passed,
+    else with the first failure's reason followed by PROBE_LEFT. Otherwise the check keeps its first failure,
+    so a refused write is reported as such even when the removal's listing is refused too."""
+    if removal != REMOVAL_LEFT and not (written and removal != REMOVAL_DONE):
+        return entry
+    if entry is None or entry["result"] == PASS or entry["reason"] == PROBE_REMOVE:
+        return _entry(CHECK_PROBE, FAIL, PROBE_REMOVE)
+    if entry["reason"].endswith(PROBE_LEFT):
+        return entry
+    return _entry(CHECK_PROBE, FAIL, f"{entry['reason']}. {PROBE_LEFT}")
 
 
 def _outside_prefix(prefix: str) -> str:
@@ -714,11 +757,12 @@ def run_checks(row: Dict[str, Any], run_id: str, members: List[Dict[str, Any]],
 
     may_write = all(results[check]["result"] == PASS for check in (CHECK_OWNER, CHECK_LAYOUT, CHECK_LOCATION))
     probe_attempted = False
+    probe_written = False
     canary_attempted = False
     try:
         if may_write:
             probe_attempted = True
-            results[CHECK_PROBE] = write_probe(s3, bucket, probe_key)
+            results[CHECK_PROBE], probe_written = write_probe(s3, bucket, probe_key)
         else:
             results[CHECK_PROBE] = _entry(CHECK_PROBE, FAIL, NOT_RUN)
         probe_present = results[CHECK_PROBE]["result"] == PASS
@@ -737,11 +781,19 @@ def run_checks(row: Dict[str, Any], run_id: str, members: List[Dict[str, Any]],
         else:
             results[CHECK_EVENTS] = _entry(CHECK_EVENTS, FAIL, EVENTS_TIMEOUT)
     finally:
-        if probe_attempted and not remove_probe(s3, bucket, probe_key):
-            results[CHECK_PROBE] = _entry(CHECK_PROBE, FAIL, PROBE_REMOVE)
+        # A refused write keeps its own reason when the removal cannot list the key either (nothing was written);
+        # a written key the removal leaves behind is named after the first failure (`probe_after_removal`).
+        removals = []
+        if probe_attempted:
+            removals.append((probe_written, remove_probe(s3, bucket, probe_key)))
         # The canary's key exists only when its write was allowed (the check failed); remove it either way.
-        if canary_attempted and not remove_probe(s3, bucket, canary_key):
-            results[CHECK_PROBE] = _entry(CHECK_PROBE, FAIL, PROBE_REMOVE)
+        if canary_attempted:
+            canary_written = (results.get(CHECK_CANARY) or {}).get("reason") == CANARY_WRITE_FAIL
+            removals.append((canary_written, remove_probe(s3, bucket, canary_key)))
+        for written, removal in removals:
+            checked = probe_after_removal(results.get(CHECK_PROBE), written, removal)
+            if checked is not None:
+                results[CHECK_PROBE] = checked
 
     results[CHECK_CORS] = check_cors(s3, bucket)
     results[CHECK_ACCESS_LOGGING] = check_access_logging(s3, bucket)
