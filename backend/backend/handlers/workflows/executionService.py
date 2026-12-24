@@ -2693,6 +2693,10 @@ DETAIL_METADATA_COLLECTIONS = (
 # very large group is processed in bounded passes: the response flags moreRemaining=true and the
 # caller re-invokes to continue (no silent partial abort, and no 15-min Lambda timeout at scale).
 MAX_GROUP_ABORT_PER_REQUEST = 200
+# Time bound on the same pass. About 0.15 s per member put 200 members past API Gateway's 29 second
+# limit (a 504 although the abort completed), so the pass also stops after this many seconds and answers
+# moreRemaining=true with what it aborted so far.
+GROUP_ABORT_TIME_BUDGET_SECONDS = 18.0
 
 
 def _query_all(table_name, key_condition):
@@ -7028,6 +7032,7 @@ def abort_group(event, group_id):
     (annotated with its `executionId`) are collected into top-level arrays of the same names, each
     present only when non-empty, so a group abort reports what it left running exactly as a single
     abort does."""
+    started_at = time.monotonic()
     executions = _executions_in_group(group_id)
     if not executions:
         return validation_error(status_code=404, body={"message": "No executions found for group"}, event=event)
@@ -7056,7 +7061,8 @@ def abort_group(event, group_id):
         # Bound the number of (expensive, multi-round-trip) aborts per request. Once the cap is hit,
         # stop and signal moreRemaining so the caller re-invokes to continue — rather than risk a
         # 15-min Lambda timeout mid-group with no way to resume.
-        if aborted_this_pass >= MAX_GROUP_ABORT_PER_REQUEST:
+        if (aborted_this_pass >= MAX_GROUP_ABORT_PER_REQUEST
+                or time.monotonic() - started_at >= GROUP_ABORT_TIME_BUDGET_SECONDS):
             more_remaining = True
             break
         resp = abort_execution(event, execution_id)

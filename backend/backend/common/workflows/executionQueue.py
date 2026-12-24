@@ -32,6 +32,7 @@ The module names no capability, pipeline or add-on. A lane is a plain string cho
 """
 
 import os
+import random
 import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
@@ -85,6 +86,12 @@ QUEUE_FULL_ERROR_CODE = "WORKFLOW_EXECUTION_QUEUE_FULL"
 GROUP_ROW_TTL_SECONDS = 7 * 86400
 VTIME_WIDTH = 12
 MAX_TRANSACTION_RETRIES = 6
+# An enqueue that loses races to concurrent writers (the counter and the fairness group are hot rows)
+# retries with jittered backoff for up to this long. It stays well under the launch Lambda timeout and
+# API Gateway's 29 second limit. Only a lane that really holds maxQueued runs answers "full".
+ENQUEUE_RETRY_BUDGET_SECONDS = 12.0
+ENQUEUE_BACKOFF_BASE_SECONDS = 0.02
+ENQUEUE_BACKOFF_CAP_SECONDS = 0.5
 
 # Test hook: the promoter sleeps this many seconds between claiming a slot and calling StartExecution.
 # A no-op environment variable, set only on a sandbox function to prove the abort race live.
@@ -93,6 +100,15 @@ ENV_PROMOTION_DELAY_SECONDS = "EXECUTION_QUEUE_TEST_PROMOTION_DELAY_SECONDS"
 
 class QueueFull(Exception):
     """The lane already holds ``maxQueued`` runs."""
+
+
+class QueueBusy(Exception):
+    """The lane has room, but concurrent writers won every attempt within the retry budget. Retryable."""
+
+
+# Stable code in the 503 body for a busy (not full) queue.
+QUEUE_BUSY_MESSAGE = "The workflow execution queue is busy. Try again."
+QUEUE_BUSY_ERROR_CODE = "WORKFLOW_EXECUTION_QUEUE_BUSY"
 
 
 @dataclass(frozen=True)
@@ -263,12 +279,14 @@ def try_acquire_slot(table, lane: str, cap: Optional[int], execution_id: str, tt
 
 def enqueue(table, lane: str, group: str, execution_id: str, max_queued: int, payload: dict,
             enqueued_at: str, ttl_seconds: int, now: Optional[int] = None) -> str:
-    """Put a run in the queue and return its sort key. Raises QueueFull at ``max_queued``.
+    """Put a run in the queue and return its sort key. Raises QueueFull at ``max_queued``, QueueBusy when contention outlasts the retry budget.
 
     ``payload`` is stored on the queued row (state machine ARN, input location, workflow ids), so the
     promoter needs no other lookup to start the run."""
     now = int(now if now is not None else time.time())
-    for _ in range(MAX_TRANSACTION_RETRIES):
+    deadline = time.monotonic() + ENQUEUE_RETRY_BUDGET_SECONDS
+    attempt = 0
+    while True:
         counter = get_counter(table, lane)
         group_item = table.get_item(
             Key={PARTITION_KEY: lane, SORT_KEY: group_sort_key(group)}, ConsistentRead=True).get("Item")
@@ -302,11 +320,17 @@ def enqueue(table, lane: str, group: str, execution_id: str, max_queued: int, pa
         if reasons is None:
             return sort_key
         if len(reasons) > 2 and reasons[2] == "ConditionalCheckFailed":
-            raise QueueFull(QUEUE_FULL_MESSAGE)
+            # The counter condition failed: the lane holds maxQueued. Read it again to be sure.
+            if get_counter(table, lane)["queued"] >= max_queued:
+                raise QueueFull(QUEUE_FULL_MESSAGE)
         # The group row moved under us (a concurrent enqueue in the same group) or a transaction
-        # conflicted: read again and retry.
-        time.sleep(0.02)
-    raise QueueFull(QUEUE_FULL_MESSAGE)
+        # conflicted on a hot row: back off with full jitter, read again and retry, within the budget.
+        attempt += 1
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise QueueBusy(QUEUE_BUSY_MESSAGE)
+        ceiling = min(ENQUEUE_BACKOFF_CAP_SECONDS, ENQUEUE_BACKOFF_BASE_SECONDS * (2 ** attempt))
+        time.sleep(min(remaining, random.uniform(0, ceiling)))
 
 
 # --- promote / abort / release -------------------------------------------------------------------------
