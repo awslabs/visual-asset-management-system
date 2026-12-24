@@ -326,7 +326,7 @@ expect(hit).toBe(true);
 
 ## Harness specs: look and feel without a deployment
 
-`transfers.lookandfeel.spec.ts` drives `e2e/harness/transfers.html`, a Vite-served page that mounts the real Transfers panel and engine over an in-memory session server (`src/transfers/testHarness.ts`). It needs no sign-in, deployment or data, so it runs anywhere: `npx playwright test -c playwright.harness.config.ts` (Chromium, Firefox, WebKit; `E2E_SHOT_DIR` saves a screenshot of every state). The main config ignores it. `support/lookAndFeel.ts` holds the shared checks (computed type scale, spacing scale, overflow, overlap, focus, axe) against the numbers of the transfers design spec, which come from the orchestration module. Reuse it for any new surface in the Tailwind lane. The live run against a deployment stays in `transfers.queue.spec.ts`.
+`transfers.lookandfeel.spec.ts` drives `e2e/harness/transfers.html`, a Vite-served page that mounts the real Transfers panel and engine over an in-memory session server (`src/transfers/testHarness.ts`). It needs no sign-in, deployment or data, so it runs anywhere: `npx playwright test -c playwright.harness.config.ts` (Chromium, Firefox, WebKit; `E2E_SHOT_DIR` saves a screenshot of every state). The main config ignores it. `support/lookAndFeel.ts` holds the shared checks (computed type scale, spacing scale, overflow, overlap, focus, axe) against the numbers of the transfers design scales (`TYPE` and `SPACING` in `e2e/support/lookAndFeel.ts`), which come from the orchestration module. Reuse it for any new surface in the Tailwind lane. The live run against a deployment stays in `transfers.queue.spec.ts`.
 
 ## Compliance specs
 
