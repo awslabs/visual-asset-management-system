@@ -174,8 +174,17 @@ def output_error(error: Exception, json_output: bool,
             click.echo(helpful_message, err=True)
 
 
+class NestedCommandError(Exception):
+    """A nested command failure that the caller requested to handle locally."""
+
+    def __init__(self, error_data: Dict[str, Any]):
+        super().__init__(error_data['error'])
+        self.error_type = error_data.get('error_type', 'CommandError')
+
+
 def invoke_nested_command(ctx: click.Context, json_output: bool, command: click.Command,
-                          *, error_fields: Optional[Dict[str, Any]] = None, **params) -> Any:
+                          *, error_fields: Optional[Dict[str, Any]] = None,
+                          raise_on_error: bool = False, **params) -> Any:
     """
     Run another command from inside a command and return its result.
 
@@ -191,6 +200,7 @@ def invoke_nested_command(ctx: click.Context, json_output: bool, command: click.
         json_output: Whether the running command is in JSON mode
         command: The Click command to run
         error_fields: Fields added to a passed-on error document (existing keys are kept)
+        raise_on_error: Raise NestedCommandError instead of printing and exiting on failure
         **params: The nested command's parameters, without json_output
     """
     captured = io.StringIO()
@@ -205,6 +215,8 @@ def invoke_nested_command(ctx: click.Context, json_output: bool, command: click.
                 error_data = None
             if not isinstance(error_data, dict) or 'error' not in error_data:
                 error_data = {"error": f"'{command.name}' failed", "error_type": "CommandError"}
+            if raise_on_error:
+                raise NestedCommandError(error_data) from exit_signal
             for key, value in (error_fields or {}).items():
                 error_data.setdefault(key, value)
             if json_output:
