@@ -233,7 +233,10 @@ export async function expectNoBackgroundSeam(page: Page, shellTestId: string): P
             return "none";
         };
         const shell = document.querySelector(`[data-testid="${id}"]`)!;
-        const y = window.innerHeight - 2;
+        // Sample just above the app's footer bar when there is one: on the real app the last
+        // pixels of the window are the footer, not the page surface.
+        const footer = document.querySelector("footer") as HTMLElement | null;
+        const y = (footer ? footer.getBoundingClientRect().top : window.innerHeight) - 2;
         return {
             shell: paint(shell),
             edge: paint(document.elementFromPoint(window.innerWidth - 8, y)),
