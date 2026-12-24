@@ -157,6 +157,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **3D render step names why it skipped a file** — The SYSTEM GenAI metadata pipeline's 3D render step records a USD file that holds a Gaussian splat, and a COLLADA file over its 2 GiB size limit, as a skipped render with that reason, instead of saying the file could not be read. (PR #3027)
 -   **Isaac Sim connector keeps tokens out of transfer failures** — A transfer failure reported by vamscli before 2.7.1, and the reason the open, import and download actions give for a file that did not download, leave out the Amazon S3 error response, which quotes the session token of an expired-token refusal, and the query string of any URL. (PR #3027, PR #3053)
 -   **Isaac Sim connector DEBUG log keeps tokens out** — The connector's DEBUG log of a vamscli command's output leaves out the Amazon S3 error response and the query string of any URL, as its transfer failure messages do. (PR #3062)
+-   **Workflow write-back survives a dropped connection** — A workflow run's metadata and file write-back is sent again, up to four attempts in all with a short jittered wait, when its call to the metadata service or the file upload function fails on the network connection, as can happen on a deployment with every Lambda function in a VPC. Such a run was recorded FAILED with "The asset metadata write-back failed." and the file kept none of the run's metadata. (issue #2949)
 
 **Other changes:**
 

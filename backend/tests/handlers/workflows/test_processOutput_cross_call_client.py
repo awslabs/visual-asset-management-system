@@ -7,19 +7,27 @@ The file completion and the metadata service were invoked with botocore's defaul
 and retries, so a completion that ran 82 s was sent a second and a third time while the first still
 ran, and the run was recorded FAILED although its files landed. The synchronous client now has a
 read timeout above the invoked functions' 900 s timeout and no automatic retry; only a throttle,
-which Lambda refuses before the function runs, is retried.
+which Lambda refuses before the function runs, and a failed connection (#2949) are sent again, with a
+jittered backoff inside the invocation's time.
 
 TestNoSecondInvokeOnTimeout drives the real botocore client against a local endpoint that accepts
 the request and never answers: with the step's synchronous retry setting the request is sent once,
 where the asynchronous client's setting (the one the cross-calls used) sends it again.
 """
 
+import json
 import socket
 import threading
 
 import pytest
 from botocore.config import Config
-from botocore.exceptions import ClientError, ReadTimeoutError
+from botocore.exceptions import (
+    ClientError,
+    ConnectionClosedError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+    ReadTimeoutError,
+)
 from unittest.mock import MagicMock, patch
 
 import os
@@ -158,7 +166,7 @@ class TestAThrottleIsRetried:
         with patch.object(po, "invoke_client", invoke_client), patch.object(po.time, "sleep"), \
                 pytest.raises(po.CrossCallThrottled):
             po._lambda_file_ingestion({})
-        assert invoke_client.invoke.call_count == po.CROSS_CALL_THROTTLE_ATTEMPTS
+        assert invoke_client.invoke.call_count == po.CROSS_CALL_ATTEMPTS
 
     def test_another_error_is_not_retried(self):
         invoke_client = MagicMock()
@@ -167,3 +175,172 @@ class TestAThrottleIsRetried:
         with patch.object(po, "invoke_client", invoke_client), pytest.raises(ClientError):
             po._lambda_file_ingestion({})
         invoke_client.invoke.assert_called_once()
+
+
+# The failures #2949 saw (a pooled connection closed before any response, over the Lambda interface
+# endpoint) and the two that come before delivery; each fails the call at once on the base code.
+CONNECTION_FAILURES = [
+    pytest.param(lambda: ConnectionClosedError(endpoint_url="https://lambda"), id="connection-closed"),
+    pytest.param(lambda: EndpointConnectionError(endpoint_url="https://lambda"), id="endpoint-connection"),
+    pytest.param(lambda: ConnectTimeoutError(endpoint_url="https://lambda"), id="connect-timeout"),
+]
+
+
+class _Context:
+    """A Lambda context whose remaining time is fixed."""
+
+    def __init__(self, remaining_ms):
+        self.remaining_ms = remaining_ms
+
+    def get_remaining_time_in_millis(self):
+        return self.remaining_ms
+
+
+def _ok_answer():
+    return {"Payload": MagicMock(read=MagicMock(return_value=json.dumps(
+        {"statusCode": 200, "body": json.dumps({"message": "ok"})}).encode("utf-8")))}
+
+
+@pytest.mark.unit
+class TestAConnectionFailureIsRetried:
+    """#2949: a closed connection failed the metadata write-back at once ("The asset metadata write-back
+    failed."). Both callees answer a repeat safely (the metadata write is idempotent, the file completion
+    runs once per upload id), so a connection failure is sent again like a throttle."""
+
+    @pytest.mark.parametrize("failure", CONNECTION_FAILURES)
+    @pytest.mark.parametrize("call", ["_lambda_metadata_service", "_lambda_file_ingestion"])
+    def test_the_call_is_sent_again_after_a_connection_failure(self, failure, call):
+        invoke_client = MagicMock()
+        invoke_client.invoke.side_effect = [failure(), {"Payload": "ok"}]
+        with patch.object(po, "invoke_client", invoke_client), patch.object(po.time, "sleep"):
+            assert getattr(po, call)({"a": 1}) == {"Payload": "ok"}
+        assert invoke_client.invoke.call_count == 2
+        first, second = invoke_client.invoke.call_args_list
+        assert first.kwargs == second.kwargs
+
+    def test_the_metadata_write_back_lands_after_a_closed_connection(self):
+        invoke_client = MagicMock()
+        invoke_client.invoke.side_effect = [
+            ConnectionClosedError(endpoint_url="https://lambda"), _ok_answer()]
+        content = json.dumps({"metadata": [{"metadataKey": "genai_title", "metadataValue": "A pump"}]})
+        with patch.object(po, "invoke_client", invoke_client), patch.object(po.time, "sleep"), \
+                patch.object(po.s3c, "get_object", return_value={"Body": MagicMock(
+                    read=MagicMock(return_value=content.encode("utf-8")))}):
+            applied = po.process_metadata_file(
+                bucket_name="run-bucket", s3_key="pipelines/p/j/output/E1/metadata/pump.png.metadata.json",
+                metadata_path_key="pipelines/p/j/output/E1/metadata/", database_id="db1",
+                asset_id="asset1", file_path="pump.png", metadata_type="metadata", request_context={},
+                workflow_execution_id="E1")
+        assert applied == [{"metadataKey": "genai_title", "metadataValue": "A pump"}]
+        assert invoke_client.invoke.call_count == 2
+
+    @pytest.mark.parametrize("failure", CONNECTION_FAILURES)
+    def test_attempts_stop_at_the_cap_and_the_last_failure_is_raised(self, failure):
+        invoke_client = MagicMock()
+        invoke_client.invoke.side_effect = lambda **kwargs: (_ for _ in ()).throw(failure())
+        with patch.object(po, "invoke_client", invoke_client), patch.object(po.time, "sleep") as sleep, \
+                pytest.raises(type(failure())):
+            po._lambda_metadata_service({})
+        assert invoke_client.invoke.call_count == po.CROSS_CALL_ATTEMPTS == 4
+        assert sleep.call_count == po.CROSS_CALL_ATTEMPTS - 1
+
+    def test_a_connection_failure_on_every_attempt_fails_the_write_back(self):
+        invoke_client = MagicMock()
+        invoke_client.invoke.side_effect = ConnectionClosedError(endpoint_url="https://lambda")
+        content = json.dumps({"metadata": [{"metadataKey": "k", "metadataValue": "v"}]})
+        with patch.object(po, "invoke_client", invoke_client), patch.object(po.time, "sleep"), \
+                patch.object(po.s3c, "get_object", return_value={"Body": MagicMock(
+                    read=MagicMock(return_value=content.encode("utf-8")))}):
+            applied = po.process_metadata_file(
+                bucket_name="b", s3_key="m/f.metadata.json", metadata_path_key="m/", database_id="db1",
+                asset_id="asset1", file_path="f", metadata_type="metadata", request_context={})
+        assert applied is None
+        assert invoke_client.invoke.call_count == po.CROSS_CALL_ATTEMPTS
+
+    @pytest.mark.parametrize("error", [
+        pytest.param(lambda: ReadTimeoutError(endpoint_url="https://lambda"), id="read-timeout"),
+        pytest.param(lambda: ClientError({"Error": {"Code": "ServiceException", "Message": "x"}}, "Invoke"),
+                     id="lambda-service-error"),
+        pytest.param(lambda: ClientError({"Error": {"Code": "ResourceNotFoundException", "Message": "x"}},
+                                         "Invoke"), id="function-not-found"),
+    ])
+    def test_a_non_transient_error_is_not_retried(self, error):
+        invoke_client = MagicMock()
+        invoke_client.invoke.side_effect = error()
+        with patch.object(po, "invoke_client", invoke_client), patch.object(po.time, "sleep") as sleep, \
+                pytest.raises(type(error())):
+            po._lambda_metadata_service({})
+        invoke_client.invoke.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_a_function_error_is_returned_once_and_not_repeated(self):
+        # The callee ran and raised: Lambda answers 200 with FunctionError, which is an answer.
+        answer = {"FunctionError": "Unhandled", "Payload": "boom"}
+        invoke_client = MagicMock()
+        invoke_client.invoke.return_value = answer
+        with patch.object(po, "invoke_client", invoke_client), patch.object(po.time, "sleep") as sleep:
+            assert po._lambda_metadata_service({}) is answer
+        invoke_client.invoke.assert_called_once()
+        sleep.assert_not_called()
+
+
+@pytest.mark.unit
+class TestTheRetryBackoff:
+    def _record_sleeps(self, failure, uniform):
+        invoke_client = MagicMock()
+        invoke_client.invoke.side_effect = lambda **kwargs: (_ for _ in ()).throw(failure())
+        with patch.object(po, "invoke_client", invoke_client), \
+                patch.object(po.time, "sleep") as sleep, patch.object(po, "_uniform", side_effect=uniform), \
+                pytest.raises(Exception):
+            po._lambda_metadata_service({})
+        return [c.args[0] for c in sleep.call_args_list]
+
+    def test_each_wait_is_jittered_within_the_upper_half_of_its_doubling_ceiling(self):
+        low = self._record_sleeps(lambda: ConnectionClosedError(endpoint_url="x"), lambda a, b: a)
+        high = self._record_sleeps(lambda: ConnectionClosedError(endpoint_url="x"), lambda a, b: b)
+        assert low == [0.5, 1.0, 2.0]
+        assert high == [1.0, 2.0, 4.0]
+
+    def test_a_throttle_uses_the_same_jittered_backoff(self):
+        def throttle():
+            return ClientError({"Error": {"Code": "TooManyRequestsException", "Message": "x"}}, "Invoke")
+        assert self._record_sleeps(throttle, lambda a, b: b) == [1.0, 2.0, 4.0]
+
+    def test_the_jitter_draws_from_the_range(self):
+        with patch.object(po, "_uniform", wraps=po._uniform) as uniform:
+            delay = po._cross_call_delay(2)
+        uniform.assert_called_once_with(0, 2.0)
+        assert 2.0 <= delay <= 4.0
+
+
+@pytest.mark.unit
+class TestTheRetryKeepsTheInvocationsTimeBudget:
+    def _run(self, failure, remaining_ms):
+        invoke_client = MagicMock()
+        invoke_client.invoke.side_effect = failure
+        with patch.object(po, "invoke_client", invoke_client), patch.object(po.time, "sleep") as sleep, \
+                patch.object(po, "_invocation_context", _Context(remaining_ms)):
+            try:
+                result = po._lambda_metadata_service({})
+            except Exception as e:  # noqa: BLE001 - the raised type is what the tests assert
+                result = e
+        return result, invoke_client.invoke.call_count, sleep.call_count
+
+    def test_no_retry_once_a_wait_would_reach_the_safety_margin(self):
+        # 60.5 s left: the first wait (up to 1 s) would leave less than the 60 s safety margin.
+        result, calls, sleeps = self._run(ConnectionClosedError(endpoint_url="x"),
+                                          po.loc.INVOCATION_SAFETY_MARGIN_MS + 500)
+        assert isinstance(result, ConnectionClosedError)
+        assert (calls, sleeps) == (1, 0)
+
+    def test_a_throttle_out_of_time_goes_to_the_workflow_retrier(self):
+        throttle = ClientError({"Error": {"Code": "TooManyRequestsException", "Message": "x"}}, "Invoke")
+        result, calls, sleeps = self._run(throttle, po.loc.INVOCATION_SAFETY_MARGIN_MS + 500)
+        assert isinstance(result, po.CrossCallThrottled)
+        assert (calls, sleeps) == (1, 0)
+
+    def test_with_time_left_the_retry_runs(self):
+        result, calls, sleeps = self._run(
+            [ConnectionClosedError(endpoint_url="x"), {"Payload": "ok"}], 10 * 60 * 1000)
+        assert result == {"Payload": "ok"}
+        assert (calls, sleeps) == (2, 1)
