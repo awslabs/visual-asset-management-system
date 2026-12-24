@@ -856,8 +856,9 @@ export const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES: Record<string, string> = {
     p3: "NVIDIA V100, 16 GB",
 };
 
-// The partitions in which checkGpuInstanceTypeOfferings() refuses a list that names no type the Region offers.
-// In the commercial partition such a list is used as given, with a warning.
+// The partitions in which checkGpuInstanceTypeOfferings() refuses a list that names no type the Region offers
+// and keeps a partly offered list as given. In the commercial partition the first is used as given and the
+// second loses its unoffered types, each with a warning.
 const RESTRICTED_GPU_PARTITIONS: readonly string[] = ["aws-us-gov", "aws-eusc"];
 
 // The GPU instance families (a type name's part before the dot) AWS offers in each Region, for
@@ -1957,9 +1958,12 @@ function joinAnd(items: readonly string[]): string {
  * Checks each GPU instance type list that becomes a compute environment (GPU_INSTANCE_TYPE_LISTS, when its
  * switches are on) against the GPU families the deployment Region offers (GPU_FAMILIES_OFFERED_BY_REGION; a
  * Region not listed there is not checked). A list that names no type the Region offers is an error, because
- * AWS Batch could never start its jobs there; every such list is reported in one error. Warnings: a list that
- * also names types the Region does not offer (it is used as given, because AWS may offer them by now), and a
- * model tier's list that names only families other than those the tier is sized for. The Gaussian splat
+ * AWS Batch could never start its jobs there; every such list is reported in one error. In the commercial
+ * partition such a list is used as given, with a warning, because AWS may offer the types there by now. A list
+ * that also names types the Region does not offer is a warning; in the commercial partition its compute
+ * environment leaves those types out (one warning per type), and in the restricted partitions the list is used
+ * as given. A model tier's list that names only families other than those the tier is sized for is a
+ * warning. The Gaussian splat
  * toolbox, which has no list key, is refused where the Region offers none of its types, and each type its
  * compute environment leaves out is a warning. Keyed on the resolved Region, not on app.govCloud.enabled, and
  * run before the pipelines' token and instance-list checks, so an operator is told first that a tier cannot
@@ -2045,7 +2049,20 @@ export function checkGpuInstanceTypeOfferings(config: {
             }
             continue;
         }
-        if (unoffered.length > 0) {
+        if (unoffered.length > 0 && !RESTRICTED_GPU_PARTITIONS.includes(partition)) {
+            // In the commercial partition the compute environment leaves out the types the table does not show
+            // for the Region: one of them would make the whole environment INVALID at its first job, and the
+            // list still names a type the Region offers. A stale table can cost only a newly offered type.
+            at(entry.block).instanceTypes = listed;
+            for (const type of unoffered) {
+                console.warn(
+                    `Configuration Warning: ${block}.instanceTypes names ${type}, which ${where} does not ` +
+                        `offer, so its compute environment leaves it out. AWS Batch sets a compute environment ` +
+                        `that lists a type its Region does not offer to INVALID, and then it starts no job on ` +
+                        `any of its types.`
+                );
+            }
+        } else if (unoffered.length > 0) {
             console.warn(
                 `Configuration Warning: ${block}.instanceTypes names ${unoffered.join(
                     ", "

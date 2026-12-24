@@ -1924,6 +1924,16 @@ const CORE_RULES: Rule[] = [
                             )}), or set ${enabledPath} to false.`
                         );
                     }
+                    if (!o.restricted) {
+                        // config.ts prints one warning per type it leaves out; this rule names them together.
+                        return (
+                            `${block}.instanceTypes names ${o.unoffered.join(", ")}, which ${
+                                o.where
+                            } does not offer, so its compute environment leaves them out. AWS Batch sets a ` +
+                            `compute environment that lists a type its Region does not offer to INVALID, and ` +
+                            `then it starts no job on any of its types.`
+                        );
+                    }
                     return (
                         `${block}.instanceTypes names ${o.unoffered.join(", ")}, which ${
                             o.where

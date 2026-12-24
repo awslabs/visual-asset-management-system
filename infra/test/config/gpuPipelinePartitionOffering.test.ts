@@ -406,6 +406,12 @@ const untestedWarning = (block: string, listed: string[], families: string) =>
     `the ${families} GPU families this model tier is sized for. VAMS has not run the tier on them: check ` +
     `that each carries the GPU count and memory the tier needs, and evaluate the tier in a ` +
     `non-production deployment.`;
+/** A commercial Region's warning for one configured type its compute environment leaves out. */
+const droppedWarning = (block: string, type: string, region: string) =>
+    `Configuration Warning: app.pipelines.${block}.instanceTypes names ${type}, which ${where(
+        region
+    )} does not offer, so its compute environment leaves it out. AWS Batch sets a compute environment ` +
+    `that lists a type its Region does not offer to INVALID, and then it starts no job on any of its types.`;
 const unofferedWarning = (block: string, unoffered: string[], region: string) =>
     `Configuration Warning: app.pipelines.${block}.instanceTypes names ${unoffered.join(
         ", "
@@ -473,9 +479,46 @@ describe("getConfig() checks GPU instance type lists against the Region's offeri
     test.each(TIERS.map(([pipeline, tier]) => [pipeline, tier] as const))(
         "%s.%s with its shipped list deploys in us-east-1, which offers every family it names",
         (pipeline, tier) => {
-            const run = loadConfig("us-east-1", (c) => enableTier(c, pipeline, tier, "us-east-1"));
-            expect(run).not.toThrow(/names no type|sized for there/);
+            const config = loadConfig("us-east-1", (c) => {
+                c.app.useGlobalVpc.enabled = true;
+                enableTier(c, pipeline, tier, "us-east-1");
+            })();
             expect(gpuWarnings()).toEqual([]);
+            // The Region offers every type the list names, so the list is used as given.
+            const [group, model] = tier.split(".");
+            expect((config.app.pipelines as any)[pipeline][group][model].instanceTypes).toEqual(
+                listOf("us-east-1", pipeline, tier)
+            );
+        }
+    );
+
+    test.each(
+        TIERS.filter(([pipeline, tier]) => {
+            const list = listOf("eu-west-1", pipeline, tier);
+            const kept = list.filter((t) =>
+                OFFERED_BY_REGION["eu-west-1"].includes(t.split(".")[0])
+            );
+            return kept.length > 0 && kept.length < list.length;
+        }).map(([pipeline, tier]) => [pipeline, tier] as const)
+    )(
+        "%s.%s with its shipped list in eu-west-1, which lacks some of its types, loses those types",
+        (pipeline, tier) => {
+            const list = listOf("eu-west-1", pipeline, tier);
+            const offeredHere = (t: string) =>
+                OFFERED_BY_REGION["eu-west-1"].includes(t.split(".")[0]);
+            const config = loadConfig("eu-west-1", (c) => {
+                c.app.useGlobalVpc.enabled = true;
+                enableTier(c, pipeline, tier, "eu-west-1");
+            })();
+            const [group, model] = tier.split(".");
+            expect((config.app.pipelines as any)[pipeline][group][model].instanceTypes).toEqual(
+                list.filter(offeredHere)
+            );
+            expect(gpuWarnings().filter((m) => m.includes("leaves it out"))).toEqual(
+                list
+                    .filter((t) => !offeredHere(t))
+                    .map((t) => droppedWarning(`${pipeline}.${tier}`, t, "eu-west-1"))
+            );
         }
     );
 
@@ -1055,34 +1098,60 @@ describe("VAMS's default GPU lists in commercial Regions", () => {
         );
     });
 
-    test("a list the config names is used as given in eu-west-1, with #3081's warning", () => {
+    test("a configured list in eu-west-1 loses the types the Region does not offer, one warning per type", () => {
         const shipped = (commercialTemplate as any).app.pipelines.useIsaacLabTraining.instanceTypes;
         const config = loadConfig("eu-west-1", (c) => {
             isaacOnWithoutList(c);
             c.app.pipelines.useIsaacLabTraining.instanceTypes = [...shipped];
         })();
-        expect(config.app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(shipped);
-        expect(gpuWarnings()).toEqual([
-            unofferedWarning(
-                "useIsaacLabTraining",
-                shipped.filter((t: string) => !t.startsWith("g5.")),
-                "eu-west-1"
-            ),
+        expect(config.app.pipelines.useIsaacLabTraining.instanceTypes).toEqual([
+            "g5.4xlarge",
+            "g5.8xlarge",
+            "g5.16xlarge",
         ]);
+        expect(gpuWarnings()).toEqual(
+            shipped
+                .filter((t: string) => !t.startsWith("g5."))
+                .map((t: string) => droppedWarning("useIsaacLabTraining", t, "eu-west-1"))
+        );
         expect(defaultWarnings()).toEqual([]);
     });
 
-    test("a config list naming a type the table does not show for the Region keeps it, with a warning", () => {
+    test("a configured type the table does not show for the Region is left out while the list names an offered one", () => {
         const config = loadConfig("eu-west-1", (c) => {
             isaacOnWithoutList(c);
             c.app.pipelines.useIsaacLabTraining.instanceTypes = ["g5.4xlarge", "g6.4xlarge"];
         })();
+        expect(config.app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(["g5.4xlarge"]);
+        expect(gpuWarnings()).toEqual([
+            droppedWarning("useIsaacLabTraining", "g6.4xlarge", "eu-west-1"),
+        ]);
+    });
+
+    test("a configured list in us-east-1, which offers every type it names, is used as given", () => {
+        const shipped = (commercialTemplate as any).app.pipelines.useIsaacLabTraining.instanceTypes;
+        const config = loadConfig("us-east-1", (c) => {
+            isaacOnWithoutList(c);
+            c.app.pipelines.useIsaacLabTraining.instanceTypes = [...shipped];
+        })();
+        expect(config.app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(shipped);
+        expect(gpuWarnings()).toEqual([]);
+    });
+
+    test("GovCloud keeps a partly offered configured list as given, with #3081's warning", () => {
+        const config = loadConfig("us-gov-west-1", (c) => {
+            Object.assign(c.app.pipelines.useIsaacLabTraining, {
+                enabled: true,
+                acceptNvidiaEula: true,
+                instanceTypes: ["g6.4xlarge", "g5.4xlarge"],
+            });
+        })();
         expect(config.app.pipelines.useIsaacLabTraining.instanceTypes).toEqual([
-            "g5.4xlarge",
             "g6.4xlarge",
+            "g5.4xlarge",
         ]);
         expect(gpuWarnings()).toEqual([
-            unofferedWarning("useIsaacLabTraining", ["g6.4xlarge"], "eu-west-1"),
+            unofferedWarning("useIsaacLabTraining", ["g5.4xlarge"], "us-gov-west-1"),
         ]);
     });
 
@@ -1163,6 +1232,28 @@ describe("VAMS's default GPU lists in commercial Regions", () => {
         const fired = evaluateRules(cfg).filter((r) => r.id.startsWith("gpu-"));
         expect(fired.map((r) => [r.id, r.severity, r.message])).toEqual([
             ["gpu-instance-types-partly-offered-useIsaacLabTraining", "warning", NOT_IN_TABLE],
+        ]);
+    });
+
+    test("the ConfigBuilder says a commercial list's unoffered types are left out", () => {
+        const cfg = makeDefaultConfig("commercial");
+        cfg.env.region = "eu-west-1";
+        Object.assign(cfg.app.pipelines.useIsaacLabTraining, {
+            enabled: true,
+            acceptNvidiaEula: true,
+            instanceTypes: ["g5.4xlarge", "g6.4xlarge", "g6e.2xlarge"],
+        });
+        const fired = evaluateRules(cfg).filter((r) => r.id.startsWith("gpu-"));
+        expect(fired.map((r) => [r.id, r.severity, r.message])).toEqual([
+            [
+                "gpu-instance-types-partly-offered-useIsaacLabTraining",
+                "warning",
+                `app.pipelines.useIsaacLabTraining.instanceTypes names g6.4xlarge, g6e.2xlarge, which ${where(
+                    "eu-west-1"
+                )} does not offer, so its compute environment leaves them out. AWS Batch sets a compute ` +
+                    "environment that lists a type its Region does not offer to INVALID, and then it starts no " +
+                    "job on any of its types.",
+            ],
         ]);
     });
 });
