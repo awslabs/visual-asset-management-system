@@ -1385,9 +1385,8 @@ def search_assets(
     - metadata_query: `key:value`, e.g. 'product:Training'. Do NOT write 'MD_.product'.
     - geo_search: `point` ({lat, lon, radiusMeters}), `bbox` ({topLeft, bottomRight}) or `geoJson`,
       plus optional `relation` (intersects, within, contains, disjoint).
-    - size / from_offset: one page of hits; advance from_offset to page.
-    - sort_field / sort_desc: an index field (get_search_fields() lists them), e.g.
-      "date_asset_version_createdate" for the newest.
+    - size / from_offset: one page of hits; advance from_offset.
+    - sort_field / sort_desc: an index field (see get_search_fields()), e.g. "date_asset_version_createdate".
 
     Returns `total`, `returned` and `results`. `total_is_lower_bound` true: the count is at least
     `total`; report `total_display` (e.g. "120+"). Without OpenSearch (NOOPENSEARCH) it errors;
@@ -1615,8 +1614,8 @@ def list_workflow_executions(
     `filterStartDate` is the applied window (90 days by default); widen it with filter_start_date
     (UTC "YYYY-MM-DDTHH:MM:SSZ"). Filters, SKIPPED rows and system runs: as on list_executions.
 
-    `warnings` means the page WITHHELD rows and the result is `truncated`: do not report a count or
-    conclude a run does not exist. Also pass `NextToken` as `starting_token`."""
+    `warnings` (rows WITHHELD) or `truncated`: report no count and do not conclude a run is absent.
+    Pass `NextToken` as `starting_token`."""
     extra = {
         key: value
         for key, value in (
@@ -1902,9 +1901,9 @@ def list_workflow_triggers(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Use to see what launches a workflow automatically and whether each trigger is enabled. Each
-    `triggerType` is the trigger KEY ('fileUpload', or 'type#triggerId' for an extra one) that the
-    get, set and delete tools take.
+    """Use to see what launches a workflow and whether each trigger is enabled. Each
+    `triggerType` is the trigger KEY ('fileUpload', 'uploadSession', or 'type#triggerId' for an extra one) that
+    get, set and delete take.
     `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_workflow_triggers(database_id, workflow_id, params=params),
@@ -2193,9 +2192,8 @@ def get_execution_logs(
 
     Full mode returns at most `limit` events (default 100, cap 1000) and a `nextToken` if more
     remain: pass it back with the SAME mode, pipeline_execution_id, limit and filter_pattern; it
-    continues only the `events` list. "No
-    error in the logs" from a page that returned a token is wrong. `filter_pattern` is a
-    literal substring; `start_time` / `end_time` are epoch MILLISECONDS.
+    continues only the `events` list; a page with a token is not all the logs.
+    `filter_pattern` is a literal substring; `start_time` / `end_time` are epoch MILLISECONDS.
 
     Without a step the first call also returns `sfnHistoryEvents`; with one, `logSources` gives each
     source's `status` ("error": cause in `warnings`; "unscoped", empty: unresolved)."""
@@ -3305,11 +3303,13 @@ if CONFIG.enable_writes:
     def set_workflow_trigger(
         database_id: str, workflow_id: str, trigger_type: str, body: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Use to create or replace a workflow trigger (PUT-idempotent). `trigger_type` is the trigger KEY:
-        the bare type for the first trigger of a type, 'type#triggerId' for another (a NEW id creates
-        one). `body` takes enabled, inputFileFilters, excludeAssetCapabilities ([] clears). Refused with
-        400: a match-everything exclude, an archived workflow, an extra trigger under perAsset, or one
-        with the same defaultTemplateIds. A system workflow (isSystem) changes only {"enabled"}."""
+        """Use to create or replace a workflow trigger. `trigger_type` is the KEY: fileUpload or uploadSession
+        (bare for the first of a type), or 'type#triggerId' (a NEW id adds one). `body`: enabled,
+        inputFileFilters, defaultTemplateIds, excludeAssetCapabilities ([] clears); uploadSession adds
+        fileMatchMode, outcome, assetNamePattern, minFiles, maxFiles, minTotalBytes, maxTotalBytes
+        (replaced as a whole). Relay `warnings`. 400: a match-everything exclude, an archived workflow,
+        an extra trigger under perAsset, the same defaultTemplateIds. System workflow (isSystem): only
+        {"enabled"}."""
         return CLIENT.unwrap_message(CLIENT.api.set_workflow_trigger(database_id, workflow_id, trigger_type, body))
 
     @mcp.tool(title="Run workflow", annotations=COMPUTE)

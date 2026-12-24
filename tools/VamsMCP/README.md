@@ -511,6 +511,15 @@ several triggers of one type, and a trigger absent from a truncated result may
 simply be past the bound. `get_workflow` embeds the same triggers unpaged, so use
 that for a workflow whose trigger set is small.
 
+`set_workflow_trigger` creates or replaces a `fileUpload` or an `uploadSession`
+trigger. An `uploadSession` trigger starts the workflow once when an upload
+session completes, with the files that landed. Besides the `fileUpload` fields
+it takes `fileMatchMode` (`any` or `all`), `outcome` (`any`, `completed` or
+`completedWithSkips`), `assetNamePattern`, `minFiles`, `maxFiles`,
+`minTotalBytes` and `maxTotalBytes`. A save replaces these as a whole, so resend
+the ones to keep. The tool returns the API's `warnings`, which say when an
+enabled `fileUpload` trigger would run the same files twice.
+
 `page_execution_detail_metadata` reads one metadata collection of the detail view
 past the bound `get_execution_details` applies — use it when that response names
 a metadata collection in `truncatedCollections`.
