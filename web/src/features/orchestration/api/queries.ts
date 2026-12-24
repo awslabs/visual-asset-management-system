@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
     useQuery,
+    useQueries,
     useInfiniteQuery,
     useMutation,
     useQueryClient,
@@ -362,6 +363,47 @@ export function useTemplate(databaseId: string, pipelineId: string, templateId: 
             ),
         enabled: !!databaseId && !!pipelineId && !!templateId,
     });
+}
+
+/**
+ * The `overrides` of every template of each target pipeline, keyed `databaseId:pipelineId`, read from the
+ * same query keys the template list and `usePrefetchPipelineTemplates` use (so no extra request). A
+ * pipeline whose list has not loaded yet is absent from the result: its step then resolves against the
+ * pipeline's own rules, as before. A pipeline whose list failed to load is `null`, so a caller can tell "could
+ * not be read" from "not read yet". Templates without overrides contribute an empty object, which reads as
+ * "the pipeline's own list".
+ */
+export function usePipelineTemplateOverrides(
+    targets: Array<{ databaseId: string; pipelineId: string }>
+): Record<string, Array<Record<string, any>> | null> {
+    const results = useQueries({
+        queries: targets.map(({ databaseId, pipelineId }) => ({
+            queryKey: qk.templates(databaseId, pipelineId),
+            queryFn: () =>
+                callService<Template[]>(() =>
+                    pipelineService.listTemplates(databaseId, pipelineId)
+                ),
+            enabled: !!databaseId && !!pipelineId,
+            // The wizard prefetch's freshness, so a window focus does not read every list again.
+            staleTime: WIZARD_SESSION_STALE_TIME,
+        })),
+    });
+    const signature = JSON.stringify(results.map((r) => [r.dataUpdatedAt, r.isError]));
+    return useMemo(() => {
+        const byPipeline: Record<string, Array<Record<string, any>> | null> = {};
+        targets.forEach(({ databaseId, pipelineId }, index) => {
+            const templates = results[index]?.data;
+            if (!Array.isArray(templates)) {
+                if (results[index]?.isError) byPipeline[`${databaseId}:${pipelineId}`] = null;
+                return;
+            }
+            byPipeline[`${databaseId}:${pipelineId}`] = templates.map(
+                (template) => template.overrides || {}
+            );
+        });
+        return byPipeline;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [signature, JSON.stringify(targets.map((t) => [t.databaseId, t.pipelineId]))]);
 }
 
 /**
