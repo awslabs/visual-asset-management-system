@@ -1584,7 +1584,7 @@ AUDIT_PRE_TIMEOUT_MARGIN_MS = 750
 # undelivered in the function's own log.
 AUTHORIZER_AUDIT_DEADLINE_SECONDS = 2.0
 # The time a flush leaves before the function's timeout to write the auditFallback lines and the
-# AuditWriteFailures metric of the records it could not confirm. A flush waits at most
+# AuditWriteUnconfirmed metric of the records it could not confirm. A flush waits at most
 # min(AUDIT_FLUSH_DEADLINE_SECONDS, remaining time - this reserve), so a pre-timeout flush that meets
 # a slow write still reports what it lost before the runtime ends the invocation.
 AUDIT_FALLBACK_RESERVE_MS = 250
