@@ -943,9 +943,7 @@ def list_databases(
     """Use to find databases (most asset tools need a databaseId). Rows: databaseId, description,
     assetCount, defaultBucketId. include_deleted=True: ONLY deleted ones.
 
-    `truncated`: pass `NextToken` as `starting_token`.
-    Never report a count, or conclude something does not exist, from a truncated
-    result."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_databases(show_deleted=include_deleted, params=params),
         max_items=max_items,
@@ -998,9 +996,7 @@ def list_assets(
     search_assets). Rows: databaseId, assetId, assetName, description, tags, status.
     include_archived adds archived assets.
 
-    `truncated`: pass
-    `NextToken` as `starting_token`. Do not report an asset count, or
-    conclude an asset does not exist, from a truncated result."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     endpoint = route_path(API_DATABASE_ASSETS, databaseId=database_id) if database_id else API_ASSETS
 
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -1032,9 +1028,8 @@ def list_asset_files(
     """Use to see an asset's files and folders. Rows: fileName, relativePath (the file_key other tools
     take), isFolder, size, versionId, isArchived.
 
-    `truncated`: pass
-    `NextToken` as `starting_token`. Never report a file count, or answer "file X is not
-    in this asset", from a truncated result; use search_files() to test for one file.
+    `truncated`: pass `NextToken` as `starting_token`; report no count and no "file X is absent"
+    (test one file with search_files()).
     include_archived also finds an ARCHIVED asset, whose files are all archived."""
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         if include_archived:
@@ -1150,8 +1145,7 @@ def list_asset_versions(
 ) -> results.VersionPage:
     """Use to see an asset's versions. Rows: Version (the asset_version_id), Comment, DateModified,
     createdBy, isCurrent, fileCount, versionAlias. include_archived adds archived versions.
-    `truncated`: pass `NextToken` as `starting_token`.
-    Do not report a version count from a truncated result."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         if include_archived:
             params = {**params, "showArchived": "true"}
@@ -1698,8 +1692,7 @@ def list_metadata_schemas(
 ) -> Dict[str, Any]:
     """Use to see the metadata fields a database or entity type defines (entity types: databaseMetadata,
     assetMetadata, fileMetadata, fileAttribute, assetLinkMetadata).
-    `truncated`: pass `NextToken` as `starting_token`.
-    Do not conclude a schema is undefined from a truncated result."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_metadata_schemas(
             database_id=database_id,
@@ -3534,7 +3527,7 @@ if CONFIG.enable_writes:
         """Use only when the user asked to download a SUCCEEDED zip job: a presigned `url` with
         `expiresIn`. The URL is a bearer credential for the whole archive and lands in the
         transcript: keep this tool out of `autoApprove` and treat a URL as disclosed. An error
-        "could not be checked right now. Try again in a moment." means call it again."""
+        "could not be checked right now" means call it again."""
         return CLIENT.api.get_zip_download_url(database_id, asset_id, request_id)
     # --- Compliance (write) ----------------------------------------------
 
