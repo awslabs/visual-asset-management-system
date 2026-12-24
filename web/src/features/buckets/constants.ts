@@ -33,6 +33,11 @@ export const BUCKET_LISTING_PAGE_SIZE = 100;
 /** How often the report is read again while a run is going, and for how long at most. */
 export const VALIDATION_POLL_INTERVAL_MS = 5000;
 export const VALIDATION_POLL_LIMIT_MS = 4 * 60 * 1000;
+/**
+ * The status the API answers a validation start with when the registration's state does not take it
+ * (a run already going, a disconnected registration); the page then reads the registration again.
+ */
+export const VALIDATION_START_CONFLICT_STATUS = 409;
 
 /** How long a passed validation run counts for an enable, as the API decides it. */
 export const ENABLE_VALIDATION_WINDOW_HOURS = 24;
@@ -370,6 +375,7 @@ export const VALIDATION_TEXT = {
     noChecks: "No checks to show.",
     checksLabel: "Validation checks",
     stillRunning: "The run is still going. Select Refresh to read its result later.",
+    runGoing: "A validation run is going. Its result shows here when it ends.",
     replaced: "A newer validation run replaced this one; the report shows the newer run.",
     stepDescription:
         "The run checks the bucket's owner, Region, versioning, encryption, policy, events and CORS. It takes up to about two minutes.",

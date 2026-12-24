@@ -99,6 +99,7 @@ describe("ValidationReport", () => {
         bucket: null,
         validation: PASSED_RUN,
         polling: false,
+        following: false,
         starting: false,
         error: null,
         note: null,
@@ -182,6 +183,40 @@ describe("ValidationReport", () => {
         const button = screen.getByTestId("run-validation-button");
         expect(button).toHaveAttribute("aria-disabled", "true");
         expect(button).toHaveTextContent("Running...");
+    });
+
+    it("greys Run validation with the reason while it follows a run started elsewhere", () => {
+        const going = { runId: "run-x", state: "running", checks: [] };
+        const { rerender } = render(
+            <ValidationReport
+                run={run({ following: true, validation: going })}
+                location="scans/lidar/"
+            />
+        );
+        const button = screen.getByTestId("run-validation-button");
+        expect(button).toHaveAttribute("aria-disabled", "true");
+        expect(button).toHaveTextContent("Run validation");
+        expect(button).toHaveAttribute(
+            "aria-description",
+            "A validation run is going. Its result shows here when it ends."
+        );
+        expect(screen.getByTestId("validation-state")).toHaveTextContent("Running");
+        expect(screen.getByTestId("validation-report")).toHaveAttribute("aria-busy", "true");
+        // The caller's reason (the route listing, the row) comes first.
+        rerender(
+            <ValidationReport
+                run={run({ following: true, validation: going })}
+                location="scans/lidar/"
+                runDisabledReason="Your role does not allow validating buckets."
+            />
+        );
+        expect(screen.getByTestId("run-validation-button")).toHaveAttribute(
+            "aria-description",
+            "Your role does not allow validating buckets."
+        );
+        // Once the run ended the button takes a run again.
+        rerender(<ValidationReport run={run({ following: false })} location="scans/lidar/" />);
+        expect(screen.getByTestId("run-validation-button")).not.toHaveAttribute("aria-disabled");
     });
 });
 

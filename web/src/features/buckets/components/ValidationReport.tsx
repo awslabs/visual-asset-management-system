@@ -48,7 +48,8 @@ export interface ValidationReportProps {
  * result and the fixed reason the API gives, and the button that starts a run. The page reads the
  * report from the API only; it judges no check itself. Starting a run, a refusal and the end of a
  * run this page started are confirmed with a toast, each replacing the flow's earlier one; the report
- * itself shows the result in place.
+ * itself shows the result in place. A run going that the page did not start is followed to its end
+ * (`useValidationRun`), with Run validation greyed and the reason meanwhile, and raises no toast.
  */
 const ValidationReport: React.FC<ValidationReportProps> = ({
     run,
@@ -59,8 +60,11 @@ const ValidationReport: React.FC<ValidationReportProps> = ({
 }) => {
     const ownFlow = useToastFlow();
     const toast = toastFlow ?? ownFlow;
-    const { validation, polling, starting, error, note } = run;
+    const { validation, polling, following, starting, error, note } = run;
     const busy = polling || starting;
+    // A run the page follows (started elsewhere) greys the button with the reason; the caller's
+    // reason (the route listing, the row's state) comes first.
+    const runReason = runDisabledReason ?? (following ? VALIDATION_TEXT.runGoing : undefined);
     const state = validation ? RUN_STATE_DISPLAY[validation.state] : undefined;
     const finished = timeOf(validation?.finishedAt);
     const checks = validation?.checks ?? [];
@@ -90,7 +94,11 @@ const ValidationReport: React.FC<ValidationReportProps> = ({
     };
 
     return (
-        <section className={card} data-testid="validation-report" aria-busy={busy || undefined}>
+        <section
+            className={card}
+            data-testid="validation-report"
+            aria-busy={busy || following || undefined}
+        >
             <div className="orch-outline flex flex-wrap items-center justify-between gap-3 border-b border-border-default px-4 py-3">
                 <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -121,7 +129,7 @@ const ValidationReport: React.FC<ValidationReportProps> = ({
                         onClick={() => void run.start(onOutcome)}
                         busy={busy}
                         busyLabel={VALIDATION_TEXT.running}
-                        disabledReason={runDisabledReason}
+                        disabledReason={runReason}
                         className={emphasis === "primary" ? btnPrimary : btnSecondary}
                         testId="run-validation-button"
                     >
