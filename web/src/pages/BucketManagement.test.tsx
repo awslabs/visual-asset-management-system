@@ -467,13 +467,47 @@ describe("Bucket Management list", () => {
 });
 
 describe("Row action dialogs", () => {
+    it("breaks a dialog title's location only after a '/', as the cards do", async () => {
+        api.fetchBucketAccessPolicy.mockResolvedValue([true, accessPolicyOf("scans")]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        for (const [action, title] of [
+            ["Validate", "Validate scans/lidar/"],
+            ["Access policy", "Access policy of scans/lidar/"],
+            ["Edit settings", "Edit settings of scans/lidar/"],
+            ["Delete", "Delete scans/lidar/"],
+        ]) {
+            const dialog = await chooseAction(user, "scans/lidar/", action);
+            // The title is the dialog's name, as written: the markup adds no space at a "/".
+            expect(dialog).toHaveAccessibleName(title);
+            const heading = within(dialog).getByRole("heading", { name: title });
+            expect(heading).toHaveTextContent(new RegExp(`^${title}$`));
+            // The words wrap as text; each "/"-segment of the location is one inline block, so a
+            // segment that fits the line moves to the next one whole instead of breaking at a hyphen.
+            expect(
+                within(heading)
+                    .getAllByTestId("bucket-path-segment")
+                    .map((segment) => [segment.textContent, segment.className])
+            ).toEqual([
+                ["scans/", "inline-block max-w-full"],
+                ["lidar/", "inline-block max-w-full"],
+            ]);
+            expect(heading.querySelectorAll("wbr")).toHaveLength(1);
+            await user.keyboard("{Escape}");
+            await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        }
+    });
+
     it("opens the access policy from the route, with copy buttons, and shows the API's refusal", async () => {
         api.fetchBucketAccessPolicy.mockResolvedValueOnce([true, accessPolicyOf("scans")]);
         const user = userEvent.setup();
         renderPage(ON);
         await screen.findByText("scans");
         const dialog = await chooseAction(user, "scans/lidar/", "Access policy");
-        expect(within(dialog).getByText("Access policy of scans/lidar/")).toBeInTheDocument();
+        expect(
+            within(dialog).getByRole("heading", { name: "Access policy of scans/lidar/" })
+        ).toBeInTheDocument();
         expect(await within(dialog).findByTestId("bucket-policy")).toHaveTextContent(
             "VamsWriteObjects0a1b2c3d"
         );

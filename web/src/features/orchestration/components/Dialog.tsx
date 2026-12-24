@@ -12,7 +12,13 @@ import { useReturnFocus, type ReturnFocusTo } from "./useReturnFocus";
 interface DialogProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    /** The dialog's title and its accessible name. */
     title: string;
+    /**
+     * What the title shows in place of `title`, for a caller that lays a long value out (where it may
+     * break); `title` stays the accessible name, so the markup adds nothing to what is announced.
+     */
+    titleContent?: React.ReactNode;
     children: React.ReactNode;
     footer?: React.ReactNode;
     /** `md` is the confirm/form width; `lg` is the multi-column width the execute dialog uses. */
@@ -61,6 +67,7 @@ const Dialog: React.FC<DialogProps> = ({
     open,
     onOpenChange,
     title,
+    titleContent,
     children,
     footer,
     size = "md",
@@ -97,8 +104,11 @@ const Dialog: React.FC<DialogProps> = ({
                     onCloseAutoFocus={onCloseAutoFocus}
                     className={`orchestration-root fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex max-h-[85vh] w-full flex-col rounded-lg bg-surface-container shadow-xl z-[3001] ${SIZE_CLASSES[size]}`}
                 >
-                    <RadixDialog.Title className="px-6 pt-6 pb-3 text-xl font-semibold text-text-primary">
-                        {title}
+                    <RadixDialog.Title
+                        aria-label={titleContent === undefined ? undefined : title}
+                        className="px-6 pt-6 pb-3 text-xl font-semibold text-text-primary"
+                    >
+                        {titleContent ?? title}
                     </RadixDialog.Title>
                     <FooterSlotContext.Provider value={footerNode}>
                         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4 text-text-primary">

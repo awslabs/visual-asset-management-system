@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import DataTable from "../../orchestration/components/DataTable";
 import ContextMenu, { type ContextMenuItem } from "../../orchestration/components/ContextMenu";
@@ -33,7 +33,7 @@ import {
     statusDisplay,
     statusOf,
 } from "../bucketRegistrations";
-import { TonePill } from "./BucketParts";
+import { SlashBreaks, TextWithLocation, TonePill } from "./BucketParts";
 import { breakAnywhere, card, cellSecondary, chip, mono, rowActionsTrigger } from "./bucketStyles";
 
 export interface BucketTableProps {
@@ -97,96 +97,6 @@ export const bucketListLayout = (width: number | null): BucketListLayout =>
         : width < BUCKET_CARD_LAYOUT_BELOW_PX
         ? "cards"
         : "compact";
-
-const slashSegments = (text: string): string[] => {
-    const parts = text.split("/");
-    const segments = parts.map((part, index) => (index < parts.length - 1 ? `${part}/` : part));
-    return segments.filter((segment, index) => segment !== "" || index === 0);
-};
-
-/** The nearest ancestor laid out as a block (the line box a value wraps in). */
-const blockOf = (element: HTMLElement): HTMLElement => {
-    let block: HTMLElement | null = element;
-    while (block && getComputedStyle(block).display.startsWith("inline"))
-        block = block.parentElement;
-    return block ?? element;
-};
-
-let measureContext: OffscreenCanvasRenderingContext2D | null | undefined;
-/**
- * The width of `text` on one line in the font of `element` (an offscreen canvas, no layout); null where
- * the browser cannot tell, and every segment then keeps to its inline block.
- */
-const textWidth = (text: string, element: HTMLElement): number | null => {
-    if (measureContext === undefined) {
-        try {
-            measureContext =
-                typeof OffscreenCanvas === "undefined"
-                    ? null
-                    : new OffscreenCanvas(1, 1).getContext("2d");
-        } catch {
-            measureContext = null;
-        }
-    }
-    if (!measureContext) return null;
-    measureContext.font = getComputedStyle(element).font;
-    return measureContext.measureText(text).width;
-};
-
-/**
- * `text` that may break after each `/` (a `<wbr>`) and inside a `/`-segment only when the segment is
- * longer than the line. A segment that fits a line is an inline block no wider than the line, so when
- * it does not fit the rest of a line it moves to the next one whole: a folder name or a placeholder such
- * as `{assetId}` never breaks at a hyphen. A segment longer than the line (measured in its font against
- * the width of the block it wraps in, again when that width changes) flows as text from where the line
- * stands and breaks at a hyphen, else anywhere, so no short line is left before or after it.
- */
-const SlashBreaks: React.FC<{ text: string }> = ({ text }) => {
-    const ref = useRef<HTMLSpanElement>(null);
-    const segments = slashSegments(text);
-    const [long, setLong] = useState<boolean[]>([]);
-    useLayoutEffect(() => {
-        const holder = ref.current;
-        if (!holder) return;
-        const block = blockOf(holder);
-        const measure = () => {
-            const style = getComputedStyle(block);
-            const line =
-                block.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-            const next = segments.map((segment) => {
-                const width = textWidth(segment, holder);
-                return width !== null && line > 0 && width > line + 0.5;
-            });
-            setLong((previous) =>
-                previous.length === next.length && previous.every((v, i) => v === next[i])
-                    ? previous
-                    : next
-            );
-        };
-        measure();
-        if (typeof ResizeObserver === "undefined") return;
-        const observer = new ResizeObserver(measure);
-        observer.observe(block);
-        return () => observer.disconnect();
-        // The segments follow `text`.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [text]);
-    return (
-        <span ref={ref}>
-            {segments.map((segment, index) => (
-                <React.Fragment key={index}>
-                    {index > 0 && <wbr />}
-                    <span
-                        className={long[index] ? "inline" : "inline-block max-w-full"}
-                        data-testid="bucket-path-segment"
-                    >
-                        {segment}
-                    </span>
-                </React.Fragment>
-            ))}
-        </span>
-    );
-};
 
 /**
  * A layout or prefix value that may break only after a `/`, never inside a folder name or a
@@ -331,23 +241,13 @@ const CardValue: React.FC<{ label: string; children: React.ReactNode }> = ({ lab
 const DuplicateNote: React.FC<{ row: BucketRegistration }> = ({ row }) => {
     if (!row.duplicateOfBucketId) return null;
     const location = locationText(row);
-    const text = PAGE_TEXT.duplicateOf(location);
-    const at = text.lastIndexOf(location);
     return (
         <div
             className={`${cellSecondary} [overflow-wrap:break-word]`}
             data-testid="bucket-duplicate"
             title={row.duplicateOfBucketId}
         >
-            {at >= 0 ? (
-                <>
-                    {text.slice(0, at)}
-                    <SlashBreaks text={location} />
-                    {text.slice(at + location.length)}
-                </>
-            ) : (
-                <SlashBreaks text={text} />
-            )}
+            <TextWithLocation text={PAGE_TEXT.duplicateOf(location)} location={location} />
         </div>
     );
 };

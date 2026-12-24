@@ -38,7 +38,7 @@ import {
 import { useValidationRun } from "../useValidationRun";
 import { AccessPolicyPanel } from "./AccessPolicyPanel";
 import BucketSettingsFields from "./BucketSettingsFields";
-import { ActionButton } from "./BucketParts";
+import { ActionButton, TextWithLocation } from "./BucketParts";
 import { breakAnywhere, fieldInput, fieldLabel } from "./bucketStyles";
 import ValidationReport from "./ValidationReport";
 
@@ -107,6 +107,9 @@ export const EditBucketDialog: React.FC<BucketDialogProps> = ({
             open
             onOpenChange={closeHandler(onClose)}
             title={DIALOG_TEXT.editTitle(location)}
+            titleContent={
+                <TextWithLocation text={DIALOG_TEXT.editTitle(location)} location={location} />
+            }
             busy={saving}
             returnFocusTo={returnFocusTo}
             footer={
@@ -192,6 +195,9 @@ export const DeleteBucketDialog: React.FC<BucketDialogProps> = ({
             open
             onOpenChange={closeHandler(onClose)}
             title={DIALOG_TEXT.deleteTitle(location)}
+            titleContent={
+                <TextWithLocation text={DIALOG_TEXT.deleteTitle(location)} location={location} />
+            }
             busy={deleting}
             returnFocusTo={returnFocusTo}
             footer={
@@ -280,13 +286,13 @@ const StatusChangeDialog: React.FC<
         onDone({});
     };
 
+    const title = enabling ? DIALOG_TEXT.enableTitle(location) : DIALOG_TEXT.disableTitle(location);
     return (
         <Dialog
             open
             onOpenChange={closeHandler(onClose)}
-            title={
-                enabling ? DIALOG_TEXT.enableTitle(location) : DIALOG_TEXT.disableTitle(location)
-            }
+            title={title}
+            titleContent={<TextWithLocation text={title} location={location} />}
             busy={saving}
             returnFocusTo={returnFocusTo}
             footer={
@@ -358,6 +364,9 @@ export const ValidateBucketDialog: React.FC<
             size="lg"
             onOpenChange={closeHandler(onClose)}
             title={DIALOG_TEXT.validateTitle(location)}
+            titleContent={
+                <TextWithLocation text={DIALOG_TEXT.validateTitle(location)} location={location} />
+            }
             returnFocusTo={returnFocusTo}
             footer={
                 <button type="button" onClick={onClose} className={btnSecondary}>
@@ -386,6 +395,12 @@ export const AccessPolicyDialog: React.FC<Omit<BucketDialogProps, "onDone">> = (
         size="lg"
         onOpenChange={closeHandler(onClose)}
         title={DIALOG_TEXT.policyTitle(locationText(bucket))}
+        titleContent={
+            <TextWithLocation
+                text={DIALOG_TEXT.policyTitle(locationText(bucket))}
+                location={locationText(bucket)}
+            />
+        }
         returnFocusTo={returnFocusTo}
         footer={
             <button type="button" onClick={onClose} className={btnSecondary}>
