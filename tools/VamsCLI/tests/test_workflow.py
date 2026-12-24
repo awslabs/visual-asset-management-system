@@ -433,7 +433,16 @@ class TestWorkflowTrigger:
                 '--min-files', '2', '--outcome', 'any'])
             assert result.exit_code != 0
             assert "--min-files" in result.output and "--outcome" in result.output
-            assert 'only apply to an' in result.output
+            assert 'apply only to an' in result.output
+
+    def test_one_session_option_on_another_type_reads_in_the_singular(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            result = cli_runner.invoke(cli, [
+                'workflow', 'trigger', 'set', '-d', 'my-db', '-w', 'wf1', '-t', 'fileUpload',
+                '--file-match-mode', 'any'])
+            assert result.exit_code != 0
+            assert '--file-match-mode applies only to an' in result.output
+            mocks['api_client'].set_workflow_trigger.assert_not_called()
             mocks['api_client'].set_workflow_trigger.assert_not_called()
 
     @pytest.mark.parametrize("args, text", [

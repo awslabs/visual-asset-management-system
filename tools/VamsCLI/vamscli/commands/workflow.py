@@ -679,7 +679,7 @@ def get_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigger_
 def _validate_upload_session_options(trigger_type: str, options: Dict[str, Any]) -> Dict[str, Any]:
     """Keep the uploadSession-only options a caller gave; refuse them on any other trigger type.
 
-    The options only apply to an `uploadSession` trigger (a bare key or `uploadSession#id`). A save of such
+    The options apply only to an `uploadSession` trigger (a bare key or `uploadSession#id`). A save of such
     a trigger replaces its session fields as a whole, so an option left out is unset, not kept.
     """
     given = {k: v for k, v in options.items() if v is not None}
@@ -687,7 +687,8 @@ def _validate_upload_session_options(trigger_type: str, options: Dict[str, Any])
     if given and base_type != TRIGGER_TYPE_UPLOAD_SESSION:
         names = ', '.join('--' + k.replace('_', '-') for k in sorted(given))
         raise click.ClickException(
-            f"{names} only apply to an 'uploadSession' trigger; use --trigger-type uploadSession "
+            f"{names} {'applies' if len(given) == 1 else 'apply'} only to an 'uploadSession' trigger; "
+            f"use --trigger-type uploadSession "
             f"(or uploadSession#<id>).")
     for low, high, label in (('min_files', 'max_files', 'files'),
                              ('min_total_bytes', 'max_total_bytes', 'total bytes')):
