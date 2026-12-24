@@ -607,6 +607,51 @@ describe("a configuration row the deployment removed", () => {
     });
 });
 
+/** A configuration row a deployment created, the next one removed and a later one named again. */
+const RETURNED_ROW = {
+    ...CREATED_ROW,
+    bucketId: "dddddddd-6666-4444-8444-444444444444",
+    bucketName: "returned",
+    transitions: [
+        {
+            at: "2027-03-01T10:00:00.123456+00:00",
+            from: "static:disconnected",
+            to: "static:active",
+            by: "deployment",
+        },
+        {
+            at: "2027-02-01T09:00:00Z",
+            from: "static:active",
+            to: "static:disconnected",
+            by: "deployment",
+        },
+        ...(CREATED_ROW.transitions ?? []),
+    ],
+} as unknown as BucketRegistration;
+
+const RETURNED_LINE =
+    "Added by the deployment on 2027-01-04, removed from the deployment configuration on 2027-02-01, added again by the deployment on 2027-03-01";
+
+describe("a configuration row the deployment named again", () => {
+    it("reads every step in date order, each date whole, in the table, the compact table and the cards", () => {
+        for (const width of [1500, 1000, 500]) {
+            const { unmount } = renderTable(jest.fn(), false, [RETURNED_ROW]);
+            resizeTo(width);
+            expect(screen.getByTestId("bucket-history")).toHaveTextContent(
+                new RegExp(`^${RETURNED_LINE}$`)
+            );
+            expect(
+                screen.getAllByTestId("bucket-history-date").map((date) => date.textContent)
+            ).toEqual(["on 2027-01-04", "on 2027-02-01", "on 2027-03-01"]);
+            // Active again: the configuration note, not the removed one.
+            expect(screen.getByTestId("bucket-configuration-note")).toHaveTextContent(
+                /^Defined in the deployment configuration$/
+            );
+            unmount();
+        }
+    });
+});
+
 describe("the list's order", () => {
     const at = (bucketName: string, baseAssetsPrefix: string, region: string) =>
         ({

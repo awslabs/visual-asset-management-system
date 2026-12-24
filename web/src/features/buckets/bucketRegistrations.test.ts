@@ -274,8 +274,9 @@ describe("historyLine", () => {
                 },
             ],
         });
+        // The enable after the revive is a step of its own (the first one keeps activatedAt).
         expect(historyLine(revived)).toBe(
-            "Enabled on 2027-01-06, deleted on 2027-03-01, brought back at run time on 2027-03-02"
+            "Enabled on 2027-01-06, deleted on 2027-03-01, brought back at run time on 2027-03-02, enabled on 2027-03-02"
         );
     });
 
@@ -371,7 +372,7 @@ describe("historyLine", () => {
         expect(historyLine(revived)).toBe(
             "Enabled on 2027-01-06, adopted by the deployment on 2027-02-01, removed from the deployment configuration on 2027-03-01, brought back at run time on 2027-03-02"
         );
-        // A configuration row named again (static to static) is no adoption.
+        // A configuration row named again (static to static) is no adoption: it was added again.
         const returned = runtimeRow({
             ...revived,
             activatedAt: null,
@@ -387,7 +388,7 @@ describe("historyLine", () => {
             ],
         });
         expect(historyLine(returned)).toBe(
-            "Removed from the deployment configuration on 2027-03-01, brought back at run time on 2027-03-02"
+            "Added again by the deployment on 2027-02-01, removed from the deployment configuration on 2027-03-01, brought back at run time on 2027-03-02"
         );
     });
 
@@ -502,6 +503,145 @@ describe("historyLine of a configuration row a deployment created", () => {
         expect(historyLine(staticRow({ transitions: [{ ...creation, by: "admin" }] }))).toBeNull();
         // A row an earlier version created records no date, and is not given one.
         expect(historyLine(staticRow({ transitions: [] }))).toBeNull();
+    });
+});
+
+describe("historyLine reads every step the transitions hold", () => {
+    // Entries as the API answers them, newest first. `t(at, from, to, by)`.
+    const t = (at: string, from: string, to: string, by = "admin") => ({ at, from, to, by });
+    const created = t("2027-01-04T08:00:00Z", "none", "static:active", "deployment");
+    const removed = t("2027-02-01T09:00:00Z", "static:active", "static:disconnected", "deployment");
+    const addedAgain = t(
+        "2027-03-01T10:00:00.123456+00:00",
+        "static:disconnected",
+        "static:active",
+        "deployment"
+    );
+
+    it("says a configuration row removed by one deployment was added again by a later one", () => {
+        expect(historyLine(staticRow({ transitions: [addedAgain, removed, created] }))).toBe(
+            "Added by the deployment on 2027-01-04, removed from the deployment configuration on 2027-02-01, added again by the deployment on 2027-03-01"
+        );
+        // Removed once more: the removal at retiredAt is the entry's, not a second step.
+        const removedAgain = t(
+            "2027-04-01T09:00:00Z",
+            "static:active",
+            "static:disconnected",
+            "deployment"
+        );
+        expect(
+            historyLine(
+                staticRow({
+                    status: "disconnected",
+                    retiredAt: removedAgain.at,
+                    transitions: [removedAgain, addedAgain, removed, created],
+                })
+            )
+        ).toBe(
+            "Added by the deployment on 2027-01-04, removed from the deployment configuration on 2027-02-01, added again by the deployment on 2027-03-01, removed from the deployment configuration on 2027-04-01"
+        );
+        // A row an earlier version created and removed: the deployment records the removal from retiredAt
+        // before the return.
+        expect(historyLine(staticRow({ transitions: [addedAgain, removed] }))).toBe(
+            "Removed from the deployment configuration on 2027-02-01, added again by the deployment on 2027-03-01"
+        );
+    });
+
+    it("reads a run-time row deleted and brought back twice, each enable after it was brought back", () => {
+        const revivedTwice = runtimeRow({
+            status: "active",
+            registeredAt: "2027-01-20T09:00:00Z",
+            activatedAt: "2027-01-06T09:00:00Z",
+            deleteAction: "disconnect",
+            transitions: [
+                t("2027-01-21T09:00:00Z", "runtime:pending", "runtime:active"),
+                t("2027-01-20T09:00:00Z", "runtime:disconnected", "runtime:pending"),
+                t("2027-01-15T09:00:00Z", "runtime:pending", "runtime:disconnected"),
+                t("2027-01-12T09:00:00Z", "runtime:disconnected", "runtime:pending"),
+                t("2027-01-10T09:00:00Z", "runtime:disabled", "runtime:disconnected"),
+                t("2027-01-08T09:00:00Z", "runtime:active", "runtime:disabled"),
+                t("2027-01-06T09:00:00Z", "runtime:pending", "runtime:active"),
+                t("2027-01-05T09:00:00Z", "none", "runtime:pending"),
+            ],
+        });
+        expect(historyLine(revivedTwice)).toBe(
+            "Registered on 2027-01-05, enabled on 2027-01-06, deleted on 2027-01-10, brought back at run time on 2027-01-12, deleted on 2027-01-15, brought back at run time on 2027-01-20, enabled on 2027-01-21"
+        );
+    });
+
+    it("reads a revived row a deployment then adopted, its first registration said as added at run time", () => {
+        const adopted = staticRow({
+            registeredAt: "2027-01-12T09:00:00Z",
+            activatedAt: "2027-01-06T09:00:00Z",
+            adoptedAt: "2027-01-20T09:00:00+00:00",
+            transitions: [
+                t("2027-01-20T09:00:00+00:00", "runtime:active", "static:active", "deployment"),
+                t("2027-01-13T09:00:00Z", "runtime:pending", "runtime:active"),
+                t("2027-01-12T09:00:00Z", "runtime:disconnected", "runtime:pending"),
+                t("2027-01-10T09:00:00Z", "runtime:disabled", "runtime:disconnected"),
+                t("2027-01-08T09:00:00Z", "runtime:active", "runtime:disabled"),
+                t("2027-01-06T09:00:00Z", "runtime:pending", "runtime:active"),
+                t("2027-01-05T09:00:00Z", "none", "runtime:pending"),
+            ],
+        });
+        expect(historyLine(adopted)).toBe(
+            "Added at run time on 2027-01-05, enabled on 2027-01-06, deleted on 2027-01-10, brought back at run time on 2027-01-12, enabled on 2027-01-13, adopted by the deployment on 2027-01-20"
+        );
+    });
+
+    it("says when the rollback of the deployment that adopted a registration gave it back", () => {
+        const givenBack = runtimeRow({
+            status: "active",
+            registeredAt: "2027-01-05T09:00:00Z",
+            activatedAt: "2027-01-06T09:00:00Z",
+            adoptedAt: null,
+            transitions: [
+                t("2027-01-20T09:05:00Z", "static:active", "runtime:active", "deployment"),
+                t("2027-01-20T09:00:00Z", "runtime:active", "static:active", "deployment"),
+                t("2027-01-06T09:00:00Z", "runtime:pending", "runtime:active"),
+                t("2027-01-05T09:00:00Z", "none", "runtime:pending"),
+            ],
+        });
+        expect(historyLine(givenBack)).toBe(
+            "Registered on 2027-01-05, enabled on 2027-01-06, adopted by the deployment on 2027-01-20, returned to run time by a rollback on 2027-01-20"
+        );
+    });
+
+    it("names no disable, re-enable or enable after a key change, and fills a trimmed history from the timestamps", () => {
+        // Ten entries (the most the API keeps): the registration and the first enable are gone.
+        const toggles = Array.from({ length: 10 }, (_, i) =>
+            i % 2 === 0
+                ? t(
+                      `2027-02-${String(20 - i).padStart(2, "0")}T09:00:00Z`,
+                      "runtime:disabled",
+                      "runtime:active"
+                  )
+                : t(
+                      `2027-02-${String(20 - i).padStart(2, "0")}T09:00:00Z`,
+                      "runtime:active",
+                      "runtime:disabled"
+                  )
+        );
+        const trimmed = runtimeRow({
+            status: "active",
+            registeredAt: "2027-01-05T09:00:00Z",
+            activatedAt: "2027-01-06T09:00:00Z",
+            transitions: toggles,
+        });
+        expect(historyLine(trimmed)).toBe("Registered on 2027-01-05, enabled on 2027-01-06");
+        // A key change sends an enabled row back to pending; enabling it again is not a new step.
+        const keyChanged = runtimeRow({
+            status: "active",
+            registeredAt: "2027-01-05T09:00:00Z",
+            activatedAt: "2027-01-06T09:00:00Z",
+            transitions: [
+                t("2027-01-09T09:00:00Z", "runtime:pending", "runtime:active"),
+                t("2027-01-08T09:00:00Z", "runtime:active", "runtime:pending"),
+                t("2027-01-06T09:00:00Z", "runtime:pending", "runtime:active"),
+                t("2027-01-05T09:00:00Z", "none", "runtime:pending"),
+            ],
+        });
+        expect(historyLine(keyChanged)).toBe("Registered on 2027-01-05, enabled on 2027-01-06");
     });
 });
 

@@ -16,7 +16,8 @@ What each case pins:
   by the caller at the revive (`registeredAt`); the revive still removes `retiredAt` and every adoption
   attribute;
 - a configuration row removed and then named by the configuration again records its return, so the
-  latest entry matches its state; so does the rollback of the deployment that removed it;
+  latest entry matches its state; so does the rollback of the deployment that removed it; a row an earlier
+  version removed (`retiredAt`, no entry) gets the removal from `retiredAt` before its return, once;
 - a configuration row an earlier version removed (`retiredAt`, no entry) gets the removal entry from
   `retiredAt` when it is brought back, older entries kept after it;
 - a run-time row deleted and brought back reads as before: one disconnection entry, the delete's.
@@ -203,6 +204,43 @@ class TestAConfigurationRowNamedAgain:
         assert _at(latest["at"]) >= _at(retired["retiredAt"])
         # A deployment that changes nothing about the row records nothing.
         assert still["transitions"] == returned["transitions"]
+
+    @pytest.mark.parametrize("earlier", [None, [{"at": "2026-10-01T00:00:00+00:00", "from": "runtime:active",
+                                                  "to": "static:active", "by": "deployment"}]],
+                             ids=["noAttribute", "adopted"])
+    def test_a_row_an_earlier_version_removed_gets_its_removal_before_the_return(self, earlier):
+        """The deployment that names the row again removes `retiredAt`, so it first records the removal an
+        earlier version left unrecorded, from `retiredAt`, as a revive at run time does."""
+        extra = {} if earlier is None else {"transitions": earlier}
+        stored = bucket_row(RUNTIME_ID, BUCKET, "projects/", source="static", isDefault=False, bucketRegion=REGION,
+                            assetLayout="{assetId}", retired=True, retiredAt="2026-11-01T00:00:00Z", **extra)
+        with routes_and_deployment([_default_row(), stored]) as (call, deploy, table):
+            boto3.client("s3", region_name=REGION).create_bucket(Bucket="vams-default")
+            named = deploy.run([DEFAULT_ENTRY, _projects_entry()])
+            returned = _items(table)[RUNTIME_ID]
+            answer_status, answer = call(event("GET", f"/buckets/{RUNTIME_ID}", RUNTIME_ID))
+        assert named["ok"], named
+        assert "retired" not in returned and "retiredAt" not in returned
+        transitions = returned["transitions"]
+        assert (transitions[0]["from"], transitions[0]["to"], transitions[0]["by"]) == (
+            "static:disconnected", "static:active", "deployment")
+        assert transitions[1] == {"at": "2026-11-01T00:00:00Z", "from": "static:active",
+                                  "to": "static:disconnected", "by": "deployment"}
+        assert transitions[2:] == (earlier or [])
+        assert answer_status == 200 and answer["transitions"] == transitions
+
+    def test_a_row_whose_removal_is_recorded_gets_no_second_entry_on_its_return(self):
+        recorded = [{"at": "2026-11-01T00:00:00Z", "from": "static:active", "to": "static:disconnected",
+                     "by": "deployment"}]
+        stored = bucket_row(RUNTIME_ID, BUCKET, "projects/", source="static", isDefault=False, bucketRegion=REGION,
+                            assetLayout="{assetId}", retired=True, retiredAt="2026-11-01T00:00:00Z",
+                            transitions=recorded)
+        with routes_and_deployment([_default_row(), stored]) as (_call, deploy, table):
+            boto3.client("s3", region_name=REGION).create_bucket(Bucket="vams-default")
+            assert deploy.run([DEFAULT_ENTRY, _projects_entry()])["ok"]
+            returned = _items(table)[RUNTIME_ID]
+        assert _chain(returned["transitions"]) == ["static:active", "static:disconnected", "static:active"]
+        assert returned["transitions"][1:] == recorded
 
     def test_the_rollback_of_the_deployment_that_removed_it_records_the_return(self):
         with routes_and_deployment([_default_row()]) as (_call, _deploy, table):

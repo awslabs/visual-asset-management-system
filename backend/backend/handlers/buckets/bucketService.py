@@ -66,9 +66,9 @@ from common.bucketRegistrations import (
     STATE_DISABLED,
     STATE_DISCONNECTED,
     STATE_PENDING,
-    TRANSITION_BY_DEPLOYMENT,
     TRANSITION_FROM_NONE,
     bucket_authorization_object,
+    with_recorded_removal,
     advisory_permission_batch,
     bucket_listing_fields,
     bucket_row_permissions,
@@ -254,22 +254,8 @@ def _with_transition(row: Dict[str, Any], to_label: str, user_id: str, at: str) 
     return [entry] + list(previous)[:MAX_TRANSITIONS - 1]
 
 
-def _with_recorded_removal(row: Dict[str, Any]) -> Dict[str, Any]:
-    """The row as a revive records its history from: a configuration row an earlier version removed from
-    the configuration has `retiredAt` and no `transitions` entry for it (a deployment records the removal
-    since #1735), so the entry is added from `retiredAt` (`static:active` to `static:disconnected`, by the
-    deployment), because the revive removes `retiredAt`. A row whose latest entry records its disconnection
-    is returned as it is, as is a run-time row (its delete records the entry)."""
-    retired_at = row.get("retiredAt")
-    if registration_source(row) != SOURCE_STATIC or not retired_at:
-        return row
-    previous = row.get("transitions") if isinstance(row.get("transitions"), list) else []
-    latest = previous[0] if previous and isinstance(previous[0], dict) else {}
-    if str(latest.get("to") or "").endswith(f":{STATE_DISCONNECTED}"):
-        return row
-    removal = {"at": retired_at, "from": f"{SOURCE_STATIC}:{STATE_ACTIVE}",
-               "to": f"{SOURCE_STATIC}:{STATE_DISCONNECTED}", "by": TRANSITION_BY_DEPLOYMENT}
-    return {**row, "transitions": [removal] + list(previous)[:MAX_TRANSITIONS - 1]}
+# A revive records its history from the row with the removal an earlier version left unrecorded.
+_with_recorded_removal = with_recorded_removal
 
 
 def _allowed_regions() -> Tuple[str, ...]:

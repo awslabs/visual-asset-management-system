@@ -367,6 +367,25 @@ TRANSITION_BY_DEPLOYMENT = "deployment"
 TRANSITION_FROM_NONE = "none"
 
 
+def with_recorded_removal(row: Dict[str, Any]) -> Dict[str, Any]:
+    """The row as the next change records its history from: a configuration row an earlier version removed
+    from the configuration has `retiredAt` and no `transitions` entry for it (a deployment records the
+    removal since #1735), so the entry is added from `retiredAt` (`static:active` to `static:disconnected`,
+    by the deployment), because both ways back remove `retiredAt`: a revive at run time, and a deployment
+    whose configuration names the row again. A row whose latest entry records its disconnection is returned
+    as it is, as is a run-time row (its delete records the entry)."""
+    retired_at = row.get("retiredAt")
+    if registration_source(row) != SOURCE_STATIC or not retired_at:
+        return row
+    previous = row.get("transitions") if isinstance(row.get("transitions"), list) else []
+    latest = previous[0] if previous and isinstance(previous[0], dict) else {}
+    if str(latest.get("to") or "").endswith(f":{STATE_DISCONNECTED}"):
+        return row
+    removal = {"at": retired_at, "from": f"{SOURCE_STATIC}:{STATE_ACTIVE}",
+               "to": f"{SOURCE_STATIC}:{STATE_DISCONNECTED}", "by": TRANSITION_BY_DEPLOYMENT}
+    return {**row, "transitions": [removal] + list(previous)[:MAX_TRANSITIONS - 1]}
+
+
 def bucket_listing_fields(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """The fields of a registration a bucket answer carries (`models.databases.BucketModel`), from its row.
     Attributes a row from an earlier version lacks read as that version behaved."""

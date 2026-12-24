@@ -187,53 +187,11 @@ export const timeOnly = (value: string | null | undefined): string | null => {
 const endsDisconnected = (label: string | null | undefined) =>
     typeof label === "string" && label.endsWith(`:${STATUS_DISCONNECTED}`);
 
-/** A deployment's adoption of a run-time registration: from a run-time state to an active configuration row. */
-const isAdoption = (entry: BucketTransition | null | undefined) =>
-    entry?.to === transitionLabel(SOURCE_STATIC, STATUS_ACTIVE) &&
-    typeof entry.from === "string" &&
-    entry.from.startsWith(`${SOURCE_RUNTIME}:`);
-
-/** A deployment's creation of a configuration row: from no row to an active configuration row. */
-const isCreationByDeployment = (entry: BucketTransition | null | undefined) =>
-    entry?.from === TRANSITION_FROM_NONE &&
-    entry.to === transitionLabel(SOURCE_STATIC, STATUS_ACTIVE) &&
-    entry.by === TRANSITION_BY_DEPLOYMENT;
-
-/**
- * When a revived row left before it was registered again: the `transitions` entry (newest first) that
- * brought it back at `registeredAt` (from a disconnected state to run-time pending), the one that
- * disconnected it before (a delete at run time, or the deployment that removed it from the
- * configuration) and, older than that, the adoption by a deployment (the revive removes `adoptedAt`).
- * `revived` false for a row registered once. A row whose history no longer holds the entry (the API
- * keeps the newest 10) but that was enabled before it was registered counts as revived too: only a
- * revive keeps an earlier `activatedAt`.
- */
-const reviveOf = (
-    row: BucketRegistration
-): {
-    revived: boolean;
-    leftAt?: string | null;
-    leftFrom?: string | null;
-    adoptedAt?: string | null;
-} => {
-    const transitions = Array.isArray(row.transitions) ? row.transitions : [];
-    const registered = Date.parse(row.registeredAt ?? "");
-    const index = transitions.findIndex(
-        (entry) =>
-            entry?.to === transitionLabel(SOURCE_RUNTIME, STATUS_PENDING) &&
-            endsDisconnected(entry.from) &&
-            Date.parse(entry.at ?? "") === registered
-    );
-    if (index >= 0) {
-        const older = transitions.slice(index + 1);
-        const leftIndex = older.findIndex((entry) => endsDisconnected(entry?.to));
-        const left = leftIndex >= 0 ? older[leftIndex] : undefined;
-        const adoption = leftIndex >= 0 ? older.slice(leftIndex + 1).find(isAdoption) : undefined;
-        return { revived: true, leftAt: left?.at, leftFrom: left?.from, adoptedAt: adoption?.at };
-    }
-    const activated = Date.parse(row.activatedAt ?? "");
-    return { revived: !isNaN(registered) && !isNaN(activated) && activated < registered };
-};
+const RUNTIME_PREFIX = `${SOURCE_RUNTIME}:`;
+const STATIC_PREFIX = `${SOURCE_STATIC}:`;
+const CONFIGURED = transitionLabel(SOURCE_STATIC, STATUS_ACTIVE);
+const RUNTIME_PENDING = transitionLabel(SOURCE_RUNTIME, STATUS_PENDING);
+const RUNTIME_ACTIVE = transitionLabel(SOURCE_RUNTIME, STATUS_ACTIVE);
 
 /** One step of a row's history: what happened (`text`, lower case) and its date (`day`, UTC). */
 export interface HistoryStep {
@@ -243,52 +201,131 @@ export interface HistoryStep {
 }
 
 /**
- * The row's history, oldest first, from the timestamps and the `transitions` the API answers. A
- * configuration row a deployment created starts with it ("added by the deployment on 2027-01-04"). A
- * run-time row starts with when it was registered ("registered on 2027-01-05, enabled on 2027-01-06"):
- * its source already says it was added at run time. A configuration row the deployment adopted says it:
- * "added at run time on 2027-01-05, adopted by the deployment on 2027-02-01". A revived row says when it
- * was brought back, after when it was enabled, adopted and left: "enabled on 2027-01-06, deleted on
- * 2027-03-01, brought back at run time on 2027-03-02". Empty when the row records none (a
+ * What a step is, so a timestamp that names the same step at the same instant as a `transitions` entry is
+ * not shown twice.
+ */
+type StepKind =
+    | "created"
+    | "registration"
+    | "enabled"
+    | "adopted"
+    | "left"
+    | "returned"
+    | "rolledBack";
+
+/**
+ * The step of one `transitions` entry, or null for a change the line does not name (a disable, an enable
+ * after a disable or a key change: the Status column holds the current state). `awaitingEnable`: the
+ * entry follows a registration or a revive that no enable has followed yet, so its enable is a step.
+ */
+const transitionStep = (
+    entry: BucketTransition,
+    row: BucketRegistration,
+    awaitingEnable: boolean
+): { kind: StepKind; text: string } | null => {
+    const from = typeof entry.from === "string" ? entry.from : "";
+    const to = typeof entry.to === "string" ? entry.to : "";
+    if (from === TRANSITION_FROM_NONE && to === CONFIGURED) {
+        // A configuration row a deployment created (no route creates one).
+        return entry.by === TRANSITION_BY_DEPLOYMENT
+            ? { kind: "created", text: HISTORY_TEXT.addedByDeployment }
+            : null;
+    }
+    if (to === RUNTIME_PENDING && from === TRANSITION_FROM_NONE) {
+        // Registered at run time: a configuration row (adopted since) says it, a run-time row's source does.
+        return {
+            kind: "registration",
+            text: isConfigurationRow(row)
+                ? HISTORY_TEXT.registeredAtRunTime
+                : HISTORY_TEXT.registered,
+        };
+    }
+    if (to === RUNTIME_PENDING && endsDisconnected(from)) {
+        return { kind: "registration", text: HISTORY_TEXT.revived };
+    }
+    if (to === RUNTIME_ACTIVE && from === RUNTIME_PENDING && awaitingEnable) {
+        return { kind: "enabled", text: HISTORY_TEXT.activated };
+    }
+    if (to === CONFIGURED && from.startsWith(RUNTIME_PREFIX)) {
+        return { kind: "adopted", text: HISTORY_TEXT.adopted };
+    }
+    if (to === CONFIGURED && endsDisconnected(from) && from.startsWith(STATIC_PREFIX)) {
+        // Named again by a later deployment, or by the rollback of the one that removed it.
+        return { kind: "returned", text: HISTORY_TEXT.addedAgainByDeployment };
+    }
+    if (from.startsWith(STATIC_PREFIX) && to.startsWith(RUNTIME_PREFIX)) {
+        // The rollback of the deployment that adopted a run-time registration.
+        return { kind: "rolledBack", text: HISTORY_TEXT.adoptionRolledBack };
+    }
+    if (endsDisconnected(to) && !endsDisconnected(from)) {
+        return {
+            kind: "left",
+            text: to.startsWith(STATIC_PREFIX)
+                ? HISTORY_TEXT.retiredConfiguration
+                : HISTORY_TEXT.retiredRuntime,
+        };
+    }
+    return null;
+};
+
+/**
+ * The row's history, oldest first: one step for each `transitions` entry that names one, so a location
+ * removed and added again, deleted and brought back more than once, or brought back and then adopted reads
+ * every time it happened. A configuration row a deployment created starts with it ("added by the
+ * deployment on 2027-01-04"), and one a later deployment named again says so ("removed from the
+ * deployment configuration on 2027-02-01, added again by the deployment on 2027-03-01"). A run-time row
+ * starts with when it was registered ("registered on 2027-01-05, enabled on 2027-01-06"): its source
+ * already says it was added at run time; a configuration row the deployment adopted says it ("added at
+ * run time on 2027-01-05, adopted by the deployment on 2027-02-01"). "Enabled" is the first enable after
+ * each registration or revive. The API keeps the newest 10 entries, so the row's timestamps
+ * (`registeredAt`, `activatedAt`, `adoptedAt`, `retiredAt`) add the steps the entries no longer hold, and
+ * are the whole history of a row an earlier version wrote: a row enabled before it was registered was
+ * brought back (only a revive keeps an earlier `activatedAt`). Empty when the row records none (a
  * configuration row an earlier version created that never moved).
  */
 export const historySteps = (row: BucketRegistration): HistoryStep[] => {
-    const steps: HistoryStep[] = [];
-    const add = (value: string | null | undefined, text: string) => {
+    const steps: (HistoryStep & { kind: StepKind })[] = [];
+    const add = (value: string | null | undefined, kind: StepKind, text: string) => {
         const day = dateOnly(value);
-        if (day) steps.push({ at: Date.parse(value as string), text, day });
+        if (day) steps.push({ at: Date.parse(value as string), kind, text, day });
     };
-    const transitions = Array.isArray(row.transitions) ? row.transitions : [];
-    // The oldest creation entry (newest first), first among the steps of its instant.
-    add(
-        [...transitions].reverse().find(isCreationByDeployment)?.at,
-        HISTORY_TEXT.addedByDeployment
+    const transitions = (Array.isArray(row.transitions) ? row.transitions : []).filter(
+        (entry): entry is BucketTransition => !!entry && typeof entry === "object"
     );
-    const revive = reviveOf(row);
-    add(
+    // Oldest first (the API answers newest first).
+    let awaitingEnable = false;
+    for (const entry of [...transitions].reverse()) {
+        const step = transitionStep(entry, row, awaitingEnable);
+        if (step) add(entry.at, step.kind, step.text);
+        if (step?.kind === "registration") awaitingEnable = true;
+        if (entry.to === RUNTIME_ACTIVE || endsDisconnected(entry.to)) awaitingEnable = false;
+    }
+    // A timestamp names its step unless an entry already named it at that instant.
+    const named = (value: string | null | undefined, kind: StepKind) =>
+        steps.some((step) => step.kind === kind && step.at === Date.parse(value ?? ""));
+    const fallback = (value: string | null | undefined, kind: StepKind, text: string) => {
+        if (!named(value, kind)) add(value, kind, text);
+    };
+    const registered = Date.parse(row.registeredAt ?? "");
+    const activated = Date.parse(row.activatedAt ?? "");
+    fallback(
         row.registeredAt,
-        revive.revived
+        "registration",
+        !isNaN(registered) && !isNaN(activated) && activated < registered
             ? HISTORY_TEXT.revived
             : isConfigurationRow(row)
             ? HISTORY_TEXT.registeredAtRunTime
             : HISTORY_TEXT.registered
     );
-    if (revive.leftAt) {
-        add(
-            revive.leftAt,
-            revive.leftFrom?.startsWith(`${SOURCE_STATIC}:`)
-                ? HISTORY_TEXT.retiredConfiguration
-                : HISTORY_TEXT.retiredRuntime
-        );
-    }
-    add(row.activatedAt, HISTORY_TEXT.activated);
-    add(row.adoptedAt || revive.adoptedAt, HISTORY_TEXT.adopted);
-    add(
+    fallback(row.activatedAt, "enabled", HISTORY_TEXT.activated);
+    fallback(row.adoptedAt, "adopted", HISTORY_TEXT.adopted);
+    fallback(
         row.retiredAt,
+        "left",
         isConfigurationRow(row) ? HISTORY_TEXT.retiredConfiguration : HISTORY_TEXT.retiredRuntime
     );
-    // Array.prototype.sort is stable: steps of one instant keep the order above.
-    return steps.sort((a, b) => a.at - b.at);
+    // Array.prototype.sort is stable: steps of one instant keep the entries' order, then the timestamps'.
+    return steps.sort((a, b) => a.at - b.at).map(({ at, text, day }) => ({ at, text, day }));
 };
 
 /** A step's text as the line shows it: the first one capitalised. */

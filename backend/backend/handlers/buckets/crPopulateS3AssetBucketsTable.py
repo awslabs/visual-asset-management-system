@@ -49,6 +49,7 @@ from common.bucketRegistrations import (
     registration_source,
     registration_state,
     runtime_registration_pair,
+    with_recorded_removal,
 )
 from common.runtimeBucketEvents import ENV_RULES_FUNCTION_NAME, request_rules_reconcile
 from customLogging.auditLogging import audited_handler, log_action
@@ -1083,7 +1084,9 @@ def lambda_handler(event, context):
             # run-time row of the location is adopted: written only while it exists, and recorded.
             # A disconnected configuration row the configuration names again (a later deployment, or the
             # rollback of one that removed it) records its return in `transitions`, after the removal
-            # `retire_row` recorded, so the latest entry matches its state.
+            # `retire_row` recorded, so the latest entry matches its state. A row an earlier version removed
+            # has no removal entry: it is added from `retiredAt` first (`with_recorded_removal`), because
+            # this write removes `retiredAt`.
             gone = []
             stored_rows = {row['bucketId']: row for row in group}
             for row_key in rows_to_write:
@@ -1094,7 +1097,8 @@ def lambda_handler(event, context):
                     stored_row = stored_rows.get(row_key['bucketId'])
                     returning = stored_row is not None and is_retired(stored_row)
                     write_owned_fields(table, key, fields, write_if_absent, extra_sets={
-                        TRANSITIONS_FIELD: deployment_transitions(stored_row, adopted_at, CONFIGURED_AGAIN_TO)
+                        TRANSITIONS_FIELD: deployment_transitions(with_recorded_removal(stored_row), adopted_at,
+                                                                  CONFIGURED_AGAIN_TO)
                     } if returning else None)
                     continue
                 if not adopt_row(table, key, fields, write_if_absent, read_row, adopted_at,

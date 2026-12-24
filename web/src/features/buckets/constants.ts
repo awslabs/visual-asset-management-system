@@ -250,6 +250,10 @@ export const HISTORY_TEXT = {
     activated: "enabled",
     adopted: "adopted by the deployment",
     retiredConfiguration: "removed from the deployment configuration",
+    // A configuration row a later deployment (or the rollback of the one that removed it) named again.
+    addedAgainByDeployment: "added again by the deployment",
+    // A registration adopted by a deployment whose rollback gave it back to run time.
+    adoptionRolledBack: "returned to run time by a rollback",
     retiredRuntime: "deleted",
     dateWord: HISTORY_DATE_WORD,
     on: (event: string, day: string) => `${event} ${HISTORY_DATE_WORD} ${day}`,
