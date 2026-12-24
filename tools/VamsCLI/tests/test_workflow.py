@@ -388,6 +388,101 @@ class TestWorkflowTrigger:
             assert body['enabled'] is True
             assert body['inputFileFilters'] == {'allow': ['*.glb'], 'exclude': []}
 
+    def test_trigger_set_upload_session_sends_every_option(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].set_workflow_trigger.return_value = {
+                'message': {'triggerType': 'uploadSession', 'enabled': True}}
+            result = cli_runner.invoke(cli, [
+                'workflow', 'trigger', 'set', '-d', 'my-db', '-w', 'wf1', '-t', 'uploadSession',
+                '--input-file-filters', '{"allow": ["*.glb"], "exclude": []}',
+                '--file-match-mode', 'all', '--outcome', 'completedWithSkips',
+                '--asset-name-pattern', 'Chair*', '--min-files', '2', '--max-files', '50',
+                '--min-total-bytes', '0', '--max-total-bytes', '53687091200'])
+            assert result.exit_code == 0, result.output
+            args = mocks['api_client'].set_workflow_trigger.call_args.args
+            assert args[2] == 'uploadSession'
+            assert args[3] == {
+                'enabled': True, 'inputFileFilters': {'allow': ['*.glb'], 'exclude': []},
+                'fileMatchMode': 'all', 'outcome': 'completedWithSkips', 'assetNamePattern': 'Chair*',
+                'minFiles': 2, 'maxFiles': 50, 'minTotalBytes': 0, 'maxTotalBytes': 53687091200}
+
+    def test_trigger_set_upload_session_sends_only_the_options_given(self, cli_runner,
+                                                                    generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].set_workflow_trigger.return_value = {'message': {}}
+            result = cli_runner.invoke(cli, [
+                'workflow', 'trigger', 'set', '-d', 'my-db', '-w', 'wf1', '-t', 'uploadSession#nightly',
+                '--outcome', 'completed'])
+            assert result.exit_code == 0, result.output
+            assert mocks['api_client'].set_workflow_trigger.call_args.args[3] == {
+                'enabled': True, 'outcome': 'completed'}
+
+    def test_trigger_set_file_upload_sends_no_session_fields(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].set_workflow_trigger.return_value = {'message': {}}
+            result = cli_runner.invoke(cli, ['workflow', 'trigger', 'set', '-d', 'my-db', '-w', 'wf1'])
+            assert result.exit_code == 0
+            assert mocks['api_client'].set_workflow_trigger.call_args.args[3] == {'enabled': True}
+
+    @pytest.mark.parametrize("trigger_type", ['fileUpload', 'fileUpload#a'])
+    def test_trigger_set_refuses_session_options_on_another_type(self, cli_runner,
+                                                                  generic_command_mocks, trigger_type):
+        with generic_command_mocks('workflow') as mocks:
+            result = cli_runner.invoke(cli, [
+                'workflow', 'trigger', 'set', '-d', 'my-db', '-w', 'wf1', '-t', trigger_type,
+                '--min-files', '2', '--outcome', 'any'])
+            assert result.exit_code != 0
+            assert "--min-files" in result.output and "--outcome" in result.output
+            assert 'only apply to an' in result.output
+            mocks['api_client'].set_workflow_trigger.assert_not_called()
+
+    @pytest.mark.parametrize("args, text", [
+        (['--min-files', '5', '--max-files', '2'], 'must not exceed --max-files'),
+        (['--min-total-bytes', '9', '--max-total-bytes', '1'], 'must not exceed --max-total-bytes'),
+        (['--min-files', '-1'], 'Invalid value'),
+        (['--max-total-bytes', '9007199254740992'], 'Invalid value'),
+        (['--outcome', 'sometimes'], 'Invalid value'),
+        (['--file-match-mode', 'some'], 'Invalid value'),
+    ])
+    def test_trigger_set_upload_session_refuses_bad_values(self, cli_runner, generic_command_mocks,
+                                                            args, text):
+        with generic_command_mocks('workflow') as mocks:
+            result = cli_runner.invoke(cli, [
+                'workflow', 'trigger', 'set', '-d', 'my-db', '-w', 'wf1', '-t', 'uploadSession'] + args)
+            assert result.exit_code != 0
+            assert text in result.output
+            mocks['api_client'].set_workflow_trigger.assert_not_called()
+
+    def test_trigger_set_shows_the_overlap_warning(self, cli_runner, generic_command_mocks):
+        warning = "This workflow also has an enabled file upload trigger."
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].set_workflow_trigger.return_value = {
+                'message': {'triggerType': 'uploadSession', 'enabled': True, 'warnings': [warning]}}
+            result = cli_runner.invoke(cli, [
+                'workflow', 'trigger', 'set', '-d', 'my-db', '-w', 'wf1', '-t', 'uploadSession'])
+            assert result.exit_code == 0
+            assert warning in result.output
+
+    def test_trigger_set_json_output_keeps_warnings_inside_the_message(self, cli_runner,
+                                                                        generic_command_mocks):
+        import json as _json
+        warning = "This workflow also has an enabled file upload trigger."
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].set_workflow_trigger.return_value = {
+                'message': {'triggerType': 'uploadSession', 'warnings': [warning]}}
+            result = cli_runner.invoke(cli, [
+                'workflow', 'trigger', 'set', '-d', 'my-db', '-w', 'wf1', '-t', 'uploadSession',
+                '--json-output'])
+            assert result.exit_code == 0
+            assert _json.loads(result.output) == {'triggerType': 'uploadSession', 'warnings': [warning]}
+
+    def test_trigger_set_help_lists_the_session_options(self, cli_runner):
+        result = cli_runner.invoke(cli, ['workflow', 'trigger', 'set', '--help'])
+        assert result.exit_code == 0
+        for option in ('--file-match-mode', '--outcome', '--asset-name-pattern', '--min-files',
+                       '--max-files', '--min-total-bytes', '--max-total-bytes'):
+            assert option in result.output
+
     def test_trigger_set_invalid_type(self, cli_runner, generic_command_mocks):
         with generic_command_mocks('workflow') as mocks:
             mocks['api_client'].set_workflow_trigger.side_effect = InvalidWorkflowTriggerDataError("unsupported")
@@ -1013,7 +1108,7 @@ class TestSystemWorkflowSurface:
         assert phrase in help_text
         assert 'except the enabled flag' not in help_text
 
-    TRIGGER_HINT = "Only the 'fileUpload' trigger type is currently supported."
+    TRIGGER_HINT = "Supported trigger types: 'fileUpload' and 'uploadSession'."
 
     @pytest.mark.parametrize("message", [
         "Triggers of system workflows cannot be added or deleted.",

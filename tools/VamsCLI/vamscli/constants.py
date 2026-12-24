@@ -190,6 +190,13 @@ API_DATABASE_WORKFLOW = "/database/{databaseId}/workflows/{workflowId}"
 API_WORKFLOW_TRIGGERS = "/database/{databaseId}/workflows/{workflowId}/triggers"
 API_WORKFLOW_TRIGGER = "/database/{databaseId}/workflows/{workflowId}/triggers/{triggerType}"
 
+# uploadSession workflow trigger (starts a workflow once when an upload session completes).
+WORKFLOW_TRIGGER_TYPE_UPLOAD_SESSION = "uploadSession"
+UPLOAD_SESSION_TRIGGER_FILE_MATCH_MODES = ("any", "all")
+UPLOAD_SESSION_TRIGGER_OUTCOMES = ("any", "completed", "completedWithSkips")
+# Largest count or byte limit the API accepts (2**53 - 1, the largest integer a JSON client holds exactly).
+UPLOAD_SESSION_TRIGGER_MAX_LIMIT = 9007199254740991
+
 # Workflow execution API Endpoints
 # Asset-scoped execution list (kept for per-asset history views).
 API_WORKFLOW_EXECUTIONS = "/database/{databaseId}/assets/{assetId}/workflows/executions"

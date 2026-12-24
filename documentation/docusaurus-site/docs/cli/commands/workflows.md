@@ -5,7 +5,7 @@ title: Workflow Commands
 
 # Workflow Commands
 
-Manage workflows, their file-upload triggers, and workflow execution. A workflow references one or
+Manage workflows, their file-upload and upload-session triggers, and workflow execution. A workflow references one or
 more pipelines and, when executed, runs them in order through an AWS Step Functions state machine.
 Workflows are database-scoped (a workflow lives in a database, and `GLOBAL` workflows are shared).
 
@@ -194,8 +194,10 @@ original name, category, specified pipelines, and triggers intact.
 
 ## workflow trigger
 
-Manage a workflow's triggers. A trigger fires the workflow automatically when a matching file is
-uploaded. The `fileUpload` trigger type is currently supported.
+Manage a workflow's triggers. A `fileUpload` trigger fires the workflow automatically when a matching
+file is uploaded. An `uploadSession` trigger fires it once when an [upload session](upload-sessions.md)
+completes, with the files that landed. The `uploadSession` trigger exists only on a deployment with
+upload sessions enabled.
 
 ```bash
 # List / get
@@ -211,18 +213,40 @@ vamscli workflow trigger set -d my-db -w my-workflow \
 vamscli workflow trigger set -d my-db -w my-workflow \
     --default-template-ids '{"global:conversion-3d-basic": "convert-to-glb"}' --enable
 
+# Set an upload-session trigger: fire once when a session completes with 2 or more files
+vamscli workflow trigger set -d my-db -w my-workflow -t uploadSession \
+    --input-file-filters '{"allow": ["*.glb"], "exclude": []}' \
+    --file-match-mode all --outcome completed --min-files 2 --max-total-bytes 53687091200
+
 # Delete
 vamscli workflow trigger delete -d my-db -w my-workflow -t fileUpload
 ```
 
-| Option (set)                  | Description                                                           |
-| ----------------------------- | --------------------------------------------------------------------- |
-| `-t, --trigger-type`          | Trigger type (default `fileUpload`)                                   |
-| `--input-file-filters`        | `{allow: [...], exclude: [...]}` glob/ext/path filters as inline JSON |
-| `--input-file-filters-file`   | The same filters read from a JSON file                                |
-| `--default-template-ids`      | Map of `pipelineDatabaseId:pipelineId → templateId` as inline JSON    |
-| `--default-template-ids-file` | The same map read from a JSON file                                    |
-| `--enable / --disable`        | Whether the trigger auto-fires (default enabled)                      |
+| Option (set)                  | Description                                                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `-t, --trigger-type`          | Trigger key: `fileUpload` (default) or `uploadSession`, optionally `type#id` for an additional trigger of that type |
+| `--input-file-filters`        | `{allow: [...], exclude: [...]}` glob/ext/path filters as inline JSON                                               |
+| `--input-file-filters-file`   | The same filters read from a JSON file                                                                              |
+| `--default-template-ids`      | Map of `pipelineDatabaseId:pipelineId → templateId` as inline JSON                                                  |
+| `--default-template-ids-file` | The same map read from a JSON file                                                                                  |
+| `--enable / --disable`        | Whether the trigger auto-fires (default enabled)                                                                    |
+
+The next options apply only to an `uploadSession` trigger; the command refuses them on any other
+type. A save replaces the session options as a whole, so an option you leave out is unset (any
+outcome, any file, no limit). Re-send every option you want to keep.
+
+| Option (set, `uploadSession`)            | Description                                                                                                                  |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `--file-match-mode`                      | `any` (default) launches with the landed files that pass the filters; `all` fires only when every landed file passes them    |
+| `--outcome`                              | `any` (default), `completed` (no file skipped) or `completedWithSkips`. A session that ends with errors or fails never fires |
+| `--asset-name-pattern`                   | Asset name pattern with the wildcards `*` and `?` over letters, digits, space, `_`, `.` and `-`                              |
+| `--min-files`, `--max-files`             | Fire only when the number of landed files is within the bounds (0 to 9007199254740991; min must not exceed max)              |
+| `--min-total-bytes`, `--max-total-bytes` | Fire only when the landed files total a size within the bounds (same range; min must not exceed max)                         |
+
+When the workflow also has an enabled `fileUpload` trigger, the API answers the save with a warning,
+because the workflow would run on the same files twice. The command prints each warning, and
+`--json-output` carries them in `warnings` inside the response. See
+[Upload session triggers](../../api/workflows.md#upload-session-triggers) for what the run receives.
 
 | Option (list)      | Description                                                                   |
 | ------------------ | ----------------------------------------------------------------------------- |

@@ -19,7 +19,11 @@ from typing import Dict, Any, Optional, List
 
 import click
 
-from ..constants import EXECUTION_LIST_INCLUDE_SYSTEM_PARAM, MAX_WORKFLOW_EXECUTION_PAGE_SIZE
+from ..constants import (
+    EXECUTION_LIST_INCLUDE_SYSTEM_PARAM, MAX_WORKFLOW_EXECUTION_PAGE_SIZE,
+    WORKFLOW_TRIGGER_TYPE_UPLOAD_SESSION, UPLOAD_SESSION_TRIGGER_FILE_MATCH_MODES,
+    UPLOAD_SESSION_TRIGGER_OUTCOMES, UPLOAD_SESSION_TRIGGER_MAX_LIMIT,
+)
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
 from ..utils.asset_paths import AssetPathResolver
@@ -34,7 +38,15 @@ from ..utils.exceptions import (
 # The API's 400 for a trigger type it does not support (backend workflowTriggerService.py) starts with
 # this text. Only that 400 gets the trigger-type hint; every other 400 is shown as the API wrote it.
 UNSUPPORTED_TRIGGER_TYPE_PREFIX = "Unsupported trigger type"
-TRIGGER_TYPE_HINT = "Only the 'fileUpload' trigger type is currently supported."
+TRIGGER_TYPE_UPLOAD_SESSION = WORKFLOW_TRIGGER_TYPE_UPLOAD_SESSION
+UPLOAD_SESSION_LIMIT = click.IntRange(0, UPLOAD_SESSION_TRIGGER_MAX_LIMIT)
+# CLI option name -> request body field of the uploadSession-only trigger options.
+UPLOAD_SESSION_BODY_FIELDS = {
+    'file_match_mode': 'fileMatchMode', 'outcome': 'outcome', 'asset_name_pattern': 'assetNamePattern',
+    'min_files': 'minFiles', 'max_files': 'maxFiles',
+    'min_total_bytes': 'minTotalBytes', 'max_total_bytes': 'maxTotalBytes',
+}
+TRIGGER_TYPE_HINT = "Supported trigger types: 'fileUpload' and 'uploadSession'."
 
 
 # ---------------------------------------------------------------------------
@@ -542,7 +554,7 @@ def unarchive_workflow(ctx: click.Context, database_id: str, workflow_id: str,
 
 @workflow.group('trigger')
 def trigger():
-    """Workflow trigger management commands (currently fileUpload)."""
+    """Workflow trigger management commands (fileUpload and uploadSession)."""
     pass
 
 
@@ -664,12 +676,33 @@ def get_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigger_
         raise click.ClickException(str(e))
 
 
+def _validate_upload_session_options(trigger_type: str, options: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep the uploadSession-only options a caller gave; refuse them on any other trigger type.
+
+    The options only apply to an `uploadSession` trigger (a bare key or `uploadSession#id`). A save of such
+    a trigger replaces its session fields as a whole, so an option left out is unset, not kept.
+    """
+    given = {k: v for k, v in options.items() if v is not None}
+    base_type = trigger_type.split('#', 1)[0]
+    if given and base_type != TRIGGER_TYPE_UPLOAD_SESSION:
+        names = ', '.join('--' + k.replace('_', '-') for k in sorted(given))
+        raise click.ClickException(
+            f"{names} only apply to an 'uploadSession' trigger; use --trigger-type uploadSession "
+            f"(or uploadSession#<id>).")
+    for low, high, label in (('min_files', 'max_files', 'files'),
+                             ('min_total_bytes', 'max_total_bytes', 'total bytes')):
+        if given.get(low) is not None and given.get(high) is not None and given[low] > given[high]:
+            raise click.ClickException(
+                f"--{low.replace('_', '-')} must not exceed --{high.replace('_', '-')} ({label}).")
+    return given
+
+
 @trigger.command('set')
 @click.option('-d', '--database-id', required=True, help='Database ID containing the workflow')
 @click.option('-w', '--workflow-id', required=True, help='Workflow ID owning the trigger')
 @click.option('-t', '--trigger-type', default='fileUpload',
-              help="Trigger key: the bare type (default: fileUpload) for the workflow's first "
-                   "trigger of that type, or 'type#triggerId' for an additional one")
+              help="Trigger key: the bare type (fileUpload or uploadSession; default: fileUpload) for the "
+                   "workflow's first trigger of that type, or 'type#triggerId' for an additional one")
 @click.option('--input-file-filters', help='inputFileFilters as inline JSON (allow/exclude lists)')
 @click.option('--input-file-filters-file', type=click.Path(exists=True),
               help='inputFileFilters from a JSON file')
@@ -677,6 +710,23 @@ def get_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigger_
                                              '({"pipelineDatabaseId:pipelineId": "templateId"})')
 @click.option('--default-template-ids-file', type=click.Path(exists=True),
               help='defaultTemplateIds from a JSON file')
+@click.option('--file-match-mode', type=click.Choice(list(UPLOAD_SESSION_TRIGGER_FILE_MATCH_MODES)),
+              help="uploadSession only. 'any' launches with the landed files that pass the filters; "
+                   "'all' fires only when every landed file passes them (default any)")
+@click.option('--outcome', type=click.Choice(list(UPLOAD_SESSION_TRIGGER_OUTCOMES)),
+              help="uploadSession only. Which completed sessions fire: any, completed (no skipped "
+                   "file) or completedWithSkips (default any)")
+@click.option('--asset-name-pattern',
+              help="uploadSession only. Asset name pattern with the wildcards '*' and '?' over "
+                   "letters, digits, space, '_', '.' and '-'")
+@click.option('--min-files', type=UPLOAD_SESSION_LIMIT,
+              help='uploadSession only. Fire only when at least this many files landed')
+@click.option('--max-files', type=UPLOAD_SESSION_LIMIT,
+              help='uploadSession only. Fire only when at most this many files landed')
+@click.option('--min-total-bytes', type=UPLOAD_SESSION_LIMIT,
+              help='uploadSession only. Fire only when the landed files total at least this many bytes')
+@click.option('--max-total-bytes', type=UPLOAD_SESSION_LIMIT,
+              help='uploadSession only. Fire only when the landed files total at most this many bytes')
 @click.option('--enable/--disable', 'enabled', default=True, help='Enable or disable the trigger (default enabled)')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
@@ -684,8 +734,16 @@ def get_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigger_
 def set_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigger_type: str,
                 input_file_filters: Optional[str], input_file_filters_file: Optional[str],
                 default_template_ids: Optional[str], default_template_ids_file: Optional[str],
+                file_match_mode: Optional[str], outcome: Optional[str],
+                asset_name_pattern: Optional[str], min_files: Optional[int], max_files: Optional[int],
+                min_total_bytes: Optional[int], max_total_bytes: Optional[int],
                 enabled: bool, json_output: bool):
     """Set (create or replace) a workflow trigger.
+
+    An uploadSession trigger starts the workflow once when an upload session completes, with the files
+    that landed. A save replaces its session options as a whole: an option you leave out is unset
+    (no limit, any outcome, any file). The API warns when the workflow also has an enabled fileUpload
+    trigger, because the workflow would then run on the same files twice.
 
     System workflows are read-only except the enabled flag: 'workflow trigger set --disable' (and
     '--enable') is the supported toggle; other edits are answered with 400.
@@ -693,21 +751,35 @@ def set_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigger_
     Examples:
         vamscli workflow trigger set -d my-db -w my-workflow \\
             --input-file-filters '{"allow": ["*.glb"], "exclude": []}' --enable
+        vamscli workflow trigger set -d my-db -w my-workflow -t uploadSession \\
+            --input-file-filters '{"allow": ["*.glb"], "exclude": []}' \\
+            --file-match-mode all --outcome completed --min-files 2 --max-total-bytes 53687091200
     """
     api_client = _api(ctx)
     filters = _load_json_option(input_file_filters, input_file_filters_file, "inputFileFilters")
     template_ids = _load_json_option(default_template_ids, default_template_ids_file, "defaultTemplateIds")
+    session_fields = _validate_upload_session_options(trigger_type, {
+        'file_match_mode': file_match_mode, 'outcome': outcome,
+        'asset_name_pattern': asset_name_pattern, 'min_files': min_files, 'max_files': max_files,
+        'min_total_bytes': min_total_bytes, 'max_total_bytes': max_total_bytes})
 
     body: Dict[str, Any] = {'enabled': enabled}
     if filters is not None:
         body['inputFileFilters'] = filters
     if template_ids is not None:
         body['defaultTemplateIds'] = template_ids
+    for option, api_name in UPLOAD_SESSION_BODY_FIELDS.items():
+        if option in session_fields:
+            body[api_name] = session_fields[option]
 
     output_status(f"Setting trigger '{trigger_type}'...", json_output)
     try:
         result = api_client.set_workflow_trigger(database_id, workflow_id, trigger_type, body)
-        output_result(_message(result), json_output, success_message="✓ Trigger set successfully!")
+        saved = _message(result)
+        output_result(saved, json_output, success_message="✓ Trigger set successfully!")
+        if isinstance(saved, dict):
+            for warning in saved.get('warnings') or []:
+                output_warning(str(warning), json_output)
         return result
     except WorkflowNotFoundError as e:
         output_error(e, json_output, error_type="Workflow Not Found")
