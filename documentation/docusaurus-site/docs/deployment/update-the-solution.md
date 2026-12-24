@@ -272,7 +272,7 @@ Use A/B deployment when the update involves changes that cannot be safely applie
 
 8. **Switch DNS.** Update DNS records to point to Stack B endpoints.
 
-9. **Decommission Stack A.** After confirming Stack B is stable, destroy Stack A following the [uninstall procedure](uninstall.md). Stack B keeps using Stack A's asset subscription topics, and its copied workflows keep using Stack A's state machines until it saves them. Run the uninstall's [workflow state machines and asset subscription topics](uninstall.md#pre-uninstall-workflow-state-machines-and-asset-subscription-topics) step while Stack B is deployed: it keeps every state machine and topic that Stack B's tables record. Never delete Stack A's run-time resources by their `VAMS:stack` tag.
+9. **Decommission Stack A.** After confirming Stack B is stable, destroy Stack A following the [uninstall procedure](uninstall.md). Stack B keeps using Stack A's asset subscription topics, and its copied workflows keep using Stack A's state machines; saving a workflow in Stack B updates its state machine in place with Stack B's role. Run the uninstall's [workflow state machines and asset subscription topics](uninstall.md#pre-uninstall-workflow-state-machines-and-asset-subscription-topics) step while Stack B is deployed: it keeps every state machine and topic that Stack B's tables record. Never delete Stack A's run-time resources by their `VAMS:stack` tag.
 
 :::warning[ALB deployment consideration]
 When using the ALB configuration, the web application S3 bucket is named after the domain. This creates a naming conflict during A/B deployment. You must delete the web app bucket from Stack A before deploying Stack B with the same domain, then restore the bucket contents after deployment.
@@ -1045,7 +1045,7 @@ From v2.8.0, the AWS Step Functions state machine VAMS creates for a workflow ca
 
 -   **New grants.** The workflow service role gains `states:TagResource` on `arn:<partition>:states:<region>:<account>:stateMachine:vams-*` and `arn:<partition>:states:<region>:<account>:stateMachine:*<name>*` (the configuration's top-level `name`, `vams` in the templates), the resources of its `states:CreateStateMachine` grant, and the subscription service role gains `sns:TagResource` on `arn:<partition>:sns:<region>:<account>:AssetTopic*`, the resource of its `sns:CreateTopic` grant. A deployment with pre-created roles (`app.iamRoleConfig.useCustomVamsStackRoles`) adds both statements to those two roles before it deploys, as [Updating with pre-created roles](precreated-iam-roles.md#updating-with-pre-created-roles) describes; the mapped synthesis report and the role tool's `diff` list them.
 -   **Tagging does not block a save or a subscription.** When the tag call is refused, for example by a role without the new grant or by an AWS Organizations tag policy, VAMS logs a warning and the state machine or topic stays untagged.
--   **Existing state machines and topics stay untagged.** The uninstall page selects them by the workflow role and by the asset table instead.
+-   **Existing state machines and topics stay untagged.** The uninstall page selects them by the workflow role, the workflow tables and the asset table instead.
 
 ### v2.6 to v2.7
 
