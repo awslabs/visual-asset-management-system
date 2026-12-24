@@ -95,7 +95,7 @@ test.describe("Transfers page", () => {
         if (expected) {
             await expect(tab(page, "Archive")).toBeVisible({ timeout: 30_000 });
             await tab(page, "Archive").click();
-            await expect(page.getByRole("table").first()).toBeVisible({ timeout: 30_000 });
+            await expect(page.getByTestId("archive-view")).toBeVisible({ timeout: 30_000 });
         } else {
             await expect(tab(page, "Downloads")).toBeVisible();
             await expect(tab(page, "Archive")).toHaveCount(0);
