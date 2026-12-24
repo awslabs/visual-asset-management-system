@@ -413,7 +413,7 @@ NVIDIA's Product Specific Terms for NVIDIA AI Products license NVIDIA Omniverse 
 | Cost     | One GPU instance per running conversion (one job per instance), billed by the second while it runs. The compute environment scales to zero when idle. | Fargate vCPU and memory per second, no idle cost.                                                                                                                                            |
 | Start-up | An instance launches when a job is submitted and none is warm, which adds a few minutes.                                                              | Fargate task start.                                                                                                                                                                          |
 
-The GovCloud and EU Sovereign templates list only `4xlarge` and larger types; check that your Region and partition offer the types you list.
+The GovCloud and EU Sovereign templates list only `g6.4xlarge`, `g6.8xlarge` and `g6.16xlarge`, and a configuration without `nvidiaCadConverter.instanceTypes` gets the same list in those partitions: neither AWS GovCloud (US) Region nor the AWS European Sovereign Cloud offers G5 instances. Check that your Region and partition offer every type you list, for example with `aws ec2 describe-instance-type-offerings --location-type availability-zone`.
 
 ## Input Parameters
 
