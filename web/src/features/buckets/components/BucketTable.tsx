@@ -228,11 +228,18 @@ const HistoryText: React.FC<{
 
 /**
  * The values of the columns a compact table leaves out (Source, Settings, History), under the row's
- * location, so a narrower table shows every value without scrolling sideways.
+ * location, so a narrower table shows every value without scrolling sideways. With actions, a
+ * configuration row says "Defined in the deployment configuration" here, in place of its source, and
+ * its Actions cell stays narrow.
  */
-const CompactDetail: React.FC<{ row: BucketRegistration }> = ({ row }) => (
+const CompactDetail: React.FC<{ row: BucketRegistration; readOnly: boolean }> = ({
+    row,
+    readOnly,
+}) => (
     <div className="mt-1.5 space-y-1" data-testid="bucket-compact-detail">
-        <div className={cellSecondary}>{sourceLabel(row)}</div>
+        <div className={cellSecondary}>
+            {!readOnly && isConfigurationRow(row) ? PAGE_TEXT.configurationRow : sourceLabel(row)}
+        </div>
         {(row.isDefault || row.isAccelerated || row.bucketKmsKeyArn) && <SettingsChips row={row} />}
         <HistoryText row={row} />
     </div>
@@ -442,13 +449,16 @@ const BucketTable: React.FC<BucketTableProps> = ({
     const layout = bucketListLayout(width);
     const compact = layout === "compact";
     const columns = useMemo<ColumnDef<BucketRegistration, any>[]>(() => {
+        // A compact table sizes every column but Bucket to its content, so the Bucket cell, which holds
+        // the source, settings and history too, takes the rest of the width.
+        const toContent = compact ? { meta: { cellClassName: "w-px" } } : {};
         const definitions: ColumnDef<BucketRegistration, any>[] = [
             {
                 id: "bucket",
                 header: COLUMN_TEXT.bucket,
                 accessorFn: (row) => locationText(row).toLowerCase(),
                 cell: ({ row: { original: row } }) => (
-                    <div className="min-w-[10rem] max-w-xs">
+                    <div className={compact ? "min-w-[10rem]" : "min-w-[10rem] max-w-xs"}>
                         <div className={`font-medium text-text-primary ${breakAnywhere}`}>
                             {row.bucketName}
                         </div>
@@ -456,12 +466,13 @@ const BucketTable: React.FC<BucketTableProps> = ({
                             <PathValue value={row.baseAssetsPrefix || "/"} />
                         </div>
                         <DuplicateNote row={row} />
-                        {compact && <CompactDetail row={row} />}
+                        {compact && <CompactDetail row={row} readOnly={readOnly} />}
                     </div>
                 ),
             },
             {
                 id: "region",
+                ...toContent,
                 header: COLUMN_TEXT.region,
                 accessorFn: (row) => row.bucketRegion ?? "",
                 cell: ({ row: { original: row } }) => (
@@ -470,6 +481,7 @@ const BucketTable: React.FC<BucketTableProps> = ({
             },
             {
                 id: "status",
+                ...toContent,
                 header: COLUMN_TEXT.status,
                 accessorFn: (row) => statusDisplay(statusOf(row)).label,
                 cell: ({ row: { original: row } }) => {
@@ -479,21 +491,32 @@ const BucketTable: React.FC<BucketTableProps> = ({
             },
             {
                 id: "assetLayout",
+                ...toContent,
                 header: COLUMN_TEXT.layout,
                 accessorFn: (row) => row.assetLayout ?? "",
-                // One line in the table (the bands leave room for it); a card breaks it after `/`.
-                cell: ({ row: { original: row } }) => (
-                    <span className={`${mono} whitespace-nowrap`}>
-                        {row.assetLayout || EMPTY_VALUE}
-                    </span>
-                ),
+                // One line in the whole table (the band leaves room for it); a compact table and a card
+                // break it after `/`, so the Bucket cell keeps the width.
+                cell: ({ row: { original: row } }) =>
+                    compact ? (
+                        <PathValue value={row.assetLayout || EMPTY_VALUE} />
+                    ) : (
+                        <span className={`${mono} whitespace-nowrap`}>
+                            {row.assetLayout || EMPTY_VALUE}
+                        </span>
+                    ),
             },
             {
                 id: "fallbackDatabase",
+                ...toContent,
                 header: COLUMN_TEXT.fallbackDatabase(),
                 accessorFn: (row) => (row.defaultSyncDatabaseId ?? "").toLowerCase(),
+                // In a compact table the value's own width up to 8rem, then it wraps.
                 cell: ({ row: { original: row } }) => (
-                    <span className={breakAnywhere}>
+                    <span
+                        className={
+                            compact ? `block w-max max-w-[8rem] ${breakAnywhere}` : breakAnywhere
+                        }
+                    >
                         {row.defaultSyncDatabaseId || EMPTY_VALUE}
                     </span>
                 ),
@@ -536,9 +559,16 @@ const BucketTable: React.FC<BucketTableProps> = ({
         if (!readOnly) {
             definitions.push({
                 id: "actions",
+                ...toContent,
                 header: COLUMN_TEXT.actions,
                 enableSorting: false,
-                cell: ({ row: { original: row } }) => <ActionsCell row={row} />,
+                // A compact table says a configuration row's note in its Bucket cell.
+                cell: ({ row: { original: row } }) =>
+                    compact && isConfigurationRow(row) ? (
+                        <span className="text-text-secondary">{EMPTY_VALUE}</span>
+                    ) : (
+                        <ActionsCell row={row} />
+                    ),
             });
         }
         return definitions;

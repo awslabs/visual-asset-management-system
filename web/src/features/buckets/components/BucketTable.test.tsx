@@ -106,12 +106,70 @@ describe("BucketTable layouts", () => {
         const table = screen.getByRole("table", { name: "Buckets" });
         const details = within(table).getAllByTestId("bucket-compact-detail");
         expect(details).toHaveLength(3);
-        expect(within(details[0]).getByText("Deployment configuration")).toBeInTheDocument();
+        // A configuration row's note takes its source's place (its Actions cell holds a dash).
+        expect(
+            within(details[0]).getByText("Defined in the deployment configuration")
+        ).toBeInTheDocument();
         expect(within(details[1]).getByTestId("bucket-history")).toHaveTextContent(
             /^Registered on 2027-01-05$/
         );
         expect(within(details[2]).getByText("Accelerated")).toBeInTheDocument();
         expect(screen.getByLabelText("Actions for scans/lidar/")).toBeInTheDocument();
+    });
+
+    it("sizes every compact column but Bucket to its content, so Bucket takes the rest", () => {
+        const sized = ["Region", "Status", "Layout", "Fallback database", "Actions"];
+        renderTable();
+        resizeTo(1000);
+        const table = screen.getByRole("table", { name: "Buckets" });
+        const heads = within(table).getAllByRole("columnheader");
+        const names = heads.map((header) => header.textContent?.trim() ?? "");
+        for (const [index, name] of names.entries()) {
+            const cells = within(table)
+                .getAllByRole("row")
+                .slice(1)
+                .map((row) => within(row).getAllByRole("cell")[index]);
+            for (const cell of [heads[index], ...cells]) {
+                if (sized.includes(name)) expect(cell).toHaveClass("w-px");
+                else expect(cell).not.toHaveClass("w-px");
+            }
+        }
+        expect(names).toEqual(expect.arrayContaining(sized.concat("Bucket")));
+        // The Bucket cell is not capped, and a layout breaks after its "/" as on a card.
+        const bucketCell = within(within(table).getAllByRole("row")[2]).getAllByRole("cell")[0];
+        expect(bucketCell.firstElementChild).not.toHaveClass("max-w-xs");
+        const layoutCell = within(within(table).getAllByRole("row")[2]).getAllByRole("cell")[
+            names.indexOf("Layout")
+        ];
+        expect(
+            within(layoutCell)
+                .getAllByTestId("bucket-path-segment")
+                .map((segment) => segment.textContent)
+        ).toEqual(["{databaseId}/", "{assetId}"]);
+        // A configuration row: a dash for its actions, the note in its Bucket cell.
+        const configRow = within(table).getAllByRole("row")[1];
+        expect(within(configRow).getAllByRole("cell")[names.indexOf("Actions")]).toHaveTextContent(
+            /^-$/
+        );
+        // The whole table keeps its columns as they were.
+        resizeTo(1500);
+        const wide = screen.getByRole("table", { name: "Buckets" });
+        expect(wide.querySelectorAll(".w-px")).toHaveLength(0);
+        expect(
+            within(within(wide).getAllByRole("row")[1]).getByText(
+                "Defined in the deployment configuration"
+            )
+        ).toBeInTheDocument();
+    });
+
+    it("keeps the source line of a configuration row in a read-only compact table", () => {
+        renderTable(jest.fn(), true);
+        resizeTo(1000);
+        const details = screen.getAllByTestId("bucket-compact-detail");
+        expect(within(details[0]).getByText("Deployment configuration")).toBeInTheDocument();
+        expect(
+            screen.queryByText("Defined in the deployment configuration")
+        ).not.toBeInTheDocument();
     });
 
     it("shows one card per registration below it, with the values and the actions", async () => {
