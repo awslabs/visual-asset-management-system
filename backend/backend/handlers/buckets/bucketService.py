@@ -68,6 +68,7 @@ from common.bucketRegistrations import (
     STATE_PENDING,
     TRANSITION_FROM_NONE,
     bucket_authorization_object,
+    transition_time,
     with_recorded_removal,
     advisory_permission_batch,
     bucket_listing_fields,
@@ -601,7 +602,7 @@ def register_bucket(event, enforcer, claims_and_roles):
     if _runtime_location_count(_consistent_rows()) >= RUNTIME_BUCKET_MAX_COUNT:
         raise BucketRefusal(MSG_LIMIT)
 
-    at = _now()
+    at = transition_time()
     if exact:
         rows = _revive(request, exact, enforcer, user_id, at)
         revived = True
@@ -877,7 +878,7 @@ def update_bucket(event, enforcer, claims_and_roles):
             raise BucketRefusal(MSG_NOT_VALIDATED, status_code=409)
         target = request.status
 
-    at = _now()
+    at = transition_time()
     sets = {field: value for field, value in changes.items() if value is not None}
     if target != current:
         sets[REGISTRATION_STATUS_FIELD] = target
@@ -941,7 +942,7 @@ def delete_bucket(event, enforcer, claims_and_roles):
     if current == STATE_ACTIVE:
         raise BucketRefusal(MSG_DELETE_ACTIVE, status_code=409)
     user_id = _user_id(claims_and_roles)
-    at = _now()
+    at = transition_time()
 
     entries = []
     if not any(ever_active(member) for member in group):

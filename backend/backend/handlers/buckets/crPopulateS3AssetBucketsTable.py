@@ -29,7 +29,6 @@ import hashlib
 import json
 import os
 import uuid
-from datetime import datetime, timezone
 
 import boto3
 from boto3.dynamodb.conditions import Attr
@@ -49,6 +48,7 @@ from common.bucketRegistrations import (
     registration_source,
     registration_state,
     runtime_registration_pair,
+    transition_time,
     with_recorded_removal,
 )
 from common.runtimeBucketEvents import ENV_RULES_FUNCTION_NAME, request_rules_reconcile
@@ -858,7 +858,7 @@ def lambda_handler(event, context):
             reverted = revert_adoptions(
                 table_name, deployment_identity(event.get('OldResourceProperties')),
                 {(b.get('bucketName'), canonical_prefix(b.get('prefix'))) for b in buckets},
-                datetime.now(timezone.utc).isoformat())
+                transition_time())
             for row in reverted:
                 log_action(event, "bucketAdoptionRolledBack", entity_type="bucket", entity_id=row['bucketId'],
                            changes={SOURCE_FIELD: SOURCE_RUNTIME},
@@ -938,10 +938,11 @@ def lambda_handler(event, context):
         duplicate_reports = []
         layout_warnings = []
         adoption_reports = []
-        adopted_at = datetime.now(timezone.utc).isoformat()
-        # A creation is recorded to the second, as a removal is (`retired_at`), so a row created and removed
-        # within one second keeps its creation first.
-        created_at = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        # Every change is recorded at its `transition_time` (to the second, as the routes record theirs), so a
+        # row's history reads in one format and a row created and removed within one second keeps its
+        # creation first. An adoption writes its entry's time to `adoptedAt` too.
+        adopted_at = transition_time()
+        created_at = transition_time()
         for bucket in buckets:
             bucket_name = bucket.get('bucketName')
             prefix = canonical_prefix(bucket.get('prefix'))
@@ -1143,7 +1144,7 @@ def lambda_handler(event, context):
         # retire every row (the configuration always registers the default bucket).
         retired = []
         if request_type in ('Create', 'Update') and configured_pairs:
-            retired_at = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            retired_at = transition_time()
             for pair, rows in existing_groups.items():
                 if pair in configured_pairs:
                     continue

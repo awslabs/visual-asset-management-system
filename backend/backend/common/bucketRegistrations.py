@@ -39,6 +39,7 @@ The helpers are pure: callers read the rows (bucketNameGSI, a scan, a get by `bu
 
 import hashlib
 import json
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
 from common.assetLocations import normalize_base_prefix
@@ -365,6 +366,17 @@ TRANSITION_BY_DEPLOYMENT = "deployment"
 # The `from` of the transition that creates a row (a registration at run time, a configuration row a
 # deployment writes): there was no row before.
 TRANSITION_FROM_NONE = "none"
+# The time of every `transitions` entry, and of the row timestamp the same change writes (`createdAt`,
+# `registeredAt`, `activatedAt`, `retiredAt`, `adoptedAt`): UTC, to the second, with `Z`.
+TRANSITION_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def transition_time(now: Optional[datetime] = None) -> str:
+    """The time a change of kind or state is recorded at, by every writer of `transitions` (the registration
+    routes and the deploy-time table populator, its rollback included): `TRANSITION_TIME_FORMAT`, so one
+    row's history reads in one format. The writer uses the same value for the row timestamp of the change,
+    so the history line matches the two at the same instant. `now` defaults to the current time."""
+    return (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime(TRANSITION_TIME_FORMAT)
 
 
 def with_recorded_removal(row: Dict[str, Any]) -> Dict[str, Any]:
