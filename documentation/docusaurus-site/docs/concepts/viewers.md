@@ -128,7 +128,7 @@ The `.ply` extension is used for both point cloud data and Gaussian splat data. 
 
 ### Gaussian splat orientation
 
-`.ply`, `.sog` and `.splat` files store their gaussians in PLY space, where +Y points down. The PlayCanvas Gaussian Splat Viewer displays that space rotated 180 degrees about the Z axis, the same rotation the SuperSplat Editor applies, so the scene appears upright.
+The PlayCanvas Gaussian Splat Viewer opens `.ply` and `.sog` files, which store their gaussians in PLY space, where +Y points down. It displays that space rotated 180 degrees about the Z axis, the same rotation the SuperSplat Editor applies, so the scene appears upright, and Reset Splat Transform returns a splat to that rotation. A splat whose data is already +Y up opens upside down in this viewer; Flip X with Flip Y shows it upright.
 
 ### USD extensions
 

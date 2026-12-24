@@ -2105,14 +2105,14 @@ global_settings:
           reason: secret-name prefix in a configuration template, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/config/config.template.eusovereign.json
-          line_start: 503
-          line_end: 503
+          line_start: 496
+          line_end: 496
           value_sha1_prefix: "b079b589"
           reason: secret-name prefix in a configuration template, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/config/config.template.govcloud.json
-          line_start: 503
-          line_end: 503
+          line_start: 496
+          line_end: 496
           value_sha1_prefix: "b079b589"
           reason: secret-name prefix in a configuration template, not a secret
 

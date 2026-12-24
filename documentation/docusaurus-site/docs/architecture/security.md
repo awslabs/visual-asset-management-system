@@ -373,6 +373,8 @@ All VAMS storage resources support encryption at rest:
 
 The web app bucket uses Amazon S3 managed keys (SSE-S3) whatever the `useKmsCmkEncryption` setting, and so does its access logs bucket when the web application is served through an Application Load Balancer (`app.useAlb.enabled`).
 
+The Application Load Balancer writes its access logs to that bucket through the Elastic Load Balancing log delivery service principal, `logdelivery.elasticloadbalancing.amazonaws.com`, in every partition. The bucket policy allows it only `s3:PutObject` under the load balancer's `AWSLogs/` folder for the deployment's own account, and only for load balancers of that account and Region (`aws:SourceArn`). It names no other AWS account.
+
 :::tip[Enabling KMS CMK Encryption]
 Set `useKmsCmkEncryption.enabled = true` in the deployment configuration. An external key can be imported via `useKmsCmkEncryption.optionalExternalCmkArn`. If no external key is provided, VAMS creates a new AWS KMS key with automatic key rotation enabled.
 :::

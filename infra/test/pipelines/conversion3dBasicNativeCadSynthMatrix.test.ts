@@ -25,11 +25,13 @@ const nativeOn =
         block.enabled = true;
         block.autoRegisterWithVAMS = true;
         block.batchTier = { enabled: true, maxMemoryGiB: 120 };
+        // The template's own instance list is kept, so each cell synthesizes what that template ships.
         block.nvidiaCadConverter = {
             enabled: true,
             enableAutoCadRevitInput: options.autoCadRevit,
             cpuOnlyWithLicense: options.cpuOnly === true,
             useCodeBuild: options.codeBuild,
+            instanceTypes: block.nvidiaCadConverter.instanceTypes,
         };
         extra?.(c);
     };
@@ -253,9 +255,14 @@ describe("3D Basic Conversion native CAD synth matrix", () => {
             expect(environment.properties.ComputeResources.MinvCpus).toBe(0);
             for (const type of environment.properties.ComputeResources.InstanceTypes) {
                 expect(type).toMatch(/^g[56]\./);
-                if (template === "govcloud") {
-                    expect(type).toMatch(/\.(4|8|16)xlarge$/);
-                }
+            }
+            if (template !== "commercial") {
+                // AWS GovCloud (US-West) offers no G5 instances; the restricted templates ship g6 only.
+                expect(environment.properties.ComputeResources.InstanceTypes).toEqual([
+                    "g6.4xlarge",
+                    "g6.8xlarge",
+                    "g6.16xlarge",
+                ]);
             }
         }
         const builds = synth
