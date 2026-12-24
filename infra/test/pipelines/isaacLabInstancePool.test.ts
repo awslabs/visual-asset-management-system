@@ -113,8 +113,6 @@ describe("Isaac Lab instance types: configuration validation", () => {
 
     test.each([
         ["commercial", commercialTemplate],
-        ["govcloud", govcloudTemplate],
-        ["eusovereign", eusovereignTemplate],
         ["config.json", configJson],
     ])("the %s file ships the default instance types", (_name, template) => {
         expect((template as any).app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(
@@ -122,8 +120,18 @@ describe("Isaac Lab instance types: configuration validation", () => {
         );
     });
 
+    // The restricted partitions offer no G5 or G6e (gpuPipelinePartitionOffering.test.ts).
+    test.each([
+        ["govcloud", govcloudTemplate, "aws-us-gov"],
+        ["eusovereign", eusovereignTemplate, "aws-eusc"],
+    ])("the %s file ships its partition's instance types", (_name, template, partition) => {
+        expect((template as any).app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(
+            Config.RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES[partition]
+        );
+    });
+
     test("the default list is accepted and survives getConfig() unchanged", () => {
-        const run = loadConfig();
+        const run = withInstanceTypes([...Config.DEFAULT_ISAAC_LAB_INSTANCE_TYPES]);
         expect(run).not.toThrow();
         expect(run().app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(
             Config.DEFAULT_ISAAC_LAB_INSTANCE_TYPES
@@ -131,12 +139,21 @@ describe("Isaac Lab instance types: configuration validation", () => {
         expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("Isaac"));
     });
 
-    test("a config with no instanceTypes gets the default list", () => {
+    test("the restricted-partition lists are accepted and survive getConfig() unchanged", () => {
+        for (const list of Object.values(Config.RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES)) {
+            const run = withInstanceTypes([...list]);
+            expect(run).not.toThrow();
+            expect(run().app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(list);
+        }
+        expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("Isaac"));
+    });
+
+    test("a config with no instanceTypes gets its partition's default list", () => {
         const run = loadConfig((c) => {
             delete c.app.pipelines.useIsaacLabTraining.instanceTypes;
         });
         expect(run().app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(
-            Config.DEFAULT_ISAAC_LAB_INSTANCE_TYPES
+            Config.defaultIsaacLabInstanceTypes("aws-us-gov")
         );
     });
 
@@ -146,6 +163,7 @@ describe("Isaac Lab instance types: configuration validation", () => {
         });
         run().app.pipelines.useIsaacLabTraining.instanceTypes.push("g6e.8xlarge");
         expect(Config.DEFAULT_ISAAC_LAB_INSTANCE_TYPES).toHaveLength(11);
+        expect(Config.RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES["aws-us-gov"]).toHaveLength(5);
     });
 
     test("every default type fits the job, has one GPU and clears the registered-memory overhead", () => {

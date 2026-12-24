@@ -115,7 +115,7 @@ The default list meets all four:
 A type VAMS does not know, such as one from a newly released family, is accepted with a warning that asks you to confirm it offers the same. Narrowing the list reduces the places AWS Batch can find capacity: when EC2 has no On-Demand capacity for the listed types in the deployment's subnets, the job stays `RUNNABLE` until the workflow's heartbeat fails the run.
 
 :::note[AWS GovCloud (US) and AWS European Sovereign Cloud]
-Instance type availability varies by Region. Before you enable the pipeline in either partition, confirm that the types you list are offered in the Region and Availability Zones of your subnets, for example with `aws ec2 describe-instance-type-offerings --location-type availability-zone --filters Name=instance-type,Values=g6e.2xlarge --region <region>`, and remove the ones that are not.
+Neither partition offers G5 or G6e. The GovCloud template lists the G6 and GR6 types of the table above, and the EU Sovereign template the G6 types alone, because G6 is the only accelerated family the AWS European Sovereign Cloud offers. A configuration that names no `instanceTypes` gets the same list in each partition. Instance type availability also varies by Availability Zone. Before you enable the pipeline in either partition, confirm that the types you list are offered in the Region and Availability Zones of your subnets, for example with `aws ec2 describe-instance-type-offerings --location-type availability-zone --filters Name=instance-type,Values=gr6.8xlarge --region <region>`, and remove the ones that are not.
 :::
 
 ## Container Build Options

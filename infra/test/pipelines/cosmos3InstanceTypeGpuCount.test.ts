@@ -23,12 +23,16 @@
  * chosen template. Only the config filename is intercepted. The pattern — including the warning
  * against `jest.resetModules()` — is the one `configPartitionValidation.test.ts` documents.
  *
- * The govcloud template is the base because Cosmos 3 requires the global VPC, and govcloud is the
- * shipped template that already has it on. The rule itself is partition-independent.
+ * The govcloud template is the base of the Super cases because Cosmos 3 requires the global VPC, and
+ * govcloud is the shipped template that already has it on. The Nano cases use the commercial template
+ * with the global VPC turned on, because getConfig() refuses the Nano tier in both AWS GovCloud (US)
+ * Regions, which offer no G6e (gpuPipelinePartitionOffering.test.ts). The rule itself is
+ * partition-independent.
  */
 
 import * as fs from "fs";
 import * as Config from "../../config/config";
+import commercialTemplate from "../../config/config.template.commercial.json";
 import govcloudTemplate from "../../config/config.template.govcloud.json";
 import { newTestApp } from "../support/testApp";
 
@@ -55,9 +59,13 @@ const serveConfig = (configJson: unknown) => {
 // jest.mock("fs") factory, producing a SECOND mock instance: the freshly required config.ts binds to it
 // while serveConfig() keeps configuring the original, so getConfig() silently reads the real on-disk
 // config.json and every "does not throw" assertion passes vacuously.
-const loadConfig = (mutate?: (c: any) => void) => {
-    const config = JSON.parse(JSON.stringify(govcloudTemplate));
-    config.env.region = "us-gov-west-1";
+const loadConfig = (
+    mutate?: (c: any) => void,
+    base: unknown = govcloudTemplate,
+    region = "us-gov-west-1"
+) => {
+    const config = JSON.parse(JSON.stringify(base));
+    config.env.region = region;
     config.env.account = "123456789012";
     config.app.baseStackName = "vamstest";
     if (config.app.useAlb?.enabled) {
@@ -77,13 +85,18 @@ const loadConfig = (mutate?: (c: any) => void) => {
 
 /** Cosmos 3 ships disabled, so every case switches the Nano tier on and supplies a token. */
 const withNanoInstanceTypes = (instanceTypes: string[]) =>
-    loadConfig((c) => {
-        const c3 = c.app.pipelines.useNvidiaCosmos3;
-        c3.enabled = true;
-        c3.huggingFaceToken = "hf_testtoken";
-        c3.modelsOmni.nano16B.enabled = true;
-        c3.modelsOmni.nano16B.instanceTypes = instanceTypes;
-    });
+    loadConfig(
+        (c) => {
+            c.app.useGlobalVpc.enabled = true;
+            const c3 = c.app.pipelines.useNvidiaCosmos3;
+            c3.enabled = true;
+            c3.huggingFaceToken = "hf_testtoken";
+            c3.modelsOmni.nano16B.enabled = true;
+            c3.modelsOmni.nano16B.instanceTypes = instanceTypes;
+        },
+        commercialTemplate,
+        "us-east-1"
+    );
 
 const withSuperInstanceTypes = (model: string, instanceTypes: string[]) =>
     loadConfig((c) => {

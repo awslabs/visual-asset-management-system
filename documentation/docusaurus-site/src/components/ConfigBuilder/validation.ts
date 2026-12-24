@@ -73,6 +73,75 @@ const API_CUSTOM_DOMAIN_PARTITIONS = ["aws", "aws-us-gov"];
 // config.ts VECTOR_SEARCH_PARTITIONS.
 const VECTOR_SEARCH_PARTITIONS = ["aws", "aws-us-gov"];
 const COMMERCIAL_DNS_SUFFIX = "amazonaws.com";
+// config.ts GPU_MODEL_TIERS_NOT_OFFERED and the PARTITION_LABELS its message uses: NVIDIA model tiers
+// refused in a partition or Region that offers none of the GPU instance families they are sized for.
+const GPU_MODEL_TIERS_NOT_OFFERED: ReadonlyArray<{
+    pipeline: string;
+    tier: string;
+    families: string;
+    partitions: readonly string[];
+    regions: readonly string[];
+}> = [
+    ...[
+        "modelsPredict.text2world2B_v2",
+        "modelsPredict.video2world2B_v2",
+        "modelsReason.reason2B",
+    ].map((tier) => ({
+        pipeline: "useNvidiaCosmos",
+        tier,
+        families: "G6e and G5",
+        partitions: ["aws-us-gov", "aws-eusc"],
+        regions: [],
+    })),
+    ...[
+        "modelsPredict.text2world14B_v2",
+        "modelsPredict.video2world14B_v2",
+        "modelsTransfer.transfer2B",
+    ].map((tier) => ({
+        pipeline: "useNvidiaCosmos",
+        tier,
+        families: "G6e and P5",
+        partitions: ["aws-eusc"],
+        regions: ["us-gov-east-1"],
+    })),
+    {
+        pipeline: "useNvidiaCosmos",
+        tier: "modelsReason.reason8B",
+        families: "G6e",
+        partitions: ["aws-us-gov", "aws-eusc"],
+        regions: [],
+    },
+    {
+        pipeline: "useNvidiaCosmos3",
+        tier: "modelsOmni.nano16B",
+        families: "G6e",
+        partitions: ["aws-us-gov", "aws-eusc"],
+        regions: [],
+    },
+    ...[
+        ["modelsOmni.super64B", "P5, P5e and P4de"],
+        ["modelsOmni.superText2Image64B", "P5 and P5e"],
+        ["modelsOmni.superImage2Video64B", "P5, P5e and P4de"],
+    ].map(([tier, families]) => ({
+        pipeline: "useNvidiaCosmos3",
+        tier,
+        families,
+        partitions: ["aws-eusc"],
+        regions: ["us-gov-east-1"],
+    })),
+    {
+        pipeline: "useNvidiaGr00t",
+        tier: "modelsFinetune.gr00tN1_5_3B",
+        families: "G6e",
+        partitions: ["aws-us-gov", "aws-eusc"],
+        regions: [],
+    },
+];
+const GPU_TIER_PARTITION_LABELS: Record<string, string> = {
+    aws: "commercial partition",
+    "aws-us-gov": "AWS GovCloud (US) partition",
+    "aws-eusc": "AWS European Sovereign Cloud partition",
+};
 
 /**
  * The partition DNS suffix implied by `env.region`, or undefined when the region is unset — the
@@ -1557,6 +1626,49 @@ const CORE_RULES: Rule[] = [
                 `pipelines.${name}.autoRegisterAutoTriggerOnFileUpload is true but autoRegisterWithVAMS ` +
                 `is not, so no registration and no upload trigger are created. Set autoRegisterWithVAMS ` +
                 `to true to arm the trigger.`,
+        };
+    }),
+
+    // ----- NVIDIA model tiers whose GPU instance families the Region does not offer
+    // (config.ts validateGpuModelTierLocations: "GPU instances this model tier is sized for") -----
+    //
+    // Keyed on the partition and Region of env.region, and silent while the region is unset.
+    ...GPU_MODEL_TIERS_NOT_OFFERED.map((entry): Rule => {
+        const path = `app.pipelines.${entry.pipeline}.${entry.tier}`;
+        const where = (c: ConfigShape) => {
+            const region = g(c, "env.region");
+            const partition = partitionForRegionName(region);
+            return { region: String(region), partition };
+        };
+        const tail =
+            `GPU instances this model tier is sized for in that Region, so AWS Batch could never ` +
+            `start its jobs and they would wait in RUNNABLE with no error. Set ${path}.enabled to false.`;
+        return {
+            id: `gpu-model-tier-not-offered-${entry.pipeline}-${entry.tier}`,
+            severity: "error",
+            fieldPaths: [
+                `app.pipelines.${entry.pipeline}.enabled`,
+                `${path}.enabled`,
+                "env.region",
+            ],
+            appliesWhen: (c) => {
+                if (!g(c, `app.pipelines.${entry.pipeline}.enabled`) || !g(c, `${path}.enabled`)) {
+                    return false;
+                }
+                const { region, partition } = where(c);
+                if (partition === undefined) return false;
+                return entry.partitions.includes(partition) || entry.regions.includes(region);
+            },
+            message: `${path} is enabled in a Region where AWS does not offer the ${entry.families} ${tail}`,
+            describe: (c) => {
+                const { region, partition } = where(c);
+                const label =
+                    GPU_TIER_PARTITION_LABELS[partition ?? ""] ?? `'${partition}' partition`;
+                return (
+                    `${path} is enabled while deploying to ${region} (${label}). AWS does not offer ` +
+                    `the ${entry.families} ${tail}`
+                );
+            },
         };
     }),
 

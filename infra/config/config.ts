@@ -180,7 +180,7 @@ export const ISAAC_LAB_JOB_MEMORY_MIB = 32768;
 export const ISAAC_LAB_JOB_GPUS = 1;
 
 // The instance types the Isaac Lab compute environment uses when app.pipelines.useIsaacLabTraining
-// names none. Every one carries one NVIDIA RT-core GPU with 24 GB or more of video memory (L4, A10G
+// names none (GovCloud and EU Sovereign: RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES). Every one carries one NVIDIA RT-core GPU with 24 GB or more of video memory (L4, A10G
 // or L40S; Isaac Sim needs RT cores and 16 GB), at least ISAAC_LAB_JOB_VCPUS vCPUs, and more
 // registered memory than ISAAC_LAB_JOB_MEMORY_MIB. g5.2xlarge and g6.2xlarge are left out: their
 // 32 GiB of installed memory registers below the 32,768 MiB the job asks for. The list is wide on
@@ -198,6 +198,33 @@ export const DEFAULT_ISAAC_LAB_INSTANCE_TYPES: readonly string[] = [
     "g5.8xlarge",
     "g5.16xlarge",
 ];
+
+// The Isaac Lab instance types when app.pipelines.useIsaacLabTraining names none in the AWS GovCloud
+// (US) (aws-us-gov) and AWS European Sovereign Cloud (aws-eusc) partitions, the lists their templates
+// ship: the G6 and Gr6 sizes of DEFAULT_ISAAC_LAB_INSTANCE_TYPES in GovCloud, and the G6 sizes alone in
+// the EU Sovereign Cloud, whose only accelerated family is G6. Neither partition offers G5 or G6e.
+export const RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES: Readonly<
+    Record<string, readonly string[]>
+> = {
+    "aws-us-gov": ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge", "gr6.4xlarge", "gr6.8xlarge"],
+    "aws-eusc": ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge"],
+};
+
+// The Gaussian splat toolbox's GPU instance types in the AWS GovCloud (US) and AWS European Sovereign
+// Cloud partitions: the G6 sizes of BatchGpuPipelineConstruct's default list (g5.4xlarge, g5.8xlarge,
+// g6.4xlarge, g6.8xlarge), because neither partition offers G5. Other partitions keep that default.
+export const RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES: readonly string[] = [
+    "g6.4xlarge",
+    "g6.8xlarge",
+];
+
+// The instance types, in the AWS GovCloud (US) and AWS European Sovereign Cloud partitions, of a Cosmos
+// compute environment that no enabled model uses: the Cosmos Predict environment of a deployment that
+// enables only Transfer or Reason models, and the Cosmos 3 Nano environment of one that enables only
+// Super models. Elsewhere they take G6e and G5 types, which neither partition offers, so the environment
+// would list no type its Region offers. g6.12xlarge has the 48 vCPUs the Predict warm-instance floor
+// counts per instance.
+export const RESTRICTED_PARTITION_UNUSED_COSMOS_INSTANCE_TYPES: readonly string[] = ["g6.12xlarge"];
 
 // Amazon Bedrock embedding model the vector index is built from when config.json names none, and the
 // vector width that model emits by default. Both reach infrastructure: the model id is handed to the
@@ -819,6 +846,112 @@ export const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES: Record<string, string> = {
     gr6: "NVIDIA L4, 24 GB",
     p3: "NVIDIA V100, 16 GB",
 };
+
+// NVIDIA model tiers that getConfig() refuses to enable in a partition, or in one Region, where AWS offers
+// none of the GPU instance families the tier is sized for (validateGpuModelTierLocations). There AWS
+// Batch can never start the tier's jobs, and they wait in RUNNABLE with no error. Sources: the Amazon EC2
+// instance type offerings of us-gov-west-1 and us-gov-east-1 (G4dn, G6, Gr6, P3dn and P6-B200 in both;
+// G7, P4d, P5 and P5en in US-West only; P6-B300 in US-East only; no G5, G6e, P5e or P4de in either, read
+// 2026-12-24), and the Amazon EC2 instance types by
+// Region page, which lists G6 as the only accelerated family of the AWS European Sovereign Cloud. The P5
+// tiers therefore run in AWS GovCloud (US-West) on p5.48xlarge. Remove an entry once AWS offers a family
+// the tier runs on there and the tier has been run on it. Mirrored in
+// documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
+export const GPU_MODEL_TIERS_NOT_OFFERED: ReadonlyArray<{
+    /** The pipeline block under app.pipelines; its own enabled flag must be on too. */
+    pipeline: string;
+    /** The tier under that block, as `<models group>.<model>`. */
+    tier: string;
+    /** The GPU instance families the tier's instance types are drawn from. */
+    families: string;
+    partitions: readonly string[];
+    regions: readonly string[];
+}> = [
+    {
+        pipeline: "useNvidiaCosmos",
+        tier: "modelsPredict.text2world2B_v2",
+        families: "G6e and G5",
+        partitions: ["aws-us-gov", "aws-eusc"],
+        regions: [],
+    },
+    {
+        pipeline: "useNvidiaCosmos",
+        tier: "modelsPredict.video2world2B_v2",
+        families: "G6e and G5",
+        partitions: ["aws-us-gov", "aws-eusc"],
+        regions: [],
+    },
+    {
+        pipeline: "useNvidiaCosmos",
+        tier: "modelsPredict.text2world14B_v2",
+        families: "G6e and P5",
+        partitions: ["aws-eusc"],
+        regions: ["us-gov-east-1"],
+    },
+    {
+        pipeline: "useNvidiaCosmos",
+        tier: "modelsPredict.video2world14B_v2",
+        families: "G6e and P5",
+        partitions: ["aws-eusc"],
+        regions: ["us-gov-east-1"],
+    },
+    {
+        pipeline: "useNvidiaCosmos",
+        tier: "modelsTransfer.transfer2B",
+        families: "G6e and P5",
+        partitions: ["aws-eusc"],
+        regions: ["us-gov-east-1"],
+    },
+    {
+        pipeline: "useNvidiaCosmos",
+        tier: "modelsReason.reason2B",
+        families: "G6e and G5",
+        partitions: ["aws-us-gov", "aws-eusc"],
+        regions: [],
+    },
+    {
+        pipeline: "useNvidiaCosmos",
+        tier: "modelsReason.reason8B",
+        families: "G6e",
+        partitions: ["aws-us-gov", "aws-eusc"],
+        regions: [],
+    },
+    {
+        pipeline: "useNvidiaCosmos3",
+        tier: "modelsOmni.nano16B",
+        families: "G6e",
+        partitions: ["aws-us-gov", "aws-eusc"],
+        regions: [],
+    },
+    {
+        pipeline: "useNvidiaCosmos3",
+        tier: "modelsOmni.super64B",
+        families: "P5, P5e and P4de",
+        partitions: ["aws-eusc"],
+        regions: ["us-gov-east-1"],
+    },
+    {
+        pipeline: "useNvidiaCosmos3",
+        tier: "modelsOmni.superText2Image64B",
+        families: "P5 and P5e",
+        partitions: ["aws-eusc"],
+        regions: ["us-gov-east-1"],
+    },
+    {
+        pipeline: "useNvidiaCosmos3",
+        tier: "modelsOmni.superImage2Video64B",
+        families: "P5, P5e and P4de",
+        partitions: ["aws-eusc"],
+        regions: ["us-gov-east-1"],
+    },
+    {
+        pipeline: "useNvidiaGr00t",
+        tier: "modelsFinetune.gr00tN1_5_3B",
+        families: "G6e",
+        partitions: ["aws-us-gov", "aws-eusc"],
+        regions: [],
+    },
+];
 
 /** Strings a CDK context value or environment variable may use to mean true. */
 const TRUTHY_STRINGS = ["true", "1", "yes", "on"];
@@ -1559,6 +1692,69 @@ export function defaultNvidiaCadConverterInstanceTypes(partition: string | undef
         : [...DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES];
 }
 
+/** Isaac Lab's default instance types for `partition` (an unknown or absent partition takes the commercial list). */
+export function defaultIsaacLabInstanceTypes(partition: string | undefined): string[] {
+    return [
+        ...(RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES[partition ?? ""] ??
+            DEFAULT_ISAAC_LAB_INSTANCE_TYPES),
+    ];
+}
+
+/**
+ * The Gaussian splat toolbox's instance types for `partition`: the G6 list in the AWS GovCloud (US) and
+ * AWS European Sovereign Cloud partitions, and undefined elsewhere, which keeps the Batch GPU construct's
+ * default list.
+ */
+export function splatToolboxInstanceTypes(partition: string | undefined): string[] | undefined {
+    return partition === "aws-us-gov" || partition === "aws-eusc"
+        ? [...RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES]
+        : undefined;
+}
+
+/**
+ * The instance types of a Cosmos compute environment that no enabled model uses: `commercial` (the
+ * construct's own fallback) outside the AWS GovCloud (US) and AWS European Sovereign Cloud partitions,
+ * RESTRICTED_PARTITION_UNUSED_COSMOS_INSTANCE_TYPES in them.
+ */
+export function unusedCosmosInstanceTypes(
+    partition: string | undefined,
+    commercial: string[]
+): string[] {
+    return partition === "aws-us-gov" || partition === "aws-eusc"
+        ? [...RESTRICTED_PARTITION_UNUSED_COSMOS_INSTANCE_TYPES]
+        : commercial;
+}
+
+/**
+ * Refuses an enabled NVIDIA model tier in a partition or Region where AWS offers none of the GPU
+ * instance families it is sized for (GPU_MODEL_TIERS_NOT_OFFERED). A tier counts as enabled when its
+ * pipeline and the tier are both on. Keyed on the resolved partition and Region, not on
+ * app.govCloud.enabled, and run before the pipelines' token and instance-list checks, so an operator
+ * who enables such a tier is told it cannot run there rather than sent to fill in a token.
+ */
+export function validateGpuModelTierLocations(config: {
+    env: { partition?: string; region?: string };
+    app: { pipelines: unknown };
+}): void {
+    const partition = config.env.partition ?? "";
+    const region = config.env.region ?? "";
+    const pipelines = config.app.pipelines as Record<string, any>;
+    for (const entry of GPU_MODEL_TIERS_NOT_OFFERED) {
+        if (!entry.partitions.includes(partition) && !entry.regions.includes(region)) continue;
+        const block = pipelines?.[entry.pipeline];
+        const [group, model] = entry.tier.split(".");
+        if (!block?.enabled || !block?.[group]?.[model]?.enabled) continue;
+        const path = `app.pipelines.${entry.pipeline}.${entry.tier}`;
+        throw new Error(
+            `Configuration Error: ${path} is enabled while deploying to ${region} (${
+                PARTITION_LABELS[partition] ?? `'${partition}' partition`
+            }). AWS does not offer the ${
+                entry.families
+            } GPU instances this model tier is sized for in that Region, so AWS Batch could never start its jobs and they would wait in RUNNABLE with no error. Set ${path}.enabled to false.`
+        );
+    }
+}
+
 /**
  * Checks that the converter's GPU instance list can run the largest job `batchTier.maxMemoryGiB` allows.
  * Throws when no listed type has the memory for that rung (jobs would wait in RUNNABLE until the state
@@ -2283,7 +2479,7 @@ export function getConfig(app: cdk.App): Config {
             useCodeBuild: false,
             autoRegisterWithVAMS: true,
             keepWarmInstance: false,
-            instanceTypes: [...DEFAULT_ISAAC_LAB_INSTANCE_TYPES],
+            instanceTypes: defaultIsaacLabInstanceTypes(config.env.partition),
         };
     }
 
@@ -2300,9 +2496,9 @@ export function getConfig(app: cdk.App): Config {
     }
 
     if (config.app.pipelines.useIsaacLabTraining.instanceTypes == undefined) {
-        config.app.pipelines.useIsaacLabTraining.instanceTypes = [
-            ...DEFAULT_ISAAC_LAB_INSTANCE_TYPES,
-        ];
+        config.app.pipelines.useIsaacLabTraining.instanceTypes = defaultIsaacLabInstanceTypes(
+            config.env.partition
+        );
     }
 
     // Every instance type must be able to run the job: Batch otherwise accepts the compute
@@ -3867,6 +4063,9 @@ export function getConfig(app: cdk.App): Config {
                 ". Set app.useGlobalVpc.enabled to true, or disable these features."
         );
     }
+
+    // NVIDIA model tiers whose GPU instance families the partition or Region does not offer.
+    validateGpuModelTierLocations(config);
 
     // Cosmos Predict/Transfer validation
     if (config.app.pipelines.useNvidiaCosmos.enabled) {
