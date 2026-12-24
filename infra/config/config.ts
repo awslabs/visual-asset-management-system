@@ -472,8 +472,8 @@ export const CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES: ReadonlyArray<{
  * is a single-GPU NVIDIA instance whose memory covers one rung of the job ladder
  * (CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES): 32 GiB (2xlarge), 64 GiB (4xlarge), 128 GiB (8xlarge) and
  * 256 GiB (16xlarge, the fallback when an instance's usable memory falls just short of a rung). AWS
- * Batch picks the cheapest listed type that fits a job. The GovCloud and EU Sovereign templates list the 4xlarge and
- * larger types only.
+ * Batch picks the cheapest listed type that fits a job. The AWS GovCloud (US) and AWS European Sovereign
+ * Cloud partitions take RESTRICTED_PARTITION_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES instead.
  */
 export const DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES: readonly string[] = [
     "g5.2xlarge",
@@ -481,6 +481,18 @@ export const DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES: readonly string[] = [
     "g5.8xlarge",
     "g5.16xlarge",
     "g6.2xlarge",
+    "g6.4xlarge",
+    "g6.8xlarge",
+    "g6.16xlarge",
+];
+
+/**
+ * The converter's instance types when the config names none in the AWS GovCloud (US) (`aws-us-gov`) and
+ * AWS European Sovereign Cloud (`aws-eusc`) partitions, the same list their templates ship: g6 4xlarge and
+ * larger. The Amazon EC2 instance types by Region page lists no G5 in either GovCloud Region or in the EU
+ * Sovereign Cloud, and the 2xlarge sizes are not verified there.
+ */
+export const RESTRICTED_PARTITION_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES: readonly string[] = [
     "g6.4xlarge",
     "g6.8xlarge",
     "g6.16xlarge",
@@ -1546,6 +1558,13 @@ export function resolveConversion3dBasicBatchTier(config: { app: any }): void {
     }
 }
 
+/** The converter's default instance types for `partition` (an unknown or absent partition takes the commercial list). */
+export function defaultNvidiaCadConverterInstanceTypes(partition: string | undefined): string[] {
+    return partition === "aws-us-gov" || partition === "aws-eusc"
+        ? [...RESTRICTED_PARTITION_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES]
+        : [...DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES];
+}
+
 /**
  * Checks that the converter's GPU instance list can run the largest job `batchTier.maxMemoryGiB` allows.
  * Throws when no listed type has the memory for that rung (jobs would wait in RUNNABLE until the state
@@ -1602,7 +1621,9 @@ export function validateNvidiaCadConverterInstanceFitness(
  *   VAMS neither checks nor supplies the licence.
  * - `useCodeBuild`: absent or null is false; a JSON boolean otherwise. On, the `batch-cad` image (about
  *   2.4 GB) is built in AWS CodeBuild instead of on the deploying host.
- * - `instanceTypes`: absent or null takes DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES; otherwise a
+ * - `instanceTypes`: absent or null takes `defaultNvidiaCadConverterInstanceTypes(config.env.partition)`
+ *   (g6 4xlarge and larger in `aws-us-gov` and `aws-eusc`, DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES
+ *   elsewhere); otherwise a
  *   non-empty array of instance type names for the GPU compute environment. Ignored with `cpuOnlyWithLicense`.
  *   With the converter enabled in GPU mode, at least one type must have the memory for the largest job
  *   `batchTier.maxMemoryGiB` allows, and every type must be in the g or p families (an unlisted g or p type
@@ -1615,7 +1636,10 @@ export function validateNvidiaCadConverterInstanceFitness(
  *
  * Call after resolveConversion3dBasicBatchTier, which supplies `batchTier`.
  */
-export function resolveConversion3dBasicNvidiaCadConverter(config: { app: any }): void {
+export function resolveConversion3dBasicNvidiaCadConverter(config: {
+    app: any;
+    env?: { partition?: string };
+}): void {
     const block = config.app.pipelines.useConversion3dBasic;
     const prefix = "app.pipelines.useConversion3dBasic.";
     const renamed: Array<[string, string]> = [
@@ -1660,7 +1684,7 @@ export function resolveConversion3dBasicNvidiaCadConverter(config: { app: any })
     const cpuOnly = readBoolean("cpuOnlyWithLicense");
     readBoolean("useCodeBuild");
     if (converter.instanceTypes === undefined || converter.instanceTypes === null) {
-        converter.instanceTypes = [...DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES];
+        converter.instanceTypes = defaultNvidiaCadConverterInstanceTypes(config.env?.partition);
     } else if (
         !Array.isArray(converter.instanceTypes) ||
         converter.instanceTypes.length === 0 ||
