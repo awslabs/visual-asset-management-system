@@ -310,14 +310,14 @@ Deployed when `authProvider.useCognito.enabled = true`:
 
 ## Amazon SNS Topics
 
-| Topic                                 | Purpose                                                                                                                             |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **EventEmailSubscriptionTopic**       | Email notification subscriptions for asset events                                                                                   |
-| **FileIndexerSnsTopic**               | Routes DynamoDB Stream events and bucket-sync S3 records to the file indexer and, when vector search is enabled, the vector indexer |
-| **AssetIndexerSnsTopic**              | Routes DynamoDB Stream events to the asset indexer and, when vector search is enabled, the vector indexer                           |
-| **DatabaseIndexerSnsTopic**           | Routes DynamoDB Stream events to database indexer                                                                                   |
-| **S3ObjectCreatedTopic** (per bucket) | Amazon S3 object creation events per asset bucket                                                                                   |
-| **S3ObjectRemovedTopic** (per bucket) | Amazon S3 object deletion events per asset bucket                                                                                   |
+| Topic                                 | Purpose                                                                                                                                                 |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **EventEmailSubscriptionTopic**       | Email notification subscriptions for asset events                                                                                                       |
+| **FileIndexerSnsTopic**               | Routes DynamoDB Stream events and bucket-sync S3 records to the file indexer and, when vector search is enabled, the vector indexer                     |
+| **AssetIndexerSnsTopic**              | Routes DynamoDB Stream events to the asset indexer and, when vector search is enabled, the vector indexer                                               |
+| **DatabaseIndexerSnsTopic**           | Routes DynamoDB Stream events to database indexer                                                                                                       |
+| **S3ObjectCreatedTopic** (per bucket) | Amazon S3 object creation events per asset bucket                                                                                                       |
+| **S3ObjectRemovedTopic** (per bucket) | Amazon S3 object deletion events per asset bucket                                                                                                       |
 | **AssetTopic…** (per asset)           | Email notifications of one asset, created on the asset's first subscription; not a stack resource, tagged `VAMS:createdBy` and `VAMS:stack` from v2.8.0 |
 
 All Amazon SNS topics enforce SSL and use optional AWS KMS encryption.
