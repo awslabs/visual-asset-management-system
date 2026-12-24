@@ -5,8 +5,7 @@
 
 /**
  * Look-and-feel assertions for VAMS surfaces: computed type, spacing, overflow, overlap, focus and an
- * axe scan, checked against the scales of the design spec
- * (planning/feature-1528-upload-sessions-resume/specs/2026-12-23-transfers-design-spec.md), which were
+ * axe scan, checked against the transfers design scales (`TYPE` and `SPACING` below), which were
  * measured from the orchestration module. A surface that drifts from the scale fails here.
  */
 import AxeBuilder from "@axe-core/playwright";
