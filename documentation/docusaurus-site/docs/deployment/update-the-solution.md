@@ -875,7 +875,7 @@ In AWS GovCloud (US), the policy accepts six ciphers: `TLS_AES_128_GCM_SHA256` a
 
 ### v2.8.0 and later: Isaac Lab and GR00T image builds reach snapshot.ubuntu.com
 
-The Isaac Lab training and GR00T container builds install their pinned glibc security update from the Ubuntu snapshot archive, `https://snapshot.ubuntu.com`, a new build-time host for both images. A build in AWS CodeBuild (`useCodeBuild: true`) reaches it through the NAT gateway of the pipeline subnets, as it reaches the base image registries and PyPI; a local build reaches it from the build machine. A deployment whose network allows only named hosts adds `snapshot.ubuntu.com` before it deploys either pipeline, or the image build stops at that step. See [Network requirements](prerequisites.md#network-requirements).
+The Isaac Lab training and GR00T container builds install their pinned security updates (glibc in both, shadow in Isaac Lab) from the Ubuntu snapshot archive, `https://snapshot.ubuntu.com`, a new build-time host for both images. A build in AWS CodeBuild (`useCodeBuild: true`) reaches it through the NAT gateway of the pipeline subnets, as it reaches the base image registries and PyPI; a local build reaches it from the build machine. A deployment whose network allows only named hosts adds `snapshot.ubuntu.com` before it deploys either pipeline, or the image build stops at that step. See [Network requirements](prerequisites.md#network-requirements).
 
 ### v2.7.0 and later: compliance roles built from pre-release templates
 
@@ -1037,6 +1037,14 @@ Releases before v2.6.8 accepted the asset ID `temp-uploads` and a `bucketExistin
 
 -   **Move a listed asset's files out before you deploy.** Copy the files, and any earlier versions you need, to a folder outside `temp-uploads/`, then create an asset on that folder with `bucketExistingKey`, then archive or delete the old asset. The old asset's metadata, links and comments stay with the old asset.
 -   **What the staging folder already holds is removed within about two days of the update.** Amazon S3 applies the new rule to the objects already in the bucket by their age, so every staged object under `temp-uploads/` older than 30 days gets its delete marker, and every noncurrent version there is removed, within about two days of the update. These are the staged copies of uploads that never completed or whose completion failed, and the storage they use is reclaimed.
+
+### v2.8.0 and later: GPU pipelines in AWS GovCloud (US) and the AWS European Sovereign Cloud
+
+In AWS GovCloud (US) and the AWS European Sovereign Cloud, `cdk synth` checks every enabled GPU `instanceTypes` list (Isaac Lab, Image to 3D, the native CAD converter and each NVIDIA Cosmos, Cosmos 3 and Gr00t model variant) against the GPU instance families the deployment Region offers. Neither AWS GovCloud (US) Region offers G5, G6e, P5e or P4de, AWS GovCloud (US-West) offers P5 and AWS GovCloud (US-East) does not, and G6 is the only accelerated family of the AWS European Sovereign Cloud. A configuration copied from a v2.7 template carries such types.
+
+-   **A list that names no type the Region offers stops the synthesis** with an error naming the key, for example `app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B is enabled while deploying to us-gov-west-1 ...`. Every Cosmos, Cosmos 3 and Gr00t variant that keeps its v2.7 list is refused this way in the Regions the [configuration reference](configuration-reference.md#processing-pipelines-apppipelines) lists; such a variant could not start a job there. Set the key's `enabled` to `false`, or, for the P5 variants in AWS GovCloud (US-East), deploy to AWS GovCloud (US-West). A list that names a type the Region offers synthesizes, with a warning when VAMS has not run the variant on that GPU family.
+-   **A list that also names types the Region does not offer synthesizes with a warning** naming them. AWS Batch can set a compute environment that lists such a type to `INVALID`, and then none of its types run jobs, so replace the list with the one in the current `config.template.govcloud.json` or `config.template.eusovereign.json`: Isaac Lab `g6.4xlarge`, `g6.8xlarge`, `g6.16xlarge` (and `gr6.4xlarge`, `gr6.8xlarge` in AWS GovCloud (US)); Image to 3D `g6.2xlarge`, `g6.4xlarge`, `g6.8xlarge`; the Cosmos and Cosmos 3 variants sized for P5 `p5.48xlarge` in AWS GovCloud (US-West).
+-   **The Gaussian splat toolbox and an Isaac Lab block with no `instanceTypes`** move to the G6 types (and Gr6 for Isaac Lab in AWS GovCloud (US)) on their own; their compute environments update in place.
 
 ### v2.6 to v2.7
 

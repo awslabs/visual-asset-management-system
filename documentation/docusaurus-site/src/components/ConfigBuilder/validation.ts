@@ -73,6 +73,96 @@ const API_CUSTOM_DOMAIN_PARTITIONS = ["aws", "aws-us-gov"];
 // config.ts VECTOR_SEARCH_PARTITIONS.
 const VECTOR_SEARCH_PARTITIONS = ["aws", "aws-us-gov"];
 const COMMERCIAL_DNS_SUFFIX = "amazonaws.com";
+// config.ts GPU_FAMILIES_OFFERED_BY_REGION, GPU_INSTANCE_TYPE_LISTS and the PARTITION_LABELS the
+// checkGpuInstanceTypeOfferings() messages use.
+const GPU_FAMILIES_OFFERED_BY_REGION: Readonly<Record<string, readonly string[]>> = {
+    "us-gov-west-1": ["g4dn", "g6", "g7", "gr6", "p3dn", "p4d", "p5", "p5en", "p6-b200"],
+    "us-gov-east-1": ["g4dn", "g6", "gr6", "p3dn", "p6-b200", "p6-b300"],
+    "eusc-de-east-1": ["g6"],
+};
+const GPU_INSTANCE_TYPE_LISTS: ReadonlyArray<{
+    block: string;
+    switches: readonly string[];
+    offSwitch?: string;
+    sizedFor?: readonly string[];
+}> = [
+    {
+        block: "useConversion3dBasic.nvidiaCadConverter",
+        switches: [
+            "useConversion3dBasic.enabled",
+            "useConversion3dBasic.nvidiaCadConverter.enabled",
+        ],
+        offSwitch: "useConversion3dBasic.nvidiaCadConverter.cpuOnlyWithLicense",
+    },
+    { block: "useIsaacLabTraining", switches: ["useIsaacLabTraining.enabled"] },
+    { block: "useImageTo3d", switches: ["useImageTo3d.enabled"] },
+    ...(
+        [
+            ["useNvidiaCosmos", "modelsPredict.text2world2B_v2", ["g6e", "g5"]],
+            ["useNvidiaCosmos", "modelsPredict.video2world2B_v2", ["g6e", "g5"]],
+            ["useNvidiaCosmos", "modelsPredict.text2world14B_v2", ["g6e", "p5"]],
+            ["useNvidiaCosmos", "modelsPredict.video2world14B_v2", ["g6e", "p5"]],
+            ["useNvidiaCosmos", "modelsTransfer.transfer2B", ["g6e", "p5"]],
+            ["useNvidiaCosmos", "modelsReason.reason2B", ["g6e", "g5"]],
+            ["useNvidiaCosmos", "modelsReason.reason8B", ["g6e"]],
+            ["useNvidiaCosmos3", "modelsOmni.nano16B", ["g6e"]],
+            ["useNvidiaCosmos3", "modelsOmni.super64B", ["p5", "p5e", "p4de"]],
+            ["useNvidiaCosmos3", "modelsOmni.superText2Image64B", ["p5", "p5e"]],
+            ["useNvidiaCosmos3", "modelsOmni.superImage2Video64B", ["p5", "p5e", "p4de"]],
+            ["useNvidiaGr00t", "modelsFinetune.gr00tN1_5_3B", ["g6e"]],
+        ] as const
+    ).map(([pipeline, tier, sizedFor]) => ({
+        block: `${pipeline}.${tier}`,
+        switches: [`${pipeline}.enabled`, `${pipeline}.${tier}.enabled`],
+        sizedFor,
+    })),
+];
+const GPU_PARTITION_LABELS: Record<string, string> = {
+    aws: "commercial partition",
+    "aws-us-gov": "AWS GovCloud (US) partition",
+    "aws-eusc": "AWS European Sovereign Cloud partition",
+};
+/** config.ts gpuFamilyName and joinAnd. */
+const gpuFamilyName = (family: string): string =>
+    family.charAt(0).toUpperCase() + family.slice(1).replace(/-([a-z])/g, (m) => m.toUpperCase());
+const joinAnd = (items: readonly string[]): string =>
+    items.length < 2
+        ? items.join("")
+        : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+
+/**
+ * What checkGpuInstanceTypeOfferings() in config.ts sees for one GPU list: undefined when the list is not
+ * checked (its switches are off, the GPU is off, the Region is unset or not in the offering table, or the
+ * list is empty), and otherwise the listed types split into offered and not offered.
+ */
+function gpuListOffering(cfg: ConfigShape, entry: (typeof GPU_INSTANCE_TYPE_LISTS)[number]) {
+    const region = g(cfg, "env.region");
+    if (typeof region !== "string") return undefined;
+    const offered = GPU_FAMILIES_OFFERED_BY_REGION[region];
+    if (!offered) return undefined;
+    const p = (path: string) => g(cfg, `app.pipelines.${path}`);
+    if (!entry.switches.every((s) => !!p(s)) || (entry.offSwitch && p(entry.offSwitch) === true)) {
+        return undefined;
+    }
+    const list = p(`${entry.block}.instanceTypes`);
+    if (!Array.isArray(list) || list.length === 0) return undefined;
+    const types = list.filter((t): t is string => typeof t === "string");
+    const familyOf = (t: string) => t.split(".")[0];
+    const partition = partitionForRegionName(region) ?? "";
+    return {
+        region,
+        partition,
+        where: `${region} (${GPU_PARTITION_LABELS[partition] ?? `'${partition}' partition`})`,
+        offered,
+        types,
+        listed: types.filter((t) => offered.includes(familyOf(t))),
+        unoffered: types.filter((t) => !offered.includes(familyOf(t))),
+        sizedForOffered: entry.sizedFor?.some((f) => offered.includes(f)) ?? false,
+        listsSizedFor: types.some(
+            (t) => offered.includes(familyOf(t)) && (entry.sizedFor?.includes(familyOf(t)) ?? false)
+        ),
+    };
+}
 
 /**
  * The partition DNS suffix implied by `env.region`, or undefined when the region is unset — the
@@ -1660,6 +1750,106 @@ const CORE_RULES: Rule[] = [
                 `is not, so no registration and no upload trigger are created. Set autoRegisterWithVAMS ` +
                 `to true to arm the trigger.`,
         };
+    }),
+
+    // ----- GPU instance type lists against the Region's offered GPU families
+    // (config.ts checkGpuInstanceTypeOfferings: "names no type", "does not offer", "outside the") -----
+    //
+    // Keyed on env.region, and silent while the region is unset or outside GPU_FAMILIES_OFFERED_BY_REGION.
+    ...GPU_INSTANCE_TYPE_LISTS.flatMap((entry): Rule[] => {
+        const block = `app.pipelines.${entry.block}`;
+        const enabledPath = `app.pipelines.${entry.switches[entry.switches.length - 1]}`;
+        const sizedFor = entry.sizedFor ? joinAnd(entry.sizedFor.map(gpuFamilyName)) : "";
+        const fieldPaths = [enabledPath, `${block}.instanceTypes`, "env.region"];
+        const rules: Rule[] = [
+            {
+                id: `gpu-instance-types-not-offered-${entry.block}`,
+                severity: "error",
+                fieldPaths,
+                appliesWhen: (c) => gpuListOffering(c, entry)?.listed.length === 0,
+                message: `${block}.instanceTypes names no GPU type the deployment Region offers, so AWS Batch could never start its jobs there.`,
+                describe: (c) => {
+                    const o = gpuListOffering(c, entry)!;
+                    if (entry.sizedFor && !o.sizedForOffered) {
+                        const elsewhere = Object.keys(GPU_FAMILIES_OFFERED_BY_REGION).filter(
+                            (r) =>
+                                r !== o.region &&
+                                partitionForRegionName(r) === o.partition &&
+                                entry.sizedFor!.some((f) =>
+                                    GPU_FAMILIES_OFFERED_BY_REGION[r].includes(f)
+                                )
+                        );
+                        return (
+                            `${block} is enabled while deploying to ${o.where}. AWS does not offer the ` +
+                            `${sizedFor} GPU instances this model tier is sized for there${
+                                elsewhere.length ? ` (${joinAnd(elsewhere)} offers them)` : ""
+                            }, and its instanceTypes (${o.types.join(
+                                ", "
+                            )}) name no type the Region ` +
+                            `offers, so AWS Batch could never start its jobs there. Set ${enabledPath} ` +
+                            `to false${
+                                elsewhere.length ? `, or deploy to ${elsewhere.join(" or ")}` : ""
+                            }. A list that names a GPU type the Region offers is accepted with a ` +
+                            `warning, because VAMS has not run this tier on one.`
+                        );
+                    }
+                    return (
+                        `${block}.instanceTypes (${o.types.join(", ")}) names no type that ${
+                            o.where
+                        } ` +
+                        `offers, so AWS Batch could never start its jobs there. List types of the GPU ` +
+                        `families the Region offers (${joinAnd(
+                            o.offered.map(gpuFamilyName)
+                        )}), or set ` +
+                        `${enabledPath} to false.`
+                    );
+                },
+            },
+            {
+                id: `gpu-instance-types-partly-offered-${entry.block}`,
+                severity: "warning",
+                fieldPaths,
+                appliesWhen: (c) => {
+                    const o = gpuListOffering(c, entry);
+                    return !!o && o.listed.length > 0 && o.unoffered.length > 0;
+                },
+                message: `${block}.instanceTypes names a type the deployment Region does not offer. Remove it.`,
+                describe: (c) => {
+                    const o = gpuListOffering(c, entry)!;
+                    return (
+                        `${block}.instanceTypes names ${o.unoffered.join(", ")}, which ${
+                            o.where
+                        } does ` +
+                        `not offer. AWS Batch can set a compute environment that lists a type its Region ` +
+                        `does not offer to INVALID, and then it starts no job on any of its types. Remove them.`
+                    );
+                },
+            },
+        ];
+        if (entry.sizedFor) {
+            rules.push({
+                id: `gpu-model-tier-untested-types-${entry.block}`,
+                severity: "warning",
+                fieldPaths,
+                appliesWhen: (c) => {
+                    const o = gpuListOffering(c, entry);
+                    return !!o && o.listed.length > 0 && !o.listsSizedFor;
+                },
+                message: `${block}.instanceTypes names only GPU families this model tier has not been run on.`,
+                describe: (c) => {
+                    const o = gpuListOffering(c, entry)!;
+                    return (
+                        `${block}.instanceTypes names ${o.listed.join(
+                            ", "
+                        )}, outside the ${sizedFor} GPU ` +
+                        `families this model tier is sized for. VAMS has not run the tier on them: check ` +
+                        `that each carries the GPU count and memory the tier needs, and evaluate the tier ` +
+                        `in a non-production deployment.`
+                    );
+                },
+            });
+        }
+        return rules;
     }),
 
     // ----- NVIDIA Cosmos (config.ts: "Cosmos Predict/Transfer validation") -----
