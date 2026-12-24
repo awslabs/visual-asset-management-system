@@ -301,7 +301,11 @@ export class CosmosPredictConstruct extends Construct {
             ? cosmosConfig.modelsPredict.text2world14B_v2.instanceTypes
             : cosmosConfig.modelsPredict.video2world14B_v2?.enabled
             ? cosmosConfig.modelsPredict.video2world14B_v2.instanceTypes
-            : ["g6e.12xlarge", "g5.12xlarge", "g5.48xlarge"];
+            : Config.unusedCosmosInstanceTypes(props.config.env.partition, [
+                  "g6e.12xlarge",
+                  "g5.12xlarge",
+                  "g5.48xlarge",
+              ]);
 
         // Max vCPUs across all model types
         const maxVCpus = Math.max(
