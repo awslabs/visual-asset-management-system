@@ -111,7 +111,8 @@ export function useValidationRun(
     }, [bucketId]);
 
     // Reads `runId` again until it ends, is replaced, or the bound passes. `own`: this page started it
-    // (the caller's outcomes and `polling`); else it is followed (`following`, no outcome).
+    // (the caller's outcomes and `polling`); else it is followed (`following`, no outcome), from the
+    // next interval on, since the read that found it has just answered.
     const track = useCallback(
         (
             runId: string,
@@ -169,7 +170,9 @@ export function useValidationRun(
                 }
                 timer.current = setTimeout(() => void poll(), intervalMs);
             };
-            return poll();
+            if (own) return poll();
+            timer.current = setTimeout(() => void poll(), intervalMs);
+            return Promise.resolve();
         },
         [intervalMs, limitMs, read]
     );
