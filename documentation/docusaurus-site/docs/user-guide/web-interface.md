@@ -219,6 +219,10 @@ Creating or editing a workflow opens a step-by-step wizard, whose **Pipelines** 
 
 The **Executions** page lists workflow executions across every workflow and database you may see. Filters narrow the list by status, trigger, workflow, workflow database, and time window; the output columns identify the asset each run wrote to. Runs of system workflows are hidden until you select **Show system runs**, and shown runs carry a **System** badge. Selecting a run opens its detail view, with tabs for its inputs, pipelines, outputs, settings, and logs.
 
+A **Queued** row is a run waiting for a slot. When the deployment turns on the workflow execution queue (`app.workflows.executionQueue`), a launch over the run limit is accepted and waits as **Queued** until a running workflow finishes; the board and the execution page keep refreshing it, its **Duration** shows how long it has waited (for example **Queued 2m 5s**), and the execution page says it is waiting. **Abort** removes a queued run from the queue, so it never starts. The **Status** filter has a **Queued** choice.
+
+When your role is granted the queue status route, the Executions page also shows the queue above the filters: for user runs and system runs, how many are running out of the limit, how many are queued and how long the oldest has waited. It refreshes every 15 seconds.
+
 A **Skipped** row records file-upload trigger launches that the workflow's concurrency restriction refused while another execution held the asset, file or file version. One row counts every launch that execution refused, shows how many under the badge and gives the reason on hover. Its detail view lists the files and, when you may read it, links the execution that blocked them. Skipped rows have no Abort action. Choose **All except skipped** in the status filter to hide them.
 
 ![Executions page listing workflow executions with status, trigger, and output columns](/img/executions_page_20261109_v2.7.png)
