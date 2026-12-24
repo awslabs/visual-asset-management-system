@@ -229,8 +229,11 @@ describe("TriggerForm for an upload session trigger", () => {
         expect(described(screen.getByLabelText(/name pattern/i))).toMatch(/wildcards/i);
         expect(described(screen.getByLabelText("Trigger name"))).toMatch(/hyphens/i);
         expect(screen.getByLabelText("Maximum files")).toHaveAttribute("aria-invalid", "true");
+        // Both sides of a minimum above the maximum are marked, each with its own message.
+        expect(described(screen.getByLabelText("Minimum files"))).toMatch(/not be above/i);
+        expect(screen.getByLabelText("Minimum files")).toHaveAttribute("aria-invalid", "true");
         // A field with no problem points at nothing.
-        expect(screen.getByLabelText("Minimum files")).not.toHaveAttribute("aria-describedby");
+        expect(screen.getByLabelText("Minimum total size")).not.toHaveAttribute("aria-describedby");
     });
 
     it("describes a capability list problem on its input", () => {

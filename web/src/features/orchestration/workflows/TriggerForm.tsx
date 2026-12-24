@@ -204,7 +204,9 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
 
                     <div>
                         <div className="flex items-center gap-1.5 text-sm font-medium mb-1 text-text-primary">
-                            Fire on uploads matching — allow
+                            {isSession
+                                ? "Fire on session files matching — allow"
+                                : "Fire on uploads matching — allow"}
                             <InfoTooltip text="The trigger fires only when an uploaded file matches an allow entry. Each entry may be an extension (*.glb), a file name, a path, or a wildcard." />
                         </div>
                         <StringListInput
@@ -218,7 +220,9 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
 
                     <div>
                         <div className="flex items-center gap-1.5 text-sm font-medium mb-1 text-text-primary">
-                            Fire on uploads matching — exclude
+                            {isSession
+                                ? "Fire on session files matching — exclude"
+                                : "Fire on uploads matching — exclude"}
                             <InfoTooltip text="Uploaded files matching an exclude entry never fire the trigger. Exclude takes precedence over allow." />
                         </div>
                         <StringListInput

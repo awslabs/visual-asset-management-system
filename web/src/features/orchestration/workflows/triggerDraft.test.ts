@@ -280,6 +280,12 @@ describe("uploadSession drafts", () => {
         ).toHaveProperty("maxTotalBytes");
     });
 
+    it("marks both the minimum and the maximum when the minimum is above the maximum", () => {
+        const problems = sessionFieldProblems(sessionDraft({ minFiles: "5", maxFiles: "2" }));
+        expect(problems.minFiles).toMatch(/must not be above the maximum/);
+        expect(problems.maxFiles).toMatch(/must not be below the minimum/);
+    });
+
     it("names each invalid field and none for a valid or fileUpload draft", () => {
         expect(sessionFieldProblems(sessionDraft())).toEqual({});
         expect(sessionFieldProblems(sessionDraft({ assetNamePattern: "a/b" }))).toHaveProperty(

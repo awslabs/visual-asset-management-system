@@ -194,7 +194,9 @@ export function sessionFieldProblems(draft: TriggerDraft): Record<string, string
     ] as const) {
         const a = limitValue(draft, low);
         const b = limitValue(draft, high);
-        if (a !== null && b !== null && a > b && !problems[high]) {
+        if (a !== null && b !== null && a > b && !problems[high] && !problems[low]) {
+            // Both fields are part of the conflict, so both are marked and each names the other.
+            problems[low] = `The minimum ${label} must not be above the maximum.`;
             problems[high] = `The maximum ${label} must not be below the minimum.`;
         }
     }
