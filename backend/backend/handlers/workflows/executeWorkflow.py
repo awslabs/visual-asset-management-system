@@ -2705,6 +2705,10 @@ class ExecutionQueueFull(Exception):
     """The lane's queue holds its maximum; the launch is refused with a 429 and nothing is recorded."""
 
 
+class ExecutionQueueBusy(Exception):
+    """The queue has room but concurrent launches won every attempt in the retry budget; a 503, retryable."""
+
+
 def _queue_wait_seconds():
     cfg = eqm.config_from_env()
     return cfg.max_wait_seconds if cfg.enabled else 0
@@ -2761,6 +2765,8 @@ def _take_slot_or_enqueue(queue_cfg, execution_id, workflow, workflow_database_i
             queued_at, lock_ttl)
     except eqm.QueueFull:
         raise ExecutionQueueFull(eqm.QUEUE_FULL_MESSAGE)
+    except eqm.QueueBusy:
+        raise ExecutionQueueBusy(eqm.QUEUE_BUSY_MESSAGE)
     return {"lane": lane, "queueKey": queue_key,
             "attributes": er.queued_record_attributes(queued_at, lane, queue_key)}
 
@@ -3664,6 +3670,12 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
         return APIGatewayProxyResponseV2(
             isBase64Encoded=False, statusCode=429, headers=commonHeaders(),
             body=json.dumps({"message": eqm.QUEUE_FULL_MESSAGE, "code": eqm.QUEUE_FULL_ERROR_CODE}))
+    except ExecutionQueueBusy:
+        logger.warning(f"Execution queue busy for workflow {workflow_database_id}:{workflow_id}")
+        skip_route_outcome(event)
+        return APIGatewayProxyResponseV2(
+            isBase64Encoded=False, statusCode=503, headers=commonHeaders(),
+            body=json.dumps({"message": eqm.QUEUE_BUSY_MESSAGE, "code": eqm.QUEUE_BUSY_ERROR_CODE}))
     except el.ExecutionLockConflict as conflict:
         # The key and the holder are for the log; the caller gets a fixed body naming only the scope
         # (asset / file / file version). The trigger dispatcher drops a 400, which for a repeated delivery
