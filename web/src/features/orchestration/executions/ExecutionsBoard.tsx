@@ -464,10 +464,17 @@ const ExecutionsBoard: React.FC<ExecutionsBoardProps> = ({ scope, allowExecute =
                 ...(Array.isArray(result?.warnings) ? result.warnings : []),
             ];
             setActionWarnings(warnings);
+            // A large group is aborted in bounded passes: the API answers `moreRemaining` when active
+            // members are left, and says so here instead of claiming the whole group was stopped.
+            const moreRemaining = Boolean(groupId && result?.message?.moreRemaining === true);
             const what = groupId
-                ? `Every active execution in group ${groupId} was signalled to stop.`
+                ? moreRemaining
+                    ? `Part of group ${groupId} was signalled to stop. More active executions remain: abort the group again to continue.`
+                    : `Every active execution in group ${groupId} was signalled to stop.`
                 : `Execution ${executionId.slice(0, 12)}… was signalled to stop.`;
-            if (warnings.length) {
+            if (moreRemaining && !warnings.length) {
+                toast.warning("Aborting execution group (more remain)", { description: what });
+            } else if (warnings.length) {
                 toast.warning(
                     groupId ? "Aborting execution group with warnings" : "Aborting with warnings",
                     { description: `${what} ${warnings.join(" ")}` }
