@@ -983,12 +983,18 @@ describe("the list's default order", () => {
         const callbacks: ((entries: { contentRect: { width: number } }[]) => void)[] = [];
         const original = (globalThis as any).ResizeObserver;
         (globalThis as any).ResizeObserver = class {
-            constructor(private callback: (entries: { contentRect: { width: number } }[]) => void) {}
+            constructor(
+                private callback: (entries: { contentRect: { width: number } }[]) => void
+            ) {}
             observe() {
                 callbacks.push(this.callback);
             }
-            unobserve() {}
-            disconnect() {}
+            unobserve() {
+                // The test reports the widths itself.
+            }
+            disconnect() {
+                // Nothing to release.
+            }
         };
         try {
             renderPage(ON);
@@ -998,7 +1004,9 @@ describe("the list's default order", () => {
             // The default sort is a sort of the loaded rows, and the page says so while more remain.
             expect(screen.getByTestId("bucket-paging-note")).toBeInTheDocument();
             expect(
-                screen.getByText("Sorted within the 4 buckets loaded so far. Load more to sort over the rest.")
+                screen.getByText(
+                    "Sorted within the 4 buckets loaded so far. Load more to sort over the rest."
+                )
             ).toBeInTheDocument();
             act(() => callbacks.forEach((callback) => callback([{ contentRect: { width: 500 } }])));
             const cards = screen.getByRole("list", { name: "Buckets" });

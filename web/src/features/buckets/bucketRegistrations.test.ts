@@ -489,7 +489,12 @@ describe("historyLine of a configuration row a deployment created", () => {
                 runtimeRow({
                     registeredAt: "2027-01-05T09:00:00Z",
                     transitions: [
-                        { at: "2027-01-05T09:00:00Z", from: "none", to: "runtime:pending", by: "admin" },
+                        {
+                            at: "2027-01-05T09:00:00Z",
+                            from: "none",
+                            to: "runtime:pending",
+                            by: "admin",
+                        },
                     ],
                 })
             )
@@ -516,8 +521,11 @@ describe("configurationNote", () => {
 });
 
 describe("the list's default order", () => {
-    const at = (bucketName: string, baseAssetsPrefix: string, id = `${bucketName}:${baseAssetsPrefix}`) =>
-        runtimeRow({ bucketId: id, bucketName, baseAssetsPrefix });
+    const at = (
+        bucketName: string,
+        baseAssetsPrefix: string,
+        id = `${bucketName}:${baseAssetsPrefix}`
+    ) => runtimeRow({ bucketId: id, bucketName, baseAssetsPrefix });
 
     it("orders by bucket name, then prefix, the bucket root first, without changing its input", () => {
         const rows = [
@@ -530,7 +538,9 @@ describe("the list's default order", () => {
             at("abc", ""),
         ];
         const before = rows.map((row) => row.bucketId);
-        expect(sortBucketRows(rows).map((row) => `${row.bucketName}/${row.baseAssetsPrefix}`)).toEqual([
+        expect(
+            sortBucketRows(rows).map((row) => `${row.bucketName}/${row.baseAssetsPrefix}`)
+        ).toEqual([
             "abc/",
             "abc/a/",
             "abc/z/",
