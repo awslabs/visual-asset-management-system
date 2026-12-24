@@ -88,6 +88,24 @@ describe("UserRoles route gating", () => {
         expect(headerButton(wrapper, "Edit")).toBeNull();
     });
 
+    it("offers Edit, not Create, to a role that may update user roles but not add them", async () => {
+        mockFetchAllowedApiRoutes.mockResolvedValue(allowedRoutes(["GET", "PUT"]));
+        const wrapper = await renderPage();
+
+        await waitFor(() => expect(headerButton(wrapper, "Edit")).not.toBeNull());
+        expect(createButton(wrapper)!.isDisabled()).toBe(true);
+        expect(headerButton(wrapper, "Delete Selected")).toBeNull();
+    });
+
+    it("offers Create, not Edit, to a role that may add user roles but not update them", async () => {
+        mockFetchAllowedApiRoutes.mockResolvedValue(allowedRoutes(["GET", "POST"]));
+        const wrapper = await renderPage();
+
+        await waitFor(() => expect(createButton(wrapper)!.isDisabled()).toBe(false));
+        expect(headerButton(wrapper, "Edit")).toBeNull();
+        expect(headerButton(wrapper, "Delete Selected")).toBeNull();
+    });
+
     it("keeps Create disabled while the role's routes are still loading", async () => {
         let resolveRoutes: (value: any) => void = () => {};
         mockFetchAllowedApiRoutes.mockReturnValue(

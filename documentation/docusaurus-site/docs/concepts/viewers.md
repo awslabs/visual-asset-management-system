@@ -128,7 +128,7 @@ The `.ply` extension is used for both point cloud data and Gaussian splat data. 
 
 ### Gaussian splat orientation
 
-`.ply`, `.sog` and `.splat` files store their gaussians in PLY space, where +Y points down. The PlayCanvas Gaussian Splat Viewer displays that space rotated 180 degrees about the Z axis, the same rotation the SuperSplat Editor applies, so the scene appears upright.
+The PlayCanvas Gaussian Splat Viewer opens `.ply` and `.sog` files, which store their gaussians in PLY space, where +Y points down. It displays that space rotated 180 degrees about the Z axis, the same rotation the SuperSplat Editor applies, so the scene appears upright, and Reset Splat Transform returns a splat to that rotation. A splat whose data is already +Y up opens upside down in this viewer; Flip X with Flip Y shows it upright.
 
 ### USD extensions
 
@@ -163,6 +163,8 @@ Many 3D formats name other files. The Three.js Viewer downloads those files from
 A name resolves relative to the folder of the file that names it, and the file must exist under exactly that key (keys are case-sensitive). A glTF file writes its names as percent-encoded URIs, so `my%20texture.png` there names the file `my texture.png`; the other formats name their files literally. The viewer does not download a name that points above the asset's top folder, an absolute path, or a URL with a scheme (`http:`, `https:`, `file:`, `omniverse:`, `//host`); those, and files that are not in the asset, render without their content, and a notice on the viewer lists them with the reason: not found in the asset, download refused (your role may not download it, or the file is blocked), or could not be downloaded (the service, the network or the storage refused or failed the read; reopen the file to try again). Limits for one model: 256 referenced files, 512 MiB in total, 256 MiB for one file, and 8 levels of references. A `.usdz` or `.3mf` package is checked before it is opened: it may hold at most 10,000 entries and expand to at most four times its size plus 64 MiB.
 
 For USD, the viewer packages the root layer and every file it loaded into an in-memory `.usdz` and composes that. UDIM texture sets (`<UDIM>`), a `.usdz` referenced from another layer, and references written in a binary (`.usdc`) layer are not composed; a binary layer's textures are. three.js does not compose sublayers (`subLayers`), so the viewer does not download them and lists each one in the notice as not shown by this viewer. Scenes that place their geometry in sublayers or behind variant sets or payloads may compose only in part or not at all; when a scene opens but nothing in it can be drawn, the viewer says so instead of showing an empty view. Flattening such a scene into one layer (for example with `usdcat --flatten`) usually lets it display. Packaging a scene as one `.usdz` keeps every file it needs together.
+
+A binary `.usdc` file that pulls its geometry in through references (for example an assembly of other files) shows an empty scene in the Three.js Viewer, because three.js does not yet read the references record of the binary format; the browser console logs `Unsupported scalar type 35`. The same scene saved as text (`.usda`) or packaged as `.usdz` composes its references. VAMS cannot change this short of patching three.js, and revisits it when three.js adds support.
 
 ### Media extensions
 

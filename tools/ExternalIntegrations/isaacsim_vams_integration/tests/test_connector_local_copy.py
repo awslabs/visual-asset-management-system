@@ -780,6 +780,69 @@ class TestTheReasonAFileDidNotDownload:
             "Download failed: /m/a.glb did not download: 404 Not Found")
 
 
+SESSION_TOKEN = "FAKE-SESSION-TOKEN-PREFIX-0123456789"
+# What vamscli before 2.7.1 reports for a download Amazon S3 refuses: the status and the raw S3 error
+# response, which quotes the session token of an ExpiredToken refusal.
+OLDER_CLI_S3_ERROR = ('Download failed with status 400: <?xml version="1.0" encoding="UTF-8"?>\n'
+                      "<Error><Code>ExpiredToken</Code><Message>The provided token has expired.</Message>"
+                      f"<Token-0>{SESSION_TOKEN}</Token-0><RequestId>R1</RequestId></Error>")
+SIGNED_URL_ERROR = ("Connection timeout to host https://bucket.s3.us-east-1.amazonaws.com/a.glb"
+                    "?X-Amz-Credential=EXAMPLE&X-Amz-Signature=abc123 after 30s")
+
+
+class TestADidNotDownloadMessageCarriesNoCredential:
+    """The reason the open and download paths name is scrubbed as the transfer-failure message is:
+    an older vamscli's S3 error response and a URL's query string stay out of the message and the
+    log."""
+
+    @staticmethod
+    def _assert_scrubbed(text):
+        assert SESSION_TOKEN not in text
+        assert "<?xml" not in text and "<Error" not in text
+        assert "X-Amz-" not in text and "abc123" not in text
+
+    def test_a_file_downloaded_alone(self, tmp_path, caplog):
+        cli = _FakeCli(single_error=_transfer_failure("/m/a.glb", OLDER_CLI_S3_ERROR))
+        with caplog.at_level(logging.ERROR), pytest.raises(VamsTransferError) as excinfo:
+            _connector(cli).download_file("db", "a1", "/m/a.glb", str(tmp_path))
+        assert str(excinfo.value) == "/m/a.glb did not download: Download failed with status 400"
+        self._assert_scrubbed(str(excinfo.value))
+        self._assert_scrubbed(caplog.text)
+
+    def test_a_file_opened_alone(self, tmp_path, caplog):
+        cli = _FakeCli(single_error=_transfer_failure("/pkg/robot.usdz", OLDER_CLI_S3_ERROR))
+        with caplog.at_level(logging.ERROR), pytest.raises(VamsTransferError) as excinfo:
+            _connector(cli).fetch_local_copy("db", "a1", "/pkg/robot.usdz", str(tmp_path))
+        assert str(excinfo.value) == (
+            "/pkg/robot.usdz did not download: Download failed with status 400")
+        self._assert_scrubbed(caplog.text)
+
+    def test_a_file_opened_with_its_asset(self, tmp_path):
+        cli = _FakeCli(files=ASSET_FILES, errors={"/scene.usda": OLDER_CLI_S3_ERROR})
+        with pytest.raises(VamsCliError) as excinfo:
+            _connector(cli).fetch_local_copy("db", "a1", "/scene.usda", str(tmp_path))
+        assert str(excinfo.value) == "/scene.usda did not download: Download failed with status 400"
+
+    def test_a_signed_url_loses_its_query_string(self, tmp_path, caplog):
+        cli = _FakeCli(files=ASSET_FILES, errors={"/scene.usda": SIGNED_URL_ERROR})
+        with caplog.at_level(logging.ERROR), pytest.raises(VamsCliError) as excinfo:
+            _connector(cli).fetch_local_copy("db", "a1", "/scene.usda", str(tmp_path))
+        assert str(excinfo.value) == ("/scene.usda did not download: Connection timeout to host "
+                                      "https://bucket.s3.us-east-1.amazonaws.com/a.glb after 30s")
+        cli = _FakeCli(single_error=_transfer_failure("/m/a.glb", SIGNED_URL_ERROR))
+        with caplog.at_level(logging.ERROR), pytest.raises(VamsTransferError) as excinfo:
+            _connector(cli).download_file("db", "a1", "/m/a.glb", str(tmp_path))
+        self._assert_scrubbed(str(excinfo.value))
+        self._assert_scrubbed(caplog.text)
+
+    def test_the_load_action_shows_the_scrubbed_reason(self, extension, usd):
+        extension._connector = _connector(_FakeCli(
+            files=ASSET_FILES, errors={"/scene.usda": OLDER_CLI_S3_ERROR}))
+        extension._on_load_file(AssetFile(relative_path="/scene.usda"))
+        assert extension._status_label.text == (
+            "Load error: /scene.usda did not download: Download failed with status 400")
+
+
 class TestTheImportActions:
     def test_an_imported_urdf_names_files_that_did_not_download(self, extension, importers):
         extension._connector = _connector(_FakeCli(
