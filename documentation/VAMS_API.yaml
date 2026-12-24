@@ -8658,7 +8658,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         stop. A group abort carries the group id and a per-member result for every member
                         the caller is authorized on, skippedInaccessibleCount when members were withheld
                         for access, and moreRemaining when active members remain beyond the request's
-                        cap of 200 — re-invoke to continue. If a member's sub-process abort is
+                        cap of 200 or its time budget of about 18 seconds — re-invoke to continue. If a member's sub-process abort is
                         incomplete, the group response also carries a top-level warnings array,
                         each entry prefixed with that member's execution id (issue #445), and a
                         top-level notAbortable array when a member registered a sub-process of a type
