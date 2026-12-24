@@ -367,6 +367,17 @@ class TestListingArgumentsAndKeys:
         assert execution.start_date == "2026-01-01T00:00:00Z"
         assert execution.input_file_key == "prefix/a1/a.glb"
 
+    def test_list_workflow_executions_keeps_a_queued_run(self, cli_service):
+        # #3000: a run waiting in the workflow execution queue lists as QUEUED with an empty stop date and
+        # extra queue fields; the parser keeps the status and ignores the fields it does not know.
+        cli_service.responses = [json.dumps({"Items": [
+            {"workflowExecutionId": "q1", "workflowId": "wf", "workflowDatabaseId": "GLOBAL",
+             "executionStatus": "QUEUED", "executionStartDate": "2026-12-23T10:00:00Z",
+             "executionStopDate": "", "queuedAt": "2026-12-23T10:00:00Z", "runStartDate": ""}]})]
+        (execution,) = cli_service.list_workflow_executions("db", "a1")
+        assert execution.execution_status == "QUEUED"
+        assert execution.stop_date == ""
+
     def test_download_asset_recursive(self, cli_service, tmp_path):
         cli_service.responses = [json.dumps({
             "overall_success": True, "total_files": 2, "successful_files": 2, "failed_files": 0,
