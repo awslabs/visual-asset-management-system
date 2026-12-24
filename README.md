@@ -78,7 +78,7 @@ VAMS deploys as a serverless architecture using AWS CDK with 16 core nested Clou
 
 ### Prerequisites
 
--   Python 3.12+, Docker (or a Docker-compatible CLI such as [Finch](https://runfinch.com/) or [Podman](https://podman.io/)), Node.js 22+, npm 11 (11.10.0 or later; npm 12 is not supported), AWS CLI
+-   Python 3.12+, Docker (or a Docker-compatible CLI such as [Finch](https://runfinch.com/) or [Podman](https://podman.io/)), Node.js 22.12+, npm 11 (11.10.0 or later; npm 12 is not supported), AWS CLI
 -   The AWS CDK CLI is pinned in `infra/package.json` and installed with the `infra/` dependencies; the commands below run it as `npx cdk`
 
 ### Deploy

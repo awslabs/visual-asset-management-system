@@ -193,6 +193,14 @@ describe("conversion/3dBasic launcher registration environment (Batch tier)", ()
         const h = makePipelineHarness("Conversion3dBasicEnvStack", (c) => {
             c.app.pipelines.useConversion3dBasic.autoRegisterWithVAMS = false;
             c.app.pipelines.useConversion3dBasic.batchTier = { enabled: true, maxMemoryGiB: 120 };
+            // Native CAD input adds the CAD job definition and the Batch states constructPipeline names.
+            c.app.pipelines.useConversion3dBasic.nvidiaCadConverter = {
+                enabled: true,
+                enableAutoCadRevitInput: false,
+                cpuOnlyWithLicense: true,
+                useCodeBuild: false,
+                instanceTypes: ["g5.4xlarge"],
+            };
         });
         const nested = new Conversion3dBasicConstruct(h.stack, "Conversion3dBasicPipeline", {
             config: h.config,
@@ -212,6 +220,21 @@ describe("conversion/3dBasic launcher registration environment (Batch tier)", ()
             template,
             env.BATCH_JOB_DEFINITION_NAME
         );
+        expectVendedGroupRegistration(
+            template,
+            jobDefinitionId,
+            env.BATCH_JOB_LOG_GROUP_NAME,
+            env.BATCH_JOB_LOG_GROUP_ARN
+        );
+    });
+
+    test("constructPipeline registers the native CAD job definition's streams under its own derived name", () => {
+        const env = registeringLambdaEnv(template, "constructPipeline.lambda_handler");
+        const jobDefinitionId = expectDerivedJobDefinitionName(
+            template,
+            env.CAD_BATCH_JOB_DEFINITION_NAME
+        );
+        expect(jobDefinitionId).toMatch(/NativeCad/);
         expectVendedGroupRegistration(
             template,
             jobDefinitionId,
