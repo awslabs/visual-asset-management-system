@@ -97,6 +97,39 @@ class TestSubscriptionCreateSnsTopicUsesSharedHelper:
         assert names == [f"AssetTopictestdb1-a-b-{_digest('testdb1', a)}" for a in ("a.b", "a-b", "a b")]
         assert len(set(names)) == 3
 
+    def test_a_new_topic_is_tagged_with_its_creator_and_stack(self):
+        # The topic is not a stack resource; the tags let an administrator find it after the stack
+        # and its tables are deleted.
+        m = _load_subscription_service()
+        client = MagicMock()
+        client.create_topic.return_value = {"TopicArn": "arn:sns:t"}
+        m.sns_client = client
+        m.vams_stack_name = "vams-core-example-us-east-1"
+
+        with patch.dict(os.environ, {"VAMS_RESOURCE_PARAM_PREFIX": MARKER}):
+            m.create_sns_topic("a1", "testdb1")
+
+        client.tag_resource.assert_called_once_with(ResourceArn="arn:sns:t", Tags=[
+            {"Key": "VAMS:createdBy", "Value": "VAMS asset subscription"},
+            {"Key": "VAMS:stack", "Value": "vams-core-example-us-east-1"},
+        ])
+
+    def test_a_refused_tag_leaves_the_topic(self):
+        # A custom role without sns:TagResource, a tag policy or two first subscriptions tagging at
+        # once must not fail the subscription.
+        m = _load_subscription_service()
+        client = MagicMock()
+        client.create_topic.return_value = {"TopicArn": "arn:sns:t"}
+        client.tag_resource.side_effect = RuntimeError("AuthorizationError")
+        m.sns_client = client
+        m.vams_stack_name = ""
+
+        with patch.dict(os.environ, {"VAMS_RESOURCE_PARAM_PREFIX": MARKER}):
+            assert m.create_sns_topic("a1", "testdb1") == "arn:sns:t"
+
+        assert client.tag_resource.call_args.kwargs["Tags"] == [
+            {"Key": "VAMS:createdBy", "Value": "VAMS asset subscription"}]
+
     def test_same_asset_id_in_two_databases_gets_distinct_names(self):
         m = _load_subscription_service()
         client = MagicMock()

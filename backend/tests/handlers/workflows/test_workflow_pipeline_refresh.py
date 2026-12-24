@@ -324,6 +324,39 @@ class TestDeployPublishesAVersion:
         assert {c.kwargs.get("stateMachineArn")
                 for c in client.publish_state_machine_version.call_args_list} == {ARN}
 
+    def test_a_created_state_machine_is_tagged_with_its_creator_and_stack(self, monkeypatch):
+        """The state machine is not a stack resource; the tags let an administrator find it after the
+        stack is deleted."""
+        monkeypatch.setenv("VAMS_STACK_NAME", "vams-core-example-us-east-1")
+        client = _sf_client()
+        with patch(f"{ASL}._deploy_env", return_value=_ENV), \
+                patch(f"{ASL}._sf_client", return_value=client):
+            wa.deploy_state_machine("db1", "wf1", [(_ref(), _pipeline())], existing_arn="")
+        client.tag_resource.assert_called_once_with(resourceArn=ARN, tags=[
+            {"key": "VAMS:createdBy", "value": "VAMS workflow"},
+            {"key": "VAMS:stack", "value": "vams-core-example-us-east-1"},
+        ])
+
+    def test_a_refused_tag_leaves_the_create_and_its_version(self, monkeypatch):
+        """A custom role without states:TagResource, or a tag policy, must not fail the workflow save."""
+        monkeypatch.delenv("VAMS_STACK_NAME", raising=False)
+        client = _sf_client()
+        client.tag_resource.side_effect = RuntimeError("AccessDeniedException")
+        with patch(f"{ASL}._deploy_env", return_value=_ENV), \
+                patch(f"{ASL}._sf_client", return_value=client):
+            arn, _job_names, version = wa.deploy_state_machine(
+                "db1", "wf1", [(_ref(), _pipeline())], existing_arn="")
+        assert arn == ARN and version == ARN + ":1"
+        assert client.tag_resource.call_args.kwargs["tags"] == [
+            {"key": "VAMS:createdBy", "value": "VAMS workflow"}]
+
+    def test_an_update_tags_nothing(self):
+        client = _sf_client()
+        with patch(f"{ASL}._deploy_env", return_value=_ENV), \
+                patch(f"{ASL}._sf_client", return_value=client):
+            wa.deploy_state_machine("db1", "wf1", [(_ref(), _pipeline())], existing_arn=ARN)
+        client.tag_resource.assert_not_called()
+
     def test_old_versions_beyond_the_retention_are_deleted(self):
         retained = wa.MAX_RETAINED_STATE_MACHINE_VERSIONS
         newest_first = list(range(retained + 3, 0, -1))

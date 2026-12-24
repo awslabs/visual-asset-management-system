@@ -1039,6 +1039,14 @@ In AWS GovCloud (US) and the AWS European Sovereign Cloud, `cdk synth` checks ev
 -   **A list that also names types the Region does not offer synthesizes with a warning** naming them. AWS Batch can set a compute environment that lists such a type to `INVALID`, and then none of its types run jobs, so replace the list with the one in the current `config.template.govcloud.json` or `config.template.eusovereign.json`: Isaac Lab `g6.4xlarge`, `g6.8xlarge`, `g6.16xlarge` (and `gr6.4xlarge`, `gr6.8xlarge` in AWS GovCloud (US)); Image to 3D `g6.2xlarge`, `g6.4xlarge`, `g6.8xlarge`; the Cosmos and Cosmos 3 variants sized for P5 `p5.48xlarge` in AWS GovCloud (US-West).
 -   **The Gaussian splat toolbox and an Isaac Lab block with no `instanceTypes`** move to the G6 types (and Gr6 for Isaac Lab in AWS GovCloud (US)) on their own; their compute environments update in place.
 
+### v2.8.0 and later: tags on workflow state machines and asset subscription topics
+
+From v2.8.0, the AWS Step Functions state machine VAMS creates for a workflow carries the tags `VAMS:createdBy` (`VAMS workflow`) and `VAMS:stack` (the core stack name), and so does the Amazon SNS topic VAMS creates on an asset's first subscription (`VAMS:createdBy` is `VAMS asset subscription`). Neither is a stack resource, so the tags are how they are found once the stack is deleted; see [Uninstall](uninstall.md#pre-uninstall-workflow-state-machines-and-asset-subscription-topics).
+
+-   **New grants.** The workflow service role gains `states:TagResource` on `arn:<partition>:states:<region>:<account>:stateMachine:vams-*` and `arn:<partition>:states:<region>:<account>:stateMachine:*<name>*` (the configuration's top-level `name`, `vams` in the templates), the resources of its `states:CreateStateMachine` grant, and the subscription service role gains `sns:TagResource` on `arn:<partition>:sns:<region>:<account>:AssetTopic*`, the resource of its `sns:CreateTopic` grant. A deployment with pre-created roles (`app.iamRoleConfig.useCustomVamsStackRoles`) adds both statements to those two roles before it deploys, as [Updating with pre-created roles](precreated-iam-roles.md#updating-with-pre-created-roles) describes; the mapped synthesis report and the role tool's `diff` list them.
+-   **Tagging does not block a save or a subscription.** When the tag call is refused, for example by a role without the new grant or by an AWS Organizations tag policy, VAMS logs a warning and the state machine or topic stays untagged.
+-   **Existing state machines and topics stay untagged.** The uninstall page selects them by the workflow role and by the asset table instead.
+
 ### v2.6 to v2.7
 
 :::info[What this release changes for an existing deployment]
