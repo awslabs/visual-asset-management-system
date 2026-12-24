@@ -111,9 +111,9 @@ test.describe("Upload session trigger form look and feel", () => {
                     "Session outcome",
                     "File match",
                     "Minimum files",
-                    "Maximum total size (bytes)",
+                    "Maximum total size",
                 ]) {
-                    await expectHeightBetween(page.getByLabel(name), 36, 48, name);
+                    await expectHeightBetween(page.getByLabel(name, { exact: true }), 36, 48, name);
                 }
                 await expectNoHorizontalOverflow(page, form);
 
@@ -128,9 +128,9 @@ test.describe("Upload session trigger form look and feel", () => {
                     "Session outcome",
                     "File match",
                     "Minimum files",
-                    "Maximum total size (bytes)",
+                    "Maximum total size",
                 ]) {
-                    const box = (await page.getByLabel(name).boundingBox())!;
+                    const box = (await page.getByLabel(name, { exact: true }).boundingBox())!;
                     expect(box.x + box.width, `${name} overflows the group`).toBeLessThanOrEqual(
                         groupBox.x + groupBox.width + 0.5
                     );
@@ -160,6 +160,22 @@ test.describe("Upload session trigger form look and feel", () => {
                 await page.getByLabel("Maximum files").fill("2");
                 await page.getByLabel(/name pattern/i).fill("a/b");
                 await expect(page.getByText(/must not be below the minimum/i)).toBeVisible();
+                // Every field in error names its message, and the message exists and is shown.
+                const wired = await page.evaluate(() =>
+                    Array.from(document.querySelectorAll('[aria-invalid="true"]')).map((el) => {
+                        const ids = (el.getAttribute("aria-describedby") || "").split(" ");
+                        const text = ids
+                            .map((id) => document.getElementById(id)?.textContent || "")
+                            .join("")
+                            .trim();
+                        return { id: el.id, text };
+                    })
+                );
+                expect(wired.map((w) => w.id).sort()).toEqual([
+                    "trigger-asset-name",
+                    "trigger-maxFiles",
+                ]);
+                for (const field of wired) expect(field.text, field.id).not.toBe("");
                 await expectNoHorizontalOverflow(page, page.getByTestId("triggers-page"));
                 // The conditions group is what this slice adds. The disabled "Add" buttons of the filter lists
                 // (an existing control, half-transparent while empty) are left out of the scan.
@@ -175,7 +191,7 @@ test.describe("Upload session trigger form look and feel", () => {
     test("every control shows a focus ring when reached by keyboard", async ({ page }) => {
         await openSessionForm(page);
         for (const name of ["Session outcome", "File match", /name pattern/i, "Minimum files"]) {
-            const control = page.getByLabel(name);
+            const control = page.getByLabel(name, { exact: true });
             await control.focus();
             await page.keyboard.press("Shift+Tab");
             await page.keyboard.press("Tab");
@@ -253,8 +269,9 @@ test.describe("Upload session trigger form function", () => {
         await page.getByLabel(/name pattern/i).fill("Chair*");
         await page.getByLabel("Minimum files").fill("0");
         await page.getByLabel("Maximum files").fill("50");
-        await page.getByLabel("Minimum total size (bytes)").fill("1024");
-        await page.getByLabel("Maximum total size (bytes)").fill("53687091200");
+        await page.getByLabel("Minimum total size", { exact: true }).fill("1");
+        await page.getByLabel("Minimum total size unit").selectOption("KB");
+        await page.getByLabel("Maximum total size", { exact: true }).fill("50");
         await page.getByRole("combobox").last().selectOption("t1");
         await save(page).click();
         await expect(page.getByText("Trigger saved").first()).toBeVisible();
@@ -296,8 +313,8 @@ test.describe("Upload session trigger form function", () => {
         [
             "a minimum above the maximum size",
             async (p) => {
-                await p.getByLabel("Minimum total size (bytes)").fill("9");
-                await p.getByLabel("Maximum total size (bytes)").fill("1");
+                await p.getByLabel("Minimum total size", { exact: true }).fill("9");
+                await p.getByLabel("Maximum total size", { exact: true }).fill("1");
             },
             /must not be below the minimum/i,
         ],
@@ -313,8 +330,9 @@ test.describe("Upload session trigger form function", () => {
         ],
         [
             "a limit above the largest the API accepts",
-            async (p) => p.getByLabel("Maximum total size (bytes)").fill("9007199254740992"),
-            /whole number from 0/i,
+            async (p) =>
+                p.getByLabel("Maximum total size", { exact: true }).fill("9007199254740992"),
+            /whole number of bytes/i,
         ],
         [
             "a name pattern with a slash",
@@ -336,6 +354,42 @@ test.describe("Upload session trigger form function", () => {
             expect(await saved(page)).toEqual([]);
         });
     }
+
+    for (const [unit, factor] of [
+        ["B", 1],
+        ["KB", 1024],
+        ["MB", 1024 ** 2],
+        ["GB", 1024 ** 3],
+        ["TB", 1024 ** 4],
+    ] as const) {
+        test(`a size in ${unit} is sent as bytes and shown with its byte value`, async ({
+            page,
+        }) => {
+            await openSessionForm(page);
+            await page.getByLabel("Maximum total size unit").selectOption(unit);
+            await page.getByLabel("Maximum total size", { exact: true }).fill("3");
+            await expect(
+                page.getByText(`= ${(3 * factor).toLocaleString("en-US")} bytes`)
+            ).toBeVisible();
+            const field = page.getByLabel("Maximum total size", { exact: true });
+            await expect(field).toHaveAttribute("aria-describedby", /bytes/);
+            await save(page).click();
+            await expect(page.getByText("Trigger saved").first()).toBeVisible();
+            expect((await saved(page))[0].body.maxTotalBytes).toBe(3 * factor);
+        });
+    }
+
+    test("a decimal size that makes whole bytes is accepted and one that does not is refused", async ({
+        page,
+    }) => {
+        await openSessionForm(page);
+        const size = page.getByLabel("Maximum total size", { exact: true });
+        await size.fill("1.5");
+        await expect(save(page)).toBeEnabled();
+        await page.getByLabel("Maximum total size unit").selectOption("B");
+        await expect(save(page)).toBeDisabled();
+        await expect(page.getByText(/whole number of bytes/i)).toBeVisible();
+    });
 
     test("a corrected value enables Save again", async ({ page }) => {
         await openSessionForm(page);
@@ -414,9 +468,10 @@ test.describe("Upload session trigger form function", () => {
         await expect(page.getByLabel(/name pattern/i)).toHaveValue("Scene?");
         await expect(page.getByLabel("Minimum files")).toHaveValue("0");
         await expect(page.getByLabel("Maximum files")).toHaveValue("");
-        await expect(page.getByLabel("Maximum total size (bytes)")).toHaveValue("2048");
+        await expect(page.getByLabel("Maximum total size", { exact: true })).toHaveValue("2");
+        await expect(page.getByLabel("Maximum total size unit")).toHaveValue("KB");
         // Clearing a limit leaves it out of the save, which unsets it.
-        await page.getByLabel("Maximum total size (bytes)").fill("");
+        await page.getByLabel("Maximum total size", { exact: true }).fill("");
         await save(page).click();
         await expect(page.getByText("Trigger saved").first()).toBeVisible();
         const [{ key, body }] = await saved(page);

@@ -13,6 +13,8 @@ interface StringListInputProps {
     ariaLabel?: string;
     /** Read-only: the entries show, with no remove control, and the input and Add are disabled. */
     disabled?: boolean;
+    /** The id of the element that describes the list's problem, when it has one. */
+    describedBy?: string;
 }
 
 /**
@@ -28,6 +30,7 @@ const StringListInput: React.FC<StringListInputProps> = ({
     placeholder,
     ariaLabel,
     disabled = false,
+    describedBy,
 }) => {
     const [draft, setDraft] = useState("");
 
@@ -50,6 +53,7 @@ const StringListInput: React.FC<StringListInputProps> = ({
                 <input
                     type="text"
                     aria-label={ariaLabel}
+                    aria-describedby={describedBy}
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {

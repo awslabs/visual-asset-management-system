@@ -15,6 +15,7 @@ import Synonyms from "../../../synonyms";
 import {
     excludeCapabilitiesProblem,
     isUploadSessionDraft,
+    limitValue,
     overlapWarning,
     sessionFieldProblems,
     typeLabel,
@@ -22,10 +23,14 @@ import {
 } from "./triggerDraft";
 import type { TriggerDraft } from "./triggerDraft";
 import type { WorkflowTrigger } from "../types";
-import { UPLOAD_SESSION_TRIGGER_MAX_RUNS } from "../../../common/constants/uploadSessionTrigger";
+import {
+    UPLOAD_SESSION_SIZE_UNITS,
+    UPLOAD_SESSION_TRIGGER_MAX_RUNS,
+} from "../../../common/constants/uploadSessionTrigger";
 import type {
     UploadSessionFileMatchMode,
     UploadSessionOutcome,
+    UploadSessionSizeUnit,
 } from "../../../common/constants/uploadSessionTrigger";
 import { triggerBtnPrimary, triggerBtnSecondary, triggerCell } from "./triggerStyles";
 
@@ -173,15 +178,24 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                             disabled={editing}
                             onChange={(e) => onChange({ ...draft, triggerId: e.target.value })}
                             placeholder="e.g. nightly (optional)"
+                            aria-invalid={triggerIdInvalid || keyCollides}
+                            aria-describedby={
+                                [
+                                    triggerIdInvalid ? "trigger-name-invalid" : "",
+                                    keyCollides ? "trigger-name-taken" : "",
+                                ]
+                                    .filter(Boolean)
+                                    .join(" ") || undefined
+                            }
                             className="orch-outline w-full box-border px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary text-sm disabled:opacity-60"
                         />
                         {triggerIdInvalid && (
-                            <p className="mt-1 text-sm text-vams-error">
+                            <p id="trigger-name-invalid" className="mt-1 text-sm text-vams-error">
                                 Letters, numbers, hyphens and underscores only (3-63).
                             </p>
                         )}
                         {keyCollides && (
-                            <p className="mt-1 text-sm text-vams-error">
+                            <p id="trigger-name-taken" className="mt-1 text-sm text-vams-error">
                                 This workflow already has a trigger with that name. Choose another —
                                 saving would replace it.
                             </p>
@@ -300,10 +314,18 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                                     }
                                     placeholder="e.g. Chair*"
                                     aria-invalid={!!sessionProblems.assetNamePattern}
+                                    aria-describedby={
+                                        sessionProblems.assetNamePattern
+                                            ? "trigger-asset-name-error"
+                                            : undefined
+                                    }
                                     className="orch-outline w-full box-border px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary text-sm"
                                 />
                                 {sessionProblems.assetNamePattern && (
-                                    <p className="mt-1 text-sm text-vams-error">
+                                    <p
+                                        id="trigger-asset-name-error"
+                                        className="mt-1 text-sm text-vams-error"
+                                    >
                                         {sessionProblems.assetNamePattern}
                                     </p>
                                 )}
@@ -312,38 +334,89 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 {(
                                     [
-                                        ["minFiles", "Minimum files", "files"],
-                                        ["maxFiles", "Maximum files", "files"],
-                                        ["minTotalBytes", "Minimum total size (bytes)", "bytes"],
-                                        ["maxTotalBytes", "Maximum total size (bytes)", "bytes"],
+                                        ["minFiles", "Minimum files", null],
+                                        ["maxFiles", "Maximum files", null],
+                                        ["minTotalBytes", "Minimum total size", "minTotalUnit"],
+                                        ["maxTotalBytes", "Maximum total size", "maxTotalUnit"],
                                     ] as const
-                                ).map(([field, label, unit]) => (
-                                    <div key={field}>
-                                        <label
-                                            htmlFor={`trigger-${field}`}
-                                            className="block text-sm font-medium mb-1 text-text-primary"
-                                        >
-                                            {label}
-                                        </label>
-                                        <input
-                                            id={`trigger-${field}`}
-                                            type="text"
-                                            inputMode="numeric"
-                                            value={draft[field]}
-                                            onChange={(e) =>
-                                                onChange({ ...draft, [field]: e.target.value })
-                                            }
-                                            placeholder={`no limit (${unit})`}
-                                            aria-invalid={!!sessionProblems[field]}
-                                            className="orch-outline w-full box-border px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary text-sm"
-                                        />
-                                        {sessionProblems[field] && (
-                                            <p className="mt-1 text-sm text-vams-error">
-                                                {sessionProblems[field]}
-                                            </p>
-                                        )}
-                                    </div>
-                                ))}
+                                ).map(([field, label, unitField]) => {
+                                    const problem = sessionProblems[field];
+                                    const errorId = `trigger-${field}-error`;
+                                    const hintId = `trigger-${field}-bytes`;
+                                    const bytes = unitField ? limitValue(draft, field) : null;
+                                    // The error, then the byte value the API will store, name the field.
+                                    const describedBy =
+                                        [problem ? errorId : "", bytes !== null ? hintId : ""]
+                                            .filter(Boolean)
+                                            .join(" ") || undefined;
+                                    return (
+                                        <div key={field}>
+                                            <label
+                                                htmlFor={`trigger-${field}`}
+                                                className="block text-sm font-medium mb-1 text-text-primary"
+                                            >
+                                                {label}
+                                            </label>
+                                            <div className="flex gap-2">
+                                                <input
+                                                    id={`trigger-${field}`}
+                                                    type="text"
+                                                    inputMode={unitField ? "decimal" : "numeric"}
+                                                    value={draft[field]}
+                                                    onChange={(e) =>
+                                                        onChange({
+                                                            ...draft,
+                                                            [field]: e.target.value,
+                                                        })
+                                                    }
+                                                    placeholder={
+                                                        unitField ? "no limit" : "no limit (files)"
+                                                    }
+                                                    aria-invalid={!!problem}
+                                                    aria-describedby={describedBy}
+                                                    className="orch-outline w-full min-w-0 box-border px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary text-sm"
+                                                />
+                                                {unitField && (
+                                                    <select
+                                                        aria-label={`${label} unit`}
+                                                        value={draft[unitField]}
+                                                        onChange={(e) =>
+                                                            onChange({
+                                                                ...draft,
+                                                                [unitField]: e.target
+                                                                    .value as UploadSessionSizeUnit,
+                                                            })
+                                                        }
+                                                        className="orch-outline box-border px-2 py-2 border border-border-input rounded bg-surface-input text-text-primary text-sm"
+                                                    >
+                                                        {UPLOAD_SESSION_SIZE_UNITS.map((u) => (
+                                                            <option key={u.unit} value={u.unit}>
+                                                                {u.unit}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                )}
+                                            </div>
+                                            {unitField && bytes !== null && (
+                                                <p
+                                                    id={hintId}
+                                                    className="mt-1 text-xs text-text-secondary"
+                                                >
+                                                    = {bytes.toLocaleString("en-US")} bytes (1 KB =
+                                                    1,024 bytes)
+                                                </p>
+                                            )}
+                                            {problem && (
+                                                <p
+                                                    id={errorId}
+                                                    className="mt-1 text-sm text-vams-error"
+                                                >
+                                                    {problem}
+                                                </p>
+                                            )}
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </div>
                     )}
@@ -361,9 +434,17 @@ const TriggerForm: React.FC<TriggerFormProps> = ({
                                 onChange({ ...draft, excludeAssetCapabilities })
                             }
                             placeholder="capability id"
+                            describedBy={
+                                excludeCapabilitiesProblem(draft)
+                                    ? "trigger-capabilities-error"
+                                    : undefined
+                            }
                         />
                         {excludeCapabilitiesProblem(draft) && (
-                            <p className="mt-1 text-sm text-vams-error">
+                            <p
+                                id="trigger-capabilities-error"
+                                className="mt-1 text-sm text-vams-error"
+                            >
                                 {excludeCapabilitiesProblem(draft)}
                             </p>
                         )}

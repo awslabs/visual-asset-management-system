@@ -82,7 +82,7 @@ test.describe("Upload session trigger", () => {
         await page.getByLabel(/name pattern/i).fill("E2E*");
         await page.getByLabel("Minimum files").fill("2");
         await page.getByLabel("Maximum files").fill("50");
-        await page.getByLabel("Maximum total size (bytes)").fill("1073741824");
+        await page.getByLabel("Maximum total size", { exact: true }).fill("1");
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect(page.getByRole("row", { name: /Upload session/ })).toBeVisible({
             timeout: 30_000,

@@ -43,6 +43,8 @@ describe("draftFrom", () => {
             maxFiles: "",
             minTotalBytes: "",
             maxTotalBytes: "",
+            minTotalUnit: "GB",
+            maxTotalUnit: "GB",
         });
     });
 
@@ -179,7 +181,9 @@ describe("uploadSession drafts", () => {
                 minFiles: "0",
                 maxFiles: "50",
                 minTotalBytes: "1024",
-                maxTotalBytes: "53687091200",
+                minTotalUnit: "B",
+                maxTotalBytes: "50",
+                maxTotalUnit: "GB",
             })
         );
         expect(body).toMatchObject({
@@ -217,7 +221,63 @@ describe("uploadSession drafts", () => {
             minFiles: "0",
             maxFiles: "",
             maxTotalBytes: "99",
+            maxTotalUnit: "B",
         });
+    });
+
+    it("reads a stored byte limit as a number in the largest unit that divides it", () => {
+        const draft = draftFrom({
+            triggerType: "uploadSession",
+            minTotalBytes: 1536,
+            maxTotalBytes: 53687091200,
+        });
+        expect(draft).toMatchObject({
+            minTotalBytes: "1536",
+            minTotalUnit: "B",
+            maxTotalBytes: "50",
+            maxTotalUnit: "GB",
+        });
+        const again = draftToTrigger(draft);
+        expect(again.minTotalBytes).toBe(1536);
+        expect(again.maxTotalBytes).toBe(53687091200);
+    });
+
+    it("multiplies a size by its binary unit, allows a decimal that makes whole bytes, refuses the rest", () => {
+        const bytes = (text: string, unit: string) =>
+            draftToTrigger(sessionDraft({ maxTotalBytes: text, maxTotalUnit: unit })).maxTotalBytes;
+        expect(bytes("1", "KB")).toBe(1024);
+        expect(bytes("2", "MB")).toBe(2 * 1024 ** 2);
+        expect(bytes("1.5", "GB")).toBe(1.5 * 1024 ** 3);
+        expect(bytes("1", "TB")).toBe(1024 ** 4);
+        expect(bytes("0", "GB")).toBe(0);
+        expect(bytes("0.5", "B")).toBeUndefined();
+        expect(
+            sessionFieldProblems(sessionDraft({ maxTotalBytes: "0.5", maxTotalUnit: "B" }))
+        ).toHaveProperty("maxTotalBytes");
+        expect(
+            sessionFieldProblems(sessionDraft({ maxTotalBytes: "9000", maxTotalUnit: "TB" }))
+        ).toHaveProperty("maxTotalBytes");
+        expect(
+            sessionFieldProblems(
+                sessionDraft({
+                    minTotalBytes: "2",
+                    minTotalUnit: "GB",
+                    maxTotalBytes: "1",
+                    maxTotalUnit: "GB",
+                })
+            )
+        ).toHaveProperty("maxTotalBytes");
+        // 1 GB is more than 500 MB although 1 is less than 500: the units are compared as bytes.
+        expect(
+            sessionFieldProblems(
+                sessionDraft({
+                    minTotalBytes: "1",
+                    minTotalUnit: "GB",
+                    maxTotalBytes: "500",
+                    maxTotalUnit: "MB",
+                })
+            )
+        ).toHaveProperty("maxTotalBytes");
     });
 
     it("names each invalid field and none for a valid or fileUpload draft", () => {

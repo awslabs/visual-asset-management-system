@@ -176,8 +176,8 @@ describe("TriggerForm for an upload session trigger", () => {
             /name pattern/i,
             "Minimum files",
             "Maximum files",
-            "Minimum total size (bytes)",
-            "Maximum total size (bytes)",
+            "Minimum total size",
+            "Maximum total size",
         ]) {
             expect(screen.getByLabelText(label)).toBeInTheDocument();
         }
@@ -205,6 +205,59 @@ describe("TriggerForm for an upload session trigger", () => {
         expect(screen.getByText(/must not be below the minimum/i)).toBeInTheDocument();
         expect(screen.getByText(/wildcards/i)).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    });
+
+    it("ties each field error to its field with aria-describedby", () => {
+        renderForm({
+            draft: {
+                ...sessionDraft(),
+                minFiles: "5",
+                maxFiles: "2",
+                assetNamePattern: "a/b",
+                triggerId: "a!",
+            },
+        });
+        const described = (field: HTMLElement) => {
+            const id = field.getAttribute("aria-describedby") || "";
+            expect(id).not.toBe("");
+            return id
+                .split(" ")
+                .map((part) => document.getElementById(part)?.textContent)
+                .join(" ");
+        };
+        expect(described(screen.getByLabelText("Maximum files"))).toMatch(/not be below/i);
+        expect(described(screen.getByLabelText(/name pattern/i))).toMatch(/wildcards/i);
+        expect(described(screen.getByLabelText("Trigger name"))).toMatch(/hyphens/i);
+        expect(screen.getByLabelText("Maximum files")).toHaveAttribute("aria-invalid", "true");
+        // A field with no problem points at nothing.
+        expect(screen.getByLabelText("Minimum files")).not.toHaveAttribute("aria-describedby");
+    });
+
+    it("describes a capability list problem on its input", () => {
+        renderForm({ draft: { ...emptyDraft("fileUpload"), excludeAssetCapabilities: ["A"] } });
+        const input = screen.getByLabelText("Add excluded asset capability");
+        const target = document.getElementById(input.getAttribute("aria-describedby") || "");
+        expect(target?.textContent).toMatch(/lower-case letter/i);
+    });
+
+    it("takes a size as a number and a unit and says the bytes it stores", async () => {
+        const { onChange, draft } = renderForm({
+            draft: { ...sessionDraft(), maxTotalBytes: "1.5", maxTotalUnit: "GB" },
+        });
+        expect(screen.getByLabelText("Maximum total size")).toHaveValue("1.5");
+        expect(screen.getByLabelText("Maximum total size unit")).toHaveValue("GB");
+        const hint = screen.getByText(/= 1,610,612,736 bytes/);
+        expect(screen.getByLabelText("Maximum total size")).toHaveAttribute(
+            "aria-describedby",
+            hint.id
+        );
+        await userEvent.selectOptions(screen.getByLabelText("Minimum total size unit"), "TB");
+        expect(onChange).toHaveBeenLastCalledWith({ ...draft, minTotalUnit: "TB" });
+        expect(
+            Array.from(
+                (screen.getByLabelText("Minimum total size unit") as HTMLSelectElement).options
+            ).map((o) => o.value)
+        ).toEqual(["B", "KB", "MB", "GB", "TB"]);
     });
 
     it("warns when an enabled file upload trigger would run the same files twice", () => {

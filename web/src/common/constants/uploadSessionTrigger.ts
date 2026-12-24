@@ -31,3 +31,16 @@ export const UPLOAD_SESSION_ASSET_NAME_PATTERN_MAX_LENGTH = 256;
 
 /** A trigger launches at most this many runs for one session; files beyond that are not launched. */
 export const UPLOAD_SESSION_TRIGGER_MAX_RUNS = 100;
+
+/**
+ * The units the total-size limits are entered in. Binary multiples (1 KB = 1,024 bytes), as the Search
+ * page's size filter and the file size display use; the API takes and stores bytes.
+ */
+export const UPLOAD_SESSION_SIZE_UNITS = [
+    { unit: "B", bytes: 1 },
+    { unit: "KB", bytes: 1024 },
+    { unit: "MB", bytes: 1024 ** 2 },
+    { unit: "GB", bytes: 1024 ** 3 },
+    { unit: "TB", bytes: 1024 ** 4 },
+] as const;
+export type UploadSessionSizeUnit = (typeof UPLOAD_SESSION_SIZE_UNITS)[number]["unit"];

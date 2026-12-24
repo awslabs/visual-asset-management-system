@@ -11,9 +11,11 @@ import {
     UPLOAD_SESSION_TRIGGER_MAX_LIMIT,
     UPLOAD_SESSION_TRIGGER_TYPE,
 } from "../../../common/constants/uploadSessionTrigger";
+import { UPLOAD_SESSION_SIZE_UNITS } from "../../../common/constants/uploadSessionTrigger";
 import type {
     UploadSessionFileMatchMode,
     UploadSessionOutcome,
+    UploadSessionSizeUnit,
 } from "../../../common/constants/uploadSessionTrigger";
 
 /**
@@ -46,8 +48,11 @@ export interface TriggerDraft {
     assetNamePattern: string;
     minFiles: string;
     maxFiles: string;
+    /** The number as typed, with its unit; the API payload is the product in bytes. */
     minTotalBytes: string;
     maxTotalBytes: string;
+    minTotalUnit: UploadSessionSizeUnit;
+    maxTotalUnit: UploadSessionSizeUnit;
 }
 
 /** A trigger the workflow create flow could not write, with the server's reason. */
@@ -80,6 +85,8 @@ function emptySessionFields() {
         maxFiles: "",
         minTotalBytes: "",
         maxTotalBytes: "",
+        minTotalUnit: "GB" as UploadSessionSizeUnit,
+        maxTotalUnit: "GB" as UploadSessionSizeUnit,
     };
 }
 
@@ -102,13 +109,49 @@ export function draftFrom(trigger: WorkflowTrigger): TriggerDraft {
         assetNamePattern: trigger.assetNamePattern || "",
         minFiles: limitText(trigger.minFiles),
         maxFiles: limitText(trigger.maxFiles),
-        minTotalBytes: limitText(trigger.minTotalBytes),
-        maxTotalBytes: limitText(trigger.maxTotalBytes),
+        ...sizeFields("min", trigger.minTotalBytes),
+        ...sizeFields("max", trigger.maxTotalBytes),
     };
 }
 
 export const isUploadSessionDraft = (draft: TriggerDraft): boolean =>
     draft.baseType === UPLOAD_SESSION_TRIGGER_TYPE;
+
+/** A stored byte limit as the number and the largest unit that divides it exactly. */
+function sizeFields(prefix: "min" | "max", bytes: number | undefined) {
+    const text = `${prefix}TotalBytes` as const;
+    const unitKey = `${prefix}TotalUnit` as const;
+    type Fields = Pick<TriggerDraft, typeof text | typeof unitKey>;
+    if (bytes === undefined || bytes === null) {
+        return { [text]: "", [unitKey]: "GB" } as Fields;
+    }
+    const unit =
+        [...UPLOAD_SESSION_SIZE_UNITS].reverse().find((u) => bytes > 0 && bytes % u.bytes === 0) ??
+        UPLOAD_SESSION_SIZE_UNITS[0];
+    return { [text]: String(bytes / unit.bytes), [unitKey]: unit.unit } as Fields;
+}
+
+const SIZE_FIELDS = ["minTotalBytes", "maxTotalBytes"] as const;
+const isSizeField = (field: string) => (SIZE_FIELDS as readonly string[]).includes(field);
+
+/** A size as typed (a decimal point allowed) times its unit, in whole bytes; null when not valid. */
+export function parseSize(text: string, unit: UploadSessionSizeUnit): number | null {
+    const trimmed = text.trim();
+    if (!/^\d+(\.\d+)?$/.test(trimmed)) return null;
+    const factor = UPLOAD_SESSION_SIZE_UNITS.find((u) => u.unit === unit)?.bytes ?? 1;
+    const bytes = Number(trimmed) * factor;
+    return Number.isSafeInteger(bytes) && bytes <= UPLOAD_SESSION_TRIGGER_MAX_LIMIT ? bytes : null;
+}
+
+/** A limit field of a draft as a number (bytes for the size fields), or null when empty or invalid. */
+export function limitValue(
+    draft: TriggerDraft,
+    field: "minFiles" | "maxFiles" | "minTotalBytes" | "maxTotalBytes"
+): number | null {
+    if (field === "minTotalBytes") return parseSize(draft.minTotalBytes, draft.minTotalUnit);
+    if (field === "maxTotalBytes") return parseSize(draft.maxTotalBytes, draft.maxTotalUnit);
+    return parseLimit(draft[field]);
+}
 
 const LIMIT_FIELDS = [
     ["minFiles", "Minimum files"],
@@ -139,18 +182,18 @@ export function sessionFieldProblems(draft: TriggerDraft): Record<string, string
     }
     for (const [field, label] of LIMIT_FIELDS) {
         const text = draft[field].trim();
-        if (text && parseLimit(text) === null) {
-            problems[
-                field
-            ] = `${label} must be a whole number from 0 to ${UPLOAD_SESSION_TRIGGER_MAX_LIMIT}.`;
+        if (text && limitValue(draft, field) === null) {
+            problems[field] = isSizeField(field)
+                ? `${label} must be a number that makes a whole number of bytes, up to ${UPLOAD_SESSION_TRIGGER_MAX_LIMIT} bytes.`
+                : `${label} must be a whole number from 0 to ${UPLOAD_SESSION_TRIGGER_MAX_LIMIT}.`;
         }
     }
     for (const [low, high, label] of [
         ["minFiles", "maxFiles", "files"],
         ["minTotalBytes", "maxTotalBytes", "total size"],
     ] as const) {
-        const a = parseLimit(draft[low]);
-        const b = parseLimit(draft[high]);
+        const a = limitValue(draft, low);
+        const b = limitValue(draft, high);
         if (a !== null && b !== null && a > b && !problems[high]) {
             problems[high] = `The maximum ${label} must not be below the minimum.`;
         }
@@ -246,7 +289,7 @@ function sessionBody(draft: TriggerDraft): Partial<WorkflowTrigger> {
     };
     if (draft.assetNamePattern.trim()) body.assetNamePattern = draft.assetNamePattern.trim();
     for (const [field] of LIMIT_FIELDS) {
-        const value = parseLimit(draft[field]);
+        const value = limitValue(draft, field);
         if (value !== null) body[field] = value;
     }
     return body;

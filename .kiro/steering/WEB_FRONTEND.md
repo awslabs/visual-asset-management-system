@@ -94,7 +94,8 @@ web/
                             #   TriggersEditor.tsx (live) TriggerDraftsEditor.tsx (create) over
                             #   TriggerList.tsx TriggerForm.tsx triggerDraft.ts triggerStyles.ts
                             #   (`uploadSession` trigger: TRIGGER_TYPES `feature` gates its Add button on UPLOADSESSIONS; session conditions group in
-                            #   TriggerForm; `sessionFieldProblems` and `overlapWarning` in triggerDraft.ts are advisory, the API decides;
+                            #   TriggerForm; `sessionFieldProblems` and `overlapWarning` in triggerDraft.ts are advisory, the API decides; size limits are a
+                            #   number plus a binary unit (payload in bytes), field errors are tied to their fields with `aria-describedby`;
                             #   constants in common/constants/uploadSessionTrigger.ts)
                             #   WorkflowSystemConfigFields.tsx DagPreview.tsx
                             #   WorkflowValidationPanel.tsx workflowValidation.ts

@@ -273,7 +273,7 @@ An **upload session trigger** runs the workflow once when an [upload session](..
 -   **Session outcome** picks which completed sessions fire it: any completed session, a session that completed with no skipped files, or one that completed with skipped files. A session that ends with errors or fails never fires it.
 -   **File match** says how the allow and exclude filters apply to the files that landed. **Some file matches the filters** fires when at least one file passes and starts the run with the files that pass. **Every file matches the filters** fires only when all of them pass and starts the run with all of them.
 -   **Asset name pattern** limits the trigger to sessions on assets whose name matches. `*` stands for any characters and `?` for one. Leave it empty for every asset.
--   **Minimum files**, **Maximum files**, **Minimum total size (bytes)** and **Maximum total size (bytes)** bound what the session landed. Leave a field empty for no limit. The form refuses a value that is not a whole number, and a minimum above its maximum.
+-   **Minimum files**, **Maximum files**, **Minimum total size** and **Maximum total size** bound what the session landed. Leave a field empty for no limit. A size is a number with a unit (B, KB, MB, GB or TB, where 1 KB is 1,024 bytes, as elsewhere in VAMS). A decimal such as 1.5 GB is fine when it makes whole bytes, and the form shows the byte value it will store. The form refuses a count that is not a whole number, a size that does not make whole bytes, and a minimum above its maximum. Each message is tied to its field for screen readers.
 
 One trigger starts at most 100 runs for one session. Saving the trigger replaces all of these conditions, so a field you clear is unset.
 
