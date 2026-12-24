@@ -46,6 +46,8 @@ interface DataTableProps<T> {
     filtering?: boolean;
     // Placeholder for the table's own search box (shown when filtering); none when omitted.
     searchPlaceholder?: string;
+    // The sort the table starts with (none when omitted); the user's own sort replaces it.
+    initialSorting?: SortingState;
     // Rendered under the table while a column sort is active. Supply it when the rows are only part
     // of the set (a server-paged caller), so a sort that covers the loaded window is not read as
     // covering everything.
@@ -78,8 +80,9 @@ function DataTable<T>({
     paginate = true,
     flush = false,
     getRowId,
+    initialSorting,
 }: DataTableProps<T>) {
-    const [sortingState, setSortingState] = useState<SortingState>([]);
+    const [sortingState, setSortingState] = useState<SortingState>(() => initialSorting ?? []);
     const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
     const [globalFilter, setGlobalFilter] = useState("");
     // What a clickable row does. A `<tr>` is announced as a row whatever handlers it carries, so the

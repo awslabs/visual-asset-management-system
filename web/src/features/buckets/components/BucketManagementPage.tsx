@@ -41,6 +41,7 @@ import {
     BucketRegistration,
     featuresAllow,
     filterBucketRows,
+    sortBucketRows,
     locationText,
     REGISTER_ACTION,
     RouteGate,
@@ -203,13 +204,17 @@ const BucketManagementPage: React.FC = () => {
         [setSearchParams]
     );
 
+    // The loaded rows that match, in the list's default order (bucket, then prefix); a column the user
+    // sorts by orders the table instead.
     const filtered = useMemo(
         () =>
-            filterBucketRows(rows, {
-                text: filters.searchText,
-                source: filters.facets[SOURCE_FACET] || null,
-                status: filters.facets[STATUS_FACET] || null,
-            }),
+            sortBucketRows(
+                filterBucketRows(rows, {
+                    text: filters.searchText,
+                    source: filters.facets[SOURCE_FACET] || null,
+                    status: filters.facets[STATUS_FACET] || null,
+                })
+            ),
         [rows, filters]
     );
     const filtersActive =

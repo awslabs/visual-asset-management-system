@@ -16,6 +16,7 @@ import {
     bucketNameError,
     bucketRowAllows,
     changedSettings,
+    compareLocations,
     configurationNote,
     databaseIdError,
     deleteOutcome,
@@ -33,6 +34,7 @@ import {
     runFinished,
     runReplaced,
     settingsOf,
+    sortBucketRows,
     sourceLabel,
     stateReason,
     statusDisplay,
@@ -510,6 +512,45 @@ describe("configurationNote", () => {
         // The row's state reason is the same note.
         expect(stateReason("edit", removed)).toBe(PAGE_TEXT.configurationRowRemoved);
         expect(stateReason("edit", staticRow())).toBe(PAGE_TEXT.configurationRow);
+    });
+});
+
+describe("the list's default order", () => {
+    const at = (bucketName: string, baseAssetsPrefix: string, id = `${bucketName}:${baseAssetsPrefix}`) =>
+        runtimeRow({ bucketId: id, bucketName, baseAssetsPrefix });
+
+    it("orders by bucket name, then prefix, the bucket root first, without changing its input", () => {
+        const rows = [
+            at("scans", "lidar/"),
+            at("abc-d", "x/"),
+            at("abc", "z/"),
+            at("scans", "/"),
+            at("abc", "a/"),
+            at("scans", "Lidar/"),
+            at("abc", ""),
+        ];
+        const before = rows.map((row) => row.bucketId);
+        expect(sortBucketRows(rows).map((row) => `${row.bucketName}/${row.baseAssetsPrefix}`)).toEqual([
+            "abc/",
+            "abc/a/",
+            "abc/z/",
+            "abc-d/x/",
+            "scans//",
+            "scans/Lidar/",
+            "scans/lidar/",
+        ]);
+        expect(rows.map((row) => row.bucketId)).toEqual(before);
+    });
+
+    it("keeps rows of one location in their input order", () => {
+        const first = at("scans", "lidar/", "first");
+        const second = at("scans", "lidar/", "second");
+        expect(sortBucketRows([first, second]).map((row) => row.bucketId)).toEqual([
+            "first",
+            "second",
+        ]);
+        expect(compareLocations(first, second)).toBe(0);
+        expect(compareLocations(at("a", "/"), at("a", "b/"))).toBeLessThan(0);
     });
 });
 

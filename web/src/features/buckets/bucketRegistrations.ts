@@ -551,6 +551,31 @@ export const filterBucketRows = (
     });
 };
 
+/** A prefix as the list orders it: the bucket root ("/" or "") before every prefix. */
+const prefixOrderKey = (prefix: string | null | undefined): string =>
+    !prefix || prefix === "/" ? "" : prefix;
+
+const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The list's order of two registrations: by bucket name, then by prefix (the root first), ascending, so
+ * the prefixes of one bucket stand together. The Bucket column sorts with it, and the page's default
+ * order is it.
+ */
+export const compareLocations = (
+    a: Pick<BucketRegistration, "bucketName" | "baseAssetsPrefix">,
+    b: Pick<BucketRegistration, "bucketName" | "baseAssetsPrefix">
+): number =>
+    byCodePoint(a.bucketName ?? "", b.bucketName ?? "") ||
+    byCodePoint(prefixOrderKey(a.baseAssetsPrefix), prefixOrderKey(b.baseAssetsPrefix));
+
+/**
+ * The loaded rows in the list's default order (`compareLocations`), a copy. The API's own order is not
+ * changed; this orders only the rows loaded so far, as the page's paging note says.
+ */
+export const sortBucketRows = (rows: readonly BucketRegistration[]): BucketRegistration[] =>
+    [...rows].sort(compareLocations);
+
 // Inline checks of the register and edit forms. They mirror the API's own checks
 // (backend models/buckets.py) so a mistake shows beside its field; the API checks again and its
 // answer is what counts.

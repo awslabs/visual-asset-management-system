@@ -949,3 +949,70 @@ describe("Permissions are the API's", () => {
         );
     });
 });
+
+describe("the list's default order", () => {
+    /** Rows of one bucket the API answers apart, and a page with more to load. */
+    const at = (bucketName: string, baseAssetsPrefix: string) => ({
+        ...PENDING_ROW,
+        bucketId: `${bucketName}:${baseAssetsPrefix}`,
+        bucketName,
+        baseAssetsPrefix,
+    });
+    const API_ORDER = [at("d20", "web/"), at("main", "/"), at("d20", "/"), at("d20", "cfg/")];
+    const SORTED = ["d20 /", "d20 cfg/", "d20 web/", "main /"];
+
+    // A row's bucket name is its first medium-weight text; a card's is in its location block (the
+    // status pill above it is medium-weight too).
+    const locationsIn = (container: HTMLElement, item: string, name: string) =>
+        within(container)
+            .getAllByRole(item)
+            .filter((element) => element.querySelector(name))
+            .map(
+                (element) =>
+                    `${element.querySelector(name)?.textContent} ${
+                        // The prefix: the row's first path value (the layout follows it).
+                        within(element).getAllByTestId("bucket-path-shown")[0].textContent
+                    }`
+            );
+
+    it("groups one bucket's prefixes, in the table and the cards, without asking the API for another order", async () => {
+        api.fetchBucketRegistrations.mockResolvedValue([
+            true,
+            { Items: API_ORDER, NextToken: "more" },
+        ]);
+        const callbacks: ((entries: { contentRect: { width: number } }[]) => void)[] = [];
+        const original = (globalThis as any).ResizeObserver;
+        (globalThis as any).ResizeObserver = class {
+            constructor(private callback: (entries: { contentRect: { width: number } }[]) => void) {}
+            observe() {
+                callbacks.push(this.callback);
+            }
+            unobserve() {}
+            disconnect() {}
+        };
+        try {
+            renderPage(ON);
+            await screen.findAllByText("d20");
+            const table = screen.getByRole("table", { name: "Buckets" });
+            expect(locationsIn(table, "row", ".font-medium")).toEqual(SORTED);
+            // The default sort is a sort of the loaded rows, and the page says so while more remain.
+            expect(screen.getByTestId("bucket-paging-note")).toBeInTheDocument();
+            expect(
+                screen.getByText("Sorted within the 4 buckets loaded so far. Load more to sort over the rest.")
+            ).toBeInTheDocument();
+            act(() => callbacks.forEach((callback) => callback([{ contentRect: { width: 500 } }])));
+            const cards = screen.getByRole("list", { name: "Buckets" });
+            expect(
+                locationsIn(cards, "listitem", "[data-testid='bucket-card-location'] .font-medium")
+            ).toEqual(SORTED);
+            // The request carries no order of its own.
+            for (const [request] of api.fetchBucketRegistrations.mock.calls) {
+                expect(Object.keys(request ?? {})).not.toEqual(
+                    expect.arrayContaining(["sort", "sortBy", "order"])
+                );
+            }
+        } finally {
+            (globalThis as any).ResizeObserver = original;
+        }
+    });
+});

@@ -127,16 +127,17 @@ describe("BucketTable layouts", () => {
             );
         }
         const table = screen.getByRole("table", { name: "Buckets" });
-        const details = within(table).getAllByTestId("bucket-compact-detail");
-        expect(details).toHaveLength(3);
+        expect(within(table).getAllByTestId("bucket-compact-detail")).toHaveLength(3);
         // A configuration row's note takes its source's place (its Actions cell holds a dash).
         expect(
-            within(details[0]).getByText("Defined in the deployment configuration")
+            within(detailOf(table, "vams-assets")).getByText(
+                "Defined in the deployment configuration"
+            )
         ).toBeInTheDocument();
-        expect(within(details[1]).getByTestId("bucket-history")).toHaveTextContent(
+        expect(within(detailOf(table, "scans")).getByTestId("bucket-history")).toHaveTextContent(
             /^Registered on 2027-01-05$/
         );
-        expect(within(details[2]).getByText("Accelerated")).toBeInTheDocument();
+        expect(within(detailOf(table, "renders")).getByText("Accelerated")).toBeInTheDocument();
         expect(screen.getByLabelText("Actions for scans/lidar/")).toBeInTheDocument();
     });
 
@@ -146,7 +147,7 @@ describe("BucketTable layouts", () => {
         resizeTo(1000);
         const table = screen.getByRole("table", { name: "Buckets" });
         const heads = within(table).getAllByRole("columnheader");
-        const names = heads.map((header) => header.textContent?.trim() ?? "");
+        const names = heads.map(headerName);
         for (const [index, name] of names.entries()) {
             const cells = within(table)
                 .getAllByRole("row")
@@ -159,9 +160,9 @@ describe("BucketTable layouts", () => {
         }
         expect(names).toEqual(expect.arrayContaining(sized.concat("Bucket")));
         // The Bucket cell is not capped, and a layout breaks after its "/" as on a card.
-        const bucketCell = within(within(table).getAllByRole("row")[2]).getAllByRole("cell")[0];
+        const bucketCell = within(rowOf(table, "scans")).getAllByRole("cell")[0];
         expect(bucketCell.firstElementChild).not.toHaveClass("max-w-xs");
-        const layoutCell = within(within(table).getAllByRole("row")[2]).getAllByRole("cell")[
+        const layoutCell = within(rowOf(table, "scans")).getAllByRole("cell")[
             names.indexOf("Layout")
         ];
         expect(
@@ -170,7 +171,7 @@ describe("BucketTable layouts", () => {
                 .map((segment) => segment.textContent)
         ).toEqual(["{databaseId}/", "{assetId}"]);
         // A configuration row: a dash for its actions, the note in its Bucket cell.
-        const configRow = within(table).getAllByRole("row")[1];
+        const configRow = rowOf(table, "vams-assets");
         expect(within(configRow).getAllByRole("cell")[names.indexOf("Actions")]).toHaveTextContent(
             /^-$/
         );
@@ -179,17 +180,17 @@ describe("BucketTable layouts", () => {
         const wide = screen.getByRole("table", { name: "Buckets" });
         expect(wide.querySelectorAll(".w-px")).toHaveLength(0);
         expect(
-            within(within(wide).getAllByRole("row")[1]).getByText(
-                "Defined in the deployment configuration"
-            )
+            within(rowOf(wide, "vams-assets")).getByText("Defined in the deployment configuration")
         ).toBeInTheDocument();
     });
 
     it("keeps the source line of a configuration row in a read-only compact table", () => {
         renderTable(jest.fn(), true);
         resizeTo(1000);
-        const details = screen.getAllByTestId("bucket-compact-detail");
-        expect(within(details[0]).getByText("Deployment configuration")).toBeInTheDocument();
+        const table = screen.getByRole("table", { name: "Buckets" });
+        expect(
+            within(detailOf(table, "vams-assets")).getByText("Deployment configuration")
+        ).toBeInTheDocument();
         expect(
             screen.queryByText("Defined in the deployment configuration")
         ).not.toBeInTheDocument();
@@ -417,9 +418,7 @@ describe("what assistive technology reads of a location", () => {
         renderTable(jest.fn(), false, [ROW]);
         resizeTo(1000);
         const table = screen.getByRole("table", { name: "Buckets" });
-        const names = within(table)
-            .getAllByRole("columnheader")
-            .map((header) => header.textContent?.trim() ?? "");
+        const names = within(table).getAllByRole("columnheader").map(headerName);
         const cell = within(within(table).getAllByRole("row")[1]).getAllByRole("cell")[
             names.indexOf("Layout")
         ];
@@ -605,5 +604,92 @@ describe("a configuration row the deployment removed", () => {
         resizeTo(1000);
         expect(screen.queryByTestId("bucket-configuration-note")).not.toBeInTheDocument();
         expect(screen.getByText("Deployment configuration")).toBeInTheDocument();
+    });
+});
+
+describe("the list's order", () => {
+    const at = (bucketName: string, baseAssetsPrefix: string, region: string) =>
+        ({
+            ...PENDING_ROW,
+            bucketId: `${bucketName}:${baseAssetsPrefix}`,
+            bucketName,
+            baseAssetsPrefix,
+            bucketRegion: region,
+        } as unknown as BucketRegistration);
+    // In the API's order: one bucket's prefixes apart.
+    const API_ORDER = [
+        at("d20", "web/", "us-west-2"),
+        at("main", "/", "us-east-1"),
+        at("d20", "/", "eu-west-1"),
+        at("move", "x/", "us-east-2"),
+        at("d20", "cfg/", "ap-south-1"),
+    ];
+    const locations = (table: HTMLElement) =>
+        within(table)
+            .getAllByRole("row")
+            .slice(1)
+            .map((row) => {
+                const cell = within(row).getAllByRole("cell")[0];
+                const name = cell.querySelector(".font-medium")?.textContent;
+                const prefix = within(cell).getByTestId("bucket-path-shown").textContent;
+                return `${name} ${prefix}`;
+            });
+    const sortOf = (table: HTMLElement, name: string) =>
+        within(table)
+            .getAllByRole("columnheader")
+            .find((header) => headerName(header) === name)
+            ?.getAttribute("aria-sort");
+
+    it("starts sorted by Bucket, ascending: bucket name, then prefix", () => {
+        renderTable(jest.fn(), false, API_ORDER);
+        resizeTo(1500);
+        const table = screen.getByRole("table", { name: "Buckets" });
+        expect(locations(table)).toEqual(["d20 /", "d20 cfg/", "d20 web/", "main /", "move x/"]);
+        expect(sortOf(table, "Bucket")).toBe("ascending");
+        expect(sortOf(table, "Region")).toBe("none");
+    });
+
+    it("keeps the user's own sort, also when the rows are loaded again", async () => {
+        const user = userEvent.setup();
+        const view = renderTable(jest.fn(), false, API_ORDER);
+        resizeTo(1500);
+        const table = () => screen.getByRole("table", { name: "Buckets" });
+        const byRegion = ["d20 cfg/", "d20 /", "main /", "move x/", "d20 web/"];
+        await user.click(within(table()).getByRole("button", { name: /^Region/ }));
+        expect(sortOf(table(), "Region")).toBe("ascending");
+        expect(sortOf(table(), "Bucket")).toBe("none");
+        expect(locations(table())).toEqual(byRegion);
+        view.rerender(
+            <BucketTable
+                rows={[...API_ORDER].reverse()}
+                readOnly={false}
+                enabledFeatures={["RUNTIMEBUCKETS"]}
+                routes={ROUTES}
+                onAction={jest.fn()}
+            />
+        );
+        expect(sortOf(table(), "Region")).toBe("ascending");
+        expect(locations(table())).toEqual(byRegion);
+        // The Bucket column sorts the way the default does; a second click turns it descending.
+        await user.click(within(table()).getByRole("button", { name: /^Bucket/ }));
+        expect(locations(table())).toEqual(["d20 /", "d20 cfg/", "d20 web/", "main /", "move x/"]);
+        await user.click(within(table()).getByRole("button", { name: /^Bucket/ }));
+        expect(sortOf(table(), "Bucket")).toBe("descending");
+        expect(locations(table())).toEqual(["move x/", "main /", "d20 web/", "d20 cfg/", "d20 /"]);
+    });
+
+    it("says the sort covers the loaded rows while more remain", () => {
+        render(
+            <BucketTable
+                rows={API_ORDER}
+                readOnly={false}
+                enabledFeatures={["RUNTIMEBUCKETS"]}
+                routes={ROUTES}
+                onAction={jest.fn()}
+                sortScopeNote="Sorted within the 5 buckets loaded so far."
+            />
+        );
+        resizeTo(1500);
+        expect(screen.getByText("Sorted within the 5 buckets loaded so far.")).toBeInTheDocument();
     });
 });

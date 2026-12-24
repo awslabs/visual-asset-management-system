@@ -22,6 +22,7 @@ import {
 import {
     BucketActionId,
     BucketRegistration,
+    compareLocations,
     configurationNote,
     historyStepText,
     historySteps,
@@ -340,6 +341,10 @@ const BucketCards: React.FC<Omit<BucketTableProps, "sortScopeNote"> & { width: n
     </ul>
 );
 
+/** The Bucket column, and the table's default sort: by it, ascending (bucket name, then prefix). */
+const BUCKET_COLUMN_ID = "bucket";
+const DEFAULT_SORTING = [{ id: BUCKET_COLUMN_ID, desc: false }];
+
 /**
  * The bucket registrations, in the kit's `DataTable` (the Executions table look), without the Source,
  * Settings and History columns (their values in the Bucket cell) below `BUCKET_COMPACT_TABLE_BELOW_PX`
@@ -365,9 +370,11 @@ const BucketTable: React.FC<BucketTableProps> = ({
         const toContent = compact ? { meta: { cellClassName: "w-px" } } : {};
         const definitions: ColumnDef<BucketRegistration, any>[] = [
             {
-                id: "bucket",
+                id: BUCKET_COLUMN_ID,
                 header: COLUMN_TEXT.bucket,
                 accessorFn: (row) => locationText(row).toLowerCase(),
+                // By bucket name, then prefix, so one bucket's prefixes stand together.
+                sortingFn: (a, b) => compareLocations(a.original, b.original),
                 cell: ({ row: { original: row } }) => (
                     <div className={compact ? "min-w-[10rem]" : "min-w-[10rem] max-w-xs"}>
                         <div className={`font-medium text-text-primary ${breakAnywhere}`}>
@@ -509,6 +516,7 @@ const BucketTable: React.FC<BucketTableProps> = ({
                         paginate={false}
                         filtering={false}
                         getRowId={(row) => row.bucketId}
+                        initialSorting={DEFAULT_SORTING}
                         sortScopeNote={sortScopeNote}
                     />
                 )}
