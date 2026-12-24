@@ -165,9 +165,13 @@ const ValidationReport: React.FC<ValidationReportProps> = ({
                     {checks.map((item) => {
                         const display = checkResultDisplay(item.result);
                         return (
+                            // One baseline for the check's name, its result pill and the reason (a
+                            // reason that wraps keeps its first line on it), as the header's title and
+                            // pill share one line.
                             <li
                                 key={item.check}
-                                className="orch-outline flex flex-col gap-1 border-t border-border-default px-4 py-2.5 first:border-t-0 sm:flex-row sm:items-start sm:gap-4"
+                                className="orch-outline flex flex-col gap-1 border-t border-border-default px-4 py-2.5 first:border-t-0 sm:flex-row sm:items-baseline sm:gap-4"
+                                data-testid="validation-check"
                             >
                                 <span className="text-sm font-medium text-text-primary sm:w-48 sm:shrink-0">
                                     {checkLabel(item.check)}

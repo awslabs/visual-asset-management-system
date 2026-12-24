@@ -123,6 +123,18 @@ describe("ValidationReport", () => {
         expect(screen.queryByTestId("validation-stale")).not.toBeInTheDocument();
     });
 
+    it("sets each check's name, pill and reason on one baseline where they share a row", () => {
+        render(<ValidationReport run={run()} location="scans/lidar/" />);
+        const rows = screen.getAllByTestId("validation-check");
+        expect(rows.length).toBe(PASSED_RUN.checks.length);
+        for (const row of rows) {
+            // A row from `sm`; one baseline there (a centred pill sat 4 px below a top-aligned name).
+            expect(row).toHaveClass("sm:flex-row", "sm:items-baseline");
+            expect(row).not.toHaveClass("sm:items-start");
+            expect(row.children).toHaveLength(3);
+        }
+    });
+
     it("shows a failed run's failed checks", () => {
         render(<ValidationReport run={run({ validation: FAILED_RUN })} location="scans/lidar/" />);
         expect(screen.getByTestId("validation-state")).toHaveTextContent("Failed");
