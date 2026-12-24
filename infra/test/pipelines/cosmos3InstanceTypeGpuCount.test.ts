@@ -23,12 +23,15 @@
  * chosen template. Only the config filename is intercepted. The pattern — including the warning
  * against `jest.resetModules()` — is the one `configPartitionValidation.test.ts` documents.
  *
- * The govcloud template is the base because Cosmos 3 requires the global VPC, and govcloud is the
- * shipped template that already has it on. The rule itself is partition-independent.
+ * The base is the commercial template with the global VPC turned on, which Cosmos 3 requires. In the
+ * GovCloud and European Sovereign Cloud Regions, getConfig() first refuses a list that names no type the
+ * Region offers (gpuPipelinePartitionOffering.test.ts), which would mask this rule for the G6e types
+ * these cases use. The rule itself is partition-independent.
  */
 
 import * as fs from "fs";
 import * as Config from "../../config/config";
+import commercialTemplate from "../../config/config.template.commercial.json";
 import govcloudTemplate from "../../config/config.template.govcloud.json";
 import { newTestApp } from "../support/testApp";
 
@@ -56,8 +59,9 @@ const serveConfig = (configJson: unknown) => {
 // while serveConfig() keeps configuring the original, so getConfig() silently reads the real on-disk
 // config.json and every "does not throw" assertion passes vacuously.
 const loadConfig = (mutate?: (c: any) => void) => {
-    const config = JSON.parse(JSON.stringify(govcloudTemplate));
-    config.env.region = "us-gov-west-1";
+    const config = JSON.parse(JSON.stringify(commercialTemplate));
+    config.env.region = "us-east-1";
+    config.app.useGlobalVpc.enabled = true;
     config.env.account = "123456789012";
     config.app.baseStackName = "vamstest";
     if (config.app.useAlb?.enabled) {
