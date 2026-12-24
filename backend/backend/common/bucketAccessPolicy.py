@@ -38,15 +38,18 @@ stack), `vams:assetBucketsRead` and, for a writer, `vams:assetBucketsWrite`
   `role/<IamRoleNamePrefix>*` when that prefix is set (never with pre-created roles, whose names the
   owner chooses). `<h>` is 8 hex characters of the deployment, bucket and prefix, `<d>` of the deployment
   and bucket, so two registrations of one bucket (or two deployments) merge without a clash. The `<h>`
-  statements (and the key-policy statements) belong to one registration; `VamsDenyInsecureTransport`, the
-  `<d>` statements and the CORS rule are shared by every registration of the bucket and are removed only
-  with its last one (NOTE_REMOVE).
+  statements belong to one registration; `VamsDenyInsecureTransport`, the `<d>` statements and the CORS
+  rule are shared by every registration of the bucket and are removed only with its last one (NOTE_REMOVE).
 
-* the key-policy statements for a registration with `bucketKmsKeyArn`: `kms:Decrypt` for the read tag and
-  `kms:GenerateDataKey*` for the write tag, each with `kms:CallerAccount`, `kms:ViaService
-  s3.<region>.amazonaws.com` and the tags. No `kms:EncryptionContext:aws:s3:arn` condition: its value is
-  the bucket ARN with S3 Bucket Keys and the object ARN without, which VAMS cannot tell; a wrong form
-  refuses every read.
+* the key-policy statements for a registration with `bucketKmsKeyArn`: `VamsKeyRead<k>` (`kms:Decrypt` for
+  the read tag) and `VamsKeyWrite<k>` (`kms:GenerateDataKey*` for the write tag), each with
+  `kms:CallerAccount`, `kms:ViaService s3.<region>.amazonaws.com` and the tags. No
+  `kms:EncryptionContext:aws:s3:arn` condition: its value is the bucket ARN with S3 Bucket Keys and the
+  object ARN without, which VAMS cannot tell; a wrong form refuses every read. So nothing in them names the
+  bucket or the prefix, and `<k>` is 8 hex characters of the deployment (account and stack), the key and
+  the Region: every registration of the deployment on one key gets the same two statements with the same
+  Sids, and a key policy (32 KB at most) holds one pair per deployment however many registrations use the
+  key. They are shared like the bucket statements, by every registration on the key (NOTE_REMOVE).
 * the EventBridge step (`put-bucket-notification-configuration` replaces the whole configuration, so the
   current one is read first and `EventBridgeConfiguration` added to it).
 * the CORS rule: the deployment's web origin (never `*`), GET, PUT and HEAD, and the response headers the
@@ -124,11 +127,14 @@ NOTE_HEAD_BUCKET = ("Listing is limited to the registered prefix, so S3 refuses 
                     "the bucket; VAMS does not need it for a bucket registered at run time.")
 NOTE_REMOVE = ("Disabling or deleting the registration stops VAMS from using the bucket; the bucket policy keeps "
                "its access until these statements are removed. The prefix statements (VamsList, "
-               "VamsReadObjects, VamsWriteObjects, VamsDenyPresignedUrlOutsideAllowedNetworks, VamsAdditional "
-               "and the key-policy statements) belong to this registration. The bucket statements "
-               "(VamsDenyInsecureTransport, VamsBucketRead, VamsValidationInspect, VamsRulesInspect) and the "
-               "CORS rule are shared by every registration of the bucket: remove them only with its last "
-               "registration.")
+               "VamsReadObjects, VamsWriteObjects, VamsDenyPresignedUrlOutsideAllowedNetworks, VamsAdditional) "
+               "belong to this registration. The bucket statements (VamsDenyInsecureTransport, VamsBucketRead, "
+               "VamsValidationInspect, VamsRulesInspect) and the CORS rule are shared by every registration of "
+               "the bucket: remove them only with its last registration.")
+# Only for a registration with a customer managed key (the answer carries key-policy statements).
+NOTE_REMOVE_KEY = ("The key-policy statements (VamsKeyRead, VamsKeyWrite) are shared by every registration of this "
+                   "deployment whose bucket uses this key: keep them while another registration on the key is "
+                   "pending, active or disabled, and remove them with the last one.")
 NOTE_NO_VALIDATION_ROLE = ("The validation function's role is not known to this API, so the bucket settings "
                            "statement is left out and validation cannot read them.")
 NOTE_ADDITIONAL_OMITTED = ("This deployment's additional bucket policy statement "
@@ -164,7 +170,10 @@ BUCKET_POLICY_STEPS = (
 )
 KEY_POLICY_STEPS = (
     "Read the key policy: aws kms get-key-policy --key-id {key} --policy-name default --region {region}",
-    "Add every statement of keyPolicyStatements to the policy's Statement list and keep the statements it holds.",
+    "Add every statement of keyPolicyStatements to the policy's Statement list and keep the statements it holds. "
+    "Every registration of this deployment on this key uses the same two statements with the same Sids, so when "
+    "another registration on the key added them they are already in place and the policy is complete; replace an "
+    "older copy of the same Sid.",
     "Write it back: aws kms put-key-policy --key-id {key} --policy-name default --region {region} --policy "
     "file://key-policy.json",
 )
@@ -286,6 +295,7 @@ class _Location:
     objects_arn: str
     location_hash: str
     deployment_hash: str
+    key_hash: str  # '' without a key
 
 
 def _location(row: Dict[str, Any], deployment: AccessPolicyDeployment) -> _Location:
@@ -298,11 +308,16 @@ def _location(row: Dict[str, Any], deployment: AccessPolicyDeployment) -> _Locat
     region = str(row.get("bucketRegion") or "")
     via_service_name(region)
     bucket_arn = f"arn:{deployment.partition}:s3:::{bucket}"
+    kms_key_arn = str(row.get("bucketKmsKeyArn") or "")
     return _Location(bucket=bucket, prefix=prefix, region=region,
-                     kms_key_arn=str(row.get("bucketKmsKeyArn") or ""), bucket_arn=bucket_arn,
+                     kms_key_arn=kms_key_arn, bucket_arn=bucket_arn,
                      objects_arn=f"{bucket_arn}/{prefix}*",
                      location_hash=_short_hash(deployment.stack_name, bucket, prefix),
-                     deployment_hash=_short_hash(deployment.stack_name, bucket))
+                     deployment_hash=_short_hash(deployment.stack_name, bucket),
+                     # Everything the key statements hold: the deployment's account and stack (the conditions)
+                     # and the Region (kms:ViaService), with the key they go on. No bucket, no prefix.
+                     key_hash=(_short_hash(deployment.account_id, deployment.stack_name, kms_key_arn, region)
+                               if kms_key_arn else ""))
 
 
 def _principal_conditions(deployment: AccessPolicyDeployment, tag: str) -> Dict[str, Dict[str, Any]]:
@@ -386,7 +401,8 @@ def bucket_policy_statements(row: Dict[str, Any], deployment: AccessPolicyDeploy
 
 
 def key_policy_statements(row: Dict[str, Any], deployment: AccessPolicyDeployment) -> List[Dict[str, Any]]:
-    """The key-policy statements for a registration with `bucketKmsKeyArn` ([] without one)."""
+    """The key-policy statements for a registration with `bucketKmsKeyArn` ([] without one): the same two, Sids
+    included, for every registration of the deployment on the key."""
     where = _location(row, deployment)
     if not where.kms_key_arn:
         return []
@@ -396,7 +412,7 @@ def key_policy_statements(row: Dict[str, Any], deployment: AccessPolicyDeploymen
         conditions["StringEquals"] = {"kms:CallerAccount": deployment.account_id,
                                       "kms:ViaService": via_service_name(where.region),
                                       **conditions["StringEquals"]}
-        statement = _allow(f"{STATEMENT_ID_PREFIX}{name}{where.location_hash}", actions, "*", conditions)
+        statement = _allow(f"{STATEMENT_ID_PREFIX}{name}{where.key_hash}", actions, "*", conditions)
         statement["Principal"] = {"AWS": "*"}
         statements.append(statement)
     return statements
@@ -442,6 +458,8 @@ def generate_access_policy(row: Dict[str, Any], deployment: AccessPolicyDeployme
     notes.append(NOTE_REMOVE)
     rule = cors_rule(row, deployment)
     key_statements = key_policy_statements(row, deployment)
+    if key_statements:
+        notes.append(NOTE_REMOVE_KEY)
     return {
         "bucketId": str(row.get("bucketId") or ""),
         "bucketName": where.bucket,

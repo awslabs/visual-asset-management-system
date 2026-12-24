@@ -70,6 +70,28 @@ describe("Access policy notes", () => {
             expect(screen.getByRole("region", { name })).toHaveAttribute("tabindex", "0");
         }
     });
+
+    it("says the key statements are shared by the registrations on the key", () => {
+        const statement = { Sid: "VamsKeyRead0a1b2c3d", Effect: "Allow", Action: "kms:Decrypt" };
+        render(
+            <AccessPolicyDetails
+                policy={
+                    accessPolicyOf("photos", {
+                        keyPolicyStatements: [statement],
+                        keyPolicySteps: ["Read the key policy"],
+                    }) as unknown as BucketAccessPolicy
+                }
+            />
+        );
+        expect(screen.getByRole("region", { name: "Key policy" })).toHaveTextContent(
+            "VamsKeyRead0a1b2c3d"
+        );
+        expect(
+            screen.getByText(
+                "Add these statements to the key policy. Every registration of this deployment on this key uses the same two, so they are already in place when another registration on the key added them. The key needs no IAM grant."
+            )
+        ).toBeInTheDocument();
+    });
 });
 
 describe("ValidationReport", () => {

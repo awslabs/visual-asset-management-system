@@ -12,7 +12,9 @@ What each class pins:
 - TestPresignedAndAdditional: the presigned-URL network deny and the additional statement only when the
   deployment sets them, on the registration's keys.
 - TestKeyPolicy: the read and write key statements only with a key, with kms:CallerAccount and
-  kms:ViaService of the bucket's Region.
+  kms:ViaService of the bucket's Region; one pair, Sids included, for every registration of a deployment on
+  one key (another key or deployment gets another pair), so a key policy does not grow with the
+  registrations; the step and the remove note say the pair is shared.
 - TestPartitions: ARNs and kms:ViaService built from the partition and Region (AWS GovCloud (US), AWS
   European Sovereign Cloud).
 - TestConditionKeys: every service-specific condition key of every generated statement is one the Service
@@ -194,12 +196,17 @@ class TestBucketPolicy:
         shared = sids(first) & sids(second)
         # Every Sid but the TLS deny ends with an 8-character hash.
         name = lambda sid: sid if sid == "VamsDenyInsecureTransport" else sid[:-8]
-        note = bap.NOTE_REMOVE
-        own_part, shared_part = note.split("The bucket statements", 1)
+        assert bap.NOTE_REMOVE in first["notes"] and bap.NOTE_REMOVE_KEY in first["notes"]
+        own_part, shared_part = bap.NOTE_REMOVE.split("The bucket statements", 1)
+        key_part = bap.NOTE_REMOVE_KEY
         for sid in own:
-            assert name(sid) in own_part or (sid.startswith("VamsKey") and "key-policy statements" in own_part), sid
+            assert name(sid) in own_part, sid
+            assert not sid.startswith("VamsKey"), sid
         for sid in shared:
-            assert name(sid) in shared_part, sid
+            if sid.startswith("VamsKey"):
+                assert name(sid) in key_part and name(sid) not in bap.NOTE_REMOVE, sid
+            else:
+                assert name(sid) in shared_part, sid
         assert "last registration" in shared_part and "CORS rule" in shared_part
         assert first["cors"]["corsRule"]["ID"] == second["cors"]["corsRule"]["ID"]
 
@@ -285,6 +292,90 @@ class TestKeyPolicy:
         statements = bap.key_policy_statements(row(key=KEY.replace("us-east-1", "us-west-2"), region="us-west-2"),
                                                deployment())
         assert {s["Condition"]["StringEquals"]["kms:ViaService"] for s in statements} == {"s3.us-west-2.amazonaws.com"}
+
+    def test_every_registration_on_one_key_gets_the_same_statements_and_sids(self):
+        """The key statements name no bucket and no prefix, so the registrations of one deployment on one key
+        share one pair: other prefixes, other buckets and other settings give the same statements, Sids
+        included."""
+        d = deployment()
+        answers = [bap.generate_access_policy({**row(prefix, key=KEY, bucket=bucket), "bucketId": bucket_id}, d)
+                   for prefix, bucket, bucket_id in (
+                       ("a/", "team-data", "11111111-1111-4111-8111-111111111111"),
+                       ("b/deep/", "team-data", "22222222-2222-4222-8222-222222222222"),
+                       ("/", "other-bucket", "33333333-3333-4333-8333-333333333333"))]
+        first = answers[0]["keyPolicyStatements"]
+        assert [s["Sid"] for s in first] == [f"VamsKeyRead{first[0]['Sid'][-8:]}", f"VamsKeyWrite{first[0]['Sid'][-8:]}"]
+        for answer in answers[1:]:
+            assert answer["keyPolicyStatements"] == first
+        # The bucket statements of the same registrations still differ per prefix.
+        assert len({json.dumps(a["bucketPolicyStatementIds"]) for a in answers}) == 3
+        # The Sid's hash is not the location hash of any of the registrations.
+        location_sids = {sid for a in answers for sid in a["bucketPolicyStatementIds"] if sid.startswith("VamsList")}
+        assert not any(sid.endswith(first[0]["Sid"][-8:]) for sid in location_sids)
+
+    def test_two_keys_give_two_pairs_and_two_deployments_on_one_key_differ(self):
+        other_key = KEY.replace(KEY_ID, "1f3d2c4b-2e3f-4a6b-9cad-123456789abc")
+        d = deployment()
+        one = bap.key_policy_statements(row("a/", key=KEY), d)
+        two = bap.key_policy_statements(row("a/", key=other_key), d)
+        assert len(one) == len(two) == 2
+        assert {s["Sid"] for s in one}.isdisjoint({s["Sid"] for s in two})
+        # The content is the same (it names no key): only the Sid tells the pairs of two keys apart, so each
+        # key policy gets its own pair and neither replaces the other's.
+        strip = lambda statements: [{k: v for k, v in s.items() if k != "Sid"} for s in statements]
+        assert strip(one) == strip(two)
+        # Another deployment (another stack, or another account with the same stack name) on the same key gets
+        # another pair, so following its steps never replaces this deployment's statements.
+        for other in (deployment(stack_name="vams-core-other-us-east-1"), deployment(account_id="444455556666")):
+            theirs = bap.key_policy_statements(row("a/", key=KEY), other)
+            assert {s["Sid"] for s in one}.isdisjoint({s["Sid"] for s in theirs})
+            assert strip(one) != strip(theirs)
+        # The same Sid always holds the same statement: a Region the bucket names differently changes both.
+        west = bap.key_policy_statements(row("a/", key=KEY, region="us-west-2"), d)
+        assert {s["Sid"] for s in one}.isdisjoint({s["Sid"] for s in west}) and strip(one) != strip(west)
+
+    def test_the_key_statements_stay_one_pair_however_many_registrations_use_the_key(self):
+        """Following the steps for every registration (add each statement, replace an older copy of the same
+        Sid) leaves one pair in the key policy, so its size does not grow with the registrations; 250
+        registrations (the largest maxBuckets) fit the AWS KMS key policy limit of 32 KB."""
+        d = deployment()
+        root = {"Sid": "Enable IAM User Permissions", "Effect": "Allow",
+                "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT}:root"}, "Action": "kms:*", "Resource": "*"}
+        policy = {"Version": "2012-10-17", "Statement": [root]}
+        sizes = []
+        for n in range(250):
+            answer = bap.generate_access_policy(row(f"p{n}/", key=KEY, bucket=f"team-data-{n % 7}"), d)
+            for statement in answer["keyPolicyStatements"]:
+                held = [s for s in policy["Statement"] if s.get("Sid") != statement["Sid"]]
+                policy["Statement"] = held + [statement]
+            sizes.append(len(json.dumps(policy, indent=4)))
+        assert len(policy["Statement"]) == 3
+        assert len(set(sizes)) == 1
+        assert sizes[-1] < 32 * 1024
+
+    def test_the_answer_says_the_key_statements_are_shared_and_may_be_in_place(self):
+        """The key step says another registration on the key may have added the statements already; the
+        remove note keeps them while another registration on the key remains and lets them go with the last
+        one. Neither appears without a key."""
+        d = deployment()
+        first = bap.generate_access_policy(row("a/", key=KEY), d)
+        second = bap.generate_access_policy(row("b/", key=KEY), d)
+        for answer in (first, second):
+            assert bap.NOTE_REMOVE_KEY in answer["notes"]
+            assert answer["notes"].index(bap.NOTE_REMOVE_KEY) == answer["notes"].index(bap.NOTE_REMOVE) + 1
+            add_step = answer["keyPolicySteps"][1]
+            assert "another registration on the key added them they are already in place" in add_step
+            assert "replace an older copy of the same Sid" in add_step
+        note = bap.NOTE_REMOVE_KEY
+        assert "VamsKeyRead" in note and "VamsKeyWrite" in note
+        assert "shared by every registration" in note
+        assert "keep them while another registration on the key is pending, active or disabled" in note
+        assert "remove them with the last one" in note
+        # The registration's own statements no longer include the key statements.
+        own_part = bap.NOTE_REMOVE.split("The bucket statements", 1)[0]
+        assert "key" not in own_part.lower()
+        plain = bap.generate_access_policy(row("a/"), d)
+        assert bap.NOTE_REMOVE_KEY not in plain["notes"] and bap.NOTE_REMOVE in plain["notes"]
 
 
 PARTITIONS = [

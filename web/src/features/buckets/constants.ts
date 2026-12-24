@@ -398,7 +398,8 @@ export const POLICY_TEXT = {
     notesTitle: "Notes",
     keyPolicyTitle: "Key policy",
     keyPolicyDescription: "The bucket encrypts with a customer managed key.",
-    keyPolicyIntro: "Add these statements to the key policy. The key needs no IAM grant.",
+    keyPolicyIntro:
+        "Add these statements to the key policy. Every registration of this deployment on this key uses the same two, so they are already in place when another registration on the key added them. The key needs no IAM grant.",
     copyKeyPolicy: "Copy key policy statements",
     eventBridgeTitle: "Amazon EventBridge notifications",
     eventBridgeDescription:

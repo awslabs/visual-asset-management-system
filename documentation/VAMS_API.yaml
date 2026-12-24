@@ -20346,7 +20346,7 @@ components:
                         type: string
                 keyPolicyStatements:
                     type: array
-                    description: "For a registration with bucketKmsKeyArn: kms:Decrypt for the read tag and kms:GenerateDataKey* for the write tag, with kms:CallerAccount and kms:ViaService; empty without a key."
+                    description: "For a registration with bucketKmsKeyArn: kms:Decrypt for the read tag and kms:GenerateDataKey* for the write tag, with kms:CallerAccount and kms:ViaService; empty without a key. They name no bucket or prefix, so every registration of the deployment on the key gets the same two statements with the same Sids (VamsKeyRead and VamsKeyWrite with a short hash of the deployment, key and Region)."
                     items:
                         type: object
                 keyPolicySteps:
