@@ -461,7 +461,7 @@ class TestWorkflowTrigger:
             result = cli_runner.invoke(cli, [
                 'workflow', 'trigger', 'set', '-d', 'my-db', '-w', 'wf1', '-t', 'uploadSession'])
             assert result.exit_code == 0
-            assert warning in result.output
+            assert result.output.count(warning) == 1
 
     def test_trigger_set_json_output_keeps_warnings_inside_the_message(self, cli_runner,
                                                                         generic_command_mocks):

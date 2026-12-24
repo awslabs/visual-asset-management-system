@@ -776,10 +776,14 @@ def set_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigger_
     try:
         result = api_client.set_workflow_trigger(database_id, workflow_id, trigger_type, body)
         saved = _message(result)
-        output_result(saved, json_output, success_message="✓ Trigger set successfully!")
-        if isinstance(saved, dict):
-            for warning in saved.get('warnings') or []:
-                output_warning(str(warning), json_output)
+        warnings = (saved.get('warnings') or []) if isinstance(saved, dict) else []
+        # The human view shows the trigger without its warnings and then each warning once; the JSON
+        # view is the response unchanged, warnings included.
+        shown = ({k: v for k, v in saved.items() if k != 'warnings'}
+                 if warnings and not json_output else saved)
+        output_result(shown, json_output, success_message="✓ Trigger set successfully!")
+        for warning in warnings:
+            output_warning(str(warning), json_output)
         return result
     except WorkflowNotFoundError as e:
         output_error(e, json_output, error_type="Workflow Not Found")
