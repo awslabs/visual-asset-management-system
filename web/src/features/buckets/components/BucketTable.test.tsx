@@ -108,7 +108,7 @@ describe("BucketTable layouts", () => {
         expect(details).toHaveLength(3);
         expect(within(details[0]).getByText("Deployment configuration")).toBeInTheDocument();
         expect(within(details[1]).getByTestId("bucket-history")).toHaveTextContent(
-            /^Added at run time on 2027-01-05$/
+            /^Registered on 2027-01-05$/
         );
         expect(within(details[2]).getByText("Accelerated")).toBeInTheDocument();
         expect(screen.getByLabelText("Actions for scans/lidar/")).toBeInTheDocument();
@@ -132,7 +132,7 @@ describe("BucketTable layouts", () => {
                 .map((value) => value.textContent)
         ).toContain("{databaseId}/{assetId}");
         expect(within(cards[1]).getByTestId("bucket-history")).toHaveTextContent(
-            /^Added at run time on 2027-01-05$/
+            /^Registered on 2027-01-05$/
         );
         expect(
             within(cards[0]).getByText("Defined in the deployment configuration")
@@ -337,6 +337,21 @@ describe("the history line", () => {
             expect(dates.flatMap((date) => date.textContent?.match(DAY) ?? [])).toEqual(
                 line.textContent?.match(DAY)
             );
+            unmount();
+        }
+    });
+
+    it("does not repeat the source of a run-time row in any layout", () => {
+        for (const width of [1500, 1000, 500]) {
+            const { unmount } = renderTable(jest.fn(), false, [
+                PENDING_ROW as unknown as BucketRegistration,
+            ]);
+            resizeTo(width);
+            const line = screen.getByTestId("bucket-history");
+            expect(line).toHaveTextContent(/^Registered on 2027-01-05$/);
+            // "Added at run time" once: the source.
+            expect(screen.getAllByText(/added at run time/i)).toHaveLength(1);
+            expect(line.textContent?.toLowerCase()).not.toContain("added at run time");
             unmount();
         }
     });

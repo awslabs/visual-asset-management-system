@@ -226,7 +226,9 @@ export interface HistoryStep {
 }
 
 /**
- * The row's history, oldest first, from the timestamps and the `transitions` the API answers: "added at
+ * The row's history, oldest first, from the timestamps and the `transitions` the API answers. A run-time
+ * row starts with when it was registered ("registered on 2027-01-05, enabled on 2027-01-06"): its source
+ * already says it was added at run time. A configuration row the deployment adopted says it: "added at
  * run time on 2027-01-05, adopted by the deployment on 2027-02-01". A revived row says when it was
  * brought back, after when it was enabled, adopted and left: "enabled on 2027-01-06, deleted on
  * 2027-03-01, brought back at run time on 2027-03-02". Empty when the row records none (a
@@ -239,7 +241,14 @@ export const historySteps = (row: BucketRegistration): HistoryStep[] => {
         if (day) steps.push({ at: Date.parse(value as string), text, day });
     };
     const revive = reviveOf(row);
-    add(row.registeredAt, revive.revived ? HISTORY_TEXT.revived : HISTORY_TEXT.registered);
+    add(
+        row.registeredAt,
+        revive.revived
+            ? HISTORY_TEXT.revived
+            : isConfigurationRow(row)
+            ? HISTORY_TEXT.registeredAtRunTime
+            : HISTORY_TEXT.registered
+    );
     if (revive.leftAt) {
         add(
             revive.leftAt,
@@ -263,8 +272,8 @@ export const historyStepText = (step: HistoryStep, index: number): string =>
     index === 0 ? step.text.charAt(0).toUpperCase() + step.text.slice(1) : step.text;
 
 /**
- * The row's history in one line (`historySteps`): "Added at run time on 2027-01-05, enabled on
- * 2027-01-06". Null when the row records none.
+ * The row's history in one line (`historySteps`): "Registered on 2027-01-05, enabled on 2027-01-06".
+ * Null when the row records none.
  */
 export const historyLine = (row: BucketRegistration): string | null => {
     const steps = historySteps(row);

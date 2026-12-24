@@ -212,10 +212,32 @@ describe("historyLine", () => {
                     retiredAt: "2027-03-01T09:00:00Z",
                 })
             )
-        ).toBe("Added at run time on 2027-01-05, enabled on 2027-01-06, deleted on 2027-03-01");
+        ).toBe("Registered on 2027-01-05, enabled on 2027-01-06, deleted on 2027-03-01");
         expect(historyLine(staticRow({ retiredAt: "2027-03-01T09:00:00Z" }))).toBe(
             "Removed from the deployment configuration on 2027-03-01"
         );
+    });
+
+    it("does not repeat a run-time row's source, and says it of an adopted configuration row", () => {
+        const registered = {
+            registeredAt: "2027-01-05T09:00:00Z",
+            activatedAt: "2027-01-06T09:00:00Z",
+        };
+        const runtime = historyLine(runtimeRow(registered));
+        expect(runtime).toBe("Registered on 2027-01-05, enabled on 2027-01-06");
+        expect(runtime?.toLowerCase()).not.toContain(sourceLabel(runtimeRow()).toLowerCase());
+        expect(historyLine(staticRow({ ...registered, adoptedAt: "2027-02-01T10:00:00Z" }))).toBe(
+            "Added at run time on 2027-01-05, enabled on 2027-01-06, adopted by the deployment on 2027-02-01"
+        );
+        // A revived row names the revive, not the registration.
+        expect(
+            historyLine(
+                runtimeRow({
+                    registeredAt: "2027-03-02T09:00:00Z",
+                    activatedAt: "2027-01-06T09:00:00Z",
+                })
+            )
+        ).toBe("Enabled on 2027-01-06, brought back at run time on 2027-03-02");
     });
 
     it("is empty for a row that records no change", () => {
@@ -390,7 +412,7 @@ describe("historyLine", () => {
                     ],
                 })
             )
-        ).toBe("Added at run time on 2027-01-05, enabled on 2027-01-06");
+        ).toBe("Registered on 2027-01-05, enabled on 2027-01-06");
     });
 });
 

@@ -233,7 +233,11 @@ export const FIELD_ERRORS = {
 /** The word between a history step and its date ("enabled on 2027-01-06"). */
 const HISTORY_DATE_WORD = "on";
 export const HISTORY_TEXT = {
-    registered: "added at run time",
+    // When a row now in the configuration was registered at run time: its source does not say it.
+    registeredAtRunTime: "added at run time",
+    // When a run-time row was registered: its source already says "Added at run time", so the history
+    // does not repeat it.
+    registered: "registered",
     // A registration of a location that was deleted or left the configuration, registered again (the
     // word the revive toast uses).
     revived: "brought back at run time",
