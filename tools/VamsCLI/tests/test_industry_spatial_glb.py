@@ -437,13 +437,13 @@ class TestGLBAssetCombineUploadRefused:
                 '--asset-create-name', 'Combined Model', '--json-output'
             ])
 
+        # A permission denial at the upload's initialize step keeps its global class (#2924), so the
+        # global handler reports it; the created asset is still named through its json_fields.
         assert result.exit_code == 1, result.output
-        document = json.loads(result.stdout)
-        assert document['error_type'] == 'FileUploadError'
-        # The refusal's reason is named with the file (#1072).
-        assert document['error'] == (
-            'Upload failed for: /Root Asset__COMBINED.glb (Failed to initialize upload for sequence 1: '
-            'Access forbidden. Not authorized to upload)')
+        assert isinstance(result.exception, PermissionDeniedError)
+        document = _global_error_data("Permission Denied", str(result.exception), exc=result.exception)
+        assert document['error_type'] == 'PermissionDeniedError'
+        assert 'Access forbidden. Not authorized to upload' in document['error']
         assert document['createdAssetId'] == 'new-asset-id'
         mocks['api_client'].initialize_upload.assert_called()
 

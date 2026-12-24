@@ -10,7 +10,7 @@ from pathlib import Path
 from collections import defaultdict
 
 from ..constants import DEFAULT_PARALLEL_UPLOADS, DEFAULT_RETRY_ATTEMPTS
-from .exceptions import FileUploadError, PartUploadError
+from .exceptions import FileUploadError, GlobalInfrastructureError, PartUploadError
 from .file_processor import UploadSequence, FileInfo, format_file_size
 from .api_client import APIClient
 from .logging import log_debug, log_warning, mask_presigned_url_secrets, scrub_text
@@ -231,6 +231,8 @@ class UploadManager:
         self.force_skip = force_skip
         self.progress_callback = progress_callback
         self.session = None
+        self._global_stop = False
+        self._completing: set = set()
         
     async def __aenter__(self):
         """Async context manager entry."""
@@ -273,6 +275,10 @@ class UploadManager:
                     self.api_client.initialize_upload,
                     database_id, asset_id, upload_type, api_files
                 )
+        except GlobalInfrastructureError:
+            # An expired sign-in, a web ACL block, or a permission denial is about
+            # the whole run, not this sequence: it reaches the command's global handler (#2924).
+            raise
         except Exception as e:
             # `APIClient.initialize_upload` wraps most refusals as "Failed to initialize upload: ...";
             # the sequence's message says that already, so the reason does not repeat it (#1072).
@@ -407,11 +413,21 @@ class UploadManager:
             try:
                 loop = asyncio.get_event_loop()
                 async with self._api_semaphore:
-                    completion_result = await loop.run_in_executor(
-                        None,
-                        self.api_client.complete_upload,
-                        init_result.upload_id, database_id, asset_id, upload_type, completion_files
-                    )
+                    # Checked and marked with no await between: a complete call that is sent is one
+                    # the run lets finish after a global error, so the stored count is exact (#2924).
+                    self._raise_if_stopped()
+                    task = asyncio.current_task()
+                    self._completing.add(task)
+                    try:
+                        completion_result = await loop.run_in_executor(
+                            None,
+                            self.api_client.complete_upload,
+                            init_result.upload_id, database_id, asset_id, upload_type, completion_files
+                        )
+                    finally:
+                        self._completing.discard(task)
+            except GlobalInfrastructureError:
+                raise  # reaches the command's global handler (#2924)
             except Exception as e:
                 raise FileUploadError(f"Failed to complete upload for sequence {sequence.sequence_id}: {e}")
 
@@ -510,10 +526,13 @@ class UploadManager:
         its parts can start uploading while other sequences are still initializing.
         """
         try:
+            # A global error elsewhere stops the run: start nothing new (#2924).
+            self._raise_if_stopped()
             # Stage 1: Initialize this sequence
             init_result = await self._initialize_sequence(sequence, database_id, asset_id, upload_type, progress)
             
             # Stage 2: Upload all parts for this sequence
+            self._raise_if_stopped()
             upload_tasks = [
                 self._upload_part_with_retry(part, semaphore, progress)
                 for part in init_result.part_uploads
@@ -528,8 +547,14 @@ class UploadManager:
                 self.progress_callback(progress)
             
             # Stage 3: Complete this sequence (completion API call)
+            self._raise_if_stopped()
             return await self._complete_sequence(init_result, database_id, asset_id, upload_type, progress)
             
+        except GlobalInfrastructureError:
+            # Not a per-sequence failure: `upload_all_sequences` stops the run and re-raises it (#2924).
+            # The flag is set here, at the raise, so no sibling starts new work before the run reacts.
+            self._global_stop = True
+            raise
         except Exception as e:
             keys = [f.relative_key for f in sequence.files]
             return {
@@ -631,6 +656,41 @@ class UploadManager:
             # Remove quotes from ETag if present
             part_upload.etag = etag.strip('"')
     
+    def _raise_if_stopped(self) -> None:
+        """Stop a sequence that has not reached its complete call once a global error has occurred."""
+        if self._global_stop:
+            raise asyncio.CancelledError()
+
+    @staticmethod
+    async def _cancel_tasks(tasks) -> None:
+        """Cancel every unfinished task and wait for them, so none is left running or un-awaited."""
+        pending = [t for t in tasks if not t.done()]
+        for t in pending:
+            t.cancel()
+        # Retrieves every outcome, so no "exception was never retrieved" warning is printed either.
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    @staticmethod
+    def _annotate_global_error(error: GlobalInfrastructureError, landed: List[Dict[str, Any]],
+                               sequence_results_so_far: Optional[List[Any]] = None) -> None:
+        """Say, in the error's own `json_fields` and in the log, which files were stored before it.
+
+        The error is not hidden or replaced: it keeps its class, heading and fields. The extra fields
+        are additive.
+        """
+        results = [r for r in (sequence_results_so_far or []) if isinstance(r, dict)] + list(landed)
+        stored = sorted({k for r in results for k in r.get("successful_files", [])})
+        existing = getattr(error, "json_fields", None)
+        error.json_fields = {
+            **(existing if isinstance(existing, dict) else {}),
+            "files_stored_before_error": len(stored),
+        }
+        log_warning(
+            f"Upload stopped by a global error; {len(stored)} file(s) were already stored"
+            + (f": {', '.join(stored[:10])}" + (f" (and {len(stored) - 10} more)" if len(stored) > 10 else "")
+               if stored else "")
+        )
+
     async def upload_all_sequences(self, sequences: List[UploadSequence], database_id: str,
                                  asset_id: str, upload_type: str) -> Dict[str, Any]:
         """Upload all sequences using optimized parallel pipeline.
@@ -643,6 +703,8 @@ class UploadManager:
         - Progress updates in real-time as sequences initialize and complete
         """
         progress = UploadProgress(sequences)
+        self._global_stop = False
+        self._completing = set()
         
         if self.progress_callback:
             self.progress_callback(progress)
@@ -680,17 +742,59 @@ class UploadManager:
         # So await the regular sequences to completion BEFORE starting the preview ones. Part uploads
         # within each group stay fully parallel; only the group boundary is a barrier, and companions
         # are small (MAX_PREVIEW_FILE_SIZE), so the added wall-clock is the tail of the regular group.
+        landed: List[Dict[str, Any]] = []  # sequence results that finished before a global error
+
         async def _run(group):
             if not group:
                 return []
-            return await asyncio.gather(*[
-                self._process_sequence(seq, database_id, asset_id, upload_type, semaphore, progress)
+            tasks = [
+                asyncio.ensure_future(
+                    self._process_sequence(seq, database_id, asset_id, upload_type, semaphore, progress))
                 for seq in group
-            ], return_exceptions=True)
+            ]
+            try:
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+            except BaseException:
+                # Cancelled from outside (for example Ctrl+C): do not leave sibling tasks running.
+                await self._cancel_tasks(tasks)
+                raise
+            # `_process_sequence` raises only a global infrastructure error; every other failure is a
+            # result. The first one stops the run: cancel the siblings and let it through (#2924).
+            first_global = next(
+                (t.exception() for t in tasks
+                 if t.done() and not t.cancelled() and isinstance(t.exception(), GlobalInfrastructureError)),
+                None)
+            if first_global is not None:
+                # Stop new work; cancel what has not reached its complete call; let a complete call
+                # already sent finish, so the count of stored files is what the asset holds.
+                self._global_stop = True
+                in_flight = [t for t in tasks if t in self._completing and not t.done()]
+                for t in tasks:
+                    if not t.done() and t not in in_flight:
+                        t.cancel()
+                try:
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                except BaseException:
+                    await self._cancel_tasks(tasks)
+                    raise
+                for t in tasks:
+                    if t.done() and not t.cancelled() and t.exception() is not None \
+                            and t.exception() is not first_global:
+                        log_warning(f"A later global error during an in-flight complete call was not "
+                                    f"raised: {type(t.exception()).__name__}")
+                for t in tasks:
+                    if t.done() and not t.cancelled() and t.exception() is None:
+                        landed.append(t.result())
+                raise first_global
+            return [t.result() if t.exception() is None else t.exception() for t in tasks]
 
+        sequence_results: List[Any] = []
         try:
-            sequence_results = list(await _run(regular_sequences))
-            sequence_results += list(await _run(preview_sequences))
+            sequence_results.extend(await _run(regular_sequences))
+            sequence_results.extend(await _run(preview_sequences))
+        except GlobalInfrastructureError as e:
+            self._annotate_global_error(e, landed, sequence_results)
+            raise
         except Exception as e:
             sequence_results = [{
                 "sequence_id": seq.sequence_id,
