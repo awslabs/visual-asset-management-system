@@ -23,8 +23,9 @@ Checks (spec 6), in order:
   4. ``notPublic``       the bucket policy status is not public.
   5. ``layout``          a registration without an explicit layout needs a prefix with no object version
                          and no delete marker (the probe folder of an earlier run aside). Runs before any
-                         test object is written; a registration that was brought back skips it (its stored
-                         layout applies).
+                         test object is written; a registration that was brought back, or that was enabled
+                         before, skips it (its stored layout applies: it cannot change after registration,
+                         and it is the layout VAMS wrote the prefix's files with).
   6. ``probeReadWrite``  a test object ``{prefix}.vams-validation/{runId}`` is written with a checksum,
                          read, listed, and at the end every version and delete marker of it is removed,
                          also when a later check fails or the run stops on an error (``finally``).
@@ -76,6 +77,7 @@ from common.deployTimeValues import DeployTimeKeys, resolve
 from common.bucketRegistrations import (
     SOURCE_RUNTIME,
     SOURCE_STATIC,
+    ever_active,
     is_retired,
     location_prefix,
     prefixes_overlap,
@@ -172,6 +174,7 @@ PUBLIC_FAIL = "The bucket policy makes the bucket public"
 PUBLIC_DENIED = "The bucket policy does not let this deployment read the policy status"
 LAYOUT_EXPLICIT = "The layout was given when the bucket was registered"
 LAYOUT_REVIVED = "The registration was brought back with its stored layout"
+LAYOUT_IN_USE = "The registration was enabled before; its stored layout applies to the files under the prefix"
 LAYOUT_EMPTY = "The prefix holds no objects"
 LAYOUT_NOT_EMPTY = ("The prefix holds objects or deleted versions; delete this registration and register it "
                     "again with an explicit assetLayout")
@@ -417,11 +420,18 @@ def _first_version_key(s3, bucket: str, prefix: str, key_marker: Optional[str] =
 
 def check_layout(s3, bucket: str, row: Dict[str, Any]) -> Dict[str, str]:
     """D19: a registration whose layout was not given needs an empty prefix (no version, no delete
-    marker). The probe folder of an earlier run is skipped: its key range is listed past."""
+    marker). The probe folder of an earlier run is skipped: its key range is listed past.
+
+    The test is about data that was there before VAMS used the location. A registration that was brought
+    back, or that was enabled before (`ever_active`), keeps its stored layout: the layout cannot change
+    after registration, and the files under the prefix are the ones VAMS wrote with it, so checking them
+    would fail every later run on VAMS's own files (and enable needs a passed run)."""
     if row.get("revivedFrom"):
         return _entry(CHECK_LAYOUT, PASS, LAYOUT_REVIVED)
     if row.get("layoutExplicit") is True:
         return _entry(CHECK_LAYOUT, PASS, LAYOUT_EXPLICIT)
+    if ever_active(row):
+        return _entry(CHECK_LAYOUT, PASS, LAYOUT_IN_USE)
     prefix = normalize_base_prefix(row.get("baseAssetsPrefix"))
     probe_folder = prefix + VALIDATION_PROBE_FOLDER + "/"
     try:

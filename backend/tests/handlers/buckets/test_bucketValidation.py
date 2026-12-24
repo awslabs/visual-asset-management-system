@@ -14,7 +14,8 @@ What each class pins:
 - every check passes on a ready bucket, each check fails alone with its fixed reason, the report keeps
   the spec order, and every S3 call (the canary's included) names the deployment account as owner;
 - nothing is written before the layout check, and a bucket of the wrong layout, the wrong location or
-  owner gets no test object at all; a registration that was brought back skips the layout check;
+  owner gets no test object at all; a registration that was brought back, or that was enabled before (its
+  prefix holds the files VAMS wrote with the stored layout), skips the layout check and can be enabled again;
 - the test object and every version and marker of it are removed on every way out of the run;
 - the canary role is refused (pass) or allowed (fail); the event wait passes when the ingest records the
   event and fails after 90 seconds when it does not;
@@ -515,6 +516,38 @@ class TestLayoutAndOrder:
         assert listings
         assert all(kwargs["Prefix"] in (PROBE_KEY, CANARY_KEY) for kwargs in listings)
 
+    def test_a_registration_enabled_before_keeps_its_stored_layout_and_runs_the_later_checks(self):
+        # Registered without a layout, enabled, then filled by VAMS with its own layout; disabled since.
+        s3 = FakeS3()
+        s3.seed(PREFIX + "team-db/asset-1/model.glb")
+        s3.seed(PREFIX + "team-db/asset-1/model.glb", marker=True)
+        with run_world(s3) as (run, table, s3, canary, audit, clock):
+            _ready(table, status="disabled", activatedAt="2026-12-01T00:00:00+00:00")
+            answer = run()
+            checks = _checks(_stored(table))
+        assert checks["layout"] == {"check": "layout", "result": "pass", "reason": validation.LAYOUT_IN_USE}
+        assert answer["state"] == "passed"
+        for later in ("probeReadWrite", "prefixScope", "canaryDenied", "events", "cors"):
+            assert checks[later]["result"] == "pass", later
+        assert "put_object" in s3.ops() and canary.calls
+        # The prefix itself is not listed: the stored layout applies to the files VAMS wrote.
+        listings = [kwargs for op, kwargs in s3.calls if op == "list_object_versions"]
+        assert all(kwargs["Prefix"] in (PROBE_KEY, CANARY_KEY) for kwargs in listings)
+
+    @pytest.mark.parametrize("attributes", [{"status": "pending"}, {"status": "disabled"},
+                                            {"status": "pending", "activatedAt": ""}],
+                             ids=["pending", "disabled-never-enabled", "empty-activation-time"])
+    def test_a_registration_never_enabled_still_needs_an_empty_prefix(self, attributes):
+        s3 = FakeS3()
+        s3.seed(PREFIX + "asset-1/model.glb")
+        with run_world(s3) as (run, table, s3, canary, audit, clock):
+            _ready(table, **attributes)
+            answer = run()
+            checks = _checks(_stored(table))
+        assert checks["layout"] == {"check": "layout", "result": "fail", "reason": validation.LAYOUT_NOT_EMPTY}
+        assert answer["state"] == "failed" and "put_object" not in s3.ops()
+        assert checks["probeReadWrite"]["reason"] == validation.NOT_RUN
+
     def test_a_test_object_an_earlier_run_left_behind_does_not_count_as_data(self):
         s3 = FakeS3()
         s3.seed(PREFIX + ".vams-validation/" + NEWER_RUN)
@@ -760,6 +793,31 @@ class TestResultWrite:
                     patch.object(validation, "CANARY_ROLE_ARN", CANARY_ROLE):
                 validation.lambda_handler({"bucketId": BUCKET_ID, "runId": RUN_ID}, MagicMock())
             status, body = call(event("PUT", f"/buckets/{BUCKET_ID}", BUCKET_ID, body={"status": "active"}))
+        assert status == 200 and body["bucket"]["status"] == "active"
+
+    def test_a_registration_enabled_before_and_holding_its_files_passes_again_and_can_be_enabled(self):
+        # Registered without a layout, enabled and filled by VAMS, then disabled: a new run must pass so
+        # the registration can be enabled again.
+        s3 = FakeS3()
+        s3.seed(PREFIX + "team-db/asset-1/model.glb")
+        enforcer = RuleEnforcer(allow_all())
+        with world(service, enforcer) as (call, doubles, _audit):
+            table = doubles["s3AssetBucketsStorage"]
+            table.put_item(Item=_runtime_row(status="disabled", activatedAt="2026-12-01T00:00:00+00:00"))
+            with patch.object(validation, "buckets_table", table), \
+                    patch.object(validation, "_s3_client", lambda region: s3), \
+                    patch.object(validation, "_canary_s3_client", lambda region, run_id: FakeCanary()), \
+                    patch.object(validation, "_web_origin", lambda: None), \
+                    patch.object(validation, "vams_owned_bucket_names", lambda logger=None: ([], True)), \
+                    patch.object(validation, "log_action", MagicMock()), \
+                    patch.object(validation, "wait_for_probe_event", lambda members, run_id: True), \
+                    patch.object(validation, "DEPLOYMENT_ACCOUNT_ID", DEPLOYMENT_ACCOUNT), \
+                    patch.object(validation, "CANARY_ROLE_ARN", CANARY_ROLE):
+                answer = validation.lambda_handler({"bucketId": BUCKET_ID, "runId": RUN_ID}, MagicMock())
+            stored = _stored(table)
+            status, body = call(event("PUT", f"/buckets/{BUCKET_ID}", BUCKET_ID, body={"status": "active"}))
+        assert answer["state"] == "passed"
+        assert _checks(stored)["layout"]["reason"] == validation.LAYOUT_IN_USE
         assert status == 200 and body["bucket"]["status"] == "active"
 
 

@@ -14,7 +14,10 @@ successful deployment's and whose OldResourceProperties are the failed one's. Wh
 - a forward deployment records what the rollback needs, and keeps working as before;
 - a registration adopted, then removed from the configuration and brought back at run time carries no
   attribute of that adoption: a rollback of another deployment leaves it alone, and the rollback of a later
-  adoption puts it back as it was revived, not as the first adoption found it.
+  adoption puts it back as it was revived, not as the first adoption found it;
+- a registration that was in use stays in use through the retire and the revive (the validation's layout
+  check keeps its stored layout), and an adoption that was undone does not put a registration that was
+  never enabled in use (its layout check still needs an empty prefix).
 """
 
 import json
@@ -29,6 +32,9 @@ from backend.tests.handlers.buckets.test_crPopulateS3AssetBucketsTable_adoption 
     ACCOUNT, ASSET_TABLE, REGION, REGISTER, RUNTIME_ID, SWITCH_ENV, _configured, _items, _runtime_row, deployment,
     routes_and_deployment)
 from backend.tests.handlers.buckets._world import bucket_row, event
+from backend.backend.common.bucketRegistrations import ever_active
+from backend.backend.handlers.buckets import bucketValidation as validation
+from backend.tests.handlers.buckets.test_bucketValidation import FakeS3
 
 CONFIG_ID = "66666666-6666-4666-8666-666666666666"
 OTHER_RUNTIME_ID = "77777777-7777-4777-8777-777777777777"
@@ -254,8 +260,9 @@ class TestRetireAndReviveDropTheAdoption:
         assert populator.ADOPTED_BY_DEPLOYMENT_FIELD not in retired
         assert populator.ADOPTION_UNDO_FIELD not in retired
         assert retired["adoptedAt"] == adopted["adoptedAt"]
-        # Revived: a run-time registration again, with no attribute of the adoption.
+        # Revived: a run-time registration again, with no attribute of the adoption, and still in use.
         assert status == 200 and body["revived"] is True and body["bucket"]["adoptedAt"] is None
+        assert ever_active(adopted) and ever_active(retired) and ever_active(revived)
         assert revived["source"] == "runtime" and revived["status"] == "pending"
         for field in ADOPTION_FIELDS:
             assert field not in revived, field
@@ -275,6 +282,7 @@ class TestRetireAndReviveDropTheAdoption:
             assert after.get(field) == revived.get(field), field
         for field in ADOPTION_FIELDS:
             assert field not in after, field
+        assert ever_active(after)
         assert after["transitions"][0]["to"] == "runtime:pending"
         assert after["transitions"][1]["to"] == "static:active"
         assert after["transitions"][2:] == revived["transitions"]
@@ -293,3 +301,24 @@ class TestRetireAndReviveDropTheAdoption:
         for field in ADOPTION_FIELDS:
             assert field not in after, field
         assert after["source"] == "runtime" and after["status"] == before["status"]
+
+    def test_an_undone_adoption_does_not_put_a_registration_never_enabled_in_use(self):
+        pending = _runtime_row(status="pending", layoutExplicit=False, assetLayout="{databaseId}/{assetId}",
+                               validation={"runId": "run-1", "state": "failed"})
+        with deployment([_config_row(), pending]) as (_unused, table):
+            _prepare_config_bucket()
+            deploys = Deployments(table.name)
+            deploys.forward([_config_entry()], "2026-12-20T00:00:00Z")
+            deploys.forward([_config_entry(), _runtime_entry()], "2026-12-21T00:00:00Z")
+            adopted = _items(table)[RUNTIME_ID]
+            result = deploys.roll_back()
+            after = _items(table)[RUNTIME_ID]
+        assert result["ok"], result
+        assert result["data"]["RevertedAdoptions"] == RUNTIME_ID
+        assert "adoptedAt" in adopted and ever_active(adopted)
+        assert after["source"] == "runtime" and after["status"] == "pending"
+        assert not ever_active(after)
+        s3 = FakeS3()
+        s3.seed(after["baseAssetsPrefix"] + "asset-1/model.glb")
+        assert validation.check_layout(s3, after["bucketName"], after) == {
+            "check": "layout", "result": "fail", "reason": validation.LAYOUT_NOT_EMPTY}
