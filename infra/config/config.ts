@@ -210,9 +210,18 @@ export const RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES: Readonly<
     "aws-eusc": ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge"],
 };
 
+// The Gaussian splat toolbox's GPU instance types. The pipeline has no instanceTypes key: its compute
+// environment takes this list, without the types the deployment Region does not offer
+// (splatToolboxInstanceTypes).
+export const DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES: readonly string[] = [
+    "g5.4xlarge",
+    "g5.8xlarge",
+    "g6.4xlarge",
+    "g6.8xlarge",
+];
+
 // The Gaussian splat toolbox's GPU instance types in the AWS GovCloud (US) and AWS European Sovereign
-// Cloud partitions: the G6 sizes of BatchGpuPipelineConstruct's default list (g5.4xlarge, g5.8xlarge,
-// g6.4xlarge, g6.8xlarge), because neither partition offers G5. Other partitions keep that default.
+// Cloud partitions: the G6 sizes of DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES, because neither partition offers G5.
 export const RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES: readonly string[] = [
     "g6.4xlarge",
     "g6.8xlarge",
@@ -847,13 +856,183 @@ export const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES: Record<string, string> = {
     p3: "NVIDIA V100, 16 GB",
 };
 
-// The GPU instance families (a type name's part before the dot) AWS offers in the Regions of the AWS GovCloud
-// (US) and AWS European Sovereign Cloud partitions, for checkGpuInstanceTypeOfferings(). GovCloud: the Amazon
-// EC2 instance type offerings of each Region, every G and P type, read 2026-12-24 (neither Region offers G5,
-// G6e, P5e or P4de). European Sovereign Cloud: the Amazon EC2 instance types by Region page, which lists G6 as
-// its only accelerated family. A Region missing here is not checked. Add a family when AWS starts to offer it.
-// Mirrored in documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
+// The partitions in which checkGpuInstanceTypeOfferings() refuses a list that names no type the Region offers.
+// In the commercial partition such a list is used as given, with a warning.
+const RESTRICTED_GPU_PARTITIONS: readonly string[] = ["aws-us-gov", "aws-eusc"];
+
+// The GPU instance families (a type name's part before the dot) AWS offers in each Region, for
+// checkGpuInstanceTypeOfferings() and offeredDefaultInstanceTypes(). Sources:
+// - Commercial Regions: `aws ec2 describe-instance-type-offerings --location-type region --filters
+//   Name=instance-type,Values=g*,p*` in each Region enabled in one account, read 2026-12-24. Opt-in Regions
+//   that account has not enabled were not read and are not listed.
+// - GovCloud: the same read in each Region, 2026-12-24 (neither Region offers G5, G6e, P5e or P4de).
+// - European Sovereign Cloud: the Amazon EC2 instance types by Region page, which lists G6 as its only
+//   accelerated family.
+// A Region missing here is not checked, and VAMS's default lists keep every type there. Every Region that offers
+// a family offered each size the shipped lists use. To update the table, follow "GPU instance types by Region"
+// in documentation/docusaurus-site/docs/developer/cdk.md. Mirrored in
+// documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts.
 export const GPU_FAMILIES_OFFERED_BY_REGION: Readonly<Record<string, readonly string[]>> = {
+    "ap-northeast-1": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p3dn",
+        "p4d",
+        "p4de",
+        "p5",
+        "p5en",
+        "p6-b300",
+    ],
+    "ap-northeast-2": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5en",
+        "p6-b300",
+    ],
+    "ap-northeast-3": ["g4dn", "g6e"],
+    "ap-south-1": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+    ],
+    "ap-southeast-1": ["g4dn", "g5g", "p4de"],
+    "ap-southeast-2": ["g4dn", "g5", "g6", "g6f", "g7", "g7e", "gr6", "gr6f", "p4d", "p5", "p5e"],
+    "ca-central-1": ["g4dn", "g5", "g6", "g6f", "g7", "g7e", "gr6", "gr6f", "p4d", "p5", "p5en"],
+    "eu-central-1": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p4de",
+        "p5",
+    ],
+    "eu-north-1": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+    ],
+    "eu-west-1": ["g4dn", "g5", "p3dn", "p4d"],
+    "eu-west-2": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p6-b300",
+    ],
+    "eu-west-3": ["g4dn", "g5", "g6", "gr6", "p5", "p6-b200"],
+    "sa-east-1": ["g4dn", "g5", "g6", "g6f", "g7", "gr6", "gr6f", "p4d", "p5", "p5e", "p6-b300"],
+    "us-east-1": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p3dn",
+        "p4d",
+        "p4de",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+        "p6-b300",
+    ],
+    "us-east-2": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+    ],
+    "us-west-1": ["g4dn", "p5", "p5en"],
+    "us-west-2": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p3dn",
+        "p4d",
+        "p4de",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+        "p6-b300",
+        "p7-rubin",
+    ],
     "us-gov-west-1": ["g4dn", "g6", "g7", "gr6", "p3dn", "p4d", "p5", "p5en", "p6-b200"],
     "us-gov-east-1": ["g4dn", "g6", "gr6", "p3dn", "p6-b200", "p6-b300"],
     "eusc-de-east-1": ["g6"],
@@ -1634,44 +1813,129 @@ export function resolveConversion3dBasicBatchTier(config: { app: any }): void {
     }
 }
 
-/** The converter's default instance types for `partition` (an unknown or absent partition takes the commercial list). */
-export function defaultNvidiaCadConverterInstanceTypes(partition: string | undefined): string[] {
-    return partition === "aws-us-gov" || partition === "aws-eusc"
-        ? [...RESTRICTED_PARTITION_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES]
-        : [...DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES];
-}
-
-/** Isaac Lab's default instance types for `partition` (an unknown or absent partition takes the commercial list). */
-export function defaultIsaacLabInstanceTypes(partition: string | undefined): string[] {
-    return [
-        ...(RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES[partition ?? ""] ??
-            DEFAULT_ISAAC_LAB_INSTANCE_TYPES),
-    ];
+/** Where a GPU check deploys, as its messages name it: `eu-west-1 (commercial partition)`. */
+function gpuRegionLabel(env: { partition?: string; region?: string } | undefined): string {
+    const partition = env?.partition ?? "";
+    return `${env?.region} (${PARTITION_LABELS[partition] ?? `'${partition}' partition`})`;
 }
 
 /**
- * The Gaussian splat toolbox's instance types for `partition`: the G6 list in the AWS GovCloud (US) and
- * AWS European Sovereign Cloud partitions, and undefined elsewhere, which keeps the Batch GPU construct's
- * default list.
+ * Who takes a VAMS default GPU list, for offeredDefaultInstanceTypes(): the compute environment the warnings
+ * name, the pipeline block, and the key that sets the list (absent for a pipeline that has none).
  */
-export function splatToolboxInstanceTypes(partition: string | undefined): string[] | undefined {
+export interface GpuDefaultListUse {
+    environment: string;
+    block: string;
+    key?: string;
+}
+
+/**
+ * VAMS's own default GPU list `defaults` (one the config does not name) for `env`'s Region: the types whose
+ * family GPU_FAMILIES_OFFERED_BY_REGION lists for the Region, in their order, because AWS Batch can set a
+ * compute environment that lists a type its Region does not offer to INVALID, and then it starts no job on
+ * any of its types. A Region missing from the table keeps the whole list. `use`, given while the pipeline is
+ * on, prints one warning per type left out, and refuses a Region that offers none of the types, naming the
+ * key to set. Without `use` (the pipeline is off, or the caller reports it) such a Region keeps the list.
+ */
+export function offeredDefaultInstanceTypes(
+    defaults: readonly string[],
+    env: { partition?: string; region?: string } | undefined,
+    use?: GpuDefaultListUse
+): string[] {
+    const offered = GPU_FAMILIES_OFFERED_BY_REGION[env?.region ?? ""];
+    if (!offered) return [...defaults];
+    const kept = defaults.filter((type) => offered.includes(type.split(".")[0]));
+    if (!use) return kept.length > 0 ? kept : [...defaults];
+    const where = gpuRegionLabel(env);
+    if (kept.length === 0) {
+        throw new Error(
+            `Configuration Error: ${use.block} is enabled while deploying to ${where}, which offers none ` +
+                `of VAMS's default GPU instance types for it (${defaults.join(
+                    ", "
+                )}), so AWS Batch could ` +
+                `never start its jobs there. ${
+                    use.key ? `Set ${use.key} to GPU types the Region offers, or set` : "Set"
+                } ${use.block}.enabled to false.`
+        );
+    }
+    for (const type of defaults.filter((t) => !kept.includes(t))) {
+        console.warn(
+            `Configuration Warning: ${use.environment} leaves ${type} out of VAMS's default GPU ` +
+                `instance types, because ${where} does not offer it.`
+        );
+    }
+    return kept;
+}
+
+/**
+ * The converter's default instance types for the deployment's `env` (an unknown or absent partition takes
+ * the commercial list), without the types its Region does not offer (offeredDefaultInstanceTypes).
+ */
+export function defaultNvidiaCadConverterInstanceTypes(
+    env: { partition?: string; region?: string } | undefined,
+    use?: GpuDefaultListUse
+): string[] {
+    const partition = env?.partition;
+    return offeredDefaultInstanceTypes(
+        partition === "aws-us-gov" || partition === "aws-eusc"
+            ? RESTRICTED_PARTITION_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES
+            : DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES,
+        env,
+        use
+    );
+}
+
+/**
+ * Isaac Lab's default instance types for the deployment's `env` (an unknown or absent partition takes the
+ * commercial list), without the types its Region does not offer (offeredDefaultInstanceTypes).
+ */
+export function defaultIsaacLabInstanceTypes(
+    env: { partition?: string; region?: string } | undefined,
+    use?: GpuDefaultListUse
+): string[] {
+    return offeredDefaultInstanceTypes(
+        RESTRICTED_PARTITION_ISAAC_LAB_INSTANCE_TYPES[env?.partition ?? ""] ??
+            DEFAULT_ISAAC_LAB_INSTANCE_TYPES,
+        env,
+        use
+    );
+}
+
+/** The Gaussian splat toolbox's list for `partition` before the Region filter: G6 alone where AWS offers no G5. */
+function splatToolboxPartitionInstanceTypes(partition: string | undefined): readonly string[] {
     return partition === "aws-us-gov" || partition === "aws-eusc"
-        ? [...RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES]
-        : undefined;
+        ? RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES
+        : DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES;
+}
+
+/**
+ * The Gaussian splat toolbox's instance types for the deployment's `env`: the G6 list in the AWS GovCloud (US)
+ * and AWS European Sovereign Cloud partitions and DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES elsewhere, without the
+ * types the Region does not offer. checkGpuInstanceTypeOfferings() warns about each type left out, and refuses
+ * the pipeline in a Region that offers none of them.
+ */
+export function splatToolboxInstanceTypes(
+    env: { partition?: string; region?: string } | undefined
+): string[] {
+    return offeredDefaultInstanceTypes(splatToolboxPartitionInstanceTypes(env?.partition), env);
 }
 
 /**
  * The instance types of a Cosmos compute environment that no enabled model uses: `commercial` (the
- * construct's own fallback) outside the AWS GovCloud (US) and AWS European Sovereign Cloud partitions,
- * RESTRICTED_PARTITION_UNUSED_COSMOS_INSTANCE_TYPES in them.
+ * construct's own fallback) outside the AWS GovCloud (US) and AWS European Sovereign Cloud partitions, without
+ * the types the Region does not offer, and RESTRICTED_PARTITION_UNUSED_COSMOS_INSTANCE_TYPES in them. No warning
+ * names the types left out, because no key sets this list.
  */
 export function unusedCosmosInstanceTypes(
-    partition: string | undefined,
+    env: { partition?: string; region?: string } | undefined,
     commercial: string[]
 ): string[] {
+    const partition = env?.partition;
+    // shortcut: a Region that offers none of `commercial` keeps it whole, because this environment receives
+    // no job. Pick an offered type here if it ever takes jobs.
     return partition === "aws-us-gov" || partition === "aws-eusc"
         ? [...RESTRICTED_PARTITION_UNUSED_COSMOS_INSTANCE_TYPES]
-        : commercial;
+        : offeredDefaultInstanceTypes(commercial, env);
 }
 
 /** A GPU family as AWS writes it: `g6e` is G6e, `gr6` Gr6, `p6-b200` P6-B200. */
@@ -1694,9 +1958,12 @@ function joinAnd(items: readonly string[]): string {
  * switches are on) against the GPU families the deployment Region offers (GPU_FAMILIES_OFFERED_BY_REGION; a
  * Region not listed there is not checked). A list that names no type the Region offers is an error, because
  * AWS Batch could never start its jobs there; every such list is reported in one error. Warnings: a list that
- * also names types the Region does not offer, and a model tier's list that names only families other than
- * those the tier is sized for. Keyed on the resolved Region, not on app.govCloud.enabled, and run before the
- * pipelines' token and instance-list checks, so an operator is told first that a tier cannot run there.
+ * also names types the Region does not offer (it is used as given, because AWS may offer them by now), and a
+ * model tier's list that names only families other than those the tier is sized for. The Gaussian splat
+ * toolbox, which has no list key, is refused where the Region offers none of its types, and each type its
+ * compute environment leaves out is a warning. Keyed on the resolved Region, not on app.govCloud.enabled, and
+ * run before the pipelines' token and instance-list checks, so an operator is told first that a tier cannot
+ * run there.
  */
 export function checkGpuInstanceTypeOfferings(config: {
     env: { partition?: string; region?: string };
@@ -1727,6 +1994,21 @@ export function checkGpuInstanceTypeOfferings(config: {
         const block = `app.pipelines.${entry.block}`;
         const enabledPath = `app.pipelines.${entry.switches[entry.switches.length - 1]}`;
         const sizedFor = entry.sizedFor ? joinAnd(entry.sizedFor.map(gpuFamilyName)) : "";
+        // A commercial Region's list that names no type the table shows is used as given, with a warning:
+        // AWS may have started to offer the types there since the table was read.
+        if (listed.length === 0 && !RESTRICTED_GPU_PARTITIONS.includes(partition)) {
+            console.warn(
+                `Configuration Warning: ${block}.instanceTypes (${types.join(
+                    ", "
+                )}) names no type that ` +
+                    `${where} offers in VAMS's Region table, and is used as given. If AWS does not offer ` +
+                    `them there, AWS Batch can never start its jobs: list types of the GPU families the ` +
+                    `Region offers (${joinAnd(
+                        offered.map(gpuFamilyName)
+                    )}), or set ${enabledPath} to false.`
+            );
+            continue;
+        }
         if (listed.length === 0) {
             if (entry.sizedFor && !entry.sizedFor.some((f) => offered.includes(f))) {
                 const elsewhere = Object.keys(GPU_FAMILIES_OFFERED_BY_REGION).filter(
@@ -1782,6 +2064,19 @@ export function checkGpuInstanceTypeOfferings(config: {
                     `them: check that each carries the GPU count and memory the tier needs, and evaluate ` +
                     `the tier in a non-production deployment.`
             );
+        }
+    }
+    // The Gaussian splat toolbox has no instanceTypes key: its compute environment takes VAMS's list without
+    // the types the Region does not offer (splatToolboxInstanceTypes).
+    if (at("useSplatToolbox.enabled") === true) {
+        try {
+            offeredDefaultInstanceTypes(splatToolboxPartitionInstanceTypes(partition), config.env, {
+                environment:
+                    "The Gaussian splat toolbox compute environment (app.pipelines.useSplatToolbox)",
+                block: "app.pipelines.useSplatToolbox",
+            });
+        } catch (e) {
+            errors.push((e as Error).message);
         }
     }
     if (errors.length > 0) throw new Error(errors.join("\n"));
@@ -1843,9 +2138,9 @@ export function validateNvidiaCadConverterInstanceFitness(
  *   VAMS neither checks nor supplies the licence.
  * - `useCodeBuild`: absent or null is false; a JSON boolean otherwise. On, the `batch-cad` image (about
  *   2.4 GB) is built in AWS CodeBuild instead of on the deploying host.
- * - `instanceTypes`: absent or null takes `defaultNvidiaCadConverterInstanceTypes(config.env.partition)`
+ * - `instanceTypes`: absent or null takes `defaultNvidiaCadConverterInstanceTypes(config.env)`
  *   (g6 4xlarge and larger in `aws-us-gov` and `aws-eusc`, DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES
- *   elsewhere); otherwise a
+ *   elsewhere, without the types the Region does not offer); otherwise a
  *   non-empty array of instance type names for the GPU compute environment. Ignored with `cpuOnlyWithLicense`.
  *   With the converter enabled in GPU mode, at least one type must have the memory for the largest job
  *   `batchTier.maxMemoryGiB` allows, and every type must be in the g or p families (an unlisted g or p type
@@ -1860,7 +2155,7 @@ export function validateNvidiaCadConverterInstanceFitness(
  */
 export function resolveConversion3dBasicNvidiaCadConverter(config: {
     app: any;
-    env?: { partition?: string };
+    env?: { partition?: string; region?: string };
 }): void {
     const block = config.app.pipelines.useConversion3dBasic;
     const prefix = "app.pipelines.useConversion3dBasic.";
@@ -1906,7 +2201,16 @@ export function resolveConversion3dBasicNvidiaCadConverter(config: {
     const cpuOnly = readBoolean("cpuOnlyWithLicense");
     readBoolean("useCodeBuild");
     if (converter.instanceTypes === undefined || converter.instanceTypes === null) {
-        converter.instanceTypes = defaultNvidiaCadConverterInstanceTypes(config.env?.partition);
+        converter.instanceTypes = defaultNvidiaCadConverterInstanceTypes(
+            config.env,
+            enabled && !cpuOnly && block.enabled === true
+                ? {
+                      environment: `The native CAD converter compute environment (${prefix}nvidiaCadConverter.instanceTypes is not set)`,
+                      block: `${prefix}nvidiaCadConverter`,
+                      key: `${prefix}nvidiaCadConverter.instanceTypes`,
+                  }
+                : undefined
+        );
     } else if (
         !Array.isArray(converter.instanceTypes) ||
         converter.instanceTypes.length === 0 ||
@@ -2511,7 +2815,7 @@ export function getConfig(app: cdk.App): Config {
             useCodeBuild: false,
             autoRegisterWithVAMS: true,
             keepWarmInstance: false,
-            instanceTypes: defaultIsaacLabInstanceTypes(config.env.partition),
+            instanceTypes: defaultIsaacLabInstanceTypes(config.env),
         };
     }
 
@@ -2529,7 +2833,15 @@ export function getConfig(app: cdk.App): Config {
 
     if (config.app.pipelines.useIsaacLabTraining.instanceTypes == undefined) {
         config.app.pipelines.useIsaacLabTraining.instanceTypes = defaultIsaacLabInstanceTypes(
-            config.env.partition
+            config.env,
+            config.app.pipelines.useIsaacLabTraining.enabled
+                ? {
+                      environment:
+                          "The Isaac Lab compute environment (app.pipelines.useIsaacLabTraining.instanceTypes is not set)",
+                      block: "app.pipelines.useIsaacLabTraining",
+                      key: "app.pipelines.useIsaacLabTraining.instanceTypes",
+                  }
+                : undefined
         );
     }
 

@@ -1039,6 +1039,13 @@ In AWS GovCloud (US) and the AWS European Sovereign Cloud, `cdk synth` checks ev
 -   **A list that also names types the Region does not offer synthesizes with a warning** naming them. AWS Batch can set a compute environment that lists such a type to `INVALID`, and then none of its types run jobs, so replace the list with the one in the current `config.template.govcloud.json` or `config.template.eusovereign.json`: Isaac Lab `g6.4xlarge`, `g6.8xlarge`, `g6.16xlarge` (and `gr6.4xlarge`, `gr6.8xlarge` in AWS GovCloud (US)); Image to 3D `g6.2xlarge`, `g6.4xlarge`, `g6.8xlarge`; the Cosmos and Cosmos 3 variants sized for P5 `p5.48xlarge` in AWS GovCloud (US-West).
 -   **The Gaussian splat toolbox and an Isaac Lab block with no `instanceTypes`** move to the G6 types (and Gr6 for Isaac Lab in AWS GovCloud (US)) on their own; their compute environments update in place.
 
+### v2.8.0 and later: GPU pipelines in commercial Regions
+
+In the commercial Regions an AWS account has enabled by default, `cdk synth` also checks the GPU compute environments against the GPU instance families the deployment Region offers. Not every Region offers every family: `eu-west-1` offers G5 and no G6 or G6e, for example, and `us-west-1` offers none of G5, G6 or G6e. A compute environment that lists a type its Region does not offer turns `INVALID` at the first job, and then none of its types run jobs.
+
+-   **The Gaussian splat toolbox, and Isaac Lab and the native CAD converter with no `instanceTypes`,** drop the types the Region does not offer on their own, with a synth warning per type, and their compute environments update in place. In `eu-west-1` the Gaussian splat toolbox moves to `g5.4xlarge` and `g5.8xlarge`. Where the Region offers none of the types, the synthesis stops with an error naming the key to set, for example `app.pipelines.useSplatToolbox is enabled while deploying to us-west-1 ...`; set the pipeline's `enabled` to `false`, or, for Isaac Lab and the native CAD converter, set its `instanceTypes` to types the Region offers.
+-   **An `instanceTypes` list in your configuration is used as given**, with a synth warning naming each type the Region does not offer, also when it names none the Region offers, because AWS may offer them there by now. The lists in `config.template.commercial.json` name G6e, G6, G5 or P5 types that several Regions do not offer, so read the warnings and remove those types from your configuration before you run a pipeline.
+
 ### v2.6 to v2.7
 
 :::info[What this release changes for an existing deployment]

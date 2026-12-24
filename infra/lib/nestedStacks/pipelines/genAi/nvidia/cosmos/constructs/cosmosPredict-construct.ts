@@ -301,7 +301,7 @@ export class CosmosPredictConstruct extends Construct {
             ? cosmosConfig.modelsPredict.text2world14B_v2.instanceTypes
             : cosmosConfig.modelsPredict.video2world14B_v2?.enabled
             ? cosmosConfig.modelsPredict.video2world14B_v2.instanceTypes
-            : Config.unusedCosmosInstanceTypes(props.config.env.partition, [
+            : Config.unusedCosmosInstanceTypes(props.config.env, [
                   "g6e.12xlarge",
                   "g5.12xlarge",
                   "g5.48xlarge",

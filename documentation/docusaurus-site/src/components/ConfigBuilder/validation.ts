@@ -73,9 +73,170 @@ const API_CUSTOM_DOMAIN_PARTITIONS = ["aws", "aws-us-gov"];
 // config.ts VECTOR_SEARCH_PARTITIONS.
 const VECTOR_SEARCH_PARTITIONS = ["aws", "aws-us-gov"];
 const COMMERCIAL_DNS_SUFFIX = "amazonaws.com";
-// config.ts GPU_FAMILIES_OFFERED_BY_REGION, GPU_INSTANCE_TYPE_LISTS and the PARTITION_LABELS the
-// checkGpuInstanceTypeOfferings() messages use.
-const GPU_FAMILIES_OFFERED_BY_REGION: Readonly<Record<string, readonly string[]>> = {
+// config.ts GPU_FAMILIES_OFFERED_BY_REGION (exported so infra/test/config/gpuPipelinePartitionOffering.test.ts
+// can pin the copy), GPU_INSTANCE_TYPE_LISTS and the PARTITION_LABELS the checkGpuInstanceTypeOfferings()
+// messages use.
+export const GPU_FAMILIES_OFFERED_BY_REGION: Readonly<Record<string, readonly string[]>> = {
+    "ap-northeast-1": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p3dn",
+        "p4d",
+        "p4de",
+        "p5",
+        "p5en",
+        "p6-b300",
+    ],
+    "ap-northeast-2": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5en",
+        "p6-b300",
+    ],
+    "ap-northeast-3": ["g4dn", "g6e"],
+    "ap-south-1": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+    ],
+    "ap-southeast-1": ["g4dn", "g5g", "p4de"],
+    "ap-southeast-2": ["g4dn", "g5", "g6", "g6f", "g7", "g7e", "gr6", "gr6f", "p4d", "p5", "p5e"],
+    "ca-central-1": ["g4dn", "g5", "g6", "g6f", "g7", "g7e", "gr6", "gr6f", "p4d", "p5", "p5en"],
+    "eu-central-1": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p4de",
+        "p5",
+    ],
+    "eu-north-1": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+    ],
+    "eu-west-1": ["g4dn", "g5", "p3dn", "p4d"],
+    "eu-west-2": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p6-b300",
+    ],
+    "eu-west-3": ["g4dn", "g5", "g6", "gr6", "p5", "p6-b200"],
+    "sa-east-1": ["g4dn", "g5", "g6", "g6f", "g7", "gr6", "gr6f", "p4d", "p5", "p5e", "p6-b300"],
+    "us-east-1": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p3dn",
+        "p4d",
+        "p4de",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+        "p6-b300",
+    ],
+    "us-east-2": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+    ],
+    "us-west-1": ["g4dn", "p5", "p5en"],
+    "us-west-2": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p3dn",
+        "p4d",
+        "p4de",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+        "p6-b300",
+        "p7-rubin",
+    ],
     "us-gov-west-1": ["g4dn", "g6", "g7", "gr6", "p3dn", "p4d", "p5", "p5en", "p6-b200"],
     "us-gov-east-1": ["g4dn", "g6", "gr6", "p3dn", "p6-b200", "p6-b300"],
     "eusc-de-east-1": ["g6"],
@@ -152,6 +313,8 @@ function gpuListOffering(cfg: ConfigShape, entry: (typeof GPU_INSTANCE_TYPE_LIST
     return {
         region,
         partition,
+        // config.ts RESTRICTED_GPU_PARTITIONS: only there is a list with no offered type an error.
+        restricted: partition === "aws-us-gov" || partition === "aws-eusc",
         where: `${region} (${GPU_PARTITION_LABELS[partition] ?? `'${partition}' partition`})`,
         offered,
         types,
@@ -161,6 +324,38 @@ function gpuListOffering(cfg: ConfigShape, entry: (typeof GPU_INSTANCE_TYPE_LIST
         listsSizedFor: types.some(
             (t) => offered.includes(familyOf(t)) && (entry.sizedFor?.includes(familyOf(t)) ?? false)
         ),
+    };
+}
+
+// config.ts DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES and RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES.
+export const SPLAT_TOOLBOX_INSTANCE_TYPES = [
+    "g5.4xlarge",
+    "g5.8xlarge",
+    "g6.4xlarge",
+    "g6.8xlarge",
+];
+export const RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES = ["g6.4xlarge", "g6.8xlarge"];
+
+/**
+ * What checkGpuInstanceTypeOfferings() in config.ts sees for the Gaussian splat toolbox: undefined when it is
+ * off or the Region is unset or not in the offering table, and otherwise its partition's list and the types
+ * the Region offers.
+ */
+function splatToolboxOffering(cfg: ConfigShape) {
+    const region = g(cfg, "env.region");
+    if (typeof region !== "string" || !g(cfg, "app.pipelines.useSplatToolbox.enabled"))
+        return undefined;
+    const offered = GPU_FAMILIES_OFFERED_BY_REGION[region];
+    if (!offered) return undefined;
+    const partition = partitionForRegionName(region) ?? "";
+    const types =
+        partition === "aws-us-gov" || partition === "aws-eusc"
+            ? RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES
+            : SPLAT_TOOLBOX_INSTANCE_TYPES;
+    return {
+        where: `${region} (${GPU_PARTITION_LABELS[partition] ?? `'${partition}' partition`})`,
+        types,
+        listed: types.filter((t) => offered.includes(t.split(".")[0])),
     };
 }
 
@@ -1664,7 +1859,10 @@ const CORE_RULES: Rule[] = [
                 id: `gpu-instance-types-not-offered-${entry.block}`,
                 severity: "error",
                 fieldPaths,
-                appliesWhen: (c) => gpuListOffering(c, entry)?.listed.length === 0,
+                appliesWhen: (c) => {
+                    const o = gpuListOffering(c, entry);
+                    return !!o && o.listed.length === 0 && o.restricted;
+                },
                 message: `${block}.instanceTypes names no GPU type the deployment Region offers, so AWS Batch could never start its jobs there.`,
                 describe: (c) => {
                     const o = gpuListOffering(c, entry)!;
@@ -1709,11 +1907,23 @@ const CORE_RULES: Rule[] = [
                 fieldPaths,
                 appliesWhen: (c) => {
                     const o = gpuListOffering(c, entry);
-                    return !!o && o.listed.length > 0 && o.unoffered.length > 0;
+                    return !!o && o.unoffered.length > 0 && (o.listed.length > 0 || !o.restricted);
                 },
                 message: `${block}.instanceTypes names a type the deployment Region does not offer. Remove it.`,
                 describe: (c) => {
                     const o = gpuListOffering(c, entry)!;
+                    if (o.listed.length === 0) {
+                        return (
+                            `${block}.instanceTypes (${o.types.join(", ")}) names no type that ${
+                                o.where
+                            } offers ` +
+                            `in VAMS's Region table, and is used as given. If AWS does not offer them there, ` +
+                            `AWS Batch can never start its jobs: list types of the GPU families the Region ` +
+                            `offers (${joinAnd(
+                                o.offered.map(gpuFamilyName)
+                            )}), or set ${enabledPath} to false.`
+                        );
+                    }
                     return (
                         `${block}.instanceTypes names ${o.unoffered.join(", ")}, which ${
                             o.where
@@ -1749,6 +1959,27 @@ const CORE_RULES: Rule[] = [
         }
         return rules;
     }),
+    // The Gaussian splat toolbox has no instanceTypes key (config.ts checkGpuInstanceTypeOfferings: "the GPU
+    // instance types the Gaussian splat toolbox runs on"). The types its compute environment leaves out are a
+    // synth warning only.
+    {
+        id: "gpu-splat-toolbox-not-offered",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useSplatToolbox.enabled", "env.region"],
+        appliesWhen: (c) => splatToolboxOffering(c)?.listed.length === 0,
+        message:
+            "app.pipelines.useSplatToolbox is enabled, and the deployment Region offers none of the GPU instance types it runs on.",
+        describe: (c) => {
+            const o = splatToolboxOffering(c)!;
+            return (
+                `app.pipelines.useSplatToolbox is enabled while deploying to ${o.where}, which offers none ` +
+                `of VAMS's default GPU instance types for it (${o.types.join(
+                    ", "
+                )}), so AWS Batch could ` +
+                `never start its jobs there. Set app.pipelines.useSplatToolbox.enabled to false.`
+            );
+        },
+    },
 
     // ----- NVIDIA Cosmos (config.ts: "Cosmos Predict/Transfer validation") -----
     {

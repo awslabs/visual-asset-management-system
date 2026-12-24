@@ -268,6 +268,21 @@ if (config.app.myNewFeature.enabled && !config.app.myNewFeature.someOption) {
 
 Also update all three template files: `config.template.commercial.json`, `config.template.govcloud.json`, and `config.template.eusovereign.json`.
 
+### GPU instance types by Region
+
+`GPU_FAMILIES_OFFERED_BY_REGION` in `infra/config/config.ts` lists the GPU instance families (the part of a type name before the dot, such as `g6e`) that each Region offers. `getConfig()` checks every GPU compute environment's `instanceTypes` against it, and VAMS's own default lists drop the types a Region does not offer. A Region missing from the table is not checked. To update the table when AWS adds a family to a Region, or to add a Region:
+
+1. In each Region, read the offered G and P types with credentials for that partition:
+
+    ```bash
+    aws ec2 describe-instance-type-offerings --region <region> --location-type region \
+        --filters Name=instance-type,Values=g*,p* --query 'InstanceTypeOfferings[].InstanceType' --output text
+    ```
+
+2. Write the sorted families into the Region's entry, and the read date and source into the comment above the table. For the AWS European Sovereign Cloud, use the Amazon EC2 instance types by Region page if you have no credentials there.
+3. Check that each Region that offers a family offers every size the shipped lists name (the templates' `instanceTypes`, `DEFAULT_ISAAC_LAB_INSTANCE_TYPES`, `DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES` and `DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES`). The table records families, so a Region that offers only some sizes of a family needs the list changed, not the table.
+4. Copy the table into `GPU_FAMILIES_OFFERED_BY_REGION` in `documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts` and into the expected table in `infra/test/config/gpuPipelinePartitionOffering.test.ts`, then run that test.
+
 ## Service Helper
 
 The service helper provides partition-aware ARN and endpoint generation. It supports the `aws` (commercial), `aws-us-gov` (GovCloud), `aws-eusc` (European Sovereign Cloud), `aws-cn` (China), and `aws-iso` (isolated) partitions.

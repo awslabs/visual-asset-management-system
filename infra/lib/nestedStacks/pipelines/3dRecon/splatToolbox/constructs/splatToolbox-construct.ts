@@ -241,9 +241,9 @@ export class SplatToolboxConstruct extends Construct {
                 enablePrivilegedMode: true,
                 vcpus: 16,
                 memory: 60000,
-                // G6 only in AWS GovCloud (US) and the AWS European Sovereign Cloud, which offer no G5;
-                // elsewhere the construct's default list.
-                instanceTypes: Config.splatToolboxInstanceTypes(props.config.env.partition),
+                // VAMS's list without the types the deployment Region does not offer (G6 alone in AWS
+                // GovCloud (US) and the AWS European Sovereign Cloud, which offer no G5).
+                instanceTypes: Config.splatToolboxInstanceTypes(props.config.env),
                 retryAttempts: 1,
                 timeoutSeconds: 259200, // 72 hours
                 // Runtime variables are passed via Step Functions containerOverrides
