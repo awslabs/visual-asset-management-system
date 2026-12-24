@@ -127,11 +127,20 @@ describe("Bucket Management list", () => {
             expect.objectContaining({ pageSize: 100 })
         );
         const table = screen.getByTestId("bucket-table");
-        expect(within(table).getAllByText("Added at run time").length).toBe(2);
+        // The source of the two run-time rows (a history line names its steps on its own).
+        expect(
+            within(table)
+                .getAllByText("Added at run time")
+                .filter((element) => !element.closest("[data-testid='bucket-history']")).length
+        ).toBe(2);
         expect(within(table).getByText("Deployment configuration")).toBeInTheDocument();
         expect(within(table).getByText("Pending")).toBeInTheDocument();
         expect(within(table).getByText("Disabled")).toBeInTheDocument();
-        expect(within(table).getByText("Added at run time on 2027-01-05")).toBeInTheDocument();
+        expect(
+            within(table)
+                .getAllByTestId("bucket-history")
+                .map((line) => line.textContent)
+        ).toContain("Added at run time on 2027-01-05");
     });
 
     it("renders no Cloudscape component: the page is built on the Tailwind kit", async () => {

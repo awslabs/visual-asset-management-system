@@ -107,7 +107,9 @@ describe("BucketTable layouts", () => {
         const details = within(table).getAllByTestId("bucket-compact-detail");
         expect(details).toHaveLength(3);
         expect(within(details[0]).getByText("Deployment configuration")).toBeInTheDocument();
-        expect(within(details[1]).getByText("Added at run time on 2027-01-05")).toBeInTheDocument();
+        expect(within(details[1]).getByTestId("bucket-history")).toHaveTextContent(
+            /^Added at run time on 2027-01-05$/
+        );
         expect(within(details[2]).getByText("Accelerated")).toBeInTheDocument();
         expect(screen.getByLabelText("Actions for scans/lidar/")).toBeInTheDocument();
     });
@@ -129,7 +131,9 @@ describe("BucketTable layouts", () => {
                 .getAllByTestId("bucket-path-value")
                 .map((value) => value.textContent)
         ).toContain("{databaseId}/{assetId}");
-        expect(within(cards[1]).getByText("Added at run time on 2027-01-05")).toBeInTheDocument();
+        expect(within(cards[1]).getByTestId("bucket-history")).toHaveTextContent(
+            /^Added at run time on 2027-01-05$/
+        );
         expect(
             within(cards[0]).getByText("Defined in the deployment configuration")
         ).toBeInTheDocument();
@@ -278,5 +282,72 @@ describe("BucketTable layouts", () => {
         expect(screen.queryByRole("table")).not.toBeInTheDocument();
         resizeTo(1500);
         expect(screen.getByRole("table", { name: "Buckets" })).toBeInTheDocument();
+    });
+});
+
+/** A run-time row deleted and brought back, enabled before: four dated steps. */
+const REVIVED_ROW = {
+    ...ACTIVE_ROW,
+    bucketId: "eeeeeeee-5555-4555-8555-555555555555",
+    status: "active",
+    registeredAt: "2026-12-24T01:00:00Z",
+    activatedAt: "2026-12-23T09:00:00Z",
+    retiredAt: null,
+    adoptedAt: null,
+    transitions: [
+        {
+            at: "2026-12-24T01:00:00Z",
+            from: "runtime:disconnected",
+            to: "runtime:pending",
+            by: "admin",
+        },
+        {
+            at: "2026-12-24T00:30:00Z",
+            from: "runtime:disabled",
+            to: "runtime:disconnected",
+            by: "admin",
+        },
+    ],
+} as unknown as BucketRegistration;
+
+const DAY = /\d{4}-\d{2}-\d{2}/g;
+
+describe("the history line", () => {
+    it("keeps every date on one line with the word before it, in the table, the compact table and the cards", () => {
+        for (const [width, layout] of [
+            [1500, "table"],
+            [1000, "compact"],
+            [500, "cards"],
+        ] as const) {
+            const { unmount } = renderTable(jest.fn(), false, [REVIVED_ROW]);
+            resizeTo(width);
+            expect(screen.getByTestId("bucket-table")).toHaveAttribute("data-layout", layout);
+            const line = screen.getByTestId("bucket-history");
+            expect(line).toHaveTextContent(
+                /^Enabled on 2026-12-23, deleted on 2026-12-24, brought back at run time on 2026-12-24$/
+            );
+            const dates = within(line).getAllByTestId("bucket-history-date");
+            expect(dates.map((date) => date.textContent)).toEqual([
+                "on 2026-12-23",
+                "on 2026-12-24",
+                "on 2026-12-24",
+            ]);
+            for (const date of dates) expect(date).toHaveClass("whitespace-nowrap");
+            // Every date of the line is inside one of them: none can break at its hyphens.
+            expect(dates.flatMap((date) => date.textContent?.match(DAY) ?? [])).toEqual(
+                line.textContent?.match(DAY)
+            );
+            unmount();
+        }
+    });
+
+    it("shows a dash in the table's History cell when the row records none", () => {
+        renderTable(jest.fn(), false, [STATIC_ROW as unknown as BucketRegistration]);
+        resizeTo(1500);
+        const table = screen.getByRole("table", { name: "Buckets" });
+        expect(within(table).queryByTestId("bucket-history")).not.toBeInTheDocument();
+        const historyIndex = headers().indexOf("History");
+        const cells = within(within(table).getAllByRole("row")[1]).getAllByRole("cell");
+        expect(cells[historyIndex]).toHaveTextContent(/^-$/);
     });
 });

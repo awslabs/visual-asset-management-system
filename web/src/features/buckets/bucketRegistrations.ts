@@ -218,18 +218,25 @@ const reviveOf = (
     return { revived: !isNaN(registered) && !isNaN(activated) && activated < registered };
 };
 
+/** One step of a row's history: what happened (`text`, lower case) and its date (`day`, UTC). */
+export interface HistoryStep {
+    at: number;
+    text: string;
+    day: string;
+}
+
 /**
- * The row's history in one line, oldest first, from the timestamps and the `transitions` the API
- * answers: "Added at run time on 2027-01-05, adopted by the deployment on 2027-02-01". A revived row
- * says when it was brought back, after when it was enabled, adopted and left: "Enabled on 2027-01-06,
- * deleted on 2027-03-01, brought back at run time on 2027-03-02". Null when the row records none (a
+ * The row's history, oldest first, from the timestamps and the `transitions` the API answers: "added at
+ * run time on 2027-01-05, adopted by the deployment on 2027-02-01". A revived row says when it was
+ * brought back, after when it was enabled, adopted and left: "enabled on 2027-01-06, deleted on
+ * 2027-03-01, brought back at run time on 2027-03-02". Empty when the row records none (a
  * configuration row that never moved).
  */
-export const historyLine = (row: BucketRegistration): string | null => {
-    const events: { at: number; text: string }[] = [];
+export const historySteps = (row: BucketRegistration): HistoryStep[] => {
+    const steps: HistoryStep[] = [];
     const add = (value: string | null | undefined, text: string) => {
         const day = dateOnly(value);
-        if (day) events.push({ at: Date.parse(value as string), text: HISTORY_TEXT.on(text, day) });
+        if (day) steps.push({ at: Date.parse(value as string), text, day });
     };
     const revive = reviveOf(row);
     add(row.registeredAt, revive.revived ? HISTORY_TEXT.revived : HISTORY_TEXT.registered);
@@ -247,10 +254,24 @@ export const historyLine = (row: BucketRegistration): string | null => {
         row.retiredAt,
         isConfigurationRow(row) ? HISTORY_TEXT.retiredConfiguration : HISTORY_TEXT.retiredRuntime
     );
-    if (events.length === 0) return null;
-    events.sort((a, b) => a.at - b.at);
-    const line = events.map((event) => event.text).join(", ");
-    return line.charAt(0).toUpperCase() + line.slice(1);
+    // Array.prototype.sort is stable: steps of one instant keep the order above.
+    return steps.sort((a, b) => a.at - b.at);
+};
+
+/** A step's text as the line shows it: the first one capitalised. */
+export const historyStepText = (step: HistoryStep, index: number): string =>
+    index === 0 ? step.text.charAt(0).toUpperCase() + step.text.slice(1) : step.text;
+
+/**
+ * The row's history in one line (`historySteps`): "Added at run time on 2027-01-05, enabled on
+ * 2027-01-06". Null when the row records none.
+ */
+export const historyLine = (row: BucketRegistration): string | null => {
+    const steps = historySteps(row);
+    if (steps.length === 0) return null;
+    return steps
+        .map((step, index) => HISTORY_TEXT.on(historyStepText(step, index), step.day))
+        .join(", ");
 };
 
 /**

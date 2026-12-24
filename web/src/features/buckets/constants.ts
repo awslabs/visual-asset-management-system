@@ -230,6 +230,8 @@ export const FIELD_ERRORS = {
 
 // ----- History line -----
 
+/** The word between a history step and its date ("enabled on 2027-01-06"). */
+const HISTORY_DATE_WORD = "on";
 export const HISTORY_TEXT = {
     registered: "added at run time",
     // A registration of a location that was deleted or left the configuration, registered again (the
@@ -239,7 +241,8 @@ export const HISTORY_TEXT = {
     adopted: "adopted by the deployment",
     retiredConfiguration: "removed from the deployment configuration",
     retiredRuntime: "deleted",
-    on: (event: string, day: string) => `${event} on ${day}`,
+    dateWord: HISTORY_DATE_WORD,
+    on: (event: string, day: string) => `${event} ${HISTORY_DATE_WORD} ${day}`,
 };
 
 // ----- Page texts -----

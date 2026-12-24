@@ -16,12 +16,14 @@ import {
     CHIP_TEXT,
     COLUMN_TEXT,
     EMPTY_VALUE,
+    HISTORY_TEXT,
     PAGE_TEXT,
 } from "../constants";
 import {
     BucketActionId,
     BucketRegistration,
-    historyLine,
+    historyStepText,
+    historySteps,
     isConfigurationRow,
     kmsKeyId,
     locationText,
@@ -198,21 +200,43 @@ export const PathValue: React.FC<{ value: string }> = ({ value }) => (
 );
 
 /**
+ * The row's history line (`historySteps`), or nothing when it records none. The line wraps between its
+ * words; each date stays on one line with the word before it ("on 2026-12-24"), so a date never breaks
+ * at its hyphens.
+ */
+const HistoryText: React.FC<{
+    row: BucketRegistration;
+    as?: "div" | "p" | "span";
+    className?: string;
+}> = ({ row, as: Element = "div", className = cellSecondary }) => {
+    const steps = historySteps(row);
+    if (steps.length === 0) return null;
+    return (
+        <Element className={className} data-testid="bucket-history">
+            {steps.map((step, index) => (
+                <React.Fragment key={index}>
+                    {index > 0 && ", "}
+                    {historyStepText(step, index)}{" "}
+                    <span className="whitespace-nowrap" data-testid="bucket-history-date">
+                        {`${HISTORY_TEXT.dateWord} ${step.day}`}
+                    </span>
+                </React.Fragment>
+            ))}
+        </Element>
+    );
+};
+
+/**
  * The values of the columns a compact table leaves out (Source, Settings, History), under the row's
  * location, so a narrower table shows every value without scrolling sideways.
  */
-const CompactDetail: React.FC<{ row: BucketRegistration }> = ({ row }) => {
-    const history = historyLine(row);
-    return (
-        <div className="mt-1.5 space-y-1" data-testid="bucket-compact-detail">
-            <div className={cellSecondary}>{sourceLabel(row)}</div>
-            {(row.isDefault || row.isAccelerated || row.bucketKmsKeyArn) && (
-                <SettingsChips row={row} />
-            )}
-            {history && <div className={cellSecondary}>{history}</div>}
-        </div>
-    );
-};
+const CompactDetail: React.FC<{ row: BucketRegistration }> = ({ row }) => (
+    <div className="mt-1.5 space-y-1" data-testid="bucket-compact-detail">
+        <div className={cellSecondary}>{sourceLabel(row)}</div>
+        {(row.isDefault || row.isAccelerated || row.bucketKmsKeyArn) && <SettingsChips row={row} />}
+        <HistoryText row={row} />
+    </div>
+);
 
 /** The row's actions menu, or the configuration note, or nothing when the API allows no action. */
 const RowActions: React.FC<{
@@ -337,7 +361,6 @@ const BucketCards: React.FC<Omit<BucketTableProps, "sortScopeNote"> & { width: n
     <ul aria-label={PAGE_TEXT.cardListLabel} className="m-0 list-none space-y-2 p-0">
         {rows.map((row) => {
             const display = statusDisplay(statusOf(row));
-            const history = historyLine(row);
             return (
                 <li key={row.bucketId} className={`${card} space-y-3 px-4 py-3`}>
                     <div className="space-y-1.5">
@@ -389,7 +412,7 @@ const BucketCards: React.FC<Omit<BucketTableProps, "sortScopeNote"> & { width: n
                     {(row.isDefault || row.isAccelerated || row.bucketKmsKeyArn) && (
                         <SettingsChips row={row} />
                     )}
-                    {history && <p className={cellSecondary}>{history}</p>}
+                    <HistoryText row={row} as="p" />
                     {!readOnly && isConfigurationRow(row) && (
                         <p className={cellSecondary}>{PAGE_TEXT.configurationRow}</p>
                     )}
@@ -495,11 +518,18 @@ const BucketTable: React.FC<BucketTableProps> = ({
                     id: "history",
                     header: COLUMN_TEXT.history,
                     enableSorting: false,
-                    cell: ({ row: { original: row } }) => (
-                        <span className={`${cellSecondary} block min-w-[9rem]`}>
-                            {historyLine(row) || EMPTY_VALUE}
-                        </span>
-                    ),
+                    cell: ({ row: { original: row } }) =>
+                        historySteps(row).length > 0 ? (
+                            <HistoryText
+                                row={row}
+                                as="span"
+                                className={`${cellSecondary} block min-w-[9rem]`}
+                            />
+                        ) : (
+                            <span className={`${cellSecondary} block min-w-[9rem]`}>
+                                {EMPTY_VALUE}
+                            </span>
+                        ),
                 }
             );
         }
