@@ -13,7 +13,7 @@
  */
 
 import React from "react";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { RuntimeConfigContext } from "../context/RuntimeConfigContext";
@@ -71,6 +71,15 @@ jest.mock("../features/orchestration/components/ToastProvider", () => ({
 }));
 
 const api = jest.requireMock("../services/APIService");
+
+/** A promise the test answers when it chooses. */
+const deferred = () => {
+    let resolve: (value: unknown) => void = () => undefined;
+    const promise = new Promise((done) => {
+        resolve = done;
+    });
+    return { promise, resolve };
+};
 
 const ON = ["RUNTIMEBUCKETS"];
 
@@ -656,6 +665,92 @@ describe("Row action dialogs", () => {
         expect(mockToast.success).toHaveBeenCalledWith("Validation passed", {
             description: "scans/lidar/",
         });
+    });
+
+    it("returns focus to the row's actions button after a run, and keeps it there once the list reloads", async () => {
+        api.fetchBucketRegistration
+            .mockResolvedValueOnce([true, { ...PENDING_ROW, validation: null }])
+            .mockResolvedValue([true, { ...PENDING_ROW, validation: PASSED_RUN }]);
+        api.validateBucketRegistration.mockResolvedValue([
+            true,
+            { message: "Validation requested", bucketId: PENDING_ROW.bucketId, runId: "run-1" },
+        ]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("scans");
+        const dialog = await chooseAction(user, "scans/lidar/", "Validate");
+        await user.click(await within(dialog).findByTestId("run-validation-button"));
+        expect(await within(dialog).findByText("Bucket policy")).toBeInTheDocument();
+        // The reload the close starts is still on its way when focus returns.
+        const reload = deferred();
+        api.fetchBucketRegistrations.mockReturnValue(reload.promise);
+        await user.click(within(dialog).getAllByRole("button", { name: "Close" })[0]);
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        await waitFor(() =>
+            expect(screen.getByLabelText("Actions for scans/lidar/")).toHaveFocus()
+        );
+        expect(screen.queryByTestId("bucket-loading")).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Refresh buckets" })).toHaveAttribute(
+            "aria-busy",
+            "true"
+        );
+        // The reload answers with the rows (new objects): the row's button keeps focus.
+        await act(async () => {
+            reload.resolve([
+                true,
+                {
+                    Items: [STATIC_ROW, { ...PENDING_ROW, validation: PASSED_RUN }, DISABLED_ROW],
+                    NextToken: null,
+                },
+            ]);
+        });
+        await waitFor(() =>
+            expect(screen.getByRole("button", { name: "Refresh buckets" })).not.toHaveAttribute(
+                "aria-busy"
+            )
+        );
+        expect(screen.getByLabelText("Actions for scans/lidar/")).toHaveFocus();
+    });
+
+    it.each([
+        ["Edit settings", "edit"],
+        ["Disable", "disable"],
+    ])("returns focus to the row's actions button after %s is answered", async (action, kind) => {
+        api.fetchBucketRegistrations.mockResolvedValue([
+            true,
+            { Items: [STATIC_ROW, ACTIVE_ROW], NextToken: null },
+        ]);
+        api.updateBucketRegistration.mockResolvedValue([
+            true,
+            { message: "Bucket registration updated", bucket: ACTIVE_ROW },
+        ]);
+        const user = userEvent.setup();
+        renderPage(ON);
+        await screen.findByText("renders");
+        const location = "renders/out/";
+        const dialog = await chooseAction(user, location, action);
+        const reload = deferred();
+        api.fetchBucketRegistrations.mockReturnValue(reload.promise);
+        if (kind === "edit") {
+            await user.click(within(dialog).getByText("Tag the file versions bucket sync records"));
+            await user.click(within(dialog).getByTestId("save-bucket-settings-button"));
+        } else {
+            await user.click(within(dialog).getByTestId("confirm-disable-bucket-button"));
+        }
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        await waitFor(() => expect(screen.getByLabelText(`Actions for ${location}`)).toHaveFocus());
+        await act(async () => {
+            reload.resolve([
+                true,
+                { Items: [STATIC_ROW, { ...ACTIVE_ROW, status: "disabled" }], NextToken: null },
+            ]);
+        });
+        await waitFor(() =>
+            expect(screen.getByRole("button", { name: "Refresh buckets" })).not.toHaveAttribute(
+                "aria-busy"
+            )
+        );
+        expect(screen.getByLabelText(`Actions for ${location}`)).toHaveFocus();
     });
 
     it("shows a refused run inline and as a toast", async () => {

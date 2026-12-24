@@ -597,6 +597,33 @@ export const changedSettings = (
 
 // ----- The register wizard's details -----
 
+/** One run of a step text: plain words, or an AWS CLI command to set as code. */
+export interface StepSegment {
+    text: string;
+    command: boolean;
+}
+
+/**
+ * The AWS CLI commands in a step text the API words (`aws s3api ...`, `aws kms ...`): a command runs
+ * from `aws ` to the end of the text, a ` (` that starts a remark, or a `. ` or final `.` that ends
+ * the sentence. The page splits the API's text only to set the commands as code; it changes no word.
+ */
+const STEP_COMMAND = /\baws [a-z0-9-]+ .*?(?=\s\(|\.\s|\.$|$)/g;
+
+export const stepSegments = (step: string): StepSegment[] => {
+    const segments: StepSegment[] = [];
+    let at = 0;
+    for (const match of Array.from(step.matchAll(STEP_COMMAND))) {
+        const start = match.index ?? 0;
+        if (!match[0]) continue;
+        if (start > at) segments.push({ text: step.slice(at, start), command: false });
+        segments.push({ text: match[0], command: true });
+        at = start + match[0].length;
+    }
+    if (at < step.length) segments.push({ text: step.slice(at), command: false });
+    return segments;
+};
+
 /** The layout choice: the default lets a location registered before keep its stored layout. */
 export type LayoutChoice =
     | typeof LAYOUT_DEFAULT_CHOICE

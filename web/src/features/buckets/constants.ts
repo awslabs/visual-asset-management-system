@@ -45,9 +45,22 @@ export const MAX_DESCRIPTION_LENGTH = 256;
 
 /**
  * Below this width of the page's content (px), the list shows one card per registration instead of
- * the table, whose nine columns need about this much room; the side navigation narrows the content.
+ * the table; the side navigation narrows the content (a 1440 px laptop with it open leaves about
+ * 1,150 px, so the table shows there as the Pipelines and Executions tables do).
  */
-export const BUCKET_CARD_LAYOUT_BELOW_PX = 1280;
+export const BUCKET_CARD_LAYOUT_BELOW_PX = 960;
+
+/**
+ * Below this content width (px) the table leaves out its lower-priority columns (Source, Settings and
+ * History) and shows their values in the row's Bucket cell, so it never scrolls sideways; from it the
+ * table has every column. The nine columns need about 1,335 px at their narrowest (their minimum
+ * widths, the status pills and the settings chips do not wrap); the six of the compact table about
+ * 845 px.
+ */
+export const BUCKET_COMPACT_TABLE_BELOW_PX = 1360;
+
+/** From this card width (px) a card lays its four values out in one row; below it in two. */
+export const BUCKET_CARD_FOUR_COLUMNS_FROM_PX = 720;
 
 /** How long a copy button says "Copied". */
 export const COPIED_NOTICE_MS = 2000;
@@ -256,7 +269,7 @@ export const PAGE_TEXT = {
         `Sorted within the ${loaded} buckets loaded so far. Load more to sort over the rest.`,
     loadMore: "Load more",
     loadingMore: "Loading more...",
-    duplicateOf: (bucketId: string) => `Same location as ${bucketId}`,
+    duplicateOf: (location: string) => `Second record of ${location}`,
     actionsFor: (location: string) => `Actions for ${location}`,
 };
 
@@ -410,6 +423,9 @@ export const WIZARD_TEXT = {
     stepDetails: "Details",
     stepAccess: "Access setup",
     stepValidate: "Validate",
+    /** The rail's status of the Validate step when it was passed with no validation run (a run that
+     * failed or is going shows its state's label). */
+    validateNotRun: "Not run",
     stepEnable: "Enable",
     detailsStepDescription: "The bucket, its prefix and Region, and how VAMS uses it.",
     detailsHeading: "Bucket and prefix",

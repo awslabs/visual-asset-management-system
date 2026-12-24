@@ -10,7 +10,9 @@ import ContextMenu, { type ContextMenuItem } from "../../orchestration/component
 import RowActionsButton from "../../orchestration/components/RowActionsButton";
 import { rowActionsFor } from "../../orchestration/components/useReturnFocus";
 import {
+    BUCKET_CARD_FOUR_COLUMNS_FROM_PX,
     BUCKET_CARD_LAYOUT_BELOW_PX,
+    BUCKET_COMPACT_TABLE_BELOW_PX,
     CHIP_TEXT,
     COLUMN_TEXT,
     EMPTY_VALUE,
@@ -63,23 +65,75 @@ const SettingsChips: React.FC<{ row: BucketRegistration }> = ({ row }) => {
 };
 
 /**
- * Whether the element is narrower than `belowPx`: the width it is given, read with a ResizeObserver
- * (the page's content narrows with the side navigation, which the viewport width does not show).
+ * The width the element is given, read with a ResizeObserver (the page's content narrows with the side
+ * navigation, which the viewport width does not show); null until it is first measured.
  */
-export const useNarrowerThan = <T extends HTMLElement>(belowPx: number) => {
+export const useContentWidth = <T extends HTMLElement>() => {
     const ref = useRef<T>(null);
-    const [narrow, setNarrow] = useState(false);
+    const [width, setWidth] = useState<number | null>(null);
     useEffect(() => {
         const element = ref.current;
         if (!element || typeof ResizeObserver === "undefined") return;
         const observer = new ResizeObserver((entries) => {
-            const width = entries[entries.length - 1]?.contentRect?.width;
-            if (typeof width === "number" && width > 0) setNarrow(width < belowPx);
+            const measured = entries[entries.length - 1]?.contentRect?.width;
+            if (typeof measured === "number" && measured > 0) setWidth(measured);
         });
         observer.observe(element);
         return () => observer.disconnect();
-    }, [belowPx]);
-    return { ref, narrow };
+    }, []);
+    return { ref, width };
+};
+
+/**
+ * How the list lays its rows out at a content width: cards, the table without its lower-priority
+ * columns, or the whole table (also before the width is measured).
+ */
+export type BucketListLayout = "cards" | "compact" | "table";
+export const bucketListLayout = (width: number | null): BucketListLayout =>
+    width === null || width >= BUCKET_COMPACT_TABLE_BELOW_PX
+        ? "table"
+        : width < BUCKET_CARD_LAYOUT_BELOW_PX
+        ? "cards"
+        : "compact";
+
+/** `text` with a line-break opportunity after each `/` (a `<wbr>`), and nowhere else. */
+const slashBreaks = (text: string): React.ReactNode[] =>
+    text.split("/").map((segment, index, segments) => (
+        <React.Fragment key={index}>
+            {segment}
+            {index < segments.length - 1 && (
+                <>
+                    /<wbr />
+                </>
+            )}
+        </React.Fragment>
+    ));
+
+/**
+ * A layout or prefix value that may break only after a `/`, never inside a folder name or a
+ * placeholder such as `{assetId}` (a segment longer than the space still breaks rather than widen it).
+ */
+export const PathValue: React.FC<{ value: string }> = ({ value }) => (
+    <span className={`${mono} [overflow-wrap:break-word]`} data-testid="bucket-path-value">
+        {slashBreaks(value)}
+    </span>
+);
+
+/**
+ * The values of the columns a compact table leaves out (Source, Settings, History), under the row's
+ * location, so a narrower table shows every value without scrolling sideways.
+ */
+const CompactDetail: React.FC<{ row: BucketRegistration }> = ({ row }) => {
+    const history = historyLine(row);
+    return (
+        <div className="mt-1.5 space-y-1" data-testid="bucket-compact-detail">
+            <div className={cellSecondary}>{sourceLabel(row)}</div>
+            {(row.isDefault || row.isAccelerated || row.bucketKmsKeyArn) && (
+                <SettingsChips row={row} />
+            )}
+            {history && <div className={cellSecondary}>{history}</div>}
+        </div>
+    );
 };
 
 /** The row's actions menu, or the configuration note, or nothing when the API allows no action. */
@@ -120,25 +174,71 @@ const RowActions: React.FC<{
     );
 };
 
-/** One labelled value of a card. */
+/**
+ * What the table's actions cell needs beyond its row. The column definitions do not depend on it:
+ * `DataTable` renders each cell function as a component, so new definitions remount every cell, and a
+ * reload would take away the row's actions button that a closing dialog has just focused.
+ */
+const RowActionContext = React.createContext<{
+    enabledFeatures: readonly string[];
+    routes: RouteGate;
+    onAction: (id: BucketActionId, bucket: BucketRegistration) => void;
+} | null>(null);
+
+/** The table's actions cell: the row's actions, from the context the table provides. */
+const ActionsCell: React.FC<{ row: BucketRegistration }> = ({ row }) => {
+    const context = React.useContext(RowActionContext);
+    if (!context) return null;
+    return (
+        <RowActions
+            row={row}
+            enabledFeatures={context.enabledFeatures}
+            routes={context.routes}
+            onAction={context.onAction}
+        />
+    );
+};
+
+/**
+ * One labelled value of a card. The label keeps to one line (shortened with an ellipsis, the whole
+ * label as its title), so every value of a card row starts on the same line.
+ */
 const CardValue: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
     <div className="min-w-0">
-        <dt className="text-xs font-medium uppercase tracking-wide text-text-secondary">{label}</dt>
+        <dt
+            title={label}
+            className="truncate text-xs font-medium uppercase tracking-wide text-text-secondary"
+        >
+            {label}
+        </dt>
         <dd className={`m-0 mt-0.5 text-sm text-text-primary ${breakAnywhere}`}>{children}</dd>
     </div>
 );
+
+/** The duplicate note of a row: the location it is a second record of (the bucketId of the registration it duplicates as title). */
+const DuplicateNote: React.FC<{ row: BucketRegistration }> = ({ row }) =>
+    row.duplicateOfBucketId ? (
+        <div
+            className={`${cellSecondary} [overflow-wrap:break-word]`}
+            data-testid="bucket-duplicate"
+            title={row.duplicateOfBucketId}
+        >
+            {slashBreaks(PAGE_TEXT.duplicateOf(locationText(row)))}
+        </div>
+    ) : null;
 
 /**
  * The registrations as cards, for a page too narrow for the table's columns (the Pipelines list
  * look): the location, status and actions on top, then Region, source, layout and fallback
  * database, the settings chips and the history.
  */
-const BucketCards: React.FC<Omit<BucketTableProps, "sortScopeNote">> = ({
+const BucketCards: React.FC<Omit<BucketTableProps, "sortScopeNote"> & { width: number | null }> = ({
     rows,
     readOnly,
     enabledFeatures,
     routes,
     onAction,
+    width,
 }) => (
     <ul aria-label={PAGE_TEXT.cardListLabel} className="m-0 list-none space-y-2 p-0">
         {rows.map((row) => {
@@ -151,17 +251,10 @@ const BucketCards: React.FC<Omit<BucketTableProps, "sortScopeNote">> = ({
                             <div className={`font-medium text-text-primary ${breakAnywhere}`}>
                                 {row.bucketName}
                             </div>
-                            <div className={`${mono} text-text-secondary ${breakAnywhere}`}>
-                                {row.baseAssetsPrefix || "/"}
+                            <div className="text-text-secondary">
+                                <PathValue value={row.baseAssetsPrefix || "/"} />
                             </div>
-                            {row.duplicateOfBucketId && (
-                                <div
-                                    className={`${cellSecondary} ${breakAnywhere}`}
-                                    data-testid="bucket-duplicate"
-                                >
-                                    {PAGE_TEXT.duplicateOf(row.duplicateOfBucketId)}
-                                </div>
-                            )}
+                            <DuplicateNote row={row} />
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
                             <TonePill tone={display.tone} label={display.label} />
@@ -175,13 +268,19 @@ const BucketCards: React.FC<Omit<BucketTableProps, "sortScopeNote">> = ({
                             )}
                         </div>
                     </div>
-                    <dl className="m-0 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <dl
+                        className={`m-0 grid gap-x-4 gap-y-3 ${
+                            (width ?? 0) >= BUCKET_CARD_FOUR_COLUMNS_FROM_PX
+                                ? "grid-cols-4"
+                                : "grid-cols-2"
+                        }`}
+                    >
                         <CardValue label={COLUMN_TEXT.region}>
                             {row.bucketRegion || EMPTY_VALUE}
                         </CardValue>
                         <CardValue label={COLUMN_TEXT.source}>{sourceLabel(row)}</CardValue>
                         <CardValue label={COLUMN_TEXT.layout}>
-                            <span className={mono}>{row.assetLayout || EMPTY_VALUE}</span>
+                            <PathValue value={row.assetLayout || EMPTY_VALUE} />
                         </CardValue>
                         <CardValue label={COLUMN_TEXT.fallbackDatabase()}>
                             {row.defaultSyncDatabaseId || EMPTY_VALUE}
@@ -201,8 +300,9 @@ const BucketCards: React.FC<Omit<BucketTableProps, "sortScopeNote">> = ({
 );
 
 /**
- * The bucket registrations, in the kit's `DataTable` (the Executions table look), or as cards when
- * the page is narrower than `BUCKET_CARD_LAYOUT_BELOW_PX`: the location with its
+ * The bucket registrations, in the kit's `DataTable` (the Executions table look), without the Source,
+ * Settings and History columns (their values in the Bucket cell) below `BUCKET_COMPACT_TABLE_BELOW_PX`
+ * of content width, or as cards below `BUCKET_CARD_LAYOUT_BELOW_PX`: the location with its
  * prefix and duplicate note, Region, source, status pill, layout, fallback database, settings chips,
  * history and the row's actions menu. A row's menu lists only the actions the API's per-row
  * `permissions` allow, each greyed with the route listing's or the row state's reason.
@@ -215,6 +315,9 @@ const BucketTable: React.FC<BucketTableProps> = ({
     onAction,
     sortScopeNote,
 }) => {
+    const { ref, width } = useContentWidth<HTMLDivElement>();
+    const layout = bucketListLayout(width);
+    const compact = layout === "compact";
     const columns = useMemo<ColumnDef<BucketRegistration, any>[]>(() => {
         const definitions: ColumnDef<BucketRegistration, any>[] = [
             {
@@ -226,17 +329,11 @@ const BucketTable: React.FC<BucketTableProps> = ({
                         <div className={`font-medium text-text-primary ${breakAnywhere}`}>
                             {row.bucketName}
                         </div>
-                        <div className={`${mono} text-text-secondary ${breakAnywhere}`}>
-                            {row.baseAssetsPrefix || "/"}
+                        <div className="text-text-secondary">
+                            <PathValue value={row.baseAssetsPrefix || "/"} />
                         </div>
-                        {row.duplicateOfBucketId && (
-                            <div
-                                className={`${cellSecondary} ${breakAnywhere}`}
-                                data-testid="bucket-duplicate"
-                            >
-                                {PAGE_TEXT.duplicateOf(row.duplicateOfBucketId)}
-                            </div>
-                        )}
+                        <DuplicateNote row={row} />
+                        {compact && <CompactDetail row={row} />}
                     </div>
                 ),
             },
@@ -247,12 +344,6 @@ const BucketTable: React.FC<BucketTableProps> = ({
                 cell: ({ row: { original: row } }) => (
                     <span className="whitespace-nowrap">{row.bucketRegion || EMPTY_VALUE}</span>
                 ),
-            },
-            {
-                id: "source",
-                header: COLUMN_TEXT.source,
-                accessorFn: (row) => sourceLabel(row),
-                cell: ({ row: { original: row } }) => sourceLabel(row),
             },
             {
                 id: "status",
@@ -267,10 +358,9 @@ const BucketTable: React.FC<BucketTableProps> = ({
                 id: "assetLayout",
                 header: COLUMN_TEXT.layout,
                 accessorFn: (row) => row.assetLayout ?? "",
+                // Breaks only after its `/`, so the column takes the width of its longer placeholder.
                 cell: ({ row: { original: row } }) => (
-                    <span className={`${mono} whitespace-nowrap`}>
-                        {row.assetLayout || EMPTY_VALUE}
-                    </span>
+                    <PathValue value={row.assetLayout || EMPTY_VALUE} />
                 ),
             },
             {
@@ -283,64 +373,74 @@ const BucketTable: React.FC<BucketTableProps> = ({
                     </span>
                 ),
             },
-            {
-                id: "settings",
-                header: COLUMN_TEXT.settings,
-                enableSorting: false,
-                cell: ({ row: { original: row } }) => <SettingsChips row={row} />,
-            },
-            {
-                id: "history",
-                header: COLUMN_TEXT.history,
-                enableSorting: false,
-                cell: ({ row: { original: row } }) => (
-                    <span className={`${cellSecondary} block min-w-[9rem]`}>
-                        {historyLine(row) || EMPTY_VALUE}
-                    </span>
-                ),
-            },
         ];
+        if (!compact) {
+            // The lower-priority columns; a compact table shows their values in the Bucket cell.
+            definitions.splice(2, 0, {
+                id: "source",
+                header: COLUMN_TEXT.source,
+                accessorFn: (row) => sourceLabel(row),
+                cell: ({ row: { original: row } }) => sourceLabel(row),
+            });
+            definitions.push(
+                {
+                    id: "settings",
+                    header: COLUMN_TEXT.settings,
+                    enableSorting: false,
+                    cell: ({ row: { original: row } }) => <SettingsChips row={row} />,
+                },
+                {
+                    id: "history",
+                    header: COLUMN_TEXT.history,
+                    enableSorting: false,
+                    cell: ({ row: { original: row } }) => (
+                        <span className={`${cellSecondary} block min-w-[9rem]`}>
+                            {historyLine(row) || EMPTY_VALUE}
+                        </span>
+                    ),
+                }
+            );
+        }
         if (!readOnly) {
             definitions.push({
                 id: "actions",
                 header: COLUMN_TEXT.actions,
                 enableSorting: false,
-                cell: ({ row: { original: row } }) => (
-                    <RowActions
-                        row={row}
-                        enabledFeatures={enabledFeatures}
-                        routes={routes}
-                        onAction={onAction}
-                    />
-                ),
+                cell: ({ row: { original: row } }) => <ActionsCell row={row} />,
             });
         }
         return definitions;
-    }, [readOnly, enabledFeatures, routes, onAction]);
+    }, [readOnly, compact]);
 
-    const { ref, narrow } = useNarrowerThan<HTMLDivElement>(BUCKET_CARD_LAYOUT_BELOW_PX);
+    const actionContext = useMemo(
+        () => ({ enabledFeatures, routes, onAction }),
+        [enabledFeatures, routes, onAction]
+    );
     return (
-        <div ref={ref} data-testid="bucket-table" data-layout={narrow ? "cards" : "table"}>
-            {narrow ? (
-                <BucketCards
-                    rows={rows}
-                    readOnly={readOnly}
-                    enabledFeatures={enabledFeatures}
-                    routes={routes}
-                    onAction={onAction}
-                />
-            ) : (
-                <DataTable
-                    columns={columns}
-                    rows={rows}
-                    ariaLabel={PAGE_TEXT.tableLabel}
-                    paginate={false}
-                    filtering={false}
-                    getRowId={(row) => row.bucketId}
-                    sortScopeNote={sortScopeNote}
-                />
-            )}
-        </div>
+        <RowActionContext.Provider value={actionContext}>
+            <div ref={ref} data-testid="bucket-table" data-layout={layout}>
+                {layout === "cards" ? (
+                    <BucketCards
+                        rows={rows}
+                        readOnly={readOnly}
+                        enabledFeatures={enabledFeatures}
+                        routes={routes}
+                        onAction={onAction}
+                        width={width}
+                    />
+                ) : (
+                    <DataTable
+                        columns={columns}
+                        rows={rows}
+                        ariaLabel={PAGE_TEXT.tableLabel}
+                        paginate={false}
+                        filtering={false}
+                        getRowId={(row) => row.bucketId}
+                        sortScopeNote={sortScopeNote}
+                    />
+                )}
+            </div>
+        </RowActionContext.Provider>
     );
 };
 

@@ -212,6 +212,10 @@ const BucketManagementPage: React.FC = () => {
     const filtersActive =
         !!filters.searchText || Object.values(filters.facets).some((value) => !!value);
     const more = !!nextToken;
+    // Only the first load (no rows yet) replaces the list with the loading panel. A reload keeps the
+    // rows on the page, the refresh button showing it is busy, so a dialog that reloads as it closes
+    // can return focus to the row's actions button, and the list does not jump.
+    const firstLoad = loading && rows.length === 0;
 
     const onAction = useCallback((kind: BucketActionId, bucket: BucketRegistration) => {
         setDialog({ kind, bucket });
@@ -223,8 +227,9 @@ const BucketManagementPage: React.FC = () => {
         setDialog(null);
         reload();
     };
-    // A dialog opened from a row's menu returns focus to that row's actions button, or to the search
-    // box once its action took the row off the list.
+    // A dialog opened from a row's menu returns focus to that row's actions button (the list stays on
+    // the page while the dialog's reload runs), or to the search box once its action took the row off
+    // the list.
     const returnFocusTo = () => {
         const search = controlNamed(pageRef.current, PAGE_TEXT.searchLabel);
         if (!dialog) return search;
@@ -298,9 +303,12 @@ const BucketManagementPage: React.FC = () => {
 
             {/* One aligned filter row (the Pipelines and Executions layout): search and refresh on the
                 left, the filter drop-downs and Clear on the right. */}
+            {/* On a phone (below `sm`) the search box and refresh take one full-width row and the
+                filters a second one in two equal halves, so their edges line up. */}
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-wrap">
                     <SearchInput
+                        className="min-w-0 flex-1 sm:w-64 sm:flex-none"
                         value={filters.searchText}
                         onChange={(event) =>
                             setFilters((previous) => ({
@@ -317,13 +325,16 @@ const BucketManagementPage: React.FC = () => {
                         ariaLabel={PAGE_TEXT.refreshLabel}
                     />
                 </div>
-                <div className="flex flex-wrap items-center justify-end gap-2">
+                <div
+                    className="grid w-full grid-cols-2 items-center gap-2 [&>select]:w-full sm:flex sm:w-auto sm:flex-wrap sm:justify-end sm:[&>select]:w-auto"
+                    data-testid="bucket-filters"
+                >
                     <FilterFacets value={filters} onChange={setFilters} facets={FACETS()} />
                     {filtersActive && (
                         <button
                             type="button"
                             onClick={() => setFilters(NO_FILTERS)}
-                            className={linkButton}
+                            className={`${linkButton} col-span-2 justify-self-start`}
                         >
                             {PAGE_TEXT.clearFilters}
                         </button>
@@ -344,7 +355,7 @@ const BucketManagementPage: React.FC = () => {
                 </div>
             )}
 
-            {!loading && !loadError && rows.length > 0 && (
+            {!firstLoad && !loadError && rows.length > 0 && (
                 <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                     <p
                         role="status"
@@ -361,7 +372,7 @@ const BucketManagementPage: React.FC = () => {
                 </div>
             )}
 
-            {loading ? (
+            {firstLoad ? (
                 <StatePanel testId="bucket-loading" status>
                     <span className="inline-flex items-center gap-2">
                         <span

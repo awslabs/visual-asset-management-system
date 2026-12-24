@@ -510,3 +510,132 @@ describe("Register wizard", () => {
         expect(api.registerBucket).toHaveBeenCalledTimes(1);
     });
 });
+
+describe("Register wizard: the step rail and the flow's toasts", () => {
+    afterEach(() => {
+        for (const raise of [
+            mockToast.success,
+            mockToast.info,
+            mockToast.warning,
+            mockToast.error,
+        ]) {
+            raise.mockImplementation(() => undefined);
+        }
+    });
+
+    const goToEnable = async (permissions: Record<string, boolean>, run: boolean) => {
+        api.registerBucket.mockResolvedValue(
+            registerAnswer({ bucket: { ...DISABLED_ROW, status: "pending", permissions } })
+        );
+        const user = userEvent.setup();
+        renderPage();
+        await openWizard(user);
+        await fillDetails(user);
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        await screen.findByTestId("access-policy-panel");
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        const button = await screen.findByTestId("run-validation-button");
+        if (run) {
+            await user.click(button);
+            await screen.findByTestId("validation-state");
+        }
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        await screen.findByRole("heading", { level: 2, name: "Enable" });
+        return user;
+    };
+    const validateStep = () => screen.getByRole("button", { name: /^3 Validate .*go to step 3$/ });
+
+    it("shows Validate as not run, with the step's reason, for a role that may not validate", async () => {
+        await goToEnable(
+            { update: false, validate: false, accessPolicy: true, delete: true },
+            false
+        );
+        const step = validateStep();
+        expect(step).toHaveAccessibleName("3 Validate Not run: go to step 3");
+        expect(step).toHaveAttribute(
+            "aria-description",
+            "Your role does not allow validating buckets."
+        );
+        expect(step).not.toHaveTextContent("\u2713");
+    });
+
+    it("shows Validate as not run when Next passed it without a run", async () => {
+        await goToEnable(ALL_ALLOWED, false);
+        expect(validateStep()).toHaveAccessibleName("3 Validate Not run: go to step 3");
+        expect(validateStep()).toHaveAttribute(
+            "aria-description",
+            "No validation has run for this bucket yet."
+        );
+    });
+
+    it("shows a run that did not pass as Failed, and a passed one as done", async () => {
+        api.validateBucketRegistration.mockResolvedValue([
+            true,
+            { message: "Validation requested", bucketId: DISABLED_ROW.bucketId, runId: "run-1" },
+        ]);
+        const failed = {
+            runId: "run-1",
+            state: "failed",
+            current: true,
+            finishedAt: "2027-01-05T09:02:00Z",
+            checks: [{ check: "cors", result: "fail", reason: "No CORS rule" }],
+        };
+        api.fetchBucketRegistration
+            .mockResolvedValueOnce([true, { ...DISABLED_ROW, validation: null }])
+            .mockResolvedValue([true, { ...DISABLED_ROW, validation: failed }]);
+        const user = await goToEnable(ALL_ALLOWED, true);
+        expect(validateStep()).toHaveAccessibleName("3 Validate Failed: go to step 3");
+
+        api.fetchBucketRegistration.mockResolvedValue([
+            true,
+            { ...DISABLED_ROW, validation: { ...failed, state: "passed", checks: [] } },
+        ]);
+        await user.click(validateStep());
+        await screen.findByRole("heading", { level: 2, name: "Validate" });
+        await user.click(await screen.findByTestId("run-validation-button"));
+        await waitFor(() =>
+            expect(screen.getByTestId("validation-state")).toHaveTextContent("Passed")
+        );
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        await screen.findByRole("heading", { level: 2, name: "Enable" });
+        const done = screen.getByRole("button", { name: "Validate: go to step 3" });
+        expect(done).toHaveTextContent("\u2713");
+        expect(done).not.toHaveAttribute("aria-description");
+    });
+
+    it("replaces the flow's earlier toast with each later one (register, run started, run result)", async () => {
+        let serial = 0;
+        const id = () => `toast-${++serial}`;
+        mockToast.success.mockImplementation(id);
+        mockToast.info.mockImplementation(id);
+        mockToast.warning.mockImplementation(id);
+        mockToast.error.mockImplementation(id);
+        api.validateBucketRegistration.mockResolvedValue([
+            true,
+            { message: "Validation requested", bucketId: DISABLED_ROW.bucketId, runId: "run-1" },
+        ]);
+        api.fetchBucketRegistration
+            .mockResolvedValueOnce([true, { ...DISABLED_ROW, validation: null }])
+            .mockResolvedValue([
+                true,
+                {
+                    ...DISABLED_ROW,
+                    validation: {
+                        runId: "run-1",
+                        state: "passed",
+                        current: true,
+                        finishedAt: "2027-01-05T09:02:00Z",
+                        checks: [],
+                    },
+                },
+            ]);
+        await goToEnable(ALL_ALLOWED, true);
+        expect(mockToast.success).toHaveBeenCalledWith("Bucket registered", expect.anything());
+        expect(mockToast.info).toHaveBeenCalledWith("Validation started", expect.anything());
+        expect(mockToast.success).toHaveBeenCalledWith("Validation passed", expect.anything());
+        // Register was toast-1, the start toast-2, the result toast-3: each later one dismissed the
+        // one before, through the app's toast provider.
+        expect(mockToast.dismiss.mock.calls).toEqual([["toast-1"], ["toast-2"]]);
+        expect(mockToast.dismissAll).not.toHaveBeenCalled();
+    });
+});

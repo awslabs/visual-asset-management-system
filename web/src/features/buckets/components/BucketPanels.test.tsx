@@ -162,3 +162,18 @@ describe("ValidationReport", () => {
         expect(button).toHaveTextContent("Running...");
     });
 });
+
+describe("Access setup steps", () => {
+    it("sets each command of a step in the site's code element, and the rest as text", () => {
+        render(<AccessPolicyDetails policy={accessPolicyOf("scans") as BucketAccessPolicy} />);
+        const steps = screen.getByTestId("bucket-policy-steps");
+        const command = within(steps).getByTestId("step-command");
+        expect(command.tagName).toBe("CODE");
+        expect(command).toHaveTextContent("aws s3api get-bucket-policy --bucket scans");
+        expect(steps).toHaveTextContent(
+            "Read the bucket policy: aws s3api get-bucket-policy --bucket scans"
+        );
+        // A step without a command has no code element.
+        expect(within(screen.getByTestId("cors-steps")).queryByTestId("step-command")).toBeNull();
+    });
+});

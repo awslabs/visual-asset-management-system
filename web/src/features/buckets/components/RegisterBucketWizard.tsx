@@ -12,7 +12,7 @@ import Callout from "../../orchestration/components/Callout";
 import CollapsibleSection from "../../orchestration/components/CollapsibleSection";
 import Stepper from "../../orchestration/components/Stepper";
 import { btnPrimary, btnSecondary } from "../../orchestration/components/controlStyles";
-import { toastErrorMessage, useToast } from "../../orchestration/components/ToastProvider";
+import { toastErrorMessage } from "../../orchestration/components/ToastProvider";
 import {
     BUCKET_MANAGEMENT_TITLE,
     BUCKETS_ROUTE,
@@ -20,6 +20,8 @@ import {
     LAYOUT_ASSET,
     LAYOUT_DATABASE_ASSET,
     LAYOUT_DEFAULT_CHOICE,
+    RUN_STATE_DISPLAY,
+    RUN_STATE_PASSED,
     STATUS_ACTIVE,
     STATUS_PENDING,
     TOAST_TEXT,
@@ -45,6 +47,7 @@ import {
     wizardActionReason,
 } from "../bucketRegistrations";
 import { useValidationRun } from "../useValidationRun";
+import { ToastFlow, useToastFlow } from "../useToastFlow";
 import { AccessPolicyPanel } from "./AccessPolicyPanel";
 import BucketSettingsFields from "./BucketSettingsFields";
 import { ActionButton, describedBy, Field, SummaryItem, TonePill } from "./BucketParts";
@@ -344,16 +347,25 @@ const RegisteredSummary: React.FC<{ registered: BucketRegistration; revived: boo
     );
 };
 
-const ValidateStep: React.FC<{ bucket: BucketRegistration; routes: RouteGate }> = ({
-    bucket,
-    routes,
-}) => {
+const ValidateStep: React.FC<{
+    bucket: BucketRegistration;
+    routes: RouteGate;
+    toastFlow: ToastFlow;
+    /** Told the state of the registration's latest run as the API answers it (null: none ran). */
+    onValidationState: (state: string | null) => void;
+}> = ({ bucket, routes, toastFlow, onValidationState }) => {
     const run = useValidationRun(bucket.bucketId);
+    const state = run.validation?.state ?? null;
+    const answered = !!run.bucket;
+    useEffect(() => {
+        if (answered) onValidationState(state);
+    }, [answered, state, onValidationState]);
     return (
         <ValidationReport
             run={run}
             location={locationText(bucket)}
             runDisabledReason={wizardActionReason("validate", bucket, routes)}
+            toastFlow={toastFlow}
         />
     );
 };
@@ -370,7 +382,9 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
     onLeftPending,
     onFinished,
 }) => {
-    const toast = useToast();
+    // One toast at a time for the whole flow: each later toast (validation started, its result,
+    // enabled) replaces the earlier one, so the step stays in view on a phone.
+    const toast = useToastFlow();
     const [step, setStep] = useState<StepId>("details");
     // The Regions the deployment allows, from the secure config; the deployment Region is preselected.
     const regions = allowedBucketRegions(useRuntimeConfig());
@@ -385,6 +399,9 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
     const [busy, setBusy] = useState(false);
     const [registerError, setRegisterError] = useState<string | null>(null);
     const [enableError, setEnableError] = useState<string | null>(null);
+    // The state of the registration's latest validation run as the Validate step last read it (null:
+    // none ran). The rail shows Validate as done only for a passed run.
+    const [validationState, setValidationState] = useState<string | null>(null);
     const headingRef = useRef<HTMLHeadingElement>(null);
     const firstStep = useRef(true);
 
@@ -438,6 +455,7 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
         registeredRef.current = bucket;
         setRegistered(bucket);
         setRevived(wasRevived);
+        setValidationState(bucket.validation?.state ?? null);
         setAccessPolicy((result[1]?.accessPolicy as BucketAccessPolicy | undefined) ?? null);
         toast.success(wasRevived ? TOAST_TEXT.revived : TOAST_TEXT.registered, {
             description: TOAST_TEXT.about(locationText(bucket), result[1]?.message),
@@ -524,7 +542,12 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
         content = (
             <>
                 {heading(WIZARD_TEXT.stepValidate, VALIDATION_TEXT.stepDescription)}
-                <ValidateStep bucket={registered} routes={routes} />
+                <ValidateStep
+                    bucket={registered}
+                    routes={routes}
+                    toastFlow={toast}
+                    onValidationState={setValidationState}
+                />
             </>
         );
     } else {
@@ -551,6 +574,24 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
     }
 
     const isLast = index === STEPS.length - 1;
+    // Passed without a passed run (a role that may not validate, Next without running, a run that
+    // failed or is still going): the rail says so, with the reason the Validate step gives when none
+    // ran, instead of a check mark.
+    const validateResult =
+        validationState === RUN_STATE_PASSED
+            ? null
+            : validationState
+            ? { status: RUN_STATE_DISPLAY[validationState]?.label ?? validationState }
+            : {
+                  status: WIZARD_TEXT.validateNotRun,
+                  reason:
+                      wizardActionReason("validate", registered, routes) ?? VALIDATION_TEXT.none,
+              };
+    const railSteps = STEPS.map((candidate) =>
+        candidate.id === "validate" && registered && validateResult
+            ? { ...candidate, incomplete: validateResult }
+            : candidate
+    );
     return (
         <div className="space-y-6" data-testid="register-bucket-wizard">
             <div className="space-y-2">
@@ -563,7 +604,7 @@ const RegisterBucketWizard: React.FC<RegisterBucketWizardProps> = ({
                 <h1 className="text-text-primary">{WIZARD_TEXT.title}</h1>
             </div>
             <Stepper
-                steps={STEPS}
+                steps={railSteps}
                 current={step}
                 busy={busy}
                 onJumpTo={(id) => go(id as StepId)}

@@ -13,6 +13,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { BusyButton } from "../../orchestration/components/BusyControls";
 import { DisabledReasonButton } from "../../orchestration/components/DisabledReason";
 import { BucketTone, COPIED_NOTICE_MS, POLICY_TEXT } from "../constants";
+import { stepSegments } from "../bucketRegistrations";
 import {
     btnSmall,
     codeBlock,
@@ -192,7 +193,19 @@ export const StepList: React.FC<{ steps?: string[]; testId: string }> = ({ steps
             className="list-decimal space-y-1 pl-5 text-sm text-text-primary [overflow-wrap:anywhere]"
         >
             {steps.map((step) => (
-                <li key={step}>{step}</li>
+                <li key={step}>
+                    {/* A command in the step (the API words the step around it) is set in the site's
+                        code element, as the help texts set commands and values (`<code>`). */}
+                    {stepSegments(step).map((segment, index) =>
+                        segment.command ? (
+                            <code key={index} data-testid="step-command">
+                                {segment.text}
+                            </code>
+                        ) : (
+                            <React.Fragment key={index}>{segment.text}</React.Fragment>
+                        )
+                    )}
+                </li>
             ))}
         </ol>
     ) : null;

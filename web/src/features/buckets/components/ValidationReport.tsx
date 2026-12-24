@@ -7,7 +7,6 @@ import React from "react";
 import Callout from "../../orchestration/components/Callout";
 import RefreshButton from "../../orchestration/components/RefreshButton";
 import { btnPrimary, btnSecondary } from "../../orchestration/components/controlStyles";
-import { useToast } from "../../orchestration/components/ToastProvider";
 import {
     CHECK_RESULT_FAIL,
     EMPTY_VALUE,
@@ -19,6 +18,7 @@ import {
 } from "../constants";
 import { checkLabel, checkResultDisplay, dateOnly, timeOnly } from "../bucketRegistrations";
 import { ValidationRunOutcome, ValidationRunState } from "../useValidationRun";
+import { ToastFlow, useToastFlow } from "../useToastFlow";
 import { ActionButton, TonePill } from "./BucketParts";
 import { breakAnywhere, card, sectionTitle } from "./bucketStyles";
 
@@ -36,21 +36,29 @@ export interface ValidationReportProps {
     runDisabledReason?: string;
     /** The run button's emphasis: primary where it is the surface's main action (the dialog). */
     emphasis?: "primary" | "secondary";
+    /**
+     * The toast flow the run's toasts belong to (the wizard's, so a run's toast replaces the register
+     * toast); without it the report keeps a flow of its own, so a run's result replaces its start.
+     */
+    toastFlow?: ToastFlow;
 }
 
 /**
  * The validation report of one registration: the latest run's state and its checks, each with the
  * result and the fixed reason the API gives, and the button that starts a run. The page reads the
  * report from the API only; it judges no check itself. Starting a run, a refusal and the end of a
- * run this page started are confirmed with a toast; the report itself shows the result in place.
+ * run this page started are confirmed with a toast, each replacing the flow's earlier one; the report
+ * itself shows the result in place.
  */
 const ValidationReport: React.FC<ValidationReportProps> = ({
     run,
     location,
     runDisabledReason,
     emphasis = "secondary",
+    toastFlow,
 }) => {
-    const toast = useToast();
+    const ownFlow = useToastFlow();
+    const toast = toastFlow ?? ownFlow;
     const { validation, polling, starting, error, note } = run;
     const busy = polling || starting;
     const state = validation ? RUN_STATE_DISPLAY[validation.state] : undefined;

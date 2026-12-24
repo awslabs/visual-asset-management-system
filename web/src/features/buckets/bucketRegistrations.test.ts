@@ -28,6 +28,7 @@ import {
     registerBody,
     RouteGate,
     rowActionStates,
+    stepSegments,
     runFinished,
     runReplaced,
     settingsOf,
@@ -365,5 +366,47 @@ describe("edit request body", () => {
         expect(
             changedSettings(before, { ...before, bucketKmsKeyArn: "", tagSyncedObjects: false })
         ).toEqual({ bucketKmsKeyArn: "", tagSyncedObjects: false });
+    });
+});
+
+describe("stepSegments", () => {
+    const KEY = "arn:aws:kms:us-east-1:111122223333:key/0a1b2c3d-1111-4222-8333-444455556666";
+    // The step texts the API words (backend common/bucketAccessPolicy.py), filled in.
+    const STEPS: [string, string[]][] = [
+        [
+            "Read the bucket's current notification configuration: aws s3api get-bucket-notification-configuration --bucket team-data --expected-bucket-owner 111122223333 > notification.json",
+            [
+                "aws s3api get-bucket-notification-configuration --bucket team-data --expected-bucket-owner 111122223333 > notification.json",
+            ],
+        ],
+        [
+            "Write it back: aws s3api put-bucket-notification-configuration --bucket team-data --expected-bucket-owner 111122223333 --notification-configuration file://notification.json. The call replaces the whole notification configuration, so a file without the existing entries removes them.",
+            [
+                "aws s3api put-bucket-notification-configuration --bucket team-data --expected-bucket-owner 111122223333 --notification-configuration file://notification.json",
+            ],
+        ],
+        [
+            "Read the bucket's CORS rules: aws s3api get-bucket-cors --bucket team-data --expected-bucket-owner 111122223333 (NoSuchCORSConfiguration means there are none).",
+            ["aws s3api get-bucket-cors --bucket team-data --expected-bucket-owner 111122223333"],
+        ],
+        [
+            "Write it back: aws s3api put-bucket-policy --bucket team-data --expected-bucket-owner 111122223333 --policy file://policy.json",
+            [
+                "aws s3api put-bucket-policy --bucket team-data --expected-bucket-owner 111122223333 --policy file://policy.json",
+            ],
+        ],
+        [
+            `Read the key policy: aws kms get-key-policy --key-id ${KEY} --policy-name default --region us-east-1`,
+            [`aws kms get-key-policy --key-id ${KEY} --policy-name default --region us-east-1`],
+        ],
+        ["Add the rule below to the CORSRules list and keep the rules it already holds.", []],
+    ];
+
+    it.each(STEPS)("sets the command of %s as code and keeps every word", (step, commands) => {
+        const segments = stepSegments(step);
+        expect(segments.map((segment) => segment.text).join("")).toBe(step);
+        expect(
+            segments.filter((segment) => segment.command).map((segment) => segment.text)
+        ).toEqual(commands);
     });
 });
