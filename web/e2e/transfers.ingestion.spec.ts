@@ -114,7 +114,11 @@ test.describe("Asset Ingestion with upload sessions", () => {
         await ingest(page, scratch.databaseId, name, { name: "cancel.bin", content: "cancel me" });
         await expect.poll(() => state.held, { timeout: 90_000 }).toBeGreaterThan(0);
         await openPanel(page);
-        await row(page).getByRole("button", { name: "Cancel" }).click();
+        // Cancel is an item of the row's "More actions" menu (a row shows at most two icon buttons).
+        await row(page)
+            .getByRole("button", { name: /^More actions for / })
+            .click();
+        await page.getByRole("menuitem", { name: "Cancel" }).click();
         await expect(row(page, "cancelled")).toBeVisible({ timeout: 60_000 });
         const asset = await findAsset(scratch.api, scratch.databaseId, name);
         await gotoFresh(
