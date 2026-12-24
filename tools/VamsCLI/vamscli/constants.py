@@ -339,7 +339,8 @@ MAX_UPLOADS_PER_USER_PER_MINUTE = 20  # Rate limit for upload initialization
 # Download Configuration
 DEFAULT_PARALLEL_DOWNLOADS = 5
 DEFAULT_DOWNLOAD_RETRY_ATTEMPTS = 3
-DEFAULT_DOWNLOAD_TIMEOUT = 300  # 5 minutes per file
+DEFAULT_DOWNLOAD_TIMEOUT = 300  # seconds a download may go without receiving data (a read timeout; there is no total limit)
+DEFAULT_DOWNLOAD_CONNECT_TIMEOUT = 30  # seconds to open a download connection
 MAX_DOWNLOAD_KEYS_PER_REQUEST = 1500  # Backend cap per bulk presigned-URL request
 
 # Asset Export Configuration. Both pairs mirror the backend request model

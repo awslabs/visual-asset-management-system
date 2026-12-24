@@ -27,7 +27,7 @@ from ..utils.exceptions import (
     AssetNotDistributableError, DownloadTreeError, APIError
 )
 from ..utils.download_manager import (
-    DownloadManager, DownloadFileInfo, DownloadProgress, StreamingDownloadProgress,
+    DownloadManager, DownloadFileInfo, DownloadProgress, StreamingDownloadProgress, asset_relative_key,
     FileTreeBuilder, AssetTreeTraverser, format_file_size, format_duration,
     parse_remote_timestamp, generate_presigned_urls, confined_local_path, confined_local_paths,
     DOWNLOAD_PATH_OUTSIDE_TARGET_REASON, check_no_file_folder_collision, quoted_name,
@@ -1284,7 +1284,11 @@ def history(ctx: click.Context, database: str, asset: str, page_size: int,
 @click.option('--retry-attempts', type=int, default=DEFAULT_DOWNLOAD_RETRY_ATTEMPTS,
               help=f'Retry attempts per file (default: {DEFAULT_DOWNLOAD_RETRY_ATTEMPTS})')
 @click.option('--timeout', type=int, default=DEFAULT_DOWNLOAD_TIMEOUT,
-              help=f'Download timeout per file in seconds (default: {DEFAULT_DOWNLOAD_TIMEOUT})')
+              help=f'Seconds a download may go without receiving data before it fails and is retried; '
+                   f'there is no limit on the total time (default: {DEFAULT_DOWNLOAD_TIMEOUT})')
+@click.option('--resume', is_flag=True,
+              help='Keep a partial file and continue it on the next run (HTTP Range, pinned to the same file '
+                   'version with If-Match). A file that changed in VAMS starts over, and the result says so')
 @click.option('--json-input', help='JSON input with all parameters')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.option('--hide-progress', is_flag=True, help='Hide download progress display')
@@ -1296,7 +1300,7 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
             asset_version_id: Optional[str], asset_version_alias: Optional[str],
             version_id: Optional[str],
             asset_link_children_tree_depth: Optional[int],
-            shareable_links_only: bool, parallel_downloads: int, retry_attempts: int, timeout: int,
+            shareable_links_only: bool, parallel_downloads: int, retry_attempts: int, timeout: int, resume: bool,
             json_input: Optional[str], json_output: bool, hide_progress: bool):
     """
     Download files from an asset.
@@ -1318,6 +1322,9 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
 
         # Download entire asset recursively (--file-key defaults to /)
         vamscli assets download /local/path -d my-db -a my-asset --recursive
+
+        # Continue an interrupted download of a large file
+        vamscli assets download /local/path -d my-db -a my-asset --file-key "/big.bin" --resume
 
         # Download specific file
         vamscli assets download /local/path -d my-db -a my-asset --file-key "/model.gltf"
@@ -1375,6 +1382,7 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
         parallel_downloads = json_data.get('parallel_downloads', parallel_downloads)
         retry_attempts = json_data.get('retry_attempts', retry_attempts)
         timeout = json_data.get('timeout', timeout)
+        resume = json_data.get('resume', resume)
         hide_progress = json_data.get('hide_progress', hide_progress)
         
         # Suppress progress display in JSON mode
@@ -1615,13 +1623,13 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                                     f"Skipping file {relative_path} from asset {asset_id}: {refusal}",
                                     json_output)
                                 unavailable_downloads.append({
-                                    'relative_key': f"{asset_id}/{relative_path}", 'error': refusal})
+                                    'relative_key': asset_relative_key(asset_id, relative_path), 'error': refusal})
                                 continue
 
                             try:
                                 download_response = api_client.download_asset_file(asset_db, asset_id, relative_path)
                                 files_to_download.append(DownloadFileInfo(
-                                    relative_key=f"{asset_id}/{relative_path}",
+                                    relative_key=asset_relative_key(asset_id, relative_path),
                                     local_path=file_local_path,
                                     download_url=download_response.get('downloadUrl'),
                                     file_size=file_item.get('size'),
@@ -1699,7 +1707,7 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
 
                                 async with DownloadManager(
                                     api_client, max_parallel=parallel_downloads,
-                                    max_retries=retry_attempts, timeout=timeout,
+                                    max_retries=retry_attempts, timeout=timeout, resume=resume,
                                     progress_callback=progress_callback
                                 ) as manager:
                                     producer = asyncio.create_task(_produce())
@@ -1853,7 +1861,7 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
 
                         async with DownloadManager(
                             api_client, max_parallel=parallel_downloads,
-                            max_retries=retry_attempts, timeout=timeout,
+                            max_retries=retry_attempts, timeout=timeout, resume=resume,
                             progress_callback=progress_callback_all
                         ) as manager:
                             producer = asyncio.create_task(_produce())
@@ -1962,6 +1970,7 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                             max_parallel=parallel_downloads,
                             max_retries=retry_attempts,
                             timeout=timeout,
+                            resume=resume,
                             progress_callback=progress_callback
                         ) as manager:
                             return await manager.download_files(files_to_download)
@@ -2048,6 +2057,10 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                     lines.append(f"Successful: {data.get('successful_files', 0)}")
                     lines.append(f"Failed: {data.get('failed_files', 0)}")
                     lines.append(f"Verified: {data.get('verified_files', 0)}")
+                    if data.get('resumed_files'):
+                        lines.append(f"Resumed from a partial file: {data['resumed_files']}")
+                    for restarted in data.get('restarted_files') or []:
+                        lines.append(f"Started over: {restarted['relative_key']} ({restarted['reason']})")
                     
                     if data.get('verification_failures'):
                         lines.append(f"\nVerification failures: {len(data['verification_failures'])}")

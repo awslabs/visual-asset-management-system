@@ -97,26 +97,27 @@ Pull asset file changes down to a local directory. New remote files are download
 vamscli sync file pull [LOCAL_DIRECTORY] [OPTIONS]
 ```
 
-| Option                 | Type    | Required | Description                                                                            |
-| ---------------------- | ------- | -------- | -------------------------------------------------------------------------------------- |
-| `LOCAL_DIRECTORY`      | PATH    | Yes      | Local directory to sync into (may also be supplied via `--json-input`)                 |
-| `-d`, `--database`     | TEXT    | Yes      | Database ID                                                                            |
-| `-a`, `--asset`        | TEXT    | Yes      | Asset ID                                                                               |
-| `--asset-location`     | TEXT    | No       | Asset directory to sync against (default: `/`, the whole asset)                        |
-| `--dryrun`             | FLAG    | No       | Report what would change without transferring or deleting anything                     |
-| `--allow-modify`       | FLAG    | No       | Download files that exist locally but differ in VAMS (default: only add missing files) |
-| `--allow-delete`       | FLAG    | No       | Delete local files that no longer exist in VAMS (requires `--confirm`)                 |
-| `--confirm`            | FLAG    | No       | Confirm deletion of local files                                                        |
-| `--size-only`          | FLAG    | No       | Compare files by size only, ignoring modified timestamps                               |
-| `--conflict-check`     | FLAG    | No       | Check changed files against remote revision history and skip conflicting downloads     |
-| `--ignore-file`        | PATH    | No       | Ignore-pattern file to use instead of `.vamsignore` in the sync directory              |
-| `--no-ignore`          | FLAG    | No       | Disable ignore-pattern processing entirely                                             |
-| `--parallel-downloads` | INTEGER | No       | Maximum parallel downloads (default: 5)                                                |
-| `--retry-attempts`     | INTEGER | No       | Retry attempts per file (default: 3)                                                   |
-| `--timeout`            | INTEGER | No       | Download timeout per file in seconds (default: 300)                                    |
-| `--hide-progress`      | FLAG    | No       | Hide the download progress display                                                     |
-| `--json-input`         | TEXT    | No       | JSON parameters as a string or `@file` path; overrides matching command-line options   |
-| `--json-output`        | FLAG    | No       | Output raw JSON response (implies `--hide-progress`)                                   |
+| Option                 | Type    | Required | Description                                                                                                                                                                                            |
+| ---------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LOCAL_DIRECTORY`      | PATH    | Yes      | Local directory to sync into (may also be supplied via `--json-input`)                                                                                                                                 |
+| `-d`, `--database`     | TEXT    | Yes      | Database ID                                                                                                                                                                                            |
+| `-a`, `--asset`        | TEXT    | Yes      | Asset ID                                                                                                                                                                                               |
+| `--asset-location`     | TEXT    | No       | Asset directory to sync against (default: `/`, the whole asset)                                                                                                                                        |
+| `--dryrun`             | FLAG    | No       | Report what would change without transferring or deleting anything                                                                                                                                     |
+| `--allow-modify`       | FLAG    | No       | Download files that exist locally but differ in VAMS (default: only add missing files)                                                                                                                 |
+| `--allow-delete`       | FLAG    | No       | Delete local files that no longer exist in VAMS (requires `--confirm`)                                                                                                                                 |
+| `--confirm`            | FLAG    | No       | Confirm deletion of local files                                                                                                                                                                        |
+| `--size-only`          | FLAG    | No       | Compare files by size only, ignoring modified timestamps                                                                                                                                               |
+| `--conflict-check`     | FLAG    | No       | Check changed files against remote revision history and skip conflicting downloads                                                                                                                     |
+| `--ignore-file`        | PATH    | No       | Ignore-pattern file to use instead of `.vamsignore` in the sync directory                                                                                                                              |
+| `--no-ignore`          | FLAG    | No       | Disable ignore-pattern processing entirely                                                                                                                                                             |
+| `--parallel-downloads` | INTEGER | No       | Maximum parallel downloads (default: 5)                                                                                                                                                                |
+| `--retry-attempts`     | INTEGER | No       | Retry attempts per file (default: 3)                                                                                                                                                                   |
+| `--timeout`            | INTEGER | No       | Seconds a download may go without receiving data before it fails and is retried (default: 300). There is no limit on the total time.                                                                   |
+| `--resume`             | FLAG    | No       | Keep partial files and continue them on the next run with a `Range` request and `If-Match` on the saved ETag. A file that changed in VAMS starts over and the result lists it under `restarted_files`. |
+| `--hide-progress`      | FLAG    | No       | Hide the download progress display                                                                                                                                                                     |
+| `--json-input`         | TEXT    | No       | JSON parameters as a string or `@file` path; overrides matching command-line options                                                                                                                   |
+| `--json-output`        | FLAG    | No       | Output raw JSON response (implies `--hide-progress`)                                                                                                                                                   |
 
 ```bash
 # Preview what a pull would change

@@ -539,7 +539,9 @@ def push(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
 @click.option('--retry-attempts', type=int, default=DEFAULT_DOWNLOAD_RETRY_ATTEMPTS,
               help=f'Retry attempts per file (default: {DEFAULT_DOWNLOAD_RETRY_ATTEMPTS})')
 @click.option('--timeout', type=int, default=DEFAULT_DOWNLOAD_TIMEOUT,
-              help=f'Download timeout per file in seconds (default: {DEFAULT_DOWNLOAD_TIMEOUT})')
+              help=f'Seconds a download may go without receiving data before it fails and is retried; no limit on the total time (default: {DEFAULT_DOWNLOAD_TIMEOUT})')
+@click.option('--resume', is_flag=True,
+              help='Keep partial files and continue them on the next run (Range + If-Match); a file that changed in VAMS starts over')
 @click.option('--json-input',
               help='JSON input with all parameters (file path with @ prefix or JSON string)')
 @click.option('--json-output', is_flag=True,
@@ -550,7 +552,7 @@ def push(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
 @requires_setup_and_auth
 def pull(ctx: click.Context, local_directory, database_id, asset_id, asset_location,
          dryrun, allow_modify, allow_delete, confirm, size_only, conflict_check,
-         ignore_file, no_ignore, parallel_downloads, retry_attempts, timeout,
+         ignore_file, no_ignore, parallel_downloads, retry_attempts, timeout, resume,
          json_input, json_output, hide_progress):
     """
     Pull asset file changes down to a local directory.
@@ -581,18 +583,18 @@ def pull(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
                 'conflict_check': conflict_check, 'ignore_file': ignore_file,
                 'no_ignore': no_ignore, 'parallel_downloads': parallel_downloads,
                 'retry_attempts': retry_attempts, 'timeout': timeout,
-                'hide_progress': hide_progress,
+                'resume': resume, 'hide_progress': hide_progress,
             })
             (local_directory, database_id, asset_id, asset_location, dryrun,
              allow_modify, allow_delete, confirm, size_only, conflict_check,
              ignore_file, no_ignore, parallel_downloads, retry_attempts, timeout,
-             hide_progress) = (
+             resume, hide_progress) = (
                 values['local_directory'], values['database_id'], values['asset_id'],
                 values['asset_location'], values['dryrun'], values['allow_modify'],
                 values['allow_delete'], values['confirm'], values['size_only'],
                 values['conflict_check'], values['ignore_file'], values['no_ignore'],
                 values['parallel_downloads'], values['retry_attempts'], values['timeout'],
-                values['hide_progress'])
+                values['resume'], values['hide_progress'])
 
         if json_output:
             hide_progress = True
@@ -728,7 +730,7 @@ def pull(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
 
                 async with DownloadManager(
                     api_client, max_parallel=parallel_downloads,
-                    max_retries=retry_attempts, timeout=timeout,
+                    max_retries=retry_attempts, timeout=timeout, resume=resume,
                     progress_callback=progress_display.update
                 ) as manager:
                     producer = asyncio.create_task(_produce())
