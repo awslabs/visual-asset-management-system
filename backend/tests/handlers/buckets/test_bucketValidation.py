@@ -532,6 +532,8 @@ class TestLayoutAndOrder:
         assert "put_object" in s3.ops() and canary.calls
         # The prefix itself is not listed: the stored layout applies to the files VAMS wrote.
         listings = [kwargs for op, kwargs in s3.calls if op == "list_object_versions"]
+        # The test object's and the canary key's own listings (their removal) ran, and nothing else.
+        assert listings
         assert all(kwargs["Prefix"] in (PROBE_KEY, CANARY_KEY) for kwargs in listings)
 
     @pytest.mark.parametrize("attributes", [{"status": "pending"}, {"status": "disabled"},
