@@ -218,7 +218,7 @@ vamscli bucket enable -b a1b2c3d4-e5f6-7890-abcd-ef1234567890
 
 ## bucket disable
 
-Turn a run-time registration off (`status` `disabled`). VAMS stops using the bucket; its databases and assets answer as disconnected until it is enabled again. Nothing in Amazon S3 changes, and the bucket policy stays until an administrator removes it. Files written to the bucket while the registration is disabled are not added to VAMS and stay in the bucket; enabling it again does not add them. The command prints that note after the registration.
+Turn a run-time registration off (`status` `disabled`). VAMS stops using the bucket; its databases and assets answer as disconnected until it is enabled again. Nothing in Amazon S3 changes, and the bucket policy stays until an administrator removes it. Files written to the bucket while the registration is disabled are not added to VAMS and stay in the bucket; enabling it again does not add them. A file written into an existing asset's folder shows in that asset's file list once the registration is enabled again, because the file list reads the bucket, but it has no metadata and no search entry and starts no workflow. The command prints that note after the registration.
 
 ```bash
 vamscli bucket disable [OPTIONS]

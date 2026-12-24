@@ -282,7 +282,9 @@ class TestLifecycleAgainstTheFakeApi:
         assert result.exit_code == 0
         # Disable says what happens to files written while the registration is disabled.
         assert ("Files written to the bucket while the registration is disabled are not added to VAMS and stay "
-                "in the bucket; enabling it again does not add them.") in result.output
+                "in the bucket; enabling it again does not add them. A file written into an existing asset's "
+                "folder shows in that asset's file list once the registration is enabled again, without "
+                "metadata or a search entry.") in result.output
         result = _invoke(cli_runner, "delete", "-b", bucket_id, "--confirm")
         assert result.exit_code == 0, result.output
         assert "Disconnected: the registration was active" in result.output

@@ -488,7 +488,7 @@ describe("Row action dialogs", () => {
         await screen.findByText("renders");
         const dialog = await chooseAction(user, "renders/out/", "Disable");
         expect(within(dialog).getByTestId("disable-bucket-files-note")).toHaveTextContent(
-            "Files written to the bucket while it is disabled are not added to VAMS and stay in the bucket; enabling it again does not add them."
+            "Files written to the bucket while it is disabled are not added to VAMS and stay in the bucket; enabling it again does not add them. A file written into an existing asset's folder shows in that asset's file list once the bucket is enabled again, without metadata or a search entry."
         );
         await user.click(within(dialog).getByTestId("confirm-disable-bucket-button"));
         expect(await within(dialog).findByTestId("disable-bucket-error")).toHaveTextContent(

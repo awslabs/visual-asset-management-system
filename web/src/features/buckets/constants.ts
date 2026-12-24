@@ -318,7 +318,7 @@ export const DIALOG_TEXT = {
     disableBody: () =>
         `VAMS stops using the bucket: its ${Synonyms.assets} cannot read or write files, and no ${Synonyms.database} can be put on it until it is enabled again. The bucket's access for VAMS stays until you remove the bucket policy statements.`,
     disableFilesNote:
-        "Files written to the bucket while it is disabled are not added to VAMS and stay in the bucket; enabling it again does not add them.",
+        "Files written to the bucket while it is disabled are not added to VAMS and stay in the bucket; enabling it again does not add them. A file written into an existing asset's folder shows in that asset's file list once the bucket is enabled again, without metadata or a search entry.",
     disable: "Disable",
     disabling: "Disabling...",
     enableTitle: (location: string) => `Enable ${location}`,

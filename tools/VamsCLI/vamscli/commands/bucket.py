@@ -347,7 +347,9 @@ def update(ctx: click.Context, bucket_id: str, default_sync_database_id: Optiona
 # What `bucket disable` says about the files written while a registration is disabled (the run-time ingest drops
 # their events and counts them under the reason `disabled`; enabling again does not add them).
 DISABLED_FILES_NOTE = ("Files written to the bucket while the registration is disabled are not added to VAMS "
-                       "and stay in the bucket; enabling it again does not add them.")
+                       "and stay in the bucket; enabling it again does not add them. A file written into an "
+                       "existing asset's folder shows in that asset's file list once the registration is "
+                       "enabled again, without metadata or a search entry.")
 
 
 def _disabled_result(data: Dict[str, Any]) -> str:
@@ -407,7 +409,10 @@ def disable(ctx: click.Context, bucket_id: str, json_output: bool):
     VAMS stops using the bucket: its databases and assets answer as
     disconnected until it is enabled again. Nothing in Amazon S3 changes.
     Files written to the bucket while it is disabled are not added to VAMS
-    and stay in the bucket; enabling it again does not add them.
+    and stay in the bucket; enabling it again does not add them. A file
+    written into an existing asset's folder shows in that asset's file list
+    once the registration is enabled again, without metadata or a search
+    entry.
 
     Examples:
         vamscli bucket disable -b a1b2c3d4-e5f6-7890-abcd-ef1234567890
