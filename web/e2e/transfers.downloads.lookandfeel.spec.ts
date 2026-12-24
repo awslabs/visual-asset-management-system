@@ -321,4 +321,61 @@ test.describe("Download rows function", () => {
         await expect(page.getByTestId("download-row")).toHaveCount(30);
         await expectNoHorizontalOverflow(page);
     });
+
+    test("a plain browser download (Safari, Firefox, no-Range bucket) is listed and says it cannot resume", async ({
+        page,
+    }) => {
+        await open(page, "light");
+        await page.evaluate(() => {
+            const h = (window as any).__harness;
+            h.clearDownloads();
+            h.startPlainDownload("scene/plain-capture.laz");
+            h.setOpen(true);
+        });
+        const row = downloadRow(page, "succeeded");
+        await expect(row).toBeVisible();
+        await expect(row).toContainText("scene/plain-capture.laz");
+        await expect(row.getByTestId("download-handoff")).toContainText(
+            /browser.*download list.*cannot pick up/s
+        );
+        // The browser owns the file: no progress bar, no Pause, no Cancel.
+        await expect(row.getByRole("progressbar")).toHaveCount(0);
+        await expect(row.getByRole("button", { name: "Pause" })).toHaveCount(0);
+        await expect(row.getByRole("button", { name: /Cancel/ })).toHaveCount(0);
+        // The Transfers button shows for this download alone.
+        await expect(page.getByRole("button", { name: /^Transfers/ })).toBeVisible();
+
+        // Retry starts the plain download again: a new link is requested and the row is replaced.
+        await row.getByRole("button", { name: "Retry" }).click();
+        await expect
+            .poll(() => page.evaluate(() => (window as any).__harness.downloadRetries.length))
+            .toBe(1);
+        await expect(page.getByTestId("download-row")).toHaveCount(1);
+
+        await downloadRow(page, "succeeded").getByRole("button", { name: "Dismiss" }).click();
+        await expect(page.getByTestId("download-row")).toHaveCount(0);
+    });
+
+    test("a streaming download, a plain download and a Download Folder fallback each get a row", async ({
+        page,
+    }) => {
+        await open(page, "light");
+        await page.evaluate(async () => {
+            const h = (window as any).__harness;
+            h.clearDownloads();
+            // Streaming (Chrome, Edge)
+            const streamed = await h.beginDownload("scene/streamed.laz");
+            await h.downloadStep(streamed, "start");
+            // Download Folder file on a bucket without Range: a whole-file item that cannot resume
+            const folderFile = await h.beginDownload("scene/folder-file.laz");
+            await h.downloadStep(folderFile, "start");
+            await h.downloadStep(folderFile, "notResumable");
+            // Download File without the File System Access API
+            h.startPlainDownload("scene/plain.laz");
+            h.setOpen(true);
+        });
+        await expect(page.getByTestId("download-row")).toHaveCount(3);
+        await expect(page.getByTestId("download-no-resume")).toHaveCount(1);
+        await expect(page.getByTestId("download-handoff")).toHaveCount(1);
+    });
 });

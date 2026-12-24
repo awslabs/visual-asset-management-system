@@ -8,6 +8,7 @@ import { DOWNLOAD_STATES_NEEDING_USER } from "../../../common/constants/transfer
 import {
     DOWNLOAD_STATE_COPY,
     DOWNLOAD_TERMINAL_STATES,
+    HANDOFF_COPY,
     NOT_RESUMABLE_COPY,
     getDownloadQueue,
     type DownloadItem,
@@ -36,7 +37,11 @@ const DownloadRow: React.FC<{ item: DownloadItem; variant?: "compact" | "wide" }
         item.sizeBytes,
         item.state === "succeeded"
     );
-    const canRetry = item.canRetry && (item.state === "failed" || item.state === "cancelled");
+    const canRetry =
+        item.canRetry &&
+        (item.state === "failed" ||
+            item.state === "cancelled" ||
+            (!!item.handoff && item.state === "succeeded"));
     const target = assetDisplayName(item);
 
     const actions: TransferAction[] = [];
@@ -92,7 +97,11 @@ const DownloadRow: React.FC<{ item: DownloadItem; variant?: "compact" | "wide" }
             menuName={item.fileName}
             variant={variant}
         >
-            {!item.resumable && !terminal ? (
+            {item.handoff ? (
+                <p className="text-xs text-vams-warning" data-testid="download-handoff">
+                    {HANDOFF_COPY}
+                </p>
+            ) : !item.resumable && !terminal ? (
                 <p className="text-xs text-vams-warning" data-testid="download-no-resume">
                     {NOT_RESUMABLE_COPY}
                 </p>

@@ -54,6 +54,8 @@ export interface DownloadItem {
     state: DownloadState;
     /** False when the download cannot pick up after a dropped connection (whole-file fallback). */
     resumable: boolean;
+    /** True when the browser's own download manager owns the file (a plain link click): no progress here. */
+    handoff?: boolean;
     /** A reason the user can act on. Never carries a URL. */
     message?: string;
     createdAt: number;
@@ -104,6 +106,9 @@ export interface BeginDownload {
     /** Runs the whole download again. The queue's Retry calls it; leave it out when it cannot run again. */
     retry?: () => void;
 }
+
+/** A download the browser performs itself, from a plain link (no File System Access API, or no Range). */
+export type BeginHandoff = Omit<BeginDownload, "sizeBytes"> & { sizeBytes?: number };
 
 /** The surface's handle on its item. */
 export interface DownloadHandle {
@@ -270,6 +275,37 @@ export class DownloadQueue {
         return handle;
     }
 
+    /**
+     * Lists a download the browser performs itself (a plain link click) as one item that ends Complete when
+     * the click handed the file over. The browser reports no progress for such a download, so the row has
+     * no bar and no Cancel; it says the browser's own download list shows the progress. Retry starts the
+     * plain download again.
+     */
+    recordHandoff(request: BeginHandoff): string {
+        this.load();
+        const id = `dl-${(this.deps.now ?? Date.now)()}-${++counter}`;
+        const size = request.sizeBytes ?? 0;
+        this.items.set(id, {
+            id,
+            userId: this.deps.userId(),
+            databaseId: request.databaseId,
+            assetId: request.assetId,
+            assetLabel: request.assetLabel,
+            fileName: request.fileName,
+            sizeBytes: size,
+            bytesDone: size,
+            state: "succeeded",
+            resumable: false,
+            handoff: true,
+            createdAt: (this.deps.now ?? Date.now)(),
+            canRetry: !!request.retry,
+        });
+        if (request.retry) this.retries.set(id, request.retry);
+        if (!request.assetLabel) void this.resolveName(id, request.databaseId, request.assetId);
+        this.publish(true);
+        return id;
+    }
+
     private async resolveName(id: string, databaseId: string, assetId: string): Promise<void> {
         const lookup = this.deps.assetName;
         if (!lookup) return;
@@ -296,8 +332,12 @@ export class DownloadQueue {
     retry(id: string): void {
         const item = this.items.get(id);
         const run = this.retries.get(id);
-        if (!item || !run || !["failed", "cancelled"].includes(item.state)) return;
-        this.dismiss(id);
+        const again = item?.handoff
+            ? ["succeeded", "failed", "cancelled"]
+            : ["failed", "cancelled"];
+        if (!item || !run || !again.includes(item.state)) return;
+        // A browser-owned download keeps its row until the new link arrives (its retry replaces the row).
+        if (!item.handoff) this.dismiss(id);
         run();
     }
 
@@ -462,6 +502,9 @@ export const DOWNLOAD_STATE_COPY: Record<
 
 export const NOT_RESUMABLE_COPY =
     "This download cannot pick up after a dropped connection (this browser or this bucket does not support it). If it stops, download the file again.";
+
+export const HANDOFF_COPY =
+    "Handed to your browser, which saves the file and shows its progress in its own download list. This download cannot pick up after a dropped connection.";
 
 let queue: DownloadQueue | null = null;
 

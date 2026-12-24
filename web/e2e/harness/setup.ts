@@ -20,6 +20,7 @@ import {
     getDownloadQueue,
     type DownloadHandle,
 } from "../../src/transfers/downloads";
+import { startBrowserDownload } from "../../src/transfers/browserDownload";
 import { HandleStore, MemoryHandleBackend } from "../../src/transfers/handleStore";
 import { buildEngine, fakeServer, fileSource } from "../../src/transfers/testHarness";
 import type { TransferItem, TransferState } from "../../src/transfers/types";
@@ -200,6 +201,22 @@ const base = (state: TransferState, extra: Partial<TransferItem> = {}): Transfer
         return key;
     },
     downloadRetries: [] as string[],
+    /** A plain browser download (Safari, Firefox, or a bucket without Range): the queue lists one row. */
+    startPlainDownload(fileName: string) {
+        startBrowserDownload({
+            databaseId: "db-1",
+            assetId: "Survey scan",
+            assetLabel: "Survey scan",
+            filePath: `/${fileName}`,
+            sizeBytes: 50 * MB,
+            // Same-page hash link: the click navigates nowhere.
+            url: `${window.location.pathname}#plain-download`,
+            requestUrl: async () => {
+                (window as any).__harness.downloadRetries.push(fileName);
+                return `${window.location.pathname}#plain-download`;
+            },
+        });
+    },
     async downloadStep(key: string, step: string) {
         const entry = downloads.get(key)!;
         const h = entry.handle;

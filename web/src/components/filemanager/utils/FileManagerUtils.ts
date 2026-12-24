@@ -2,6 +2,7 @@ import { assetFilePath } from "../../../utils/assetFilePath";
 import { FileKey, FileTree } from "../types/FileManagerTypes";
 import { downloadAsset } from "../../../services/APIService";
 import { streamSingleFile } from "../../../transfers/singleFileDownload";
+import { startBrowserDownload } from "../../../transfers/browserDownload";
 
 // Helper functions for file manager operations
 
@@ -825,9 +826,29 @@ export async function downloadFile(
                     },
                 });
                 if (streamed !== "unsupported") return { ok: true };
-                const link = document.createElement("a");
-                link.href = response[1];
-                link.click();
+                // Safari, Firefox, or a bucket without Range: the browser downloads the file itself,
+                // and the queue lists it as a download that cannot resume.
+                startBrowserDownload({
+                    databaseId,
+                    assetId,
+                    filePath,
+                    sizeBytes,
+                    url: response[1],
+                    requestUrl: async () => {
+                        const next = await downloadAsset({
+                            assetId: assetId,
+                            databaseId: databaseId,
+                            key: filePath,
+                            versionId: assetVersionId ? "" : versionId,
+                            assetVersionId: assetVersionId as any,
+                            downloadType: "assetFile",
+                        });
+                        if (next === false || !Array.isArray(next) || next[0] === false) {
+                            throw new Error("The download link could not be renewed");
+                        }
+                        return next[1];
+                    },
+                });
                 return { ok: true };
             }
         }
