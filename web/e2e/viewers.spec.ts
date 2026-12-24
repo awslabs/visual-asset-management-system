@@ -1153,7 +1153,12 @@ test.describe("viewer render proof (seeded samples)", () => {
                     `${fileName}: a mouse click on an annotation title did not reach it`
                 ).toBe(true);
                 // The menu toggle opens Potree's sidebar under a mouse click: the render area
-                // moves aside and the sidebar's tools are what the mouse then finds.
+                // moves aside and the sidebar's tools are what the mouse then finds. The version
+                // notice is what covered the toggle (#3093), so the log says whether it was shown.
+                const noticeShown = await page
+                    .getByText(/does not support loading files from specific asset versions/i)
+                    .isVisible();
+                console.log(`[viewers] ${c.sample} potree version notice shown: ${noticeShown}`);
                 const toggle = page.locator("#potree_quick_buttons .potree_menu_toggle");
                 await toggle.click();
                 await expect

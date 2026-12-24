@@ -94,6 +94,14 @@ describe("Potree viewer layout under the mouse", () => {
         expect(labels["pointer-events"]).toBe("auto");
     });
 
+    it("imports the stylesheet that holds the label rule", () => {
+        const component = fs.readFileSync(
+            path.join(__dirname, "PotreeViewerComponent.tsx"),
+            "utf8"
+        );
+        expect(component).toContain('import "./PotreeViewerComponent.css";');
+    });
+
     it("puts the version notice in its own row above the viewer, not over it", async () => {
         const { container } = mount("v1");
         const notice = (await screen.findByText(NOTICE)).parentElement as HTMLElement;
