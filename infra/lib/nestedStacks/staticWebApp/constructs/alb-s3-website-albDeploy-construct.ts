@@ -21,7 +21,7 @@ import * as route53 from "aws-cdk-lib/aws-route53";
 import * as acm from "aws-cdk-lib/aws-certificatemanager";
 import * as route53targets from "aws-cdk-lib/aws-route53-targets";
 import * as Config from "../../../../config/config";
-import { Partition } from "../../../helper/service-helper";
+import { Partition, Service } from "../../../helper/service-helper";
 import { storageResources } from "../../storage/storageBuilder-nestedStack";
 import { NagSuppressions } from "cdk-nag";
 import * as s3 from "aws-cdk-lib/aws-s3";
@@ -128,6 +128,58 @@ export function albLoadBalancerName(configName: string, baseStackName: string): 
         .replace(/-+$/, "");
 }
 
+/** Key prefix of the web ALB's access logs in the web app access logs bucket. */
+export const ALB_ACCESS_LOG_PREFIX = "web-app-access-log-alb-logs";
+
+/**
+ * The Elastic Load Balancing log delivery service principal. The ALB access log page names it, with this
+ * same name, for every Region of the commercial and AWS GovCloud (US) partitions
+ * (https://docs.aws.amazon.com/elasticloadbalancing/latest/application/enable-access-logging.html) and
+ * for the AWS European Sovereign Cloud
+ * (https://docs.aws.eu/elasticloadbalancing/latest/application/enable-access-logging.html).
+ */
+export const ELB_LOG_DELIVERY_SERVICE_PRINCIPAL = "logdelivery.elasticloadbalancing.amazonaws.com";
+
+/**
+ * Turns on the web ALB's access logs to `bucket` under `prefix` and allows the Elastic Load Balancing
+ * log delivery service principal to write them: `s3:PutObject` on `<prefix>/AWSLogs/<account>/*` only,
+ * and only for load balancers of the deployment's own account and Region (`aws:SourceArn`), as the
+ * access log page's security best practices recommend. The bucket policy names no other AWS account.
+ *
+ * Used in place of `logAccessLogs`, which grants a per-Region Elastic Load Balancing account (the form
+ * the access log page calls legacy) wherever the Region has one, and adds two `delivery.logs.amazonaws.com`
+ * statements that an Application Load Balancer does not use. As with `logAccessLogs`, the load balancer
+ * depends on the bucket policy, because Elastic Load Balancing writes a test object when access logs
+ * are turned on.
+ */
+export function addAlbAccessLogs(
+    alb: elbv2.ApplicationLoadBalancer,
+    bucket: s3.IBucket,
+    prefix: string
+): void {
+    alb.setAttribute("access_logs.s3.enabled", "true");
+    alb.setAttribute("access_logs.s3.bucket", bucket.bucketName);
+    alb.setAttribute("access_logs.s3.prefix", prefix);
+    bucket.addToResourcePolicy(
+        new iam.PolicyStatement({
+            sid: "AllowElbLogDeliveryWebAppAlbAccessLogs",
+            effect: iam.Effect.ALLOW,
+            principals: [new iam.ServicePrincipal(ELB_LOG_DELIVERY_SERVICE_PRINCIPAL)],
+            actions: ["s3:PutObject"],
+            resources: [bucket.arnForObjects(`${prefix}/AWSLogs/${cdk.Stack.of(alb).account}/*`)],
+            conditions: {
+                ArnLike: {
+                    "aws:SourceArn": Service("ELASTICLOADBALANCING").ARN("loadbalancer/*"),
+                },
+            },
+        })
+    );
+    const bucketPolicy = bucket.policy?.node.defaultChild;
+    if (bucketPolicy && cdk.CfnResource.isCfnResource(bucketPolicy)) {
+        (alb.node.defaultChild as cdk.CfnResource).addDependency(bucketPolicy);
+    }
+}
+
 export interface AlbS3WebsiteAlbDeployConstructProps extends cdk.StackProps {
     /**
      * The path to the build directory of the web site, relative to the project root
@@ -198,7 +250,7 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
         });
 
         //Add access logging on ALB
-        alb.logAccessLogs(props.webAppAccessLogsBucket, "web-app-access-log-alb-logs");
+        addAlbAccessLogs(alb, props.webAppAccessLogsBucket, ALB_ACCESS_LOG_PREFIX);
 
         // Add a listener to the ALB
         const listener = alb.addListener("WebAppDistroALBListener", {

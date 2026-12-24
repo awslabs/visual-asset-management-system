@@ -39,6 +39,7 @@ import {
 } from "../../../constructs/pipelineJobTags";
 import { StateTimeoutBatchSubmitJob } from "../../../constructs/stateTimeoutBatchSubmitJob";
 import {
+    CONVERSION_3D_BASIC_CAD_BATCH_STATE_ID,
     CONVERSION_3D_BASIC_BATCH_STATE_ID,
     CONVERSION_3D_BASIC_LAMBDA_STATE_ID,
     buildConstructConversionPipelineFunction,
@@ -121,8 +122,8 @@ export class Conversion3dBasicBatchTier extends Construct {
     public readonly batchPipeline: BatchFargatePipelineConstruct;
     /**
      * The NVIDIA converter's job definition and queue (app.pipelines.useConversion3dBasic.nvidiaCadConverter),
-     * undefined while `nvidiaCadConverter.enabled` is off. Nothing starts a job on it yet: the routing arrives
-     * in a later change.
+     * undefined while `nvidiaCadConverter.enabled` is off. The state machine routes a native CAD run
+     * (`nativeCad`) to it.
      */
     public readonly nativeCadBatch?: NativeCadBatchTarget;
     public readonly jobRole: iam.Role;
@@ -308,10 +309,11 @@ export class Conversion3dBasicBatchTier extends Construct {
          *
          * Where it runs depends on nvidiaCadConverter.cpuOnlyWithLicense. NVIDIA's terms license Omniverse
          * components to run on systems with NVIDIA Platforms, so by default the jobs run on an AWS Batch EC2
-         * compute environment of NVIDIA GPU instances that scales to zero when idle (we have asked NVIDIA to
-         * confirm that this satisfies the terms; the converter does not use the GPU). With cpuOnlyWithLicense
+         * compute environment of NVIDIA GPU instances that scales to zero when idle (VAMS has not confirmed with
+         * NVIDIA that an unused GPU satisfies the terms; the converter does not use the GPU). With cpuOnlyWithLicense
          * the jobs run on the Fargate queue instead, which may need a licence from NVIDIA that the customer
-         * procures first.
+         * procures first. A
+         * native CAD run (`nativeCad` in the state machine input) starts the chosen job definition.
          */
         if (tierConfig.nvidiaCadConverter.enabled === true) {
             const cadConfig = tierConfig.nvidiaCadConverter;
@@ -347,6 +349,12 @@ export class Conversion3dBasicBatchTier extends Construct {
                 "_" +
                 props.config.app.baseStackName;
             const smallestSize = Config.CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES[0];
+            // enableAutoCadRevitInput reaches the worker as environment of the job definition, not as a
+            // build argument: the image tag does not depend on it.
+            const cadEnvironment = {
+                ENABLE_AUTOCAD_REVIT_INPUT:
+                    cadConfig.enableAutoCadRevitInput === true ? "true" : "false",
+            };
             if (cpuOnly) {
                 cdk.Annotations.of(this).addWarning(NVIDIA_CPU_ONLY_LICENCE_WARNING);
                 const cadFargate = new BatchFargatePipelineConstruct(
@@ -373,11 +381,15 @@ export class Conversion3dBasicBatchTier extends Construct {
                               }
                             : undefined,
                         ephemeralStorageGiB: CONVERSION_3D_BASIC_BATCH_EPHEMERAL_STORAGE_GIB,
-                        maxvCpus: CONVERSION_3D_BASIC_BATCH_MAX_VCPUS,
                         fargateCpuArchitecture: ecs.CpuArchitecture.X86_64,
+                        // The standard tier's queue: one compute environment, so one 128 vCPU ceiling for
+                        // both job definitions. A Fargate compute environment runs either definition's
+                        // platform.
+                        existingJobQueue: this.batchPipeline.batchJobQueue,
                         environment: {
                             AWS_REGION: region,
                             AWS_DEFAULT_REGION: region,
+                            ...cadEnvironment,
                         },
                         retry: infrastructureFaultRetry(3),
                         batchJobDefinitionName: cadJobDefinitionName,
@@ -386,7 +398,7 @@ export class Conversion3dBasicBatchTier extends Construct {
                 this.nativeCadBatch = {
                     mode: "cpuOnly",
                     jobDefinitionArn: cadFargate.batchJobDefinition.jobDefinitionArn,
-                    jobDefinitionName: cadFargate.batchJobDefinitionPhysicalName,
+                    jobDefinitionName: cadFargate.batchJobDefinition.jobDefinitionName,
                     jobQueueArn: cadFargate.batchJobQueue.jobQueueArn,
                 };
             } else {
@@ -424,6 +436,10 @@ export class Conversion3dBasicBatchTier extends Construct {
                         ),
                         additionalEnvironmentVariables: [
                             { name: "AWS_DEFAULT_REGION", value: region },
+                            ...Object.entries(cadEnvironment).map(([name, value]) => ({
+                                name,
+                                value,
+                            })),
                         ],
                     }
                 );
@@ -454,6 +470,7 @@ export class Conversion3dBasicBatchTier extends Construct {
                 orchestrationBus: props.storageResources.eventBridge.orchestrationBus,
                 batchLogGroup: containerLogGroup,
                 batchJobDefinitionName: this.batchPipeline.batchJobDefinition.jobDefinitionName,
+                nativeCadJobDefinitionName: this.nativeCadBatch?.jobDefinitionName,
             },
             kmsKey
         );
@@ -498,46 +515,54 @@ export class Conversion3dBasicBatchTier extends Construct {
 
         // One state per job size: a Batch state's vCPU and memory overrides are static.
         const jobTags = pipelineJobTags(props.config, VAMS_PIPELINE_TAG_VALUES.conversion3dBasic);
-        const batchStates = jobSizes.map((size) => {
-            const memoryMiB = Config.fargateMemoryMiB(size.memoryGiB);
-            const stateName =
-                size === jobSizes[0]
-                    ? CONVERSION_3D_BASIC_BATCH_STATE_ID
-                    : `${CONVERSION_3D_BASIC_BATCH_STATE_ID}${size.vcpu}Vcpu`;
-            return {
-                memoryMiB,
-                stateName,
-                state: new StateTimeoutBatchSubmitJob(this, stateName, {
-                    jobName: sfn.JsonPath.stringAt("$.jobName"),
-                    jobDefinitionArn: this.batchPipeline.batchJobDefinition.jobDefinitionArn,
-                    jobQueueArn: this.batchPipeline.batchJobQueue.jobQueueArn,
-                    jobTags,
-                    // The state's bound also covers the time the job waits in RUNNABLE (a Fargate
-                    // vCPU quota that is too low keeps a job there); taskTimeout is the job's own
-                    // attempt bound, counted from RUNNING.
-                    stateTimeout: CONVERSION_3D_BASIC_BATCH_STATE_TIMEOUT,
-                    taskTimeout: sfn.Timeout.duration(CONVERSION_3D_BASIC_BATCH_ATTEMPT_TIMEOUT),
-                    resultPath: sfn.JsonPath.DISCARD,
-                    containerOverrides: {
-                        vcpus: size.vcpu,
-                        memory: cdk.Size.mebibytes(memoryMiB),
-                        environment: {
-                            VAMS_CONVERSION_EVENT: sfn.JsonPath.stringAt(
-                                "$.construct.conversionEvent"
-                            ),
-                            // The task's memory, which a Fargate container cannot read from its cgroup
-                            VAMS_TASK_MEMORY_MIB: String(memoryMiB),
-                            VAMS_TASK_VCPU: String(size.vcpu),
-                            VAMS_ATTEMPT_SECONDS: String(
-                                CONVERSION_3D_BASIC_CONTAINER_ATTEMPT_SECONDS
-                            ),
+        const buildBatchStates = (
+            idPrefix: string,
+            pipeline: { jobDefinitionArn: string; jobQueueArn: string }
+        ) =>
+            jobSizes.map((size) => {
+                const memoryMiB = Config.fargateMemoryMiB(size.memoryGiB);
+                const stateName = size === jobSizes[0] ? idPrefix : `${idPrefix}${size.vcpu}Vcpu`;
+                return {
+                    memoryMiB,
+                    stateName,
+                    state: new StateTimeoutBatchSubmitJob(this, stateName, {
+                        jobName: sfn.JsonPath.stringAt("$.jobName"),
+                        jobDefinitionArn: pipeline.jobDefinitionArn,
+                        jobQueueArn: pipeline.jobQueueArn,
+                        jobTags,
+                        // The state's bound also covers the time the job waits in RUNNABLE (a Fargate
+                        // vCPU quota that is too low keeps a job there); taskTimeout is the job's own
+                        // attempt bound, counted from RUNNING.
+                        stateTimeout: CONVERSION_3D_BASIC_BATCH_STATE_TIMEOUT,
+                        taskTimeout: sfn.Timeout.duration(
+                            CONVERSION_3D_BASIC_BATCH_ATTEMPT_TIMEOUT
+                        ),
+                        resultPath: sfn.JsonPath.DISCARD,
+                        containerOverrides: {
+                            vcpus: size.vcpu,
+                            memory: cdk.Size.mebibytes(memoryMiB),
+                            environment: {
+                                VAMS_CONVERSION_EVENT: sfn.JsonPath.stringAt(
+                                    "$.construct.conversionEvent"
+                                ),
+                                // The task's memory, which a Fargate container cannot read from its cgroup
+                                VAMS_TASK_MEMORY_MIB: String(memoryMiB),
+                                VAMS_TASK_VCPU: String(size.vcpu),
+                                VAMS_ATTEMPT_SECONDS: String(
+                                    CONVERSION_3D_BASIC_CONTAINER_ATTEMPT_SECONDS
+                                ),
+                            },
                         },
-                    },
-                })
-                    .addCatch(handleError, { resultPath: "$.error" })
-                    .next(pipelineEndTask),
-            };
+                    })
+                        .addCatch(handleError, { resultPath: "$.error" })
+                        .next(pipelineEndTask),
+                };
+            });
+        const batchStates = buildBatchStates(CONVERSION_3D_BASIC_BATCH_STATE_ID, {
+            jobDefinitionArn: this.batchPipeline.batchJobDefinition.jobDefinitionArn,
+            jobQueueArn: this.batchPipeline.batchJobQueue.jobQueueArn,
         });
+
         const sizeChoice = new sfn.Choice(this, "JobSizeChoice");
         batchStates.slice(1).forEach((entry) => {
             sizeChoice.when(
@@ -555,6 +580,44 @@ export class Conversion3dBasicBatchTier extends Construct {
                 Object.fromEntries(batchStates.map((e) => [String(e.memoryMiB), e.stateName]))
             )
         );
+
+        // A native CAD run goes straight to the native CAD job definition: openPipeline sets `nativeCad` and
+        // the job size its input needs, and no Lambda attempt runs. Its own construct task, size choice and
+        // Batch states run the same request on that definition.
+        let nativeCadEntry: sfn.IChainable | undefined;
+        if (this.nativeCadBatch) {
+            const cadBatchStates = buildBatchStates(
+                CONVERSION_3D_BASIC_CAD_BATCH_STATE_ID,
+                this.nativeCadBatch
+            );
+            const cadSizeChoice = new sfn.Choice(this, "CadJobSizeChoice");
+            cadBatchStates.slice(1).forEach((entry) => {
+                cadSizeChoice.when(
+                    sfn.Condition.numberEquals("$.selection.jobSize.memoryMiB", entry.memoryMiB),
+                    entry.state
+                );
+            });
+            cadSizeChoice.otherwise(cadBatchStates[0].state);
+            const cadConstructTask = new tasks.LambdaInvoke(this, "ConstructCadPipelineTask", {
+                lambdaFunction: constructPipelineFunction,
+                resultSelector: { "conversionEvent.$": "$.Payload.conversionEvent" },
+                resultPath: "$.construct",
+            })
+                .addCatch(handleError, { resultPath: "$.error" })
+                .next(cadSizeChoice);
+            constructPipelineFunction.addEnvironment(
+                "CAD_BATCH_STATE_NAMES",
+                JSON.stringify(
+                    Object.fromEntries(
+                        cadBatchStates.map((e) => [String(e.memoryMiB), e.stateName])
+                    )
+                )
+            );
+            nativeCadEntry = new sfn.Pass(this, "UseNativeCadJobSize", {
+                parameters: { "jobSize.$": "$.forcedJobSize" },
+                resultPath: "$.selection",
+            }).next(cadConstructTask);
+        }
 
         // A forced Batch run (the input configuration's computeTier) skips the Lambda attempt.
         const useForcedSize = new sfn.Pass(this, "UseForcedJobSize", {
@@ -610,7 +673,17 @@ export class Conversion3dBasicBatchTier extends Construct {
             resultPath: "$.attemptFlag",
         }).next(attemptTask);
 
-        const startChoice = new sfn.Choice(this, "ComputeTierChoice")
+        const startChoice = new sfn.Choice(this, "ComputeTierChoice");
+        if (nativeCadEntry) {
+            startChoice.when(
+                sfn.Condition.and(
+                    sfn.Condition.isPresent("$.nativeCad"),
+                    sfn.Condition.booleanEquals("$.nativeCad", true)
+                ),
+                nativeCadEntry
+            );
+        }
+        startChoice
             .when(sfn.Condition.stringEquals("$.computeTier", "batch"), useForcedSize)
             .when(sfn.Condition.stringEquals("$.computeTier", "lambda"), keepOnLambda)
             .otherwise(allowEscalation);
@@ -677,6 +750,10 @@ export class Conversion3dBasicBatchTier extends Construct {
                 }`,
             },
             maxMemoryGiB,
+            {
+                converterEnabled: tierConfig.nvidiaCadConverter.enabled === true,
+                autoCadRevitEnabled: tierConfig.nvidiaCadConverter.enableAutoCadRevitInput === true,
+            },
             kmsKey
         );
         this.launcherFunction = buildVamsExecuteConversion3dBasicLauncherFunction(
