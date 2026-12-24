@@ -60,7 +60,7 @@ def _run(event, side_effect=None):
 
 @pytest.mark.unit
 class TestPipelineEndClosedToken:
-    @pytest.mark.parametrize("code", ["TaskTimedOut", "TaskDoesNotExist", "InvalidToken"])
+    @pytest.mark.parametrize("code", ["TaskTimedOut", "TaskDoesNotExist"])
     def test_a_failure_the_container_already_reported_is_logged_not_raised(self, code):
         event = {"externalSfnTaskToken": "tok-1", "error": CONTAINER_FAILURE}
         result, client, logger = _run(event, _client_error(code, "SendTaskFailure"))
@@ -68,6 +68,19 @@ class TestPipelineEndClosedToken:
         assert client.send_task_failure.call_count == 1
         warnings = [str(c.args[0]) for c in logger.warning.call_args_list]
         assert warnings == [f"Workflow task already answered ({code}); nothing to report"]
+
+    def test_a_token_that_is_not_valid_is_logged_as_an_error_not_as_answered(self):
+        # A token that is not valid was never answered and can never be: the log says so at error level,
+        # and the invocation still ends cleanly, as for a closed token.
+        event = {"externalSfnTaskToken": "tok-1", "error": CONTAINER_FAILURE}
+        result, client, logger = _run(event, _client_error("InvalidToken", "SendTaskFailure"))
+        assert result == event
+        assert client.send_task_failure.call_count == 1
+        logger.warning.assert_not_called()
+        errors = [str(c.args[0]) for c in logger.error.call_args_list]
+        assert errors[-1] == (
+            "The workflow task token is not valid (InvalidToken); the workflow task cannot be answered"
+        )
 
     def test_an_open_token_gets_the_end_steps_own_report_once(self):
         # A run the container did not report (a Batch fault, an out-of-memory kill): the first and only
