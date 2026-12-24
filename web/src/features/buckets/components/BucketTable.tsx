@@ -145,7 +145,7 @@ const RowActions: React.FC<{
 }> = ({ row, enabledFeatures, routes, onAction }) => {
     if (isConfigurationRow(row)) {
         return (
-            <span className={`${cellSecondary} block min-w-[8rem]`}>
+            <span className={`${cellSecondary} block min-w-[8rem] max-w-[10rem]`}>
                 {PAGE_TEXT.configurationRow}
             </span>
         );
@@ -358,9 +358,11 @@ const BucketTable: React.FC<BucketTableProps> = ({
                 id: "assetLayout",
                 header: COLUMN_TEXT.layout,
                 accessorFn: (row) => row.assetLayout ?? "",
-                // Breaks only after its `/`, so the column takes the width of its longer placeholder.
+                // One line in the table (the bands leave room for it); a card breaks it after `/`.
                 cell: ({ row: { original: row } }) => (
-                    <PathValue value={row.assetLayout || EMPTY_VALUE} />
+                    <span className={`${mono} whitespace-nowrap`}>
+                        {row.assetLayout || EMPTY_VALUE}
+                    </span>
                 ),
             },
             {

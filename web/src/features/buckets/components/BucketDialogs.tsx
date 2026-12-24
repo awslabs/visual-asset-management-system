@@ -323,7 +323,7 @@ const StatusChangeDialog: React.FC<
                     <>
                         <p className="text-sm">{DIALOG_TEXT.disableBody()}</p>
                         <div data-testid="disable-bucket-files-note">
-                            <Callout tone="warning">{DIALOG_TEXT.disableFilesNote}</Callout>
+                            <Callout tone="warning">{DIALOG_TEXT.disableFilesNote()}</Callout>
                         </div>
                     </>
                 )}

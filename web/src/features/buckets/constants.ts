@@ -53,11 +53,11 @@ export const BUCKET_CARD_LAYOUT_BELOW_PX = 960;
 /**
  * Below this content width (px) the table leaves out its lower-priority columns (Source, Settings and
  * History) and shows their values in the row's Bucket cell, so it never scrolls sideways; from it the
- * table has every column. The nine columns need about 1,335 px at their narrowest (their minimum
- * widths, the status pills and the settings chips do not wrap); the six of the compact table about
- * 845 px.
+ * table has every column. The nine columns need about 1,400 px at their narrowest (their minimum
+ * widths; the layout, the status pills and the settings chips keep to one line); the six of the
+ * compact table about 910 px.
  */
-export const BUCKET_COMPACT_TABLE_BELOW_PX = 1360;
+export const BUCKET_COMPACT_TABLE_BELOW_PX = 1440;
 
 /** From this card width (px) a card lays its four values out in one row; below it in two. */
 export const BUCKET_CARD_FOUR_COLUMNS_FROM_PX = 720;
@@ -317,8 +317,8 @@ export const DIALOG_TEXT = {
     disableTitle: (location: string) => `Disable ${location}`,
     disableBody: () =>
         `VAMS stops using the bucket: its ${Synonyms.assets} cannot read or write files, and no ${Synonyms.database} can be put on it until it is enabled again. The bucket's access for VAMS stays until you remove the bucket policy statements.`,
-    disableFilesNote:
-        "Files written to the bucket while it is disabled are not added to VAMS and stay in the bucket; enabling it again does not add them. A file written into an existing asset's folder shows in that asset's file list once the bucket is enabled again, without metadata or a search entry.",
+    disableFilesNote: () =>
+        `Files written to the bucket while it is disabled are not added to VAMS and stay in the bucket; enabling it again does not add them. A file written into an existing ${Synonyms.asset}'s folder shows in that ${Synonyms.asset}'s file list once the bucket is enabled again, without metadata or a search entry.`,
     disable: "Disable",
     disabling: "Disabling...",
     enableTitle: (location: string) => `Enable ${location}`,
