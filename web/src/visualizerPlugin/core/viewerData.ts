@@ -7,6 +7,12 @@
 export const POTREE_VIEWER_METADATA = "PotreeViewer/metadata.json";
 
 /**
+ * Where the Gaussian Splatting pipeline writes a splat file's training cameras, inside the file's viewer
+ * data (`vams_utils/camera_sidecar.py` in its container).
+ */
+export const SPLAT_CAMERA_FILE = "cameras.json";
+
+/**
  * The auxiliary preview stream URL of one file's viewer data, `{file key}/preview/{dataPath}`.
  *
  * The file is named by the key the host gives (`FileInfo.key`: the full S3 key the file list returns,

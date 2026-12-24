@@ -522,7 +522,7 @@ When adding a viewer that needs `eval`, add the feature-flag gate and update the
 
 ---
 
-## Gaussian Splat Orientation
+## Gaussian Splat Orientation and Capture Camera
 
 A Gaussian splat in `.ply`, `.sog` or `.splat` is stored in PLY space, where +Y points down, and splat
 tools display that space rotated 180 degrees about Z: SuperSplat and the PlayCanvas viewer that
@@ -532,6 +532,22 @@ space `Transform.PLY`. The PlayCanvas Gaussian Splat viewer does the same
 rotation rather than zero. For PLY-space data the display rotation belongs in the viewer, not in the
 pipeline that wrote the file: the Splat Toolbox's default exports are in PLY space, and rotating them
 would turn them upside down in SuperSplat and in the VAMS 3D thumbnails (`splat_handler.py`).
+
+The Splat Toolbox pipeline writes a camera file into the viewer data of each splat file it outputs,
+`{file}/preview/cameras.json` in the auxiliary bucket (`vams_utils/camera_sidecar.py` in its container):
+the training cameras in the trained model's frame, a `files[extension].matrix` that maps that frame onto
+the file's stored coordinates, and an `initialView`. It is not an asset file, so a viewer that opens at
+that camera reads it through the auxiliary preview stream for the viewed key (`auxiliaryPreviewStreamUrl`
+with `SPLAT_CAMERA_FILE`, `core/viewerData.ts`), never through `downloadAsset`. The viewer maps the pose
+with the viewed file's matrix and then with its own display rotation (`plySpaceToWorld`), keeps the near
+plane within `NEAR_PLANE_RANGE`, and frames the bounding box when the file is absent, cannot be read, has
+another schema or has no matrix for the format. The pipeline writes the file before the workflow's output
+step decides whether to land the splat, so the file's `output` names the run's output asset and workflow
+execution, and the viewer uses it only when they are the viewed file's asset and the execution that wrote
+the viewed version (`contentWriterExecution` over the file-info route's versions, following a primary-type
+change back to the version whose content it kept); otherwise it frames the bounding box. The first frame
+waits for both requests, so each is aborted after `CAPTURE_VIEW_REQUEST_TIMEOUT_MS`, which frames the
+bounding box too.
 
 ## A Framed Viewer Must Not Receive a Signed URL in the Query String
 
