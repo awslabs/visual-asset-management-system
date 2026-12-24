@@ -8,7 +8,7 @@ import boto3
 import json
 import uuid
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionClosedError
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from common.timestamps import utc_now
@@ -327,8 +327,10 @@ class CrossCallThrottled(ResourceNameUnavailableError):
     it; Step Functions matches the error type by this class's own name."""
 
 
-# The jitter source of _cross_call_delay (a module attribute so tests can pin it).
+# The jitter source of _cross_call_delay and the clock that times an attempt (module attributes so tests can
+# pin them).
 _uniform = random.uniform
+_monotonic = time.monotonic
 
 
 def _cross_call_delay(attempt):
@@ -360,13 +362,17 @@ def _invoke_request_response(function_name, payload):
       A closed connection may still have delivered the call; both callees answer a repeat safely. The
       metadata service writes the same rows again (puts, and for replace_all the deletes of keys the
       file does not list), and the external file completion runs once per upload id and answers a
-      repeat with the first call's stored result. The last connection failure is raised, as before.
+      repeat with the first call's stored result. A closed connection is sent again only when its
+      attempt failed within CROSS_CALL_CONNECT_TIMEOUT_SECONDS, the fast drop #2949 shows: after a
+      longer delivered call, a repeat of the completion would wait for the first call's result, which
+      can run past this step's time. The last connection failure is raised, as before.
 
     Anything else is raised at once and never repeated: another ClientError, and a read timeout, which
     with CROSS_CALL_READ_TIMEOUT_SECONDS cannot come before this function's own 15-minute timeout. A
     function error is an answer, not an exception, and the caller handles it."""
     body = json.dumps(payload).encode('utf-8')
     for attempt in range(CROSS_CALL_ATTEMPTS):
+        started = _monotonic()
         try:
             return invoke_client.invoke(
                 FunctionName=function_name, InvocationType='RequestResponse', Payload=body)
@@ -375,6 +381,9 @@ def _invoke_request_response(function_name, payload):
                 raise
             error, reason = e, "was throttled"
         except CONNECTION_ERRORS as e:
+            if (isinstance(e, ConnectionClosedError)
+                    and _monotonic() - started > CROSS_CALL_CONNECT_TIMEOUT_SECONDS):
+                raise
             error, reason = e, f"failed on its connection ({type(e).__name__})"
         delay = _cross_call_delay(attempt)
         if attempt == CROSS_CALL_ATTEMPTS - 1 or not _cross_call_time_allows(delay):

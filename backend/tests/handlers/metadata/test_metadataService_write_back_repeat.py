@@ -119,6 +119,49 @@ def test_a_repeated_write_back_leaves_the_rows_of_a_single_one(name):
     assert second.successCount == first.successCount
 
 
+SYSTEM_CLAIMS = {"tokens": ["SYSTEM_USER"], "roles": []}
+CROSS_CALL_EVENT = {"lambdaCrossCall": {"userName": "SYSTEM_USER", "workflowExecutionId": EXECUTION_ID}}
+
+
+def _rows():
+    return [{"metadataKey": "genai_title", "metadataValue": "A pump", "metadataValueType": "string"},
+            {"metadataKey": "genai_category", "metadataValue": "pump", "metadataValueType": "string"}]
+
+
+HANDLER_WRITES = {
+    "file-update": lambda: metadataService.update_file_metadata(
+        "db1", "asset1", metadataService.UpdateFileMetadataRequestModel(
+            filePath="/pump.png", type="metadata", metadata=_rows(), updateType="update"),
+        SYSTEM_CLAIMS, CROSS_CALL_EVENT),
+    "file-replace-all": lambda: metadataService.update_file_metadata(
+        "db1", "asset1", metadataService.UpdateFileMetadataRequestModel(
+            filePath="/pump.png", type="metadata", metadata=_rows(), updateType="replace_all"),
+        SYSTEM_CLAIMS, CROSS_CALL_EVENT),
+    "asset-update": lambda: metadataService.update_asset_metadata(
+        "db1", "asset1", metadataService.UpdateAssetMetadataRequestModel(
+            metadata=_rows(), updateType="update"),
+        SYSTEM_CLAIMS, CROSS_CALL_EVENT),
+    "asset-replace-all": lambda: metadataService.update_asset_metadata(
+        "db1", "asset1", metadataService.UpdateAssetMetadataRequestModel(
+            metadata=_rows(), updateType="replace_all"),
+        SYSTEM_CLAIMS, CROSS_CALL_EVENT),
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", sorted(HANDLER_WRITES))
+def test_a_repeated_write_back_through_the_update_handler_leaves_the_rows_of_one(name):
+    """The handler path the cross-call takes: for the write-back's SYSTEM_USER the record limit and schema
+    checks are skipped, so a repeat reaches the same write helpers with the same rows."""
+    with patch.object(metadataService, "authorize_asset", return_value={"assetId": "asset1"}), \
+            patch.object(metadataService, "file_record_path", side_effect=lambda asset, asset_id, path: path), \
+            patch.object(metadataService, "validate_file_exists", return_value=True):
+        once, (first,) = _apply(HANDLER_WRITES[name], 1)
+        twice, (_, second) = _apply(HANDLER_WRITES[name], 2)
+    assert twice == once
+    assert first.success and second.success
+
+
 @pytest.mark.unit
 def test_the_repeated_replace_all_finds_nothing_left_to_delete():
     tables, (first, second) = _apply(WRITES["file-metadata-replace-all"], 2)

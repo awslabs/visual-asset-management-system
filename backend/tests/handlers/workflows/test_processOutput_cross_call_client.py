@@ -273,6 +273,42 @@ class TestAConnectionFailureIsRetried:
         invoke_client.invoke.assert_called_once()
         sleep.assert_not_called()
 
+    def _run_with_clock(self, failures, clock):
+        invoke_client = MagicMock()
+        invoke_client.invoke.side_effect = failures
+        with patch.object(po, "invoke_client", invoke_client), patch.object(po.time, "sleep"), \
+                patch.object(po, "_monotonic", side_effect=clock):
+            try:
+                result = po._lambda_file_ingestion({})
+            except Exception as e:  # noqa: BLE001 - the raised type is what the tests assert
+                result = e
+        return result, invoke_client.invoke.call_count
+
+    def test_a_connection_closed_after_a_long_attempt_is_not_sent_again(self):
+        # A delivered call that ran a while: a repeat of the completion could wait for the first call's
+        # result past the step's time, so the failure stands.
+        result, calls = self._run_with_clock(
+            [ConnectionClosedError(endpoint_url="x"), {"Payload": "ok"}],
+            [0.0, po.CROSS_CALL_CONNECT_TIMEOUT_SECONDS + 1])
+        assert isinstance(result, ConnectionClosedError)
+        assert calls == 1
+
+    def test_a_fast_connection_drop_is_sent_again(self):
+        result, calls = self._run_with_clock(
+            [ConnectionClosedError(endpoint_url="x"), {"Payload": "ok"}], [0.0, 0.2, 1.0])
+        assert result == {"Payload": "ok"}
+        assert calls == 2
+
+    @pytest.mark.parametrize("failure", [
+        pytest.param(lambda: ConnectTimeoutError(endpoint_url="x"), id="connect-timeout"),
+        pytest.param(lambda: EndpointConnectionError(endpoint_url="x"), id="endpoint-connection"),
+    ])
+    def test_a_failure_before_delivery_is_sent_again_however_long_it_took(self, failure):
+        result, calls = self._run_with_clock(
+            [failure(), {"Payload": "ok"}], [0.0, po.CROSS_CALL_CONNECT_TIMEOUT_SECONDS + 5, 20.0])
+        assert result == {"Payload": "ok"}
+        assert calls == 2
+
     def test_a_function_error_is_returned_once_and_not_repeated(self):
         # The callee ran and raised: Lambda answers 200 with FunctionError, which is an answer.
         answer = {"FunctionError": "Unhandled", "Payload": "boom"}
