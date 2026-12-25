@@ -28,6 +28,7 @@ import {
 } from "../helper/security";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
 import * as Config from "../../config/config";
+import { UploadSessionQueues } from "../nestedStacks/apiLambda/constructs/uploadSessionQueues";
 
 /**
  * The routes of the resumable upload session service (backend common/apiRoutes.py UPLOAD_SESSION_ROUTES,
@@ -268,12 +269,14 @@ export function buildUploadSessionService(
  * file item by time to live, and the item's old image reaches this function, which aborts the file's
  * multipart upload and deletes its staged object (expiry layer 5). Built only when
  * `app.uploadSessions.enabled` is true. It reads no table: everything it needs is on the old image. A
- * batch it cannot clean is retried, then dead-lettered (the cleanup dead-letter queue and its alarm).
+ * batch it cannot clean is retried, then dead-lettered (the cleanup dead-letter queue and its alarm, built in
+ * the same stack by buildUploadSessionQueues).
  */
 export function buildUploadSessionCleanup(
     scope: Construct,
     lambdaCommonBaseLayer: LayerVersion,
     storageResources: storageResources,
+    queues: UploadSessionQueues,
     config: Config.Config,
     vpc: ec2.IVpc,
     subnets: ec2.ISubnet[]
@@ -316,13 +319,13 @@ export function buildUploadSessionCleanup(
             },
         }),
     ];
-    const deadLetter = new eventsources.SqsDlq(sessions.streamCleanupDlq);
+    const deadLetter = new eventsources.SqsDlq(queues.streamCleanupDlq);
     // GovCloud and EU Sovereign Lambda reject Tags on an event source mapping, which the high-level
     // addEventSource() stamps from the stack tags; there the mapping is built directly and its Tags
     // removed (test/partition/eventSourceMappingGovCloudTags.test.ts).
     if (config.app.govCloud.enabled) {
         sessions.filesStorageTable.grantStreamRead(fun);
-        sessions.streamCleanupDlq.grantSendMessages(fun);
+        queues.streamCleanupDlq.grantSendMessages(fun);
         const esm = new lambda.EventSourceMapping(scope, "UploadSessionCleanupStreamEventSource", {
             eventSourceArn: sessions.filesStorageTable.tableStreamArn!,
             target: fun,
@@ -341,7 +344,7 @@ export function buildUploadSessionCleanup(
         // handle with another node id, and an event source on the handle would get a new logical id, which an
         // upgrade over a deployed stack cannot create (Lambda allows one mapping per function and stream).
         sessions.filesStorageTable.grantStreamRead(fun);
-        sessions.streamCleanupDlq.grantSendMessages(fun);
+        queues.streamCleanupDlq.grantSendMessages(fun);
         fun.addEventSourceMapping(
             `${UPLOAD_SESSION_CLEANUP_MAPPING_ID_PREFIX}${sessions.filesStorageTableNodeId}`,
             {
