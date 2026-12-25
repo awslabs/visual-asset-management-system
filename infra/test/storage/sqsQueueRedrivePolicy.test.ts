@@ -52,6 +52,11 @@ const TEMPLATES: TemplateName[] = ["commercial", "govcloud", "eusovereign"];
 const NO_REDRIVE_EXPECTED: Record<string, string> = {
     bucketSyncRejectedQueue:
         "operator-read queue of S3 notifications bucket sync rejected by rule; the end of the record's path",
+    // The on-failure destination of the upload session files table stream's cleanup function. The
+    // function itself arrives in a later slice (#1528); until then nothing names the queue, and it is
+    // the end of the path for a record the function could not clean up.
+    UploadSessionStreamCleanupDLQ:
+        "failure destination of the upload session stream cleanup function (attached in a later slice); the end of the record's path",
 };
 
 function exemptionFor(logicalId: string): string | undefined {
@@ -170,11 +175,14 @@ describe.each(TEMPLATES)("%s: SQS redrive policies", (templateName) => {
         }
     });
 
-    test("the only exempt queue is the bucket-sync rejected-record queue", () => {
+    test("the only exempt queues are the bucket-sync rejected-record queue and the upload session cleanup DLQ", () => {
         // Asserted as a fact rather than left implicit. The sweep above is only as strong as this map
         // is small, so without this assertion an exemption could be added and nothing would register
         // the loss of coverage.
-        expect(Object.keys(NO_REDRIVE_EXPECTED)).toEqual(["bucketSyncRejectedQueue"]);
+        expect(Object.keys(NO_REDRIVE_EXPECTED)).toEqual([
+            "bucketSyncRejectedQueue",
+            "UploadSessionStreamCleanupDLQ",
+        ]);
     });
 
     test("each exempt queue is still present, so the exemption is not covering a deleted queue", () => {

@@ -419,8 +419,8 @@ describe("SSM integration surface", () => {
         // Service, the map key ARN), plus one reindexer name per enabled search engine.
         const searchOffCount = searchOff ? 1 : 0;
         const deployTimeValues = locationOff ? 4 : 5;
-        expect(names.length).toBeGreaterThanOrEqual(81 + deployTimeValues - searchOffCount);
-        expect(names.length).toBeLessThanOrEqual(83 + deployTimeValues - searchOffCount);
+        expect(names.length).toBeGreaterThanOrEqual(82 + deployTimeValues - searchOffCount);
+        expect(names.length).toBeLessThanOrEqual(84 + deployTimeValues - searchOffCount);
     });
 
     test.each(ALL_TEMPLATES)("%s binds the workflow role ARN parameter to the role", (name) => {

@@ -705,6 +705,8 @@ Add two lifecycle rules to the external bucket, for each `baseAssetsPrefix` that
 Replace `<BASE_ASSETS_PREFIX>` with the bucket entry's `baseAssetsPrefix`, or with an empty string when the prefix is empty or `/`. Keep the staging expiration at least as long as the longest upload you expect, because it removes a staged object whether or not its upload is still in progress.
 
 :::warning[Merge with existing rules]
+If you set `app.uploadSessions.expiryDays` above 7 (resumable upload sessions, default 7, up to 30), use the larger of 7 and `expiryDays` days for the abort rule, and the larger of 30 and `expiryDays + 7` days for the `temp-uploads/` expiry, the same values VAMS gives the bucket it creates. A resumable session keeps its multipart upload open for up to `expiryDays`, so a shorter rule would abort a session that is still open. VAMS also aborts the uploads of an expired session itself, but only when a client touches the session again or DynamoDB time to live removes its record (a few days later), so this rule is the backstop for an external bucket. Turn `app.uploadSessions.enabled` off only after open sessions have ended; their parts stay until an abort rule applies.
+
 Applying a lifecycle configuration replaces the bucket's whole lifecycle configuration. Read the bucket's current lifecycle configuration first, and add these rules to it.
 :::
 

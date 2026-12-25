@@ -389,6 +389,7 @@ enum VAMS_APP_FEATURES {
     VECTORSEARCH,
     ZIPDOWNLOADS,
     AUDITLOGSEARCH,
+    UPLOADSESSIONS,
 }
 
 // common/addonAppFeatures.ts
@@ -400,6 +401,16 @@ enum ADDON_APP_FEATURES {
 ```
 
 Features are tracked in the `enabledFeatures` array on `CoreVAMSStack` and persisted to Amazon DynamoDB by `CustomFeatureEnabledConfigNestedStack`. The frontend reads these from `/api/secure-config` at runtime. Core switches are in `common/vamsAppFeatures.ts` and are pushed by `core-stack.ts`. Add-on switches are in `common/addonAppFeatures.ts` and are returned by `AddonBuilderNestedStack.enabledFeatures`. A fork's switches are in `common/customAppFeatures.ts` and are returned by its `buildCustomResources()`. `core-stack.ts` publishes all three lists. A value may appear in only one of the three enums (`test/addon/appFeatureLanes.test.ts`), and the add-on and custom stacks fail synthesis when they return a value from another lane. The CLI mirrors the lanes in `vamscli/constants.py`, `vamscli/addon_constants.py` (re-exported from `constants.py`) and `vamscli/custom_constants.py`.
+
+### Resources that follow a switch: the upload sessions example
+
+`app.uploadSessions.enabled` gates `UPLOADSESSIONS`, the session file-item table, its queues and its alarms (`storageResources.uploadSessions`, built in `storageBuilder-nestedStack.ts`). When a configuration turns such a switch off on a deployed stack:
+
+-   A table has a retain policy, so CloudFormation **orphans** it: the table and its data stay in the account and leave the stack.
+-   Queues, alarms, resource-name parameters and the feature switch are **deleted**, and messages in the queues are lost.
+-   Turning the switch on again creates a **new, empty, differently named** table. The orphaned table is not adopted.
+
+Say this in the configuration reference for any switch that gates a table, and do not build a feature that assumes data survives an off and on cycle.
 
 ### Adding a New Feature Flag
 

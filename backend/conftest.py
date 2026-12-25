@@ -75,6 +75,7 @@ os.environ['COMPLIANCE_EVALUATION_STORAGE_TABLE_NAME'] = 'complianceEvaluationSt
 os.environ['COMPLIANCE_CASCADE_STORAGE_TABLE_NAME'] = 'complianceCascadeStorageTable'
 os.environ['COMPLIANCE_AUDIT_STORAGE_TABLE_NAME'] = 'complianceAuditStorageTable'
 os.environ['AUDIT_LOG_QUERIES_STORAGE_TABLE_NAME'] = 'auditLogQueriesStorageTable'
+os.environ['UPLOAD_SESSION_FILES_STORAGE_TABLE_NAME'] = 'uploadSessionFilesStorageTable'
 
 # AWS credentials for testing
 os.environ['AWS_ACCESS_KEY_ID'] = 'test-access-key'

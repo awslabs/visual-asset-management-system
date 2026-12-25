@@ -1456,6 +1456,61 @@ const CORE_RULES: Rule[] = [
         message:
             "app.auditLogging.recordReads must be true or false (a JSON boolean). Leave it out to record reads.",
     },
+    // Upload sessions (config.ts: "Configuration Error: app.uploadSessions.", resolveUploadSessionsConfig) -----
+    {
+        id: "upload-sessions-enabled-boolean",
+        severity: "error",
+        fieldPaths: ["app.uploadSessions.enabled"],
+        appliesWhen: (c) => {
+            const value = g(c, "app.uploadSessions.enabled");
+            return value !== undefined && value !== null && typeof value !== "boolean";
+        },
+        message:
+            "app.uploadSessions.enabled must be true or false (a JSON boolean). Leave it out to deploy upload sessions.",
+    },
+    ...(
+        [
+            ["expiryDays", 1, 30, "days"],
+            ["maxOpenSessionsPerUser", 1, 200, "sessions"],
+            ["defaultPartSizeMiB", 5, 512, "MiB"],
+            ["maxFilesPerSession", 1, 100000, "files"],
+            ["maxSessionBytesGiB", 1, 1048576, "GiB"],
+            ["maxOpenBytesPerUserGiB", 1, 5242880, "GiB"],
+            ["urlExpirySeconds", 300, 86400, "seconds"],
+            ["clientRequestsPerSecond", 1, 10, "requests per second"],
+            ["moveMaxConcurrency", 2, 20, "concurrent moves"],
+        ] as Array<[string, number, number, string]>
+    ).map(([key, min, max, unit]) => ({
+        id: `upload-sessions-${key}-range`,
+        severity: "error" as const,
+        fieldPaths: [`app.uploadSessions.${key}`],
+        appliesWhen: (c: ConfigShape) => {
+            const value = g(c, `app.uploadSessions.${key}`);
+            if (value === undefined || value === null || value === "") return false;
+            const n = Number(value);
+            return typeof value === "boolean" || !Number.isInteger(n) || n < min || n > max;
+        },
+        message: `app.uploadSessions.${key} must be a whole number of ${unit} between ${min} and ${max}.`,
+    })),
+    {
+        id: "upload-sessions-session-bytes-not-above-user-bytes",
+        severity: "error",
+        fieldPaths: [
+            "app.uploadSessions.maxSessionBytesGiB",
+            "app.uploadSessions.maxOpenBytesPerUserGiB",
+        ],
+        appliesWhen: (c) => {
+            const sessionValue = g(c, "app.uploadSessions.maxSessionBytesGiB");
+            if (sessionValue === undefined || sessionValue === null || sessionValue === "") {
+                return false; // a default per-session limit follows a lowered per-user limit
+            }
+            const session = Number(sessionValue);
+            const user = Number(g(c, "app.uploadSessions.maxOpenBytesPerUserGiB") ?? 51200);
+            return Number.isFinite(session) && Number.isFinite(user) && session > user;
+        },
+        message:
+            "app.uploadSessions.maxSessionBytesGiB cannot exceed app.uploadSessions.maxOpenBytesPerUserGiB.",
+    },
     ...AUDIT_SEARCH_RULES,
     {
         id: "audit-search-enabled-boolean",

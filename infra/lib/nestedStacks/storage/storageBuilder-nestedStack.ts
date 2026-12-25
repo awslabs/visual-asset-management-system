@@ -48,6 +48,7 @@ import {
 } from "../../lambdaBuilder/indexingFunctions";
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
+import { uploadSessionFinaliserQueueHandle } from "../apiLambda/constructs/uploadSessionQueues";
 import { topicDestinationFor } from "../../helper/bucketNotificationTopicDestination";
 
 /** Attribute that holds the embedding vector (a list of numbers) on a vector embeddings item. */
@@ -131,6 +132,15 @@ export const ZIP_DOWNLOAD_ASSET_INDEX = "AssetIndex";
  */
 export const AUDIT_LOG_OPEN_QUERIES_INDEX = "OpenQueriesIndex";
 
+// The upload session queue settings live with the queues, in ApiBuilder3 (apiLambda/constructs/uploadSessionQueues.ts);
+// re-exported here for the callers that read them from the storage stack.
+export {
+    UPLOAD_SESSION_FINALISER_MAX_RECEIVE_COUNT,
+    UPLOAD_SESSION_FINALISER_QUEUE_RETENTION,
+    UPLOAD_SESSION_FINALISER_VISIBILITY_TIMEOUT,
+    UPLOAD_SESSION_FINALISER_MAX_AGE_ALARM_MINUTES,
+} from "../apiLambda/constructs/uploadSessionQueues";
+
 /**
  * Top-level auxiliary-bucket prefix of Download as Zip archives. Mirrored as
  * AUXILIARY_PREPARED_DOWNLOADS_PREFIX in backend/backend/common/s3PathPatterns.py.
@@ -183,6 +193,18 @@ export interface storageResources {
         // in the background) run from it in the compliance job Lambda.
         complianceJobQueue: sqs.Queue;
         complianceJobDLQ: sqs.Queue;
+    };
+    // Resumable upload sessions (#1528). Present only when app.uploadSessions.enabled is true; nothing
+    // here exists otherwise. Only the files table is built in this stack; the queues are built in ApiBuilder3
+    // with their consumers (apiLambda/constructs/uploadSessionQueues.ts), so they cost this stack no Output.
+    uploadSessions?: {
+        // A handle (see where it is built): a reading stack builds the table ARN from the name, so the ARN is
+        // not a second CloudFormation Output of this stack. PK uploadId, SK fileId; TTL expiresAt; stream (old
+        // image); no GSIs. One item per session file.
+        filesStorageTable: dynamodb.ITable;
+        // A handle on the finaliser queue built from its fixed name (uploadSessionFinaliserQueueHandle), for the
+        // stacks that only send to it. ApiBuilder3 builds the queue itself.
+        finaliserQueue: sqs.IQueue;
     };
     cloudWatchAuditLogGroups: {
         authentication: logs.LogGroup;
@@ -491,11 +513,22 @@ export function storageResourcesBuilder(
             lifecycleRules: [
                 {
                     enabled: true,
-                    abortIncompleteMultipartUploadAfter: Duration.days(7),
+                    // max(7, app.uploadSessions.expiryDays): 7 at the default, so an existing
+                    // deployment's rule is unchanged. A resumable session lives expiryDays, so an
+                    // incomplete multipart upload must outlive it. Applies whatever
+                    // app.uploadSessions.enabled says, so turning the feature off never shortens it.
+                    abortIncompleteMultipartUploadAfter: Duration.days(
+                        Config.uploadSessionsMultipartAbortDays(
+                            config.app.uploadSessions?.expiryDays ??
+                                Config.UPLOAD_SESSIONS_DEFAULTS.expiryDays
+                        )
+                    ),
                 },
                 // Staged uploads (temp-uploads/<upload tag>/<final key>) that were never finalized: an
                 // upload's record is completable for 7 days and an accepted large file is copied
-                // from its staged object within that window, so the expiry leaves a wide margin. The
+                // from its staged object within that window, so the expiry leaves a wide margin
+                // (max(30, expiryDays + 7) days: 30 at the default). A resumable session's staged
+                // file is held at most expiryDays and its record outlives that by the TTL grace. The
                 // bucket is versioned, so the expiry only writes a delete marker: the noncurrent
                 // expiry reclaims the storage and the expired delete markers go with it. The prefix
                 // is reserved for new assets since 2.6.8; an asset created there by an earlier release
@@ -504,7 +537,12 @@ export function storageResourcesBuilder(
                 {
                     enabled: true,
                     prefix: Config.UPLOAD_STAGING_PREFIX,
-                    expiration: Duration.days(30),
+                    expiration: Duration.days(
+                        Config.uploadSessionsStagedExpiryDays(
+                            config.app.uploadSessions?.expiryDays ??
+                                Config.UPLOAD_SESSIONS_DEFAULTS.expiryDays
+                        )
+                    ),
                     noncurrentVersionExpiration: Duration.days(1),
                 },
                 {
@@ -1962,6 +2000,58 @@ export function storageResourcesBuilder(
         projectionType: dynamodb.ProjectionType.ALL,
     });
 
+    // Resumable upload sessions (#1528). Built only when app.uploadSessions.enabled is true: with it off
+    // none of these exist and the asset bucket lifecycle rules keep their values (they depend only on
+    // expiryDays, whose default reproduces today's rules).
+    //
+    // UploadSessionFilesStorageTable: one item per file of a session (PK uploadId = the session id,
+    // SK fileId = derived from the normalised relative key). No GSIs: every read is by session. The
+    // session head stays in AssetUploadsStorageTable, which gets no index or other change. expiresAt
+    // (epoch seconds) is the TTL, the session's logical expiry plus UPLOAD_SESSIONS_TTL_GRACE_DAYS, so a
+    // record outlives the cleanup of its S3 state. The stream carries the old image so the cleanup
+    // function can abort the multipart upload and delete the staged object of an item DynamoDB removed.
+    // Encrypted with the shared CMK when app.useKmsCmkEncryption is on (dynamodbDefaultProps); RETAIN
+    // like every VAMS table, auto-named.
+    let uploadSessionResources: storageResources["uploadSessions"] = undefined;
+    if (Config.isUploadSessionsEnabled(config)) {
+        const uploadSessionFilesStorageTable = new dynamodb.Table(
+            scope,
+            "UploadSessionFilesStorageTable",
+            {
+                ...dynamodbDefaultProps,
+                partitionKey: { name: "uploadId", type: dynamodb.AttributeType.STRING },
+                sortKey: { name: "fileId", type: dynamodb.AttributeType.STRING },
+                timeToLiveAttribute: "expiresAt",
+                stream: dynamodb.StreamViewType.OLD_IMAGE,
+            }
+        );
+
+        // Handles for the other nested stacks. The files table handle is built from the table name (its Ref,
+        // already exported for its SSM name) and the stream ARN, so a reading stack formats the table ARN with
+        // its own partition, Region and account. The finaliser queue handle is built from the queue's fixed
+        // name, so it is no cross-stack reference at all (limit in test/api/apiStackCeilings.test.ts). Grants
+        // and keys are unchanged.
+        uploadSessionResources = {
+            filesStorageTable: dynamodb.Table.fromTableAttributes(
+                scope,
+                "UploadSessionFilesStorageTableHandle",
+                {
+                    tableName: uploadSessionFilesStorageTable.tableName,
+                    tableStreamArn: uploadSessionFilesStorageTable.tableStreamArn,
+                    encryptionKey: config.app.useKmsCmkEncryption.enabled
+                        ? kmsEncryptionKey
+                        : undefined,
+                }
+            ),
+            finaliserQueue: uploadSessionFinaliserQueueHandle(
+                scope,
+                "UploadSessionFinaliserQueueHandle",
+                config,
+                kmsEncryptionKey
+            ),
+        };
+    }
+
     // Executions by OUTPUT asset. An asset's execution history is the union of runs that read it and
     // runs that wrote to it, and the latter cannot be found any other way: a results-only or
     // generate-from-nothing pipeline (inputFileArity 'none') has no input rows at all, so its output
@@ -3147,6 +3237,7 @@ export function storageResourcesBuilder(
             complianceJobQueue: ComplianceJobQueues.queue,
             complianceJobDLQ: ComplianceJobQueues.deadLetterQueue,
         },
+        uploadSessions: uploadSessionResources,
         cloudWatchAuditLogGroups: auditLogGroups,
         eventBridge: {
             orchestrationBus: orchestrationBus,
@@ -3956,6 +4047,13 @@ export function storageResourcesBuilder(
             ? {
                   [RESOURCE_PARAM_KEYS.dynamoTables.auditLogQueriesStorage]:
                       storageResources.dynamo.auditLogQueriesStorageTable.tableName,
+              }
+            : {}),
+        // Only when upload sessions are enabled: the files table does not exist otherwise.
+        ...(storageResources.uploadSessions
+            ? {
+                  [RESOURCE_PARAM_KEYS.dynamoTables.uploadSessionFilesStorage]:
+                      storageResources.uploadSessions.filesStorageTable.tableName,
               }
             : {}),
         // Compliance tables

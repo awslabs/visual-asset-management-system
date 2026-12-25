@@ -63,7 +63,7 @@ tools/VamsIamRoles/
   tests/
     helpers.py              # in-process CLI runner, synthetic bundle writer
     test_generated_names.py # generated physical names vs the corpus of a deployed stack tree (fixtures/corpus/)
-    test_ref_returns.py     # what `Ref` returns per type (CodeBuild: the name, not an ARN); finalize narrows CodeBuild names
+    test_ref_returns.py     # what `Ref` returns per type (CodeBuild and DynamoDB table: the name, not an ARN); finalize narrows CodeBuild names
     test_plan_efs.py        # EFS file system and access point references (#2758): real synth statements, accepted shape, near misses, finalize
     test_plan_agentcore.py  # AgentCore runtime ARN reference (#2758)
     test_plan_ecs_runtask.py# the ecs:RunTask task definition token (#2758)
