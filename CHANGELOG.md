@@ -141,6 +141,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Pipelines** The SYSTEM GenAI metadata pipeline's 3D render step records a USD file that holds a Gaussian splat, and a COLLADA file over its 2 GiB size limit, as a skipped render with that reason, instead of saying the file could not be read. ([#3027](https://github.com/awslabs/visual-asset-management-system/pull/3027))
 -   **Isaac Sim connector** A transfer failure reported by vamscli before 2.7.1, and the reason the open, import and download actions give for a file that did not download, leave out the Amazon S3 error response, which quotes the session token of an expired-token refusal, and the query string of any URL. ([#3027](https://github.com/awslabs/visual-asset-management-system/pull/3027), [#3053](https://github.com/awslabs/visual-asset-management-system/pull/3053))
 -   **Isaac Sim connector** The connector's DEBUG log of a vamscli command's output leaves out the Amazon S3 error response and the query string of any URL, as its transfer failure messages do. ([#3062](https://github.com/awslabs/visual-asset-management-system/pull/3062))
+-   **CDK** The compute environment of the GPU Batch pipelines that share the `batch-gpu-pipeline` construct (3D Basic Conversion native CAD and Splat Toolbox) launches its instances with instance metadata version 2 required and a response hop limit of 1.
 
 ### Chores
 
