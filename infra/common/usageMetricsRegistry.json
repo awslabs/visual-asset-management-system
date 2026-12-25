@@ -1,0 +1,107 @@
+{
+    "version": 1,
+    "metrics": [
+        {
+            "id": "dl",
+            "label": "Downloads",
+            "entities": [
+                "file",
+                "asset",
+                "database"
+            ],
+            "producer": "queue",
+            "countAttribute": "dlCount",
+            "lastAtAttribute": "lastDlAt",
+            "lastByAttribute": "lastDlBy",
+            "fileRows": true,
+            "extraCounters": [
+                {
+                    "name": "File",
+                    "attribute": "dlFileCount",
+                    "entities": [
+                        "asset",
+                        "database"
+                    ],
+                    "source": "files"
+                }
+            ],
+            "searchCountField": "num_dl_count",
+            "searchLastAtField": "date_last_dl"
+        },
+        {
+            "id": "dlViewer",
+            "label": "Viewer downloads",
+            "entities": [
+                "file",
+                "asset",
+                "database"
+            ],
+            "producer": "queue",
+            "countAttribute": "dlViewerCount",
+            "lastAtAttribute": "lastDlViewerAt",
+            "lastByAttribute": "lastDlViewerBy",
+            "fileRows": true,
+            "extraCounters": [
+                {
+                    "name": "File",
+                    "attribute": "dlViewerFileCount",
+                    "entities": [
+                        "asset",
+                        "database"
+                    ],
+                    "source": "files"
+                }
+            ],
+            "searchCountField": "num_dl_viewer_count",
+            "searchLastAtField": "date_last_dl_viewer"
+        },
+        {
+            "id": "ul",
+            "label": "Uploads",
+            "entities": [
+                "asset",
+                "database"
+            ],
+            "producer": "queue",
+            "countAttribute": "ulCount",
+            "lastAtAttribute": "lastUlAt",
+            "lastByAttribute": "lastUlBy",
+            "fileRows": false,
+            "extraCounters": [],
+            "searchCountField": "num_ul_count",
+            "searchLastAtField": "date_last_ul"
+        },
+        {
+            "id": "wf",
+            "label": "Workflow runs",
+            "entities": [
+                "asset",
+                "database"
+            ],
+            "producer": "queue",
+            "countAttribute": "wfCount",
+            "lastAtAttribute": "lastWfAt",
+            "lastByAttribute": null,
+            "fileRows": false,
+            "extraCounters": [],
+            "searchCountField": "num_wf_count",
+            "searchLastAtField": "date_last_wf"
+        },
+        {
+            "id": "fav",
+            "label": "Favorites",
+            "entities": [
+                "asset",
+                "database"
+            ],
+            "producer": "direct",
+            "countAttribute": "favCount",
+            "lastAtAttribute": null,
+            "lastByAttribute": null,
+            "fileRows": false,
+            "extraCounters": [],
+            "searchCountField": "num_fav_count",
+            "searchLastAtField": null
+        }
+    ]
+}

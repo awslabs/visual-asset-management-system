@@ -72,6 +72,7 @@ import {
     buildComplianceWorkflowCallbackFunction,
 } from "../../lambdaBuilder/complianceFunctions";
 import { DynamoDbComplianceSchemaDefaultsConstruct } from "./constructs/dynamodb-complianceschema-defaults-construct";
+import { buildUsageMetricsAggregatorFunction } from "../../lambdaBuilder/usageMetricsFunctions";
 import { RouteRegistry, attachFunctionToApi } from "./apiRouteRegistry";
 import * as Config from "../../../config/config";
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
@@ -988,6 +989,17 @@ export class ApiBuilder2NestedStack extends NestedStack {
             lambdaCommonBaseLayer,
             storageResources,
             executeWorkflowV2,
+            config,
+            vpc,
+            subnets
+        );
+
+        // Usage metrics aggregator (#3103): reads the usage metrics queue (event source mapping only
+        // with app.usageMetrics.enabled) and writes the usage metrics table. No API route.
+        buildUsageMetricsAggregatorFunction(
+            this,
+            lambdaCommonBaseLayer,
+            storageResources,
             config,
             vpc,
             subnets

@@ -1,0 +1,182 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The usage metrics producer helper: table keys, message schema and the best-effort sender."""
+
+import json
+from datetime import datetime, timezone
+from unittest.mock import MagicMock, patch
+
+import pytest
+from pydantic import ValidationError
+
+from backend.tests import usageMetricsHarness
+
+_MODULES = usageMetricsHarness.load()
+usageMetrics = _MODULES["common.usageMetrics"]
+_models = _MODULES["models.usageMetrics"]
+UsageMetricMessage = _models.UsageMetricMessage
+format_event_time = _models.format_event_time
+parse_event_time = _models.parse_event_time
+
+QUEUE_URL = "https://sqs.us-east-1.amazonaws.com/123456789012/queue"
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    monkeypatch.setenv("USAGE_METRICS_ENABLED", "true")
+    monkeypatch.setenv("USAGE_METRICS_QUEUE_URL", QUEUE_URL)
+    monkeypatch.delenv("USAGE_METRICS_MAX_FILE_ROWS_PER_ACTION", raising=False)
+    monkeypatch.setattr(usageMetrics, "_sqs_client", None)
+    monkeypatch.setattr(usageMetrics, "_queue_url", None)
+
+
+@pytest.fixture
+def sqs():
+    client = MagicMock()
+    with patch.object(usageMetrics.boto3, "client", return_value=client):
+        yield client
+
+
+@pytest.mark.unit
+class TestKeys:
+    def test_row_keys(self):
+        assert usageMetrics.database_key("db1") == ("D#db1", "#D")
+        assert usageMetrics.asset_key("db1", "ast1") == ("A#db1#ast1", "#A")
+        assert usageMetrics.file_key("db1", "ast1", "/dir/f.glb") == ("A#db1#ast1", "F#/dir/f.glb")
+
+    def test_a_file_path_gets_one_leading_slash(self):
+        assert usageMetrics.file_key("db1", "ast1", "dir/f.glb")[1] == "F#/dir/f.glb"
+
+    def test_a_path_with_two_leading_slashes_is_another_file(self):
+        assert usageMetrics.file_key("db1", "ast1", "//x")[1] == "F#//x"
+
+    def test_a_long_path_is_keyed_by_its_hash(self):
+        path = "/" + "d" * 1100
+        pk, sk = usageMetrics.file_key("db1", "ast1", path)
+        assert pk == "A#db1#ast1"
+        assert sk.startswith("F#sha256:") and len(sk) == len("F#sha256:") + 64
+        assert usageMetrics.file_key("db1", "ast1", path)[1] == sk
+
+    def test_a_path_just_under_the_limit_is_kept(self):
+        path = "/" + "d" * 990
+        assert usageMetrics.file_key("db1", "ast1", path)[1] == f"F#{path}"
+
+
+@pytest.mark.unit
+class TestMessageSchema:
+    def _body(self, **event):
+        base = {"eventId": "e1", "metricId": "dl", "time": "2026-12-25T10:00:00Z", "userId": "u1",
+                "databaseId": "db1", "assetId": "ast1"}
+        base.update(event)
+        return {"version": 1, "events": [base]}
+
+    def test_a_valid_message_parses_with_a_canonical_time(self):
+        message = UsageMetricMessage.parse_obj(self._body(time="2026-12-25T10:00:00+01:00"))
+        assert message.events[0].time == "2026-12-25T09:00:00.000Z"
+        assert message.events[0].delta == 1
+
+    @pytest.mark.parametrize("change", [
+        {"databaseId": "d"}, {"assetId": "a b"}, {"metricId": "Bad Id"}, {"userId": ""},
+        {"delta": -1}, {"time": "yesterday"}, {"filePaths": [""]}, {"filePaths": ["a\x00b"]},
+        {"fileCount": -2},
+    ])
+    def test_a_malformed_event_is_refused(self, change):
+        with pytest.raises(ValidationError):
+            UsageMetricMessage.parse_obj(self._body(**change))
+
+    def test_an_unknown_version_or_empty_event_list_is_refused(self):
+        with pytest.raises(ValidationError):
+            UsageMetricMessage.parse_obj({"version": 2, "events": self._body()["events"]})
+        with pytest.raises(ValidationError):
+            UsageMetricMessage.parse_obj({"version": 1, "events": []})
+
+    def test_event_times_are_fixed_width_so_they_sort_as_text(self):
+        a = format_event_time(datetime(2026, 1, 1, 0, 0, 0, 5000))
+        b = format_event_time(datetime(2026, 1, 1, 0, 0, 0, 10000))
+        assert len(a) == len(b) == 24 and a < b
+        assert parse_event_time("2026-01-01T00:00:00Z") == "2026-01-01T00:00:00.000Z"
+
+
+@pytest.mark.unit
+class TestRecordEvent:
+    def test_it_sends_one_message_for_one_action(self, sqs):
+        assert usageMetrics.record_event("dl", "db1", "ast1", "u1", file_paths=["/a.glb", "/b.glb"]) is True
+        sqs.send_message.assert_called_once()
+        kwargs = sqs.send_message.call_args.kwargs
+        assert kwargs["QueueUrl"] == QUEUE_URL
+        body = json.loads(kwargs["MessageBody"])
+        assert body["version"] == 1
+        event = body["events"][0]
+        assert (event["metricId"], event["delta"], event["fileCount"]) == ("dl", 1, 2)
+        assert event["filePaths"] == ["/a.glb", "/b.glb"]
+        UsageMetricMessage.parse_obj(body)
+
+    def test_the_sender_uses_short_timeouts_and_one_retry(self, sqs):
+        usageMetrics.record_event("ul", "db1", "ast1", "u1")
+        config = usageMetrics.boto3.client.call_args.kwargs["config"]
+        assert config.connect_timeout == 1 and config.read_timeout == 1
+        assert config.retries["max_attempts"] == 2
+
+    def test_it_returns_false_and_sends_nothing_when_the_switch_is_off(self, sqs, monkeypatch):
+        monkeypatch.setenv("USAGE_METRICS_ENABLED", "false")
+        assert usageMetrics.record_event("dl", "db1", "ast1", "u1") is False
+        sqs.send_message.assert_not_called()
+
+    @pytest.mark.parametrize("metric_id", ["fav", "view", "", None])
+    def test_a_direct_or_unknown_metric_is_not_queued(self, sqs, metric_id):
+        assert usageMetrics.record_event(metric_id, "db1", "ast1", "u1") is False
+        sqs.send_message.assert_not_called()
+
+    @pytest.mark.parametrize("args", [("", "ast1", "u1"), ("db1", "", "u1"), ("db1", "ast1", "")])
+    def test_a_missing_entity_or_user_sends_nothing(self, sqs, args):
+        assert usageMetrics.record_event("dl", *args) is False
+        sqs.send_message.assert_not_called()
+
+    def test_a_failed_send_never_raises(self, sqs):
+        sqs.send_message.side_effect = RuntimeError("queue arn:aws:sqs:us-east-1:123456789012:q is gone")
+        assert usageMetrics.record_event("dl", "db1", "ast1", "u1") is False
+
+    def test_a_failed_client_build_or_queue_lookup_never_raises(self, monkeypatch):
+        with patch.object(usageMetrics.boto3, "client", side_effect=RuntimeError("no region")):
+            assert usageMetrics.record_event("dl", "db1", "ast1", "u1") is False
+        monkeypatch.delenv("USAGE_METRICS_QUEUE_URL")
+        with patch.object(usageMetrics, "get_resource_name", side_effect=RuntimeError("ssm down")), \
+                patch.object(usageMetrics.boto3, "client", return_value=MagicMock()):
+            assert usageMetrics.record_event("dl", "db1", "ast1", "u1") is False
+
+    def test_the_failure_log_line_names_no_error_text(self, sqs):
+        sqs.send_message.side_effect = RuntimeError("arn:aws:sqs:us-east-1:123456789012:secret-queue")
+        with patch.object(usageMetrics.logger, "warning") as warning:
+            usageMetrics.record_event("dl", "db1", "ast1", "u1")
+        text = " ".join(str(call.args[0]) for call in warning.call_args_list)
+        assert "secret-queue" not in text and "123456789012" not in text
+
+    def test_a_file_list_past_the_row_cap_keeps_the_true_count(self, sqs, monkeypatch):
+        monkeypatch.setenv("USAGE_METRICS_MAX_FILE_ROWS_PER_ACTION", "3")
+        paths = [f"/f{i}.bin" for i in range(10)]
+        assert usageMetrics.record_event("dl", "db1", "ast1", "u1", file_paths=paths) is True
+        event = json.loads(sqs.send_message.call_args.kwargs["MessageBody"])["events"][0]
+        assert event["filePaths"] == paths[:3] and event["fileCount"] == 10
+
+    def test_a_long_file_list_is_split_and_the_action_counts_once(self, sqs, monkeypatch):
+        monkeypatch.setattr(usageMetrics, "MAX_MESSAGE_BYTES", 100)
+        paths = [f"/dir/file-{i:03d}.bin" for i in range(20)]
+        assert usageMetrics.record_event("dl", "db1", "ast1", "u1", file_paths=paths) is True
+        events = [json.loads(c.kwargs["MessageBody"])["events"][0] for c in sqs.send_message.call_args_list]
+        assert len(events) > 1
+        assert [e["delta"] for e in events] == [1] + [0] * (len(events) - 1)
+        assert [p for e in events for p in e["filePaths"]] == paths
+        assert sum(e.get("fileCount", 0) for e in events) == 20
+        assert len({e["eventId"] for e in events}) == len(events)
+
+    def test_an_action_without_files_carries_no_file_fields(self, sqs):
+        usageMetrics.record_event("wf", "db1", "ast1", "u1", event_time=datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc))
+        event = json.loads(sqs.send_message.call_args.kwargs["MessageBody"])["events"][0]
+        assert "filePaths" not in event and "fileCount" not in event
+        assert event["time"] == "2026-01-02T03:04:05.000Z"
+
+    def test_the_user_id_label_is_bounded(self, sqs):
+        usageMetrics.record_event("dl", "db1", "ast1", "u" * 1000)
+        event = json.loads(sqs.send_message.call_args.kwargs["MessageBody"])["events"][0]
+        assert len(event["userId"]) == 256
