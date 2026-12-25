@@ -360,6 +360,24 @@ function splatToolboxOffering(cfg: ConfigShape) {
 }
 
 /**
+ * A configured GPU list as config.ts checkGpuInstanceTypeOfferings() leaves it for the compute environment:
+ * in a commercial Region of the offering table, a list that names a type the Region offers loses the types it
+ * does not offer; otherwise the list as written. The caller applies it only where that check runs (the
+ * list's pipeline switches on).
+ */
+function deployedGpuList(cfg: ConfigShape, list: unknown): unknown {
+    const region = g(cfg, "env.region");
+    if (typeof region !== "string" || !Array.isArray(list)) return list;
+    const offered = GPU_FAMILIES_OFFERED_BY_REGION[region];
+    const partition = partitionForRegionName(region) ?? "";
+    if (!offered || partition === "aws-us-gov" || partition === "aws-eusc") return list;
+    const kept = list.filter(
+        (t): t is string => typeof t === "string" && offered.includes(t.split(".")[0])
+    );
+    return kept.length > 0 ? kept : list;
+}
+
+/**
  * The partition DNS suffix implied by `env.region`, or undefined when the region is unset — the
  * deploy-time region can still come from CDK context or the environment, which the browser cannot
  * read, so the partition is unknowable and suffix-specific rules stay silent.
@@ -886,7 +904,10 @@ function enabledSuperInstanceTypeLists(cfg: ConfigShape): [string, string[] | un
         g(cfg, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.enabled`)
     ).map((model): [string, string[] | undefined] => [
         model,
-        g(cfg, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`),
+        deployedGpuList(
+            cfg,
+            g(cfg, `app.pipelines.useNvidiaCosmos3.modelsOmni.${model}.instanceTypes`)
+        ) as string[] | undefined,
     ]);
 }
 
@@ -2711,7 +2732,7 @@ const CORE_RULES: Rule[] = [
             return intersectInstanceTypes(enabled.map(([, list]) => list)).length === 0;
         },
         message:
-            "The enabled useNvidiaCosmos3.modelsOmni Super variants share one AWS Batch compute environment, and their instanceTypes have no type in common. Give them at least one instance type in common, or enable only one Super variant per deployment.",
+            "The enabled useNvidiaCosmos3.modelsOmni Super variants share one AWS Batch compute environment, and their instanceTypes have no type in common (in a commercial Region, after leaving out the types the Region does not offer). Give them at least one instance type in common, or enable only one Super variant per deployment.",
     },
 
     // ----- Asset buckets
@@ -5652,7 +5673,9 @@ function nativeCadInstanceFitnessProblem(cfg: any): string | undefined {
     if (g(cfg, `${base}.nvidiaCadConverter.enabled`) !== true) return undefined;
     if (g(cfg, `${base}.nvidiaCadConverter.cpuOnlyWithLicense`) === true) return undefined;
     if (g(cfg, `${base}.batchTier.enabled`) !== true) return undefined;
-    const types = g(cfg, `${base}.nvidiaCadConverter.instanceTypes`);
+    const written = g(cfg, `${base}.nvidiaCadConverter.instanceTypes`);
+    // config.ts checks the list as written, and again as its compute environment gets it when the pipeline is on.
+    const types = g(cfg, `${base}.enabled`) ? deployedGpuList(cfg, written) : written;
     if (!Array.isArray(types) || types.length === 0) return undefined; // absent: the default list fits
     if (types.some((t: unknown) => typeof t !== "string")) return undefined; // the shape rule reports it
     const maxMemory = g(cfg, `${base}.batchTier.maxMemoryGiB`);

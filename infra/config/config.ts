@@ -1967,15 +1967,17 @@ function joinAnd(items: readonly string[]): string {
  * toolbox, which has no list key, is refused where the Region offers none of its types, and each type its
  * compute environment leaves out is a warning. Keyed on the resolved Region, not on app.govCloud.enabled, and
  * run before the pipelines' token and instance-list checks, so an operator is told first that a tier cannot
- * run there.
+ * run there. Returns the types it left out of each list, keyed by the block under app.pipelines, so a later
+ * check of a rewritten list can say so.
  */
 export function checkGpuInstanceTypeOfferings(config: {
     env: { partition?: string; region?: string };
     app: { pipelines: unknown };
-}): void {
+}): Record<string, string[]> {
+    const dropped: Record<string, string[]> = {};
     const region = config.env.region ?? "";
     const offered = GPU_FAMILIES_OFFERED_BY_REGION[region];
-    if (!offered) return;
+    if (!offered) return dropped;
     const partition = config.env.partition ?? "";
     const where = `${region} (${PARTITION_LABELS[partition] ?? `'${partition}' partition`})`;
     const at = (path: string): any =>
@@ -2054,6 +2056,25 @@ export function checkGpuInstanceTypeOfferings(config: {
             // for the Region: one of them would make the whole environment INVALID at its first job, and the
             // list still names a type the Region offers. A stale table can cost only a newly offered type.
             at(entry.block).instanceTypes = listed;
+            dropped[entry.block] = unoffered;
+            // resolveConversion3dBasicNvidiaCadConverter checked the converter's memory on the list as written;
+            // check it again on the list the compute environment gets, in case only a left-out type had it.
+            if (
+                entry.block === "useConversion3dBasic.nvidiaCadConverter" &&
+                at("useConversion3dBasic.batchTier.enabled") === true
+            ) {
+                try {
+                    validateNvidiaCadConverterInstanceFitness(
+                        listed,
+                        at("useConversion3dBasic.batchTier.maxMemoryGiB"),
+                        `${block}.instanceTypes, without the types ${where} does not offer (${unoffered.join(
+                            ", "
+                        )}),`
+                    );
+                } catch (e) {
+                    errors.push((e as Error).message);
+                }
+            }
             for (const type of unoffered) {
                 console.warn(
                     `Configuration Warning: ${block}.instanceTypes names ${type}, which ${where} does not ` +
@@ -2097,6 +2118,7 @@ export function checkGpuInstanceTypeOfferings(config: {
         }
     }
     if (errors.length > 0) throw new Error(errors.join("\n"));
+    return dropped;
 }
 
 /**
@@ -4426,7 +4448,7 @@ export function getConfig(app: cdk.App): Config {
     }
 
     // GPU instance type lists that name no type, or some types, the deployment Region does not offer.
-    checkGpuInstanceTypeOfferings(config);
+    const droppedGpuTypes = checkGpuInstanceTypeOfferings(config);
 
     // Cosmos Predict/Transfer validation
     if (config.app.pipelines.useNvidiaCosmos.enabled) {
@@ -4599,6 +4621,19 @@ export function getConfig(app: cdk.App): Config {
                 c3.superImage2Video64B.instanceTypes,
             ]);
         }
+        // A list checkGpuInstanceTypeOfferings() rewrote is compared as rewritten, and the error says so.
+        const superLeftOut = enabledSuperInstanceTypes
+            .map(
+                ([name]) => [name, droppedGpuTypes[`useNvidiaCosmos3.modelsOmni.${name}`]] as const
+            )
+            .filter(([, types]) => types && types.length > 0);
+        const supersFiltered = superLeftOut.length
+            ? ` These are the lists after VAMS left out the types ${
+                  config.env.region
+              } does not offer (${superLeftOut
+                  .map(([name, types]) => `${name}: ${types!.join(", ")}`)
+                  .join("; ")}).`
+            : "";
         if (
             enabledSuperInstanceTypes.length > 1 &&
             intersectInstanceTypes(enabledSuperInstanceTypes.map(([, list]) => list)).length === 0
@@ -4609,8 +4644,8 @@ export function getConfig(app: cdk.App): Config {
                     enabledSuperInstanceTypes
                         .map(([name, list]) => `${name}=[${(list || []).join(", ")}]`)
                         .join("; ") +
-                    `. Give them at least one instance type in common, or enable only one Super variant ` +
-                    `per deployment.`
+                    `.${supersFiltered} Give them at least one instance type in common, or enable only one ` +
+                    `Super variant per deployment.`
             );
         }
         // Every tier's instance types must be able to hold the GPUs its jobs reserve.

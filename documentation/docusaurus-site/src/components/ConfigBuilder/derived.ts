@@ -27,6 +27,12 @@
  * The asset layout default (`{databaseId}/{assetId}` for a new registration, #1979) is not an assignment:
  * `getConfig()` leaves `assetLayout` unset and resolves it per registration (`assetLayoutOf`), because a
  * layout written into the configuration counts as the operator's choice. So nothing is applied here.
+ *
+ * The GPU instance types a commercial Region does not offer are not applied here either. `getConfig()`
+ * (`checkGpuInstanceTypeOfferings`) leaves them out of a configured `instanceTypes` list that still names an
+ * offered type, at synthesis only: the list in the configuration keeps them, so a change of Region gets them
+ * back. `validation.ts` warns about them (`gpu-instance-types-partly-offered-*`) and checks the reduced lists
+ * where a rule depends on them (the converter's memory, the Cosmos 3 Super intersection).
  */
 
 import type { ConfigShape, DerivedChange } from "./types";

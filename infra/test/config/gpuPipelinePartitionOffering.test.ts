@@ -66,6 +66,7 @@ const PARTITION_OF: Record<string, string> = {
     "us-east-1": "aws",
     "eu-west-1": "aws",
     "us-west-1": "aws",
+    "ap-southeast-1": "aws",
     "af-south-1": "aws",
     "us-gov-west-1": "aws-us-gov",
     "us-gov-east-1": "aws-us-gov",
@@ -80,6 +81,7 @@ const TEMPLATE_FOR: Record<string, unknown> = {
     "us-east-1": commercialTemplate,
     "eu-west-1": commercialTemplate,
     "us-west-1": commercialTemplate,
+    "ap-southeast-1": commercialTemplate,
     "af-south-1": commercialTemplate,
     "us-gov-west-1": govcloudTemplate,
     "us-gov-east-1": govcloudTemplate,
@@ -1255,5 +1257,90 @@ describe("VAMS's default GPU lists in commercial Regions", () => {
                     "job on any of its types.",
             ],
         ]);
+    });
+});
+
+/**
+ * Checks that depend on a configured list run on the list its compute environment gets, after the commercial
+ * partition leaves out the types the Region does not offer (#3110 review M-2, L-3).
+ */
+describe("checks on a configured GPU list that a commercial Region reduces", () => {
+    const cadOn = (types: string[]) => (c: any) => {
+        c.app.useGlobalVpc.enabled = true;
+        const block = c.app.pipelines.useConversion3dBasic;
+        block.enabled = true;
+        block.batchTier = { ...block.batchTier, enabled: true, maxMemoryGiB: 120 };
+        block.nvidiaCadConverter = {
+            ...block.nvidiaCadConverter,
+            enabled: true,
+            cpuOnlyWithLicense: false,
+            instanceTypes: types,
+        };
+    };
+    const CAD_KEY = "app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes";
+
+    test("the converter's memory check runs on the list without the types eu-west-1 does not offer", () => {
+        expect(loadConfig("eu-west-1", cadOn(["g5.4xlarge", "g6.16xlarge"]))).toThrow(
+            new Error(
+                `Configuration Error: ${CAD_KEY}, without the types ${where(
+                    "eu-west-1"
+                )} does not offer (g6.16xlarge), has no instance type with the memory for the largest job ` +
+                    "(120 GiB, batchTier.maxMemoryGiB), which needs an instance of at least 128 GiB. Add a " +
+                    "larger type such as g5.8xlarge or lower batchTier.maxMemoryGiB; otherwise those jobs wait " +
+                    "in RUNNABLE until the state timeout."
+            )
+        );
+    });
+
+    test("a reduced converter list that still has the memory is accepted", () => {
+        const config = loadConfig("eu-west-1", cadOn(["g5.8xlarge", "g6.16xlarge"]))();
+        expect(config.app.pipelines.useConversion3dBasic.nvidiaCadConverter.instanceTypes).toEqual([
+            "g5.8xlarge",
+        ]);
+    });
+
+    test("the ConfigBuilder's converter memory rule sees the reduced list", () => {
+        const fired = (types: string[]) => {
+            const cfg = makeDefaultConfig("commercial");
+            cfg.env.region = "eu-west-1";
+            cadOn(types)(cfg);
+            return evaluateRules(cfg).map((r) => r.id);
+        };
+        expect(fired(["g5.4xlarge", "g6.16xlarge"])).toContain(
+            "conversion-3dbasic-native-cad-instance-fitness"
+        );
+        expect(fired(["g5.8xlarge", "g6.16xlarge"])).not.toContain(
+            "conversion-3dbasic-native-cad-instance-fitness"
+        );
+    });
+
+    const supersOn = (c: any) => {
+        c.app.useGlobalVpc.enabled = true;
+        enableTier(c, "useNvidiaCosmos3", "modelsOmni.super64B", "ap-southeast-1");
+        enableTier(c, "useNvidiaCosmos3", "modelsOmni.superText2Image64B", "ap-southeast-1", false);
+    };
+
+    test("Cosmos 3 Super variants that share no type once ap-southeast-1 reduces a list: the error says so", () => {
+        expect(loadConfig("ap-southeast-1", supersOn)).toThrow(
+            new Error(
+                "Configuration Error: the enabled useNvidiaCosmos3.modelsOmni Super variants share one AWS " +
+                    "Batch compute environment, and their instanceTypes have no type in common: " +
+                    "super64B=[p4de.24xlarge]; superText2Image64B=[p5.48xlarge, p5e.48xlarge]. These are the " +
+                    "lists after VAMS left out the types ap-southeast-1 does not offer (super64B: p5.48xlarge, " +
+                    "p5e.48xlarge). Give them at least one instance type in common, or enable only one Super " +
+                    "variant per deployment."
+            )
+        );
+    });
+
+    test("the ConfigBuilder refuses the same Super pair in ap-southeast-1, and accepts it in us-east-1", () => {
+        const fired = (region: string) => {
+            const cfg = makeDefaultConfig("commercial");
+            cfg.env.region = region;
+            supersOn(cfg);
+            return evaluateRules(cfg).map((r) => r.id);
+        };
+        expect(fired("ap-southeast-1")).toContain("cosmos3-super-instancetypes-disjoint");
+        expect(fired("us-east-1")).not.toContain("cosmos3-super-instancetypes-disjoint");
     });
 });
