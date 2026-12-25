@@ -40,5 +40,5 @@ def test_thumbnail_image_upgrades_debian_packages_before_installing():
 
 def test_thumbnail_image_pins_the_current_base_digest():
     text = THUMBNAIL.read_text(encoding="utf-8")
-    assert "sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2" in text
+    assert "sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016" in text
     assert "sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea" not in text
