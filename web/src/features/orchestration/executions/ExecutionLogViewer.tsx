@@ -26,6 +26,9 @@ type LogSource = "full" | "truncated";
 // pipelineExecutionId scoping the search to that single pipeline step.
 const WHOLE_EXECUTION = "__execution__";
 
+// Match the default query limit in backend/backend/handlers/workflows/executionService.py.
+const DEFAULT_LOG_PAGE_SIZE = 100;
+
 // logsSource values the endpoint reports for the text it returned.
 const LOGS_SOURCE_LABELS: Record<string, string> = {
     stored: "Stored",
@@ -45,14 +48,19 @@ const ExecutionLogViewer: React.FC<ExecutionLogViewerProps> = ({ executionId, pi
     // One of the selected step's registered logs (its logId), or "" for all of them together.
     const [logId, setLogId] = useState<string>("");
     const [loading, setLoading] = useState(false);
-    const [logText, setLogText] = useState<string>("");
-    const [emptyReason, setEmptyReason] = useState<string | null>(null);
+    const [logData, setLogData] = useState<Record<string, any> | null>(null);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
-    // Where the returned text actually came from ("stored" | "live" | "sfnHistory"); Stored mode
-    // falls back to live CloudWatch and the Step Functions history server-side.
-    const [logsSource, setLogsSource] = useState<string | null>(null);
-    // Every source the last Live read consulted, with how the read of each one went.
-    const [logSources, setLogSources] = useState<LogSourceReport[]>([]);
+    const logText = useMemo(() => (logData ? extractLogText(logData) : ""), [logData]);
+    const logsSource = typeof logData?.logsSource === "string" ? logData.logsSource : null;
+    const logSources: LogSourceReport[] = Array.isArray(logData?.logSources)
+        ? logData.logSources
+        : [];
+    const nextToken =
+        source === "full" && typeof logData?.nextToken === "string" ? logData.nextToken : "";
+    const emptyReason =
+        source === "full"
+            ? "No log events found for this scope yet. Logs can take a short time to appear in CloudWatch after a run completes."
+            : "No stored logs for this scope. Switch Source to Live (CloudWatch) — it also reads the sub-process logs this step registered and the Step Functions history.";
     // Find-in-log. Entirely local over the already-fetched text, so stepping through matches costs
     // no further CloudWatch reads.
     const [query, setQuery] = useState("");
@@ -91,45 +99,63 @@ const ExecutionLogViewer: React.FC<ExecutionLogViewerProps> = ({ executionId, pi
     // and the spinner taken from the superseded response too.
     const requestTokenRef = useRef(0);
 
-    const fetchLogs = useCallback(async () => {
-        const token = ++requestTokenRef.current;
-        const isCurrent = () => token === requestTokenRef.current;
-        setLoading(true);
-        setErrorMsg(null);
-        setEmptyReason(null);
-        setLogsSource(null);
-        setLogSources([]);
-        try {
-            const params: Record<string, string> = { mode: source };
-            if (scope !== WHOLE_EXECUTION) params.pipelineExecutionId = scope;
-            if (canPickLogSource && logId) params.logId = logId;
-            const [ok, data] = await getExecutionLogs(executionId, params);
-            if (!isCurrent()) return;
-            if (!ok || typeof data !== "object" || data === null) {
-                setErrorMsg(typeof data === "string" ? data : "Failed to load logs");
-                setLogText("");
-                return;
+    const fetchLogs = useCallback(
+        async (pageToken?: string) => {
+            const token = ++requestTokenRef.current;
+            const isCurrent = () => token === requestTokenRef.current;
+            setLoading(true);
+            setErrorMsg(null);
+            if (!pageToken) setLogData(null);
+            try {
+                const params: Record<string, string> = { mode: source };
+                if (scope !== WHOLE_EXECUTION) params.pipelineExecutionId = scope;
+                if (canPickLogSource && logId) params.logId = logId;
+                if (pageToken) params.nextToken = pageToken;
+                const [ok, data] = await getExecutionLogs(executionId, params);
+                if (!isCurrent()) return;
+                if (!ok || typeof data !== "object" || data === null) {
+                    setErrorMsg(typeof data === "string" ? data : "Failed to load logs");
+                    return;
+                }
+                if (!pageToken) {
+                    setLogData(data);
+                    return;
+                }
+                // A failed registered-source read can also arrive as a successful HTTP response.
+                const report =
+                    logId && data.logSources?.find((s: LogSourceReport) => s.logId === logId);
+                if (
+                    !Array.isArray(data.events) ||
+                    (report && ["error", "denied", "notFound"].includes(report.status))
+                ) {
+                    setErrorMsg(data.warnings?.[0] || "Failed to load more logs");
+                    return;
+                }
+                // Only events are paged. The API sends the history and other sources again on
+                // every request, so render those sections once, after the accumulated events.
+                setLogData((previous) => {
+                    const events = [...(previous?.events ?? []), ...data.events];
+                    const status =
+                        report?.status === "empty" && events.length ? "read" : report?.status;
+                    return {
+                        ...data,
+                        events,
+                        nextToken: data.nextToken === pageToken ? null : data.nextToken,
+                        logSources: report
+                            ? [{ ...report, status, eventCount: events.length }]
+                            : data.logSources,
+                    };
+                });
+            } catch (err: any) {
+                if (!isCurrent()) return;
+                setErrorMsg(err?.message || "Unknown error");
+            } finally {
+                // A superseded request must not clear the spinner for the one still in flight.
+                if (isCurrent()) setLoading(false);
             }
-            const text = extractLogText(data);
-            setLogText(text);
-            setLogsSource(typeof data.logsSource === "string" ? data.logsSource : null);
-            setLogSources(Array.isArray(data.logSources) ? data.logSources : []);
-            if (!text) {
-                setEmptyReason(
-                    source === "full"
-                        ? "No log events found for this scope yet. Logs can take a short time to appear in CloudWatch after a run completes."
-                        : "No stored logs for this scope. Switch Source to Live (CloudWatch) — it also reads the sub-process logs this step registered and the Step Functions history."
-                );
-            }
-        } catch (err: any) {
-            if (!isCurrent()) return;
-            setErrorMsg(err?.message || "Unknown error");
-            setLogText("");
-        } finally {
-            // A superseded request must not clear the spinner for the one still in flight.
-            if (isCurrent()) setLoading(false);
-        }
-    }, [executionId, scope, source, logId, canPickLogSource]);
+        },
+        [executionId, scope, source, logId, canPickLogSource]
+    );
 
     // Fetch on mount and whenever the scope or source changes. Advancing the token on teardown is
     // what retires the request in flight, so a change of selection — or an unmount — discards it.
@@ -212,6 +238,17 @@ const ExecutionLogViewer: React.FC<ExecutionLogViewerProps> = ({ executionId, pi
                     Refresh
                 </BusyButton>
 
+                {nextToken && (
+                    <BusyButton
+                        busy={loading}
+                        busyLabel="Loading more…"
+                        onClick={() => fetchLogs(nextToken)}
+                        className="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700"
+                    >
+                        Load more
+                    </BusyButton>
+                )}
+
                 {logsSource && !loading && (
                     <span className="text-sm text-text-secondary">
                         Source: {LOGS_SOURCE_LABELS[logsSource] || logsSource}
@@ -241,6 +278,16 @@ const ExecutionLogViewer: React.FC<ExecutionLogViewerProps> = ({ executionId, pi
                     </ul>
                 </div>
             )}
+
+            {canPickLogSource &&
+                !logId &&
+                availableLogs.length > 0 &&
+                logSources.some((s) => (s.eventCount ?? 0) >= DEFAULT_LOG_PAGE_SIZE) && (
+                    <p className="text-sm text-text-secondary">
+                        This view shows up to {DEFAULT_LOG_PAGE_SIZE} events per registered log.
+                        Select a single log source to load more from it.
+                    </p>
+                )}
 
             {/* Find in log — local over the fetched text, so no extra CloudWatch reads. */}
             {logText && (
@@ -309,13 +356,16 @@ const ExecutionLogViewer: React.FC<ExecutionLogViewerProps> = ({ executionId, pi
                 </div>
             )}
 
-            {loading ? (
+            {errorMsg && (
+                <p role="alert" className="text-vams-error text-sm">
+                    {errorMsg}
+                </p>
+            )}
+            {loading && !nextToken ? (
                 <div className="flex items-center gap-2">
                     <div className="orch-outline inline-block animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600 dark:border-blue-400" />
                     <span>Loading logs…</span>
                 </div>
-            ) : errorMsg ? (
-                <p className="text-vams-error text-sm">{errorMsg}</p>
             ) : logText ? (
                 <div className="orch-outline border border-border-default rounded overflow-hidden">
                     <ConfigEditor
@@ -332,9 +382,9 @@ const ExecutionLogViewer: React.FC<ExecutionLogViewerProps> = ({ executionId, pi
                         selectionLength={onlyMatches ? undefined : query.length || undefined}
                     />
                 </div>
-            ) : (
-                <p className="text-text-secondary text-sm">{emptyReason || "No logs available"}</p>
-            )}
+            ) : !errorMsg && !nextToken ? (
+                <p className="text-text-secondary text-sm">{emptyReason}</p>
+            ) : null}
         </div>
     );
 };
