@@ -44,6 +44,8 @@ export interface FakeServer {
     fileIds: string[];
     /** Called after a register call, with the file ids it created. */
     afterRegister?: (ids: string[]) => void;
+    /** Extra fields the session GET answers with. */
+    extraView?: Record<string, unknown>;
 }
 
 /** An in-memory server that follows the routes' response shapes. */
@@ -98,6 +100,7 @@ export function fakeServer(options: { canResume?: boolean; canAbort?: boolean } 
                 fileCount: files.size,
                 canResume: options.canResume ?? true,
                 canAbort: options.canAbort ?? true,
+                ...(server.extraView ?? {}),
             };
         },
         registerFiles: async (_id: string, list: any[]) => {

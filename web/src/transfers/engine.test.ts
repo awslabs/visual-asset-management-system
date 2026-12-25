@@ -938,3 +938,41 @@ describe("TransferEngine fingerprints one file at a time (S6-D16)", () => {
         expect(hashed).toBeLessThanOrEqual(1);
     });
 });
+
+describe("TransferEngine trigger result of a completed session (O3)", () => {
+    const gaps = { totalFiles: 1500, workflows: [], otherWorkflows: 1 };
+
+    it("reads the session once after it succeeds and keeps the files its triggers did not launch", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server, { triggerCheckDelayMs: 0 });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        server.extraView = { filesNotLaunchedByTriggers: gaps };
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        await until(() => itemOf(store).filesNotLaunchedByTriggers === 1500, "trigger result");
+    });
+
+    const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    it("shows nothing when the API reports no such files", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server, { triggerCheckDelayMs: 20 });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        const gets = server.calls.filter((c) => c === "get").length;
+        await settle(60);
+        expect(server.calls.filter((c) => c === "get").length).toBe(gets + 1);
+        expect(itemOf(store).filesNotLaunchedByTriggers).toBeUndefined();
+    });
+
+    it("shows nothing when the follow-up read fails", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server, { triggerCheckDelayMs: 20 });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        server.extraView = { filesNotLaunchedByTriggers: gaps };
+        server.failNext.get = [Object.assign(new Error("gone"), { status: 404 })];
+        await settle(60);
+        expect(itemOf(store).filesNotLaunchedByTriggers).toBeUndefined();
+        expect(itemOf(store).state).toBe("succeeded");
+    });
+});

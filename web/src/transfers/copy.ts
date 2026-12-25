@@ -160,6 +160,11 @@ export const PANEL_COPY = {
     fileCount: (count: number) => `${count} ${count === 1 ? "file" : "files"}`,
     sentLabel: "Sent",
     andMore: (count: number) => `and ${count} more`,
+    /** A completed upload whose files a workflow trigger did not all start (one trigger runs at most 100 times per upload). */
+    filesNotLaunched: (count: number) =>
+        `Workflows were not started for ${count} ${
+            count === 1 ? "file" : "files"
+        } of this upload: a workflow trigger starts at most 100 runs for one upload.`,
     failedFallback: "Failed",
     noResume: "The server does not allow resuming this upload.",
     noCancel: "The server does not allow cancelling this upload.",

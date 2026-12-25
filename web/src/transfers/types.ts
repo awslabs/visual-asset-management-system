@@ -82,6 +82,8 @@ export interface TransferItem {
     message?: string;
     /** The surface asked to finish without failed files. */
     skipFailed?: boolean;
+    /** From the API only: files of a completed session that its workflow triggers did not launch. */
+    filesNotLaunchedByTriggers?: number;
 }
 
 export interface TransferSnapshot {

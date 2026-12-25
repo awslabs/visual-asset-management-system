@@ -228,6 +228,13 @@ const UploadRow: React.FC<{
                         </div>
                     )}
                 </div>
+            ) : item.state === "succeeded" && (item.filesNotLaunchedByTriggers ?? 0) > 0 ? (
+                <p
+                    data-testid="transfer-files-not-launched"
+                    className="text-xs text-text-secondary"
+                >
+                    {PANEL_COPY.filesNotLaunched(item.filesNotLaunchedByTriggers ?? 0)}
+                </p>
             ) : item.state === "needsFiles" ? (
                 <p
                     aria-live="polite"

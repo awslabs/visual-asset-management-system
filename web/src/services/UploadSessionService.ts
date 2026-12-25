@@ -34,6 +34,13 @@ export interface CreateSessionResponse {
     canAbort: boolean;
 }
 
+/** Files the uploadSession workflow triggers did not launch (GET only, when any). Workflows the caller may not read are only counted. */
+export interface TriggerGapsView {
+    totalFiles: number;
+    workflows: { databaseId: string; workflowId: string; filesNotLaunched: number }[];
+    otherWorkflows: number;
+}
+
 export interface SessionView {
     uploadId: string;
     status: string;
@@ -41,6 +48,7 @@ export interface SessionView {
     fileCount: number;
     canResume: boolean;
     canAbort: boolean;
+    filesNotLaunchedByTriggers?: TriggerGapsView;
 }
 
 export interface RegisterResult {

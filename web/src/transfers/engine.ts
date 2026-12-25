@@ -53,6 +53,8 @@ const MULTI_FILE_CAP = 100;
 const MULTI_FILE_SERVER_CAP = 200;
 const REGISTER_PASSES = 5;
 const UPLOAD_PASSES = 3;
+/** How long after a session completes its row reads the workflow trigger result once (the triggers run after the completion event). */
+export const TRIGGER_CHECK_DELAY_MS = 60_000;
 const FINALIZE_RETRIES = 24;
 const GENERIC_UNAVAILABLE =
     "This upload is no longer available. Start it again if you still need it.";
@@ -81,6 +83,8 @@ export interface EngineDeps {
     random?: () => number;
     isOnline?: () => boolean;
     newId?: () => string;
+    /** Delay of the one read of a succeeded session for its trigger result (default TRIGGER_CHECK_DELAY_MS). */
+    triggerCheckDelayMs?: number;
 }
 
 interface Part {
@@ -176,6 +180,8 @@ export class TransferEngine {
     private limits = new Map<string, SessionLimits>();
     private drives = new Map<string, number>();
     private expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    /** One delayed read per succeeded session: the triggers run after the session completes. */
+    private triggerTimers = new Map<string, ReturnType<typeof setTimeout>>();
     /** The load-time read of what the server says about a stored item, so a re-select can wait for it. */
     private refreshing = new Map<string, Promise<void>>();
     private fingerprint: (blob: Blob) => Promise<string>;
@@ -1222,6 +1228,36 @@ export class TransferEngine {
             this.deps.persistence.markRemoved(item.id);
         }
         this.clearTimer(item.id);
+        if (state === "succeeded") this.armTriggerCheck(item);
+    }
+
+    /**
+     * The workflow triggers of a session run after it completes, so a completed row reads the session once more after
+     * TRIGGER_CHECK_DELAY_MS for the files they did not launch (the API's `filesNotLaunchedByTriggers`). Best effort:
+     * an error shows nothing.
+     */
+    private armTriggerCheck(item: TransferItem): void {
+        if (!item.sessionId || this.triggerTimers.has(item.id)) return;
+        const sessionId = item.sessionId;
+        this.triggerTimers.set(
+            item.id,
+            setTimeout(() => {
+                this.triggerTimers.delete(item.id);
+                void (async () => {
+                    try {
+                        const view = await this.deps.api.get(sessionId);
+                        const total = view.filesNotLaunchedByTriggers?.totalFiles ?? 0;
+                        const current = this.deps.store.get(item.id);
+                        if (current && total > 0) {
+                            current.filesNotLaunchedByTriggers = total;
+                            this.deps.store.changed();
+                        }
+                    } catch {
+                        // Nothing to show.
+                    }
+                })();
+            }, this.deps.triggerCheckDelayMs ?? TRIGGER_CHECK_DELAY_MS)
+        );
     }
 
     /** A 403 or 404 on a stored entry: the generic state, and nothing is granted. */
@@ -1240,6 +1276,9 @@ export class TransferEngine {
         this.controllers.get(id)?.abort();
         this.sources.delete(id);
         this.clearTimer(id);
+        const triggerTimer = this.triggerTimers.get(id);
+        if (triggerTimer) clearTimeout(triggerTimer);
+        this.triggerTimers.delete(id);
         this.deps.persistence.markRemoved(id);
         this.deps.store.remove(id);
     }
@@ -1276,6 +1315,8 @@ export class TransferEngine {
         this.sources.clear();
         this.expiryTimers.forEach((timer) => clearTimeout(timer));
         this.expiryTimers.clear();
+        this.triggerTimers.forEach((timer) => clearTimeout(timer));
+        this.triggerTimers.clear();
         this.deps.store.clear();
         await this.deps.persistence.purgeAll();
     }
