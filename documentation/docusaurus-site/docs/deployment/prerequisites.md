@@ -165,7 +165,7 @@ The build machine requires outbound internet access to download dependencies fro
 | GitHub (`github.com`)               | HTTPS    | The frontend install clones the `needle-tools/usd-viewer`, `potree/potree` and `playcanvas/supersplat` repositories |
 | PyPI (`pypi.org`)                   | HTTPS    | Python packages for Lambda layers                                                                                   |
 | Docker Hub / Amazon ECR Public      | HTTPS    | Base container images for pipeline container builds                                                                 |
-| `snapshot.ubuntu.com`               | HTTPS    | The pinned glibc update in the Isaac Lab training and GR00T container builds                                        |
+| `snapshot.ubuntu.com`               | HTTPS    | The pinned security updates in the Isaac Lab training (glibc, shadow) and GR00T (glibc) container builds            |
 | AWS service endpoints               | HTTPS    | CDK deployment, AWS CloudFormation operations                                                                       |
 
 :::note[Network-restricted environments]
