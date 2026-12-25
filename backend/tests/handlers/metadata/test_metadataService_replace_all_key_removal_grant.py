@@ -23,6 +23,7 @@ DELETE criterion.
 import contextlib
 import json
 import pathlib
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -115,7 +116,13 @@ def as_role():
     The per-user policy and enforcer caches are cleared on every build and restored afterwards.
     The user-roles and constraints reads are the only authorization stubs; the audit writers are
     replaced so a check writes nothing.
+
+    The authz package binds its constraint field list, field matrix and policy model from
+    ``common.constants`` when it is first imported, which a test module of another directory can do
+    during collection while the mock ``common.constants`` of tests/conftest.py is in place. They are
+    pointed at the real module, which the backend conftest installs for each test, for the duration.
     """
+    constants = sys.modules["common.constants"]
     state = {"constraints": []}
     previous_policy_map = authz_module.casbin_user_policy_map
     previous_enforcer_map = authz_module.casbin_user_enforcer_map
@@ -135,7 +142,14 @@ def as_role():
             patch.object(authz_module, "log_authorization_api", MagicMock()), \
             patch.object(authz_module, "request_to_claims", lambda event: dict(CLAIMS)), \
             patch.object(metadataService, "request_to_claims", lambda event: dict(CLAIMS)), \
-            patch.object(metadataService, "CasbinEnforcer", authz_module.CasbinEnforcer):
+            patch.object(metadataService, "CasbinEnforcer", authz_module.CasbinEnforcer), \
+            patch.multiple(
+                authz_module,
+                PERMISSION_CONSTRAINT_FIELDS=constants.PERMISSION_CONSTRAINT_FIELDS,
+                PERMISSION_CONSTRAINT_POLICY=constants.PERMISSION_CONSTRAINT_POLICY,
+                ALWAYS_ALLOWED_OBJECT_KEYS=constants.ALWAYS_ALLOWED_OBJECT_KEYS,
+                get_constraint_fields_for_object_type=constants.get_constraint_fields_for_object_type,
+            ):
         try:
             yield build
         finally:
