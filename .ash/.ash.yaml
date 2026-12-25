@@ -2105,14 +2105,14 @@ global_settings:
           reason: secret-name prefix in a configuration template, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/config/config.template.eusovereign.json
-          line_start: 525
-          line_end: 525
+          line_start: 496
+          line_end: 496
           value_sha1_prefix: "b079b589"
           reason: secret-name prefix in a configuration template, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/config/config.template.govcloud.json
-          line_start: 525
-          line_end: 525
+          line_start: 502
+          line_end: 502
           value_sha1_prefix: "b079b589"
           reason: secret-name prefix in a configuration template, not a secret
 
@@ -2290,32 +2290,32 @@ global_settings:
           reason: example execution identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1499
-          line_end: 1499
+          line_start: 1463
+          line_end: 1463
           value_sha1_prefix: "cd093950"
           reason: example execution identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1698
-          line_end: 1698
+          line_start: 1662
+          line_end: 1662
           value_sha1_prefix: "b9c8722f"
           reason: example pipeline execution identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1726
-          line_end: 1726
+          line_start: 1690
+          line_end: 1690
           value_sha1_prefix: "5fd4241f"
           reason: example log identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1736
-          line_end: 1736
+          line_start: 1700
+          line_end: 1700
           value_sha1_prefix: "355c049b"
           reason: example log identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 2359
-          line_end: 2359
+          line_start: 2323
+          line_end: 2323
           value_sha1_prefix: "eafd21fe"
           reason: example log identifier in a response example, not a secret
         - rule_id: SECRET-BASIC-AUTH-CREDENTIALS
@@ -2326,8 +2326,8 @@ global_settings:
           reason: username:password placeholder in a proxy URL example, not a credential
         - rule_id: SECRET-BASE64-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/deployment/configuration-reference.md
-          line_start: 2050
-          line_end: 2051
+          line_start: 2100
+          line_end: 2101
           value_sha1_prefix: "9e1748db c3d346ce"
           reason: CDK construct paths and example role names in a configuration example
         - rule_id: SECRET-SECRET-KEYWORD
