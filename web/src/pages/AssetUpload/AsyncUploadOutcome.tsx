@@ -15,7 +15,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Alert, Box, SpaceBetween, StatusIndicator } from "@cloudscape-design/components";
 import Synonyms from "../../synonyms";
 import AssetUploadService, { UploadStatusResponse } from "../../services/AssetUploadService";
-import { ApiError } from "../../services/apiClient";
+import { ApiError } from "../../services/APIService";
 
 export const ASYNC_POLL_INTERVAL_MS = 15_000;
 export const ASYNC_POLL_LIMIT_MS = 60 * 60 * 1000;
@@ -161,19 +161,17 @@ export default function AsyncUploadOutcome({
                 )}
                 {stillPending && !timedOut && (
                     <Alert type="info" header="Large files still processing">
-                        Files over 1 GiB are copied into the asset after the upload. This panel
-                        updates until each one has landed or failed.
+                        {`Files over 1 GiB are copied into the ${Synonyms.asset} after the upload. This panel updates until each one has landed or failed.`}
                     </Alert>
                 )}
                 {timedOut && (
                     <Alert type="info" header="Large files still processing">
-                        This page stopped checking after an hour. Check the asset's files later.
+                        {`This page stopped checking after an hour. Check the ${Synonyms.asset}'s files later.`}
                     </Alert>
                 )}
                 {unavailable && (
                     <Box variant="small" color="text-body-secondary">
-                        The status of some large files is not available here. Check the asset's
-                        files to confirm they landed.
+                        {`The status of some large files is not available here. Check the ${Synonyms.asset}'s files to confirm they landed.`}
                     </Box>
                 )}
                 {files.length > 0 && (

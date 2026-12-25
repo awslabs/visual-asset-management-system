@@ -68,7 +68,8 @@ describe("transfers web standards", () => {
             )
                 found.push(text);
         }
-        for (const match of code.matchAll(/>([^<>{}\n]*[A-Za-z]{2,}[^<>{}\n]*)</g))
+        // JSX text may run over several lines; an arrow `=>` or `->` is not a tag end.
+        for (const match of code.matchAll(/(?<![=-])>([^<>{}]*[A-Za-z]{2,}[^<>{}]*)</g))
             found.push(match[1]);
         return found;
     }

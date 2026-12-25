@@ -21,6 +21,16 @@ export const MAX_LOOSE_FILE_HANDLES = 100;
 /** A saved file handle with no stored transfer is removed once it is older than this (#2932). */
 export const ORPHAN_HANDLE_MS = 10 * 60_000;
 
+/** Where the browser remembers the upload sessions whose "Upload incomplete" warning was dismissed (#2998). */
+export const UPLOAD_INCOMPLETE_DISMISSED_KEY = "vams.uploadIncomplete.dismissed";
+export const UPLOAD_INCOMPLETE_MAX_DISMISSED = 100;
+
+/**
+ * How long the create of an upload session may keep trying when the server answers 429, 503 or a
+ * transient error: at most 3 calls and about 10 seconds of waiting, Retry-After included (#2998).
+ */
+export const SESSION_CREATE_BOUND = { maxAttempts: 3, maxWaitMs: 10_000 } as const;
+
 /** Failed files a Transfers row names before it says "and N more". */
 export const TRANSFER_ROW_FAILED_FILES_SHOWN = 3;
 

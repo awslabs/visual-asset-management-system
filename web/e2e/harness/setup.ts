@@ -35,6 +35,10 @@ interface HarnessConfig {
     apiRoutes?: string[];
     webRoutes?: string[];
     zipJobs?: any[];
+    /** Upload sessions the API lists for the caller, newest first (#2998). */
+    sessions?: Record<string, unknown>[];
+    /** `DELETE .../deleteAsset` fails with this message (403) when set. */
+    deleteFails?: string;
 }
 
 /** The spec's answers for the app's API calls, from `window.__harnessConfig` (see transfers-page.tsx). */
@@ -56,6 +60,15 @@ function defaultApi(method: string, path: string, options?: any) {
                 (route) => !config.webRoutes || config.webRoutes.includes(route.route__path)
             ),
         };
+    }
+    if (method === "GET" && path === "uploads/sessions") {
+        return { sessions: config.sessions ?? [] };
+    }
+    if (method === "DELETE" && path.endsWith("/deleteAsset")) {
+        if (config.deleteFails) {
+            throw new (window as any).__harness.ApiError(config.deleteFails, 403);
+        }
+        return { success: true, message: "Deleted" };
     }
     if (method === "GET" && path === "download/zip") {
         return { Items: config.zipJobs ?? [], NextToken: null };

@@ -19,7 +19,8 @@ import {
 import type { UploadSessionResult } from "../services/UploadSessionService";
 import type { SessionLimits } from "./types";
 import { DEFAULT_LIMITS } from "./types";
-import { ApiPacer, pacedCall } from "./pacing";
+import { SESSION_CREATE_BOUND } from "../common/constants/transfers";
+import { ApiPacer, pacedCall, type PacedCallOptions } from "./pacing";
 
 export type {
     CreateSessionResponse,
@@ -41,15 +42,22 @@ export type {
 /** Every call of the queue goes through this pacer, so the queue never outruns the server's rate. */
 export const apiPacer = new ApiPacer();
 
-async function run<T>(call: () => Promise<UploadSessionResult<T>>): Promise<T> {
-    const result = await pacedCall(apiPacer, async () => {
-        const answer = await call();
-        // A failed tuple is thrown inside the pacer so a 429 or 503 still slows it down.
-        if (answer[0] === false) {
-            throw answer[3] instanceof Error ? answer[3] : new Error(answer[1]);
-        }
-        return answer[1];
-    });
+async function run<T>(
+    call: () => Promise<UploadSessionResult<T>>,
+    options: PacedCallOptions = {}
+): Promise<T> {
+    const result = await pacedCall(
+        apiPacer,
+        async () => {
+            const answer = await call();
+            // A failed tuple is thrown inside the pacer so a 429 or 503 still slows it down.
+            if (answer[0] === false) {
+                throw answer[3] instanceof Error ? answer[3] : new Error(answer[1]);
+            }
+            return answer[1];
+        },
+        options
+    );
     return result;
 }
 
@@ -58,8 +66,12 @@ export function limitsFrom(response?: Partial<SessionLimits>): SessionLimits {
 }
 
 export const sessionApi = {
+    // The create is bounded (a few attempts, about ten seconds): the page that asked says "Creating..."
+    // and the asset is already there, so a server that stays unavailable must end the wait with a reason.
     create: (body: Parameters<typeof createUploadSession>[0]) =>
-        run(() => createUploadSession(body)),
+        run(() => createUploadSession(body, { retryUnavailable: 0 }), {
+            bound: SESSION_CREATE_BOUND,
+        }),
     get: (sessionId: string) => run(() => getUploadSession(sessionId)),
     registerFiles: (sessionId: string, files: Parameters<typeof registerUploadFiles>[1]) =>
         run(() => registerUploadFiles(sessionId, files)),

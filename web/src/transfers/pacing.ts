@@ -95,13 +95,30 @@ function statusOf(error: unknown): number {
 /** Answers that are worth asking again for a call that is safe to repeat. Other 4xx answers are final. */
 const TRANSIENT_STATUSES = [500, 502, 504];
 
+export interface PacedCallOptions {
+    sleep?: (ms: number) => Promise<void>;
+    random?: () => number;
+    /**
+     * A bound for a call that must not keep a person waiting (the create of an upload session, while a
+     * page says "Creating..."): at most this many calls in all, and at most this long spent waiting
+     * between them. When either would be passed, the last error is thrown. The server's Retry-After
+     * counts as waiting time, so an answer that asks for longer ends the call at once.
+     */
+    bound?: { maxAttempts: number; maxWaitMs: number };
+}
+
 export async function pacedCall<T>(
     pacer: ApiPacer,
     call: () => Promise<T>,
-    options: { sleep?: (ms: number) => Promise<void>; random?: () => number } = {}
+    options: PacedCallOptions = {}
 ): Promise<T> {
     const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     let transient = 0;
+    let waited = 0;
+    /** Whether the bound (when set) lets another call follow a wait of `ms`. */
+    const within = (attempt: number, ms: number) =>
+        !options.bound ||
+        (attempt < options.bound.maxAttempts && waited + ms <= options.bound.maxWaitMs);
     for (let attempt = 1; ; attempt++) {
         await pacer.take();
         try {
@@ -116,12 +133,17 @@ export async function pacedCall<T>(
             if (TRANSIENT_STATUSES.includes(status) || (status === 0 && isNetworkFailure(error))) {
                 transient += 1;
                 if (transient > MAX_TRANSIENT_RETRIES) throw error;
-                await sleep(fullJitterDelay(transient, options.random));
+                const backoff = fullJitterDelay(transient, options.random);
+                if (!within(attempt, backoff)) throw error;
+                waited += backoff;
+                await sleep(backoff);
                 continue;
             }
             if ((status !== 429 && status !== 503) || attempt > MAX_API_RETRIES) throw error;
             const retryAfter = Number((error as any)?.retryAfterMs) || 0;
             const wait = Math.max(retryAfter, fullJitterDelay(attempt, options.random));
+            if (!within(attempt, wait)) throw error;
+            waited += wait;
             pacer.limited(wait);
             await sleep(wait);
         }
