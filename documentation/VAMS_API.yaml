@@ -4791,7 +4791,9 @@ paths:
                                         field to inherit the workflow's
                                         systemConfig.defaultOutputFileBaseExecutionPathExtension; send an empty
                                         string or '/' to write at the asset root regardless of that default. Must
-                                        not contain '..' or backslashes.
+                                        not contain a '..' path segment, as written or percent-encoded ('%2e%2e'),
+                                        or backslashes; a segment that holds '..' inside a longer name ('v1..2',
+                                        '...') is allowed.
                                 pipelineExecutionParameters:
                                     type: object
                                     description: >
@@ -17973,7 +17975,7 @@ components:
                 defaultOutputFileBaseExecutionPathExtension:
                     type: string
                     maxLength: 1024
-                    description: "The output base path extension an execution uses when its request supplies none. Stored UNRESOLVED, so {{tag}} placeholders are substituted per run - '/{{jobName}}/' therefore gives every execution its own output folder from one stored value. An execute request that omits outputFileBaseExecutionPathExtension inherits this; one that sends an empty string or '/' deliberately writes at the asset root instead. Same shape rules as the per-run value: no '..' and no backslashes, with the trailing '/' deciding folder-versus-filename placement. Empty means no default."
+                    description: "The output base path extension an execution uses when its request supplies none. Stored UNRESOLVED, so {{tag}} placeholders are substituted per run - '/{{jobName}}/' therefore gives every execution its own output folder from one stored value. An execute request that omits outputFileBaseExecutionPathExtension inherits this; one that sends an empty string or '/' deliberately writes at the asset root instead. Same shape rules as the per-run value: no '..' path segment, as written or percent-encoded, and no backslashes, with the trailing '/' deciding folder-versus-filename placement. Empty means no default."
         workflowV2:
             type: object
             description: "A database-scoped workflow definition, including its ordered pipelines, triggers, and system configuration. GLOBAL workflows reference only GLOBAL pipelines; database workflows reference GLOBAL or same-database pipelines."

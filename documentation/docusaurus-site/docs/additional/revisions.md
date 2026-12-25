@@ -94,6 +94,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Image to 3D input pixel cap** — The Image to 3D input check refuses an image of more than 100,000,000 pixels from its header, before any pixel is decoded, and the TRELLIS.2 driver script applies the same Pillow limit and fails on a decompression-bomb warning. (PR #2774)
 -   **Image to 3D framed image pixel cap** — The Image to 3D framing step refuses a framed image of more than 100,000,000 pixels before any padded image is built. Framing pads the subject to a square without scaling it down, so a large subject or a small framing ratio can produce a frame larger than the input; the run now fails at framing with the frame size and the cap. (PR #2797)
 -   **Folder filters** — The pipeline, workflow and upload trigger forms now show the wildcard needed to include or exclude files in a folder (issue #2851, PR #2890)
+-   **Encoded traversal in an output path prefix refused at launch** — A workflow execute whose output base path extension (`outputFileBaseExecutionPathExtension`, or the workflow's `defaultOutputFileBaseExecutionPathExtension`) holds a percent-encoded `..` path segment, such as `/%2e%2e/`, is refused with a 400 before the run starts, with or without a template tag, instead of running and failing at the output write-back. The execute request and the workflow's `systemConfig` apply the `..` segment rule of file keys, so a segment that holds `..` inside a longer name, such as `v1..2` or `...`, is accepted. (issue #3092, PR #3104)
 
 **Other changes:**
 
