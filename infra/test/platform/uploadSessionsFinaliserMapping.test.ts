@@ -4,14 +4,15 @@
  */
 
 /**
- * The upload session finaliser's SQS mapping keeps its CloudFormation logical id (S1-D1).
+ * The upload session finaliser's SQS mapping has a stable CloudFormation logical id (S1-D1).
  *
- * Lambda allows one event source mapping per function and queue. When a template gives the mapping a new
- * logical id, CloudFormation creates the new mapping before it deletes the old one, the create is refused
- * ("provided mapping already exists") and the nested stack rolls back. The id is built from the finaliser
- * queue's own construct node, which the storage stack passes on as a string (`finaliserQueueNodeId`) because the
- * queue itself reaches the API stack as a handle. These ids are what stacks that already run the finaliser hold;
- * a change here is an upgrade failure.
+ * Lambda allows one event source mapping per function and queue. When a template gives the mapping of the
+ * same queue a new logical id, CloudFormation creates the new mapping before it deletes the old one, the create
+ * is refused ("provided mapping already exists") and the nested stack rolls back. The id is built from the
+ * finaliser queue's construct node, and the queue is built in ApiBuilder3 with the finaliser
+ * (`buildUploadSessionQueues`). It moved there from the storage stack (storage Outputs ceiling), which replaced
+ * the queue: a mapping to the new queue is a new event source, so that one id change is safe. These ids are what
+ * stacks hold from then on; a further change for the same queue is an upgrade failure.
  */
 
 import { Resource, SynthResult, synthTemplate } from "../support/templateSynth";
@@ -19,7 +20,7 @@ import { Resource, SynthResult, synthTemplate } from "../support/templateSynth";
 jest.setTimeout(900_000);
 
 const COMMERCIAL_ID =
-    "uploadSessionFinaliserSqsEventSourcevamst1commercialStorageResourcesBuilderUploadSessionFinaliserQueueB65B6D19B362A5EA";
+    "uploadSessionFinaliserSqsEventSourcevamst1commercialApiBuilder3UploadSessionFinaliserQueue3582108D230F67D9";
 const DIRECT_ID = "UploadSessionFinaliserSqsEventSource1AF4D3BF";
 
 function mappingsOf(synth: SynthResult): Resource[] {
@@ -34,7 +35,7 @@ describe("upload session finaliser mapping (commercial)", () => {
         mappings = mappingsOf(synthTemplate("commercial"));
     });
 
-    test("there is exactly one mapping and it keeps the logical id of the earlier builds", () => {
+    test("there is exactly one mapping and it has the recorded logical id", () => {
         expect(mappings.map((r) => r.logicalId)).toEqual([COMMERCIAL_ID]);
     });
 

@@ -18,6 +18,7 @@ import {
 } from "../../lambdaBuilder/uploadSessionFunctions";
 import { RouteRegistry, attachFunctionToApi } from "./apiRouteRegistry";
 import * as Config from "../../../config/config";
+import { buildUploadSessionQueues } from "./constructs/uploadSessionQueues";
 
 /**
  * Properties for the third API builder nested stack.
@@ -91,9 +92,16 @@ export class ApiBuilder3NestedStack extends NestedStack {
             }
         }
 
-        // The resumable upload session service and its stream cleanup function (#1528), only when
-        // app.uploadSessions.enabled is true (the storage stack then holds their table and queues).
+        // The resumable upload session service, its stream cleanup function and their queues (#1528), only
+        // when app.uploadSessions.enabled is true. The queues and their alarms are built here, with the
+        // functions that consume them, so they cost the storage stack no Output (constructs/uploadSessionQueues.ts);
+        // the files table stays in the storage stack.
         if (storageResources.uploadSessions) {
+            const uploadSessionQueues = buildUploadSessionQueues(
+                this,
+                config,
+                storageResources.encryption.kmsKey
+            );
             const uploadSessionService = buildUploadSessionService(
                 this,
                 lambdaCommonBaseLayer,
@@ -113,6 +121,7 @@ export class ApiBuilder3NestedStack extends NestedStack {
                 this,
                 lambdaCommonBaseLayer,
                 storageResources,
+                uploadSessionQueues,
                 config,
                 vpc,
                 subnets
@@ -121,6 +130,7 @@ export class ApiBuilder3NestedStack extends NestedStack {
                 this,
                 lambdaCommonBaseLayer,
                 storageResources,
+                uploadSessionQueues,
                 sendEmailFunction,
                 config,
                 vpc,

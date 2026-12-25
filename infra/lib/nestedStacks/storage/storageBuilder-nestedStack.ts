@@ -48,6 +48,7 @@ import {
 } from "../../lambdaBuilder/indexingFunctions";
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
+import { uploadSessionFinaliserQueueHandle } from "../apiLambda/constructs/uploadSessionQueues";
 import { topicDestinationFor } from "../../helper/bucketNotificationTopicDestination";
 
 /** Attribute that holds the embedding vector (a list of numbers) on a vector embeddings item. */
@@ -131,21 +132,14 @@ export const ZIP_DOWNLOAD_ASSET_INDEX = "AssetIndex";
  */
 export const AUDIT_LOG_OPEN_QUERIES_INDEX = "OpenQueriesIndex";
 
-/**
- * Receives of a finaliser queue message before it is dead-lettered. A move is repeat-safe (every step is
- * conditional), so a few attempts ride out a throttled call; 5 matches the other work queues.
- */
-export const UPLOAD_SESSION_FINALISER_MAX_RECEIVE_COUNT = 5;
-/**
- * Retention of the finaliser queue. SQS counts a dead-lettered message's age from its first enqueue, so the
- * source queue keeps 4 days and a message dead-lettered at the end still has 10 days in its 14-day
- * dead-letter queue (the SQS maximum).
- */
-export const UPLOAD_SESSION_FINALISER_QUEUE_RETENTION = Duration.days(4);
-/** Visibility timeout of the finaliser queue: six times the 5-minute consumer timeout (spec section 12). */
-export const UPLOAD_SESSION_FINALISER_VISIBILITY_TIMEOUT = Duration.minutes(30);
-/** Oldest-message age on the finaliser queue above which the age alarm fires (spec section 12). */
-export const UPLOAD_SESSION_FINALISER_MAX_AGE_ALARM_MINUTES = 30;
+// The upload session queue settings live with the queues, in ApiBuilder3 (apiLambda/constructs/uploadSessionQueues.ts);
+// re-exported here for the callers that read them from the storage stack.
+export {
+    UPLOAD_SESSION_FINALISER_MAX_RECEIVE_COUNT,
+    UPLOAD_SESSION_FINALISER_QUEUE_RETENTION,
+    UPLOAD_SESSION_FINALISER_VISIBILITY_TIMEOUT,
+    UPLOAD_SESSION_FINALISER_MAX_AGE_ALARM_MINUTES,
+} from "../apiLambda/constructs/uploadSessionQueues";
 
 /**
  * Top-level auxiliary-bucket prefix of Download as Zip archives. Mirrored as
@@ -201,12 +195,12 @@ export interface storageResources {
         complianceJobDLQ: sqs.Queue;
     };
     // Resumable upload sessions (#1528). Present only when app.uploadSessions.enabled is true; nothing
-    // here exists otherwise. The routes, the finaliser consumer and the stream cleanup function come
-    // in later slices and attach to these resources.
+    // here exists otherwise. Only the files table is built in this stack; the queues are built in ApiBuilder3
+    // with their consumers (apiLambda/constructs/uploadSessionQueues.ts), so they cost this stack no Output.
     uploadSessions?: {
-        // The files table and the finaliser queue are handles (see where they are built): a reading stack
-        // builds the table ARN and the queue URL, so neither adds a CloudFormation Output to this stack.
-        // PK uploadId, SK fileId; TTL expiresAt; stream (old image); no GSIs. One item per session file.
+        // A handle (see where it is built): a reading stack builds the table ARN from the name, so the ARN is
+        // not a second CloudFormation Output of this stack. PK uploadId, SK fileId; TTL expiresAt; stream (old
+        // image); no GSIs. One item per session file.
         filesStorageTable: dynamodb.ITable;
         // The unique id of the files table's own construct node. The stream cleanup function's event source
         // mapping is named from it (`DynamoDBEventSource:<id>`), so building it from this string keeps the
@@ -214,15 +208,9 @@ export interface storageResources {
         // creates the new mapping before the old one is deleted, and Lambda allows one mapping per function
         // and stream.
         filesStorageTableNodeId: string;
-        // Work ranges for the move of staged files into their assets, and its dead-letter queue.
+        // A handle on the finaliser queue built from its fixed name (uploadSessionFinaliserQueueHandle), for the
+        // stacks that only send to it. ApiBuilder3 builds the queue itself.
         finaliserQueue: sqs.IQueue;
-        // The unique id of the finaliser queue's own construct node. The finaliser's SQS event source mapping is
-        // named from it (`SqsEventSource:<id>`), so building the mapping from this string keeps its CloudFormation
-        // logical id what it was before the queue became a handle (see `filesStorageTableNodeId`).
-        finaliserQueueNodeId: string;
-        finaliserDlq: sqs.Queue;
-        // Dead-letter target of the files table stream's cleanup function (an on-failure destination).
-        streamCleanupDlq: sqs.Queue;
     };
     cloudWatchAuditLogGroups: {
         authentication: logs.LogGroup;
@@ -2044,106 +2032,11 @@ export function storageResourcesBuilder(
             }
         );
 
-        // Dead-letter queues. A message left in one needs an operator: the alarms below signal it and
-        // the runbook (docs, troubleshooting) says how to redrive it. Moves are repeat-safe.
-        const uploadSessionQueueEncryption = {
-            encryption: kmsEncryptionKey
-                ? sqs.QueueEncryption.KMS
-                : sqs.QueueEncryption.SQS_MANAGED,
-            encryptionMasterKey: kmsEncryptionKey,
-            enforceSSL: true,
-        };
-        const uploadSessionFinaliserDlq = new sqs.Queue(scope, "UploadSessionFinaliserDLQ", {
-            ...uploadSessionQueueEncryption,
-            retentionPeriod: Duration.days(14),
-        });
-        const uploadSessionStreamCleanupDlq = new sqs.Queue(
-            scope,
-            "UploadSessionStreamCleanupDLQ",
-            {
-                ...uploadSessionQueueEncryption,
-                retentionPeriod: Duration.days(14),
-            }
-        );
-        NagSuppressions.addResourceSuppressions(
-            [uploadSessionFinaliserDlq, uploadSessionStreamCleanupDlq],
-            [
-                {
-                    id: "AwsSolutions-SQS3",
-                    reason: "A dead-letter queue is the end of the path: a message here has failed its retries and needs an operator, signalled by the alarm on this queue. A queue behind it would only move the same message.",
-                },
-            ]
-        );
-        // Finaliser queue: one message is a work range {uploadId, afterFileId, limit} of staged files to
-        // move into their assets (not one message per file, so a 100,000-file session is not 100,000
-        // messages). The visibility timeout is six times the 5-minute consumer timeout. Senders are the
-        // session routes' Lambda (a later slice) through an identity policy; no EventBridge rule feeds it,
-        // so its queue policy holds only the TLS-only deny.
-        const uploadSessionFinaliserQueue = new sqs.Queue(scope, "UploadSessionFinaliserQueue", {
-            ...uploadSessionQueueEncryption,
-            visibilityTimeout: UPLOAD_SESSION_FINALISER_VISIBILITY_TIMEOUT,
-            // 4 days (the SQS default). SQS ages a message from its first enqueue, not from the move to the
-            // dead-letter queue, so the dead-letter queue (14 days, the SQS maximum) must outlive the source
-            // queue: a range dead-lettered at the end of its 4 days still has 10 days for an operator.
-            retentionPeriod: UPLOAD_SESSION_FINALISER_QUEUE_RETENTION,
-            deadLetterQueue: {
-                queue: uploadSessionFinaliserDlq,
-                maxReceiveCount: UPLOAD_SESSION_FINALISER_MAX_RECEIVE_COUNT,
-            },
-        });
-
-        const uploadSessionAlarmBase = `${config.name}-${config.app.baseStackName}-uploadSession`;
-        new cloudwatch.Alarm(scope, "UploadSessionFinaliserDlqAlarm", {
-            alarmName: `${uploadSessionAlarmBase}FinaliserDLQ`,
-            alarmDescription:
-                "An upload session move range failed its retries and is in the finaliser dead-letter queue. " +
-                "Fix the cause, then redrive the messages to the finaliser queue (a move is safe to repeat).",
-            metric: uploadSessionFinaliserDlq.metricApproximateNumberOfMessagesVisible({
-                period: Duration.minutes(5),
-                statistic: cloudwatch.Stats.MAXIMUM,
-            }),
-            threshold: 0,
-            comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
-            evaluationPeriods: 1,
-            treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-        });
-        new cloudwatch.Alarm(scope, "UploadSessionFinaliserQueueAgeAlarm", {
-            alarmName: `${uploadSessionAlarmBase}FinaliserQueueAge`,
-            alarmDescription:
-                `The oldest upload session move range has waited more than ${UPLOAD_SESSION_FINALISER_MAX_AGE_ALARM_MINUTES} ` +
-                "minutes in the finaliser queue: the consumer is slow, throttled or stopped. Check its errors and " +
-                "concurrency (app.uploadSessions.moveMaxConcurrency).",
-            metric: uploadSessionFinaliserQueue.metricApproximateAgeOfOldestMessage({
-                period: Duration.minutes(5),
-                statistic: cloudwatch.Stats.MAXIMUM,
-            }),
-            threshold: UPLOAD_SESSION_FINALISER_MAX_AGE_ALARM_MINUTES * 60,
-            comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
-            evaluationPeriods: 1,
-            treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-        });
-        new cloudwatch.Alarm(scope, "UploadSessionStreamCleanupDlqAlarm", {
-            alarmName: `${uploadSessionAlarmBase}StreamCleanupDLQ`,
-            alarmDescription:
-                "An upload session record was removed by DynamoDB time to live but its multipart upload or " +
-                "staged object could not be cleaned up. The message holds the stream record; abort the " +
-                "upload and delete the staged object by hand (runbook: orphan multipart uploads), then delete it.",
-            metric: uploadSessionStreamCleanupDlq.metricApproximateNumberOfMessagesVisible({
-                period: Duration.minutes(5),
-                statistic: cloudwatch.Stats.MAXIMUM,
-            }),
-            threshold: 0,
-            comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
-            evaluationPeriods: 1,
-            treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-        });
-
         // Handles for the other nested stacks. The files table handle is built from the table name (its Ref,
-        // already exported for its SSM name) and the stream ARN, so a reading stack formats the table ARN
-        // with its own partition, Region and account; the finaliser queue handle is built from the queue
-        // ARN, so the URL is derived from it (Arn.split and AWS::URLSuffix). Neither the table ARN nor the
-        // queue URL is a second Output (limit in test/api/apiStackCeilings.test.ts). Grants and keys are
-        // unchanged.
+        // already exported for its SSM name) and the stream ARN, so a reading stack formats the table ARN with
+        // its own partition, Region and account. The finaliser queue handle is built from the queue's fixed
+        // name, so it is no cross-stack reference at all (limit in test/api/apiStackCeilings.test.ts). Grants
+        // and keys are unchanged.
         uploadSessionResources = {
             filesStorageTable: dynamodb.Table.fromTableAttributes(
                 scope,
@@ -2156,18 +2049,13 @@ export function storageResourcesBuilder(
                         : undefined,
                 }
             ),
-            finaliserQueue: sqs.Queue.fromQueueAttributes(
+            finaliserQueue: uploadSessionFinaliserQueueHandle(
                 scope,
                 "UploadSessionFinaliserQueueHandle",
-                {
-                    queueArn: uploadSessionFinaliserQueue.queueArn,
-                    keyArn: kmsEncryptionKey?.keyArn,
-                }
+                config,
+                kmsEncryptionKey
             ),
             filesStorageTableNodeId: Names.nodeUniqueId(uploadSessionFilesStorageTable.node),
-            finaliserQueueNodeId: Names.nodeUniqueId(uploadSessionFinaliserQueue.node),
-            finaliserDlq: uploadSessionFinaliserDlq,
-            streamCleanupDlq: uploadSessionStreamCleanupDlq,
         };
     }
 
