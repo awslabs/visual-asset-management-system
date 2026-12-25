@@ -36,6 +36,7 @@ tools/VamsCLI/
       setup.py               # Initial CLI configuration; validate_base_url accepts https, or http for a loopback host only (also used by vams-mcp setup-remote)
       auth.py                # Login, change-password, forgot-password, logout, status, refresh, set-override, routes (API route listing)
       apiKey.py              # API key management (admin: list/get/create/update/delete) + 'user' sub-group (self-service own keys)
+      upload_session.py      # Upload sessions: list, get, resume, cancel (resume and cancel follow the API's canResume/canAbort)
       zip_download.py        # Download as Zip jobs (create, list, get, download, cancel, delete); the archive URL is streamed, never printed (`--verbose` shows it with its signature and token masked)
       assets.py              # Asset CRUD operations + lifecycle history lookup (history)
       assetsExport.py        # 'assets export' sub-command, registered on the assets group in assets.py
@@ -92,7 +93,10 @@ tools/VamsCLI/
       logging.py             # Rotating file logger, verbose mode
       retry_config.py        # Retry settings with env var overrides
       features.py            # Feature switch utilities
-      upload_manager.py      # Multi-part upload orchestration
+      upload_manager.py      # Multi-part upload orchestration (the one-shot flow of a deployment without upload sessions)
+      upload_session_manager.py # SessionUploader: resumable uploads through /uploads/sessions (register in batches, part URLs on demand, exact-length part PUTs, failure classes auth/network/expired/changed_file, additive JSON fields); tests/upload_session_fakes.py is its fake API and S3
+      upload_journal.py      # Append-only JSON-lines journal per session under the profile dir (0700/0600, no URLs or tokens, bound to profile, user and API; paths confined to the root)
+      upload_session_cli.py  # Shared command helpers: options, progress callback, finding the journal --resume means, resume hint
       download_manager.py    # Parallel download orchestration (atomic writes, size verify, mtime preservation; confined_local_path keeps each file under the download directory; saves the stored bytes, never decoding a Content-Encoding: tests/test_download_content_encoding.py; check_no_file_folder_collision refuses a download holding a file and a folder of one name before anything is written, in assets download, assets export --download-files (default layout) and sync file pull (dry runs included), with a per-command hint, one command per line (hint_lines), every value in it passed through shell_quote, which prints a value holding a control character in $'...' form; a hint names no asset whose id holds a raw C0 control character or DEL (cli_cannot_name_asset, api_client.has_control_character), and prints a local path that starts with - as ./ (path_argument): tests/test_download_file_folder_collision.py, tests/test_export_sync_file_folder_collision.py, tests/test_file_folder_hint_control_characters.py)
       file_processor.py      # File validation and processing
       sync_engine.py         # Sync plan computation (local/remote diff)
@@ -111,7 +115,7 @@ tools/VamsCLI/
                              #   regenerate with the command in its header (infra/test/addon/edh/edhAmiRecipeLocks.test.ts)
 ```
 
-### Command Groups (`setup` plus 26 core groups, and add-on groups)
+### Command Groups (`setup` plus 27 core groups, and add-on groups)
 
 The core groups are registered in `main.py` via `cli.add_command()`:
 
@@ -119,7 +123,7 @@ The core groups are registered in `main.py` via `cli.add_command()`:
 setup, auth, assets, asset-version, asset-links, file, profile, database,
 tag, tag-type, metadata, metadata-schema, comment, subscription, features,
 search, sync, workflow, pipeline, execution, industry, user, role, api-key,
-zip-download, compliance, audit
+zip-download, compliance, audit, upload-session
 ```
 
 The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations). See [Add-on Commands](#add-on-commands).
@@ -145,6 +149,12 @@ Comment and subscription cover the comments and subscriptions APIs:
 Zip-download covers the Download as Zip (prepared downloads) API:
 
 -   `zip-download create|list|get|download|cancel|delete` -- `list --all-users` (with `-d`/`-a`) lists every user's jobs for the asset through the all-users route (`API_ZIP_DOWNLOADS_ASSET_ALL_USERS`); `create` takes `--file PATH[@VERSIONID]`, `--folder`, `--whole-asset`, `--asset-version-id`/`--asset-version-alias`, `--format`, `--compression`, `--name`, `--wait [--timeout]` and `--download-to`; `download` streams a finished archive from its presigned URL to `-o` (the URL is never printed as command output, the log file redacts it, and the `--verbose` echo masks its `X-Amz-Signature` and `X-Amz-Security-Token`); `cancel` and `delete` share one DELETE route that cancels an active job and deletes a finished one, so the `APIClient` methods read the job first and refuse the other state (`ZipDownloadStateError`). Every method raises `ZipDownloadDisabledError` ("Zip downloads are not available for this deployment") from the profile's feature switches (`FEATURE_ZIPDOWNLOADS` absent from a read switch set) before any request, and from the API's 404 body when the switches were never read
+
+Upload sessions cover resumable uploads (#1528):
+
+-   `upload-session list|get|resume|cancel`, and `file upload --resume|--session-id|--part-size|--slow-network|--restart-changed|--verify`, `sync file push --resume|--session-id`. On a profile whose feature list has `UPLOADSESSIONS` (`session_uploads_available`), `file upload` and `sync file push` run in a session (never for `--asset-preview`); a profile without it keeps the one-shot `UploadManager` flow, and the session-only options then fail with a message. A 403 or 404 on session create (`UploadSessionsRefusedError`) falls a fresh upload back to the one-shot flow (JSON `upload_session_fallback`), except with session-only options. Part PUTs use `trust_env=True` and `tls_context()` (REQUESTS_CA_BUNDLE/SSL_CERT_FILE). A fresh upload is the default and never prompts; resume is explicit.
+-   Local state is the journal (`utils/upload_journal.py`): append-only, one record per write, owner-only, no URLs or tokens, bound to profile, user and API base. The server's part list is authoritative: resume asks `{missing: true}` and sends only those parts. Limits come from `uploadSessionLimits` (stored by `ProfileManager.save_feature_switches`) and the create-session `limits`, never constants (`UPLOAD_SESSION_DEFAULT_LIMITS` is the fallback). Checksum sessions (`--verify`, `--verify-algorithm`): each part is hashed (`hash_part_sync`, chunked, lazily per URL batch) before its URL is requested, `partChecksums` ride on the part-URL request (`checksumNeeded` in missing mode is answered with `partNumbers` plus `partChecksums`), and the PUT carries `x-amz-checksum-<alg>` with that exact value (no `x-amz-sdk-checksum-algorithm`); CRC32C needs the optional `crc32c` package. Cancel and skip-file are POST routes; resume and cancel are driven by `canResume` and `canAbort`; a 403 on cancel means the role lacks the grant.
+-   Failures: `failure_class` is one of `FAILURE_CLASS_AUTH|NETWORK|EXPIRED|CHANGED_FILE`, carried with `resumable`, `upload_session_id` and `resume_command` in the error's `json_fields` or the result. Before the summary the uploader reads the session once when it still believes it is OPEN and a call answered 409 `SESSION_NOT_OPEN`, 404 or 410 or files are blocking; `session_status` then carries the server's status (`CANCELLED`, `EXPIRED`, or `NOT_FOUND` for a 404, which also covers an archived or deleted asset and a session the caller can no longer read) and `session_status_reason` its `cancelledReason` (fallbacks `statusReason`, `reason`), `resumable` is false and the journal is closed (`_real_status`). `--json-output` only gains fields: `tests/test_upload_session_commands.py` snapshots the legacy keys, which the Isaac Sim connector reads. New `APIClient` methods raise the `UploadSessionError` family and are listed in `tools/VamsMCP/tests/api_coverage.py` (uploads CLI-only; list, get, cancel not yet exposed, #2929).
 
 Compliance covers the schema registry, bindings, evaluation, quarantine, cascades and the audit trail:
 
@@ -313,7 +323,7 @@ api_client = APIClient(config['api_gateway_url'], profile_manager)
 2. Never make raw `requests` calls -- always go through `APIClient`
 3. API endpoint constants are in `constants.py` as format strings (e.g., `API_DATABASE_ASSETS = "/database/{databaseId}/assets"`)
 4. New API methods go in `api_client.py` (an add-on's in its mixin under `utils/addon/`), not in command files
-5. In an `APIClient` method, every broad handler that raises -- a bare `except`, or one naming `Exception`, `BaseException` or `VamsCLIError` -- is preceded by `except GlobalInfrastructureError: raise` in the same `try`, and a handler naming `GlobalInfrastructureError` or a subclass re-raises with a bare `raise`; a handler that swallows the error or returns a value is exempt. The ratchet `tests/test_api_client_global_error_guards.py` fails otherwise. This keeps a web ACL block, a permission denial or an expired token typed through every `APIClient` method; `utils/upload_manager.py`, `utils/download_manager.py` and a few command wrappers still record one per file, upload sequence or item, with its message but without its heading or `json_fields`
+5. In an `APIClient` method, every broad handler that raises -- a bare `except`, or one naming `Exception`, `BaseException` or `VamsCLIError` -- is preceded by `except GlobalInfrastructureError: raise` in the same `try`, and a handler naming `GlobalInfrastructureError` or a subclass re-raises with a bare `raise`; a handler that swallows the error or returns a value is exempt. The ratchet `tests/test_api_client_global_error_guards.py` fails otherwise. This keeps a web ACL block, a permission denial or an expired token typed through every `APIClient` method; `utils/upload_manager.py` lets a global error from the initialize and complete steps stop the run (it stops starting new work, cancels the sequences that have not reached their complete call, lets complete calls already sent finish, and adds `files_stored_before_error`, the files they stored, to the first error's `json_fields`; a connection failure stays a per-sequence `APIError`), while `utils/download_manager.py` and a few command wrappers still record one per file or item, with its message but without its heading or `json_fields`
 
 ### 4. JSON Output Contract
 
@@ -1239,28 +1249,29 @@ constant is a gate no command can name, and an extra one names a gate no deploym
 
 ## File Reference
 
-| File                                 | Purpose                                                |
-| ------------------------------------ | ------------------------------------------------------ |
-| `vamscli/main.py`                    | CLI entry point, command registration, global options  |
-| `vamscli/version.py`                 | Version constants (`__version__`, `CLI_VERSION`)       |
-| `vamscli/constants.py`               | All API endpoints, limits, config constants            |
-| `vamscli/auth/base.py`               | BaseAuthenticator abstract class                       |
-| `vamscli/auth/cognito.py`            | Cognito SRP + USER_PASSWORD_AUTH implementation        |
-| `vamscli/utils/api_client.py`        | APIClient: HTTP, retries, error mapping                |
-| `vamscli/utils/profile.py`           | ProfileManager: multi-profile config management        |
-| `vamscli/utils/exceptions.py`        | Two-tier exception hierarchy (~140 classes)            |
-| `vamscli/utils/global_exceptions.py` | `@handle_global_exceptions()` decorator                |
-| `vamscli/utils/decorators.py`        | `@requires_setup_and_auth`, `@requires_feature`        |
-| `vamscli/utils/json_output.py`       | `output_result()`, `output_error()`, `output_status()` |
-| `vamscli/utils/system_records.py`    | Recognises the API's system-record refusals exactly    |
-| `vamscli/utils/confirmation.py`      | `confirm_destructive_action()` (Command rule 8)        |
-| `vamscli/utils/logging.py`           | Rotating file logger, verbose mode support             |
-| `vamscli/utils/retry_config.py`      | Retry config with env var overrides                    |
-| `vamscli/utils/features.py`          | Feature switch utilities                               |
-| `vamscli/utils/upload_manager.py`    | Multi-part upload orchestration                        |
-| `vamscli/utils/download_manager.py`  | Parallel download orchestration                        |
-| `vamscli/utils/file_processor.py`    | File validation and processing                         |
-| `vamscli/utils/sync_engine.py`       | Sync plan computation (local/remote diff)              |
-| `vamscli/utils/vamsignore.py`        | `.vamsignore` gitignore-style pattern matching         |
-| `vamscli/utils/glb_combiner.py`      | GLB binary file combination                            |
-| `tests/conftest.py`                  | Shared fixtures: mock_logging, generic_command_mocks   |
+| File                                      | Purpose                                                |
+| ----------------------------------------- | ------------------------------------------------------ |
+| `vamscli/main.py`                         | CLI entry point, command registration, global options  |
+| `vamscli/version.py`                      | Version constants (`__version__`, `CLI_VERSION`)       |
+| `vamscli/constants.py`                    | All API endpoints, limits, config constants            |
+| `vamscli/auth/base.py`                    | BaseAuthenticator abstract class                       |
+| `vamscli/auth/cognito.py`                 | Cognito SRP + USER_PASSWORD_AUTH implementation        |
+| `vamscli/utils/api_client.py`             | APIClient: HTTP, retries, error mapping                |
+| `vamscli/utils/profile.py`                | ProfileManager: multi-profile config management        |
+| `vamscli/utils/exceptions.py`             | Two-tier exception hierarchy (~140 classes)            |
+| `vamscli/utils/global_exceptions.py`      | `@handle_global_exceptions()` decorator                |
+| `vamscli/utils/decorators.py`             | `@requires_setup_and_auth`, `@requires_feature`        |
+| `vamscli/utils/json_output.py`            | `output_result()`, `output_error()`, `output_status()` |
+| `vamscli/utils/system_records.py`         | Recognises the API's system-record refusals exactly    |
+| `vamscli/utils/confirmation.py`           | `confirm_destructive_action()` (Command rule 8)        |
+| `vamscli/utils/logging.py`                | Rotating file logger, verbose mode support             |
+| `vamscli/utils/retry_config.py`           | Retry config with env var overrides                    |
+| `vamscli/utils/features.py`               | Feature switch utilities                               |
+| `vamscli/utils/upload_manager.py`         | Multi-part upload orchestration                        |
+| `vamscli/utils/upload_session_manager.py` | Resumable session uploads (`SessionUploader`)          |
+| `vamscli/utils/download_manager.py`       | Parallel download orchestration                        |
+| `vamscli/utils/file_processor.py`         | File validation and processing                         |
+| `vamscli/utils/sync_engine.py`            | Sync plan computation (local/remote diff)              |
+| `vamscli/utils/vamsignore.py`             | `.vamsignore` gitignore-style pattern matching         |
+| `vamscli/utils/glb_combiner.py`           | GLB binary file combination                            |
+| `tests/conftest.py`                       | Shared fixtures: mock_logging, generic_command_mocks   |
