@@ -79,6 +79,8 @@ CONSUMER: FrozenSet[str] = frozenset(
         "check_subscription",
         "list_zip_downloads",
         "get_zip_download",
+        "list_upload_sessions",
+        "get_upload_session",
     }
 )
 
@@ -119,6 +121,7 @@ OPERATOR: FrozenSet[str] = CONSUMER | frozenset(
         "get_zip_download_url",
         "cancel_zip_download",
         "delete_zip_download",
+        "cancel_upload_session",
     }
 )
 
