@@ -622,7 +622,7 @@ VAMS creates one Amazon Location Service API key, limited to the map tile and st
 ## Upload sessions (`app.uploadSessions`)
 
 :::info[Implemented by]
-Nested stack: `infra/lib/nestedStacks/storage/storageBuilder-nestedStack.ts` builds the file-item table, the finaliser queue, its dead-letter queue, the stream cleanup dead-letter queue, the three alarms, the table's resource-name parameter and the asset bucket lifecycle rules. `infra/lib/core-stack.ts` only adds the `UPLOADSESSIONS` feature switch. This release adds no route and no function: the session routes, the finaliser consumer and the stream cleanup function arrive in later releases and attach to these resources. `getConfig()` (`infra/config/config.ts`, `resolveUploadSessionsConfig`) defaults and validates the block.
+Nested stack: `infra/lib/nestedStacks/storage/storageBuilder-nestedStack.ts` builds the file-item table, the table's resource-name parameter and the asset bucket lifecycle rules. `infra/lib/nestedStacks/apiLambda/apiBuilder3-nestedStack.ts` builds the finaliser queue, its dead-letter queue, the stream cleanup dead-letter queue and the three alarms (`infra/lib/nestedStacks/apiLambda/constructs/uploadSessionQueues.ts`), beside the functions that consume them. `infra/lib/core-stack.ts` only adds the `UPLOADSESSIONS` feature switch. This release adds no route and no function: the session routes, the finaliser consumer and the stream cleanup function arrive in later releases and attach to these resources. `getConfig()` (`infra/config/config.ts`, `resolveUploadSessionsConfig`) defaults and validates the block.
 
 :::
 
