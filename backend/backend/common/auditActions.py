@@ -134,6 +134,16 @@ from common.apiRoutes import (
     API_UPLOAD_COMPLETE,
     API_UPLOAD_STATUS,
     API_UPLOAD_COMPLETE_EXTERNAL,
+    API_UPLOAD_SESSIONS,
+    API_UPLOAD_SESSION,
+    API_UPLOAD_SESSION_CANCEL,
+    API_UPLOAD_SESSION_COMPLETE,
+    API_UPLOAD_SESSION_FILES,
+    API_UPLOAD_SESSION_FILES_COMPLETE,
+    API_UPLOAD_SESSION_FILE_SKIP,
+    API_UPLOAD_SESSION_FILE_COMPLETE,
+    API_UPLOAD_SESSION_FILE_PART_URLS,
+    API_UPLOAD_SESSION_PART_URLS,
     API_USER_ROLES,
     API_VERSION,
     API_WORKFLOWS,
@@ -285,6 +295,26 @@ CORE_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
     **route_entries(API_UPLOAD_COMPLETE, {POST: _FILE_UPLOAD}),
     # The upload's status and the outcome of each file it accepted for asynchronous ingestion.
     **route_entries(API_UPLOAD_STATUS, {GET: read("uploadStatusGet", "file")}),
+    # Resumable upload sessions (#1528). Reads record the request only; the part URL actions record
+    # the number of URLs issued, never a URL.
+    **route_entries(API_UPLOAD_SESSIONS, {
+        GET: read("uploadSessionList", "file"),
+        POST: spec("uploadSessionCreate", "file"),
+    }),
+    **route_entries(API_UPLOAD_SESSION, {
+        GET: read("uploadSessionGet", "file"),
+    }),
+    **route_entries(API_UPLOAD_SESSION_CANCEL, {POST: spec("uploadSessionCancel", "file")}),
+    **route_entries(API_UPLOAD_SESSION_COMPLETE, {POST: spec("uploadSessionComplete", "file")}),
+    **route_entries(API_UPLOAD_SESSION_FILES, {
+        GET: read("uploadSessionFilesList", "file"),
+        POST: spec("uploadSessionFilesRegister", "file"),
+    }),
+    **route_entries(API_UPLOAD_SESSION_FILES_COMPLETE, {POST: spec("uploadSessionFileComplete", "file")}),
+    **route_entries(API_UPLOAD_SESSION_FILE_SKIP, {POST: spec("uploadSessionFileSkip", "file")}),
+    **route_entries(API_UPLOAD_SESSION_FILE_COMPLETE, {POST: spec("uploadSessionFileComplete", "file")}),
+    **route_entries(API_UPLOAD_SESSION_FILE_PART_URLS, {POST: spec("uploadSessionPartUrls", "file")}),
+    **route_entries(API_UPLOAD_SESSION_PART_URLS, {POST: spec("uploadSessionPartUrls", "file")}),
     **route_entries(API_UPLOAD_COMPLETE_EXTERNAL, {
         POST: spec("pipelineOutputUpload", "file", group=GROUP_FILE_UPLOAD, legacy_function="log_file_upload"),
     }),
@@ -567,6 +597,11 @@ CORE_AUDIT_SECONDARY_ACTIONS: Tuple[AuditSpec, ...] = (
 # Actions recorded by handlers that serve no API route. The actor is the system; onBehalfOf names
 # the user an action ran for when the handler knows it.
 CORE_AUDIT_SYSTEM_ACTIONS: Tuple[SystemAction, ...] = (
+    # Resumable upload sessions: a session found expired and cleaned, a file item DynamoDB removed
+    # (time to live) whose multipart upload and staged object the stream function cleaned, and the
+    # cleanup an asset or database delete or archive runs for the asset's open sessions.
+    SystemAction("handlers.assets.uploadSessionService", spec("uploadSessionExpired", "file")),
+    SystemAction("handlers.assets.uploadSessionCleanup", spec("uploadSessionCleanup", "file")),
     SystemAction("handlers.assets.sqsUploadFileLarge", _FILE_UPLOAD),
     # The large object copy engine: a large API upload or workflow output that landed in its asset.
     SystemAction("handlers.assets.largeObjectCopy", _FILE_UPLOAD),

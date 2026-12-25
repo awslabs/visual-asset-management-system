@@ -45,6 +45,7 @@ from common.addonApiRoutes import *  # noqa: F401,F403
 from common.addonApiRoutes import ADDON_ROUTES
 from common.addonFeatures import (
     CORE_FEATURE_AUDIT_LOG_SEARCH,
+    CORE_FEATURE_UPLOAD_SESSIONS,
     CORE_FEATURE_VECTOR_SEARCH,
     addon_feature_deployed,
 )
@@ -251,12 +252,71 @@ API_UPLOAD_COMPLETE_EXTERNAL = ApiRoute(
     "/uploads/{uploadId}/complete/external", (POST,), "uploads", internal=True
 )
 
+# Resumable upload sessions (handlers/assets/uploadSessionService.py, #1528). Deployed only when
+# app.uploadSessions.enabled is true (the UPLOADSESSIONS switch), so the route listings leave them out
+# otherwise. Every route sits under /uploads, so the seeded database-user and database-admin templates'
+# `starts_with /uploads` grants cover them and read-only roles stay denied. A literal segment wins over
+# a parameter in API Gateway and in resolve_route_template: /uploads/sessions is the session list and
+# never /uploads/{uploadId}, and /uploads/sessions/{uploadId}/files/complete (batch file complete) is
+# never /uploads/sessions/{uploadId}/files/{fileId} (a fileId is 26 base32 characters, never "complete").
+API_UPLOAD_SESSIONS = ApiRoute(
+    "/uploads/sessions", (GET, POST), "uploadSessions", addon_feature=CORE_FEATURE_UPLOAD_SESSIONS
+)
+API_UPLOAD_SESSION = ApiRoute(
+    "/uploads/sessions/{uploadId}", (GET,), "uploadSessions", addon_feature=CORE_FEATURE_UPLOAD_SESSIONS
+)
+# Cancel and skip-file are POST actions on the session, not DELETE routes, so every role that may create a
+# session (POST under /uploads) may also end its own and skip its files; the requester binding and the
+# asset check of the routes are unchanged.
+API_UPLOAD_SESSION_CANCEL = ApiRoute(
+    "/uploads/sessions/{uploadId}/cancel", (POST,), "uploadSessions", addon_feature=CORE_FEATURE_UPLOAD_SESSIONS
+)
+API_UPLOAD_SESSION_COMPLETE = ApiRoute(
+    "/uploads/sessions/{uploadId}/complete", (POST,), "uploadSessions", addon_feature=CORE_FEATURE_UPLOAD_SESSIONS
+)
+API_UPLOAD_SESSION_FILES = ApiRoute(
+    "/uploads/sessions/{uploadId}/files", (GET, POST), "uploadSessions", addon_feature=CORE_FEATURE_UPLOAD_SESSIONS
+)
+API_UPLOAD_SESSION_FILES_COMPLETE = ApiRoute(
+    "/uploads/sessions/{uploadId}/files/complete", (POST,), "uploadSessions",
+    addon_feature=CORE_FEATURE_UPLOAD_SESSIONS,
+)
+API_UPLOAD_SESSION_FILE_SKIP = ApiRoute(
+    "/uploads/sessions/{uploadId}/files/{fileId}/skip", (POST,), "uploadSessions",
+    addon_feature=CORE_FEATURE_UPLOAD_SESSIONS,
+)
+API_UPLOAD_SESSION_FILE_COMPLETE = ApiRoute(
+    "/uploads/sessions/{uploadId}/files/{fileId}/complete", (POST,), "uploadSessions",
+    addon_feature=CORE_FEATURE_UPLOAD_SESSIONS,
+)
+API_UPLOAD_SESSION_FILE_PART_URLS = ApiRoute(
+    "/uploads/sessions/{uploadId}/files/{fileId}/parts/urls", (POST,), "uploadSessions",
+    addon_feature=CORE_FEATURE_UPLOAD_SESSIONS,
+)
+API_UPLOAD_SESSION_PART_URLS = ApiRoute(
+    "/uploads/sessions/{uploadId}/parts/urls", (POST,), "uploadSessions",
+    addon_feature=CORE_FEATURE_UPLOAD_SESSIONS,
+)
+
+UPLOAD_SESSION_ROUTES: Tuple[ApiRoute, ...] = (
+    API_UPLOAD_SESSIONS,
+    API_UPLOAD_SESSION,
+    API_UPLOAD_SESSION_CANCEL,
+    API_UPLOAD_SESSION_COMPLETE,
+    API_UPLOAD_SESSION_FILES,
+    API_UPLOAD_SESSION_FILES_COMPLETE,
+    API_UPLOAD_SESSION_FILE_SKIP,
+    API_UPLOAD_SESSION_FILE_COMPLETE,
+    API_UPLOAD_SESSION_FILE_PART_URLS,
+    API_UPLOAD_SESSION_PART_URLS,
+)
+
 UPLOAD_ROUTES: Tuple[ApiRoute, ...] = (
     API_UPLOADS,
     API_UPLOAD_COMPLETE,
     API_UPLOAD_STATUS,
     API_UPLOAD_COMPLETE_EXTERNAL,
-)
+) + UPLOAD_SESSION_ROUTES
 
 # ---------------------------------------------------------------------------
 # Comments

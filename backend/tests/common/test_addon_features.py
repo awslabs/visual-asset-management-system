@@ -50,9 +50,17 @@ def test_no_core_or_fork_route_is_tagged_except_the_switchable_core_features():
     tagged = [
         route.path for route in ALL_API_ROUTES
         if id(route) not in addon and route.addon_feature
-        and route.category != "audit" and route is not API_SEARCH_NLP
+        and route.category not in ("audit", "uploadSessions") and route is not API_SEARCH_NLP
     ]
     assert tagged == []
+
+
+def test_every_upload_session_route_carries_the_upload_sessions_switch_and_nothing_else_does():
+    from common.addonFeatures import CORE_FEATURE_UPLOAD_SESSIONS
+    sessions = [route for route in ALL_API_ROUTES if route.category == "uploadSessions"]
+    assert len(sessions) == 10
+    assert {route.addon_feature for route in sessions} == {CORE_FEATURE_UPLOAD_SESSIONS}
+    assert CORE_FEATURE_UPLOAD_SESSIONS not in ADDON_FEATURES
 
 
 def test_every_audit_route_carries_the_audit_search_switch_and_nothing_else_does():
@@ -98,7 +106,8 @@ def test_the_natural_language_search_route_is_listed_only_when_the_deployment_en
     assert not listed()
     monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, CORE_FEATURE_AUDIT_LOG_SEARCH)
     assert not listed()  # another core switch does not stand in for it
-    monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, f"{CORE_FEATURE_AUDIT_LOG_SEARCH},{CORE_FEATURE_VECTOR_SEARCH}")
+    both = ",".join([CORE_FEATURE_AUDIT_LOG_SEARCH, CORE_FEATURE_VECTOR_SEARCH])
+    monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, both)
     assert listed()
 
 
@@ -114,7 +123,7 @@ def test_the_audit_routes_are_listed_only_when_the_deployment_enabled_search(mon
     assert audit_paths() == set()
     monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, "PHYSNA_ADDON")
     assert audit_paths() == set()
-    monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, f"PHYSNA_ADDON,{CORE_FEATURE_AUDIT_LOG_SEARCH}")
+    monkeypatch.setenv(ADDON_FEATURES_ENABLED_ENV, ",".join(["PHYSNA_ADDON", CORE_FEATURE_AUDIT_LOG_SEARCH]))
     assert len(audit_paths()) == 4
 
 

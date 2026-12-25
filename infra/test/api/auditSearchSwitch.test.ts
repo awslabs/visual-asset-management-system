@@ -25,7 +25,7 @@ jest.setTimeout(900_000);
 const PARTITIONS: TemplateName[] = ["commercial", "govcloud", "eusovereign"];
 const AUDIT_HANDLER = "handlers.audit.auditLogService.lambda_handler";
 
-// ApiBuilder3 also holds the upload session queues (app.uploadSessions.enabled, #1528), so these cells
+// ApiBuilder3 also hosts the upload session functions (app.uploadSessions.enabled, #1528), so these cells
 // switch them off: the audit switch alone then decides whether the nested stack exists.
 const setSearch = (enabled: boolean) => (c: any) => {
     c.app.auditLogging.search.enabled = enabled;
@@ -56,9 +56,14 @@ describe.each(PARTITIONS)("audit log search off with upload sessions on (%s)", (
         mutateKey: "audit-search-false-sessions-on",
     });
 
-    test("ApiBuilder3 holds the upload session queues and no audit function", () => {
+    test("ApiBuilder3 holds the upload session functions and no audit function", () => {
         expect(hasApiBuilder3(s)).toBe(true);
         expect(auditFunctions(s)).toHaveLength(0);
+        expect(
+            s.where("AWS::Lambda::Function", (r) =>
+                /uploadSession/.test(String(r.properties.Handler))
+            )
+        ).toHaveLength(2);
         expect(apiPaths(s).filter((p) => p.startsWith("/audit"))).toEqual([]);
         expect(allText(s)).not.toContain("AUDITLOGSEARCH");
     });

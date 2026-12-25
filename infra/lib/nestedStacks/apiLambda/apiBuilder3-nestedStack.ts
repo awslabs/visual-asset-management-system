@@ -10,6 +10,11 @@ import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../storage/storageBuilder-nestedStack";
 import { buildAuditLogService, AUDIT_LOG_ROUTES } from "../../lambdaBuilder/auditFunctions";
+import {
+    buildUploadSessionCleanup,
+    buildUploadSessionService,
+    UPLOAD_SESSION_ROUTES,
+} from "../../lambdaBuilder/uploadSessionFunctions";
 import { RouteRegistry, attachFunctionToApi } from "./apiRouteRegistry";
 import * as Config from "../../../config/config";
 import { buildUploadSessionQueues } from "./constructs/uploadSessionQueues";
@@ -38,6 +43,10 @@ export interface ApiBuilder3NestedStackProps {
  * `addIamNagSuppressions` (#1647), which keeps ApiBuilder2 at about 0.65 MB in that cell.
  * `test/api/nestedTemplateSizeGuard.test.ts` fails the build when a template nears the limit in the
  * shipped cells, so the next stack to fill up is caught before a deploy.
+ *
+ * The resumable upload session service (`app.uploadSessions.enabled`, default true) and its stream
+ * cleanup function are built here as well, for the same reason: they hold the `/uploads/sessions`
+ * routes apart from ApiBuilder2. The stack exists when either feature is on.
  *
  * The audit service deploys when `app.auditLogging.search.enabled` is true (the default) and access is
  * decided by authorization (Tier 1 route, Tier 2 per log group). Its handle table lives in the
@@ -72,11 +81,40 @@ export class ApiBuilder3NestedStack extends NestedStack {
             }
         }
 
-        // The resumable upload session queues and their alarms (#1528), only when app.uploadSessions.enabled is
-        // true. Built here, with the functions that consume them, so they cost the storage stack no Output
-        // (constructs/uploadSessionQueues.ts); the files table stays in the storage stack.
+        // The resumable upload session service, its stream cleanup function and their queues (#1528), only
+        // when app.uploadSessions.enabled is true. The queues and their alarms are built here, with the
+        // functions that consume them, so they cost the storage stack no Output (constructs/uploadSessionQueues.ts);
+        // the files table stays in the storage stack.
         if (storageResources.uploadSessions) {
-            buildUploadSessionQueues(this, config, storageResources.encryption.kmsKey);
+            const uploadSessionQueues = buildUploadSessionQueues(
+                this,
+                config,
+                storageResources.encryption.kmsKey
+            );
+            const uploadSessionService = buildUploadSessionService(
+                this,
+                lambdaCommonBaseLayer,
+                storageResources,
+                config,
+                vpc,
+                subnets
+            );
+            for (const route of UPLOAD_SESSION_ROUTES) {
+                attachFunctionToApi(this, uploadSessionService, {
+                    routePath: route.routePath,
+                    method: route.method,
+                    registry: registry,
+                });
+            }
+            buildUploadSessionCleanup(
+                this,
+                lambdaCommonBaseLayer,
+                storageResources,
+                uploadSessionQueues,
+                config,
+                vpc,
+                subnets
+            );
         }
 
         // Nag suppressions, scoped with appliesTo as in ApiBuilder2: the audit-table and log

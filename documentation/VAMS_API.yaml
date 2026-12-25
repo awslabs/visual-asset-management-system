@@ -130,6 +130,8 @@ paths:
                                     webDeployedUrl:
                                         type: string
                                         description: "Deployed web application URL; empty when the deployment has no web distribution (neither CloudFront nor an Application Load Balancer)"
+                                    uploadSessionLimits:
+                                        $ref: '#/components/schemas/uploadSessionLimits'
                                 required:
                                     - featuresEnabled
                                     - locationServiceApiUrl
@@ -4407,6 +4409,7 @@ paths:
     /database/{databaseId}/assets/{assetId}/archiveAsset:
         delete:
             summary: "Archive an asset (soft delete)."
+            description: "Cancels the asset's open upload sessions first. A failed archive keeps that cancel and its message says the open upload sessions were cancelled; start a new session to continue uploading."
             responses:
                 "200":
                     description: Asset archived successfully.
@@ -4459,6 +4462,7 @@ paths:
     /database/{databaseId}/assets/{assetId}/deleteAsset:
         delete:
             summary: "Permanently delete an asset."
+            description: "Cancels the asset's open upload sessions first. A failed delete keeps that cancel and its message says the open upload sessions were cancelled; start a new session to continue uploading."
             responses:
                 "200":
                     description: Asset deleted successfully.
@@ -8243,6 +8247,987 @@ Several triggers of one type are supported: address each with its own key ('<typ
                     $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+                - DefaultCognitoAuthorizer: []
+
+    /uploads/sessions:
+        post:
+            summary: "Create a resumable upload session."
+            description: "Creates a session for one asset. The caller is the requester for the life of the session; every other route is bound to that identity. Returns the session id, its absolute expiry and the server limits a client must follow. Optional clientRequestId makes a retried create return the same session. Answers 409 SESSION_LIMIT_REACHED at the per-user cap of open sessions. Requires POST on the asset. Available only while app.uploadSessions.enabled is true (the UPLOADSESSIONS feature)."
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/uploadSessionCreateRequest'
+            responses:
+                "201":
+                    description: "Session created (or, for a repeated clientRequestId, returned)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/uploadSessionCreateResponse'
+                "400":
+                    description: "Invalid parameters, or a missing asset."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized to call this route."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "409":
+                    description: "SESSION_LIMIT_REACHED, or the asset bucket is not connected."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "429":
+                    description: "Rate limit exceeded."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The per-user limit could not be evaluated, so the request is refused."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+                - DefaultCognitoAuthorizer: []
+        get:
+            summary: "List the caller's upload sessions."
+            description: "Lists the caller's own sessions, newest first, each with the advisory canResume and canAbort the API computed for the caller (every call is still enforced). A row whose asset the caller may no longer read is left out. Reconciles up to five of the caller's expired sessions. Paged by an opaque nextToken bound to the caller."
+            parameters:
+                - name: "status"
+                  in: query
+                  description: "Only sessions in this state."
+                  required: false
+                  schema:
+                    type: string
+                    enum: [OPEN, COMPLETING, COMPLETED, COMPLETED_WITH_ERRORS, FAILED, CANCELLED, EXPIRING, EXPIRED]
+                - name: "databaseId"
+                  in: query
+                  description: "Only sessions of this database."
+                  required: false
+                  schema:
+                    type: string
+                - name: "assetId"
+                  in: query
+                  description: "Only sessions of this asset."
+                  required: false
+                  schema:
+                    type: string
+                - name: "pageSize"
+                  in: query
+                  description: "Rows per page (default 50, at most 200)."
+                  required: false
+                  schema:
+                    type: integer
+                - name: "nextToken"
+                  in: query
+                  description: "Opaque token from the previous page."
+                  required: false
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: "The caller's sessions."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/uploadSessionListResponse'
+                "400":
+                    description: "Invalid parameters or pagination token."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized to call this route."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "429":
+                    description: "Rate limit exceeded."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The per-user limit could not be evaluated, so the request is refused."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+                - DefaultCognitoAuthorizer: []
+
+    /uploads/sessions/{uploadId}:
+        get:
+            summary: "Get an upload session."
+            description: "Returns the session head, counters and the advisory canResume and canAbort. Never returns S3 upload ids. A session past its expiry answers 410."
+            parameters:
+                - name: "uploadId"
+                  in: path
+                  description: "The upload session id (a UUID), as returned by POST /uploads/sessions."
+                  required: true
+                  schema:
+                    type: string
+                    pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            responses:
+                "200":
+                    description: "The session."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/uploadSession'
+                "403":
+                    description: "Not authorized to call this route."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Upload session not found. One body for a session that does not exist, one that belongs to another user, a malformed id, and one whose asset the caller may no longer reach."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "410":
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "429":
+                    description: "Rate limit exceeded."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The per-user limit could not be evaluated, so the request is refused."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+                - DefaultCognitoAuthorizer: []
+    /uploads/sessions/{uploadId}/cancel:
+        post:
+            summary: "Cancel an upload session."
+            description: "Marks the session CANCELLED, aborts every multipart upload, deletes the staged objects and shortens the file items' retention to about an hour; a delayed second pass re-verifies. Needs only API access to this route and being the requester (no permission on the asset), so a user whose asset access was revoked can still free their storage, and any role that can create a session can end its own. Files an autoMove session already moved stay in the asset. Repeating it is a no-op. On a session that is already finished, failed or expired it answers 202 with the session's current status (EXPIRED for an expired one) and changes nothing; it is the one session route that does not answer 410 for an expired session."
+            parameters:
+                - name: "uploadId"
+                  in: path
+                  description: "The upload session id (a UUID), as returned by POST /uploads/sessions."
+                  required: true
+                  schema:
+                    type: string
+                    pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            responses:
+                "202":
+                    description: "Cancelled, or the session was already COMPLETED, COMPLETED_WITH_ERRORS, FAILED or EXPIRED (the body carries that status). Cleanup is complete or continuing."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/uploadSessionStateResponse'
+                "403":
+                    description: "Not authorized to call this route."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Upload session not found. One body for a session that does not exist, one that belongs to another user, a malformed id, and one whose asset the caller may no longer reach."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "429":
+                    description: "Rate limit exceeded."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The per-user limit could not be evaluated, so the request is refused."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+                - DefaultCognitoAuthorizer: []
+
+    /uploads/sessions/{uploadId}/complete:
+        post:
+            summary: "Complete an upload session."
+            description: "Checks that no file is pending or failed (unless skipFailed is true, which skips them), moves the session to COMPLETING and hands the work to the finaliser queue. Answers 202; read the outcome with GET. Authorization is checked here: a move that starts after this call proceeds even if the caller's permission is later revoked. Repeating it returns the current state."
+            parameters:
+                - name: "uploadId"
+                  in: path
+                  description: "The upload session id (a UUID), as returned by POST /uploads/sessions."
+                  required: true
+                  schema:
+                    type: string
+                    pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/uploadSessionCompleteRequest'
+            responses:
+                "202":
+                    description: "Completing."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/uploadSessionStateResponse'
+                "400":
+                    description: "Invalid parameters."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized to call this route."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Upload session not found. One body for a session that does not exist, one that belongs to another user, a malformed id, and one whose asset the caller may no longer reach."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "410":
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "409":
+                    description: "FILES_NOT_READY with counts of pending, failed, uploaded and skipped files; NO_FILES; or RETRY when the check could not finish in the time limit."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "429":
+                    description: "Rate limit exceeded."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The per-user limit could not be evaluated, so the request is refused."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+                - DefaultCognitoAuthorizer: []
+
+    /uploads/sessions/{uploadId}/files:
+        post:
+            summary: "Register files in a session."
+            description: "Registers up to 100 files per call (hard cap 200). Each file is checked (blocked type, the database's extension rule, reserved path segments, asset path and key length) and written with one conditional put, so a retried batch is a no-op and never regresses a file; a same-key file with a different size is a per-file conflict. No S3 call is made: the multipart upload is created at the first part-URL request. The call stops starting work at about 20 seconds and lists the files it did not attempt as notAttempted. The file and declared-byte caps are reserved with a conditional update; a file over a cap answers status limit. Requires POST on the asset."
+            parameters:
+                - name: "uploadId"
+                  in: path
+                  description: "The upload session id (a UUID), as returned by POST /uploads/sessions."
+                  required: true
+                  schema:
+                    type: string
+                    pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/uploadSessionRegisterRequest'
+            responses:
+                "200":
+                    description: "Per-file results."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/uploadSessionRegisterResponse'
+                "400":
+                    description: "Invalid parameters."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized to call this route."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Upload session not found. One body for a session that does not exist, one that belongs to another user, a malformed id, and one whose asset the caller may no longer reach."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "410":
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "409":
+                    description: "SESSION_NOT_OPEN: the session is not open."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "429":
+                    description: "Rate limit exceeded."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The per-user limit could not be evaluated, so the request is refused."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+                - DefaultCognitoAuthorizer: []
+        get:
+            summary: "List the files of a session."
+            description: "Pages the session's files in id order with an opaque nextToken. Optional state filter."
+            parameters:
+                - name: "uploadId"
+                  in: path
+                  description: "The upload session id (a UUID), as returned by POST /uploads/sessions."
+                  required: true
+                  schema:
+                    type: string
+                    pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                - name: "state"
+                  in: query
+                  description: "Only files in this state."
+                  required: false
+                  schema:
+                    type: string
+                    enum: [PENDING, UPLOADED, MOVING, DONE, FAILED, SKIPPED, CANCELLED, EXPIRED]
+                - name: "pageSize"
+                  in: query
+                  description: "Rows per page (default 200, at most 500)."
+                  required: false
+                  schema:
+                    type: integer
+                - name: "nextToken"
+                  in: query
+                  description: "Opaque token from the previous page."
+                  required: false
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: "A page of files."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/uploadSessionFilesResponse'
+                "400":
+                    description: "Invalid parameters or pagination token."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized to call this route."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Upload session not found. One body for a session that does not exist, one that belongs to another user, a malformed id, and one whose asset the caller may no longer reach."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "410":
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "429":
+                    description: "Rate limit exceeded."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The per-user limit could not be evaluated, so the request is refused."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+                - DefaultCognitoAuthorizer: []
+
+    /uploads/sessions/{uploadId}/files/complete:
+        post:
+            summary: "Complete several files."
+            description: "Completes up to 100 files (cap 200) from ListParts, one result per file. A file over 1 GiB or 1,000 parts is queued. Idempotent."
+            parameters:
+                - name: "uploadId"
+                  in: path
+                  description: "The upload session id (a UUID), as returned by POST /uploads/sessions."
+                  required: true
+                  schema:
+                    type: string
+                    pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/uploadSessionBatchCompleteRequest'
+            responses:
+                "200":
+                    description: "Per-file results."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/uploadSessionBatchCompleteResponse'
+                "400":
+                    description: "Invalid parameters."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized to call this route."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Upload session not found. One body for a session that does not exist, one that belongs to another user, a malformed id, and one whose asset the caller may no longer reach."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "410":
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "409":
+                    description: "SESSION_NOT_OPEN: the session is not open."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "429":
+                    description: "Rate limit exceeded."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The per-user limit could not be evaluated, so the request is refused."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+                - DefaultCognitoAuthorizer: []
+
+    /uploads/sessions/{uploadId}/files/{fileId}/skip:
+        post:
+            summary: "Skip a file."
+            description: "Marks a PENDING, UPLOADED or FAILED file SKIPPED and aborts its multipart upload. A file that is moving or moved answers 409."
+            parameters:
+                - name: "uploadId"
+                  in: path
+                  description: "The upload session id (a UUID), as returned by POST /uploads/sessions."
+                  required: true
+                  schema:
+                    type: string
+                    pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                - name: "fileId"
+                  in: path
+                  description: "The server-derived id of a file of the session (26 lowercase base32 characters)."
+                  required: true
+                  schema:
+                    type: string
+                    pattern: "^[a-z2-7]{26}$"
+            responses:
+                "202":
+                    description: "The file is skipped."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/uploadSessionFileStateResponse'
+                "403":
+                    description: "Not authorized to call this route."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Upload session not found. One body for a session that does not exist, one that belongs to another user, a malformed id, and one whose asset the caller may no longer reach."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "410":
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "409":
+                    description: "The session is not open or the file cannot be skipped in its state."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "429":
+                    description: "Rate limit exceeded."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The per-user limit could not be evaluated, so the request is refused."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+                - DefaultCognitoAuthorizer: []
+
+    /uploads/sessions/{uploadId}/files/{fileId}/complete:
+        post:
+            summary: "Complete one file."
+            description: "Reads every part from ListParts and checks the count, each part size and the total against what was registered. A missing part answers 409 (nothing is aborted); a part of the wrong size or a wrong total aborts the upload and marks the file FAILED (422). A repeat is idempotent. Files over 1 GiB or 1,000 parts answer 202 and are queued."
+            parameters:
+                - name: "uploadId"
+                  in: path
+                  description: "The upload session id (a UUID), as returned by POST /uploads/sessions."
+                  required: true
+                  schema:
+                    type: string
+                    pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                - name: "fileId"
+                  in: path
+                  description: "The server-derived id of a file of the session (26 lowercase base32 characters)."
+                  required: true
+                  schema:
+                    type: string
+                    pattern: "^[a-z2-7]{26}$"
+            responses:
+                "200":
+                    description: "The file is UPLOADED."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/uploadSessionFileStateResponse'
+                "202":
+                    description: "Queued (large file) or still pending."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized to call this route."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Upload session not found. One body for a session that does not exist, one that belongs to another user, a malformed id, and one whose asset the caller may no longer reach."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "410":
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "409":
+                    description: "Parts are missing (missingParts), the upload is gone and must be sent again (reupload), or the session or file is in another state."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "422":
+                    description: "A part size or the total does not match; the file is FAILED."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "429":
+                    description: "Rate limit exceeded."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The per-user limit could not be evaluated, so the request is refused."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+                - DefaultCognitoAuthorizer: []
+
+    /uploads/sessions/{uploadId}/files/{fileId}/parts/urls:
+        post:
+            summary: "Get part upload URLs for one file."
+            description: "Issues presigned part URLs on demand: partNumbers, or fromPart with count, or missing (the parts S3 lacks or holds at the wrong size, paged by nextToken). The first call creates the multipart upload (claim first, so one caller creates it). Each URL signs the part's Content-Length, so the client must send exactly contentLength bytes. In a session with a checksumAlgorithm the request carries partChecksums (part number to the base64 checksum of that part's bytes) and each URL signs the x-amz-checksum-sha256 (or x-amz-checksum-crc32c) header with that value: the client must send that header with that value, and S3 refuses a part whose bytes do not match. A checksum session request without a valid checksum for a requested part answers 400 (missing mode names the parts it has no checksum for in checksumNeeded instead). At most 500 URLs per call by default (hard cap 1,000); the response stays under 5 MiB. A FAILED file is reopened by this call, up to five attempts. URLs are never logged."
+            parameters:
+                - name: "uploadId"
+                  in: path
+                  description: "The upload session id (a UUID), as returned by POST /uploads/sessions."
+                  required: true
+                  schema:
+                    type: string
+                    pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                - name: "fileId"
+                  in: path
+                  description: "The server-derived id of a file of the session (26 lowercase base32 characters)."
+                  required: true
+                  schema:
+                    type: string
+                    pattern: "^[a-z2-7]{26}$"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/uploadSessionPartUrlsRequest'
+            responses:
+                "200":
+                    description: "Part URLs."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/uploadSessionPartUrlsResponse'
+                "400":
+                    description: "Invalid parameters, a part outside the file, or an empty file (no parts)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized to call this route."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Upload session not found. One body for a session that does not exist, one that belongs to another user, a malformed id, and one whose asset the caller may no longer reach."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "410":
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "409":
+                    description: "The session is not open, the file is not PENDING, or the upload is still being prepared (code RETRY)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "429":
+                    description: "Rate limit exceeded."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The per-user limit could not be evaluated, so the request is refused."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+                - DefaultCognitoAuthorizer: []
+
+    /uploads/sessions/{uploadId}/parts/urls:
+        post:
+            summary: "Get part upload URLs for several small files."
+            description: "The same URLs for many files in one call, within the same URL and size budget; files the call could not prepare in time are listed in pending. Each file names partNumbers or missing: true (the first 25 parts S3 lacks or holds at the wrong size). A call with any missing entry counts as one ListParts-bearing call for the caller and the session, however many files it names."
+            parameters:
+                - name: "uploadId"
+                  in: path
+                  description: "The upload session id (a UUID), as returned by POST /uploads/sessions."
+                  required: true
+                  schema:
+                    type: string
+                    pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/uploadSessionMultiPartUrlsRequest'
+            responses:
+                "200":
+                    description: "Part URLs per file."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/uploadSessionMultiPartUrlsResponse'
+                "400":
+                    description: "Invalid parameters."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized to call this route."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Upload session not found. One body for a session that does not exist, one that belongs to another user, a malformed id, and one whose asset the caller may no longer reach."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "410":
+                    description: "The upload session has expired (logical expiry). Generic body with code SESSION_EXPIRED; the call that noticed it cleans the session up."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "409":
+                    description: "SESSION_NOT_OPEN: the session is not open."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "429":
+                    description: "Rate limit exceeded."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "503":
+                    description: "The per-user limit could not be evaluated, so the request is refused."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait before retrying"
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
                     content:
                         application/json:
                             schema:
@@ -19102,6 +20087,270 @@ components:
                 - assetId
                 - fileResults
                 - overallSuccess
+        uploadSessionCreateRequest:
+            type: object
+            required: [databaseId, assetId]
+            properties:
+                databaseId:
+                    type: string
+                assetId:
+                    $ref: '#/components/schemas/asset_id_regex'
+                completionMode:
+                    type: string
+                    enum: [autoMove, holdUntilComplete]
+                    default: autoMove
+                    description: "autoMove moves each file into the asset when it is complete; holdUntilComplete moves nothing until the session is completed (staged bytes are billed until then)."
+                partSizeBytes:
+                    type: integer
+                    minimum: 5242880
+                    maximum: 5368709120
+                    description: "Requested part size; the server raises it per file so a file needs at most 9,000 parts."
+                checksumAlgorithm:
+                    type: string
+                    enum: [CRC32C, SHA-256]
+                groupId:
+                    type: string
+                    maxLength: 128
+                clientRequestId:
+                    type: string
+                    pattern: "^[A-Za-z0-9_-]{1,64}$"
+        uploadSessionLimits:
+            type: object
+            description: "The limits a client follows, also returned by GET /secure-config as uploadSessionLimits."
+            properties:
+                maxFilesPerRegisterCall: {type: integer}
+                maxUrlsPerCall: {type: integer}
+                maxFilesPerBatchComplete: {type: integer}
+                fileListPageSize: {type: integer}
+                fileListMaxPageSize: {type: integer}
+                sessionListPageSize: {type: integer}
+                maxFilesPerSession: {type: integer}
+                maxSessionBytes: {type: integer, format: int64}
+                maxOpenSessionsPerUser: {type: integer}
+                clientRequestsPerSecond: {type: integer}
+                urlExpirySeconds: {type: integer}
+                defaultPartSizeBytes: {type: integer}
+                minPartSizeBytes: {type: integer}
+                maxPartsPerFile: {type: integer}
+                syncFileCompleteMaxBytes: {type: integer, format: int64}
+                expiryDays: {type: integer}
+        uploadSessionCreateResponse:
+            type: object
+            properties:
+                sessionId: {type: string}
+                expiresAt: {type: string, format: date-time, description: "Absolute expiry; never extended."}
+                partSizeBytes: {type: integer}
+                completionMode: {type: string}
+                checksumAlgorithm: {type: string}
+                canResume: {type: boolean}
+                canAbort: {type: boolean}
+                limits:
+                    $ref: '#/components/schemas/uploadSessionLimits'
+        uploadSession:
+            type: object
+            properties:
+                uploadId: {type: string}
+                databaseId: {type: string}
+                assetId: {type: string}
+                status:
+                    type: string
+                    enum: [OPEN, COMPLETING, COMPLETED, COMPLETED_WITH_ERRORS, FAILED, CANCELLED, EXPIRING, EXPIRED]
+                completionMode: {type: string}
+                partSizeBytes: {type: integer}
+                checksumAlgorithm: {type: string}
+                createdAt: {type: string}
+                expiresAt: {type: string}
+                fileCount: {type: integer}
+                totalBytesDeclared: {type: integer, format: int64}
+                skipFailed: {type: boolean}
+                cancelledReason:
+                    type: string
+                    enum: [userCancelled]
+                    description: "Present only on a CANCELLED session the requester cancelled (userCancelled). Absent on every other status and on a session cancelled before the reason was recorded. A session whose asset was archived or permanently deleted is cancelled too, but its GET answers 404 like a missing session."
+                counters:
+                    type: object
+                    description: "Advisory per-state counters (uploaded, done, failed, skipped files); the finaliser reconciles them by counting file items."
+                canResume: {type: boolean, description: "Advisory: the caller may continue the session."}
+                canAbort: {type: boolean, description: "Advisory: the caller may cancel the session."}
+        uploadSessionListResponse:
+            type: object
+            properties:
+                sessions:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/uploadSession'
+                nextToken: {type: string}
+        uploadSessionCompleteRequest:
+            type: object
+            properties:
+                skipFailed: {type: boolean, default: false}
+        uploadSessionStateResponse:
+            type: object
+            properties:
+                uploadId: {type: string}
+                status: {type: string}
+                cleanup: {type: string, enum: [complete, continuing]}
+                counts: {type: object}
+        uploadSessionRegisterRequest:
+            type: object
+            required: [files]
+            properties:
+                files:
+                    type: array
+                    minItems: 1
+                    maxItems: 200
+                    items:
+                        type: object
+                        required: [relativeKey, sizeBytes]
+                        properties:
+                            relativeKey: {type: string, maxLength: 1024}
+                            sizeBytes: {type: integer, format: int64, minimum: 0}
+                            contentType: {type: string}
+                            clientFileId: {type: string, pattern: "^[A-Za-z0-9_-]{1,64}$", description: "Correlation only; never used as a key."}
+        uploadSessionRegisterResponse:
+            type: object
+            properties:
+                registered: {type: integer}
+                files:
+                    type: array
+                    items:
+                        type: object
+                        properties:
+                            relativeKey: {type: string}
+                            clientFileId: {type: string}
+                            fileId: {type: string}
+                            status: {type: string, enum: [registered, exists, conflict, rejected, limit, notAttempted, error]}
+                            reason: {type: string}
+                            partCount: {type: integer}
+                            partSizeBytes: {type: integer}
+                            state: {type: string}
+        uploadSessionFilesResponse:
+            type: object
+            properties:
+                status: {type: string}
+                files:
+                    type: array
+                    items:
+                        type: object
+                        properties:
+                            fileId: {type: string}
+                            relativeKey: {type: string}
+                            sizeBytes: {type: integer, format: int64}
+                            partCount: {type: integer}
+                            partSizeBytes: {type: integer}
+                            state: {type: string}
+                            updatedAt: {type: string}
+                            clientFileId: {type: string}
+                            error:
+                                type: object
+                                properties:
+                                    code: {type: string}
+                                    message: {type: string}
+                nextToken: {type: string}
+        uploadSessionBatchCompleteRequest:
+            type: object
+            required: [fileIds]
+            properties:
+                fileIds:
+                    type: array
+                    minItems: 1
+                    maxItems: 200
+                    items: {type: string}
+        uploadSessionBatchCompleteResponse:
+            type: object
+            properties:
+                files:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/uploadSessionFileStateResponse'
+        uploadSessionFileStateResponse:
+            type: object
+            properties:
+                fileId: {type: string}
+                state: {type: string}
+                status: {type: string, description: "completed, queued, pending, incomplete, mismatch, reupload, notFound, retry or error."}
+                missingParts: {type: integer}
+        uploadSessionPartUrlsRequest:
+            type: object
+            description: "Exactly one of partNumbers, fromPart (with optional count) or missing."
+            properties:
+                partNumbers: {type: array, maxItems: 1000, items: {type: integer, minimum: 1, maximum: 10000}}
+                fromPart: {type: integer, minimum: 1, maximum: 10000}
+                count: {type: integer, minimum: 1, maximum: 1000}
+                missing: {type: boolean}
+                nextToken: {type: string}
+                partChecksums:
+                    type: object
+                    description: "Checksum sessions only. Part number (as a string key) to the base64 checksum of that part's bytes: 32 bytes for SHA-256, 4 bytes for CRC32C. At most 1000 entries."
+                    additionalProperties: {type: string, maxLength: 64}
+        uploadSessionPartUrl:
+            type: object
+            properties:
+                partNumber: {type: integer}
+                url: {type: string, description: "Presigned URL. Send exactly contentLength bytes. In a checksum session also send the x-amz-checksum-sha256 (or x-amz-checksum-crc32c) header with the checksum given in the request."}
+                contentLength: {type: integer, format: int64}
+        uploadSessionPartUrlsResponse:
+            type: object
+            properties:
+                fileId: {type: string}
+                urls:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/uploadSessionPartUrl'
+                expiresInSeconds: {type: integer}
+                partCount: {type: integer}
+                partSizeBytes: {type: integer}
+                partsPresent: {type: integer, description: "missing mode: parts S3 holds in the pages read."}
+                truncated: {type: boolean}
+                remainingPartNumbers: {type: array, items: {type: integer}}
+                checksumNeeded: {type: array, items: {type: integer}, description: "missing mode in a checksum session: parts that need URLs but came without a checksum. Ask for them with partNumbers and partChecksums."}
+                checksumAlgorithm: {type: string}
+                nextToken: {type: string}
+        uploadSessionMultiPartUrlsRequest:
+            type: object
+            required: [files]
+            properties:
+                files:
+                    type: array
+                    minItems: 1
+                    maxItems: 200
+                    items:
+                        type: object
+                        required: [fileId]
+                        description: "Exactly one of partNumbers or missing."
+                        properties:
+                            fileId: {type: string}
+                            partNumbers: {type: array, maxItems: 1000, items: {type: integer}}
+                            missing: {type: boolean, description: "List the parts S3 lacks (up to 25). The entry in the answer carries partsPresent, checksumNeeded (checksum sessions) and nextToken when more parts are missing."}
+                            nextToken: {type: string, description: "missing mode: the nextToken an earlier answer returned for this file."}
+                            partChecksums:
+                                type: object
+                                description: "Required for every listed part in a checksum session. Part number to base64 checksum."
+                                additionalProperties: {type: string, maxLength: 64}
+        uploadSessionMultiPartUrlsResponse:
+            type: object
+            properties:
+                files:
+                    type: array
+                    items:
+                        type: object
+                        properties:
+                            fileId: {type: string}
+                            urls:
+                                type: array
+                                items:
+                                    $ref: '#/components/schemas/uploadSessionPartUrl'
+                            partSizeBytes: {type: integer}
+                            truncated: {type: boolean}
+                            error: {type: string}
+                pending:
+                    type: array
+                    items:
+                        type: object
+                        properties:
+                            fileId: {type: string}
+                            reason: {type: string}
+                expiresInSeconds: {type: integer}
         uploadStatusResponse:
             type: object
             properties:

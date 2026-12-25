@@ -87,6 +87,7 @@ dynamodb = boto3.resource('dynamodb', config=retry_config)
 dynamodb_client = boto3.client('dynamodb', config=retry_config)
 lambda_client = boto3.client('lambda', config=retry_config)
 sns_client = boto3.client('sns', config=retry_config)
+sqs_client = boto3.client('sqs', config=retry_config)
 s3 = region_routing_s3_client()
 logger = safeLogger(service_name="AssetService")
 
@@ -1570,6 +1571,77 @@ def update_asset(databaseId, assetId, update_data, claims_and_roles, event=None)
         logger.exception(f"Error updating asset: {e}")
         raise VAMSGeneralErrorResponse(f"Error updating asset.")
 
+def session_head_awaits_cleanup(item):
+    """True for a cancelled upload session head whose S3 state the finaliser has not yet verified clean
+    (S2-D8). A permanent delete keeps it: it expires by its shortened time to live, and the finaliser's
+    cleanup message needs it."""
+    return (item.get('resumable') is True and item.get('status') == 'CANCELLED'
+            and not item.get('cleanupVerifiedAt'))
+
+
+SESSIONS_CANCELLED_NOTE = ("The open upload sessions of this asset were cancelled; start a new upload session to "
+                           "continue uploading.")
+
+
+def _with_sessions_note(message):
+    """The message followed by the note as a new sentence: joined with a space after terminal punctuation,
+    with a period and a space otherwise."""
+    text = str(message).rstrip()
+    separator = " " if text.endswith((".", "!", "?")) else ". "
+    return f"{text}{separator}{SESSIONS_CANCELLED_NOTE}"
+
+
+def _note_sessions_cancelled(error, cancelled):
+    """Say in a failed archive or delete's message that the asset's open upload sessions were cancelled (S2-D13):
+    the cancel is the first step and stays when a later step fails. Generic text, no ids. The error keeps its
+    class and status."""
+    if cancelled and error.args:
+        error.args = (_with_sessions_note(error.args[0]),) + tuple(error.args[1:])
+        if getattr(error, "user_message", None) is not None:
+            error.user_message = _with_sessions_note(error.user_message)
+    return error
+
+
+def cancel_upload_sessions_for_asset(database_id, asset_id):
+    """Cancel the resumable upload sessions of an asset that is archived or permanently deleted: abort
+    their multipart uploads, delete their staged objects and file items (#1528, R9). Only on a
+    deployment with upload sessions (UPLOAD_SESSIONS_ENABLED). The call only marks the sessions CANCELLED
+    and sends each a cleanup message to the upload session finaliser (S2-D8), so a 10,000-file asset does
+    not wait for S3 work; the finaliser aborts the uploads and deletes the staged objects and retries
+    until clean. This function holds no grant on the session files table, so a session whose message
+    could not be sent stays CANCELLED and is cleaned by time to live and the stream cleanup function.
+    Best effort: the asset operation has committed. Returns how many open sessions this call cancelled (0 when
+    there were none, the feature is off or the call failed)."""
+    if os.environ.get('UPLOAD_SESSIONS_ENABLED', '').strip().lower() != 'true' or asset_upload_table is None:
+        return 0
+    try:
+        import time as _time
+        from common import uploadSessions
+        queue_url = os.environ.get('UPLOAD_SESSIONS_FINALISER_QUEUE_URL', '')
+
+        def enqueue(message):
+            if not queue_url:
+                return False
+            try:
+                sqs_client.send_message(
+                    QueueUrl=queue_url, MessageBody=json.dumps({'v': uploadSessions.MESSAGE_VERSION, **message}))
+                return True
+            except Exception as send_error:
+                logger.warning(f"A session cleanup message was not sent: {type(send_error).__name__}")
+                return False
+
+        counts = uploadSessions.cancel_sessions_for_asset(asset_upload_table, None, s3, database_id,
+                                                          asset_id, _time.monotonic() + 8, enqueue=enqueue,
+                                                          fallback_cleanup=False)
+        if counts.get('sessions'):
+            logger.info(f"Upload sessions of asset {asset_id} cancelled: {counts.get('cancelled')} of "
+                        f"{counts.get('sessions')}, cleanup queued for {counts.get('queued')}")
+        return int(counts.get('cancelled') or 0)
+    except Exception as e:
+        logger.warning(f"Upload sessions of asset {asset_id} were not fully cancelled: {type(e).__name__}")
+        return 0
+
+
 def archive_asset(databaseId, assetId, request_model, claims_and_roles):
     """Archive an asset (soft delete)
     
@@ -1613,7 +1685,12 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
 
     # Archive S3 files
     logger.info(f"Archiving asset {assetId} in database {databaseId}")
-    
+
+    # The asset takes no more uploads, and the first thing that stops them is the cancel of its open upload
+    # sessions: while a session is open the finaliser keeps moving completed files into the asset (S2-D9).
+    # Before any file or record is touched (best-effort).
+    sessions_cancelled = cancel_upload_sessions_for_asset(databaseId, assetId)
+
     try:
         # Update asset record with archived status
         now = utc_now().isoformat()
@@ -1670,15 +1747,15 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
             operation="archive",
             timestamp=now
         )
-    except BucketNotConnectedError:
-        raise
+    except BucketNotConnectedError as e:
+        raise _note_sessions_cancelled(e, sessions_cancelled)
     except AssetFilesNotArchivedError as e:
         # The text carries only counts, never keys, so the caller can see whether the asset may be partly archived
         logger.exception(f"Error archiving asset: {e}")
-        raise VAMSGeneralErrorResponse(f"Error archiving asset: {e}")
+        raise _note_sessions_cancelled(VAMSGeneralErrorResponse(f"Error archiving asset: {e}"), sessions_cancelled)
     except Exception as e:
         logger.exception(f"Error archiving asset: {e}")
-        raise VAMSGeneralErrorResponse(f"Error archiving asset.")
+        raise _note_sessions_cancelled(VAMSGeneralErrorResponse(f"Error archiving asset."), sessions_cancelled)
 
 UNARCHIVE_ID_IN_USE_MESSAGE = ("The database already holds a live asset with this ID. Archive or permanently "
                                "delete that asset before unarchiving this one.")
@@ -2047,7 +2124,11 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
 
     # Begin deletion process
     logger.info(f"Permanently deleting asset {assetId} from database {databaseId}")
-    
+
+    # The first step: cancel the asset's open upload sessions, so the finaliser moves no more files into it
+    # while its objects and records are removed, and no later move re-creates it (S2-D9). Best-effort.
+    sessions_cancelled = cancel_upload_sessions_for_asset(databaseId.replace("#deleted", ""), assetId)
+
     try:
         # Track what was deleted for the response
         deleted_items = {
@@ -2113,7 +2194,8 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
         if asset_links_table:
             _delete_asset_links_for_permanent_deletion(databaseId, assetId, deleted_items)
 
-        # 5. Delete from asset uploads table if available
+        # 5. Delete from asset uploads table if available. The asset's open upload sessions were cancelled
+        # first of all (above), and a cancelled head still awaiting its cleanup stays (below).
         if asset_upload_table:
             try:
                 # Query using the GSI to find uploads for this asset, every page: each row found is
@@ -2125,6 +2207,8 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
                     KeyConditionExpression=Key('assetId').eq(assetId)
                 ):
                     if 'uploadId' in item and item.get('databaseId') in (databaseId, original_db_id):
+                        if session_head_awaits_cleanup(item):
+                            continue
                         asset_upload_table.delete_item(Key={'uploadId': item['uploadId'], 'assetId': assetId})
                         deleted_items["dynamodb_tables"].append(f"{asset_upload_table_name} (uploadId={item['uploadId']}, assetId={assetId})")
             except Exception as e:
@@ -2277,11 +2361,12 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
             operation="delete",
             timestamp=now
         )
-    except VAMSGeneralErrorResponse:
-        raise
+    except VAMSGeneralErrorResponse as e:
+        raise _note_sessions_cancelled(e, sessions_cancelled)
     except Exception as e:
         logger.exception(f"Error permanently deleting asset: {e}")
-        raise VAMSGeneralErrorResponse(f"Error permanently deleting asset.")
+        raise _note_sessions_cancelled(VAMSGeneralErrorResponse(f"Error permanently deleting asset."),
+                                       sessions_cancelled)
 
 #######################
 # Request Handlers

@@ -779,6 +779,18 @@ sys.modules['common.uploadStatus'] = _us_module
 _us_spec.loader.exec_module(_us_module)
 sys.modules['common'].uploadStatus = _us_module
 
+# uploadSessions (resumable upload sessions: records, limits, state rules, cleanup of a file's S3 state)
+# builds no client and reads no table at import (every handle is passed in), so the REAL module is
+# loaded and bound the same way as uploadStatus.
+_ups_spec = _importlib_util.spec_from_file_location(
+    'common.uploadSessions',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'uploadSessions.py')
+)
+_ups_module = _importlib_util.module_from_spec(_ups_spec)
+sys.modules['common.uploadSessions'] = _ups_module
+_ups_spec.loader.exec_module(_ups_module)
+sys.modules['common'].uploadSessions = _ups_module
+
 sys.modules['customConfigCommon'] = MagicMock()
 sys.modules['customConfigCommon.customAuthClaimsCheck'] = MagicMock()
 sys.modules['customConfigCommon.customAuthClaimsCheck'].customAuthClaimsCheckOverride = lambda claims_and_roles, request: claims_and_roles

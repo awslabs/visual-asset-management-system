@@ -326,17 +326,21 @@ describe.each(TEMPLATES)("upload sessions enabled (%s)", (name) => {
         expect(synth.grep(VAMS_APP_FEATURES.UPLOADSESSIONS).length).toBeGreaterThan(0);
     });
 
-    test("this slice adds no Lambda function or event source mapping for sessions", () => {
+    test("the service and the stream cleanup function exist once each, with their event source", () => {
+        const handlers = synth
+            .ofType("AWS::Lambda::Function")
+            .map((r) => String(r.properties.Handler))
+            .filter((h) => /uploadSession/i.test(h))
+            .sort();
+        expect(handlers).toEqual([
+            "handlers.assets.uploadSessionCleanup.lambda_handler",
+            "handlers.assets.uploadSessionService.lambda_handler",
+        ]);
         expect(
             synth
                 .ofType("AWS::Lambda::EventSourceMapping")
-                .filter((r) => JSON.stringify(r.raw).includes("UploadSession"))
-        ).toEqual([]);
-        expect(
-            synth.where("AWS::Lambda::Function", (r) =>
-                /uploadSession/i.test(String(r.properties.Handler))
-            )
-        ).toEqual([]);
+                .filter((r) => JSON.stringify(r.raw).includes("UploadSessionFilesStorageTable"))
+        ).toHaveLength(1);
     });
 
     test("at the default expiry the asset bucket lifecycle is today's", () => {
