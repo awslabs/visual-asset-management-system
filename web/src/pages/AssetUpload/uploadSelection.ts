@@ -14,6 +14,9 @@ import { assetFilePath } from "../../utils/assetFilePath";
 import { ExistingState, PlannedFile } from "../../components/form/uploadPaths";
 import { FileUploadTableItem } from "./FileUploadTable";
 
+/** The upload item index that marks the asset's overall preview image (it has its own upload type). */
+export const ASSET_PREVIEW_INDEX = 99999;
+
 /** The planned files as the queued items the upload workflow and UploadManager take. */
 export function plannedToUploadItems(planned: PlannedFile[]): FileUploadTableItem[] {
     return planned.map((p, index) => ({

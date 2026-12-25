@@ -131,7 +131,16 @@ export default function AssetUploadWorkflow({
                 {uploadComplete && (
                     <Box>
                         <SpaceBetween direction="vertical" size="m">
-                            {isExistingAsset ? (
+                            {uploadResponse?.queuedTransfer ? (
+                                <Alert type="info" header="Upload continues in the transfer queue">
+                                    {uploadResponse.queuedTransfer.fileCount === 1
+                                        ? "1 file is"
+                                        : `${uploadResponse.queuedTransfer.fileCount} files are`}{" "}
+                                    being sent to {Synonyms.asset} {assetLabel}. You can leave this
+                                    page. Follow progress, pause or cancel from Transfers in the top
+                                    bar, and keep this browser tab open until it finishes.
+                                </Alert>
+                            ) : isExistingAsset ? (
                                 // Message for existing assets
                                 uploadResponse?.message?.includes("Preview file upload failed") ? (
                                     <Alert type="warning" header="Upload Completed with Warnings">

@@ -43,6 +43,8 @@ import {
 import { storedNoFile, UploadOutcome } from "./uploadOutcome";
 import { PREVIEW_FILE_PATTERN } from "../../common/constants/fileFormats";
 import Synonyms from "../../synonyms";
+import { handOverToQueue } from "../../transfers/handover";
+import { ASSET_PREVIEW_INDEX } from "./uploadSelection";
 
 /**
  * The sequences with no part to upload: every file in them is zero bytes. The part upload reports a
@@ -151,6 +153,58 @@ export default function UploadManager({
     const [sequenceInitResults, setSequenceInitResults] = useState<any[]>([]);
     const [cancelledFiles, setCancelledFiles] = useState<Set<number>>(new Set());
     const [completingSequences, setCompletingSequences] = useState<Set<number>>(new Set());
+
+    // Set when the transfer queue took the files; the legacy path then handles only what is left.
+    const queuedTransferRef = useRef<{ id: string; fileCount: number } | null>(null);
+
+    /**
+     * The transfer step. Hands the files to the transfer queue (resumable upload sessions) and returns
+     * the files the legacy path still has to upload: all of them when sessions are off or the API
+     * refused the routes, only the asset preview image when the queue took the rest (a session has no
+     * preview upload type). Any failure to hand over leaves the legacy path in charge.
+     */
+    const handOverFiles = async (assetId: string): Promise<FileUploadTableItem[]> => {
+        const candidates = fileItems.filter((item) => item.index !== ASSET_PREVIEW_INDEX);
+        if (candidates.length === 0) return fileItems;
+        try {
+            const result = await handOverToQueue(
+                {
+                    databaseId: assetDetail.databaseId || "",
+                    assetId,
+                    assetLabel: assetDetail.assetName,
+                },
+                candidates
+            );
+            if (result.kind !== "queued") return fileItems;
+            queuedTransferRef.current = { id: result.id, fileCount: candidates.length };
+            const rest = fileItems.filter((item) => item.index === ASSET_PREVIEW_INDEX);
+            setFileUploadItems((prev) => prev.filter((item) => item.index === ASSET_PREVIEW_INDEX));
+            if (rest.length === 0) {
+                setUploadState((prev) => ({
+                    ...prev,
+                    uploadInitStatus: "completed",
+                    uploadStatus: "completed",
+                    completionStatus: "completed",
+                    finalCompletionTriggered: true,
+                }));
+                onUploadComplete({
+                    assetId,
+                    message: "The files were handed to the transfer queue",
+                    uploadId: result.id,
+                    fileResults: [],
+                    overallSuccess: true,
+                    queuedTransfer: { id: result.id, fileCount: candidates.length },
+                });
+            }
+            return rest;
+        } catch (error) {
+            console.warn(
+                "The transfer queue did not take the files; using the direct upload",
+                error
+            );
+            return fileItems;
+        }
+    };
 
     // Ref to store the completion handler so it's accessible in callbacks
     const handleSequenceCompletionRef = useRef<((sequenceId: number) => Promise<void>) | null>(
@@ -519,9 +573,14 @@ export default function UploadManager({
                 }
 
                 // Step 3: Initialize Upload Sequences
+                let legacyItems = fileItems;
                 if (fileItems.length > 0 && assetId) {
+                    legacyItems = await handOverFiles(assetId);
+                    if (legacyItems.length === 0) return;
+                }
+                if (legacyItems.length > 0 && assetId) {
                     // Convert fileItems to FileInfo
-                    const fileInfos: FileInfo[] = fileItems.map((item, index) => ({
+                    const fileInfos: FileInfo[] = legacyItems.map((item, index) => ({
                         index: item.index, // Use original index to preserve special indices like 99999
                         name: item.name,
                         size: item.size,
@@ -846,6 +905,7 @@ export default function UploadManager({
                 overallSuccess: !hasSkipped && failedFileResults.length === 0,
                 noFilesStored,
                 largeFileAsynchronousHandling: uploadState.largeFileAsynchronousHandling,
+                ...(queuedTransferRef.current ? { queuedTransfer: queuedTransferRef.current } : {}),
             };
             onUploadComplete(finalResponse);
         }
@@ -1158,9 +1218,14 @@ export default function UploadManager({
         const assetId = uploadState.createdAssetId || assetDetail.assetId || "";
 
         // Step 3: Initialize Upload Sequences
+        let legacyItems = fileItems;
         if (fileItems.length > 0 && assetId) {
+            legacyItems = await handOverFiles(assetId);
+            if (legacyItems.length === 0) return;
+        }
+        if (legacyItems.length > 0 && assetId) {
             // Convert fileItems to FileInfo
-            const fileInfos: FileInfo[] = fileItems.map((item, index) => ({
+            const fileInfos: FileInfo[] = legacyItems.map((item, index) => ({
                 index: item.index,
                 name: item.name,
                 size: item.size,

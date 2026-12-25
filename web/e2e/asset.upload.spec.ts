@@ -20,6 +20,19 @@
 import { collectPageErrors, gotoFresh } from "./support/fixtures";
 import { expect, itemsOf, test, uniqueSuffix } from "./support/scratchData";
 
+/**
+ * Makes the API refuse the upload session routes, so the wizard keeps its direct upload. This spec is
+ * about that path; `transfers.queue.spec.ts` covers the transfer queue that takes the files on a
+ * deployment with upload sessions.
+ */
+async function useDirectUpload(page: any): Promise<void> {
+    await page.route(/\/uploads\/sessions(\?.*)?$/, (route: any) =>
+        route.request().method() === "POST"
+            ? route.fulfill({ status: 404, json: { message: "e2e: upload sessions off" } })
+            : route.fallback()
+    );
+}
+
 /** Walks the Create Asset wizard to the upload and submits it. */
 async function createThroughWizard(
     page: any,
@@ -27,6 +40,7 @@ async function createThroughWizard(
     assetName: string,
     file: { name: string; content: string }
 ): Promise<void> {
+    await useDirectUpload(page);
     await gotoFresh(page, `/#/upload/${databaseId}`);
     await expect(page.getByRole("heading", { level: 1, name: /Create and Upload/ })).toBeVisible({
         timeout: 60_000,

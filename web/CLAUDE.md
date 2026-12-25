@@ -113,6 +113,17 @@ web/
     FedAuth/allowedApiRoutesCache.ts  # Caches the API allowed-routes listing and tells the navigation
     authenticator/          # Cognito Authenticator UI components (Header, Footer, SignIn*)
 
+    transfers/              # Upload transfer queue (#2930, #1528): framework-free store + engine. TransferPanel.tsx is the Tailwind panel (UI primitives in features/transfers/); sessionApi.ts has no apiClient, it wraps services/UploadSessionService.ts. Constants: common/constants/transfers.ts. The queue is the
+                            #   tab's one scheduler for part PUTs, so surfaces hand files over and never PUT parts.
+                            #   engine.ts (register, send, retry, pause, resume, finalize, re-select)  store.ts (snapshot
+                            #   for useSyncExternalStore)  scheduler.ts (6 streams, AIMD 2-8)  retry.ts (full jitter 1-30 s,
+                            #   5 retries)  partUpload.ts (XHR PUT, byte progress)  crossTab.ts (Web Lock per item,
+                            #   BroadcastChannel stream ceiling)  persistence.ts (IndexedDB `vams-transfers`, per user,
+                            #   state transitions only, no URLs or tokens, purged at expiry / user change / sign-out)
+                            #   sessionApi.ts (/uploads/sessions calls with apiClient `pauseOnSignIn`)  handover.ts
+                            #   (handOverToQueue for surfaces, sourcesForItem for re-select)  copy.ts (state copy)
+                            #   TransferPanel.tsx (top-bar Transfers button + overlay panel)  index.ts (singleton, hooks)
+
     services/               # API and data services (may import apiClient — Rule 3 lists the other directories that may)
       APIService.ts         # Main API service (~3,500 lines, 110+ exports)
       AssetUploadService.ts # S3 multipart upload logic
@@ -338,6 +349,19 @@ Every request the web makes for a file of an asset names the file by its path in
 
 The file page (`components/single/ViewFile.tsx`) builds the viewer's single-file entry with `buildSingleViewerEntry` (`components/single/singleViewerEntry.ts`). On the Preview tab the entry carries the preview file's key and NO version ID: a preview file is its own S3 object, the source file's S3 version ID does not exist for it, and an empty version ID asks for its current version. Every viewer takes the entry from that one place; never pass the source version ID with a preview key. The Preview / File choices (`viewerOptions`) are derived with `useMemo` from the file the page holds (`singleFileInfo.previewFile`, multi-file mode) once the asset details have loaded; never build them inside the asset-details effect, because the file read can answer after it. A choice the options no longer offer falls back to the default, and `FileVersionsTable` carries the page's `previewFile` in the navigation state of a version it opens. Because a preview is requested without a version, it is the preview of the file's latest version, so for an older file version the tab shows the `OLDER_VERSION_PREVIEW_NOTICE` alert (`previewIsOfLatestVersionOnly`, decided from the file's version list, reusing the versions the direct-path load already read and asking once otherwise; no notice for the latest version, an asset-version view, or a link that names no version; when the latest version cannot be read and the link names a file version, the notice shows, so a possibly older version's preview is never presented as that version's).
 
+### Transfer queue (#2930)
+
+-   Gated by the `UPLOADSESSIONS` switch (`featuresEnabled.UPLOADSESSIONS`). Without it, or when `POST /uploads/sessions` answers 403 or 404, `handOverToQueue` answers `legacy` and the surface keeps its direct upload. The decision comes from the API's answer, never from role logic in the client.
+-   `UploadManager` (the one caller of `useMultiSequenceUpload`, used by the Create Asset wizard and `ModifyAssetsUploads`) hands every file except the asset preview image to the queue at the transfer step. `AssetIngestion` stays on the direct upload in v2.8.0 (owner decision 2026-12-22): `/ingest-asset` creates the asset and its files in one call, so it cannot use a session on an existing asset. Resumable ingestion is follow-up issue #2998.
+-   A file whose size changed between attempts, or whose size is the same but whose content fingerprint differs (SHA-256 of the first and last MiB, `fingerprint.ts`, recorded right before a file's first part is sent, one file at a time, and stored with the item; never file bytes), stays Failed with `changed: true` and the reason "This file changed since the upload started." A different modification time alone never marks a file changed; an item stored without fingerprints is compared by size only. It is never re-sent into its old session. A path is shown without its stored leading slash (`displayPath`). The row's **Upload again** (`engine.uploadAgain`) creates a new session for that one file (same asset, same relative path, the current copy) and drops the old copy from the first session; it is enabled only from the item's API-derived `canResume`, and a refused create is shown, never worked around.
+-   Resume and Cancel are enabled only from the API's `canResume` and `canAbort`. A stale entry that gets a 403 or 404 shows the generic "no longer available" state and grants nothing.
+-   Never store or log a presigned URL or token: persistence copies items through `toPersisted` (a fixed field list), and part errors carry no URL.
+-   `apiClient` requests with `pauseOnSignIn: true` throw `SignInRequiredError` on a dead session instead of redirecting. The queue shows "Sign in required" and keeps its place.
+-   The queue's IndexedDB store is emptied by a sign-out hook (`registerSignOutHook`) that runs after `revokeSession()` resolves.
+-   Every API call of the queue goes through `pacing.ts` (`pacedCall`): calls are spaced at the server's `clientRequestsPerSecond` (from `uploadSessionLimits` in `/secure-config`, then the create answer; shared by the tabs), a 429 or 503 waits for Retry-After with jittered backoff and is never a part failure, and registration, part URLs (the several-files route for small files) and file completion are batched. A queue that still gets limited ends Failed and resumable, never silently open.
+-   The panel takes every colour, border and shadow from `@cloudscape-design/design-tokens`; a CSS variable written by hand falls back to its literal and breaks the dark theme.
+-   Add the engine's `beforeunload` guard with `addEventListener`; `window.onbeforeunload` stays with the upload page.
+
 ## 3. Critical Rules
 
 ### Rule 1: Preserve Copyright Headers
@@ -359,7 +383,8 @@ The EXISTING app uses AWS Cloudscape Design System. The NEW orchestration module
 
 -   **Existing pages** (Assets, Databases, Search, etc.) continue to use Cloudscape.
 -   **`features/orchestration/**`\*\* (Pipelines, Workflows, Executions pages + wizard) uses Tailwind + Radix.
--   **Never leak Tailwind's preflight** into Cloudscape pages (preflight is disabled; Tailwind's content glob covers `src/features/orchestration/**`, each Tailwind add-on module under `src/addons/<addon>/**`, and the nine orchestration route shells in `src/pages/`, each named individually rather than as `src/pages/**` or `src/addons/**`). A new orchestration shell or Tailwind add-on module must be added to that list in `web/tailwind.config.js` or its Tailwind classes are not emitted; a Cloudscape page must **not** be added, because scanning it is what makes the collision below possible.
+-   **`features/transfers/**` and the top-bar Transfers panel (`src/transfers/TransferPanel.tsx`)** (#1528) use Tailwind + Radix, inside `.orchestration-root`, and reuse the orchestration `Callout`, button styles and toast layer. The shared primitives (`TransferRow`, `StatePill`, `ProgressBar`, `TransferActions`(32 px icon buttons),`GroupHeader`, `EmptyState`, `NoticeBanner`) live in `features/transfers/`; later transfers surfaces build on them. The design numbers are the TYPE and SPACING scales of the look-and-feel helper in e2e/support, and `e2e/transfers.lookandfeel.spec.ts` checks them.
+-   **Never leak Tailwind's preflight** into Cloudscape pages (preflight is disabled; Tailwind's content glob covers `src/features/orchestration/**`, `src/features/transfers/**` and the one file `src/transfers/TransferPanel.tsx`, each Tailwind add-on module under `src/addons/<addon>/**`, and the nine orchestration route shells in `src/pages/`, each named individually rather than as `src/pages/**` or `src/addons/**`). A new orchestration shell or Tailwind add-on module must be added to that list in `web/tailwind.config.js` or its Tailwind classes are not emitted; a Cloudscape page must **not** be added, because scanning it is what makes the collision below possible.
 -   **Tailwind's UTILITY CSS is global, even though its content glob is not.** The glob decides which files Tailwind _scans_ for class names; every utility it emits lands in one stylesheet loaded on every page. So a Cloudscape page that happens to use a class named like a Tailwind utility picks up Tailwind's rule. **Never name a plain layout div after a Tailwind utility** — `container`, `hidden`, `block`, `flex`, `grid`, `fixed` (verified present in the built CSS; the emitted set depends on what the orchestration module uses, so treat this as examples rather than a closed list). Outside the orchestration module, either use a VAMS-defined class or no class at all.
 -   **An add-on module's glob widens that global sheet on every deployment.** The utilities a Tailwind add-on module under `src/addons/<addon>/**` uses are emitted into the same stylesheet whether or not the add-on is enabled (the EDH module adds about 25), so the naming rule above covers them too.
 
@@ -403,6 +428,7 @@ const response = await fetch(`/api/database/${databaseId}/assets`);
 
 -   `APIService.ts` — main API service (general CRUD, auth, search, subscriptions, tags, etc.)
 -   `AssetUploadService.ts` — S3 upload operations
+-   `UploadSessionService.ts` — upload session calls (create, register, part URLs, complete, skip, cancel) with `[boolean, data, status?, cause?]` tuples; the transfer engine's pacing wrapper in `src/transfers/sessionApi.ts` calls it
 -   `AssetVersionService.ts` — version management
 -   `FileOperationsService.ts` — file operations
 -   `MetadataService.ts` — metadata CRUD

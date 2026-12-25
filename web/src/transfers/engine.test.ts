@@ -1,0 +1,940 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { PartUploadError } from "./retry";
+import { PART, buildEngine, fakeServer, fileSource, until } from "./testHarness";
+
+const target = { databaseId: "db1", assetId: "a1" };
+const itemOf = (store: any) => store.all()[0];
+
+describe("TransferEngine hand-over", () => {
+    it("uploads every part, completes the files and finalizes the session", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server);
+        const result = await engine.enqueue({
+            ...target,
+            files: [fileSource("a.bin", PART * 2 + 10), fileSource("b.txt", 100)],
+        });
+        expect(result).toEqual({ kind: "queued", id: "item-1" });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(server.sent).toHaveLength(4); // 3 parts + 1 part
+        expect(server.calls).toContain("completeSession");
+        expect(itemOf(store).canAbort).toBe(false); // terminal: nothing left to cancel
+    });
+
+    it("answers legacy when the deployment has no upload sessions", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server, { sessionsEnabled: () => false });
+        const result = await engine.enqueue({ ...target, files: [fileSource("a", 1)] });
+        expect(result).toEqual({ kind: "legacy", reason: "disabled" });
+        expect(server.calls).toHaveLength(0);
+        expect(store.all()).toHaveLength(0);
+    });
+
+    it.each([403, 404])(
+        "answers legacy when create is refused with %s, and remembers it",
+        async (status) => {
+            const server = fakeServer();
+            server.failNext.create = [Object.assign(new Error("no"), { status })];
+            const { engine, store } = buildEngine(server);
+            expect(await engine.enqueue({ ...target, files: [fileSource("a", 1)] })).toEqual({
+                kind: "legacy",
+                reason: "denied",
+            });
+            expect(store.all()).toHaveLength(0);
+            // The second hand-over does not ask the API again.
+            expect(await engine.enqueue({ ...target, files: [fileSource("a", 1)] })).toEqual({
+                kind: "legacy",
+                reason: "denied",
+            });
+            expect(server.calls.filter((c) => c === "create")).toHaveLength(1);
+        }
+    );
+
+    it("remembers a refusal for that asset only, so another asset still gets a session", async () => {
+        const server = fakeServer();
+        server.failNext.create = [Object.assign(new Error("no"), { status: 403 })];
+        const { engine } = buildEngine(server);
+        const denied = { databaseId: "db1", assetId: "denied", files: [fileSource("a", 1)] };
+        expect((await engine.enqueue(denied)).kind).toBe("legacy");
+        expect((await engine.enqueue(denied)).kind).toBe("legacy");
+        const other = await engine.enqueue({ ...denied, assetId: "other" });
+        expect(other.kind).toBe("queued");
+        expect(server.calls.filter((c) => c === "create")).toHaveLength(2);
+    });
+
+    it("cancels the session and leaves no row when the queue cannot start after create", async () => {
+        const server = fakeServer();
+        const broken: any = {
+            markDirty: () => {
+                throw new TypeError("Illegal invocation");
+            },
+            markRemoved: () => undefined,
+        };
+        const { engine, store } = buildEngine(server, { persistence: broken });
+        await expect(engine.enqueue({ ...target, files: [fileSource("a", 1)] })).rejects.toThrow(
+            "Illegal invocation"
+        );
+        expect(server.calls).toContain("create");
+        expect(server.calls).toContain("cancel");
+        expect(store.all()).toHaveLength(0);
+    });
+
+    it("surfaces other create failures to the caller", async () => {
+        const server = fakeServer();
+        server.failNext.create = [Object.assign(new Error("limit"), { status: 409 })];
+        const { engine } = buildEngine(server);
+        await expect(engine.enqueue({ ...target, files: [fileSource("a", 1)] })).rejects.toThrow(
+            "limit"
+        );
+    });
+});
+
+describe("TransferEngine retries", () => {
+    it("retries a failed part and goes on", async () => {
+        const server = fakeServer();
+        let failures = 2;
+        const { engine, store } = buildEngine(server, {
+            putPart: async (url, body) => {
+                if (failures-- > 0) throw new PartUploadError("throttle", 503);
+                server.sent.push({ url, size: body.size });
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(server.sent).toHaveLength(1);
+    });
+
+    it("asks for a fresh URL when S3 refuses the old one", async () => {
+        const server = fakeServer();
+        let first = true;
+        const { engine, store } = buildEngine(server, {
+            putPart: async (url, body) => {
+                if (first) {
+                    first = false;
+                    throw new PartUploadError("urlRefused", 403);
+                }
+                server.sent.push({ url, size: body.size });
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(server.calls.filter((c) => c === "partUrls").length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("fails the file after five retries and offers Resume from the API flag", async () => {
+        const server = fakeServer();
+        let attempts = 0;
+        const { engine, store } = buildEngine(server, {
+            putPart: async () => {
+                attempts += 1;
+                throw new PartUploadError("network", 0);
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(attempts).toBe(6); // the first try and five retries
+        expect(itemOf(store).files[0].state).toBe("failed");
+        expect(itemOf(store).canResume).toBe(true);
+    });
+
+    it("does not retry a request the server will always refuse", async () => {
+        const server = fakeServer();
+        let attempts = 0;
+        const { engine, store } = buildEngine(server, {
+            putPart: async () => {
+                attempts += 1;
+                throw new PartUploadError("fatal", 400);
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(attempts).toBe(1);
+    });
+
+    it("never puts a presigned URL in an item message or file error", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server, {
+            putPart: async () => {
+                throw new PartUploadError("fatal", 400);
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(JSON.stringify(store.all())).not.toMatch(/X-Amz|https?:\/\//);
+    });
+});
+
+describe("TransferEngine pause, offline and sign-in", () => {
+    it("pauses while offline and continues when the connection returns", async () => {
+        const server = fakeServer();
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const { engine, store } = buildEngine(server, {
+            putPart: async (url, body) => {
+                await gate;
+                server.sent.push({ url, size: body.size });
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "active", "active");
+        engine.setOnline(false);
+        expect(itemOf(store).state).toBe("offline");
+        engine.setOnline(true);
+        expect(itemOf(store).state).toBe("active");
+        release();
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+    });
+
+    it("shows Sign in required instead of redirecting, then resumes", async () => {
+        const server = fakeServer();
+        const lapse = Object.assign(new Error("Sign in required"), { name: "SignInRequiredError" });
+        server.failNext.registerFiles = [lapse];
+        let alive = false;
+        const { engine, store } = buildEngine(server, { checkSession: async () => alive });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "signInRequired", "signInRequired");
+        await engine.resume("item-1");
+        expect(itemOf(store).state).toBe("signInRequired"); // still signed out
+        alive = true;
+        await engine.resume("item-1");
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+    });
+
+    it("pauses on request and resumes with the parts the server lacks", async () => {
+        const server = fakeServer();
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        let blocked = true;
+        const { engine, store } = buildEngine(server, {
+            putPart: async (url, body, options) => {
+                if (blocked) {
+                    await new Promise<void>((_resolve, reject) =>
+                        options.signal?.addEventListener("abort", () =>
+                            reject(new PartUploadError("aborted", 0))
+                        )
+                    );
+                }
+                await gate;
+                server.sent.push({ url, size: body.size });
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "active", "active");
+        engine.pause("item-1");
+        expect(itemOf(store).state).toBe("paused");
+        blocked = false;
+        release();
+        await engine.resume("item-1");
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+    });
+});
+
+describe("TransferEngine permissions", () => {
+    it("enables Cancel only from canAbort and Resume only from canResume", async () => {
+        const server = fakeServer({ canResume: false, canAbort: false });
+        const { engine, store } = buildEngine(server, {
+            putPart: async () => {
+                throw new PartUploadError("fatal", 400);
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "failed", "failed");
+        await engine.resume("item-1");
+        await engine.cancel("item-1");
+        expect(server.calls).not.toContain("cancel");
+        expect(itemOf(store).state).toBe("failed");
+    });
+
+    it("cancels through the API when canAbort is true", async () => {
+        const server = fakeServer();
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const { engine, store } = buildEngine(server, { putPart: async () => gate });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 100)] });
+        await until(() => itemOf(store).state === "active", "active");
+        await engine.cancel("item-1");
+        expect(server.calls).toContain("cancel");
+        expect(itemOf(store).state).toBe("cancelled");
+        release();
+    });
+});
+
+describe("TransferEngine stored entries", () => {
+    async function storedEngine(server = fakeServer()) {
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({
+            ...target,
+            files: [fileSource("a.bin", 100, 5), fileSource("b.bin", 50, 7)],
+        });
+        await until(() => itemOf(first.store).state === "active", "active");
+        await first.persistence.flushNow();
+        const second = buildEngine(server);
+        // Share the stored records with the new tab's engine.
+        const records = await first.backend.all();
+        await second.backend.putMany(records);
+        return { server, second };
+    }
+
+    it("loads this user's entries as Needs files and asks the API what each can do", async () => {
+        const { second, server } = await storedEngine();
+        await second.engine.init();
+        await until(() => server.calls.includes("get"), "get");
+        const item = itemOf(second.store);
+        expect(item.state).toBe("needsFiles");
+        expect(item.canResume).toBe(true);
+    });
+
+    it("drops entries of another user", async () => {
+        const { second } = await storedEngine();
+        const other = buildEngine(fakeServer(), { userId: () => "someone-else" });
+        await other.backend.putMany(await second.backend.all());
+        await other.engine.init();
+        expect(other.store.all()).toHaveLength(0);
+        expect(await other.backend.all()).toHaveLength(0);
+    });
+
+    it("shows the generic state and grants nothing on a 404", async () => {
+        const server = fakeServer();
+        const { second } = await storedEngine(server);
+        server.failNext.get = [Object.assign(new Error("not found"), { status: 404 })];
+        await second.engine.init();
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        const item = itemOf(second.store);
+        expect(item.canResume).toBe(false);
+        expect(item.canAbort).toBe(false);
+        expect(item.message).toMatch(/no longer available/);
+        await second.engine.resume(item.id);
+        expect(itemOf(second.store).state).toBe("failed");
+    });
+
+    it("matches re-selected files by path, size and time, and resumes when all are back", async () => {
+        const { second, server } = await storedEngine();
+        await second.engine.init();
+        await until(() => itemOf(second.store).canResume, "canResume");
+        const id = itemOf(second.store).id;
+        second.engine.reselect(id, [fileSource("a.bin", 100, 5)]);
+        expect(itemOf(second.store).state).toBe("needsFiles");
+        expect(itemOf(second.store).message).toMatch(/1 of 2/);
+        second.engine.reselect(id, [fileSource("b.bin", 50, 7)]);
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+        expect(server.calls).toContain("completeSession");
+    });
+
+    it("keeps a changed file Failed with the reason and does not send it", async () => {
+        const { second, server } = await storedEngine();
+        await second.engine.init();
+        await until(() => itemOf(second.store).canResume, "canResume");
+        const id = itemOf(second.store).id;
+        second.engine.reselect(id, [
+            fileSource("a.bin", 100, 5, "edited"),
+            fileSource("b.bin", 50, 7),
+        ]);
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        const changed = itemOf(second.store).files.find(
+            (file: any) => file.relativeKey === "a.bin"
+        );
+        expect(changed.state).toBe("failed");
+        expect(changed.changed).toBe(true);
+        expect(changed.error).toBe("This file changed since the upload started.");
+        expect(itemOf(second.store).message).toMatch(/changed since the upload started/);
+        expect(server.calls).not.toContain("completeSession");
+        // The unchanged file was sent; the changed one was not.
+        expect(server.sent).toHaveLength(1);
+    });
+
+    it("stays Failed after another reload, still naming the reason", async () => {
+        const { second } = await storedEngine();
+        await second.engine.init();
+        await until(() => itemOf(second.store).canResume, "canResume");
+        second.engine.reselect(itemOf(second.store).id, [
+            fileSource("a.bin", 100, 5, "edited"),
+            fileSource("b.bin", 50, 7),
+        ]);
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        await second.persistence.flushNow();
+        const stored = (await second.backend.all())[0];
+        expect(stored.files.find((file: any) => file.relativeKey === "a.bin")!.changed).toBe(true);
+    });
+
+    it("expires an item at its stored expiry and purges it", async () => {
+        const server = fakeServer();
+        const { second } = await storedEngine(server);
+        const records = await second.backend.all();
+        records[0].expiresAt = Date.now() - 1000;
+        await second.backend.putMany(records);
+        await second.engine.init();
+        expect(second.store.all()).toHaveLength(0);
+        expect(await second.backend.all()).toHaveLength(0);
+    });
+
+    it("empties store and queue after sign-out", async () => {
+        const { second } = await storedEngine();
+        await second.engine.init();
+        await second.engine.purgeAfterSignOut();
+        expect(second.store.all()).toHaveLength(0);
+        expect(await second.backend.all()).toHaveLength(0);
+    });
+});
+
+describe("TransferEngine at scale and under rate limits", () => {
+    const many = (count: number) =>
+        Array.from({ length: count }, (_v, i) => fileSource(`f/${i}.bin`, 10));
+
+    it.each([1000, 10000])(
+        "%i files finish in a few batched API calls",
+        async (count) => {
+            const server = fakeServer();
+            const { engine, store } = buildEngine(server);
+            await engine.enqueue({ ...target, files: many(count) });
+            await until(() => itemOf(store).state === "succeeded", "succeeded");
+            const calls = (name: string) => server.calls.filter((c) => c === name).length;
+            // 100 files per register call, 100 files per URL call, 100 files per complete call.
+            expect(calls("registerFiles")).toBe(Math.ceil(count / 100));
+            expect(calls("partUrlsForFiles")).toBeLessThanOrEqual(Math.ceil(count / 100) + 1);
+            expect(calls("partUrls")).toBe(0);
+            expect(calls("completeFiles")).toBeLessThanOrEqual(Math.ceil(count / 100) + 1);
+            expect(server.sent).toHaveLength(count);
+        },
+        60_000
+    );
+
+    it("ends Failed and resumable, not stuck, when the server keeps limiting requests", async () => {
+        const server = fakeServer();
+        server.failNext.registerFiles = [
+            Object.assign(new Error("Too many requests"), { status: 429 }),
+        ];
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: many(3) });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(itemOf(store).message).toMatch(/limiting requests/);
+        expect(itemOf(store).canResume).toBe(true);
+        await engine.resume("item-1");
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+    });
+});
+
+describe("TransferEngine batch file complete (S6-D11)", () => {
+    const small = (count: number) =>
+        Array.from({ length: count }, (_v, i) => fileSource(`s/${i}.bin`, 10));
+    const done = (fileId: string) => ({
+        fileId,
+        status: "completed",
+        state: "UPLOADED",
+        httpStatus: 200,
+    });
+
+    it("asks again for files answered retry, error, pending or left out, and finishes only when all are completed", async () => {
+        const server = fakeServer();
+        // First call: a mix with no httpStatus on the files the server could not get to.
+        server.completeScript = (ids, call) =>
+            call === 1
+                ? [
+                      done(ids[0]),
+                      { fileId: ids[1], status: "retry" },
+                      { fileId: ids[2], status: "error" },
+                      { fileId: ids[4], status: "pending", state: "PENDING" },
+                      // ids[3] is left out of the answer.
+                  ]
+                : ids.map(done);
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: small(5) });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        const completeCalls = server.calls.filter((c) => c === "completeFiles").length;
+        expect(completeCalls).toBe(2);
+        // The session is completed only after the second call finished every file.
+        expect(server.calls.indexOf("completeSession")).toBeGreaterThan(
+            server.calls.lastIndexOf("completeFiles")
+        );
+        expect(itemOf(store).files.every((file: any) => file.state === "uploaded")).toBe(true);
+    });
+
+    it("never counts a result without a status as uploaded", async () => {
+        const server = fakeServer();
+        let call = 0;
+        server.completeScript = (ids) => {
+            call += 1;
+            return call === 1 ? ids.map((fileId) => ({ fileId })) : ids.map(done);
+        };
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: small(3) });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(call).toBe(2);
+    });
+
+    it("fails a file the server reports as a mismatch and does not complete the session", async () => {
+        const server = fakeServer();
+        server.completeScript = (ids) => [
+            { fileId: ids[0], status: "mismatch", httpStatus: 422 },
+            done(ids[1]),
+        ];
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: small(2) });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(server.calls).not.toContain("completeSession");
+        expect(itemOf(store).files.filter((file: any) => file.state === "failed")).toHaveLength(1);
+        expect(itemOf(store).canResume).toBe(true);
+    });
+
+    it("stops and stays resumable when the server keeps answering retry", async () => {
+        const server = fakeServer();
+        server.completeScript = (ids) => ids.map((fileId) => ({ fileId, status: "retry" }));
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: small(2) });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(server.calls).not.toContain("completeSession");
+        expect(itemOf(store).message).toMatch(/did not upload/);
+        expect(itemOf(store).canResume).toBe(true);
+    });
+
+    it("waits for files the server assembles itself before completing the session", async () => {
+        const server = fakeServer();
+        server.completeScript = (ids) =>
+            ids.map((fileId) => ({ fileId, status: "queued", httpStatus: 202 }));
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: small(2) });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(server.calls.indexOf("listFiles")).toBeGreaterThan(-1);
+        expect(server.calls.indexOf("completeSession")).toBeGreaterThan(
+            server.calls.indexOf("listFiles")
+        );
+    });
+
+    it("does not complete the session while a queued file is still being assembled", async () => {
+        const server = fakeServer();
+        server.completeScript = (ids) =>
+            ids.map((fileId) => ({ fileId, status: "queued", httpStatus: 202 }));
+        let clock = 0;
+        const { engine, store } = buildEngine(server, {
+            // Each reading of the clock moves it a minute, so the ten-minute wait ends quickly.
+            now: () => (clock += 60_000),
+        });
+        server.fileStates = new Proxy({}, { get: () => "PENDING" }) as Record<string, string>;
+        await engine.enqueue({ ...target, files: small(1) });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(server.calls).not.toContain("completeSession");
+    });
+});
+
+describe("TransferEngine resume of many files (S6-D12)", () => {
+    const multi = (count: number) =>
+        Array.from({ length: count }, (_v, i) => fileSource(`m/${i}.bin`, PART + 10));
+
+    async function failedThenResumed(server: ReturnType<typeof fakeServer>, count: number) {
+        let failing = true;
+        const { engine, store } = buildEngine(server, {
+            putPart: async (url, body) => {
+                if (failing) throw new PartUploadError("fatal", 400);
+                server.sent.push({ url, size: body.size });
+            },
+        });
+        await engine.enqueue({ ...target, files: multi(count) });
+        await until(() => itemOf(store).state === "failed", "failed");
+        server.calls.length = 0;
+        server.multiRequests.length = 0;
+        failing = false;
+        await engine.resume("item-1");
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        return { store };
+    }
+
+    it("asks for the missing parts of many files in one call, not one call per file", async () => {
+        const server = fakeServer();
+        await failedThenResumed(server, 50);
+        const calls = (name: string) => server.calls.filter((c) => c === name).length;
+        expect(calls("partUrls")).toBe(0);
+        expect(calls("partUrlsForFiles")).toBe(1);
+        expect(server.multiRequests[0]).toHaveLength(50);
+        expect(server.multiRequests[0].every((entry) => entry.missing === true)).toBe(true);
+        expect(server.sent).toHaveLength(100);
+    });
+
+    it("goes back to one call per file when the server does not know the missing shape", async () => {
+        const server = fakeServer();
+        server.rejectMissingMulti = true;
+        await failedThenResumed(server, 3);
+        expect(server.calls.filter((c) => c === "partUrls").length).toBe(3);
+        expect(server.sent).toHaveLength(6);
+    });
+});
+
+describe("TransferEngine after the server keeps failing (S6-D12)", () => {
+    it("ends Failed and resumable with a message that names the cause", async () => {
+        const server = fakeServer();
+        server.failNext.registerFiles = [
+            Object.assign(new Error("Internal server error"), { status: 500 }),
+        ];
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 10)] });
+        await until(() => itemOf(store).state === "failed", "failed");
+        expect(itemOf(store).message).toMatch(/did not answer properly/);
+        expect(itemOf(store).canResume).toBe(true);
+        await engine.resume("item-1");
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+    });
+});
+
+describe("TransferEngine reload with files the server already finished (S6-D13)", () => {
+    const names = (count: number) => Array.from({ length: count }, (_v, i) => `r/${i}.bin`);
+    const sources = (list: string[]) => list.map((name) => fileSource(name, 10, 5));
+
+    /** A first tab that registers the files and stalls; its stored records go to a second engine. */
+    async function reloaded(count: number, finished: number) {
+        const server = fakeServer();
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({ ...target, files: sources(names(count)) });
+        await until(
+            () => server.fileIds.length === count && itemOf(first.store).state === "active",
+            "active"
+        );
+        await first.persistence.flushNow();
+        // The server finished the first files while the tab was away; the stored records do not know.
+        server.fileIds.slice(0, finished).forEach((id) => (server.fileStates[id] = "DONE"));
+        const second = buildEngine(server);
+        await second.backend.putMany(await first.backend.all());
+        const states: string[] = [];
+        second.store.subscribe(() => states.push(second.store.all()[0]?.state));
+        await second.engine.init();
+        await until(() => itemOf(second.store)?.canResume === true, "canResume");
+        server.calls.length = 0;
+        server.multiRequests.length = 0;
+        return { server, second, states };
+    }
+
+    it("takes the server's file states first and sends nothing for files the server has", async () => {
+        const { server, second } = await reloaded(10, 5);
+        const item = itemOf(second.store);
+        expect(item.files.filter((file: any) => file.state === "done")).toHaveLength(5);
+        // Only the five unfinished files have to be chosen again.
+        second.engine.reselect(item.id, sources(names(10).slice(5)));
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+        const asked = [...server.multiRequests.flat().map((entry) => entry.fileId)];
+        const finishedIds = server.fileIds.slice(0, 5);
+        expect(asked.some((id) => finishedIds.includes(id))).toBe(false);
+        expect(server.sent).toHaveLength(5);
+        expect(server.calls).toContain("completeSession");
+    });
+
+    it("never shows Paused for a pause the user did not make, and runs after the re-select", async () => {
+        const { second, states } = await reloaded(4, 2);
+        const item = itemOf(second.store);
+        second.engine.reselect(item.id, sources(names(4)));
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+        expect(states).not.toContain("paused");
+        expect(itemOf(second.store).message ?? "").not.toMatch(/paused/i);
+    });
+
+    it("waits for the server's answer before deciding what a re-selected item may do", async () => {
+        const server = fakeServer();
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({ ...target, files: sources(names(2)) });
+        await until(() => itemOf(first.store).state === "active", "active");
+        await first.persistence.flushNow();
+        const second = buildEngine(server);
+        await second.backend.putMany(await first.backend.all());
+        await second.engine.init();
+        // Re-select at once, before the API has answered canResume.
+        second.engine.reselect(itemOf(second.store).id, sources(names(2)));
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+    });
+
+    it("shows a clear message, not Paused, when the server says the item cannot be resumed", async () => {
+        const server = fakeServer({ canResume: false });
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({ ...target, files: sources(names(1)) });
+        await until(() => itemOf(first.store).state === "active", "active");
+        await first.persistence.flushNow();
+        const second = buildEngine(server);
+        await second.backend.putMany(await first.backend.all());
+        await second.engine.init();
+        second.engine.reselect(itemOf(second.store).id, sources(names(1)));
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        expect(itemOf(second.store).message).toMatch(/does not allow resuming/);
+    });
+
+    it("takes the server's state for one file that answers 409 and goes on with the others", async () => {
+        const server = fakeServer();
+        // The server finishes the second file right after it is registered, as a lost tab's request might.
+        server.afterRegister = (ids) => {
+            server.fileStates[ids[1]] = "DONE";
+        };
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: sources(names(3)) });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(itemOf(store).files[1].state).toBe("done");
+        expect(server.sent).toHaveLength(2);
+    });
+
+    it("treats a file the server skipped as finished, not failed", async () => {
+        const server = fakeServer();
+        server.afterRegister = (ids) => {
+            server.fileStates[ids[0]] = "SKIPPED";
+        };
+        const { engine, store } = buildEngine(server);
+        await engine.enqueue({ ...target, files: sources(names(2)) });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(itemOf(store).files[0].state).toBe("skipped");
+    });
+
+    it("keeps files the server finished as finished when the user chooses every file again, changed or not", async () => {
+        const { server, second } = await reloaded(6, 3);
+        const item = itemOf(second.store);
+        // Every file chosen again with a new modification time, as a browser gives a re-picked file.
+        second.engine.reselect(
+            item.id,
+            names(6).map((name, index) => fileSource(name, 10, index < 3 ? 999 : 5))
+        );
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+        const finishedIds = server.fileIds.slice(0, 3);
+        expect(
+            server.multiRequests.flat().some((entry) => finishedIds.includes(entry.fileId))
+        ).toBe(false);
+        expect(item.files.slice(0, 3).every((file: any) => file.state === "done")).toBe(true);
+    });
+});
+
+describe("TransferEngine Upload again for a changed file", () => {
+    async function changedItem(server = fakeServer()) {
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({
+            ...target,
+            files: [fileSource("a.bin", 100, 5), fileSource("b.bin", 50, 7)],
+        });
+        await until(() => itemOf(first.store).state === "active", "active");
+        await first.persistence.flushNow();
+        let counter = 0;
+        const second = buildEngine(server, { newId: () => `fresh-${++counter}` });
+        await second.backend.putMany(await first.backend.all());
+        await second.engine.init();
+        await until(
+            () =>
+                itemOf(second.store).state === "needsFiles" &&
+                itemOf(second.store).files.length === 2,
+            "loaded"
+        );
+        await until(() => server.calls.includes("get"), "get");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        second.engine.reselect(itemOf(second.store).id, [
+            fileSource("a.bin", 100, 5, "edited"),
+            fileSource("b.bin", 50, 7),
+        ]);
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        return second;
+    }
+
+    it("starts a new session for that file only, for the same asset and path", async () => {
+        const server = fakeServer();
+        const second = await changedItem(server);
+        const before = server.calls.filter((c) => c === "create").length;
+        const old = itemOf(second.store);
+        expect(await second.engine.uploadAgain(old.id, "a.bin")).toBe("queued");
+        expect(server.calls.filter((c) => c === "create").length).toBe(before + 1);
+        const items = second.store.all();
+        expect(items).toHaveLength(2);
+        const fresh = items.find((item: any) => item.id !== old.id)!;
+        expect(fresh.assetId).toBe(old.assetId);
+        expect(fresh.databaseId).toBe(old.databaseId);
+        expect(fresh.files.map((file: any) => file.relativeKey)).toEqual(["a.bin"]);
+        await until(
+            () => second.store.get(fresh.id)!.state === "succeeded",
+            "new session succeeded"
+        );
+        // The original session's other file is as it was, and the replaced file is out of it.
+        const original = second.store.get(old.id)!;
+        expect(original.files.find((file: any) => file.relativeKey === "a.bin")!.state).toBe(
+            "skipped"
+        );
+        expect(original.files.find((file: any) => file.relativeKey === "b.bin")!.state).not.toBe(
+            "failed"
+        );
+    });
+
+    it("is not allowed when the API did not say the item may be resumed", async () => {
+        const server = fakeServer({ canResume: false });
+        const second = await changedItem(server);
+        const creates = server.calls.filter((c) => c === "create").length;
+        expect(await second.engine.uploadAgain(itemOf(second.store).id, "a.bin")).toBe(
+            "unavailable"
+        );
+        expect(server.calls.filter((c) => c === "create").length).toBe(creates);
+    });
+
+    it("shows the server's refusal when a new session is refused", async () => {
+        const server = fakeServer();
+        const second = await changedItem(server);
+        server.failNext.create = [Object.assign(new Error("no"), { status: 403 })];
+        expect(await second.engine.uploadAgain(itemOf(second.store).id, "a.bin")).toBe("refused");
+        expect(itemOf(second.store).message).toMatch(/does not allow a new upload/);
+        expect(
+            itemOf(second.store).files.find((file: any) => file.relativeKey === "a.bin")!.changed
+        ).toBe(true);
+    });
+
+    it("offers nothing for a file that did not change", async () => {
+        const server = fakeServer();
+        const second = await changedItem(server);
+        expect(await second.engine.uploadAgain(itemOf(second.store).id, "b.bin")).toBe(
+            "unavailable"
+        );
+    });
+});
+
+describe("TransferEngine what counts as a changed file (S6-D15)", () => {
+    async function stored(fingerprints = true) {
+        const server = fakeServer();
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({
+            ...target,
+            files: [fileSource("a.bin", 100, 5, "same"), fileSource("b.bin", 50, 7)],
+        });
+        await until(() => itemOf(first.store).state === "active", "active");
+        // Each file is fingerprinted when its first part goes out.
+        await until(
+            () => itemOf(first.store).files.every((file: any) => !!file.fingerprint),
+            "fingerprints"
+        );
+        await first.persistence.flushNow();
+        const records = await first.backend.all();
+        if (!fingerprints) {
+            records.forEach((record) => record.files.forEach((file) => delete file.fingerprint));
+        } else {
+            // The fingerprints were recorded and stored before the reload.
+            expect(records[0].files.every((file) => !!file.fingerprint)).toBe(true);
+        }
+        const second = buildEngine(server);
+        await second.backend.putMany(records);
+        await second.engine.init();
+        await until(() => itemOf(second.store).canResume === true, "canResume");
+        return { server, second };
+    }
+
+    it("resumes a copy with the same bytes and a new modification time", async () => {
+        const { second } = await stored();
+        second.engine.reselect(itemOf(second.store).id, [
+            fileSource("a.bin", 100, 999, "same"),
+            fileSource("b.bin", 50, 12345),
+        ]);
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+        expect(itemOf(second.store).files.some((file: any) => file.changed)).toBe(false);
+    });
+
+    it("calls a file changed when its size is the same but its bytes differ", async () => {
+        const { second } = await stored();
+        second.engine.reselect(itemOf(second.store).id, [
+            fileSource("a.bin", 100, 5, "edited"),
+            fileSource("b.bin", 50, 7),
+        ]);
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        expect(itemOf(second.store).files[0].changed).toBe(true);
+    });
+
+    it("calls a file changed when its size differs", async () => {
+        const { second } = await stored();
+        second.engine.reselect(itemOf(second.store).id, [
+            fileSource("a.bin", 101, 5, "same"),
+            fileSource("b.bin", 50, 7),
+        ]);
+        await until(() => itemOf(second.store).state === "failed", "failed");
+        expect(itemOf(second.store).files[0].changed).toBe(true);
+    });
+
+    it("falls back to size only for an item stored without fingerprints", async () => {
+        const { second } = await stored(false);
+        second.engine.reselect(itemOf(second.store).id, [
+            fileSource("a.bin", 100, 5, "edited"),
+            fileSource("b.bin", 50, 7),
+        ]);
+        await until(() => itemOf(second.store).state === "succeeded", "succeeded");
+    });
+
+    it("stores a hash and never file bytes, urls or tokens", async () => {
+        const { second } = await stored();
+        const text = JSON.stringify(await second.backend.all());
+        expect(text).toContain("fp:100:same");
+        expect(text).not.toMatch(/X-Amz|https?:|Bearer/);
+    });
+});
+
+describe("TransferEngine fingerprints one file at a time (S6-D16)", () => {
+    it("starts sending the first file before the other files are fingerprinted", async () => {
+        const server = fakeServer();
+        let fingerprinted = 0;
+        let atFirstPut = -1;
+        const { engine, store } = buildEngine(server, {
+            fingerprint: async (blob: Blob) => {
+                fingerprinted += 1;
+                return `fp:${blob.size}`;
+            },
+            putPart: async (url, body) => {
+                if (atFirstPut < 0) atFirstPut = fingerprinted;
+                server.sent.push({ url, size: body.size });
+            },
+        });
+        const files = Array.from({ length: 1000 }, (_v, i) => fileSource(`q/${i}.bin`, 10));
+        await engine.enqueue({ ...target, files });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        // At the first byte sent, only the files being sent had been fingerprinted: a handful, not the queue.
+        expect(atFirstPut).toBeGreaterThan(0);
+        expect(atFirstPut).toBeLessThanOrEqual(8);
+        // Every file got its fingerprint by the time it went out.
+        expect(fingerprinted).toBe(1000);
+        expect(itemOf(store).files.every((file: any) => !!file.fingerprint)).toBe(true);
+    });
+
+    it("fingerprints a file once, not once per part", async () => {
+        const server = fakeServer();
+        let fingerprinted = 0;
+        const { engine, store } = buildEngine(server, {
+            fingerprint: async (blob: Blob) => {
+                fingerprinted += 1;
+                return `fp:${blob.size}`;
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("big.bin", PART * 4 + 1)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(fingerprinted).toBe(1);
+    });
+
+    it("sends a file whose fingerprint cannot be taken, and compares it by size only", async () => {
+        const server = fakeServer();
+        const { engine, store } = buildEngine(server, {
+            fingerprint: async () => {
+                throw new Error("no crypto here");
+            },
+        });
+        await engine.enqueue({ ...target, files: [fileSource("a.bin", 10)] });
+        await until(() => itemOf(store).state === "succeeded", "succeeded");
+        expect(itemOf(store).files[0].fingerprint).toBeUndefined();
+    });
+
+    it("hashes only the file being matched when files are chosen again", async () => {
+        const server = fakeServer();
+        const first = buildEngine(server, { putPart: async () => new Promise(() => undefined) });
+        await first.engine.enqueue({
+            ...target,
+            files: Array.from({ length: 20 }, (_v, i) => fileSource(`m/${i}.bin`, 10, 5, "same")),
+        });
+        await until(
+            () => itemOf(first.store).files.filter((file: any) => file.fingerprint).length >= 4,
+            "some fingerprints"
+        );
+        await first.persistence.flushNow();
+        const records = await first.backend.all();
+        let hashed = 0;
+        const second = buildEngine(server, {
+            fingerprint: async (blob: Blob) => {
+                hashed += 1;
+                return `fp:${blob.size}:${(blob as { tag?: string }).tag ?? ""}`;
+            },
+        });
+        await second.backend.putMany(records);
+        await second.engine.init();
+        await until(() => itemOf(second.store).canResume === true, "canResume");
+        // Only one of the 20 files is chosen again: only that one is hashed.
+        second.engine.reselect(itemOf(second.store).id, [fileSource("m/0.bin", 10, 99, "same")]);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(hashed).toBeLessThanOrEqual(1);
+    });
+});
