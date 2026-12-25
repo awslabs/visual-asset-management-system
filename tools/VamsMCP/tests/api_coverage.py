@@ -64,6 +64,10 @@ TOOLS = {
     "get_zip_download_url": ("get_zip_download_url",),
     "cancel_zip_download": ("cancel_zip_download",),
     "delete_zip_download": ("delete_zip_download",),
+    "list_upload_sessions": ("list_upload_sessions",),
+    "get_upload_session": ("get_upload_session",),
+    "list_upload_session_files": ("get_upload_session",),
+    "cancel_upload_session": ("cancel_upload_session",),
     "download_asset_files_bulk": ("generate_download_urls_bulk",),
     # --- Asset versions ---
     "get_asset_versions": ("find_and_summarize", "list_asset_versions"),
@@ -118,6 +122,7 @@ TOOLS = {
     # --- Executions ---
     "execute_workflow": ("execute_workflow",),
     "list_executions": ("list_executions",),
+    "get_execution_queue_status": ("get_workflow_queue_status",),
     "list_workflow_executions": ("list_workflow_executions",),
     "get_execution_details": ("get_execution_details",),
     "get_execution_details_metadata": ("page_execution_detail_metadata",),
@@ -230,6 +235,7 @@ TOOLS = {
 }
 
 _UPLOAD = "file upload is CLI-only (vamscli file upload / vamscli sync): it streams local files"
+_UPLOAD_SESSION = "uploading is CLI-only: the upload session call is part of the part-by-part transfer from local files (#2929)"
 _ADMIN = "user, role and constraint administration is CLI-only"
 
 # Decided: no tool, and the reason.
@@ -249,14 +255,14 @@ EXCLUDED = {
     "initialize_upload": _UPLOAD,
     "complete_upload": _UPLOAD,
     "get_upload_status": "the status of a CLI upload's files over 1 GiB; vamscli file upload reports it",
-    "create_upload_session": _UPLOAD,
-    "register_upload_session_files": _UPLOAD,
-    "get_upload_session_part_urls": _UPLOAD,
-    "get_upload_session_files_part_urls": _UPLOAD,
-    "complete_upload_session_file": _UPLOAD,
-    "complete_upload_session_files": _UPLOAD,
-    "complete_upload_session": _UPLOAD,
-    "skip_upload_session_file": _UPLOAD,
+    "create_upload_session": _UPLOAD_SESSION,
+    "register_upload_session_files": _UPLOAD_SESSION,
+    "get_upload_session_part_urls": _UPLOAD_SESSION,
+    "get_upload_session_files_part_urls": _UPLOAD_SESSION,
+    "complete_upload_session_file": _UPLOAD_SESSION,
+    "complete_upload_session_files": _UPLOAD_SESSION,
+    "complete_upload_session": _UPLOAD_SESSION,
+    "skip_upload_session_file": _UPLOAD_SESSION,
     # --- Administration ---
     "list_cognito_users": _ADMIN,
     "create_cognito_user": _ADMIN,
@@ -295,10 +301,6 @@ EXCLUDED = {
 
 # Agent-usable operations without a tool yet.
 NOT_YET_EXPOSED = {
-    "list_upload_sessions": "list the caller's upload sessions (the upload session MCP slice, #2929)",
-    "get_upload_session": "show one upload session with canResume and canAbort (the upload session MCP slice, #2929)",
-    "list_upload_session_files": "list the files of an upload session (the upload session MCP slice, #2929)",
-    "cancel_upload_session": "cancel an upload session (the upload session MCP slice, #2929)",
     "update_database": "change a database's description, default bucket or restrictions",
     "delete_database_metadata_v2": "delete database metadata keys",
     "update_database_metadata_v2": "set database metadata keys",

@@ -385,6 +385,7 @@ def _timed_out(exc: BaseException) -> bool:
 _CORE_OUTCOME_CHECKS: Tuple[Tuple[str, str], ...] = (
     # Before "file": a zip job is checked with its own list (a create's request id is not yet known).
     ("zip_download", "list_zip_downloads"),
+    ("upload_session", "list_upload_sessions"),
     # The one non-read audit tool (stops the caller's own search): checked with the results read.
     ("vams_audit_stop", "vams_audit_results"),
     # The compliance writes, each checked with a read of the compliance set (before the generic
@@ -857,8 +858,8 @@ def _remote_status() -> Dict[str, Any]:
 def vams_status() -> results.Status:
     """Check the VAMS connection: call this first, or when a tool returns NotAuthenticated.
 
-    Makes no API request and works signed out. Says who the tools act as (`userId`), which deployment
-    (`apiUrl`), the feature switches, and which tool tiers and add-ons are registered (`gates`). When
+    Makes no API request; works signed out. Says who the tools act as (`userId`), which deployment
+    (`apiUrl`), the feature switches and the registered tool tiers and add-ons (`gates`). When
     `authenticated` is false, `reason` says why and `user_action` is the step to ask the user to take.
     `tokenExpired` true: the next call renews the sign-in or answers NotAuthenticated. Remote: `mode`,
     `clientId`."""
@@ -942,9 +943,7 @@ def list_databases(
     """Use to find databases (most asset tools need a databaseId). Rows: databaseId, description,
     assetCount, defaultBucketId. include_deleted=True: ONLY deleted ones.
 
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
-    Never report a count, or conclude something does not exist, from a truncated
-    result."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_databases(show_deleted=include_deleted, params=params),
         max_items=max_items,
@@ -969,8 +968,9 @@ def list_buckets(
 ) -> Dict[str, Any]:
     """Use before create_database to pick a default_bucket_id; lists only readable buckets.
     Disconnected ones are hidden unless show_disconnected=True (`status` "disconnected").
-    Rows: id, name, `bucketRegion`, `isAccelerated`, `source`, `status`, `assetLayout`, `autoCreateAssets`, `autoCreateDatabases`, cross-account `bucketAccountId`.
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
+    Rows: id, name, `bucketRegion`, `isAccelerated`, `source`, `status`, `assetLayout`,
+    `autoCreateAssets`, `autoCreateDatabases`, cross-account `bucketAccountId`.
+    `truncated`: pass `NextToken` as `starting_token`."""
 
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         if show_disconnected:
@@ -996,9 +996,7 @@ def list_assets(
     search_assets). Rows: databaseId, assetId, assetName, description, tags, status.
     include_archived adds archived assets.
 
-    BOUNDED: `truncated`: pass
-    `NextToken` as `starting_token`. Do not report an asset count, or
-    conclude an asset does not exist, from a truncated result."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     endpoint = route_path(API_DATABASE_ASSETS, databaseId=database_id) if database_id else API_ASSETS
 
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -1030,9 +1028,8 @@ def list_asset_files(
     """Use to see an asset's files and folders. Rows: fileName, relativePath (the file_key other tools
     take), isFolder, size, versionId, isArchived.
 
-    BOUNDED: `truncated`: pass
-    `NextToken` as `starting_token`. Never report a file count, or answer "file X is not
-    in this asset", from a truncated result; use search_files() to test for one file.
+    `truncated`: pass `NextToken` as `starting_token`; report no count and no "file X is absent"
+    (test one file with search_files()).
     include_archived also finds an ARCHIVED asset, whose files are all archived."""
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         if include_archived:
@@ -1079,7 +1076,7 @@ def get_file_metadata(
     include_archived: bool = False,
 ) -> results.MetadataPage:
     """Use to read one file's metadata, or with metadata_type="attribute" its attributes.
-    BOUNDED: `truncated` means rows were not seen; pass `NextToken` as `starting_token` to continue."""
+    `truncated` means unseen rows: pass `NextToken` as `starting_token`."""
     if metadata_type not in FILE_METADATA_TYPES:
         return {"error": f"metadata_type must be one of {list(FILE_METADATA_TYPES)}", "error_type": "ValueError"}
     return CLIENT.paginate(
@@ -1103,7 +1100,7 @@ def get_asset_metadata(
     include_archived: bool = False,
 ) -> results.MetadataPage:
     """Use to read an asset's metadata (rows: metadataKey, metadataValue, metadataValueType).
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
+    `truncated`: pass `NextToken` as `starting_token`.
     Do not conclude a key is absent from a truncated result. include_archived also
     finds an archived asset."""
     return CLIENT.paginate(
@@ -1125,7 +1122,7 @@ def get_database_metadata(
     starting_token: Optional[str] = None,
 ) -> results.MetadataPage:
     """Use to read a database's own metadata key/value pairs.
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
+    `truncated`: pass `NextToken` as `starting_token`.
     Do not conclude a key is absent from a truncated result."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.get_database_metadata_v2(
@@ -1148,8 +1145,7 @@ def list_asset_versions(
 ) -> results.VersionPage:
     """Use to see an asset's versions. Rows: Version (the asset_version_id), Comment, DateModified,
     createdBy, isCurrent, fileCount, versionAlias. include_archived adds archived versions.
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
-    Do not report a version count from a truncated result."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         if include_archived:
             params = {**params, "showArchived": "true"}
@@ -1185,7 +1181,7 @@ def get_asset_history(
 ) -> Dict[str, Any]:
     """Use to see who created, edited, archived or deleted an asset, newest first. A `truncated` result
     is the recent history only: an event missing from it may still have happened.
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.get_asset_history(database_id, asset_id, params=params),
         max_items=max_items,
@@ -1215,7 +1211,7 @@ def get_asset_link_metadata(
     include_archived: bool = False,
 ) -> results.MetadataPage:
     """Use to read an asset link's metadata (assetLinkId from get_asset_links).
-    BOUNDED: `truncated` means rows were not seen; pass `NextToken` as `starting_token` to continue."""
+    `truncated` means unseen rows: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.get_asset_link_metadata_v2(
             asset_link_id, page_size=params["pageSize"], starting_token=params.get("startingToken"),
@@ -1382,14 +1378,13 @@ def search_assets(
     - query: free text. database_id: one database ("GLOBAL" searches every database).
     - metadata_query: `key:value`, e.g. 'product:Training'. Do NOT write 'MD_.product'.
     - geo_search: `point` ({lat, lon, radiusMeters}), `bbox` ({topLeft, bottomRight}) or `geoJson`,
-      plus an optional `relation` (intersects, within, contains, disjoint).
-    - size / from_offset: one page of hits; advance from_offset to page.
-    - sort_field / sort_desc: an index field (get_search_fields() lists them), e.g.
-      "date_asset_version_createdate" for the newest.
+      plus optional `relation` (intersects, within, contains, disjoint).
+    - size / from_offset: one page of hits; advance from_offset.
+    - sort_field / sort_desc: an index field (see get_search_fields()), e.g. "date_asset_version_createdate".
 
     Returns `total`, `returned` and `results`. `total_is_lower_bound` true: the count is at least
-    `total`; report `total_display` (e.g. "120+"). Without OpenSearch (NOOPENSEARCH) it returns an
-    error; use list_assets there."""
+    `total`; report `total_display` (e.g. "120+"). Without OpenSearch (NOOPENSEARCH) it errors;
+    use list_assets there."""
     _require_search()
     request = _build_search_request(
         ["asset"], query, database_id, metadata_query, size, include_archived, geo_search,
@@ -1536,15 +1531,14 @@ def search_nlp(
     OpenSearch). Each call embeds `query` with Amazon Bedrock and is billed.
 
     query: 1..1000 characters. database_ids: at most 100 ids. entity_type: "file" or "asset" (each
-    asset's best file). size: 1..100; no offset paging, so narrow the filters instead.
+    asset's best file). size: 1..100; no offset paging, narrow the filters instead.
     file_classes: image, video, audio, document, text, data, tiles3d, raster, mesh, usd, cad, pointcloud,
     splat, ifc, other. metadata_query, geo_search and tags need OpenSearch (else ignored with a
     warning). include_segments=False matches whole-file vectors only. enrich=False: no OpenSearch fields.
 
     Every `total` that is not zero is a LOWER BOUND (`relation` "gte"; report `total_display`):
     approximate nearest-neighbour search can miss weak matches; so is zero when nlp.truncated.
-    `warnings`: truncated:window,
-    truncated:targets, databases:none_accessible (no readable database, not "no match"),
+    `warnings`: truncated:window, truncated:targets, databases:none_accessible (no readable database, not "no match"),
     opensearch:fields_ignored, opensearch:enrichment_failed, segments:window_full. A 503: retry later."""
     _require_vector_search()
     request = _build_nlp_search_request(
@@ -1580,7 +1574,7 @@ def list_workflows(
 ) -> Dict[str, Any]:
     """Use to find a workflow to run or inspect, optionally in one database. include_archived adds
     archived workflows (how an archived workflow's id is found to restore it).
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_workflows(
             database_id=database_id, include_archived=include_archived, params=params
@@ -1614,8 +1608,8 @@ def list_workflow_executions(
     `filterStartDate` is the applied window (90 days by default); widen it with filter_start_date
     (UTC "YYYY-MM-DDTHH:MM:SSZ"). Filters, SKIPPED rows and system runs: as on list_executions.
 
-    `warnings` means the page WITHHELD rows and the result is `truncated`: do not report a count or
-    conclude a run does not exist. Also BOUNDED: pass `NextToken` as `starting_token`."""
+    `warnings` (rows WITHHELD) or `truncated`: report no count and do not conclude a run is absent.
+    Pass `NextToken` as `starting_token`."""
     extra = {
         key: value
         for key, value in (
@@ -1661,7 +1655,7 @@ def list_tags(
 ) -> Dict[str, Any]:
     """Use to see the tags assets can carry. database: that database's tags only; scope: 'global' or
     'all'.
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
+    `truncated`: pass `NextToken` as `starting_token`.
     Do not conclude a tag does not exist from a truncated result."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.get_tags(params=params, database_id=database, scope=scope),
@@ -1680,7 +1674,7 @@ def list_tag_types(
 ) -> Dict[str, Any]:
     """Use to see tag types (tag groups, some required). database: that database's only; scope:
     'global' or 'all'.
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.get_tag_types(params=params, database_id=database, scope=scope),
         max_items=max_items,
@@ -1698,8 +1692,7 @@ def list_metadata_schemas(
 ) -> Dict[str, Any]:
     """Use to see the metadata fields a database or entity type defines (entity types: databaseMetadata,
     assetMetadata, fileMetadata, fileAttribute, assetLinkMetadata).
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
-    Do not conclude a schema is undefined from a truncated result."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_metadata_schemas(
             database_id=database_id,
@@ -1742,7 +1735,7 @@ def generate_download_urls_bulk(
     asset_version_alias: Optional[str] = None,
 ) -> results.DownloadUrl:
     """Use only when the user asked to download several files of ONE asset. `file_keys` holds up to 1500
-    entries: a relative path or `{"key": path, "versionId": id}`; `asset_version_id` /
+    entries: a path or `{"key": path, "versionId": id}`; `asset_version_id` /
     `asset_version_alias` instead pins EVERY key (not with per-key versionIds).
 
     Each `files[]` entry has `key`, `success`, and `downloadUrl` + `versionId` or `error`: a missing
@@ -1839,7 +1832,7 @@ def list_pipelines(
 ) -> Dict[str, Any]:
     """Use to find processing pipelines, in one database or (database_id omitted) everywhere, the
     GLOBAL catalog included.
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_pipelines(
             database_id=database_id, include_archived=include_archived, params=params
@@ -1901,10 +1894,10 @@ def list_workflow_triggers(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Use to see what launches a workflow automatically and whether each trigger is enabled. Each
-    `triggerType` is the trigger KEY ('fileUpload', or 'type#triggerId' for an extra one) that the
-    get, set and delete tools take.
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
+    """Use to see what launches a workflow and whether each trigger is enabled. Each
+    `triggerType` is the trigger KEY ('fileUpload', 'uploadSession', or 'type#triggerId' for an extra one) that
+    get, set and delete take.
+    `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_workflow_triggers(database_id, workflow_id, params=params),
         max_items=max_items,
@@ -1935,23 +1928,23 @@ def list_executions(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
 ) -> results.ExecutionPage:
-    """Use to find workflow runs across every workflow and asset, newest first. For ONE asset's runs
-    use list_workflow_executions().
+    """Use to find runs across all workflows and assets, newest first. For ONE asset's runs use
+    list_workflow_executions().
 
-    Equality filters: status (NEW, RUNNING, SUCCEEDED, FAILED, ABORTED, TIMED_OUT, SKIPPED), workflow_id,
+    Equality filters: status (NEW, QUEUED, RUNNING, SUCCEEDED, FAILED, ABORTED, TIMED_OUT, SKIPPED), workflow_id,
     workflow_database_id, trigger_type ('manual', 'fileUpload', or a system value such as
     'System-Reindex'), group_id, triggered_by_user_id; exclude_status drops statuses.
-    A SKIPPED row is not a run: do not count it. System runs are hidden unless include_system=true,
+    Do not count SKIPPED rows; QUEUED is not final. System runs are hidden unless include_system=true,
     both workflow ids name one, or a system trigger_type or group_id is given (`includeSystem`,
     `systemRunsHint`; `isSystem`).
 
-    `filterStartDate` is the applied window (90 days by default); widen it with filter_start_date /
-    filter_end_date (UTC "YYYY-MM-DDTHH:MM:SSZ"). A run is listed only when the user can read its
-    workflow, its inputs and the asset it wrote to.
+    `filterStartDate` is the applied window (default 90 days); widen with filter_start_date /
+    filter_end_date (UTC "YYYY-MM-DDTHH:MM:SSZ"). A run is listed only if the user can read its
+    workflow, inputs and the asset it wrote to.
 
-    `warnings` means rows were WITHHELD (a distinct assets cap or a work budget), `truncated`: do
-    not report a count or conclude a run does not exist; narrow the filters.
-    Also BOUNDED: pass `NextToken` as `starting_token`. `outputTypes` containing "Result" means
+    `warnings`: rows WITHHELD (distinct assets cap or work budget), `truncated`: do not report a
+    count or conclude a run does not exist; narrow the filters.
+    BOUNDED: pass `NextToken` as `starting_token`. `outputTypes` with "Result":
     get_execution_results() has text. Next: get_execution_details(workflowExecutionId)."""
     extra = {
         key: value
@@ -1990,6 +1983,13 @@ def list_executions(
 # `metadataSource*` fields) is the API documentation's workflows page
 # (documentation/docusaurus-site/docs/api/workflows.md) and the handler,
 # backend/backend/handlers/workflows/executionService.py `get_execution_details`.
+@mcp.tool(title="Get workflow queue status", annotations=READ)
+@tool_result
+def get_workflow_queue_status() -> Dict[str, Any]:
+    """Use to see why runs wait: per lane, in flight, QUEUED, caps, oldest wait."""
+    return CLIENT.unwrap_message(CLIENT.api.get_execution_queue_status())
+
+
 @mcp.tool(title="Get execution details", annotations=READ)
 @tool_result
 def get_execution_details(execution_id: str, include_sub_executions: bool = False) -> results.ExecutionDetails:
@@ -2000,10 +2000,12 @@ def get_execution_details(execution_id: str, include_sub_executions: bool = Fals
     count or an absence; read the rest with page_execution_detail_metadata, page_execution_detail_files
     or get_execution_results.
 
-    `inputMetadata` (asset/file rows), `inputDatabaseMetadata` (database rows) carry `metadata`, `attributes`; `expanded` true: context, not an input file. `metadataSourceDatabases`: databases read. `renderedConfig` is the PRE-system-tag copy (`renderedConfigTruncated`);
+    `inputMetadata` (asset/file rows), `inputDatabaseMetadata` (database rows) carry `metadata`, `attributes`;
+    `expanded` true: context, not an input file.
+    `metadataSourceDatabases`: databases read. `renderedConfig` is the PRE-system-tag copy (`renderedConfigTruncated`);
     `renderedConfigLocation` (NOT only on truncation): the FULLY substituted body; `bucketId`: run bucket.
 
-    A SKIPPED execution never ran (`skip` says why). include_sub_executions=True adds each step's
+    SKIPPED never ran (`skip`: why); QUEUED is not final. include_sub_executions=True adds each step's
     `subExecutions` (state machines, Batch, Deadline Cloud jobs: status, error, `stages`; `caught`:
     handled failure). Partial reads: `stagesTruncated`, `historyTruncated`,
     `subExecutionsTruncated`, `subExecutionWarnings`, "pipelines.subExecutions"."""
@@ -2104,9 +2106,8 @@ def get_execution_results(execution_id: str,
                           starting_token: Optional[str] = None) -> results.ExecutionResults:
     """Use for "what did the run output" from a pipeline that writes text, not files:
     {resultContent, resultContentTruncated, resultRowCount, resultContentBytes, pageCount}, at most
-    5 MiB per call: a `NextToken` means more remains (pass it as `starting_token`).
-    `resultContentTruncated` true means text was stored cut and cannot be read. A run with no result
-    returns resultContent "", not an error."""
+    5 MiB per call; `NextToken`: more remains (pass it as `starting_token`).
+    `resultContentTruncated`: stored cut, not readable. No result: resultContent ""."""
     parts = []
     truncated = False
     row_count = byte_count = pages = sent_bytes = 0
@@ -2176,7 +2177,7 @@ def get_execution_logs(
     stage_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Use to read a run's logs after get_execution_details. Administrative route: a role without it
-    gets 403, not empty output.
+    gets 403, not empty.
 
     mode="full" (default): live CloudWatch; "truncated": the stored copy (often empty).
     pipeline_execution_id scopes to one step; log_id (an `availableLogs` logId) reads ONE source and
@@ -2184,9 +2185,8 @@ def get_execution_logs(
 
     Full mode returns at most `limit` events (default 100, cap 1000) and a `nextToken` if more
     remain: pass it back with the SAME mode, pipeline_execution_id, limit and filter_pattern; it
-    continues only the `events` list. "No
-    error in the logs" from a page that returned a token is wrong. `filter_pattern` is a
-    literal substring; `start_time` / `end_time` are epoch MILLISECONDS.
+    continues only the `events` list; a page with a token is not all the logs.
+    `filter_pattern` is a literal substring; `start_time` / `end_time` are epoch MILLISECONDS.
 
     Without a step the first call also returns `sfnHistoryEvents`; with one, `logSources` gives each
     source's `status` ("error": cause in `warnings`; "unscoped", empty: unresolved)."""
@@ -2284,7 +2284,7 @@ def list_subscriptions(
 ) -> Dict[str, Any]:
     """Use to see YOUR e-mail event subscriptions (eventName, entityName, databaseId, entityId,
     subscribers): only rows that list the caller, each with the caller as its one subscriber.
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
+    `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_subscriptions(
             page_size=params["pageSize"],
@@ -2320,7 +2320,7 @@ def get_api_key(api_key_id: str) -> Dict[str, Any]:
 @mcp.tool(title="Get my API key", annotations=READ)
 @tool_result
 def get_user_api_key(api_key_id: str) -> Dict[str, Any]:
-    """Use to read one of the signed-in user's own API key records (no key value)."""
+    """Use to read one of your own API key records (no key value)."""
     return CLIENT.api.get_user_api_key(api_key_id)
 
 
@@ -2331,7 +2331,7 @@ def list_api_keys(
 ) -> Dict[str, Any]:
     """Use to audit every user's API keys (admin scope). Key INVENTORY only: apiKeyId, apiKeyName,
     userId, expiry, enabled.
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
+    `truncated`: pass `NextToken` as `starting_token`.
     Never report a count from a truncated result."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_api_keys(
@@ -2347,9 +2347,9 @@ def list_api_keys(
 def list_user_api_keys(
     max_items: Optional[int] = None, starting_token: Optional[str] = None
 ) -> Dict[str, Any]:
-    """Use to list the signed-in user's own API keys. Other users' keys are never included, so an empty
+    """Use to list your own API keys. Other users' keys are never included, so an empty
     result says nothing about whether they exist.
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
+    `truncated`: pass `NextToken` as `starting_token`.
     Never report a count from a truncated result."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_user_api_keys(
@@ -2390,16 +2390,75 @@ def list_zip_downloads(
 @mcp.tool(title="Get a zip download", annotations=READ)
 @tool_result
 def get_zip_download(database_id: str, asset_id: str, request_id: str) -> results.ZipDownload:
-    """Use to poll one of the caller's zip jobs until `status` is SUCCEEDED, FAILED (see
+    """Use to poll one of your zip jobs until `status` is SUCCEEDED, FAILED (see
     `errorMessage`) or CANCELLED."""
     return CLIENT.api.get_zip_download(database_id, asset_id, request_id)
+
+
+@mcp.tool(title="List my upload sessions", annotations=READ)
+@tool_result
+def list_upload_sessions(
+    status: Optional[str] = None,
+    database_id: Optional[str] = None,
+    asset_id: Optional[str] = None,
+    max_items: Optional[int] = None,
+    starting_token: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Use to list your own upload sessions (filter: status, database_id, asset_id) with
+    `canResume`/`canAbort`. `truncated`: `NextToken` as `starting_token`."""
+
+    def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+        page = CLIENT.api.list_upload_sessions(
+            status=status,
+            database_id=database_id,
+            asset_id=asset_id,
+            page_size=params.get("pageSize"),
+            next_token=params.get("startingToken"),
+        )
+        # The route names its continuation token `nextToken`; paginate() reads `NextToken`.
+        if isinstance(page, dict) and page.get("nextToken") and not page.get("NextToken"):
+            page = {**page, "NextToken": page["nextToken"]}
+        return page
+
+    return CLIENT.paginate(fetch, max_items=max_items, items_key="sessions", starting_token=starting_token)
+
+
+@mcp.tool(title="Get an upload session", annotations=READ)
+@tool_result
+def get_upload_session(
+    session_id: str,
+    include_files: bool = False,
+    file_state: Optional[str] = None,
+    max_items: Optional[int] = None,
+    starting_token: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Use to read an upload session (status, `canResume`, `canAbort`); include_files=True adds a
+    `files` page (file_state filter), `NextToken` as `starting_token`."""
+    head = CLIENT.api.get_upload_session(session_id)
+    if not include_files:
+        return head
+
+    def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+        page = CLIENT.api.list_upload_session_files(
+            session_id,
+            state=file_state,
+            page_size=params.get("pageSize"),
+            next_token=params.get("startingToken"),
+        )
+        if isinstance(page, dict) and page.get("nextToken") and not page.get("NextToken"):
+            page = {**page, "NextToken": page["nextToken"]}
+        return page
+
+    files = CLIENT.paginate(fetch, max_items=max_items, items_key="files", starting_token=starting_token)
+    return {**head, "files": files}
 
 
 # --- Compliance (read) -----------------------------------------------------
 #
 # A compliance schema is a rule set (vams-rules-v1: pipeline, metadata, relationship, fileStructure,
 # versionCoverage and assetAttributes rules, each with an enforcement level of quarantine / warn /
-# inform) bound to a database, or to one asset as an override. Evaluation checks an asset against its bound schema; a failed quarantine-level rule
+# inform) bound to a database, or to one asset as an override. Evaluation checks an asset against its bound schema;
+# a failed quarantine-level rule
 # quarantines the asset until it is released or granted an exception. A cascade re-evaluates the
 # dependents of a changed asset, by default after a human approval.
 
@@ -3172,8 +3231,8 @@ if CONFIG.enable_writes:
     def update_pipeline(database_id: str, pipeline_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         """Use to change a pipeline; only fields in `body` change. Relay the save `warnings` (as
         create_pipeline), including that referencing workflows are being redeployed.
-        System pipelines (isSystem) are read-only except enabled and the templates' configBody,
-        tagSchema and webFormJson (400 otherwise)."""
+        System pipelines (isSystem) are read-only except enabled and templates' configBody,
+        tagSchema and webFormJson (else 400)."""
         return _unwrap_message_with_warnings(CLIENT.api.update_pipeline(database_id, pipeline_id, body))
 
     @mcp.tool(title="Create pipeline template", annotations=WRITE)
@@ -3186,7 +3245,7 @@ if CONFIG.enable_writes:
         bytes; may narrow metadataInputs: assetMetadata, fileMetadata, fileAttributes, databaseMetadata,
         assetFileMetadata, metadataSchema). A `tagSchema` entry carries only tagKey, type, required,
         default, label, description and enumValues. System pipelines (isSystem) are read-only except
-        enabled and the templates' configBody, tagSchema and webFormJson (400 otherwise)."""
+        enabled and the templates' configBody, tagSchema and webFormJson (else 400)."""
         return CLIENT.unwrap_message(CLIENT.api.create_pipeline_template(database_id, pipeline_id, body))
 
     @mcp.tool(title="Update pipeline template", annotations=WRITE)
@@ -3195,8 +3254,8 @@ if CONFIG.enable_writes:
         database_id: str, pipeline_id: str, template_id: str, body: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Use to change a pipeline template; only fields in `body` change; create_pipeline_template's rules
-        apply. System pipelines (isSystem) are read-only except enabled and the templates' configBody,
-        tagSchema and webFormJson (400 otherwise)."""
+        apply. System pipelines (isSystem) are read-only except enabled and templates' configBody,
+        tagSchema and webFormJson (else 400)."""
         return CLIENT.unwrap_message(CLIENT.api.update_pipeline_template(database_id, pipeline_id, template_id, body))
 
     @mcp.tool(title="Replace template tag schema", annotations=WRITE)
@@ -3206,8 +3265,8 @@ if CONFIG.enable_writes:
     ) -> Dict[str, Any]:
         """Use to REPLACE a template's whole tag schema. Entries carry only tagKey, type, required, default,
         label, description and enumValues; any other key is rejected.
-        System pipelines (isSystem) are read-only except enabled and the templates' configBody,
-        tagSchema and webFormJson (400 otherwise)."""
+        System pipelines (isSystem) are read-only except enabled and templates' configBody,
+        tagSchema and webFormJson (else 400)."""
         return CLIENT.unwrap_message(
             CLIENT.api.set_pipeline_template_tag_schema(
                 database_id, pipeline_id, template_id, fields
@@ -3228,7 +3287,7 @@ if CONFIG.enable_writes:
     @tool_result
     def update_workflow(database_id: str, workflow_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         """Use to change a workflow; only fields in `body` change.
-        System workflows (isSystem) are read-only (400) except the toggles
+        System workflows (isSystem) are read-only (400) except
         update_workflow(..., {"enabled": false}) and set_workflow_trigger(..., {"enabled": false})."""
         return CLIENT.unwrap_message(CLIENT.api.update_workflow(database_id, workflow_id, body))
 
@@ -3237,11 +3296,13 @@ if CONFIG.enable_writes:
     def set_workflow_trigger(
         database_id: str, workflow_id: str, trigger_type: str, body: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Use to create or replace a workflow trigger (PUT-idempotent). `trigger_type` is the trigger KEY:
-        the bare type for the first trigger of a type, 'type#triggerId' for another (a NEW id creates
-        one). `body` takes enabled, inputFileFilters, excludeAssetCapabilities ([] clears). Refused with
-        400: a match-everything exclude, an archived workflow, an extra trigger under perAsset, or one
-        with the same defaultTemplateIds. A system workflow (isSystem) changes only {"enabled"}."""
+        """Use to create or replace a workflow trigger. `trigger_type` is the KEY: fileUpload or uploadSession
+        (bare for the first of a type), or 'type#triggerId' (a NEW id adds one). `body`: enabled,
+        inputFileFilters, defaultTemplateIds, excludeAssetCapabilities ([] clears); uploadSession adds
+        fileMatchMode, outcome, assetNamePattern, minFiles, maxFiles, minTotalBytes, maxTotalBytes
+        (replaced as a whole). Relay `warnings`. 400: a match-everything exclude, an archived workflow,
+        an extra trigger under perAsset, the same defaultTemplateIds. System workflow (isSystem): only
+        {"enabled"}."""
         return CLIENT.unwrap_message(CLIENT.api.set_workflow_trigger(database_id, workflow_id, trigger_type, body))
 
     @mcp.tool(title="Run workflow", annotations=COMPUTE)
@@ -3258,9 +3319,9 @@ if CONFIG.enable_writes:
         [{"databaseId", "assetId"}], or metadataSourceDatabaseId for a run with NO input files ("GLOBAL"
         is REJECTED).
 
-        Relay the response's `warnings`: the run started, but its inputs are not exactly what was named.
-        A concurrencyRestriction (perAsset, perInputFile, perInputFileVersion) refuses a launch on a held
-        scope: error_type WorkflowAlreadyRunningError. Nothing started; launch again later."""
+        Relay `warnings`: the run started, but its inputs differ from those named.
+        A held perAsset/perInputFile/perInputFileVersion scope (WorkflowAlreadyRunningError) or a full
+        queue (WorkflowQueueFullError) refuses it. Nothing started; retry later."""
         return CLIENT.unwrap_message(CLIENT.api.execute_workflow(workflow_database_id, workflow_id, body))
 
     @mcp.tool(title="Re-run execution", annotations=COMPUTE)
@@ -3384,7 +3445,7 @@ if CONFIG.enable_writes:
     @mcp.tool(title="Create my API key", annotations=WRITE)
     @tool_result
     def create_user_api_key(api_key_name: str, description: str, expires_at: str) -> Dict[str, Any]:
-        """Use to create an API key for the signed-in user. The key VALUE (`apiKey`) is shown this one time:
+        """Use to create an API key for yourself. The key VALUE (`apiKey`) is shown this one time:
         keep this tool out of `autoApprove` and hand the value to the user at once. `expires_at` is
         required (ISO 8601, within 365 days)."""
         return CLIENT.api.create_user_api_key(
@@ -3466,7 +3527,7 @@ if CONFIG.enable_writes:
         """Use only when the user asked to download a SUCCEEDED zip job: a presigned `url` with
         `expiresIn`. The URL is a bearer credential for the whole archive and lands in the
         transcript: keep this tool out of `autoApprove` and treat a URL as disclosed. An error
-        "could not be checked right now. Try again in a moment." means call it again."""
+        "could not be checked right now" means call it again."""
         return CLIENT.api.get_zip_download_url(database_id, asset_id, request_id)
     # --- Compliance (write) ----------------------------------------------
 
@@ -3804,8 +3865,8 @@ if CONFIG.enable_destructive:
     @tool_result
     def archive_pipeline(database_id: str, pipeline_id: str) -> Dict[str, Any]:
         """Use to archive (soft-delete) a pipeline. Reversible via unarchive_pipeline.
-        System pipelines (isSystem) are read-only except enabled and the templates' configBody,
-        tagSchema and webFormJson (400 otherwise)."""
+        System pipelines (isSystem) are read-only except enabled and templates' configBody,
+        tagSchema and webFormJson (else 400)."""
         return CLIENT.unwrap_message(CLIENT.api.delete_pipeline(database_id, pipeline_id))
 
     @mcp.tool(title="Unarchive pipeline", annotations=DESTRUCTIVE)
@@ -3814,8 +3875,8 @@ if CONFIG.enable_destructive:
         database_id: str, pipeline_id: str, keep_disabled: bool = False
     ) -> Dict[str, Any]:
         """Use to restore an archived pipeline, re-enabled (archiving also DISABLES; pass keep_disabled).
-        System pipelines (isSystem) are read-only except enabled and the templates' configBody,
-        tagSchema and webFormJson (400 otherwise)."""
+        System pipelines (isSystem) are read-only except enabled and templates' configBody,
+        tagSchema and webFormJson (else 400)."""
         body: Dict[str, Any] = {"archived": False}
         if not keep_disabled:
             body["enabled"] = True
@@ -3825,7 +3886,7 @@ if CONFIG.enable_destructive:
     @tool_result
     def archive_workflow(database_id: str, workflow_id: str) -> Dict[str, Any]:
         """Use to archive (soft-delete) a workflow. Reversible via unarchive_workflow.
-        System workflows (isSystem) are read-only (400) except the toggles
+        System workflows (isSystem) are read-only (400) except
         update_workflow(..., {"enabled": false}) and set_workflow_trigger(..., {"enabled": false})."""
         return CLIENT.unwrap_message(CLIENT.api.delete_workflow(database_id, workflow_id))
 
@@ -3835,7 +3896,7 @@ if CONFIG.enable_destructive:
         database_id: str, workflow_id: str, keep_disabled: bool = False
     ) -> Dict[str, Any]:
         """Use to restore an archived workflow, re-enabled (archiving also DISABLES; pass keep_disabled).
-        System workflows (isSystem) are read-only (400) except the toggles
+        System workflows (isSystem) are read-only (400) except
         update_workflow(..., {"enabled": false}) and set_workflow_trigger(..., {"enabled": false})."""
         body: Dict[str, Any] = {"archived": False}
         if not keep_disabled:
@@ -3849,8 +3910,8 @@ if CONFIG.enable_destructive:
     ) -> Dict[str, Any]:
         """Use to delete a pipeline template. Not reversible. Relay any `warnings`: a trigger still names it
         as a default, so those runs fail until the trigger is changed.
-        System pipelines (isSystem) are read-only except enabled and the templates' configBody,
-        tagSchema and webFormJson (400 otherwise)."""
+        System pipelines (isSystem) are read-only except enabled and templates' configBody,
+        tagSchema and webFormJson (else 400)."""
         return CLIENT.unwrap_message(CLIENT.api.delete_pipeline_template(database_id, pipeline_id, template_id))
 
     @mcp.tool(title="Delete workflow trigger", annotations=DESTRUCTIVE)
@@ -3859,7 +3920,7 @@ if CONFIG.enable_destructive:
         database_id: str, workflow_id: str, trigger_type: str
     ) -> Dict[str, Any]:
         """Use to delete a workflow trigger, so the workflow stops firing automatically.
-        System workflows (isSystem) are read-only (400) except the toggles
+        System workflows (isSystem) are read-only (400) except
         update_workflow(..., {"enabled": false}) and set_workflow_trigger(..., {"enabled": false})."""
         return CLIENT.unwrap_message(CLIENT.api.delete_workflow_trigger(database_id, workflow_id, trigger_type))
 
@@ -3932,15 +3993,22 @@ if CONFIG.enable_destructive:
     @mcp.tool(title="Cancel a zip download", annotations=DESTRUCTIVE_COMPUTE)
     @tool_result
     def cancel_zip_download(database_id: str, asset_id: str, request_id: str) -> Dict[str, Any]:
-        """Use to stop one of the caller's QUEUED or RUNNING zip jobs. Not reversible. If it finished
+        """Use to stop one of your QUEUED or RUNNING zip jobs. Not reversible. If it finished
         meanwhile the answer's `action` is "ended" with its final `status`: report that."""
         return CLIENT.api.cancel_zip_download(database_id, asset_id, request_id)
 
     @mcp.tool(title="Delete a zip download", annotations=DESTRUCTIVE)
     @tool_result
     def delete_zip_download(database_id: str, asset_id: str, request_id: str) -> Dict[str, Any]:
-        """Use to PERMANENTLY delete one of the caller's finished zip jobs and its archive."""
+        """Use to PERMANENTLY delete one of your finished zip jobs and its archive."""
         return CLIENT.api.delete_zip_download(database_id, asset_id, request_id)
+
+    @mcp.tool(title="Cancel an upload session", annotations=DESTRUCTIVE)
+    @tool_result
+    def cancel_upload_session(session_id: str) -> Dict[str, Any]:
+        """Use only when asked to CANCEL an upload session. Not reversible: staged parts are removed.
+        Expired: `EXPIRED`."""
+        return CLIENT.api.cancel_upload_session(session_id)
     @mcp.tool(title="Delete compliance schema", annotations=DESTRUCTIVE)
     @tool_result
     def delete_compliance_schema(schema_name: str) -> Dict[str, Any]:

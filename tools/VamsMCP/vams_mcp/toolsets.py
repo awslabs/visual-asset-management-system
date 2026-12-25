@@ -68,6 +68,7 @@ CONSUMER: FrozenSet[str] = frozenset(
         "get_workflow",
         "list_workflow_executions",
         "list_executions",
+        "get_workflow_queue_status",
         "get_execution_details",
         "page_execution_detail_metadata",
         "page_execution_detail_files",
@@ -79,6 +80,8 @@ CONSUMER: FrozenSet[str] = frozenset(
         "check_subscription",
         "list_zip_downloads",
         "get_zip_download",
+        "list_upload_sessions",
+        "get_upload_session",
     }
 )
 
@@ -119,6 +122,7 @@ OPERATOR: FrozenSet[str] = CONSUMER | frozenset(
         "get_zip_download_url",
         "cancel_zip_download",
         "delete_zip_download",
+        "cancel_upload_session",
     }
 )
 
@@ -173,6 +177,7 @@ ADMIN: FrozenSet[str] = frozenset(
         "set_workflow_trigger",
         "delete_workflow_trigger",
         "list_executions",
+        "get_workflow_queue_status",
         "get_execution_details",
         "get_execution_logs",
         "abort_execution",

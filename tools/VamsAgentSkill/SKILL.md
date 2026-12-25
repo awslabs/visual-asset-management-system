@@ -391,6 +391,8 @@ template each pipeline uses. A workflow may carry **several triggers of one type
 each addressed by a **trigger key**: the bare type (e.g. `fileUpload`) for the
 first of that type, or `type#triggerId` for an additional one. An upload launches
 the workflow once per matching trigger.
+An `uploadSession` trigger instead launches it once when an upload session
+completes, with the files that landed.
 
 Trigger-launched executions run as the reserved **system identity**, not as the
 uploading user — so an execution can appear that no user started. Executions

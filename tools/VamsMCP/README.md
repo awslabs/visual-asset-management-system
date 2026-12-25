@@ -186,17 +186,17 @@ write and destructive gates still apply inside a set. Each named set holds at mo
 30,000 characters of descriptions with every gate and add-on on, so it fits a client that lists at
 most 100 tools per connection.
 
-| Set          | Tools                                                                                                                                         |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `consumer`   | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs |
-| `operator`   | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, and running workflows                        |
-| `admin`      | Databases, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list, API keys                     |
-| `compliance` | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades, the compliance audit trail                        |
-| `audit`      | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`. Opt-in, see below                        |
-| `edh`        | EDH Workstations add-on: workstations, catalog and container jobs                                                                             |
-| `edh-admin`  | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances, settings                                                      |
-| `custom`     | The tools a fork adds in `custom_tools.py`                                                                                                    |
-| `all`        | Every tool the gates allow, except the `audit` tools (the stdio default)                                                                      |
+| Set          | Tools                                                                                                                                                          |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `consumer`   | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs, upload sessions |
+| `operator`   | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, and running workflows                                         |
+| `admin`      | Databases, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list, API keys                                      |
+| `compliance` | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades, the compliance audit trail                                         |
+| `audit`      | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`. Opt-in, see below                                         |
+| `edh`        | EDH Workstations add-on: workstations, catalog and container jobs                                                                                              |
+| `edh-admin`  | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances, settings                                                                       |
+| `custom`     | The tools a fork adds in `custom_tools.py`                                                                                                                     |
+| `all`        | Every tool the gates allow, except the `audit` tools (the stdio default)                                                                                       |
 
 The `audit` set is opt-in on both transports: name it (`VAMS_MCP_TOOLSETS=consumer,audit`) and the four
 audit tools register. It is not part of `consumer`, `operator`, `admin` or `all`, because a search starts a
@@ -263,6 +263,7 @@ secrets** — just the command:
                 "list_workflow_triggers",
                 "get_workflow_trigger",
                 "list_executions",
+                "get_workflow_queue_status",
                 "get_execution_details",
                 "page_execution_detail_metadata",
                 "page_execution_detail_files",
@@ -274,6 +275,8 @@ secrets** — just the command:
                 "check_subscription",
                 "list_zip_downloads",
                 "get_zip_download",
+                "list_upload_sessions",
+                "get_upload_session",
                 "list_compliance_schemas",
                 "get_compliance_schema",
                 "get_compliance_bindings",
@@ -362,7 +365,7 @@ database's tags together with the global ones, call once per scope and merge.
 Pipelines, workflows, and executions: `list_pipelines`, `get_pipeline`,
 `list_pipeline_templates`, `get_pipeline_template`,
 `get_pipeline_template_tag_schema`, `get_workflow`, `list_workflow_triggers`,
-`get_workflow_trigger`, `list_executions`, `get_execution_details`,
+`get_workflow_trigger`, `list_executions`, `get_workflow_queue_status`, `get_execution_details`,
 `page_execution_detail_metadata`, `page_execution_detail_files`,
 `get_execution_results`, `get_execution_logs`.
 
@@ -392,6 +395,17 @@ CANCELLED), `progress` and, on failure, `errorMessage`. On a deployment without
 zip downloads (no `ZIPDOWNLOADS` feature switch in the vamscli profile, or the
 API's 404) every zip tool returns `error_type` `ZipDownloadDisabledError` with
 "Zip downloads are not available for this deployment".
+
+Upload sessions: `list_upload_sessions`, `get_upload_session`. A session is a resumable upload the
+signed-in user started (`vamscli file upload`, `vamscli sync file push` or the web app). Uploading has no
+tool: the user resumes a session in the CLI (`vamscli upload-session resume`) or the web app.
+`list_upload_sessions` lists only the caller's own sessions, newest first, with `status`, `database_id`
+and `asset_id` filters, paginated like every other list (`NextToken` as `starting_token`); each row carries
+the API's `canResume` / `canAbort`. `get_upload_session` reads one session; with `include_files=True` (and
+optionally `file_state`) it adds `files`, one page of its files with its own `truncated` / `NextToken`.
+An expired session answers an error whose type is `UploadSessionExpiredError`; a deployment without upload
+sessions (no `UPLOADSESSIONS` switch in the vamscli profile, or the API's 404) answers
+`UploadSessionsUnavailableError`.
 
 Audit log search (the opt-in `audit` set): `vams_audit_groups`, `vams_audit_search`,
 `vams_audit_results`, `vams_audit_stop`. `vams_audit_groups` lists the log groups the caller may search,
@@ -496,6 +510,15 @@ paginated read and takes `max_items` / `starting_token`. A workflow may carry
 several triggers of one type, and a trigger absent from a truncated result may
 simply be past the bound. `get_workflow` embeds the same triggers unpaged, so use
 that for a workflow whose trigger set is small.
+
+`set_workflow_trigger` creates or replaces a `fileUpload` or an `uploadSession`
+trigger. An `uploadSession` trigger starts the workflow once when an upload
+session completes, with the files that landed. Besides the `fileUpload` fields
+it takes `fileMatchMode` (`any` or `all`), `outcome` (`any`, `completed` or
+`completedWithSkips`), `assetNamePattern`, `minFiles`, `maxFiles`,
+`minTotalBytes` and `maxTotalBytes`. A save replaces these as a whole, so resend
+the ones to keep. The tool returns the API's `warnings`, which say when an
+enabled `fileUpload` trigger would run the same files twice.
 
 `page_execution_detail_metadata` reads one metadata collection of the detail view
 past the bound `get_execution_details` applies — use it when that response names
@@ -978,6 +1001,11 @@ archive; the job stays listed as CANCELLED. Its DELETE carries the cancel intent
 so it never deletes a job: one that finished after the check is kept and the
 result reads `action: "ended"` with the final `status`. `delete_zip_download` permanently
 removes a finished job and its archive, and any URL already issued stops working.
+
+Upload sessions: `cancel_upload_session`. Not reversible: the parts already uploaded are removed and the
+session cannot be resumed; files already moved into the asset stay. Read `canAbort` with
+`get_upload_session` first. A session already in a final state answers with that state, and an expired one
+answers `EXPIRED`.
 
 API keys: `delete_api_key`, `delete_user_api_key`. Both are permanent and lock
 out every client still presenting the key within about 45 seconds (VAMS briefly
