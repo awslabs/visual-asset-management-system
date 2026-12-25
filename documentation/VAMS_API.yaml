@@ -4844,7 +4844,7 @@ paths:
                                     description: "Optional group id for bulk grouping / abort-by-group, 3-63 characters of letters, numbers, hyphens, and underscores. It becomes a query key on the executions list and the abort-by-group route."
                                 triggerType:
                                     type: string
-                                    enum: [manual, fileUpload]
+                                    enum: [manual, fileUpload, uploadSession]
                                     description: "Trigger type (default manual; set by trigger dispatch otherwise). A system trigger value (System-<Identifier>) is refused with 400: system pipeline runs are launched by VAMS itself, never through this request."
             responses:
                 "200":
@@ -5078,7 +5078,7 @@ paths:
                 description: "Statuses to leave out: one, or a comma-separated list, of NEW, RUNNING, SUCCEEDED, FAILED, ABORTED, TIMED_OUT, SKIPPED. Applied before the page is cut, so a page stays full and NextToken resumes past the excluded rows. An unknown value, or excluding the status the status filter selects, answers 400 with a fixed message. On the asset list an execution is left out only after it passes the listing's read check (one the caller may not read is treated as without the parameter), and at most 200 are left out per page; a page that reaches that limit stops with NextToken and a warning. Omitted, the response is unchanged."
               - in: query
                 name: triggerType
-                description: "Filter by the stored trigger value (Manual, File-Upload, or a system trigger value such as System-Reindex, compared as given); the request spellings manual and fileUpload are accepted too. A system trigger value shows its system runs unless includeSystem=false."
+                description: "Filter by the stored trigger value (Manual, File-Upload, Upload-Session, or a system trigger value such as System-Reindex, compared as given); the request spellings manual and fileUpload are accepted too. A system trigger value shows its system runs unless includeSystem=false."
                 required: false
                 schema:
                     type: string
@@ -5742,7 +5742,7 @@ paths:
                     $ref: '#/components/schemas/id_regex'
               - name: triggerType
                 in: path
-                description: "The trigger's key. Use the bare type (supported value: fileUpload) to address a workflow's first trigger of that type, or '<type>#<triggerId>' to address an additional one. On PUT, a key with a new id creates another trigger of that type."
+                description: "The trigger's key. Use the bare type (supported values: fileUpload, uploadSession) to address a workflow's first trigger of that type, or '<type>#<triggerId>' to address an additional one. On PUT, a key with a new id creates another trigger of that type."
                 required: true
                 schema:
                     type: string
@@ -5808,7 +5808,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                     $ref: '#/components/schemas/id_regex'
               - name: triggerType
                 in: path
-                description: "The trigger's key. Use the bare type (supported value: fileUpload) to address a workflow's first trigger of that type, or '<type>#<triggerId>' to address an additional one. On PUT, a key with a new id creates another trigger of that type."
+                description: "The trigger's key. Use the bare type (supported values: fileUpload, uploadSession) to address a workflow's first trigger of that type, or '<type>#<triggerId>' to address an additional one. On PUT, a key with a new id creates another trigger of that type."
                 required: true
                 schema:
                     type: string
@@ -5858,7 +5858,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                     $ref: '#/components/schemas/id_regex'
               - name: triggerType
                 in: path
-                description: "The trigger's key. Use the bare type (supported value: fileUpload) to address a workflow's first trigger of that type, or '<type>#<triggerId>' to address an additional one. On PUT, a key with a new id creates another trigger of that type."
+                description: "The trigger's key. Use the bare type (supported values: fileUpload, uploadSession) to address a workflow's first trigger of that type, or '<type>#<triggerId>' to address an additional one. On PUT, a key with a new id creates another trigger of that type."
                 required: true
                 schema:
                     type: string
@@ -9467,7 +9467,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                 description: "Statuses to leave out: one, or a comma-separated list, of NEW, RUNNING, SUCCEEDED, FAILED, ABORTED, TIMED_OUT, SKIPPED. Applied before the page is cut, so a page stays full and NextToken resumes past the excluded rows. An unknown value, or excluding the status the status filter selects, answers 400 with a fixed message. On the asset list an execution is left out only after it passes the listing's read check (one the caller may not read is treated as without the parameter), and at most 200 are left out per page; a page that reaches that limit stops with NextToken and a warning. Omitted, the response is unchanged."
               - in: query
                 name: triggerType
-                description: "Filter by the stored trigger value (Manual, File-Upload, or a system trigger value such as System-Reindex, compared as given); the request spellings manual and fileUpload are accepted too. A system trigger value shows its system runs unless includeSystem=false."
+                description: "Filter by the stored trigger value (Manual, File-Upload, Upload-Session, or a system trigger value such as System-Reindex, compared as given); the request spellings manual and fileUpload are accepted too. A system trigger value shows its system runs unless includeSystem=false."
                 required: false
                 schema:
                     type: string
@@ -9590,7 +9590,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         stop. A group abort carries the group id and a per-member result for every member
                         the caller is authorized on, skippedInaccessibleCount when members were withheld
                         for access, and moreRemaining when active members remain beyond the request's
-                        cap of 200 — re-invoke to continue. If a member's sub-process abort is
+                        cap of 200 or its time budget of about 18 seconds — re-invoke to continue. If a member's sub-process abort is
                         incomplete, the group response also carries a top-level warnings array,
                         each entry prefixed with that member's execution id (issue #445), and a
                         top-level notAbortable array when a member registered a sub-process of a type
@@ -17475,7 +17475,7 @@ components:
                     description: "Empty while the execution is still running. For a SKIPPED record, the first refused launch."
                 triggerType:
                     type: string
-                    description: "Stored trigger value: Manual, File-Upload, or a system trigger value (System-<Identifier>, chosen by the feature) on a run VAMS launched for a system feature. A system run cannot be re-run."
+                    description: "Stored trigger value: Manual, File-Upload, Upload-Session, or a system trigger value (System-<Identifier>, chosen by the feature) on a run VAMS launched for a system feature. A system run cannot be re-run."
                 triggeredByUserId:
                     type: string
                 executionGroupId:
@@ -18993,6 +18993,21 @@ components:
                     type: boolean
                     default: false
                     description: "Whether a file written by ANOTHER workflow's execution may fire this workflow's triggers, for example generating a preview or metadata from a conversion pipeline's output. A file whose recorded provenance names this workflow never re-triggers it, whatever this is set to, so a workflow does not loop directly on output attributed to itself. That check is narrower than it reads: it compares a file only against the workflow recorded as writing it, never against the chain of runs that led to it, and there is no depth limit and no cycle detection - two workflows that each enable chaining and each write a file the other accepts trigger one another indefinitely. It also depends on what the file records: a workflow-written file whose provenance does not name the workflow that produced it counts as another workflow's output, so a workflow with chaining enabled can fire on a file it wrote itself. Keeping a chain finite is an authoring responsibility. A chained file must still match the trigger's input-file filters. Defaults to false."
+                launchRate:
+                    type: object
+                    description: "Caps on how many runs a fileUpload trigger starts for this workflow each (UTC) minute. A launch over a cap is deferred with a growing, jittered delay (15 s doubling to 900 s) at most 10 times and then moved to the file-upload dispatch dead-letter queue with the reason launchRateDeferLimit; a redrive gives each such launch a fresh budget of deferrals, so one redrive launches the backlog subject only to the caps. Absent, null or a 0 field is unlimited. Manual executions are not limited. A cap counts launches per calendar minute, so a rolling 60 seconds around a minute boundary can see up to twice the cap."
+                    properties:
+                        perAssetPerMinute:
+                            type: integer
+                            minimum: 0
+                            maximum: 6000
+                            description: "Most launches per minute for one asset (0 or absent: unlimited)."
+                        perWorkflowPerMinute:
+                            type: integer
+                            minimum: 0
+                            maximum: 6000
+                            description: "Most launches per minute for the whole workflow (0 or absent: unlimited)."
+                    additionalProperties: false
                 defaultOutputFileBaseExecutionPathExtension:
                     type: string
                     maxLength: 1024
@@ -19226,6 +19241,7 @@ components:
                     description: "The plain trigger type, for grouping and display, without any id suffix."
                     enum:
                         - fileUpload
+                        - uploadSession
                 triggerId:
                     type: string
                     description: "Distinguishes several triggers of one type. Empty for a workflow's first trigger of a type."
@@ -19240,6 +19256,42 @@ components:
                             description: "Maps each included pipeline to the template used when the trigger auto-launches, keyed by the composite '<pipelineDatabaseId>:<pipelineId>'."
                             additionalProperties:
                                 $ref: "#/components/schemas/id_regex"
+                        excludeAssetCapabilities:
+                            type: array
+                            description: "Capability ids that keep this trigger from firing: an upload to an asset that holds any of them launches nothing and writes no skipped-execution record. Absent or empty: the trigger fires as it always did. A manual run is not affected."
+                            maxItems: 16
+                            uniqueItems: true
+                            items:
+                                type: string
+                                pattern: '^[a-z][a-zA-Z0-9]{2,63}$'
+                        fileMatchMode:
+                            type: string
+                            description: "uploadSession triggers only: 'any' fires when at least one landed file passes inputFileFilters and launches with the files that pass; 'all' fires only when every landed file passes."
+                            enum:
+                                - any
+                                - all
+                        outcome:
+                            type: string
+                            description: "uploadSession triggers only: the session outcomes that fire the trigger. A session that ends with errors never fires it."
+                            enum:
+                                - any
+                                - completed
+                                - completedWithSkips
+                        assetNamePattern:
+                            type: string
+                            description: "uploadSession triggers only: the asset name the session uploaded to, with the wildcards * and ?."
+                        minFiles:
+                            type: integer
+                            minimum: 0
+                        maxFiles:
+                            type: integer
+                            minimum: 0
+                        minTotalBytes:
+                            type: integer
+                            minimum: 0
+                        maxTotalBytes:
+                            type: integer
+                            minimum: 0
                 enabled:
                     type: boolean
                     description: "Whether the trigger is enabled."
@@ -19266,6 +19318,47 @@ components:
                     description: "Maps each included pipeline to the template used when the trigger auto-launches, keyed by the composite '<pipelineDatabaseId>:<pipelineId>'."
                     additionalProperties:
                         $ref: "#/components/schemas/id_regex"
+                excludeAssetCapabilities:
+                    type: array
+                    description: "Capability ids that keep this trigger from firing for an asset that holds any of them (at most 16, no repeats). Omit the field to keep the stored list on a replace; send an empty list to clear it. Refused with 400 on a system workflow's trigger, which the deployment owns."
+                    maxItems: 16
+                    uniqueItems: true
+                    items:
+                        type: string
+                        pattern: '^[a-z][a-zA-Z0-9]{2,63}$'
+                fileMatchMode:
+                    type: string
+                    description: "uploadSession triggers only. 'any' (default) fires when at least one landed file passes inputFileFilters and launches with the files that pass; 'all' fires only when every landed file passes and launches with all of them."
+                    enum:
+                        - any
+                        - all
+                outcome:
+                    type: string
+                    description: "uploadSession triggers only. 'any' (default), 'completed' (no file was skipped) or 'completedWithSkips'. A session that ends with errors never fires the trigger."
+                    enum:
+                        - any
+                        - completed
+                        - completedWithSkips
+                assetNamePattern:
+                    type: string
+                    maxLength: 256
+                    description: "uploadSession triggers only. The asset name the session uploaded to, with the wildcards * and ? (case-insensitive). Omitted: every asset."
+                minFiles:
+                    type: integer
+                    minimum: 0
+                    description: "uploadSession triggers only. Lower bound on the files that landed in the session."
+                maxFiles:
+                    type: integer
+                    minimum: 0
+                    description: "uploadSession triggers only. Upper bound on the files that landed in the session."
+                minTotalBytes:
+                    type: integer
+                    minimum: 0
+                    description: "uploadSession triggers only. Lower bound on the total size of the landed files."
+                maxTotalBytes:
+                    type: integer
+                    minimum: 0
+                    description: "uploadSession triggers only. Upper bound on the total size of the landed files."
                 enabled:
                     type: boolean
         # Role API Request/Response Schemas
@@ -20172,6 +20265,20 @@ components:
                     description: "Advisory per-state counters (uploaded, done, failed, skipped files); the finaliser reconciles them by counting file items."
                 canResume: {type: boolean, description: "Advisory: the caller may continue the session."}
                 canAbort: {type: boolean, description: "Advisory: the caller may cancel the session."}
+                filesNotLaunchedByTriggers:
+                    type: object
+                    description: "Only on GET /uploads/sessions/{uploadId}, and only when an uploadSession workflow trigger did not launch some of the landed files: one trigger starts at most 100 runs for one session. totalFiles counts every such file; workflows names the workflows the caller may read (the workflow's GET route and GET on the workflow); otherWorkflows counts the rest, without naming them. Not on the session list."
+                    properties:
+                        totalFiles: {type: integer}
+                        workflows:
+                            type: array
+                            items:
+                                type: object
+                                properties:
+                                    databaseId: {type: string}
+                                    workflowId: {type: string}
+                                    filesNotLaunched: {type: integer}
+                        otherWorkflows: {type: integer}
         uploadSessionListResponse:
             type: object
             properties:

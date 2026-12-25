@@ -8,6 +8,7 @@ import {
     draftKey,
     draftToTrigger,
     emptyDraft,
+    excludeCapabilitiesProblem,
     validateDraft,
     withCurrentPipelineTemplates,
 } from "./triggerDraft";
@@ -32,7 +33,40 @@ describe("draftFrom", () => {
             allow: [],
             exclude: [],
             defaultTemplateIds: {},
+            excludeAssetCapabilities: [],
         });
+    });
+
+    it("carries the stored excluded capabilities into the form and back out", () => {
+        const draft = draftFrom({
+            triggerType: "fileUpload",
+            excludeAssetCapabilities: ["testCapA", "testCapB"],
+        });
+        expect(draft.excludeAssetCapabilities).toEqual(["testCapA", "testCapB"]);
+        expect(draftToTrigger(draft).excludeAssetCapabilities).toEqual(["testCapA", "testCapB"]);
+    });
+
+    it("sends an emptied list so a save clears the stored one", () => {
+        expect(draftToTrigger(emptyDraft("fileUpload")).excludeAssetCapabilities).toEqual([]);
+    });
+});
+
+describe("excludeCapabilitiesProblem", () => {
+    const withIds = (ids: string[]) => ({
+        ...emptyDraft("fileUpload"),
+        excludeAssetCapabilities: ids,
+    });
+
+    it("accepts valid ids and an empty list", () => {
+        expect(excludeCapabilitiesProblem(withIds([]))).toBe("");
+        expect(excludeCapabilitiesProblem(withIds(["testCapA", "testCapB"]))).toBe("");
+    });
+
+    it("names a malformed id, a repeat and an over-long list", () => {
+        expect(excludeCapabilitiesProblem(withIds(["Bad-id"]))).toMatch(/lower-case letter/);
+        expect(excludeCapabilitiesProblem(withIds(["testCapA", "testCapA"]))).toMatch(/twice/);
+        const many = Array.from({ length: 17 }, (_, i) => `testCap${String.fromCharCode(97 + i)}`);
+        expect(excludeCapabilitiesProblem(withIds(many))).toMatch(/At most 16/);
     });
 });
 
@@ -69,6 +103,7 @@ describe("draftToTrigger", () => {
             enabled: true,
             inputFileFilters: { allow: ["*.glb"], exclude: [] },
             defaultTemplateIds: { "db1:p1": "t1" },
+            excludeAssetCapabilities: [],
         });
     });
 });

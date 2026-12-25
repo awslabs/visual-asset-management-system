@@ -24,7 +24,7 @@ logger = safeLogger()
 # (common.workflows.systemPipelines.is_system_trigger: a fixed prefix plus a safe identifier), set only
 # by a marked system-pipeline cross-call; the public execute request accepts EXECUTE_TRIGGER_TYPES below,
 # which does not include them.
-TRIGGER_TYPES = ("Manual", "File-Upload")
+TRIGGER_TYPES = ("Manual", "File-Upload", "Upload-Session")
 
 
 class WorkflowExecutionRecord(BaseModel, extra='ignore', allow_population_by_field_name=True):
@@ -67,6 +67,14 @@ class WorkflowExecutionRecord(BaseModel, extra='ignore', allow_population_by_fie
     # Copied from the launched workflow's isSystem at launch. A row written before the flag existed
     # has no attribute and reads as a user run; the execution lists hide system runs by default.
     isSystem: Optional[bool] = False
+    # Workflow execution queue: when the run was queued and when it started (the QUEUED -> RUNNING move), its
+    # lane and queued-row key, and an abort recorded while the queue was starting it. Absent on a run that
+    # never waited.
+    queuedAt: Optional[str] = ""
+    runStartDate: Optional[str] = ""
+    queueLane: Optional[str] = ""
+    queueKey: Optional[str] = ""
+    abortRequested: Optional[bool] = False
     # Skip-record attributes, present only on the SKIPPED row of a fileUpload trigger launch a
     # concurrency restriction refused (one row per blocking run and lock key; see
     # common.workflows.executionRecords.build_skip_record_update). Rows written before skip records
@@ -373,13 +381,13 @@ class WorkflowExecutionConfigurationRecord(
 
 # Trigger types on the execute request. The storage layer records the canonical stored values
 # "Manual"/"File-Upload" (TRIGGER_TYPES above); the request accepts the lowercase forms and the
-# handler maps them (TRIGGER_TYPE_TO_STORED). "fileUpload" is set by the upload trigger dispatcher,
+# handler maps them (TRIGGER_TYPE_TO_STORED). "fileUpload" and "uploadSession" are set by the trigger dispatcher,
 # which invokes the execute handler directly as SYSTEM_USER; the handler refuses it on any other
 # request (400). The system trigger values are deliberately absent: a request naming one is refused
 # here, whoever sends it. The workflow trigger KIND set (models.workflows.TRIGGER_TYPES) is a separate
 # vocabulary.
-EXECUTE_TRIGGER_TYPES = ("manual", "fileUpload")
-TRIGGER_TYPE_TO_STORED = {"manual": "Manual", "fileUpload": "File-Upload"}
+EXECUTE_TRIGGER_TYPES = ("manual", "fileUpload", "uploadSession")
+TRIGGER_TYPE_TO_STORED = {"manual": "Manual", "fileUpload": "File-Upload", "uploadSession": "Upload-Session"}
 
 # Upper bound on the input-file selection per execute request. Bounds the per-request S3 existence
 # checks + metadata-service fan-out; matches the asset-upload request's MAX_FILES_PER_UPLOAD_REQUEST.
@@ -677,8 +685,9 @@ class ListExecutionsRequestModel(BaseModel, extra='ignore'):
 
 
 # Every main-row executionStatus a list can return, in display order. SKIPPED is the record of
-# file-upload trigger launches a concurrency restriction refused.
-EXECUTION_LIST_STATUSES = ("NEW", "RUNNING", "SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", "SKIPPED")
+# file-upload trigger launches a concurrency restriction refused. QUEUED is a run waiting for a slot of the
+# workflow execution queue (app.workflows.executionQueue); it is not terminal.
+EXECUTION_LIST_STATUSES = ("NEW", "QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", "SKIPPED")
 EXCLUDE_STATUS_UNKNOWN_MESSAGE = (
     "excludeStatus must be one status, or a comma-separated list of statuses, from: "
     + ", ".join(EXECUTION_LIST_STATUSES) + ".")

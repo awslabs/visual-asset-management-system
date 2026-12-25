@@ -21,6 +21,7 @@ import {
     draftKey,
     draftToTrigger,
     emptyDraft,
+    excludeCapabilitiesProblem,
     typeLabel,
     validateDraft,
     withCurrentPipelineTemplates,
@@ -223,7 +224,7 @@ const TriggersEditor: React.FC<TriggersEditorProps> = ({
     const handleSave = () => {
         if (!draft || !workflowId) return;
         const { triggerIdInvalid, keyCollides } = validateDraft(draft, existingKeys);
-        if (triggerIdInvalid || keyCollides) return;
+        if (triggerIdInvalid || keyCollides || excludeCapabilitiesProblem(draft)) return;
         setSaveError(null);
         const key = draftKey(draft);
         const stored = systemLocked
@@ -239,6 +240,9 @@ const TriggersEditor: React.FC<TriggersEditorProps> = ({
                     enabled: draft.enabled,
                     inputFileFilters: stored.inputFileFilters || { allow: [], exclude: [] },
                     defaultTemplateIds: stored.defaultTemplateIds || {},
+                    ...(stored.excludeAssetCapabilities
+                        ? { excludeAssetCapabilities: stored.excludeAssetCapabilities }
+                        : {}),
                 },
             });
             return;

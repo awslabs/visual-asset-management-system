@@ -137,6 +137,9 @@ _SYSTEM_CONFIG_KEYS = (
     "defaultOutputFileBaseExecutionPathExtension",
 )
 
+# Keys only a workflow systemConfig may carry; a pipeline systemConfig refuses them.
+WORKFLOW_ONLY_SYSTEM_CONFIG_KEYS = ("launchRate",)
+
 # Every key an executionConfig block may carry: the common scalars plus the four per-execution-type
 # resource sub-blocks (see pipelineRecords.build_pipeline_execution_config).
 _EXECUTION_CONFIG_KEYS = (
@@ -385,7 +388,7 @@ def _validate_system_config_booleans(system_config, context="systemConfig"):
             raise ValueError(f"{context}.{key} must be a boolean")
 
 
-def validate_system_config_keys(system_config, context="systemConfig"):
+def validate_system_config_keys(system_config, context="systemConfig", extra_keys=()):
     """Reject a top-level systemConfig key outside the documented set, and bound the block's
     serialized size. Shared by the pipeline and workflow system-config validation, which accept the
     same key set. No-op for a non-dict (the shape validator reports the type)."""
@@ -393,9 +396,9 @@ def validate_system_config_keys(system_config, context="systemConfig"):
     if not isinstance(system_config, dict):
         return
     for key in system_config:
-        if key not in _SYSTEM_CONFIG_KEYS:
+        if key not in _SYSTEM_CONFIG_KEYS and key not in extra_keys:
             raise ValueError(
-                f"{context} has unknown key '{key}'; allowed: {', '.join(_SYSTEM_CONFIG_KEYS)}")
+                f"{context} has unknown key '{key}'; allowed: {', '.join(_SYSTEM_CONFIG_KEYS + tuple(extra_keys))}")
 
 
 def _validate_pipeline_system_config(system_config):

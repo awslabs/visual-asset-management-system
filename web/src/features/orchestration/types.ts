@@ -121,6 +121,8 @@ export interface WorkflowSystemConfig {
     metadataInputs?: Record<string, boolean>;
     inputFileFilters?: { allow?: string[]; exclude?: string[] };
     concurrencyRestriction?: ConcurrencyRestriction;
+    /** Caps on trigger launches per minute; an absent or 0 field is unlimited. */
+    launchRate?: { perAssetPerMinute?: number; perWorkflowPerMinute?: number };
     outputTarget?: { locationType?: OutputLocationType; allowOverride?: boolean };
     // Whether a file written by ANOTHER workflow may fire this workflow's triggers. A workflow never
     // fires on output it wrote itself, whatever this is set to, so an A->A loop cannot be enabled.
@@ -186,6 +188,12 @@ export interface WorkflowTrigger {
     enabled?: boolean;
     inputFileFilters?: { allow?: string[]; exclude?: string[] };
     defaultTemplateIds?: Record<string, string>;
+    /**
+     * Capability ids that keep the trigger from firing for an asset that holds one of them. Absent or
+     * empty: it fires as before. The API keeps the stored list when a save omits it and clears it when a
+     * save sends an empty list.
+     */
+    excludeAssetCapabilities?: string[];
 }
 
 /** A trigger's plain type, falling back to splitting the key for a row that does not report it. */

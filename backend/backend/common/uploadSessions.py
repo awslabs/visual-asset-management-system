@@ -457,6 +457,37 @@ def effective_status(head: dict, now: Optional[int] = None) -> str:
     return status
 
 
+# The map on a session head that holds the uploadSession trigger launch claims (common/workflows/uploadSessionTrigger.py)
+# and, under keys ending with TRIGGER_OVERFLOW_SUFFIX, the record of files a trigger did not launch because one trigger
+# starts at most a bounded number of runs for one session.
+TRIGGER_LAUNCHES_ATTRIBUTE = "triggerLaunches"
+TRIGGER_OVERFLOW_SUFFIX = "-overflow"
+# The overflow records one session view reads. A session holds one per trigger that hit the bound, so a deployment
+# with this many uploadSession triggers on one asset is far beyond any real one; the rest are counted, not named.
+MAX_TRIGGER_GAP_RECORDS = 50
+
+
+def trigger_gaps(head: dict) -> List[dict]:
+    """The files the uploadSession triggers did not launch for this session, one entry per trigger that hit its launch
+    bound: ``{"workflowDatabaseId", "workflowId", "filesNotLaunched"}`` (the ids are "" on a record written before
+    they were stored). Entries without a positive count are left out. Read from the head only (no table read)."""
+    claims = head.get(TRIGGER_LAUNCHES_ATTRIBUTE) or {}
+    gaps = []
+    if not isinstance(claims, dict):
+        return gaps
+    for key in sorted(claims):
+        record = claims[key]
+        if not (isinstance(key, str) and key.endswith(TRIGGER_OVERFLOW_SUFFIX) and isinstance(record, dict)):
+            continue
+        files = to_int(record.get("filesNotLaunched"))
+        if files <= 0:
+            continue
+        gaps.append({"workflowDatabaseId": str(record.get("workflowDatabaseId") or ""),
+                     "workflowId": str(record.get("workflowId") or ""),
+                     "filesNotLaunched": files})
+    return gaps
+
+
 def head_view(head: dict, now: Optional[int] = None) -> dict:
     """The API view of a head. The S3 upload ids live on file items and are never returned."""
     view = {

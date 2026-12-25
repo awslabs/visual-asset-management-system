@@ -21,6 +21,9 @@ at most twice (`common/workflows/executeWorkflowInvoke.py`), so the upload's wor
 
 import json
 import os
+import random
+import re
+from datetime import datetime, timezone
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -34,12 +37,17 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY,
 )
 from common.batchItemFailures import batch_item_identifier, with_batch_item_failures
-from common.fileAttribution import RegistrationUnavailableError, attribute_object, binding_of
+from common.fileAttribution import RegistrationUnavailableError, attribute_object, binding_of, read_asset_row
 from common.indexerEvents import stamped_bucket_id
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
 from common.workflows import triggerMatching as tm
 from common.workflows import executionLocks as el
 from common.workflows import executeWorkflowInvoke as ewi
+from common.workflows import dispatchMetrics as dm
+from common.workflows import launchThrottle as lt
+from common.workflows import uploadSessionTrigger as ust
+from common import uploadSessions as us
+from common import uploadSessionEvents as use
 from common.s3 import region_routing_s3_client
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler
@@ -59,6 +67,7 @@ dynamodb = boto3.resource("dynamodb", config=retry_config)
 s3_client = region_routing_s3_client()
 lambda_client = boto3.client("lambda", config=invoke_config)
 logger = safeLogger(service_name="WorkflowTriggerDispatch")
+sqs_client = boto3.client("sqs", config=retry_config)
 
 TRIGGER_TYPE_FILE_UPLOAD = "fileUpload"
 
@@ -83,6 +92,29 @@ workflow_storage_table_v2 = dynamodb.Table(workflow_storage_table_v2_name)
 # the same workflow, so the record is read once per workflow rather than per object. Holds {} for a
 # workflow with no row and None for a row that could not be read.
 _workflow_row_cache = {}
+
+# Per-invocation counts of the dispatcher's decisions, published as one embedded-metric line at the end of
+# each invocation (common/workflows/dispatchMetrics.py). Cleared with the row memo.
+_counters = dm.DispatchCounters()
+
+# A deferred launch is re-sent to this queue (and, past its last defer, to the dead-letter queue). Both URLs
+# are set by the CDK builder; without them a launch over a rate limit cannot wait, and is launched.
+_dispatch_queue_url = os.environ.get("WORKFLOW_TRIGGER_DISPATCH_QUEUE_URL", "")
+_dispatch_dlq_url = os.environ.get("WORKFLOW_TRIGGER_DISPATCH_DLQ_URL", "")
+DEFERRED_LAUNCH_KEY = "vamsDeferredLaunch"
+DEFERRED_LAUNCH_VERSION = 1
+
+_launch_rate_limiter = None
+
+
+def _limiter():
+    """The launch rate limiter, built on first use: a workflow with no `launchRate` never needs the
+    counter table, so a deployment (or a test) without it is untouched."""
+    global _launch_rate_limiter
+    if _launch_rate_limiter is None:
+        table_name = get_table_name(ResourceKeys.WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE)
+        _launch_rate_limiter = lt.LaunchRateLimiter(dynamodb.Table(table_name))
+    return _launch_rate_limiter
 
 # The standing rule publishes under "<prefix>.trigger.fileUpload" from this account. An EventBridge
 # envelope in the buffer that names another source or account is not one the rule delivered and is
@@ -145,8 +177,9 @@ def _should_skip_key(s3_key):
     return False
 
 
-def _list_fileupload_triggers():
-    """All fileUpload trigger rows via TriggersByBaseTypeGSI. Paginated to exhaustion.
+def _list_fileupload_triggers(base_type=TRIGGER_TYPE_FILE_UPLOAD):
+    """All trigger rows of one base type (fileUpload unless named) via TriggersByBaseTypeGSI. Paginated to
+    exhaustion.
 
     The index partitions on `triggerBaseType`, which always holds the BARE type, because a workflow may
     carry several fileUpload triggers whose sort keys are suffixed ("fileUpload#7f3a91"). Keying the
@@ -155,7 +188,7 @@ def _list_fileupload_triggers():
     rows = []
     kwargs = {
         "IndexName": "TriggersByBaseTypeGSI",
-        "KeyConditionExpression": Key("triggerBaseType").eq(TRIGGER_TYPE_FILE_UPLOAD),
+        "KeyConditionExpression": Key("triggerBaseType").eq(base_type),
     }
     resp = workflow_triggers_table.query(**kwargs)
     while True:
@@ -177,8 +210,10 @@ def _head_object_metadata(bucket_name, s3_key, version_id=""):
 
 
 def _resolve_asset_relative_key(bucket_name, s3_key, version_id="", binding=None, registration_bucket_id=""):
-    """Resolve (databaseId, assetId, assetRelativeKey, changeSource, changeWorkflowId) for an uploaded
-    S3 object, or None when no asset holds it.
+    """Resolve (databaseId, assetId, assetRelativeKey, changeSource, changeWorkflowId, assetCapabilities)
+    for an uploaded S3 object, or None when no asset holds it. `assetCapabilities` is the owning asset
+    row's capability ids (None when not a list); a trigger's `excludeAssetCapabilities` is matched
+    against it.
 
     The asset is the one whose stored location contains the key in this bucket
     (`common.fileAttribution`): the event's `vamsBinding` from bucket sync, accepted only when its
@@ -210,8 +245,12 @@ def _resolve_asset_relative_key(bucket_name, s3_key, version_id="", binding=None
     # workflow may re-fire on it. It comes from the pinned version's head_object above.
     change_source = metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY, "") or ""
     change_workflow_id = metadata.get(VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY, "") or ""
+    # The owning asset's capability ids, from the row attribution already read (no extra read). None when
+    # the row is absent or the attribute is not a list, which the matcher reads as "not excluded".
+    capabilities = (attribution.asset_row or {}).get("assetCapabilities")
+    capabilities = [c for c in capabilities if isinstance(c, str)] if isinstance(capabilities, list) else None
     return (attribution.database_id, attribution.asset_id, attribution.relative_path,
-            change_source, change_workflow_id)
+            change_source, change_workflow_id, capabilities)
 
 
 def _workflow_row(workflow_database_id, workflow_id):
@@ -283,13 +322,23 @@ def _lock_conflict_message(inner):
     return message if isinstance(message, str) and message in known else ""
 
 
-def _invoke_execute(workflow_database_id, workflow_id, body):
+def _invoke_execute(workflow_database_id, workflow_id, body, defer_count=0, outcome=None, extra=None,
+                    defer_on_lock=False):
     """Invoke executeWorkflowV2 as SYSTEM_USER for one fired trigger. Returns True on a 200 launch.
     Best-effort: logs and returns False on any error (one workflow must not break the others); a
     connection that failed before delivery is sent again first (at most twice).
 
     A launch refused by the workflow's concurrency restriction (a run already holds the asset, file or
-    file version) is the restriction working, not a failure, so it is logged at INFO with the reason."""
+    file version) is the restriction working, not a failure, so it is logged at INFO with the reason.
+
+    An upload session launch passes `extra` (its session and claim, merged into a deferred descriptor),
+    `defer_on_lock` (a lock refusal is sent back to the queue for a bounded number of delayed retries instead
+    of dropped: no later upload will fire the trigger again) and `outcome`, a dict that receives
+    `deferred: True` when the launch now sits in the queue. `outcome` also receives `unknown: True` when the
+    call may have started the execution (a timeout or error before an answer, no answer body, a 5xx), so the
+    caller keeps the claim, and `deadLettered: True` when a permanent refusal (a 4xx but 429) was moved to the
+    dead-letter queue with its reason (session launches only)."""
+    trigger_label = _trigger_label(body)
     try:
         invoke_event = {
             "requestContext": {
@@ -308,29 +357,136 @@ def _invoke_execute(workflow_database_id, workflow_id, body):
             lambda_client, execute_workflow_v2_function, json.dumps(invoke_event).encode("utf-8"), logger)
         payload = response.get("Payload")
         if not payload:
+            _counters.add(dm.LAUNCHES_FAILED)
+            if outcome is not None:
+                outcome["unknown"] = True
             return False
         inner = json.loads(payload.read().decode("utf-8"))
         status_code = inner.get("statusCode", 500)
         if status_code == 200:
-            logger.info(f"fileUpload trigger launched workflow {workflow_database_id}:{workflow_id}")
+            logger.info(f"{trigger_label} trigger launched workflow {workflow_database_id}:{workflow_id}")
+            _counters.add(dm.LAUNCHES_STARTED)
             return True
+        if status_code == 429 and _is_queue_full(inner):
+            # The workflow execution queue is full: the launch is sent back to the dispatch queue with a
+            # delay, as a launch over its rate limit is, so an upload burst is not lost.
+            if _defer_launch(workflow_database_id, workflow_id, body, defer_count, QUEUE_FULL_DEFER_REASON,
+                             dm.LAUNCHES_QUEUE_FULL_DEFERRED, extra=extra) and outcome is not None:
+                outcome["deferred"] = True
+            return False
         conflict = _lock_conflict_message(inner)
+        if conflict and defer_on_lock:
+            logger.info(f"Launch of workflow {workflow_database_id}:{workflow_id} refused: {conflict}; "
+                        "it is retried later")
+            if _defer_launch(workflow_database_id, workflow_id, body, defer_count, LOCK_DEFER_LIMIT_REASON,
+                             dm.LAUNCHES_LOCK_DEFERRED, extra=extra) and outcome is not None:
+                outcome["deferred"] = True
+            return False
         if conflict:
             logger.info(
-                f"fileUpload trigger for workflow {workflow_database_id}:{workflow_id} skipped: "
+                f"{trigger_label} trigger for workflow {workflow_database_id}:{workflow_id} skipped: "
                 f"{conflict}")
+            _counters.add(dm.LAUNCHES_LOCK_REFUSED)
             return False
         # A 409 is a launch refused because the workflow's state machine could not be brought up to
         # date (or no longer exists). executeWorkflow records a redeploy refusal as a SKIPPED
         # execution carrying the reason when it can, so it shows in the executions lists; the next
         # upload retries the redeploy.
+        refusal = _refusal_text(inner)
         logger.warning(
-            f"fileUpload trigger for workflow {workflow_database_id}:{workflow_id} returned "
+            f"{trigger_label} trigger for workflow {workflow_database_id}:{workflow_id} returned "
             f"status {status_code}" + (" (a skipped execution is recorded when possible)"
-                                       if status_code == 409 else ""))
+                                       if status_code == 409 else "")
+            + (f": {refusal}" if refusal else ""))
+        if outcome is not None:
+            if 400 <= status_code < 500 and status_code != 429 and defer_on_lock:
+                # A refusal that no retry changes (disabled workflow, invalid input, no permission): the
+                # execute handler started nothing. It goes to the dead-letter queue with a readable reason
+                # instead of being retried until the message itself is dead-lettered unexplained.
+                if _dead_letter_refusal(workflow_database_id, workflow_id, body, defer_count, inner, extra):
+                    outcome["deadLettered"] = True
+                    return False
+            elif status_code >= 500:
+                outcome["unknown"] = True
+        _counters.add(dm.LAUNCHES_FAILED)
         return False
     except Exception as e:
-        logger.exception(f"Error launching fileUpload trigger workflow {workflow_id}: {e}")
+        logger.exception(f"Error launching {trigger_label} trigger workflow {workflow_id}: {e}")
+        _counters.add(dm.LAUNCHES_FAILED)
+        if outcome is not None:
+            # A timeout or a connection that broke after delivery may follow an execution that started.
+            outcome["unknown"] = True
+        return False
+
+
+_REFUSAL_TEXT_LIMIT = 512
+_REFUSAL_URL = re.compile(r"https?://\S+")
+_REFUSAL_QUOTED_ID = re.compile(r"'[^'\s]*[:/][^'\s]*'")
+
+
+def _trigger_label(body):
+    """The trigger type a launch body carries (fileUpload when it names none), for the launch log lines."""
+    trigger_type = body.get("triggerType") if isinstance(body, dict) else None
+    return trigger_type if isinstance(trigger_type, str) and trigger_type.isalnum() else TRIGGER_TYPE_FILE_UPLOAD
+
+
+def _flatten_refusal(value, parts, depth=0):
+    """Collect the readable strings of a refusal body value (a string, a list, or a dict of those)."""
+    if depth > 3 or len(parts) >= 20:
+        return
+    if isinstance(value, str):
+        if value.strip():
+            parts.append(value.strip())
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _flatten_refusal(item, parts, depth + 1)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _flatten_refusal(item, parts, depth + 1)
+
+
+def _refusal_text(inner):
+    """The execute handler's refusal message, bounded, or '' when it has none. It reads the fields the API
+    returns to a user (`message`, then `error`, then `errors`), whether each is a string or a structured
+    value (a validation refusal carries a dict of error lists). URLs and quoted `a:b` or `a/b` identifiers
+    are masked so a log line or descriptor carries no key or id."""
+    try:
+        body = json.loads(inner.get("body") or "{}")
+    except (TypeError, ValueError, AttributeError):
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    parts = []
+    for field in ("message", "error", "errors"):
+        _flatten_refusal(body.get(field), parts)
+        if parts:
+            break
+    text = "; ".join(parts)
+    text = _REFUSAL_URL.sub("<url>", text)
+    text = _REFUSAL_QUOTED_ID.sub("'<id>'", text)
+    return text[:_REFUSAL_TEXT_LIMIT]
+
+
+def _dead_letter_refusal(workflow_database_id, workflow_id, body, defer_count, inner, extra):
+    """Move a launch the execute handler refused for good to the dead-letter queue. The reason `launchRefused`
+    is the message attribute; the handler's own message and status are in the descriptor (`refusalMessage`,
+    `refusalStatus`), so an operator reads why without a log search. Returns whether it was sent."""
+    try:
+        if not _dispatch_dlq_url:
+            raise RuntimeError("no dead-letter queue URL")
+        details = dict(extra or {})
+        details["refusalStatus"] = int(inner.get("statusCode", 0))
+        details["refusalMessage"] = _refusal_text(inner)
+        _send_deferred_launch(_dispatch_dlq_url, workflow_database_id, workflow_id, body, defer_count,
+                              reason=LAUNCH_REFUSED_REASON, extra=details)
+        _counters.add(dm.LAUNCHES_REFUSED_DEAD_LETTERED)
+        logger.warning(f"Launch of workflow {workflow_database_id}:{workflow_id} was refused "
+                       f"(status {details['refusalStatus']}"
+                       + (f": {details['refusalMessage']}" if details["refusalMessage"] else "")
+                       + ") and moved to the dead-letter queue")
+        return True
+    except Exception as e:
+        logger.error(f"Could not dead-letter a refused launch of workflow {workflow_database_id}:{workflow_id}: {e}")
         return False
 
 
@@ -347,20 +503,211 @@ def _dispatch_uploaded_file(bucket_name, s3_key, trigger_rows, version_id="", bi
     return _launch_matching_triggers(trigger_rows, resolved, version_id)
 
 
+def _send_deferred_launch(queue_url, workflow_database_id, workflow_id, body, defer_count, delay_seconds=0,
+                          reason="", extra=None):
+    """Send one launch descriptor to the dispatch queue (delayed) or its dead-letter queue (with a reason).
+    `extra` is merged into the descriptor (an upload session launch names its session and claim there)."""
+    descriptor = {
+        "version": DEFERRED_LAUNCH_VERSION,
+        "workflowDatabaseId": workflow_database_id,
+        "workflowId": workflow_id,
+        "body": body,
+        "deferCount": defer_count,
+        "sentAt": datetime.now(timezone.utc).isoformat(),
+    }
+    if reason:
+        descriptor["reason"] = reason
+    if extra:
+        descriptor.update(extra)
+    kwargs = {"QueueUrl": queue_url, "MessageBody": json.dumps({DEFERRED_LAUNCH_KEY: descriptor})}
+    if delay_seconds:
+        kwargs["DelaySeconds"] = int(delay_seconds)
+    if reason:
+        kwargs["MessageAttributes"] = {"reason": {"DataType": "String", "StringValue": reason}}
+    sqs_client.send_message(**kwargs)
+
+
+# The dead-letter reason of an upload session launch the workflow's concurrency restriction refused through every
+# deferral. A redrive brings it back with a full budget, as it does for a rate-limited launch.
+LOCK_DEFER_LIMIT_REASON = "lockConflictDeferLimit"
+# The dead-letter reason of an upload session launch the execute handler refused for good (a 4xx that is not a lock
+# conflict or a full queue). The descriptor carries the handler's message and status.
+LAUNCH_REFUSED_REASON = "launchRefused"
+QUEUE_FULL_MESSAGE = "The workflow execution queue is full. Try again later."
+QUEUE_FULL_DEFER_REASON = "The workflow execution queue stayed full through every deferral."
+
+
+def _is_queue_full(inner):
+    """Whether an execute answer is the execution queue's 429 (a system-slot wait is a 429 too)."""
+    try:
+        return json.loads(inner.get("body") or "{}").get("message") == QUEUE_FULL_MESSAGE
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def _defer_launch(workflow_database_id, workflow_id, body, defer_count, dead_letter_reason, counter, extra=None):
+    """Send a launch back to the dispatch queue with a delay, or to the dead-letter queue once it has been
+    deferred MAX_RATE_DEFERS times. Best-effort: a failure is logged and the launch counted failed. Returns
+    whether the launch now sits in a queue (the delayed one or the dead-letter queue)."""
+    workflow_key = f"{workflow_database_id}:{workflow_id}"
+    try:
+        if defer_count >= lt.MAX_RATE_DEFERS:
+            if not _dispatch_dlq_url:
+                raise RuntimeError("no dead-letter queue URL")
+            _send_deferred_launch(_dispatch_dlq_url, workflow_database_id, workflow_id, body, defer_count,
+                                  reason=dead_letter_reason, extra=extra)
+            _counters.add(dm.LAUNCHES_RATE_DEAD_LETTERED)
+            logger.warning(f"Launch of workflow {workflow_key} moved to the dead-letter queue after "
+                           f"{defer_count} deferrals")
+            return True
+        if not _dispatch_queue_url:
+            raise RuntimeError("no dispatch queue URL")
+        delay = lt.defer_delay_seconds(defer_count, random.random)
+        _send_deferred_launch(_dispatch_queue_url, workflow_database_id, workflow_id, body, defer_count + 1,
+                              delay_seconds=delay, extra=extra)
+        _counters.add(counter)
+        logger.info(f"Launch of workflow {workflow_key} deferred {delay} s (deferral {defer_count + 1} of "
+                    f"{lt.MAX_RATE_DEFERS})")
+        return True
+    except Exception as e:
+        logger.error(f"Could not defer the launch of workflow {workflow_key}: {e}")
+        _counters.add(dm.LAUNCHES_FAILED)
+        return False
+
+
+def _admit_launch(workflow_database_id, workflow_id, body, defer_count=0, extra=None):
+    """Whether this launch may go ahead now. True when the workflow has no `launchRate` (no counter is
+    touched), when it is within its limits, and when the limit cannot be read or the launch cannot be
+    deferred (a launch is never dropped to enforce a limit). False when the launch was deferred or moved to
+    the dead-letter queue, which then owns it."""
+    rate = lt.parse_launch_rate(_workflow_system_config(workflow_database_id, workflow_id))
+    if not rate.limited:
+        return True
+    workflow_key = f"{workflow_database_id}:{workflow_id}"
+    asset_key = f"{body.get('outputDatabaseId', '')}:{body.get('outputAssetId', '')}"
+    try:
+        decision = _limiter().acquire(workflow_key, asset_key, rate)
+    except Exception as e:
+        logger.warning(f"Could not check the launch rate of workflow {workflow_key} (launching): {e}")
+        return True
+    if decision.allowed:
+        return True
+    try:
+        if defer_count >= lt.MAX_RATE_DEFERS:
+            if not _dispatch_dlq_url:
+                raise RuntimeError("no dead-letter queue URL")
+            _send_deferred_launch(_dispatch_dlq_url, workflow_database_id, workflow_id, body, defer_count,
+                                  reason=lt.RATE_DEFER_LIMIT_REASON, extra=extra)
+            _counters.add(dm.LAUNCHES_RATE_DEAD_LETTERED)
+            logger.warning(f"Launch of workflow {workflow_key} stayed over its {decision.scope} rate limit "
+                           f"through {defer_count} deferrals; moved to the dead-letter queue")
+            return False
+        if not _dispatch_queue_url:
+            raise RuntimeError("no dispatch queue URL")
+        delay = lt.defer_delay_seconds(defer_count, random.random)
+        _send_deferred_launch(_dispatch_queue_url, workflow_database_id, workflow_id, body, defer_count + 1,
+                              delay_seconds=delay, extra=extra)
+        _counters.add(dm.LAUNCHES_RATE_DEFERRED)
+        logger.info(f"Launch of workflow {workflow_key} deferred {delay} s by its {decision.scope} rate limit "
+                    f"(deferral {defer_count + 1} of {lt.MAX_RATE_DEFERS})")
+        return False
+    except Exception as e:
+        logger.error(f"Could not defer a rate-limited launch of workflow {workflow_key} (launching): {e}")
+        return True
+
+
+def _replay_is_excluded(workflow_rows, body):
+    """Whether every enabled fileUpload trigger of the workflow excludes the launch's asset as the asset is
+    now. The descriptor does not say which trigger sent it, so one trigger that does not exclude the asset
+    keeps the launch. The asset row is read only when every such trigger names a capability exclusion; a
+    workflow with no exclusion reads nothing. A row that cannot be read keeps the launch (fail open)."""
+    if not workflow_rows or any(
+            not (row.get("triggerConfig") or {}).get("excludeAssetCapabilities") for row in workflow_rows):
+        return False
+    database_id, asset_id = body.get("outputDatabaseId"), body.get("outputAssetId")
+    if not isinstance(database_id, str) or not isinstance(asset_id, str) or not database_id or not asset_id:
+        return False
+    try:
+        row, _archived = read_asset_row(asset_storage_table, database_id, asset_id, False)
+    except Exception as e:
+        logger.info(f"Could not read asset {database_id}:{asset_id} to re-check a deferred launch's "
+                    f"capability exclusion (launching): {e}")
+        return False
+    capabilities = (row or {}).get("assetCapabilities")
+    if not isinstance(capabilities, list):
+        return False
+    capabilities = [c for c in capabilities if isinstance(c, str)]
+    return all(tm.trigger_excludes_asset(trigger_row, capabilities) for trigger_row in workflow_rows)
+
+
+def _replay_deferred_launch(descriptor, trigger_rows, session_rows=None):
+    """Run one deferred launch descriptor taken from the dispatch queue. Returns 1 when the workflow was
+    launched, else 0. The descriptor is checked before use: a message that is not a well-formed launch of a
+    workflow that still has an enabled fileUpload trigger (or, for an upload session launch, an enabled
+    uploadSession trigger) launches nothing."""
+    if _is_session_descriptor(descriptor):
+        return _replay_session_launch(descriptor, session_rows or [])
+    if not isinstance(descriptor, dict) or descriptor.get("version") != DEFERRED_LAUNCH_VERSION:
+        logger.warning("Ignoring a deferred launch with an unknown shape")
+        return 0
+    workflow_database_id = descriptor.get("workflowDatabaseId")
+    workflow_id = descriptor.get("workflowId")
+    body = descriptor.get("body")
+    defer_count = descriptor.get("deferCount")
+    if (not isinstance(workflow_database_id, str) or not isinstance(workflow_id, str)
+            or not isinstance(body, dict) or body.get("triggerType") != TRIGGER_TYPE_FILE_UPLOAD
+            or isinstance(defer_count, bool) or not isinstance(defer_count, int) or defer_count < 0):
+        logger.warning("Ignoring a deferred launch with an unknown shape")
+        return 0
+    workflow_rows = [
+        row for row in trigger_rows
+        if row.get("workflowDatabaseId") == workflow_database_id and row.get("workflowId") == workflow_id
+        and row.get("enabled") is not False]
+    still_triggered = bool(workflow_rows)
+    if not still_triggered or not _workflow_is_dispatchable(workflow_database_id, workflow_id):
+        logger.info(f"Dropping a deferred launch of workflow {workflow_database_id}:{workflow_id}: it no "
+                    "longer has an enabled trigger, or the workflow is archived, disabled or missing")
+        _counters.add(dm.LAUNCHES_NOT_DISPATCHABLE)
+        return 0
+    # The asset may have gained a capability the trigger excludes while the launch waited; an excluded
+    # replay ends as an excluded first attempt does: counted, nothing launched, no skip record.
+    if _replay_is_excluded(workflow_rows, body):
+        logger.info(f"Dropping a deferred launch of workflow {workflow_database_id}:{workflow_id}: the asset "
+                    "now holds a capability the trigger excludes")
+        _counters.add(dm.LAUNCHES_EXCLUDED_BY_CAPABILITY)
+        return 0
+    # A launch that ran out of deferrals sits in the dead-letter queue with its reason. A redrive brings it
+    # back here with the count it had; it starts again with a full budget, so one redrive launches the
+    # backlog subject only to the caps (a backlog larger than the caps allow over the whole budget, about
+    # an hour, goes to the dead-letter queue again and a further redrive continues it).
+    if descriptor.get("reason") in (lt.RATE_DEFER_LIMIT_REASON, LOCK_DEFER_LIMIT_REASON):
+        defer_count = 0
+    if not _admit_launch(workflow_database_id, workflow_id, body, defer_count):
+        return 0
+    return 1 if _invoke_execute(workflow_database_id, workflow_id, body, defer_count) else 0
+
+
 def _launch_matching_triggers(trigger_rows, resolved, version_id=""):
     """Launch every fileUpload trigger that fires for one resolved upload. Returns the number of
     workflows launched."""
-    database_id, asset_id, relative_key, change_source, change_workflow_id = resolved
+    database_id, asset_id, relative_key, change_source, change_workflow_id = resolved[:5]
+    # A sixth element is the asset's capability ids; a resolution without it excludes nothing.
+    asset_capabilities = resolved[5] if len(resolved) > 5 else None
     matches = tm.match_fileupload_triggers(
         trigger_rows, database_id, asset_id, relative_key, version_id,
         change_source=change_source, change_workflow_id=change_workflow_id,
         chaining_allowed_for=_workflow_allows_trigger_chaining,
-        input_file_arity_for=_workflow_input_file_arity)
+        input_file_arity_for=_workflow_input_file_arity,
+        asset_capabilities=asset_capabilities,
+        on_excluded=lambda _database_id, _workflow_id: _counters.add(dm.LAUNCHES_EXCLUDED_BY_CAPABILITY))
     launched = 0
     for workflow_database_id, workflow_id, body in matches:
         if not _workflow_is_dispatchable(workflow_database_id, workflow_id):
             logger.info(f"Skipping trigger for workflow {workflow_database_id}:{workflow_id}: the "
                         "workflow is archived, disabled, or has no record")
+            _counters.add(dm.LAUNCHES_NOT_DISPATCHABLE)
+            continue
+        if not _admit_launch(workflow_database_id, workflow_id, body):
             continue
         if _invoke_execute(workflow_database_id, workflow_id, body):
             launched += 1
@@ -372,6 +719,21 @@ def _object_version_id(object_info):
     an unversioned bucket (and for the literal "null" version id S3 reports there)."""
     version_id = object_info.get("versionId") or object_info.get("version-id") or ""
     return "" if version_id == "null" else version_id
+
+
+def _deferred_descriptor(record):
+    """The launch descriptor of an SQS record that carries a deferred launch, else None."""
+    body = record.get("body") if isinstance(record, dict) else None
+    if isinstance(body, str):
+        if DEFERRED_LAUNCH_KEY not in body:
+            return None
+        try:
+            body = json.loads(body)
+        except json.JSONDecodeError:
+            return None
+    if isinstance(body, dict) and DEFERRED_LAUNCH_KEY in body:
+        return body[DEFERRED_LAUNCH_KEY]
+    return None
 
 
 def _uploaded_objects_by_message(event):
@@ -456,6 +818,251 @@ def _iter_stamped_uploaded_objects(event):
             yield from _from_detail(event.get("detail") or {})
 
 
+
+# ---------------------------------------------------------------------------
+# Upload session triggers (#2933)
+# ---------------------------------------------------------------------------
+
+_uploads_table_handle = None
+_files_table_handle = None
+
+
+def _uploads_table():
+    """The asset uploads table (session heads and their launch claims), resolved on first use: a deployment
+    with upload sessions off has no session events and never reads it."""
+    global _uploads_table_handle
+    if _uploads_table_handle is None:
+        _uploads_table_handle = dynamodb.Table(get_table_name(ResourceKeys.ASSET_UPLOADS_STORAGE_TABLE))
+    return _uploads_table_handle
+
+
+def _files_table():
+    """The upload session files table, resolved on first use (it exists only with upload sessions on)."""
+    global _files_table_handle
+    if _files_table_handle is None:
+        _files_table_handle = dynamodb.Table(get_table_name(ResourceKeys.UPLOAD_SESSION_FILES_STORAGE_TABLE))
+    return _files_table_handle
+
+
+def _session_event_detail(message):
+    """The detail of an upload session completion event in an SQS record or a direct EventBridge event, else
+    None. An envelope from another source or account is not one the rule delivered and is dropped."""
+    body = message.get("body") if isinstance(message, dict) and "detail-type" not in message else message
+    if isinstance(body, str):
+        if use.DETAIL_TYPE_COMPLETED not in body:
+            return None
+        try:
+            body = json.loads(body)
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(body, dict) or body.get("detail-type") != use.DETAIL_TYPE_COMPLETED:
+        return None
+    if not _is_trusted_envelope(body):
+        return None
+    detail = body.get("detail")
+    return detail if isinstance(detail, dict) else None
+
+
+def _is_session_descriptor(descriptor):
+    body = descriptor.get("body") if isinstance(descriptor, dict) else None
+    return isinstance(body, dict) and body.get("triggerType") == ust.TRIGGER_TYPE_UPLOAD_SESSION
+
+
+def _launch_session_chunk(workflow_database_id, workflow_id, body, session, defer_count=0):
+    """Launch one chunk of an upload session through the path every trigger launch takes (the launch rate, then
+    the execute handler, whose run cap and fair queue apply), behind a claim made first. Returns
+    "launched", "duplicate" (an earlier delivery holds the claim), "deferred" (the launch sits in the queue
+    for a later try: over its rate, the queue full, or a lock conflict) or "failed" (nothing launched; the
+    caller retries the message). The claim is released on every outcome but a launch, so a retry or a
+    deferred replay can take it."""
+    session_id, asset_id, key = session["sessionId"], session["assetId"], session["claimKey"]
+    extra = {"sessionLaunch": session}
+    if not _admit_launch(workflow_database_id, workflow_id, body, defer_count, extra):
+        return "deferred"
+    uploads = _uploads_table()
+    if not ust.claim_launch(uploads, session_id, asset_id, key):
+        logger.info(f"Upload session launch {key} of workflow {workflow_database_id}:{workflow_id} was already "
+                    "claimed; skipped")
+        _counters.add(dm.UPLOAD_SESSION_LAUNCHES_DUPLICATE)
+        return "duplicate"
+    # A claim taken over after its writer stopped (or whose confirmation was lost) may stand for a launch that
+    # did start: an execution already in this launch's group means it did, and nothing more is started.
+    group_id = body.get("executionGroupId") or ""
+    if group_id and _execution_exists(group_id):
+        logger.info(f"Upload session launch {key} of workflow {workflow_database_id}:{workflow_id} already has an "
+                    "execution; not started again")
+        _confirm_session_launch(uploads, session_id, asset_id, key)
+        _counters.add(dm.UPLOAD_SESSION_LAUNCHES_DUPLICATE)
+        return "duplicate"
+    outcome = {}
+    launched = _invoke_execute(workflow_database_id, workflow_id, body, defer_count, outcome=outcome,
+                               extra=extra, defer_on_lock=True)
+    if launched:
+        _confirm_session_launch(uploads, session_id, asset_id, key)
+        return "launched"
+    if outcome.get("unknown"):
+        # The call may have started the execution (a timeout after the workflow service accepted it). Read
+        # back whether it did; when that cannot be told yet the claim stays, so a redelivered event does not
+        # launch a second time. The claim goes stale after CLAIM_STALE_SECONDS and the next delivery
+        # reads back again before it launches.
+        started = False
+        try:
+            started = bool(group_id) and _execution_exists(group_id)
+        except Exception as e:
+            logger.warning(f"Could not read back the execution of an upload session launch: {e}")
+        if started:
+            _confirm_session_launch(uploads, session_id, asset_id, key)
+            return "launched"
+        logger.warning(f"Upload session launch {key} of workflow {workflow_database_id}:{workflow_id} has an "
+                       "unknown outcome; its claim is kept")
+        _counters.add(dm.UPLOAD_SESSION_LAUNCHES_UNKNOWN)
+        return "failed"
+    # Nothing started: a refusal answer, a lock conflict or a full queue.
+    try:
+        ust.release_launch(uploads, session_id, asset_id, key)
+    except Exception as e:
+        logger.warning(f"Could not release the claim of an upload session launch (it goes stale): {e}")
+    if outcome.get("deadLettered"):
+        return "deadLettered"
+    return "deferred" if outcome.get("deferred") else "failed"
+
+
+def _confirm_session_launch(uploads, session_id, asset_id, key):
+    try:
+        ust.confirm_launch(uploads, session_id, asset_id, key)
+    except Exception as e:
+        logger.warning(f"Could not confirm an upload session launch (the claim goes stale): {e}")
+
+
+_executions_table_handle = None
+
+
+def _execution_exists(group_id):
+    """Whether an execution of the given group exists (the executions table's group index; the group id of an
+    upload session launch names one launch)."""
+    global _executions_table_handle
+    if _executions_table_handle is None:
+        _executions_table_handle = dynamodb.Table(get_table_name(ResourceKeys.WORKFLOW_EXECUTIONS_STORAGE_TABLE_V2))
+    return ust.execution_in_group(_executions_table_handle, group_id)
+
+
+def _read_session_asset(database_id, asset_id):
+    row, archived = read_asset_row(asset_storage_table, database_id, asset_id, False)
+    return None if archived else row
+
+
+def _dispatch_upload_session(detail, session_rows):
+    """Launch every uploadSession trigger that fires for one completed session. Returns (launched, retry):
+    the launches started now, and whether a launch failed outright so the message is retried (launches
+    already claimed are not repeated)."""
+    session_id, database_id, asset_id = detail.get("sessionId"), detail.get("databaseId"), detail.get("assetId")
+    status = detail.get("status")
+    if (not isinstance(session_id, str) or not us.SESSION_ID_REGEX.match(session_id)
+            or not isinstance(database_id, str) or not database_id
+            or not isinstance(asset_id, str) or not asset_id or not isinstance(status, str)):
+        logger.warning("Ignoring an upload session event with an unknown shape")
+        return 0, False
+    _counters.add(dm.UPLOAD_SESSIONS_SEEN)
+    counts = detail.get("counts") if isinstance(detail.get("counts"), dict) else {}
+    candidates = [row for row in session_rows if row.get("workflowId")
+                  and ust.session_prefilter(row, database_id, status, counts)]
+    if not candidates:
+        return 0, False
+    asset_row = _read_session_asset(database_id, asset_id)
+    if not asset_row:
+        logger.info("Upload session trigger skipped: the session's asset is gone or archived")
+        return 0, False
+    capabilities = asset_row.get("assetCapabilities")
+    capabilities = [c for c in capabilities if isinstance(c, str)] if isinstance(capabilities, list) else None
+    eligible = []
+    for row in candidates:
+        workflow_database_id, workflow_id = row.get("workflowDatabaseId", ""), row.get("workflowId", "")
+        if not _workflow_is_dispatchable(workflow_database_id, workflow_id):
+            logger.info(f"Skipping upload session trigger for workflow {workflow_database_id}:{workflow_id}: "
+                        "the workflow is archived, disabled, or has no record")
+            _counters.add(dm.LAUNCHES_NOT_DISPATCHABLE)
+        elif tm.trigger_excludes_asset(row, capabilities):
+            logger.info(f"Skipping upload session trigger for workflow {workflow_database_id}:{workflow_id}: "
+                        "the asset holds a capability the trigger excludes")
+            _counters.add(dm.LAUNCHES_EXCLUDED_BY_CAPABILITY)
+        elif ust.asset_name_matches(row, asset_row.get("assetName", "")):
+            eligible.append(row)
+    if not eligible:
+        return 0, False
+    if not ust.ensure_claim_map(_uploads_table(), session_id, asset_id):
+        logger.info("Upload session trigger skipped: the session record is gone")
+        return 0, False
+    # The stored key is the client's spelling (with or without the leading "/"); the launch and the filters take the
+    # asset-relative path the file landed at.
+    files = ust.canonical_files(ust.read_landed_files(_files_table(), session_id),
+                                (asset_row.get("assetLocation") or {}).get("Key"))
+    launched, retry = 0, False
+    for row in eligible:
+        workflow_database_id, workflow_id = row.get("workflowDatabaseId", ""), row.get("workflowId", "")
+        selected = ust.select_files(row, files)
+        if selected is None:
+            continue
+        chunks, overflow = ust.plan_launches(selected, _workflow_input_file_arity(workflow_database_id, workflow_id))
+        if overflow:
+            _counters.add(dm.UPLOAD_SESSION_FILES_NOT_LAUNCHED, overflow)
+            logger.error(f"Upload session {session_id}: {overflow} file(s) lie beyond the "
+                         f"{ust.MAX_LAUNCHES_PER_SESSION_TRIGGER} launches one trigger starts for a session; "
+                         f"workflow {workflow_database_id}:{workflow_id} is not launched with them")
+            try:
+                ust.record_overflow(_uploads_table(), session_id, asset_id, ust.overflow_key(row), overflow,
+                                    workflow_database_id, workflow_id)
+            except Exception as e:
+                logger.warning(f"Could not record the files left beyond the launch bound: {e}")
+        for index, chunk in enumerate(chunks):
+            body = ust.build_execute_body(row, database_id, asset_id, chunk, session_id, index)
+            session = {"sessionId": session_id, "assetId": asset_id, "claimKey": ust.claim_key(row, index)}
+            result = _launch_session_chunk(workflow_database_id, workflow_id, body, session)
+            if result == "launched":
+                launched += 1
+            elif result == "failed":
+                retry = True
+    return launched, retry
+
+
+def _replay_session_launch(descriptor, session_rows):
+    """Run one deferred upload session launch. Returns 1 when launched, else 0; raises when the launch failed
+    outright, so the message is retried. The descriptor is checked before use, and the launch is dropped when
+    its workflow no longer has an enabled uploadSession trigger or is no longer dispatchable."""
+    workflow_database_id, workflow_id = descriptor.get("workflowDatabaseId"), descriptor.get("workflowId")
+    body, defer_count = descriptor.get("body"), descriptor.get("deferCount")
+    session = descriptor.get("sessionLaunch")
+    if (descriptor.get("version") != DEFERRED_LAUNCH_VERSION
+            or not isinstance(workflow_database_id, str) or not isinstance(workflow_id, str)
+            or not isinstance(body, dict) or not isinstance(session, dict)
+            or isinstance(defer_count, bool) or not isinstance(defer_count, int) or defer_count < 0
+            or not isinstance(session.get("sessionId"), str) or not us.SESSION_ID_REGEX.match(session["sessionId"])
+            or not isinstance(session.get("assetId"), str) or not session["assetId"]
+            or not isinstance(session.get("claimKey"), str) or not session["claimKey"]):
+        logger.warning("Ignoring a deferred upload session launch with an unknown shape")
+        return 0
+    session = {key: session[key] for key in ("sessionId", "assetId", "claimKey")}
+    workflow_rows = [
+        row for row in session_rows
+        if row.get("workflowDatabaseId") == workflow_database_id and row.get("workflowId") == workflow_id
+        and row.get("enabled") is not False]
+    if not workflow_rows or not _workflow_is_dispatchable(workflow_database_id, workflow_id):
+        logger.info(f"Dropping a deferred upload session launch of workflow {workflow_database_id}:{workflow_id}: "
+                    "it no longer has an enabled trigger, or the workflow is archived, disabled or missing")
+        _counters.add(dm.LAUNCHES_NOT_DISPATCHABLE)
+        return 0
+    if _replay_is_excluded(workflow_rows, body):
+        logger.info(f"Dropping a deferred upload session launch of workflow {workflow_database_id}:{workflow_id}: "
+                    "the asset now holds a capability the trigger excludes")
+        _counters.add(dm.LAUNCHES_EXCLUDED_BY_CAPABILITY)
+        return 0
+    if descriptor.get("reason") in (lt.RATE_DEFER_LIMIT_REASON, LOCK_DEFER_LIMIT_REASON, LAUNCH_REFUSED_REASON):
+        defer_count = 0
+    result = _launch_session_chunk(workflow_database_id, workflow_id, body, session, defer_count)
+    if result == "failed":
+        raise RuntimeError("the upload session launch failed; the message is retried")
+    return 1 if result == "launched" else 0
+
+
 @audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Dispatch fileUpload workflow triggers for each uploaded object in the (SQS-buffered
@@ -472,6 +1079,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     # invocation -- a workflow whose configuration, enabled flag, or archived state changed since the
     # last event must not be judged on a stale row.
     _workflow_row_cache.clear()
+    _counters.reset()
 
     global _own_account_id
     function_arn = getattr(context, "invoked_function_arn", "")
@@ -484,7 +1092,28 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         logger.exception(f"Could not enumerate fileUpload triggers; failing the batch: {e}")
         raise
 
-    if not trigger_rows:
+    # Upload session completion events, and deferred launches of an upload session trigger, are handled by
+    # the uploadSession trigger rows; the rows are read only when the event carries one of them.
+    records = event.get("Records", []) if isinstance(event, dict) else []
+    session_messages = []
+    if isinstance(event, dict) and "Records" not in event and "detail-type" in event:
+        detail = _session_event_detail(event)
+        if detail is not None:
+            session_messages.append((None, detail))
+    for record in records:
+        detail = _session_event_detail(record)
+        if detail is not None:
+            session_messages.append((record, detail))
+    deferred_session_launch = any(_is_session_descriptor(_deferred_descriptor(record)) for record in records)
+    session_rows = []
+    if session_messages or deferred_session_launch:
+        try:
+            session_rows = _list_fileupload_triggers(ust.TRIGGER_TYPE_UPLOAD_SESSION)
+        except Exception as e:
+            logger.exception(f"Could not enumerate uploadSession triggers; failing the batch: {e}")
+            raise
+
+    if not trigger_rows and not session_messages and not deferred_session_launch:
         logger.info("No fileUpload triggers configured; nothing to dispatch")
         return success(body={"message": "No fileUpload triggers configured", "workflowsLaunched": 0})
 
@@ -492,6 +1121,37 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         total_launched = 0
         files_seen = 0
         failures = []
+        # Deferred launches (a rate-limited launch sent back to this queue) carry their own descriptor and
+        # no uploaded object; they run first, each isolated, and a failure retries just that message.
+        deferred_seen = 0
+        for record in records:
+            descriptor = _deferred_descriptor(record)
+            if descriptor is None:
+                continue
+            deferred_seen += 1
+            try:
+                total_launched += _replay_deferred_launch(descriptor, trigger_rows, session_rows)
+            except Exception as e:
+                identifier = batch_item_identifier(record)
+                logger.exception(f"Error running a deferred launch (message {identifier or 'unidentified'}): {e}")
+                if not identifier:
+                    raise
+                failures.append({"itemIdentifier": identifier})
+        # An upload session that ended COMPLETED fires its uploadSession triggers once, behind a claim per launch;
+        # a failure retries just that message, and the launches it already claimed are not repeated.
+        for message_record, detail in session_messages:
+            try:
+                launched, retry = _dispatch_upload_session(detail, session_rows)
+                total_launched += launched
+                if retry:
+                    raise RuntimeError("an upload session launch failed; the message is retried")
+            except Exception as e:
+                identifier = batch_item_identifier(message_record) if message_record else ""
+                logger.exception(f"Error dispatching an upload session event (message {identifier or 'unidentified'}): {e}")
+                if not identifier:
+                    raise
+                failures.append({"itemIdentifier": identifier})
+                _counters.add(dm.MESSAGES_RETRIED)
         for message_record, objects in _uploaded_objects_by_message(event):
             # Every file of a message is resolved before any of its workflows launch, so a message
             # retried because one registration could not be read launches nothing twice.
@@ -499,6 +1159,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             try:
                 for bucket_name, raw_key, version_id, binding, registration_bucket_id in objects:
                     files_seen += 1
+                    _counters.add(dm.FILES_SEEN)
                     s3_key = urllib.parse.unquote_plus(raw_key)
                     if _should_skip_key(s3_key):
                         continue
@@ -515,6 +1176,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                         logger.exception(f"Error resolving {s3_key} for fileUpload triggers (continuing): {e}")
                         continue
                     if resolved:
+                        _counters.add(dm.FILES_RESOLVED)
                         pending.append((s3_key, version_id, resolved))
             except (RegistrationUnavailableError, AttributionReadUnavailableError) as e:
                 identifier = batch_item_identifier(message_record) if message_record else ""
@@ -524,18 +1186,21 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                           else "what a file's attribution depends on")
                 logger.warning(f"fileUpload dispatch could not read {unread} ({e}); message {identifier} is retried")
                 failures.append({"itemIdentifier": identifier})
+                _counters.add(dm.MESSAGES_RETRIED)
                 continue
             for s3_key, version_id, resolved in pending:
                 try:
                     total_launched += _launch_matching_triggers(trigger_rows, resolved, version_id)
                 except Exception as e:
                     logger.exception(f"Error dispatching triggers for {s3_key} (continuing): {e}")
+                    _counters.add(dm.FILES_DISPATCH_FAILED)
 
-        if files_seen == 0:
+        if files_seen == 0 and not deferred_seen and not session_messages:
             # An event carrying no recognizable object means the producer-side envelope no longer
             # matches what this dispatcher enumerates; triggers silently stop firing otherwise.
             logger.warning("fileUpload dispatch found no recognizable uploaded object in the event")
-        logger.info(f"fileUpload dispatch: {files_seen} file(s), {total_launched} workflow(s) launched")
+        logger.info(f"fileUpload dispatch: {files_seen} file(s), {total_launched} workflow(s) launched "
+                    f"({_counters.summary()})")
         return with_batch_item_failures(
             success(body={"message": "File-upload triggers dispatched",
                           "filesProcessed": files_seen, "workflowsLaunched": total_launched}),
@@ -543,3 +1208,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except Exception as e:
         logger.exception(f"Internal error in workflow trigger dispatch; failing the batch: {e}")
         raise
+    finally:
+        # Written whether the batch completed or raised, so a failing invocation still reports what it
+        # decided before it failed.
+        dm.emit_dispatch_metrics(_counters)

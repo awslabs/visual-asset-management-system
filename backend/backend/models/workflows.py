@@ -9,17 +9,19 @@ for validation and parsing where helpful. All use the v1 idiom (BaseModel from
 aws_lambda_powertools, extra='ignore').
 """
 
+import re
 from typing import Any, Dict, List, Optional
 
 from pydantic import Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
 from common.validators import trim_name
+from common.workflows.launchThrottle import validate_launch_rate
 from models.pipelines import reject_control_characters
 from customLogging.logger import safeLogger
 
 logger = safeLogger()
 
-TRIGGER_TYPES = ("fileUpload",)
+TRIGGER_TYPES = ("fileUpload", "uploadSession")
 CONCURRENCY_RESTRICTIONS = ("none", "perAsset", "perInputFile", "perInputFileVersion")
 CONCURRENCY_RESTRICTION_ERROR = f"concurrencyRestriction must be one of: {', '.join(CONCURRENCY_RESTRICTIONS)}"
 # outputTarget.locationType values. "asset" writes outputs onto an asset; "none" is results-only
@@ -42,6 +44,12 @@ MAX_SPECIFIED_PIPELINES = 100
 # Upper bound on a trigger's defaultTemplateIds map: one entry per pipeline step the trigger names a
 # default template for, so it is bounded by the same step count.
 MAX_TRIGGER_DEFAULT_TEMPLATES = MAX_SPECIFIED_PIPELINES
+
+# A trigger's `excludeAssetCapabilities`: ids of asset capabilities (the asset row's `assetCapabilities`
+# list). The id shape and the per-trigger cap are fixed here, and no capability is named in core code.
+# 16 ids at up to 64 characters each stay under the 2 KB audit value cap.
+TRIGGER_EXCLUDE_CAPABILITY_ID_REGEX = re.compile(r"^[a-z][a-zA-Z0-9]{2,63}$")
+MAX_TRIGGER_EXCLUDE_CAPABILITIES = 16
 
 # systemConfig.outputTarget keys whose value is a plain boolean gate. allowOverride decides whether
 # an execute request may redirect output away from the input asset, so a truthy string like "false"
@@ -117,11 +125,13 @@ def _validate_system_config_shapes(system_config):
     pipeline systemConfig (boolean maps with known keys, string-list filters), plus the top-level key
     set and serialized size bound. Reuses the pipeline model's shared validators so workflow and
     pipeline systemConfig are validated identically."""
-    from models.pipelines import _validate_system_config_shape, validate_system_config_keys
+    from models.pipelines import (
+        WORKFLOW_ONLY_SYSTEM_CONFIG_KEYS, _validate_system_config_shape, validate_system_config_keys)
     _validate_system_config_shape(system_config, "systemConfig")
-    validate_system_config_keys(system_config)
+    validate_system_config_keys(system_config, extra_keys=WORKFLOW_ONLY_SYSTEM_CONFIG_KEYS)
     _validate_allow_workflow_trigger_chaining(system_config)
     _validate_default_output_path_extension(system_config)
+    validate_launch_rate(system_config)
 
 
 def _validate_allow_workflow_trigger_chaining(system_config):
@@ -195,6 +205,59 @@ def _validate_trigger_default_template_ids(default_template_ids):
         # An empty value means "no default template for this pipeline" and is skipped downstream.
         if template_id:
             _validate_id(template_id)
+
+
+def validate_trigger_exclude_asset_capabilities(value):
+    """Validate a trigger's `excludeAssetCapabilities`: a list of at most
+    MAX_TRIGGER_EXCLUDE_CAPABILITIES capability ids, each matching the capability id pattern, with no
+    repeats. None (field absent) is allowed and means "keep the stored list"; an empty list clears it.
+    TODO(after the asset capability registry, common/assetCapabilities.py, reaches development): a new id must
+    be known to the registry and not retired, else the generic CAPABILITY_NOT_AVAILABLE refusal; the id pattern
+    below is a copy of the registry's ASSET_CAPABILITY_ID_REGEX until then.
+    Whether an id is registered in this deployment is not decided here: a stored id is never re-checked
+    on an unrelated save, and an id no asset holds excludes nothing."""
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise ValueError("excludeAssetCapabilities must be a list of capability ids")
+    if len(value) > MAX_TRIGGER_EXCLUDE_CAPABILITIES:
+        raise ValueError(
+            f"excludeAssetCapabilities may contain at most {MAX_TRIGGER_EXCLUDE_CAPABILITIES} ids")
+    seen = set()
+    for capability_id in value:
+        if not isinstance(capability_id, str) or not TRIGGER_EXCLUDE_CAPABILITY_ID_REGEX.fullmatch(capability_id):
+            raise ValueError("excludeAssetCapabilities contains an id that is not a valid capability id")
+        if capability_id in seen:
+            raise ValueError("excludeAssetCapabilities must not repeat an id")
+        seen.add(capability_id)
+    return list(value)
+
+
+UPLOAD_SESSION_FILE_MATCH_MODES = ("any", "all")
+UPLOAD_SESSION_OUTCOMES = ("any", "completed", "completedWithSkips")
+# The ceiling of a count or byte limit (2**53 - 1, the largest integer a JSON client holds exactly).
+UPLOAD_SESSION_TRIGGER_MAX_LIMIT = 9007199254740991
+UPLOAD_SESSION_ASSET_NAME_PATTERN_REGEX = re.compile(r"^[A-Za-z0-9 _.*?\-]{1,256}$")
+
+
+def validate_upload_session_trigger_fields(values):
+    """Validate the uploadSession-only fields of a trigger save. Absent fields (None) are allowed and keep the
+    stored value. The asset name pattern takes `*` and `?` wildcards over plain name characters, so it can
+    never carry a regular expression."""
+    mode = values.get("fileMatchMode")
+    if mode is not None and mode not in UPLOAD_SESSION_FILE_MATCH_MODES:
+        raise ValueError(f"fileMatchMode must be one of: {', '.join(UPLOAD_SESSION_FILE_MATCH_MODES)}")
+    outcome = values.get("outcome")
+    if outcome is not None and outcome not in UPLOAD_SESSION_OUTCOMES:
+        raise ValueError(f"outcome must be one of: {', '.join(UPLOAD_SESSION_OUTCOMES)}")
+    pattern = values.get("assetNamePattern")
+    if pattern and not UPLOAD_SESSION_ASSET_NAME_PATTERN_REGEX.match(pattern):
+        raise ValueError("assetNamePattern may hold letters, digits, spaces, '_', '.', '-' and the wildcards '*' and '?'")
+    for low, high, label in (("minFiles", "maxFiles", "files"), ("minTotalBytes", "maxTotalBytes", "total bytes")):
+        low_value, high_value = values.get(low), values.get(high)
+        if low_value is not None and high_value is not None and low_value > high_value:
+            raise ValueError(f"{low} must not exceed {high}")
+    return values
 
 
 class WorkflowSystemConfigModel(BaseModel, extra='ignore'):
@@ -463,10 +526,28 @@ class SetTriggerRequestModel(BaseModel, extra='ignore'):
     # The entry-count bound is enforced in the root validator: max_items is a list constraint, and
     # pydantic v1 raises at class-definition time when it is set on a Dict field.
     defaultTemplateIds: Optional[Dict[str, str]] = Field(default_factory=dict)
+    # Capability ids: an upload to an asset holding any of them does not fire this trigger. None (the
+    # field absent) keeps the stored list on a replace; an empty list clears it. A manual run is never
+    # affected.
+    excludeAssetCapabilities: Optional[List[str]] = None
+    # uploadSession triggers only (ignored by a fileUpload trigger, which stores none of them). inputFileFilters
+    # above is the per-file path and name filter. A save replaces them as a whole: an absent field is unset.
+    # fileMatchMode: "any" fires when at least one landed file passes the filters and launches with the files
+    # that pass; "all" fires only when every landed file passes. outcome: "any" (default), "completed" (no file
+    # was skipped) or "completedWithSkips". The count and byte limits bound the landed files of the session.
+    fileMatchMode: Optional[str] = None
+    outcome: Optional[str] = None
+    assetNamePattern: Optional[str] = Field(None, max_length=256)
+    minFiles: Optional[int] = Field(None, ge=0, le=UPLOAD_SESSION_TRIGGER_MAX_LIMIT)
+    maxFiles: Optional[int] = Field(None, ge=0, le=UPLOAD_SESSION_TRIGGER_MAX_LIMIT)
+    minTotalBytes: Optional[int] = Field(None, ge=0, le=UPLOAD_SESSION_TRIGGER_MAX_LIMIT)
+    maxTotalBytes: Optional[int] = Field(None, ge=0, le=UPLOAD_SESSION_TRIGGER_MAX_LIMIT)
     enabled: Optional[bool] = True
 
     @root_validator(skip_on_failure=True)
     def validate_filters(cls, values):
+        validate_upload_session_trigger_fields(values)
+        validate_trigger_exclude_asset_capabilities(values.get("excludeAssetCapabilities"))
         # Dispatch treats an absent `allow` list as allow-all, so a key outside {allow, exclude}
         # would turn a scoped trigger into one that fires on every uploaded file.
         _validate_trigger_input_file_filters(values.get("inputFileFilters"))

@@ -479,6 +479,12 @@ export class CoreVAMSStack extends cdk.Stack {
                 this.enabledFeatures.push(VAMS_APP_FEATURES.UPLOADSESSIONS);
             }
 
+            // Workflow execution run cap and fair queue: the queue table, promoter and sweeper deploy only
+            // with this on, and the launch path takes no queue code path without it.
+            if (props.config.app.workflows?.executionQueue?.enabled) {
+                this.enabledFeatures.push(VAMS_APP_FEATURES.WORKFLOWQUEUE);
+            }
+
             // Build the API stack last (after all registrars have contributed routes).
             //
             // A CloudFront deployment forwards API requests with the origin verification header, which

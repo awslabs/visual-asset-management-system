@@ -13,7 +13,7 @@
  */
 
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import WorkflowSystemConfigFields from "./WorkflowSystemConfigFields";
 
 const noop = () => undefined;
@@ -148,5 +148,34 @@ describe("WorkflowSystemConfigFields ordering", () => {
                 expect(toggleFor(other)).toBeChecked();
             }
         });
+    });
+});
+
+describe("WorkflowSystemConfigFields launch limits", () => {
+    it("shows no launch limit inputs when the page gives no handlers (the pipeline editor)", () => {
+        render(<WorkflowSystemConfigFields {...(baseProps as any)} />);
+        expect(screen.queryByLabelText("Per asset")).not.toBeInTheDocument();
+    });
+
+    it("shows both inputs with the typed values and reports each edit", () => {
+        const onAsset = jest.fn();
+        const onWorkflow = jest.fn();
+        render(
+            <WorkflowSystemConfigFields
+                {...(baseProps as any)}
+                launchRatePerAsset="5"
+                launchRatePerWorkflow=""
+                onLaunchRatePerAssetChange={onAsset}
+                onLaunchRatePerWorkflowChange={onWorkflow}
+            />
+        );
+        const perAsset = screen.getByLabelText("Per asset") as HTMLInputElement;
+        const perWorkflow = screen.getByLabelText("Per workflow") as HTMLInputElement;
+        expect(perAsset.value).toBe("5");
+        expect(perWorkflow.value).toBe("");
+        fireEvent.change(perWorkflow, { target: { value: "120" } });
+        expect(onWorkflow).toHaveBeenCalledWith("120");
+        fireEvent.change(perAsset, { target: { value: "" } });
+        expect(onAsset).toHaveBeenCalledWith("");
     });
 });

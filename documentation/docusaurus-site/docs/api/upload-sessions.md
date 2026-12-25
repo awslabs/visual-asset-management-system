@@ -28,6 +28,18 @@ Upload sessions are enabled per deployment with `app.uploadSessions.enabled` (de
 
 A session the requester cancelled carries `cancelledReason: userCancelled` in its `GET /uploads/sessions/{uploadId}` view. The field is absent on every other state, and on a session cancelled before the reason was recorded. When the session's asset is archived or permanently deleted, the session is cancelled and its `GET` answers `404` like a missing session, and VamsCLI reports the session as not found.
 
+A completed session whose files an `uploadSession` workflow trigger did not all launch carries `filesNotLaunchedByTriggers` in its `GET /uploads/sessions/{uploadId}` view (not in the session list). One trigger starts at most 100 runs for one session (see [Upload session triggers](workflows.md#upload-session-triggers)), so a workflow that takes one file per run leaves the files beyond that unlaunched. The field appears a few seconds after the session completes, once the trigger has run, and only when such files exist:
+
+```json
+"filesNotLaunchedByTriggers": {
+    "totalFiles": 1500,
+    "workflows": [{ "databaseId": "db1", "workflowId": "convert-each", "filesNotLaunched": 1500 }],
+    "otherWorkflows": 0
+}
+```
+
+`workflows` names only the workflows you may read (their `GET` route and `GET` on the workflow); `otherWorkflows` counts the workflows whose files are in `totalFiles` but that you may not read, without naming them.
+
 File states are `PENDING`, `UPLOADED` (staged and verified), `MOVING`, `DONE`, `FAILED`, `SKIPPED`, `CANCELLED` and `EXPIRED`. `GET /uploads/{uploadId}` still works for a session record and shows its state under the older strings (`processing_async`, `completed`, `completed_with_errors`), for the requester only. The older `POST /uploads/{uploadId}/complete` refuses a session with the generic not-found answer.
 
 ## Endpoints
@@ -70,7 +82,7 @@ Once a file is staged and verified, the finaliser moves it into the asset. Every
 -   **A refused file fails for good.** If a check fails at move time (for example the database now accepts only other file types), that file is not tried again. The files that pass still move. If you completed the session with `skipFailed: true`, the refused file is marked `SKIPPED` with its generic reason and the session ends `COMPLETED`. Without `skipFailed` the file is marked `FAILED` and the session ends `COMPLETED_WITH_ERRORS`, or `FAILED` when no file landed. A `holdUntilComplete` session has no rollback: files that landed stay in the asset, and the failed files stay staged until the session's cleanup. To add a failed file, upload it again in a new session.
 -   **Temporary problems are retried.** A throttled or unavailable S3 request, or a file that cannot be read for the moment, is retried automatically (up to five attempts) and does not fail the file. Only when the attempts run out does the file fail.
 -   **Files over 5 GiB** are copied by the large object copy engine; smaller files are copied in one request. 5 GiB is the largest object a single S3 copy request can copy, and the same threshold the existing API upload uses, so a session adds no new limit. (The 1 GiB limit is another one: a file over 1 GiB, or over 1,000 parts, is completed in the background after you ask to complete it, and the call answers `202`.)
--   **Notifications.** When the session ends with at least one file in the asset, the asset's subscribers get one email for the whole session, as they do after an upload, and a `uploadSession.completed` event is published once.
+-   **Notifications.** When the session ends with at least one file in the asset, the asset's subscribers get one email for the whole session, as they do after an upload, and a `uploadSession.completed` event is published once. An [`uploadSession` workflow trigger](workflows.md#upload-session-triggers) fires on that event.
 
 ## Asset archive and delete
 

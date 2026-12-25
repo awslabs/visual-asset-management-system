@@ -32,9 +32,15 @@ import * as events from "aws-cdk-lib/aws-events";
 import * as eventsTargets from "aws-cdk-lib/aws-events-targets";
 import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as sqs from "aws-cdk-lib/aws-sqs";
+import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
 import { recordPassedRole } from "../helper/iamRoleBundle";
 import { RuleScopedSqsTarget } from "../helper/eventRuleSqsTarget";
+import {
+    grantTableActions,
+    UPLOAD_SESSION_COMPLETED_DETAIL_TYPE,
+    UPLOAD_SESSION_EVENT_SOURCE_PREFIX_SEGMENT,
+} from "./uploadSessionFunctions";
 import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     globalLambdaEnvironmentsAndPermissions,
@@ -89,6 +95,10 @@ const SAGEMAKER_SUB_PROCESS_NAG_REASON =
  * `index/*` as Table.grant() would add. The customer managed key permissions these calls need come
  * from kmsKeyLambdaPermissionAddToResourcePolicy, which each of the four callers already applies.
  */
+
+/** The trigger dispatcher's embedded-metric namespace and the files-not-launched count (backend common/workflows/dispatchMetrics.py). */
+export const UPLOAD_SESSION_DISPATCH_METRIC_NAMESPACE = "VAMS/WorkflowTriggerDispatch";
+export const UPLOAD_SESSION_FILES_NOT_LAUNCHED_METRIC = "UploadSessionFilesNotLaunched";
 export const EXECUTION_LOCK_ACQUIRE_ACTIONS = ["dynamodb:PutItem", "dynamodb:DeleteItem"];
 export const EXECUTION_LOCK_RELEASE_ACTIONS = ["dynamodb:DeleteItem"];
 /** Construct id of the policy that carries a handler's lock statements. */
@@ -147,6 +157,252 @@ function executionLockReleaseStatements(storageResources: storageResources) {
  */
 export function attachExecutionLockPolicy(fun: lambda.Function, statements: iam.PolicyStatement[]) {
     attachHandlerPolicy(fun, EXECUTION_LOCK_POLICY_ID, statements);
+}
+
+/**
+ * Workflow execution queue (app.workflows.executionQueue). Every function that launches, aborts, ends or
+ * reconciles a run reads the same switch and caps from its environment, and calls the queue table only for
+ * what its code path does: the launch takes a slot or queues the run, the abort removes a queued run, every
+ * terminal site frees the slot. With the queue off none of this is added: no environment variable, no
+ * statement, no table.
+ */
+export const EXECUTION_QUEUE_POLICY_ID = "ExecutionQueuePolicy";
+export const EXECUTION_QUEUE_LAUNCH_ACTIONS = [
+    "dynamodb:GetItem",
+    "dynamodb:Query",
+    "dynamodb:PutItem",
+    "dynamodb:UpdateItem",
+    "dynamodb:DeleteItem",
+];
+/** Release and abort: a read of the run's slot or queued row, then the transaction that deletes it and updates
+ * the counter. */
+export const EXECUTION_QUEUE_RELEASE_ACTIONS = [
+    "dynamodb:GetItem",
+    "dynamodb:DeleteItem",
+    "dynamodb:UpdateItem",
+];
+
+export function executionQueueEnabled(config: Config.Config): boolean {
+    return config.app.workflows?.executionQueue?.enabled === true;
+}
+
+/** The queue settings as the backend reads them (common/workflows/executionQueue.py config_from_env). */
+export function executionQueueEnvironment(config: Config.Config): Record<string, string> {
+    const queue = config.app.workflows?.executionQueue;
+    if (!queue?.enabled) return {};
+    return {
+        EXECUTION_QUEUE_ENABLED: "true",
+        EXECUTION_QUEUE_MAX_IN_FLIGHT: String(queue.maxInFlight),
+        EXECUTION_QUEUE_SYSTEM_MAX_IN_FLIGHT: String(queue.systemMaxInFlight),
+        EXECUTION_QUEUE_MAX_QUEUED: String(queue.maxQueued),
+        EXECUTION_QUEUE_MAX_WAIT_HOURS: String(queue.maxQueueWaitHours),
+        EXECUTION_QUEUE_FAIRNESS: String(queue.fairness),
+    };
+}
+
+/**
+ * Gives a function the queue settings and the stated actions on the queue table (the table ARN alone, no
+ * index), as a policy of its own. A no-op with the queue off unless `opts.whenOff` is set.
+ */
+export function attachExecutionQueueAccess(
+    fun: lambda.Function,
+    storageResources: storageResources,
+    config: Config.Config,
+    actions: string[],
+    opts: { whenOff?: boolean } = {}
+) {
+    const table = storageResources.dynamo.workflowExecutionQueueStorageTable;
+    const enabled = executionQueueEnabled(config);
+    // `whenOff`: the grant stays with the queue off (the table is always deployed), so a run that was still
+    // QUEUED when the queue was turned off can be aborted and its status read. The queue settings follow the
+    // switch either way: with them unset the code takes no queue path.
+    if (!table || (!enabled && !opts.whenOff)) return;
+    for (const [name, value] of Object.entries(executionQueueEnvironment(config))) {
+        fun.addEnvironment(name, value);
+    }
+    attachHandlerPolicy(fun, EXECUTION_QUEUE_POLICY_ID, [
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions,
+            resources: [table.tableArn],
+        }),
+    ]);
+}
+
+/** Construct ids, for the tests and the resource list in documentation. */
+export const EXECUTION_QUEUE_PROMOTER_ID = "executionQueuePromoter";
+export const EXECUTION_QUEUE_STATUS_RULE_ID = "ExecutionQueueStatusChangeRule";
+export const EXECUTION_QUEUE_TICK_RULE_ID = "ExecutionQueueTickRule";
+
+/**
+ * The promoter and sweeper (handlers/workflows/executionQueuePromoter.py), deployed only with the queue on.
+ *
+ * Two rules invoke it: a rule on the default event bus for Step Functions "Execution Status Change" events of
+ * this deployment's workflow state machines (frees the slot of a run that ended, whoever stopped it, then
+ * promotes), and a one-minute schedule (the sweeper: expire stale queued runs, free leaked slots, start a run
+ * claimed but never started, rebuild the counter, then promote). Both rules have fixed names so a change set
+ * never replaces them, and a missed event costs at most a minute.
+ */
+export function buildExecutionQueuePromoterFunction(
+    scope: Construct,
+    lambdaCommonBaseLayer: LayerVersion,
+    storageResources: storageResources,
+    config: Config.Config,
+    vpc: ec2.IVpc,
+    subnets: ec2.ISubnet[]
+): lambda.Function | undefined {
+    const table = storageResources.dynamo.workflowExecutionQueueStorageTable;
+    if (!executionQueueEnabled(config) || !table) return undefined;
+    const fun = new lambda.Function(scope, EXECUTION_QUEUE_PROMOTER_ID, {
+        code: lambda.Code.fromAsset(path.join(__dirname, `../../../backend/backend`)),
+        handler: "handlers.workflows.executionQueuePromoter.lambda_handler",
+        runtime: LAMBDA_PYTHON_RUNTIME,
+        layers: [lambdaCommonBaseLayer],
+        timeout: Duration.minutes(3),
+        memorySize: Config.LAMBDA_MEMORY_SIZE,
+        // Concurrency is bounded in code, not by reserved concurrency (which a small account may not be able
+        // to set aside): each invocation frees its own slot, and only the holder of a lane's promoter lease
+        // (a conditional row in the queue table, 120 s) promotes; the other invocations of a burst of
+        // status-change events leave after one release. backend executionQueue.acquire_promoter_lease.
+        vpc:
+            config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
+                ? vpc
+                : undefined,
+        vpcSubnets:
+            config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
+                ? { subnets: subnets }
+                : undefined,
+        environment: {
+            ...executionQueueEnvironment(config),
+            // Test hook, read by the promoter and unset in every deployment: a sandbox sets it on this
+            // function alone (aws lambda update-function-configuration) to hold a claimed run before its start.
+        },
+    });
+    attachHandlerPolicy(fun, EXECUTION_QUEUE_POLICY_ID, [
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: EXECUTION_QUEUE_LAUNCH_ACTIONS,
+            resources: [table.tableArn],
+        }),
+    ]);
+    // The main execution row: read by key or by partition key, updated with the ARN, the status and the abort flag.
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"],
+            resources: [storageResources.dynamo.workflowExecutionsStorageTableV2.tableArn],
+        })
+    );
+    // The locks of a run that never started, and of one ended while it waited.
+    attachExecutionLockPolicy(fun, executionLockReleaseStatements(storageResources));
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: [
+                "states:StartExecution",
+                "states:StopExecution",
+                "states:DescribeExecution",
+                "states:DescribeStateMachine",
+            ],
+            resources: [
+                IAMArn("*" + config.name + "*").statemachine,
+                IAMArn("*" + config.name + "*").statemachineExecution,
+                IAMArn(BACKEND_GENERATED_NAME_PATTERN).statemachine,
+                IAMArn(BACKEND_GENERATED_NAME_PATTERN).statemachineExecution,
+            ],
+        })
+    );
+    // The stored Step Functions input is on the queued row itself, so the promoter reads no bucket. A run it
+    // ends is finished like an abort finishes one: its pipeline rows (index query, guarded update) and the
+    // workflow.execution.completed event on the orchestration bus.
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:Query"],
+            resources: [
+                `${storageResources.dynamo.pipelineExecutionsStorageTable.tableArn}/index/${PIPELINE_EXECUTIONS_BY_WORKFLOW_EXECUTION_INDEX}`,
+            ],
+        })
+    );
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:UpdateItem"],
+            resources: [storageResources.dynamo.pipelineExecutionsStorageTable.tableArn],
+        })
+    );
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["events:PutEvents"],
+            resources: [storageResources.eventBridge.orchestrationBus.eventBusArn],
+        })
+    );
+    fun.addEnvironment(
+        "ORCHESTRATION_BUS_ARN",
+        storageResources.eventBridge.orchestrationBus.eventBusArn
+    );
+    fun.addEnvironment(
+        "ORCHESTRATION_EVENT_SOURCE_PREFIX",
+        storageResources.eventBridge.eventSourcePrefix
+    );
+    kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
+    setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    globalLambdaEnvironmentsAndPermissions(fun, config);
+    suppressCdkNagLambda(fun);
+    suppressCdkNagErrorsByGrantReadWrite(fun);
+
+    const statusRule = new events.Rule(scope, EXECUTION_QUEUE_STATUS_RULE_ID, {
+        description: "Free the queue slot of a VAMS workflow execution that ended, then promote",
+        eventPattern: {
+            source: ["aws.states"],
+            detailType: ["Step Functions Execution Status Change"],
+            detail: {
+                status: WORKFLOW_STATUS_EVENT_STATUSES,
+                stateMachineArn: events.Match.prefix(
+                    IAMArn(WORKFLOW_STATE_MACHINE_NAME_PREFIX).statemachine
+                ),
+            },
+        },
+    });
+    (statusRule.node.defaultChild as events.CfnRule).name =
+        workflowStatusChangeRuleName(statusRule);
+    statusRule.addTarget(new eventsTargets.LambdaFunction(fun, { retryAttempts: 2 }));
+
+    const tickRule = new events.Rule(scope, EXECUTION_QUEUE_TICK_RULE_ID, {
+        description: "Sweep and promote the VAMS workflow execution queue every minute",
+        schedule: events.Schedule.rate(Duration.minutes(1)),
+    });
+    (tickRule.node.defaultChild as events.CfnRule).name = workflowStatusChangeRuleName(tickRule);
+    tickRule.addTarget(new eventsTargets.LambdaFunction(fun, { retryAttempts: 0 }));
+    return fun;
+}
+
+/** The environment variable naming the promoter (backend executionQueue.ENV_PROMOTER_FUNCTION). */
+export const EXECUTION_QUEUE_PROMOTER_FUNCTION_ENV = "EXECUTION_QUEUE_PROMOTER_FUNCTION_NAME";
+
+/**
+ * Lets each function that frees a queue slot (end-state step, error handler, abort, read-time reconcile) wake the
+ * promoter at once when runs are queued (backend executionQueue.wake_promoter): the promoter's name in its
+ * environment and lambda:InvokeFunction on the promoter's ARN alone, added to the function's existing
+ * ExecutionQueuePolicy. A no-op without a promoter (queue off).
+ */
+export function grantExecutionQueueWake(
+    promoter: lambda.Function | undefined,
+    releasers: lambda.Function[]
+) {
+    if (!promoter) return;
+    for (const fun of releasers) {
+        fun.addEnvironment(EXECUTION_QUEUE_PROMOTER_FUNCTION_ENV, promoter.functionName);
+        const statement = new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["lambda:InvokeFunction"],
+            resources: [promoter.functionArn],
+        });
+        const policy = fun.node.tryFindChild(EXECUTION_QUEUE_POLICY_ID) as iam.Policy | undefined;
+        if (policy) policy.addStatements(statement);
+        else attachHandlerPolicy(fun, EXECUTION_QUEUE_POLICY_ID, [statement]);
+    }
 }
 
 /** Attaches statements to a handler's role as a policy of their own (see attachExecutionLockPolicy). */
@@ -686,6 +942,13 @@ export function buildExecutionServiceFunction(
     // other lock holder's (owner decision 2026-11-14): CDK splits only a role's default policy, so its
     // overflow policies can never hold them.
     attachExecutionLockPolicy(fun, executionLockDeleteStatements(storageResources));
+    attachExecutionQueueAccess(
+        fun,
+        storageResources,
+        config,
+        [...EXECUTION_QUEUE_RELEASE_ACTIONS, "dynamodb:Query"],
+        { whenOff: true }
+    );
     suppressCdkNagErrorsByGrantReadWrite(fun);
 
     return fun;
@@ -768,6 +1031,7 @@ export function buildExecutionDetailsFunction(
     }
     addWorkflowLogCaptureGrant(fun, workflowsLogGroup, config);
     attachExecutionLockPolicy(fun, executionLockDeleteStatements(storageResources));
+    attachExecutionQueueAccess(fun, storageResources, config, EXECUTION_QUEUE_RELEASE_ACTIONS);
     suppressCdkNagErrorsByGrantReadWrite(fun);
 
     return fun;
@@ -1008,6 +1272,8 @@ export function buildExecuteWorkflowV2Function(
     attachExecutionLockPolicy(fun, [
         onExecutionLocksTable(storageResources, EXECUTION_LOCK_ACQUIRE_ACTIONS),
     ]);
+    // Run cap and fair queue (only with the queue on): the launch takes a slot or queues the run.
+    attachExecutionQueueAccess(fun, storageResources, config, EXECUTION_QUEUE_LAUNCH_ACTIONS);
     // metadataInputs.metadataSchema: the schema records and each schema database's restrict flag.
     attachHandlerPolicy(
         fun,
@@ -1113,6 +1379,7 @@ export function buildProcessWorkflowExecutionOutputFunction(
     );
     // The end-state step releases the run's concurrency locks.
     attachExecutionLockPolicy(fun, executionLockReleaseStatements(storageResources));
+    attachExecutionQueueAccess(fun, storageResources, config, EXECUTION_QUEUE_RELEASE_ACTIONS);
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
@@ -1278,6 +1545,7 @@ export function buildHandleExecutionErrorFunction(
     );
     // The error handler releases the failed run's concurrency locks.
     attachExecutionLockPolicy(fun, executionLockReleaseStatements(storageResources));
+    attachExecutionQueueAccess(fun, storageResources, config, EXECUTION_QUEUE_RELEASE_ACTIONS);
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
@@ -1517,6 +1785,42 @@ export function buildWorkflowTriggerDispatchFunction(
         deadLetterQueue: { queue: dispatchDlq, maxReceiveCount: 3 },
     });
 
+    // Backlog alarms. They send no notification themselves (no SNS topic is created); they show in the
+    // CloudWatch console and compose into the operator's own alarm actions. A quiet queue reports no data,
+    // which counts as healthy.
+    // Oldest message: a launch waits in this queue for at most a few seconds when the dispatcher keeps up.
+    // The lambda's own timeout is 15 minutes, so an oldest message past 15 minutes for two checks in a row
+    // means launches are behind, not slow.
+    new cloudwatch.Alarm(scope, "WorkflowTriggerDispatchQueueAgeAlarm", {
+        alarmName: `${config.env.coreStackName}-workflowTriggerDispatchQueueAge`,
+        alarmDescription:
+            "File-upload workflow launches are falling behind: the oldest message in the trigger dispatch " +
+            "queue is older than 15 minutes. See the file-upload trigger capacity page in the VAMS documentation.",
+        metric: dispatchQueue.metricApproximateAgeOfOldestMessage({
+            period: Duration.minutes(5),
+            statistic: cloudwatch.Stats.MAXIMUM,
+        }),
+        threshold: 900,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        evaluationPeriods: 2,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    // Dead-letter queue: a batch the dispatcher could not process after three receives.
+    new cloudwatch.Alarm(scope, "WorkflowTriggerDispatchDlqAlarm", {
+        alarmName: `${config.env.coreStackName}-workflowTriggerDispatchDlq`,
+        alarmDescription:
+            "File-upload workflow triggers were dropped: messages are in the trigger dispatch dead-letter " +
+            "queue. Read the dispatcher's logs, fix the cause, then redrive the messages.",
+        metric: dispatchDlq.metricApproximateNumberOfMessagesVisible({
+            period: Duration.minutes(5),
+            statistic: cloudwatch.Stats.MAXIMUM,
+        }),
+        threshold: 0,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        evaluationPeriods: 1,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+
     const name = "workflowTriggerDispatch";
     const fun = new lambda.Function(scope, name, {
         code: lambda.Code.fromAsset(path.join(__dirname, `../../../backend/backend`)),
@@ -1537,6 +1841,10 @@ export function buildWorkflowTriggerDispatchFunction(
         environment: {
             EXECUTE_WORKFLOW_V2_LAMBDA_FUNCTION_NAME: executeWorkflowV2Function.functionName,
             ORCHESTRATION_EVENT_SOURCE_PREFIX: storageResources.eventBridge.eventSourcePrefix,
+            // A launch over its workflow's `systemConfig.launchRate` is sent back to the queue with a
+            // delay, and to the dead-letter queue after its last deferral.
+            WORKFLOW_TRIGGER_DISPATCH_QUEUE_URL: dispatchQueue.queueUrl,
+            WORKFLOW_TRIGGER_DISPATCH_DLQ_URL: dispatchDlq.queueUrl,
         },
     });
     storageResources.dynamo.workflowTriggersStorageTable.grantReadData(fun);
@@ -1560,6 +1868,86 @@ export function buildWorkflowTriggerDispatchFunction(
         },
     });
     uploadRule.addTarget(new RuleScopedSqsTarget(dispatchQueue));
+
+    // Upload session trigger (#2933). With upload sessions on, a second standing rule routes the session's
+    // completion event (the detail type the session finaliser publishes, under this deployment's source
+    // prefix) to the same buffer, so the uploadSession trigger launches through the path the fileUpload trigger
+    // takes: the launch rate, the execute handler and its run cap and fair queue. With upload sessions off the
+    // event cannot exist, so no rule, no grant and no table read are added.
+    const uploadSessions = storageResources.uploadSessions;
+    if (uploadSessions) {
+        const sessionRule = new events.Rule(scope, "WorkflowUploadSessionTriggerRule", {
+            eventBus: storageResources.eventBridge.orchestrationBus,
+            eventPattern: {
+                source: events.Match.prefix(
+                    `${storageResources.eventBridge.eventSourcePrefix}${UPLOAD_SESSION_EVENT_SOURCE_PREFIX_SEGMENT}`
+                ),
+                detailType: [UPLOAD_SESSION_COMPLETED_DETAIL_TYPE],
+            },
+        });
+        sessionRule.addTarget(new RuleScopedSqsTarget(dispatchQueue));
+        // The dispatcher claims a launch on the session head (UpdateItem on the asset uploads table, the
+        // table that holds the head) and reads the session's files (Query on the files table). Exact table
+        // ARNs and exact actions: it reads no head and writes no file item. The tables are encrypted with the
+        // deployment key when one is configured; the key access of the role comes from
+        // kmsKeyLambdaPermissionAddToResourcePolicy below.
+        grantTableActions(
+            fun,
+            storageResources.dynamo.assetUploadsStorageTable,
+            ["UpdateItem"],
+            false
+        );
+        grantTableActions(fun, uploadSessions.filesStorageTable, ["Query"], false);
+        // A launch whose execute call timed out is looked up by its execution group before a later delivery
+        // launches again: Query on the executions table's group index (the index ARN, since a query on an
+        // index is denied without it).
+        grantTableActions(
+            fun,
+            storageResources.dynamo.workflowExecutionsStorageTableV2,
+            ["Query"],
+            true
+        );
+        // Files a trigger did not launch: one trigger starts at most 100 runs for one session, and the files beyond
+        // that are counted in UploadSessionFilesNotLaunched (the dispatcher's embedded metric, dimension Deployment
+        // = `<name>-<baseStackName>`, as the backend's metric_deployment derives it), recorded on the session and
+        // shown on its view. Any such file in 5 minutes is worth a look: the workflow likely needs `multi` input.
+        new cloudwatch.Alarm(scope, "WorkflowUploadSessionFilesNotLaunchedAlarm", {
+            alarmName: `${config.env.coreStackName}-workflowUploadSessionFilesNotLaunched`,
+            alarmDescription:
+                "An upload session trigger did not launch some files: one trigger starts at most 100 runs for one " +
+                "session. The session view lists the workflow. Give the workflow multi-file input or narrow the trigger.",
+            metric: new cloudwatch.Metric({
+                namespace: UPLOAD_SESSION_DISPATCH_METRIC_NAMESPACE,
+                metricName: UPLOAD_SESSION_FILES_NOT_LAUNCHED_METRIC,
+                dimensionsMap: {
+                    Deployment: config.resourceNamesSSMParamPrefix
+                        .replace(/^\/+/, "")
+                        .split("/")[0],
+                },
+                period: Duration.minutes(5),
+                statistic: cloudwatch.Stats.SUM,
+            }),
+            threshold: 0,
+            comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+            evaluationPeriods: 1,
+            treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        });
+    }
+
+    // Launch rate limits: the per-minute counters are rows of the concurrency lock table (a TTL'd key-value
+    // table with conditional writes), raised with UpdateItem on the table itself. Nothing else is granted
+    // on it: the dispatcher takes no lock and reads no holder index. The statement sits in the function's
+    // own ExecutionLockPolicy like every lock handler's. A deferred launch is sent back to the queue it
+    // came from and, past its last deferral, to the dead-letter queue.
+    attachExecutionLockPolicy(fun, [
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:UpdateItem"],
+            resources: [storageResources.dynamo.workflowExecutionLocksStorageTable.tableArn],
+        }),
+    ]);
+    dispatchQueue.grantSendMessages(fun);
+    dispatchDlq.grantSendMessages(fun);
 
     // Setup event source mapping for the dispatch buffer with GovCloud support
     dispatchQueue.grantConsumeMessages(fun);

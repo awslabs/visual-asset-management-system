@@ -32,6 +32,10 @@ REVIEWED = {
         "asset's own relocated copies name; a version another asset or a user wrote there is named by no copy and "
         "stays, so no location decides what is deleted",
     "common/s3PathPatterns.py": "pure path joining; callers decide ownership",
+    "common/workflows/uploadSessionTrigger.py":
+        "turns the final key of a file an upload session already landed into its asset-relative path; the "
+        "registration and the move refused every key that falls in a nested asset's location, and no key is "
+        "listed or enumerated",
     "handlers/addon/garnetFramework/garnetDataIndexFile.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
     "handlers/addon/miris/getAssetStatus.py":

@@ -118,14 +118,22 @@ describe("EventBridge deliveries to queues are scoped to their rule", () => {
         }
     });
 
-    test("the dispatch statement names the file-upload rule", () => {
+    test("the dispatch statements name the file-upload rule and the upload session rule", () => {
         const s = synthTemplate("commercial");
         const dispatch = eventsAllowStatements(s).filter((e) =>
             e.logicalId.startsWith("WorkflowTriggerDispatchQueuePolicy")
         );
-        expect(dispatch).toHaveLength(1);
+        // One statement per rule that delivers to the queue: the file upload rule, and (upload sessions
+        // are on by default) the rule of the uploadSession trigger.
+        expect(dispatch).toHaveLength(2);
+        const sources = dispatch.map((e) =>
+            JSON.stringify(e.statement.Condition.ArnEquals["aws:SourceArn"])
+        );
+        expect(sources.filter((arn) => arn.includes("WorkflowFileUploadTriggerRule"))).toHaveLength(
+            1
+        );
         expect(
-            JSON.stringify(dispatch[0].statement.Condition.ArnEquals["aws:SourceArn"])
-        ).toContain("WorkflowFileUploadTriggerRule");
+            sources.filter((arn) => arn.includes("WorkflowUploadSessionTriggerRule"))
+        ).toHaveLength(1);
     });
 });

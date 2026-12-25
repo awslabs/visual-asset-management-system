@@ -480,6 +480,20 @@ export const RAPID_PIPELINE_ECS_STOP_ROUTE_PAGE_SIZE = 100;
 const MIB = 1024 * 1024;
 
 /**
+ * Defaults of app.workflows.executionQueue (the workflow execution run cap and fair queue). An absent block is
+ * disabled, so a config.json written before the block deploys exactly what it did; the shipped commercial
+ * templates set enabled to true. The caps mirror backend common/workflows/executionQueue.py.
+ */
+export const EXECUTION_QUEUE_DEFAULTS = {
+    enabled: false,
+    maxInFlight: 100,
+    systemMaxInFlight: 25,
+    maxQueued: 5000,
+    maxQueueWaitHours: 24,
+    fairness: "perAsset",
+} as const;
+export const EXECUTION_QUEUE_FAIRNESS_MODES = ["perAsset", "perWorkflow", "none"] as const;
+/**
  * Defaults of app.pipelines.useZipDownloads (Download as Zip). The backend reads the limits from the zip download
  * service's environment and falls back to the same values.
  */
@@ -749,6 +763,14 @@ export const PREVIEW_MEDIA_PREVIEWS_DEFAULTS = {
     autoRegisterAutoTriggerOnFileUpload: false,
     downscaleSelfPreviewableImages: false,
 } as const;
+
+// Launch limits a deployment sets for a shipped (system) workflow, in `launchRate` of the pipeline's config
+// block (usePreview3dThumbnail, useMediaPreviews, useSystemGenAiMetadata). Each field is the most runs a
+// file-upload trigger starts per minute, for one asset and for the whole workflow; 0 (or a missing key or
+// block) is unlimited, which is the behaviour without the setting. A system workflow is read-only through
+// the API, so this is the only way to limit one: the registration sends it to the import on every deploy.
+// MAX_LAUNCH_RATE equals the backend's `launchThrottle.MAX_LAUNCH_RATE`.
+export const MAX_LAUNCH_RATE = 6000;
 
 /** `minGiB`..`maxGiB` in `stepGiB` increments, as MiB. */
 const mibRange = (minGiB: number, maxGiB: number, stepGiB: number): number[] => {
@@ -1593,6 +1615,63 @@ export function applyZipDownloadsDefaults(config: ConfigPublic): void {
     config.app.pipelines.useZipDownloads = filled;
 }
 
+export type ExecutionQueueConfig = {
+    enabled: boolean;
+    maxInFlight: number;
+    systemMaxInFlight: number;
+    maxQueued: number;
+    maxQueueWaitHours: number;
+    fairness: (typeof EXECUTION_QUEUE_FAIRNESS_MODES)[number];
+};
+
+/**
+ * Fill each unset app.workflows.executionQueue key with its default and refuse a bad value: `enabled` is a JSON
+ * boolean, the two caps are whole numbers of 0 or more (0 is unlimited), maxQueued and maxQueueWaitHours are whole
+ * numbers of 1 or more, fairness is one of EXECUTION_QUEUE_FAIRNESS_MODES, and no other key is accepted.
+ */
+export function resolveExecutionQueueConfig(config: { app: any }): void {
+    const block = (config.app.workflows?.executionQueue ?? {}) as Record<string, unknown>;
+    for (const key of Object.keys(block)) {
+        if (!(key in EXECUTION_QUEUE_DEFAULTS)) {
+            throw new Error(
+                `Configuration Error: app.workflows.executionQueue.${key} is not a setting. Use ` +
+                    `${Object.keys(EXECUTION_QUEUE_DEFAULTS).join(", ")}.`
+            );
+        }
+    }
+    const filled: Record<string, unknown> = { ...EXECUTION_QUEUE_DEFAULTS };
+    for (const key of Object.keys(EXECUTION_QUEUE_DEFAULTS)) {
+        if (block[key] !== undefined && block[key] !== null) filled[key] = block[key];
+    }
+    const whole = (key: string, minimum: number) => {
+        const value = filled[key];
+        if (typeof value !== "number" || !Number.isSafeInteger(value) || value < minimum) {
+            throw new Error(
+                `Configuration Error: app.workflows.executionQueue.${key} must be a whole number of ` +
+                    `${minimum} or more, not ${JSON.stringify(value)}.`
+            );
+        }
+    };
+    if (typeof filled.enabled !== "boolean") {
+        throw new Error(
+            "Configuration Error: app.workflows.executionQueue.enabled must be true or false (a JSON boolean)."
+        );
+    }
+    whole("maxInFlight", 0);
+    whole("systemMaxInFlight", 0);
+    whole("maxQueued", 1);
+    whole("maxQueueWaitHours", 1);
+    if (!(EXECUTION_QUEUE_FAIRNESS_MODES as readonly unknown[]).includes(filled.fairness)) {
+        throw new Error(
+            `Configuration Error: app.workflows.executionQueue.fairness must be one of ` +
+                `${EXECUTION_QUEUE_FAIRNESS_MODES.join(", ")}, not ${JSON.stringify(
+                    filled.fairness
+                )}.`
+        );
+    }
+    config.app.workflows = { ...(config.app.workflows ?? {}), executionQueue: filled };
+}
+
 /**
  * Reject an app.pipelines.useImageTo3d.modelCacheGeneration that is not a whole number of 0 or more. The
  * value becomes a path segment of the model cache's EFS directory and S3 prefix (`hf_cache/g<N>/<model>`),
@@ -2339,6 +2418,48 @@ export function validateHuggingFaceTokenSource(
     }
 }
 
+/**
+ * Fills a pipeline block's `launchRate` (each field 0 when missing) and refuses a value that is not a whole
+ * number from 0 to MAX_LAUNCH_RATE, or a key other than the two limits.
+ */
+export function normalizeLaunchRate(block: Record<string, unknown>, path: string): void {
+    if (block.launchRate == undefined) {
+        block.launchRate = { perAssetPerMinute: 0, perWorkflowPerMinute: 0 };
+    }
+    const rate = block.launchRate as Record<string, unknown>;
+    if (typeof rate !== "object" || rate === null || Array.isArray(rate)) {
+        throw new Error(
+            `Configuration Error: ${path}.launchRate must be an object with perAssetPerMinute and ` +
+                `perWorkflowPerMinute. Received: ${JSON.stringify(rate)}`
+        );
+    }
+    for (const key of Object.keys(rate)) {
+        if (key !== "perAssetPerMinute" && key !== "perWorkflowPerMinute") {
+            throw new Error(
+                `Configuration Error: ${path}.launchRate.${key} is not a launch limit. Use ` +
+                    "perAssetPerMinute and perWorkflowPerMinute."
+            );
+        }
+    }
+    for (const key of ["perAssetPerMinute", "perWorkflowPerMinute"]) {
+        if (rate[key] == undefined) {
+            rate[key] = 0;
+        }
+        const value = rate[key];
+        if (
+            typeof value !== "number" ||
+            !Number.isInteger(value) ||
+            value < 0 ||
+            value > MAX_LAUNCH_RATE
+        ) {
+            throw new Error(
+                `Configuration Error: ${path}.launchRate.${key} must be a whole number from 0 ` +
+                    `(unlimited) to ${MAX_LAUNCH_RATE}. Received: ${JSON.stringify(value)}`
+            );
+        }
+    }
+}
+
 export function getConfig(app: cdk.App): Config {
     // CDK context `configFile` names the file (`-c configFile=config.staging.json`); default config.json.
     const configFilePath = resolveConfigFilePath(app.node.tryGetContext(CONFIG_FILE_CONTEXT_KEY));
@@ -2829,6 +2950,20 @@ export function getConfig(app: cdk.App): Config {
     if (config.app.pipelines.useSystemGenAiMetadata.enabled == undefined) {
         config.app.pipelines.useSystemGenAiMetadata.enabled = false;
     }
+    // Launch limits of the shipped workflows these three blocks register (3D preview, media preview and
+    // GenAI metadata): unlimited unless a block sets them.
+    normalizeLaunchRate(
+        config.app.pipelines.usePreview3dThumbnail as unknown as Record<string, unknown>,
+        "pipelines.usePreview3dThumbnail"
+    );
+    normalizeLaunchRate(
+        config.app.pipelines.useMediaPreviews as unknown as Record<string, unknown>,
+        "pipelines.useMediaPreviews"
+    );
+    normalizeLaunchRate(
+        config.app.pipelines.useSystemGenAiMetadata as unknown as Record<string, unknown>,
+        "pipelines.useSystemGenAiMetadata"
+    );
     if (config.app.pipelines.useSystemGenAiMetadata.useFargateRenderer == undefined) {
         config.app.pipelines.useSystemGenAiMetadata.useFargateRenderer = false;
     }
@@ -3831,6 +3966,9 @@ export function getConfig(app: cdk.App): Config {
     rejectRenamedZipDownloadsKey(config);
     applyZipDownloadsDefaults(config);
     validateZipDownloadsConfig(config);
+
+    // Workflow execution queue: fill each unset key with its default, then validate.
+    resolveExecutionQueueConfig(config);
 
     // Initialize compliance configuration if undefined (backward compatibility). An unset
     // autoLoadDefaultSchema follows autoLoadDefaultAssetSchema: the default compliance schema needs
@@ -7507,6 +7645,22 @@ export interface ConfigPublic {
         };
         useFips: boolean;
         useWaf: boolean;
+        // Workflow execution run cap and fair queue. An absent block is disabled; getConfig() fills every key.
+        workflows?: {
+            executionQueue?: {
+                enabled: boolean;
+                // Most user runs in flight at once; 0 is unlimited.
+                maxInFlight: number;
+                // Most system runs in flight at once; 0 is unlimited.
+                systemMaxInFlight: number;
+                // Most runs waiting per lane; a launch past it answers 429.
+                maxQueued: number;
+                // A run still queued after this many hours ends TIMED_OUT.
+                maxQueueWaitHours: number;
+                // perAsset, perWorkflow or none.
+                fairness: string;
+            };
+        };
         addStackCloudTrailLogs: boolean;
         useKmsCmkEncryption: {
             enabled: boolean;
@@ -7743,6 +7897,8 @@ export interface ConfigPublic {
                     };
                 };
                 largeTierThresholdGiB: number;
+                /** Most trigger launches per minute of the 3D Preview Thumbnail workflow (0 is unlimited). */
+                launchRate?: { perAssetPerMinute: number; perWorkflowPerMinute: number };
             };
             /**
              * Media previews (images, TGA/TIFF and video): a Media Preview Thumbnail workflow on the 3D
@@ -7757,9 +7913,13 @@ export interface ConfigPublic {
                  * (under 5 MiB), when the JPEG is meaningfully smaller. Off by default.
                  */
                 downscaleSelfPreviewableImages: boolean;
+                /** Most trigger launches per minute of the Media Preview Thumbnail workflow (0 is unlimited). */
+                launchRate?: { perAssetPerMinute: number; perWorkflowPerMinute: number };
             };
             useSystemGenAiMetadata: {
                 enabled: boolean;
+                /** Most trigger launches per minute of the system GenAI metadata workflow (0 is unlimited). */
+                launchRate?: { perAssetPerMinute: number; perWorkflowPerMinute: number };
                 autoRegisterWithVAMS: boolean;
                 autoRegisterAutoTriggerOnFileUpload: boolean;
                 useFargateRenderer: boolean;

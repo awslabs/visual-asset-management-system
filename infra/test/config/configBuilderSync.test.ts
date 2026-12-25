@@ -65,6 +65,11 @@ const TEMPLATE_EUSOVEREIGN = path.join(CONFIG_DIR, "config.template.eusovereign.
 import { makeDefaultConfig } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/defaults";
 import { FIELDS } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/schema";
 import { ADDON_JSON_ONLY_PATHS } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/addon";
+import {
+    EXECUTION_QUEUE_FAIRNESS,
+    EXECUTION_QUEUE_KEYS,
+    RULES,
+} from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/validation";
 
 /**
  * ConfigPublic leaves that are intentionally NOT rendered as form fields in the
@@ -306,5 +311,69 @@ describe("ConfigBuilder ↔ config source-of-truth sync", () => {
             const stale = [...KNOWN_NON_FORM_PATHS].filter((p) => !configLeafSet.has(p));
             expect({ staleAllowlistEntries: stale }).toEqual({ staleAllowlistEntries: [] });
         });
+    });
+});
+
+/**
+ * The ConfigBuilder's workflow execution queue rules against `resolveExecutionQueueConfig` in config.ts, read as
+ * source text: the accepted keys (EXECUTION_QUEUE_DEFAULTS), the fairness modes (EXECUTION_QUEUE_FAIRNESS_MODES)
+ * and the minimum of each whole-number key (`whole("<key>", <min>)`). Then each value getConfig() refuses is
+ * flagged by the builder, and each value it accepts is not, so a bad value cannot download from the builder and
+ * fail at deploy.
+ */
+describe("ConfigBuilder workflow execution queue rules match resolveExecutionQueueConfig", () => {
+    const source = fs.readFileSync(CONFIG_TS, "utf8");
+    const defaultsBlock = /export const EXECUTION_QUEUE_DEFAULTS = \{([\s\S]*?)\}/.exec(source)![1];
+    const configKeys = [...defaultsBlock.matchAll(/^\s*(\w+):/gm)].map((m) => m[1]);
+    const modes = JSON.parse(
+        /export const EXECUTION_QUEUE_FAIRNESS_MODES = (\[[^\]]*\])/.exec(source)![1]
+    );
+    const resolver = /export function resolveExecutionQueueConfig[\s\S]*?\n\}\n/.exec(source)![0];
+    const minimums = Object.fromEntries(
+        [...resolver.matchAll(/whole\("(\w+)", (\d+)\)/g)].map((m) => [m[1], Number(m[2])])
+    );
+    const queueRules = RULES.filter((r) => r.id.startsWith("execution-queue-"));
+    const flagged = (block: Record<string, unknown>) =>
+        queueRules
+            .filter((r) => r.appliesWhen({ app: { workflows: { executionQueue: block } } } as any))
+            .map((r) => r.id);
+
+    it("accepts the same keys and fairness modes", () => {
+        expect(configKeys.length).toBeGreaterThan(0);
+        expect([...EXECUTION_QUEUE_KEYS].sort()).toEqual([...configKeys].sort());
+        expect([...EXECUTION_QUEUE_FAIRNESS]).toEqual(modes);
+    });
+
+    it("has a range rule for every whole-number key, at the same minimum", () => {
+        expect(Object.keys(minimums).sort()).toEqual(
+            ["maxInFlight", "maxQueueWaitHours", "maxQueued", "systemMaxInFlight"].sort()
+        );
+        for (const [key, min] of Object.entries(minimums)) {
+            expect(flagged({ [key]: min })).toEqual([]);
+            expect(flagged({ [key]: min - 1 })).toEqual([`execution-queue-${key}-range`]);
+            expect(flagged({ [key]: min + 0.5 })).toEqual([`execution-queue-${key}-range`]);
+            expect(flagged({ [key]: String(min) })).toEqual([`execution-queue-${key}-range`]);
+        }
+    });
+
+    it("flags what getConfig() refuses and nothing it accepts", () => {
+        expect(flagged({})).toEqual([]);
+        expect(
+            flagged({
+                enabled: true,
+                maxInFlight: 0,
+                systemMaxInFlight: 25,
+                maxQueued: 5000,
+                maxQueueWaitHours: 24,
+                fairness: "perWorkflow",
+            })
+        ).toEqual([]);
+        expect(flagged({ enabled: "true" })).toEqual(["execution-queue-enabled-boolean"]);
+        expect(flagged({ fairness: "perUser" })).toEqual(["execution-queue-fairness"]);
+        expect(flagged({ maxinflight: 5 })).toEqual(["execution-queue-unknown-key"]);
+        const unknown = queueRules.find((r) => r.id === "execution-queue-unknown-key")!;
+        expect(
+            unknown.describe!({ app: { workflows: { executionQueue: { maxinflight: 5 } } } } as any)
+        ).toContain("app.workflows.executionQueue.maxinflight is not a setting");
     });
 });

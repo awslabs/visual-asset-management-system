@@ -52,6 +52,7 @@ from common.workflows import executionOutputs as eo
 from common.workflows import outputPathExtension as ope
 from common.workflows import executionLogCapture as elc
 from common.workflows import executionLocks as el
+from common.workflows import executionQueue as eqm
 from common import largeObjectCopy as loc
 from common.constants import SYSTEM_USER_ID
 
@@ -1827,6 +1828,8 @@ def record_execution_outputs(dynamo, workflow_execution_id, end_state_pipeline_e
             workflow_table_name=workflow_table_name, inputs_table_name=workflow_execution_inputs_table,
             workflow_execution_id=workflow_execution_id, workflow_database_id=workflow_database_id,
             workflow_id=workflow_id)
+        # The queue slot the run held, if the queue is on (a no-op otherwise).
+        eqm.release_slot_if_enabled(dynamo, workflow_execution_id)
 
     # The terminal status is stored and the locks are free, so announce it. Only the writer that won
     # the terminal guard announces, so a run finished by the error handler is announced once, by that

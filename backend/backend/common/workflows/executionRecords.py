@@ -1001,6 +1001,18 @@ def remaining_budget(claimed, total_limit: int = MAX_TEXT_FIELD_BYTES) -> int:
     return max(total_limit - sum(serialized_bytes(c) for c in claimed), 0)
 
 
+# Main-row attributes of the workflow execution queue. The launch writes the first three on a QUEUED run
+# (queued_record_attributes); the promoter sets runStartDate when the run starts, and an abort that lost the
+# queued row to the promoter sets abortRequested.
+QUEUE_RECORD_ATTRIBUTES = ("queuedAt", "queueLane", "queueKey")
+QUEUE_UPDATE_ATTRIBUTES = ("runStartDate", "abortRequested")
+
+
+def queued_record_attributes(queued_at, lane, queue_key):
+    """The main-row attributes of a run the launch put in the execution queue."""
+    return dict(zip(QUEUE_RECORD_ATTRIBUTES, (queued_at, lane, queue_key)))
+
+
 def build_workflow_execution_record(
     execution_id, workflow_database_id, workflow_id, workflow_arn,
     workflow_execution_arn, execution_start_date, execution_status,
