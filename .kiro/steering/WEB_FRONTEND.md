@@ -101,6 +101,12 @@ web/
                             #   SubProcessesSection.tsx StageTimeline.tsx (details Sub-processes + stages)
                             #   resourceTypeLabels.ts (sub-process type labels; unknown types render raw,
                             #   with a not-abortable note when abortable === false)
+                            #   ExecutionQueuePanel.tsx (workflow execution queue, #3000; global board only,
+                            #   shown from the API's decision on GET /workflows/executions/queue and
+                            #   enabled true; 15 s refresh). QUEUED: StatusBadge "Queued" with the pulsing
+                            #   dot, polled like RUNNING, Abort from the abort route's decision, a waiting
+                            #   note on the details page, Duration "Queued <wait>" (executionDuration.ts); the
+                            #   pipeline rows stay NEW until it starts
       wizard/               # ExecuteWizard.tsx (ExecuteWizardBody) + WizardRail, RequirementsStrip,
                             #   WorkflowPicker, WizardPipelineStage/WizardInputStage/WizardReviewStage,
                             #   railSteps.ts reviewBlockers.ts InputFileSelector, MetadataSourceSelector,
@@ -1627,6 +1633,7 @@ Known feature flags:
 -   `VECTORSEARCH` -- Natural-language (vector) search: enables the NLP mode of the search page's Search view and `POST /search/nlp`; with `NOOPENSEARCH` also present the view runs in its reduced (NLP-only) form. The Executions board offers its `System-Reindex` trigger filter only with it (only the vector reindexer starts such runs)
 -   Add-on flags (`addons/addonFeatures.ts`) are described in each add-on's own steering
 -   `ZIPDOWNLOADS` -- Download as Zip (`app.pipelines.useZipDownloads.enabled`). Read through `isZipDownloadsEnabled()` (`components/zipDownloads/zipDownloads.ts`). Without it the Export menus have no **Download as Zip**, the asset page has no **Download Queue** tab and the profile menu no **My Download Queue** link
+-   `WORKFLOWQUEUE` -- Workflow execution queue (`app.workflows.executionQueue.enabled`). The web app does not gate on it: the queue panel follows the API's answer from `GET /workflows/executions/queue` (shown when the route is granted and the answer says `enabled: true`), and `QUEUED` is rendered wherever it appears
 -   `AUDITLOGSEARCH` -- Audit Log Search (`app.auditLogging.search.enabled`, default on, off in the EU Sovereign template). Read through `isAuditLogSearchEnabled()` (`components/auditLogs/auditSearchEnabled.ts`); without it the nav entry and the Compliance cross-link are hidden and a direct URL shows a short 'not enabled' state. See the Audit Log Search section
 -   Additional flags may exist in deployed configurations
 

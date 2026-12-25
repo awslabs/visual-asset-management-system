@@ -1205,6 +1205,24 @@ describe("ExecutionsBoard abort feedback", () => {
         expect(mockToast.warning.mock.calls[0][1].description).toContain("still be running");
     });
 
+    it("says more executions remain when a group abort answers moreRemaining", async () => {
+        // A big group is aborted in bounded passes; claiming the whole group stopped would be wrong.
+        setup(
+            jest.fn().mockResolvedValue({
+                message: { groupId: "grp-1", results: [], moreRemaining: true },
+                warnings: [],
+            }),
+            { ...RUNNING_ROW, executionGroupId: "grp-1" }
+        );
+        await userEvent.click(screen.getByRole("button", { name: "Execution actions" }));
+        await userEvent.click(await screen.findByText(/abort group/i));
+        const dialogButtons = await screen.findAllByRole("button", { name: "Abort" });
+        await userEvent.click(dialogButtons[dialogButtons.length - 1]);
+        await waitFor(() => expect(mockToast.warning).toHaveBeenCalled());
+        expect(mockToast.success).not.toHaveBeenCalled();
+        expect(mockToast.warning.mock.calls[0][1].description).toContain("abort the group again");
+    });
+
     it("leaves a durable role=status notice on the board", async () => {
         setup(
             jest
