@@ -4,6 +4,7 @@ import json
 import pytest
 import os
 import tempfile
+from pathlib import Path
 from unittest.mock import Mock, patch, MagicMock
 import click
 from click.testing import CliRunner
@@ -499,6 +500,57 @@ class TestBOMCommands:
             finally:
                 os.unlink(json_file)
 
+    @pytest.mark.parametrize("json_mode", [False, True])
+    @pytest.mark.parametrize("missing_file", [False, True])
+    def test_bomassemble_skips_failed_part(self, cli_runner, bom_command_mocks, sample_bom_json,
+                                           tmp_path, json_mode, missing_file):
+        from tests.test_glb_combiner_scene_graph import _write_test_glb
+        from vamscli.commands.industry.spatial.glb import export_command
+        from vamscli.utils.glb_combiner import read_glb_file
+
+        # Keep one good part and one bad part below the assembly root.
+        sample_bom_json['scene']['nodes'] = sample_bom_json['scene']['nodes'][:3]
+        sample_bom_json['scene']['nodes'][2]['parent_node'] = '1'
+        sample_bom_json['sources'].pop(2)
+        bom_file = tmp_path / 'bom.json'
+        bom_file.write_text(json.dumps(sample_bom_json))
+
+        def export(asset_id, local_path, **kwargs):
+            good = asset_id == 'engine_block'
+            if good:
+                folder = Path(local_path) / asset_id
+                folder.mkdir()
+                _write_test_glb(folder / 'part.glb', [(1, 2, 3)])
+            files = [{'fileName': 'part.glb', 'relativePath': '/part.glb',
+                      'key': f'{asset_id}/part.glb'}] if good or missing_file else []
+            return {'assets': [{'assetid': asset_id, 'assetname': asset_id,
+                                'is_root_lookup_asset': True, 'files': files}], 'relationships': []}
+
+        args = ['industry', 'engineering', 'bom', 'bomassemble', '-j', str(bom_file),
+                '-d', 'test-db', '--local-path', str(tmp_path)]
+        with (bom_command_mocks as mocks,
+              patch('vamscli.commands.industry.spatial.glb.get_profile_manager_from_context',
+                    return_value=mocks['profile_manager']),
+              patch.object(export_command, 'callback', side_effect=export)):
+            mocks['api_client'].search_simple.side_effect = lambda query: {
+                'hits': {'hits': [{'_source': {'str_assetid': query['assetName']}}]}}
+            result = cli_runner.invoke(cli, args + (['--json-output'] if json_mode else []))
+
+        assert result.exit_code == 0, result.output
+        error = 'part.glb' if missing_file else 'No GLB files'
+        if json_mode:
+            data = json.loads(result.stdout)
+            skipped, = data['skipped_parts']
+            assert skipped['source'] == 'piston_assembly'
+            assert error in skipped['error']
+            assert skipped['error_type'] == ('GLBCombineError' if missing_file else 'InvalidAssetDataError')
+            assembly = data['assemblies'][0]['combined_glb_path']
+        else:
+            assert "Left part 'piston_assembly' out of the assembly" in result.output
+            assert error in result.output
+            assembly, = tmp_path.glob('bomassemble_*/*_root_1_combined.glb')
+        assert len(read_glb_file(str(assembly))['json']['meshes']) == 1
+
     def test_bomassemble_asset_not_found(self, cli_runner, bom_command_mocks, sample_bom_json):
         """Test BOM assembly when assets are not found."""
         with bom_command_mocks as mocks:
@@ -523,9 +575,8 @@ class TestBOMCommands:
                         '--database-id', 'test-db'
                     ])
                     
-                    # Should still complete but with warnings about missing assets
-                    assert result.exit_code == 0 or result.exit_code == 1
-                    # The command should handle missing assets gracefully
+                    assert result.exit_code == 1, result.output
+                    assert 'Failed to assemble any root nodes' in result.output
 
             finally:
                 os.unlink(json_file)
@@ -559,8 +610,8 @@ class TestBOMCommands:
                             '--database-id', 'test-db'
                         ])
                         
-                        # Should handle GLB combine errors gracefully
-                        assert result.exit_code == 0 or result.exit_code == 1
+                        assert result.exit_code == 1, result.output
+                        assert 'Failed to assemble any root nodes' in result.output
 
             finally:
                 os.unlink(json_file)
