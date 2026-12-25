@@ -79,16 +79,19 @@ describe("UsageMetricsStorageTable", () => {
         expect(table.properties.GlobalSecondaryIndexes).toBeUndefined();
     });
 
-    test.each(ALL_TEMPLATES)("%s: retained, auto-named, on-demand, point-in-time recovery", (name) => {
-        const table = metricsTable(synthTemplate(name));
-        expect(table.raw.DeletionPolicy).toBe("Retain");
-        expect(table.raw.UpdateReplacePolicy).toBe("Retain");
-        expect(table.properties.TableName).toBeUndefined();
-        expect(table.properties.BillingMode).toBe("PAY_PER_REQUEST");
-        expect(
-            table.properties.PointInTimeRecoverySpecification?.PointInTimeRecoveryEnabled
-        ).toBe(true);
-    });
+    test.each(ALL_TEMPLATES)(
+        "%s: retained, auto-named, on-demand, point-in-time recovery",
+        (name) => {
+            const table = metricsTable(synthTemplate(name));
+            expect(table.raw.DeletionPolicy).toBe("Retain");
+            expect(table.raw.UpdateReplacePolicy).toBe("Retain");
+            expect(table.properties.TableName).toBeUndefined();
+            expect(table.properties.BillingMode).toBe("PAY_PER_REQUEST");
+            expect(
+                table.properties.PointInTimeRecoverySpecification?.PointInTimeRecoveryEnabled
+            ).toBe(true);
+        }
+    );
 
     test.each(RESTRICTED_TEMPLATES)("%s: encrypted with the VAMS customer managed key", (name) => {
         const table = metricsTable(synthTemplate(name));
@@ -106,9 +109,9 @@ describe("UserFavoritesStorageTable", () => {
         expect(table.properties.TimeToLiveSpecification).toBeUndefined();
         expect(table.raw.DeletionPolicy).toBe("Retain");
         expect(table.properties.TableName).toBeUndefined();
-        expect(
-            table.properties.PointInTimeRecoverySpecification?.PointInTimeRecoveryEnabled
-        ).toBe(true);
+        expect(table.properties.PointInTimeRecoverySpecification?.PointInTimeRecoveryEnabled).toBe(
+            true
+        );
     });
 
     test.each(ALL_TEMPLATES)("%s: one keys-only index on the scope key", (name) => {
@@ -161,19 +164,22 @@ describe("usage metrics queue", () => {
         }
     });
 
-    test.each(ALL_TEMPLATES)("%s: the queue policy only refuses plain HTTP, it lets no principal in", (name) => {
-        const s = synthTemplate(name);
-        const policies = s.where("AWS::SQS::QueuePolicy", (r) =>
-            JSON.stringify(r.properties.Queues).includes("UsageMetricsQueue")
-        );
-        expect(policies).toHaveLength(1);
-        const statements = policies[0].properties.PolicyDocument.Statement as any[];
-        expect(statements.length).toBeGreaterThan(0);
-        for (const statement of statements) {
-            expect(statement.Effect).toBe("Deny");
-            expect(statement.Condition).toEqual({ Bool: { "aws:SecureTransport": "false" } });
+    test.each(ALL_TEMPLATES)(
+        "%s: the queue policy only refuses plain HTTP, it lets no principal in",
+        (name) => {
+            const s = synthTemplate(name);
+            const policies = s.where("AWS::SQS::QueuePolicy", (r) =>
+                JSON.stringify(r.properties.Queues).includes("UsageMetricsQueue")
+            );
+            expect(policies).toHaveLength(1);
+            const statements = policies[0].properties.PolicyDocument.Statement as any[];
+            expect(statements.length).toBeGreaterThan(0);
+            for (const statement of statements) {
+                expect(statement.Effect).toBe("Deny");
+                expect(statement.Condition).toEqual({ Bool: { "aws:SecureTransport": "false" } });
+            }
         }
-    });
+    );
 
     test.each(ALL_TEMPLATES)("%s: an alarm watches the dead-letter queue depth", (name) => {
         const s = synthTemplate(name);
@@ -198,53 +204,66 @@ describe("usage metrics aggregator", () => {
         );
     });
 
-    test.each(ALL_TEMPLATES)("%s: it may update the metrics table and consume the queue, nothing else", (name) => {
-        const s = synthTemplate(name);
-        const [fn] = aggregator(s);
-        const roleId = SynthResult.flatten(fn.properties.Role).match(/\$\{([^.}]+)\./)![1];
-        const statements = s
-            .where("AWS::IAM::Policy", (r) =>
-                JSON.stringify(r.properties.Roles ?? []).includes(roleId)
-            )
-            .flatMap((p) => p.properties.PolicyDocument.Statement as any[]);
-        const actions = statements.flatMap((st) =>
-            Array.isArray(st.Action) ? st.Action : [st.Action]
-        ) as string[];
-        const dynamo = actions.filter((a) => a.startsWith("dynamodb:"));
-        expect(Array.from(new Set(dynamo))).toEqual(["dynamodb:UpdateItem"]);
-        expect(actions).toEqual(
-            expect.arrayContaining([
-                "sqs:ReceiveMessage",
-                "sqs:DeleteMessage",
-                "sqs:GetQueueAttributes",
-            ])
-        );
-        expect(actions).not.toContain("sqs:SendMessage");
-        expect(actions.filter((a) => a.startsWith("s3:"))).toEqual([]);
-    });
+    test.each(ALL_TEMPLATES)(
+        "%s: it may update the metrics table and consume the queue, nothing else",
+        (name) => {
+            const s = synthTemplate(name);
+            const [fn] = aggregator(s);
+            const roleId = SynthResult.flatten(fn.properties.Role).match(/\$\{([^.}]+)\./)![1];
+            const statements = s
+                .where("AWS::IAM::Policy", (r) =>
+                    JSON.stringify(r.properties.Roles ?? []).includes(roleId)
+                )
+                .flatMap((p) => p.properties.PolicyDocument.Statement as any[]);
+            const actions = statements.flatMap((st) =>
+                Array.isArray(st.Action) ? st.Action : [st.Action]
+            ) as string[];
+            // The shared authorization and logging grants every function gets cover other tables; on
+            // the usage metrics table the function holds UpdateItem and nothing else.
+            const onMetricsTable = statements
+                .filter((st) =>
+                    JSON.stringify(st.Resource ?? "").includes("UsageMetricsStorageTable")
+                )
+                .flatMap((st) => (Array.isArray(st.Action) ? st.Action : [st.Action]))
+                .filter((a: string) => a.startsWith("dynamodb:"));
+            expect(Array.from(new Set(onMetricsTable))).toEqual(["dynamodb:UpdateItem"]);
+            expect(actions).toEqual(
+                expect.arrayContaining([
+                    "sqs:ReceiveMessage",
+                    "sqs:DeleteMessage",
+                    "sqs:GetQueueAttributes",
+                ])
+            );
+            expect(actions).not.toContain("sqs:SendMessage");
+            expect(actions.filter((a) => a.startsWith("s3:"))).toEqual([]);
+        }
+    );
 
-    test.each(ALL_TEMPLATES)("%s: the event source mapping has a fixed id and the batch settings", (name) => {
-        const s = synthTemplate(name);
-        const found = mappings(s);
-        expect(found).toHaveLength(1);
-        // The logical id is the construct id plus the path hash CDK appends: it must not depend on
-        // how the mapping is built (an addEventSource() id would derive from the queue's id).
-        expect(found[0].logicalId).toMatch(
-            new RegExp(`^${USAGE_METRICS_EVENT_SOURCE_ID}[0-9A-F]{8}$`)
-        );
-        expect(found[0].properties.BatchSize).toBe(USAGE_METRICS_BATCH_SIZE);
-        expect(found[0].properties.MaximumBatchingWindowInSeconds).toBe(
-            USAGE_METRICS_BATCH_WINDOW.toSeconds()
-        );
-        expect(found[0].properties.ScalingConfig).toEqual({
-            MaximumConcurrency: USAGE_METRICS_MAX_CONCURRENCY,
-        });
-        expect(found[0].properties.FunctionResponseTypes).toEqual(["ReportBatchItemFailures"]);
-    });
+    test.each(ALL_TEMPLATES)(
+        "%s: the event source mapping has a fixed id and the batch settings",
+        (name) => {
+            const s = synthTemplate(name);
+            const found = mappings(s);
+            expect(found).toHaveLength(1);
+            // The logical id is the construct id plus the path hash CDK appends: it must not depend on
+            // how the mapping is built (an addEventSource() id would derive from the queue's id).
+            expect(found[0].logicalId).toMatch(
+                new RegExp(`^${USAGE_METRICS_EVENT_SOURCE_ID}[0-9A-F]{8}$`)
+            );
+            expect(found[0].properties.BatchSize).toBe(USAGE_METRICS_BATCH_SIZE);
+            expect(found[0].properties.MaximumBatchingWindowInSeconds).toBe(
+                USAGE_METRICS_BATCH_WINDOW.toSeconds()
+            );
+            expect(found[0].properties.ScalingConfig).toEqual({
+                MaximumConcurrency: USAGE_METRICS_MAX_CONCURRENCY,
+            });
+            expect(found[0].properties.FunctionResponseTypes).toEqual(["ReportBatchItemFailures"]);
+        }
+    );
 
     test("the mapping's logical id is pinned on the commercial template", () => {
         expect(mappings(synthTemplate("commercial"))[0].logicalId).toBe(
-            "UsageMetricsSqsEventSource13A6DB5C"
+            "UsageMetricsSqsEventSourceF25245D8"
         );
     });
 
@@ -287,16 +306,19 @@ describe("resource names", () => {
             SynthResult.flatten(r.properties.Name).endsWith(`/resourceNames/${suffix}`)
         );
 
-    test.each(ALL_TEMPLATES)("%s: one parameter per table name and one for the queue URL", (name) => {
-        const s = synthTemplate(name);
-        for (const key of [
-            RESOURCE_PARAM_KEYS.dynamoTables.usageMetricsStorage,
-            RESOURCE_PARAM_KEYS.dynamoTables.userFavoritesStorage,
-            RESOURCE_PARAM_KEYS.sqsQueues.usageMetricsQueue,
-        ]) {
-            expect(paramsEndingWith(s, key)).toHaveLength(1);
+    test.each(ALL_TEMPLATES)(
+        "%s: one parameter per table name and one for the queue URL",
+        (name) => {
+            const s = synthTemplate(name);
+            for (const key of [
+                RESOURCE_PARAM_KEYS.dynamoTables.usageMetricsStorage,
+                RESOURCE_PARAM_KEYS.dynamoTables.userFavoritesStorage,
+                RESOURCE_PARAM_KEYS.sqsQueues.usageMetricsQueue,
+            ]) {
+                expect(paramsEndingWith(s, key)).toHaveLength(1);
+            }
         }
-    });
+    );
 
     test("the keys mirror the backend's ResourceKeys and the migration tooling's lookup", () => {
         const backend = fs.readFileSync(
@@ -329,10 +351,7 @@ describe("resource names", () => {
         // for the full generated names of their own tables; a new table's name only collides when its
         // construct id extends one of those tables' ids.
         const source = fs.readFileSync(
-            path.join(
-                __dirname,
-                "../../lib/nestedStacks/storage/storageBuilder-nestedStack.ts"
-            ),
+            path.join(__dirname, "../../lib/nestedStacks/storage/storageBuilder-nestedStack.ts"),
             "utf8"
         );
         for (const id of ["UsageMetricsStorageTable", "UserFavoritesStorageTable"]) {

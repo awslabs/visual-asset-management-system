@@ -254,6 +254,9 @@ describe.each(TEMPLATES)("%s: bucket-sync and indexer DLQ alarms", (templateName
             // The bucket-sync rejected-record queue's alarm is pinned in
             // bucketSyncRejectedQueueAndIndexMarker.test.ts.
             .filter((q) => !q.logicalId.startsWith("bucketSyncRejectedQueue"))
+            // The usage metrics dead-letter queue's alarm is pinned in
+            // test/platform/usageMetricsInfra.test.ts.
+            .filter((q) => !q.logicalId.startsWith("UsageMetricsDLQ"))
             .filter((q) => alarmsFor(q).length > 0)
             .map((q) => q.logicalId);
         expect(others).toEqual([]);

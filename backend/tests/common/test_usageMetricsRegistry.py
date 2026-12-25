@@ -68,8 +68,9 @@ class TestRegistryContent:
 @pytest.mark.unit
 class TestRegistryExportParity:
     def test_the_checked_in_json_is_the_export_of_the_registry(self):
-        expected = json.dumps(registry.export_registry(), indent=4) + "\n"
-        assert EXPORTED.read_text() == expected, (
+        # Compared as data: the file is kept in the repository's Prettier format, which lays short
+        # arrays out on one line.
+        assert json.loads(EXPORTED.read_text()) == registry.export_registry(), (
             "infra/common/usageMetricsRegistry.json is out of date; regenerate it from "
             "common.usageMetricsRegistry.export_registry()")
 

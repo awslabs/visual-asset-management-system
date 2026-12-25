@@ -4,11 +4,7 @@
         {
             "id": "dl",
             "label": "Downloads",
-            "entities": [
-                "file",
-                "asset",
-                "database"
-            ],
+            "entities": ["file", "asset", "database"],
             "producer": "queue",
             "countAttribute": "dlCount",
             "lastAtAttribute": "lastDlAt",
@@ -18,10 +14,7 @@
                 {
                     "name": "File",
                     "attribute": "dlFileCount",
-                    "entities": [
-                        "asset",
-                        "database"
-                    ],
+                    "entities": ["asset", "database"],
                     "source": "files"
                 }
             ],
@@ -31,11 +24,7 @@
         {
             "id": "dlViewer",
             "label": "Viewer downloads",
-            "entities": [
-                "file",
-                "asset",
-                "database"
-            ],
+            "entities": ["file", "asset", "database"],
             "producer": "queue",
             "countAttribute": "dlViewerCount",
             "lastAtAttribute": "lastDlViewerAt",
@@ -45,10 +34,7 @@
                 {
                     "name": "File",
                     "attribute": "dlViewerFileCount",
-                    "entities": [
-                        "asset",
-                        "database"
-                    ],
+                    "entities": ["asset", "database"],
                     "source": "files"
                 }
             ],
@@ -58,10 +44,7 @@
         {
             "id": "ul",
             "label": "Uploads",
-            "entities": [
-                "asset",
-                "database"
-            ],
+            "entities": ["asset", "database"],
             "producer": "queue",
             "countAttribute": "ulCount",
             "lastAtAttribute": "lastUlAt",
@@ -74,10 +57,7 @@
         {
             "id": "wf",
             "label": "Workflow runs",
-            "entities": [
-                "asset",
-                "database"
-            ],
+            "entities": ["asset", "database"],
             "producer": "queue",
             "countAttribute": "wfCount",
             "lastAtAttribute": "lastWfAt",
@@ -90,10 +70,7 @@
         {
             "id": "fav",
             "label": "Favorites",
-            "entities": [
-                "asset",
-                "database"
-            ],
+            "entities": ["asset", "database"],
             "producer": "direct",
             "countAttribute": "favCount",
             "lastAtAttribute": null,

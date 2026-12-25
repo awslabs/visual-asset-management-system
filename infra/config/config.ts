@@ -2071,7 +2071,12 @@ export function resolveUsageMetricsConfig(config: ConfigPublic): void {
         const value = block[key];
         if (value === undefined || value === null) {
             block[key] = USAGE_METRICS_DEFAULTS[key];
-        } else if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+        } else if (
+            typeof value !== "number" ||
+            !Number.isInteger(value) ||
+            value < min ||
+            value > max
+        ) {
             throw new Error(
                 `Configuration Error: app.usageMetrics.${key} must be an integer from ${min} to ` +
                     `${max}, not ${JSON.stringify(value)}.`

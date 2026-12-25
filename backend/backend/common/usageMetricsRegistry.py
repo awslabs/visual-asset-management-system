@@ -187,9 +187,9 @@ def all_attribute_names() -> List[str]:
 
 
 def export_registry() -> dict:
-    """The registry as plain JSON data. The checked-in `infra/common/usageMetricsRegistry.json` is
-    this value serialized with `json.dumps(..., indent=4, sort_keys=False)` plus a newline; the CDK
-    constants and the web column list read that file."""
+    """The registry as plain JSON data. The checked-in `infra/common/usageMetricsRegistry.json` holds
+    this value (formatted with Prettier, so a test compares it as data); the CDK constants and the web
+    column list read that file."""
     metrics = []
     for metric in USAGE_METRICS:
         entry = {
