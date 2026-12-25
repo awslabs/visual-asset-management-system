@@ -984,7 +984,7 @@ aws cloudwatch put-metric-alarm \
   --alarm-actions <your SNS topic ARN>
 ```
 
-To alarm on every audit log type at once, base the alarm on the Metrics Insights query `SELECT SUM(AuditWriteFailures) FROM SCHEMA("VAMS/Audit", AuditLogType)`.
+To alarm on every audit log type at once, base the alarm on the Metrics Insights query `SELECT SUM(AuditWriteFailures) FROM SCHEMA("VAMS/Audit", AuditLogType)`. Alarm on `AuditWriteUnconfirmed` as well, as the example below shows.
 
 Records that only passed the deadline are not failures, so `AuditWriteFailures` stays quiet when Amazon CloudWatch Logs is slow but still accepts the writes. To know when writes are slow, or to catch entries whose write never ended, alarm on `AuditWriteUnconfirmed` the same way with a threshold that fits your traffic, for example:
 
@@ -1125,7 +1125,7 @@ The following failure scenarios are handled silently without disrupting Lambda e
 
 ### Monitoring for Failures
 
-While silent failure prevents API disruption, you should monitor for audit logging issues. Alarm on the `AuditWriteFailures` metric in the `VAMS/Audit` namespace and recover lost entries from the function logs, as [Monitoring Audit Logging Health](#monitoring-audit-logging-health) describes. The error lines below accompany each failure:
+While silent failure prevents API disruption, you should monitor for audit logging issues. Alarm on the `AuditWriteFailures` metric in the `VAMS/Audit` namespace, and on `AuditWriteUnconfirmed` to see slow writes and entries whose write never ended, and recover lost entries from the function logs, as [Monitoring Audit Logging Health](#monitoring-audit-logging-health) describes. The error lines below accompany each failure:
 
 ```text
 Failed to write audit log to CloudWatch log group
