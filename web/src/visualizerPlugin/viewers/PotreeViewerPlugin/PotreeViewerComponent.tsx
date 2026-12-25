@@ -9,6 +9,7 @@ import { ViewerPluginProps } from "../../core/types";
 import { PotreeDependencyManager } from "./dependencies";
 import { getDualAuthorizationHeader } from "../../../utils/authTokenUtils";
 import { auxiliaryPreviewStreamUrl, POTREE_VIEWER_METADATA } from "../../core/viewerData";
+import "./PotreeViewerComponent.css";
 
 // How often the point cloud's authorization header is renewed while the viewer is open.
 const AUTH_HEADER_REFRESH_MS = 30_000;
@@ -236,21 +237,27 @@ const PotreeViewerComponent: React.FC<ViewerPluginProps> = ({
         );
     }
 
+    // The version notice takes its own row above the viewer, so it covers neither Potree's menu
+    // toggle at the render area's top left nor the sidebar the toggle opens.
     return (
-        <div style={{ position: "relative", height: "100%" }} id="potree-root">
+        <div
+            style={{
+                position: "relative",
+                height: "100%",
+                display: "flex",
+                flexDirection: "column",
+            }}
+            id="potree-root"
+        >
             {(assetVersionId || versionId) && !dismissedVersionWarning && (
                 <div
                     style={{
-                        position: "absolute",
-                        top: "0",
-                        left: "0",
-                        right: "0",
+                        flex: "none",
                         backgroundColor: "#e8f4fd",
                         border: "1px solid #0972d3",
                         borderRadius: "4px",
                         padding: "8px 12px",
                         margin: "8px",
-                        zIndex: 1001,
                         fontSize: "0.85em",
                         color: "#0972d3",
                         display: "flex",
@@ -281,7 +288,11 @@ const PotreeViewerComponent: React.FC<ViewerPluginProps> = ({
                     </button>
                 </div>
             )}
-            <div id="potree_container">
+            {/* Potree's render area and sidebar are absolutely positioned within this container. */}
+            <div
+                id="potree_container"
+                style={{ position: "relative", flex: "1 1 auto", minHeight: 0 }}
+            >
                 <div id="potree_render_area" ref={engineElement}></div>
                 <div id="potree_sidebar_container"></div>
             </div>
