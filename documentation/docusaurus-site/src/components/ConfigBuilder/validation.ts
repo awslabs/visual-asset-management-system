@@ -5674,13 +5674,17 @@ function nativeCadInstanceFitnessProblem(cfg: any): string | undefined {
     if (g(cfg, `${base}.nvidiaCadConverter.cpuOnlyWithLicense`) === true) return undefined;
     if (g(cfg, `${base}.batchTier.enabled`) !== true) return undefined;
     const written = g(cfg, `${base}.nvidiaCadConverter.instanceTypes`);
-    // config.ts checks the list as written, and again as its compute environment gets it when the pipeline is on.
-    const types = g(cfg, `${base}.enabled`) ? deployedGpuList(cfg, written) : written;
-    if (!Array.isArray(types) || types.length === 0) return undefined; // absent: the default list fits
-    if (types.some((t: unknown) => typeof t !== "string")) return undefined; // the shape rule reports it
+    if (!Array.isArray(written) || written.length === 0) return undefined; // absent: the default list fits
+    if (written.some((t: unknown) => typeof t !== "string")) return undefined; // the shape rule reports it
+    // config.ts checks the families on the list as written, and the memory again on the list
+    // its compute environment gets when the pipeline is on (a list short of memory as written
+    // is short when reduced too).
+    if (written.some((t: string) => !/^(g|p)\d/.test(t))) return "family";
+    const types: string[] = g(cfg, `${base}.enabled`)
+        ? (deployedGpuList(cfg, written) as string[])
+        : written;
     const maxMemory = g(cfg, `${base}.batchTier.maxMemoryGiB`);
     const needed = (typeof maxMemory === "number" ? maxMemory : 120) / 0.9375;
-    if (types.some((t: string) => !/^(g|p)\d/.test(t))) return "family";
     const fits = types.some((t: string) => {
         const memory = NATIVE_CAD_MEMORY_GIB_BY_INSTANCE_TYPE[t];
         return memory === undefined || memory >= needed;

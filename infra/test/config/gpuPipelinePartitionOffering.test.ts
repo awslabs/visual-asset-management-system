@@ -1314,6 +1314,18 @@ describe("checks on a configured GPU list that a commercial Region reduces", () 
         );
     });
 
+    test("a non-GPU type in the converter list is refused by getConfig and flagged by the ConfigBuilder", () => {
+        expect(loadConfig("eu-west-1", cadOn(["g5.8xlarge", "c5.4xlarge"]))).toThrow(
+            /includes c5\.4xlarge, which is outside the g and p GPU instance families/
+        );
+        const cfg = makeDefaultConfig("commercial");
+        cfg.env.region = "eu-west-1";
+        cadOn(["g5.8xlarge", "c5.4xlarge"])(cfg);
+        expect(evaluateRules(cfg).map((r) => r.id)).toContain(
+            "conversion-3dbasic-native-cad-instance-fitness"
+        );
+    });
+
     const supersOn = (c: any) => {
         c.app.useGlobalVpc.enabled = true;
         enableTier(c, "useNvidiaCosmos3", "modelsOmni.super64B", "ap-southeast-1");
