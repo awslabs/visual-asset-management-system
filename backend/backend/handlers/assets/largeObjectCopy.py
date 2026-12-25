@@ -51,6 +51,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from common import largeObjectCopy as loc
+from common import uploadSessionMoves
 from common import uploadStatus
 from common.assetLocations import contains, held_objects, legacy_location_in_key, normalize_location
 from common.fileAttribution import nested_locations_for_asset_type
@@ -106,6 +107,19 @@ lambda_client = boto3.client("lambda", config=retry_config)
 jobs_table = dynamodb.Table(jobs_table_name)
 asset_table = dynamodb.Table(asset_table_name)
 upload_table = dynamodb.Table(upload_table_name)
+
+# A resumable upload session's files (#1528): the table that holds a session file's outcome, and the finaliser
+# queue that is asked to settle the session once the file's outcome is recorded. Both resolve on first use,
+# so a deployment without upload sessions never needs them.
+_session_files_table = None
+sqs_client = boto3.client("sqs", config=retry_config)
+
+
+def session_files_table():
+    global _session_files_table
+    if _session_files_table is None:
+        _session_files_table = dynamodb.Table(get_table_name(ResourceKeys.UPLOAD_SESSION_FILES_STORAGE_TABLE))
+    return _session_files_table
 
 
 def _register_regions(job):
@@ -510,7 +524,8 @@ def _finish(job, row):
         _audit_once(job, False, None, "completed_async")
         # A job superseded SUCCEEDED (its file landed after a remover failed it) overwrites the
         # failed outcome the remover recorded.
-        _record_upload_outcome(job, True, over_failed=bool(row.get("supersededStatus")))
+        _record_upload_outcome(job, True, over_failed=bool(row.get("supersededStatus")),
+                               version_id=row.get("destVersionId", ""))
         return
     reason = row.get("error") or loc.REASON_COPY_FAILED
     upload_id = row.get("uploadIdS3") or job.get("uploadIdS3", "")
@@ -528,15 +543,33 @@ def _finish(job, row):
     _record_upload_outcome(job, False, reason)
 
 
-def _record_upload_outcome(job, succeeded, reason="", over_failed=False):
+def _record_upload_outcome(job, succeeded, reason="", over_failed=False, version_id=""):
     """An API upload's copy records its file's outcome on the upload record, where the uploader
-    reads it (GET /uploads/{uploadId}). A workflow output reports through its execution instead.
-    Idempotent; raises when the record cannot be written, so the task or reconcile is retried."""
+    reads it (GET /uploads/{uploadId}). A workflow output reports through its execution instead. The file
+    of a resumable upload session (the job carries ``sessionFileId``) records its outcome on the session's
+    file item, and the finaliser is asked to settle the session. Idempotent; raises when the record cannot
+    be written, so the task or reconcile is retried."""
     if job.get("kind") != loc.KIND_UPLOAD:
+        return
+    if job.get("sessionFileId"):
+        uploadSessionMoves.record_engine_outcome(session_files_table(), job.get("uploadId"), job["sessionFileId"],
+                                                 succeeded, reason, over_failed=over_failed, version_id=version_id)
+        _request_session_settle(job)
         return
     uploadStatus.record_async_file_outcome(upload_table, job.get("uploadId"), job.get("assetId"),
                                            job.get("relativeKey"), succeeded, reason,
                                            raise_errors=True, over_failed=over_failed)
+
+
+def _request_session_settle(job):
+    """Ask the finaliser to settle the session whose file just finished. Raises when it cannot be sent, so the
+    caller's retry sends it (the settle is idempotent)."""
+    queue_url = os.environ.get("UPLOAD_SESSIONS_FINALISER_QUEUE_URL", "")
+    if not queue_url:
+        logger.warning("No finaliser queue is configured; the upload session is settled by its next read")
+        return
+    sqs_client.send_message(QueueUrl=queue_url, MessageBody=json.dumps({"v": 1, "type": "settle",
+                                                                        "uploadId": job.get("uploadId")}))
 
 
 def _delete_source(source):
@@ -640,6 +673,10 @@ def _after_landing(job):
                 ExpressionAttributeValues={":t": asset_type})
     except Exception as e:
         logger.exception(f"Could not update the asset type after copy job {job['jobId']}: {e}")
+    if job.get("sessionFileId"):
+        # A resumable upload session sends one email for the whole session when it settles (the finaliser),
+        # not one per file the engine copied.
+        return
     try:
         lambda_client.invoke(FunctionName=send_email_function_name, InvocationType="Event",
                              Payload=json.dumps({"databaseId": job["databaseId"],

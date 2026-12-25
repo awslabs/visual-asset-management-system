@@ -54,6 +54,7 @@ EXPECTED_ASSET_ROW_WRITES = {
     ("handlers/assets/largeObjectCopy.py", "_after_landing", "update_item"),
     ("handlers/assets/sqsUploadFileLarge.py", "update_asset_attributes", "update_item"),
     ("handlers/assets/uploadFile.py", "update_asset_attributes", "update_item"),
+    ("handlers/assets/uploadSessionFinaliser.py", "_update_asset_type", "update_item"),
     ("handlers/indexing/sqsBucketSync.py", "_update_asset_type_attribute", "update_item"),
     ("handlers/indexing/sqsBucketSync.py", "restore_archived_asset", "put_item"),
     ("handlers/indexing/sqsBucketSync.py", "restore_archived_asset", "delete_item"),

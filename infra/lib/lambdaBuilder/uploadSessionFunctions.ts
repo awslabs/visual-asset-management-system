@@ -7,11 +7,12 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as apigateway from "aws-cdk-lib/aws-apigatewayv2";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as path from "path";
 import { Construct } from "constructs";
-import { Duration } from "aws-cdk-lib";
+import { Duration, Names } from "aws-cdk-lib";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
@@ -20,6 +21,7 @@ import {
     globalLambdaEnvironmentsAndPermissions,
     grantExternalAssetBucketKmsKeys,
     grantPagingTokenSecretRead,
+    grantReadWritePermissionsToAllAssetBuckets,
     kmsKeyLambdaPermissionAddToResourcePolicy,
     setupSecurityAndLoggingEnvironmentAndPermissions,
     suppressCdkNagDynamoStreamListWildcard,
@@ -28,6 +30,7 @@ import {
 } from "../helper/security";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
 import * as Config from "../../config/config";
+import { grantLargeObjectCopyStart } from "./assetFunctions";
 import { UploadSessionQueues } from "../nestedStacks/apiLambda/constructs/uploadSessionQueues";
 
 /**
@@ -73,6 +76,24 @@ export const UPLOAD_SESSION_CLEANUP_BATCH_SIZE = 10;
 export const UPLOAD_SESSION_CLEANUP_RETRY_ATTEMPTS = 3;
 /** The construct id prefix DynamoEventSource gives its mapping; the logical id of the stream mapping is pinned by it (S1-D1). */
 export const UPLOAD_SESSION_CLEANUP_MAPPING_ID_PREFIX = "DynamoDBEventSource:";
+/** The construct id prefix SqsEventSource gives its mapping; the logical id of the finaliser's mapping is pinned by it (S1-D1). */
+export const UPLOAD_SESSION_FINALISER_MAPPING_ID_PREFIX = "SqsEventSource:";
+
+/**
+ * The finaliser consumer: messages per invocation, and its timeout. The queue's visibility timeout is six
+ * times the timeout (spec section 12; storageBuilder UPLOAD_SESSION_FINALISER_VISIBILITY_TIMEOUT), so a
+ * message that is still being worked is never delivered again.
+ */
+export const UPLOAD_SESSION_FINALISER_BATCH_SIZE = 5;
+export const UPLOAD_SESSION_FINALISER_TIMEOUT = Duration.minutes(5);
+
+/** The EventBridge detail types the session functions publish on the orchestration bus (backend common/uploadSessionEvents.py). */
+export const UPLOAD_SESSION_EVENT_DETAIL_TYPES = [
+    "uploadSession.completed",
+    "uploadSession.expired",
+];
+/** The suffix after the deployment's event source prefix of the Source of those events. */
+export const UPLOAD_SESSION_EVENT_SOURCE_SUFFIX = ".uploadSession.*";
 
 /** The environment variables that carry app.uploadSessions.* to the session service (read by common/uploadSessions.py). */
 export function uploadSessionEnvironment(config: Config.Config): Record<string, string> {
@@ -90,6 +111,65 @@ export function uploadSessionEnvironment(config: Config.Config): Record<string, 
         UPLOAD_SESSIONS_CLIENT_REQUESTS_PER_SECOND: String(block.clientRequestsPerSecond),
         UPLOAD_SESSIONS_MOVE_MAX_CONCURRENCY: String(block.moveMaxConcurrency),
     };
+}
+
+/** The orchestration bus the session events go to (the backend reads ORCHESTRATION_BUS_NAME and the prefix). */
+export function uploadSessionEventEnvironment(
+    storageResources: storageResources
+): Record<string, string> {
+    return {
+        ORCHESTRATION_BUS_NAME: storageResources.eventBridge.orchestrationBus.eventBusName,
+        ORCHESTRATION_EVENT_SOURCE_PREFIX: storageResources.eventBridge.eventSourcePrefix,
+    };
+}
+
+/**
+ * PutEvents on the orchestration bus, limited to the two events of an upload session: a request is allowed
+ * only when every entry carries a Source under this deployment's prefix and one of the two detail types
+ * (a PutEvents request carries a set of entries, so the condition keys are multi-valued and take
+ * ForAllValues).
+ */
+export function grantUploadSessionEventPublish(
+    fun: lambda.Function,
+    storageResources: storageResources
+): void {
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["events:PutEvents"],
+            resources: [storageResources.eventBridge.orchestrationBus.eventBusArn],
+            conditions: {
+                "ForAllValues:StringLike": {
+                    "events:source": `${storageResources.eventBridge.eventSourcePrefix}${UPLOAD_SESSION_EVENT_SOURCE_SUFFIX}`,
+                },
+                "ForAllValues:StringEquals": {
+                    "events:detail-type": UPLOAD_SESSION_EVENT_DETAIL_TYPES,
+                },
+            },
+        })
+    );
+}
+
+/**
+ * Grants named DynamoDB actions on one table, and on its indexes when `withIndexes` is true (a query on an
+ * index is denied without the index ARN). Used where a function calls a few operations on a table and a
+ * whole-table grant (read/write) would also allow deletes and batch writes.
+ */
+export function grantTableActions(
+    fun: lambda.Function,
+    table: dynamodb.ITable,
+    actions: string[],
+    withIndexes: boolean
+): void {
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: actions.map((a) => `dynamodb:${a}`),
+            resources: withIndexes
+                ? [table.tableArn, `${table.tableArn}/index/*`]
+                : [table.tableArn],
+        })
+    );
 }
 
 /** The object key pattern of the staged objects of one registered asset bucket (its prefix is "/" at the root). */
@@ -240,6 +320,7 @@ export function buildUploadSessionService(
         environment: {
             ...uploadSessionEnvironment(config),
             UPLOAD_SESSIONS_FINALISER_QUEUE_URL: sessions.finaliserQueue.queueUrl,
+            ...uploadSessionEventEnvironment(storageResources),
         },
     });
 
@@ -254,6 +335,8 @@ export function buildUploadSessionService(
     // The finaliser's work ranges. Only sends: the consumer is another function.
     sessions.finaliserQueue.grantSendMessages(fun);
     grantPagingTokenSecretRead(fun, storageResources);
+    // The session's expiry event, published by the call that cleans an expired session.
+    grantUploadSessionEventPublish(fun, storageResources);
 
     grantStagedUploadAccess(fun, "routes");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
@@ -379,5 +462,151 @@ export function buildUploadSessionCleanup(
     suppressCdkNagLambda(fun);
     suppressCdkNagDynamoStreamListWildcard(fun);
     suppressStagedObjectGrants(scope);
+    return fun;
+}
+
+/**
+ * The finaliser (`handlers/assets/uploadSessionFinaliser.py`): the consumer of the finaliser queue. It moves
+ * staged session files into their asset, completes the multipart upload of a file over 1 GiB, runs the
+ * delayed second cleanup pass of a cancelled session, settles a session and publishes its completion
+ * event. Built only when `app.uploadSessions.enabled` is true.
+ *
+ * - Batch of 5 messages with partial-batch failure reporting (a failed message returns to the queue; after its
+ *   receive count it lands in the finaliser dead-letter queue, which has an alarm).
+ * - `maxConcurrency` (`app.uploadSessions.moveMaxConcurrency`, 2 to 20) caps the invocations the queue drives,
+ *   so a 100,000-file session cannot take the account's concurrency. No concurrency is reserved for the function:
+ *   reserved concurrency is taken from the account's unreserved pool, and an account with a low Lambda limit
+ *   could not deploy a feature that is on by default.
+ * - Timeout of 5 minutes against the queue's 30 minute visibility timeout.
+ * - A file over the large object copy threshold (5 GiB) is handed to the copy engine, so the finaliser holds
+ *   the starter grants (`grantLargeObjectCopyStart`); the engine reports back through this queue.
+ * - Asset buckets: it writes a file's final object and reads the asset's keys to classify its type, so it holds
+ *   the read/write grant the other upload functions hold. It makes no Casbin check: the permission was decided
+ *   when the session was completed.
+ */
+export function buildUploadSessionFinaliser(
+    scope: Construct,
+    lambdaCommonBaseLayer: LayerVersion,
+    storageResources: storageResources,
+    queues: UploadSessionQueues,
+    sendEmailFunction: lambda.IFunction,
+    config: Config.Config,
+    vpc: ec2.IVpc,
+    subnets: ec2.ISubnet[]
+): lambda.Function {
+    const sessions = storageResources.uploadSessions;
+    if (!sessions) {
+        throw new Error(
+            "buildUploadSessionFinaliser needs the upload session resources from the storage stack."
+        );
+    }
+    const name = "uploadSessionFinaliser";
+    const block = { ...Config.UPLOAD_SESSIONS_DEFAULTS, ...(config.app.uploadSessions ?? {}) };
+    const fun = new lambda.Function(scope, name, {
+        code: lambda.Code.fromAsset(path.join(__dirname, `../../../backend/backend`)),
+        handler: `handlers.assets.${name}.lambda_handler`,
+        runtime: LAMBDA_PYTHON_RUNTIME,
+        layers: [lambdaCommonBaseLayer],
+        timeout: UPLOAD_SESSION_FINALISER_TIMEOUT,
+        memorySize: Config.LAMBDA_MEMORY_SIZE,
+        vpc:
+            config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
+                ? vpc
+                : undefined,
+        vpcSubnets:
+            config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
+                ? { subnets: subnets }
+                : undefined,
+        environment: {
+            ...uploadSessionEnvironment(config),
+            UPLOAD_SESSIONS_FINALISER_QUEUE_URL: queues.finaliserQueue.queueUrl,
+            ...uploadSessionEventEnvironment(storageResources),
+            SEND_EMAIL_FUNCTION_NAME: sendEmailFunction.functionName,
+        },
+    });
+
+    // Only the table actions the finaliser calls (AWS Service Reference, Amazon DynamoDB: GetItem, Query and
+    // UpdateItem; no put, delete, batch or scan). Session heads and files: it reads, queries by session and
+    // updates (claims, outcomes, settle, event claim). The asset: it reads it, queries its location index (the
+    // locations of nested assets) and updates its type. The database and the bucket registration are read.
+    grantTableActions(
+        fun,
+        storageResources.dynamo.assetUploadsStorageTable,
+        ["Query", "UpdateItem"],
+        false
+    );
+    grantTableActions(fun, sessions.filesStorageTable, ["GetItem", "Query", "UpdateItem"], false);
+    grantTableActions(
+        fun,
+        storageResources.dynamo.assetStorageTable,
+        ["GetItem", "Query", "UpdateItem"],
+        true
+    );
+    grantTableActions(fun, storageResources.dynamo.databaseStorageTable, ["GetItem"], false);
+    grantTableActions(
+        fun,
+        storageResources.dynamo.s3AssetBucketsStorageTable,
+        ["GetItem", "Query"],
+        true
+    );
+    // Consumes its queue, and sends the next range, a retry and the moves of a file it just staged.
+    queues.finaliserQueue.grantConsumeMessages(fun);
+    queues.finaliserQueue.grantSendMessages(fun);
+    grantUploadSessionEventPublish(fun, storageResources);
+    // One subscription email per settled session, as the upload completion sends one (invoke of that one function).
+    sendEmailFunction.grantInvoke(fun);
+    grantLargeObjectCopyStart(fun, storageResources, config);
+    grantReadWritePermissionsToAllAssetBuckets(fun);
+
+    // GovCloud and EU Sovereign Lambda reject Tags on an event source mapping, which the high-level
+    // addEventSource() stamps from the stack tags; there the mapping is built directly and its Tags
+    // removed (test/partition/eventSourceMappingGovCloudTags.test.ts).
+    if (config.app.govCloud.enabled) {
+        const esm = new lambda.EventSourceMapping(scope, "UploadSessionFinaliserSqsEventSource", {
+            eventSourceArn: queues.finaliserQueue.queueArn,
+            target: fun,
+            batchSize: UPLOAD_SESSION_FINALISER_BATCH_SIZE,
+            // Emits FunctionResponseTypes: ["ReportBatchItemFailures"]; without it Lambda ignores the
+            // handler's batchItemFailures and deletes the whole batch on a 200.
+            reportBatchItemFailures: true,
+            maxConcurrency: block.moveMaxConcurrency,
+        });
+        (esm.node.defaultChild as lambda.CfnEventSourceMapping).addPropertyDeletionOverride("Tags");
+    } else {
+        // The mapping SqsEventSource builds, under the construct id it would build it with:
+        // `SqsEventSource:<unique id of the queue's node>`. The queue is built in this stack
+        // (buildUploadSessionQueues), so its logical id follows the queue; the queue moved here from the storage
+        // stack, which replaced it, and a new queue is a new event source, which Lambda accepts beside the old.
+        queues.finaliserQueue.grantConsumeMessages(fun);
+        fun.addEventSourceMapping(
+            `${UPLOAD_SESSION_FINALISER_MAPPING_ID_PREFIX}${Names.nodeUniqueId(
+                queues.finaliserQueue.node
+            )}`,
+            {
+                eventSourceArn: queues.finaliserQueue.queueArn,
+                batchSize: UPLOAD_SESSION_FINALISER_BATCH_SIZE,
+                reportBatchItemFailures: true,
+                maxConcurrency: block.moveMaxConcurrency,
+            }
+        );
+    }
+
+    new cloudwatch.Alarm(scope, "UploadSessionFinaliserErrorsAlarm", {
+        alarmName: `${config.name}-${config.app.baseStackName}-uploadSessionFinaliserErrors`,
+        alarmDescription:
+            "The upload session finaliser raised errors. Staged files may be waiting to move into their assets; " +
+            "check the function's logs and the finaliser dead-letter queue (runbook: stuck upload sessions).",
+        metric: fun.metricErrors({ period: Duration.minutes(5), statistic: cloudwatch.Stats.SUM }),
+        threshold: 0,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        evaluationPeriods: 1,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+
+    kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
+    setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    globalLambdaEnvironmentsAndPermissions(fun, config);
+    suppressCdkNagLambda(fun);
+    suppressCdkNagErrorsByGrantReadWrite(scope);
     return fun;
 }

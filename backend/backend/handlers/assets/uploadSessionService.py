@@ -65,16 +65,13 @@ from common.assetLocations import (
     derive_location,
     layout_fields,
     normalize_base_prefix,
-    object_key_for_request,
 )
-from common.assetUploads import validate_file_extension_against_database
 from common.bucketRegistrations import require_connected
 from common.fileAttribution import nested_locations_of_asset
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import (
     bucket_region_fields,
     region_routing_s3_client,
-    validateUnallowedFileExtensionAndContentType,
 )
 from common.s3MetadataKeys import (
     ASSET_ID_METADATA_KEY,
@@ -89,13 +86,13 @@ from common.s3MetadataKeys import (
     user_metadata_size,
 )
 from common.s3PathPatterns import (
-    PREVIEW_FILE_PATTERN,
-    RESERVED_S3_PREFIX_FOLDERS,
     max_uploaded_file_key_bytes,
-    preview_file_has_allowed_extension,
     staged_upload_key,
 )
 from common.storageAccessDenied import StorageAccessDeniedError, STORAGE_ACCESS_DENIED_MESSAGE, raise_if_storage_access_denied
+from common import uploadSessionEvents as session_events
+from common.uploadSessionChecks import check_file as check_session_file
+from common.uploadSessionParts import bump, complete_staged_file
 from common.validators import exceeds_s3_object_key_limit
 from customLogging.auditLogging import audited_handler, log_action
 from customLogging.logger import safeLogger
@@ -127,11 +124,15 @@ from models.uploadSessions import (
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"}, max_pool_connections=us.REGISTER_THREADS + 8)
 dynamodb = boto3.resource("dynamodb", config=retry_config)
 sqs = boto3.client("sqs", config=retry_config)
+events_client = boto3.client("events", config=retry_config)
 s3 = region_routing_s3_client(Config(max_pool_connections=us.REGISTER_THREADS + 8))
 logger = safeLogger(service_name="UploadSessionService")
 
 LIMITS = us.SessionLimits.from_env()
 FINALISER_QUEUE_URL = os.environ.get("UPLOAD_SESSIONS_FINALISER_QUEUE_URL", "")
+# The orchestration bus the session's lifecycle events go to (empty: not published).
+EVENT_BUS_NAME = os.environ.get("ORCHESTRATION_BUS_NAME", "")
+EVENT_SOURCE_PREFIX = os.environ.get("ORCHESTRATION_EVENT_SOURCE_PREFIX", "")
 
 try:
     uploads_table = dynamodb.Table(get_table_name(ResourceKeys.ASSET_UPLOADS_STORAGE_TABLE))
@@ -366,10 +367,25 @@ def _reconcile_expired(req: Request, head: dict, deadline: Optional[float] = Non
         if done is not None:
             log_action(req.event, "uploadSessionExpired", database_id=head["databaseId"], asset_id=head["assetId"],
                       entity_id=head["uploadId"], on_behalf_of=head.get("UserId"))
+            _emit_expired(head, done, deadline)
         return True
     except Exception as error:
         logger.warning(f"Expired session cleanup did not finish: {type(error).__name__}")
         return False
+
+
+def _emit_expired(head: dict, expired: dict, deadline: float) -> None:
+    """The one ``uploadSession.expired`` event, by the call that moved the session to EXPIRED. Best effort: the
+    session is expired whether or not the bus took the event."""
+    try:
+        counts, complete = us.count_file_states(files_table, head["uploadId"], deadline)
+        if not complete:
+            logger.info("The upload session expired event was skipped: the files could not be counted in time")
+            return
+        session_events.emit_once(events_client, uploads_table, EVENT_BUS_NAME, EVENT_SOURCE_PREFIX,
+                                 session_events.DETAIL_TYPE_EXPIRED, expired, counts, us.SESSION_EXPIRED)
+    except Exception as error:
+        logger.warning(f"The upload session expired event was not published: {type(error).__name__}")
 
 
 def _reconcile_callers_expired(req: Request, heads: Optional[List[dict]] = None):
@@ -559,8 +575,36 @@ def list_sessions(req: Request, query: dict):
 # 3. Get
 # ---------------------------------------------------------------------------
 
+def _reconcile_stuck_completing(head: dict) -> None:
+    """A COMPLETING session read more than 15 minutes after its moves were last requested asks the finaliser
+    to move again (a message dead-lettered or lost leaves files UPLOADED; every move is repeat-safe). One
+    conditional write per window, so a busy reader sends one request, not one per read. A file whose claim
+    went stale is taken over by the finaliser itself."""
+    if head.get("status") != us.SESSION_COMPLETING:
+        return
+    now = us.now_epoch()
+    last = us.to_int(head.get("movesRequestedEpoch"), us.to_int(head.get("completingEpoch")))
+    if now - last < us.STUCK_SESSION_SECONDS:
+        return
+    try:
+        uploads_table.update_item(
+            Key=us.head_key(head), UpdateExpression="SET movesRequestedEpoch = :now",
+            ConditionExpression="#s = :completing AND (attribute_not_exists(movesRequestedEpoch) OR "
+                                "movesRequestedEpoch < :stale)",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":now": now, ":completing": us.SESSION_COMPLETING,
+                                       ":stale": now - us.STUCK_SESSION_SECONDS})
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            logger.warning(f"A stuck session was not reconciled: {type(error).__name__}")
+        return
+    _enqueue({"type": us.MESSAGE_MOVE_RANGE, "uploadId": head["uploadId"],
+              "afterFileId": str(head.get("moveCursor") or ""), "limit": us.MOVE_RANGE_LIMIT})
+
+
 def get_session(req: Request, session_id: str):
     session = _load_session(req, session_id, "GET")
+    _reconcile_stuck_completing(session.head)
     body = _session_body(req, session.head)
     log_action(req.event, "uploadSessionGet", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
               entity_id=session_id)
@@ -613,32 +657,12 @@ class _FilePlan:
 
 def _check_file(model, asset: dict, database: dict, bucket: dict, asset_base_key: str, nested, session: Session,
                 max_key_bytes: int) -> Tuple[Optional[str], Optional[str]]:
-    """The reason code a file is rejected for, or (None, final key)."""
-    key = model.relativeKey
-    #The refusal log names the client file id (or a fixed word), never the key or the file name.
+    """The reason code a file is rejected for, or (None, final key). The checks live in
+    common/uploadSessionChecks.py, where the finaliser repeats them when it moves the file. The refusal
+    log names the client file id (or a fixed phrase), never the key or the file name."""
     label = f"upload session file {model.clientFileId}" if model.clientFileId else "an upload session file"
-    if not validateUnallowedFileExtensionAndContentType(key, model.contentType or "", label):
-        return "blockedFileType", None
-    is_preview = PREVIEW_FILE_PATTERN in key
-    if is_preview and not preview_file_has_allowed_extension(key):
-        return "previewExtension", None
-    allowed = (database or {}).get("restrictFileUploadsToExtensions", "")
-    if allowed and allowed.strip() and not is_preview:
-        valid, _message = validate_file_extension_against_database(key, allowed)
-        if not valid:
-            return "extensionNotAllowed", None
-    if any(segment in RESERVED_S3_PREFIX_FOLDERS for segment in key.split("/")):
-        return "reservedPath", None
-    final_key = object_key_for_request(asset_base_key, key)
-    if final_key is None:
-        return "invalidPath", None
-    if any(segment in RESERVED_S3_PREFIX_FOLDERS for segment in final_key[len(asset_base_key or ""):].split("/")):
-        return "reservedPath", None
-    if nested.holder(final_key) is not None:
-        return ("sharedLocation" if nested.is_shared_key(final_key) else "nestedAssetPath"), None
-    if exceeds_s3_object_key_limit(final_key, max_key_bytes):
-        return "keyTooLong", None
-    return None, final_key
+    return check_session_file(model.relativeKey, model.contentType or "", database, asset_base_key, nested,
+                              max_key_bytes, label)
 
 
 def register_files(req: Request, session_id: str, body: dict):
@@ -1178,7 +1202,6 @@ def _complete_file(req: Request, session: Session, item: dict, queue_large: bool
         return 409, {**base, "state": state, "status": "notCompletable"}
 
     size = us.to_int(item["sizeBytes"])
-    part_size = us.to_int(item["partSizeBytes"])
     count = us.to_int(item["partCount"])
     if count == 0:
         moved = us.transition_file(files_table, item["uploadId"], item["fileId"], (us.FILE_PENDING,),
@@ -1194,98 +1217,17 @@ def _complete_file(req: Request, session: Session, item: dict, queue_large: bool
             return 202, {**base, "state": us.FILE_PENDING, "status": "queued"}
         return 503, {**base, "state": us.FILE_PENDING, "status": "retry"}
 
-    upload_id = item.get("s3UploadId")
-    if not upload_id:
-        return 409, {**base, "state": state, "status": "incomplete", "missingParts": count}
-    if not charged:
-        _charge_list_parts(req, item["uploadId"])
-    bucket, key = item["stagedBucket"], item["stagedKey"]
-    try:
-        parts, _marker, complete = us.list_parts(s3, bucket, key, upload_id, deadline=req.deadline)
-    except ClientError as error:
-        if us.is_no_such_upload(error):
-            return _landed_or_lost(req, item)
-        raise
-    if not complete:
-        return 202, {**base, "state": us.FILE_PENDING, "status": "pending"}
-    by_number = {us.to_int(p["PartNumber"]): p for p in parts}
-    extra = [n for n in by_number if n < 1 or n > count]
-    wrong = [n for n, p in by_number.items() if 1 <= n <= count and us.to_int(p.get("Size")) !=
-             us.part_length(size, part_size, n)]
-    absent = [n for n in range(1, count + 1) if n not in by_number]
-    total = sum(us.to_int(p.get("Size")) for p in parts)
-    if extra or wrong or (not absent and total != size):
-        us.abort_multipart(s3, bucket, key, upload_id)
-        us.transition_file(files_table, item["uploadId"], item["fileId"], (us.FILE_PENDING,), us.FILE_FAILED,
-                           {"error": {"code": "partMismatch", "message": "The uploaded parts do not match the file as registered."}},)
-        _bump(head, "filesFailed", 1)
-        return 422, {**base, "state": us.FILE_FAILED, "status": "mismatch"}
-    if absent:
-        return 409, {**base, "state": us.FILE_PENDING, "status": "incomplete", "missingParts": len(absent)}
+    def limits_before_listing() -> None:
+        if not charged:
+            _charge_list_parts(req, item["uploadId"])
 
-    algorithm = us.CHECKSUM_ALGORITHMS.get(head.get("checksumAlgorithm", ""))
-    parts_payload = []
-    for number in range(1, count + 1):
-        entry = {"PartNumber": number, "ETag": by_number[number]["ETag"]}
-        if algorithm:
-            field = f"Checksum{algorithm}"
-            if by_number[number].get(field):
-                entry[field] = by_number[number][field]
-        parts_payload.append(entry)
-    try:
-        response = s3.complete_multipart_upload(Bucket=bucket, Key=key, UploadId=upload_id,
-                                                MultipartUpload={"Parts": parts_payload})
-    except ClientError as error:
-        if us.is_no_such_upload(error):
-            return _landed_or_lost(req, item)
-        code = error.response.get("Error", {}).get("Code", "")
-        if code in ("InvalidPart", "InvalidPartOrder", "EntityTooSmall", "BadDigest"):
-            us.abort_multipart(s3, bucket, key, upload_id)
-            us.transition_file(files_table, item["uploadId"], item["fileId"], (us.FILE_PENDING,), us.FILE_FAILED,
-                               {"error": {"code": "completeRejected", "message": "S3 rejected the uploaded parts."}})
-            _bump(head, "filesFailed", 1)
-            return 422, {**base, "state": us.FILE_FAILED, "status": "mismatch"}
-        raise
-    return _mark_uploaded(head, item, response.get("VersionId"))
-
-
-def _mark_uploaded(head: dict, item: dict, version_id: Optional[str]) -> Tuple[int, dict]:
-    extra = {"uploadedAt": us.iso()}
-    if version_id:
-        extra["stagedVersionId"] = version_id
-    moved = us.transition_file(files_table, item["uploadId"], item["fileId"], (us.FILE_PENDING,), us.FILE_UPLOADED,
-                               extra)
-    if moved:
-        _bump(head, "filesUploaded", 1)
-    return 200, {"fileId": item["fileId"], "state": us.FILE_UPLOADED, "status": "completed"}
-
-
-def _landed_or_lost(req: Request, item: dict) -> Tuple[int, dict]:
-    """NoSuchUpload at completion: another call may have completed it. A staged object of the declared
-    size counts as success; otherwise the upload is gone and the file must be uploaded again."""
-    try:
-        head = s3.head_object(Bucket=item["stagedBucket"], Key=item["stagedKey"])
-    except ClientError as error:
-        if not us.is_no_such_upload(error):
-            raise
-        us.reset_multipart(files_table, item, item.get("s3UploadId", ""))
-        return 409, {"fileId": item["fileId"], "state": us.FILE_PENDING, "status": "reupload"}
-    if us.to_int(head.get("ContentLength")) == us.to_int(item["sizeBytes"]):
-        session_head = us.get_head(uploads_table, item["uploadId"]) or {}
-        return _mark_uploaded(session_head, item, head.get("VersionId"))
-    us.reset_multipart(files_table, item, item.get("s3UploadId", ""))
-    return 409, {"fileId": item["fileId"], "state": us.FILE_PENDING, "status": "reupload"}
+    # The part check and the completion are shared with the finaliser's completeFile message.
+    return complete_staged_file(s3, uploads_table, files_table, head, item, req.deadline, limits_before_listing)
 
 
 def _bump(head: dict, counter: str, delta: int) -> None:
     """Advisory per-state counter on the head (settle recounts by counting file items)."""
-    if not delta:
-        return
-    try:
-        uploads_table.update_item(Key=us.head_key(head), UpdateExpression="ADD #c :d",
-                                  ExpressionAttributeNames={"#c": counter}, ExpressionAttributeValues={":d": delta})
-    except Exception as error:
-        logger.info(f"A session counter was not updated: {type(error).__name__}")
+    bump(uploads_table, head, counter, delta)
 
 
 def complete_file(req: Request, session_id: str, file_id: str):
@@ -1407,7 +1349,7 @@ def complete_session(req: Request, session_id: str, body: dict):
                                                              "skipped": counts.get(us.FILE_SKIPPED, 0)}})
     claimed = us.set_head_status(uploads_table, head, us.SESSION_COMPLETING, (us.SESSION_OPEN,),
                                  {"skipFailed": model.skipFailed, "completingAt": us.iso(),
-                                  "completingEpoch": us.now_epoch()})
+                                  "completingEpoch": us.now_epoch(), "movesRequestedEpoch": us.now_epoch()})
     if claimed is None:
         current = us.get_head(uploads_table, session_id) or head
         return success(status_code=202 if current.get("status") == us.SESSION_COMPLETING else 200,

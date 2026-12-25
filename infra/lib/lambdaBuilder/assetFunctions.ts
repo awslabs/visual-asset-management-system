@@ -1258,6 +1258,16 @@ export function buildLargeObjectCopyEngine(
             resources: [storage.dynamo.assetUploadsStorageTable.tableArn],
         })
     );
+    // A file of a resumable upload session records its outcome on its file item and asks the finaliser to
+    // settle the session (backend uploadSessionMoves.record_engine_outcome), only when sessions are on.
+    if (storage.uploadSessions) {
+        storage.uploadSessions.filesStorageTable.grantReadWriteData(fun);
+        storage.uploadSessions.finaliserQueue.grantSendMessages(fun);
+        fun.addEnvironment(
+            "UPLOAD_SESSIONS_FINALISER_QUEUE_URL",
+            storage.uploadSessions.finaliserQueue.queueUrl
+        );
+    }
     storage.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
     // Report a finished batch: answer the waiting workflow's task token, or finalize a run whose
     // definition does not wait.

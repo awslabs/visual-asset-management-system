@@ -345,6 +345,7 @@ describe("the third API stack carries only the audit search service", () => {
                 "handlers.audit.auditLogService.lambda_handler",
                 "handlers.assets.uploadSessionService.lambda_handler",
                 "handlers.assets.uploadSessionCleanup.lambda_handler",
+                "handlers.assets.uploadSessionFinaliser.lambda_handler",
             ].sort()
         );
     });
