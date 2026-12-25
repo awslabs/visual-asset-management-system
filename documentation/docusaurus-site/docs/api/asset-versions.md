@@ -346,11 +346,14 @@ POST /database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}
 
 ### Error responses
 
-| Status | Description                             |
-| ------ | --------------------------------------- |
-| `400`  | Invalid parameters or version not found |
-| `403`  | Not authorized                          |
-| `500`  | Internal server error                   |
+| Status | Description                              |
+| ------ | ---------------------------------------- |
+| `400`  | Invalid parameters or version not found  |
+| `400`  | No file of the version could be restored |
+| `403`  | Not authorized                           |
+| `500`  | Internal server error                    |
+
+A file the revert cannot restore (its version was permanently deleted, it belongs to another asset stored inside this asset's location, or the copy failed) is listed in `skippedFiles`, and the new version holds the files that were restored. When the version names files and none of them is restored, the revert answers `400` with a message naming the files, creates no version, and leaves the asset's current version unchanged. A revert to a version that names no file creates an empty version.
 
 ---
 
