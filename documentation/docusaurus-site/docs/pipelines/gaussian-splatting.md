@@ -201,7 +201,7 @@ This pipeline requires GPU-enabled instances for AWS Batch compute. The CDK stac
 | Retry attempts | 3                         |
 | Job timeout    | 43,200 seconds (12 hours) |
 
-The compute environment launches `g5.4xlarge`, `g5.8xlarge`, `g6.4xlarge` or `g6.8xlarge`. AWS GovCloud (US) and the AWS European Sovereign Cloud offer no G5, so there it lists `g6.4xlarge` and `g6.8xlarge` alone.
+The compute environment launches `g5.4xlarge`, `g5.8xlarge`, `g6.4xlarge` or `g6.8xlarge`, without the types the deployment Region does not offer, because AWS Batch sets a compute environment that lists such a type to `INVALID` at the first job. In `eu-west-1`, which offers no G6, it lists the two G5 types; AWS GovCloud (US) and the AWS European Sovereign Cloud offer no G5, so there it lists `g6.4xlarge` and `g6.8xlarge` alone. `cdk synth` warns about each type it leaves out, and stops with an error in a Region that offers none of them (`us-west-1`, `ap-northeast-3` and `ap-southeast-1`).
 
 :::warning[GPU Instance Limits]
 Ensure your AWS account has sufficient GPU instance quotas for the target region. Common GPU instance types used include G4dn, G5, and P3 families. If the compute environment cannot provision instances, jobs will remain in a RUNNABLE state indefinitely.
