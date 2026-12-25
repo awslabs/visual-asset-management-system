@@ -25,6 +25,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
+# Imported at collection, as its own tests import it: the backend conftest puts a stand-in in place of a
+# `backend.backend.handlers` package no test module has imported yet, so an import inside a test fails when
+# this file runs alone.
+from backend.backend.handlers.buckets import runtimeBucketRules as rules
 from common import s3EventBridge as eb
 from tests.handlers.indexing.runtimeBucketMessages import BUCKETS_TABLE, LEDGER_TABLE, QUEUE_ARN, bucket_sync_world
 
@@ -556,7 +560,6 @@ class TestADisabledRegistrationsFilesAreCounted:
     summary log line, and nothing is forwarded, created or recorded."""
 
     def test_the_rules_list_the_bucket_whose_events_bucket_sync_drops_as_disabled(self, world, capsys):
-        from backend.backend.handlers.buckets import runtimeBucketRules as rules
         m, buckets, ledger = world
         _put(buckets, DISABLED)
         # The reconcile lists the disabled registration's bucket, so its events reach this function.
