@@ -150,6 +150,14 @@ class TestMove:
         with pytest.raises(StorageAccessDeniedError):
             af.move_file("db1", "a1", "/plain.txt", "/moved.txt", CLAIMS)
 
+    def test_a_refused_destination_version_listing_answers_the_fixed_403(self, af, monkeypatch):
+        client = MagicMock(wraps=af.s3_client)
+        client.list_object_versions.side_effect = _denied(operation="ListObjectVersions")
+        monkeypatch.setattr(af, "s3_client", client)
+        with pytest.raises(StorageAccessDeniedError) as refusal:
+            af.move_file("db1", "a1", "/plain.txt", "/moved.txt", CLAIMS)
+        assert refusal.value.status_code == 403
+
     def test_a_refused_preview_move_still_returns_false(self, af, monkeypatch):
         transfer = MagicMock()
         transfer.meta.client.copy.side_effect = _denied(operation="CopyObject")
