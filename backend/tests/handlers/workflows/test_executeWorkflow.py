@@ -1860,6 +1860,41 @@ class TestRenderOutputPathExtension:
         assert resp["statusCode"] == 400
         assert "template tag" in json.loads(resp["body"])["message"].lower()
 
+    @pytest.mark.parametrize("value", ["/%2e%2e/", "/%2E%2e/", "/%252e%252e/", "/runs/..%2fx/"])
+    def test_an_encoded_traversal_in_the_request_is_refused_before_the_start(self, value):
+        body = {"inputFiles": [{"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/f.glb"}],
+                "outputFileBaseExecutionPathExtension": value}
+        resp, m_s3, m_sfn = self._launch(body)
+        assert resp["statusCode"] == 400
+        assert "percent-encoded '..' path segment" in json.loads(resp["body"])["message"]
+        m_sfn.start_execution.assert_not_called()
+        m_s3.put_object.assert_not_called()
+
+    @pytest.mark.parametrize("default", ["/%2e%2e/", "/%2E%2E/", "/%252e%252e/"])
+    def test_a_stored_default_with_an_encoded_traversal_is_refused_before_the_start(self, default):
+        """A default with no template tag is not rendered, and one stored while the workflow model
+        held only the literal '..' rule reaches the launch as stored. It is refused there, before any
+        compute, instead of failing at the write-back once the pipelines have run."""
+        workflow = dict(_WORKFLOW)
+        workflow["systemConfig"] = dict(workflow.get("systemConfig") or {})
+        workflow["systemConfig"]["defaultOutputFileBaseExecutionPathExtension"] = default
+        body = {"inputFiles": [{"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/f.glb"}]}
+        resp, m_s3, m_sfn = self._launch(body, workflow=workflow)
+        assert resp["statusCode"] == 400
+        assert json.loads(resp["body"])["message"].endswith(
+            "The output base path extension is invalid. "
+            "Cannot contain a percent-encoded '..' path segment.")
+        m_sfn.start_execution.assert_not_called()
+        m_s3.put_object.assert_not_called()
+
+    def test_a_tag_free_value_is_checked_and_returned_as_written(self):
+        assert ewv2._render_output_path_extension("/v1..2/", {}, {}) == "/v1..2/"
+        for value in ("/%2e%2e/", "/a/%2E%2E/b/", "/%252e%252e/", "/a/../b/"):
+            with pytest.raises(ewv2.VAMSGeneralErrorResponse, match=r"'\.\.' path segment"):
+                ewv2._render_output_path_extension(value, {}, {})
+        with pytest.raises(ewv2.VAMSGeneralErrorResponse, match="nested more than three levels"):
+            ewv2._render_output_path_extension("/%2525252e%2525252e/", {}, {})
+
     def test_a_rendered_value_over_the_length_cap_is_rejected(self):
         """Rendering can grow the value without bound (a JSON-kind tag on a large selection renders to
         kilobytes). Unchecked, it passes here and then fails every object write on S3's 1024-byte key
