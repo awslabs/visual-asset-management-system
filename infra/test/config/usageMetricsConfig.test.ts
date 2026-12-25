@@ -100,11 +100,13 @@ describe("shipped configuration", () => {
         expect(preset.app.usageMetrics).toEqual(Config.USAGE_METRICS_DEFAULTS);
         preset.app.usageMetrics.enabled = "yes";
         preset.app.usageMetrics.maxFavoritesPerUser = 0;
+        preset.app.usageMetrics.enable = true;
         const ids = evaluateRules(preset).map((r: any) => r.id);
         expect(ids).toEqual(
             expect.arrayContaining([
                 "usage-metrics-enabled-boolean",
                 "usage-metrics-maxFavoritesPerUser-in-range",
+                "usage-metrics-known-keys",
             ])
         );
     });

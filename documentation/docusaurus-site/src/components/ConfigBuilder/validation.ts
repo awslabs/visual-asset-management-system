@@ -1239,6 +1239,14 @@ function auditSearchLongPollMax(c: ConfigShape): number {
     return Math.min(25, (typeof apiTimeout === "number" ? apiTimeout : 29) - 4);
 }
 
+const USAGE_METRICS_KEYS = [
+    "enabled",
+    "viewerDedupeWindowSeconds",
+    "maxViewerFileRowsPerWindow",
+    "maxFavoritesPerUser",
+    "maxFileRowsPerAction",
+];
+
 const AUDIT_SEARCH_RULES: Rule[] = [
     ...AUDIT_SEARCH_LIMITS.map(
         ([key, min, max]): Rule => ({
@@ -1458,6 +1466,31 @@ const CORE_RULES: Rule[] = [
     },
     // ----- Usage metrics (config.ts resolveUsageMetricsConfig: absent = default, else a boolean for
     // enabled and an integer in range for each limit) -----
+    {
+        id: "usage-metrics-known-keys",
+        severity: "error",
+        fieldPaths: ["app.usageMetrics"],
+        appliesWhen: (c) => {
+            const block = g(c, "app.usageMetrics");
+            return (
+                !!block &&
+                typeof block === "object" &&
+                !Array.isArray(block) &&
+                Object.keys(block as Record<string, unknown>).some(
+                    (key) => !USAGE_METRICS_KEYS.includes(key)
+                )
+            );
+        },
+        describe: (c) => {
+            const unknown = Object.keys(g(c, "app.usageMetrics") as Record<string, unknown>).filter(
+                (key) => !USAGE_METRICS_KEYS.includes(key)
+            );
+            return `app.usageMetrics.${
+                unknown[0]
+            } is not a known setting. Known settings: ${USAGE_METRICS_KEYS.join(", ")}.`;
+        },
+        message: "app.usageMetrics holds a key that is not a known setting.",
+    },
     {
         id: "usage-metrics-enabled-boolean",
         severity: "error",

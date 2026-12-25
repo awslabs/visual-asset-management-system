@@ -121,7 +121,9 @@ export function buildUsageMetricsQueue(
 /**
  * The usage metrics aggregator. Reads the usage metrics queue and writes the usage metrics table
  * only: UpdateItem on that table (the counter ADD and the conditional last-actor write) and the
- * queue's consume actions. No other table, no bucket, no send. The function is always built; its
+ * queue's consume actions. It writes no other table, no bucket and no queue; like every function it
+ * also holds the shared helper statements (auth-table reads, audit log writes, the SSM
+ * resource-name read). The function is always built; its
  * event source mapping exists only when `app.usageMetrics.enabled` is true, so with the switch off
  * nothing reads the queue.
  */

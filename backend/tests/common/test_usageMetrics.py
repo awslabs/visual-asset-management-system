@@ -5,6 +5,7 @@
 
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -91,6 +92,13 @@ class TestMessageSchema:
         with pytest.raises(ValidationError):
             UsageMetricMessage.parse_obj({"version": 1, "events": []})
 
+    @pytest.mark.parametrize("value", ["0999-01-01T00:00:00Z", "1999-12-31T23:59:59Z"])
+    def test_a_time_before_the_year_2000_is_refused(self, value):
+        with pytest.raises(ValueError):
+            parse_event_time(value)
+        with pytest.raises(ValidationError):
+            UsageMetricMessage.parse_obj(self._body(time=value))
+
     def test_event_times_are_fixed_width_so_they_sort_as_text(self):
         a = format_event_time(datetime(2026, 1, 1, 0, 0, 0, 5000))
         b = format_event_time(datetime(2026, 1, 1, 0, 0, 0, 10000))
@@ -112,11 +120,13 @@ class TestRecordEvent:
         assert event["filePaths"] == ["/a.glb", "/b.glb"]
         UsageMetricMessage.parse_obj(body)
 
-    def test_the_sender_uses_short_timeouts_and_one_retry(self, sqs):
+    def test_the_sender_makes_one_attempt_with_tight_timeouts(self, sqs):
         usageMetrics.record_event("ul", "db1", "ast1", "u1")
         config = usageMetrics.boto3.client.call_args.kwargs["config"]
-        assert config.connect_timeout == 1 and config.read_timeout == 1
-        assert config.retries["max_attempts"] == 2
+        assert (config.connect_timeout, config.read_timeout) == (0.5, 1.0)
+        # botocore's max_attempts counts retries, so 0 is one attempt: no retry delays the request path (D4).
+        assert config.retries["max_attempts"] == 0
+        assert usageMetrics.SEND_CONNECT_TIMEOUT_SECONDS + usageMetrics.SEND_READ_TIMEOUT_SECONDS == 1.5
 
     def test_it_returns_false_and_sends_nothing_when_the_switch_is_off(self, sqs, monkeypatch):
         monkeypatch.setenv("USAGE_METRICS_ENABLED", "false")
@@ -159,16 +169,65 @@ class TestRecordEvent:
         event = json.loads(sqs.send_message.call_args.kwargs["MessageBody"])["events"][0]
         assert event["filePaths"] == paths[:3] and event["fileCount"] == 10
 
-    def test_a_long_file_list_is_split_and_the_action_counts_once(self, sqs, monkeypatch):
+    def test_a_long_file_list_is_split_with_the_counts_in_a_message_of_their_own(self, sqs, monkeypatch):
         monkeypatch.setattr(usageMetrics, "MAX_MESSAGE_BYTES", 100)
         paths = [f"/dir/file-{i:03d}.bin" for i in range(20)]
         assert usageMetrics.record_event("dl", "db1", "ast1", "u1", file_paths=paths) is True
         events = [json.loads(c.kwargs["MessageBody"])["events"][0] for c in sqs.send_message.call_args_list]
-        assert len(events) > 1
-        assert [e["delta"] for e in events] == [1] + [0] * (len(events) - 1)
-        assert [p for e in events for p in e["filePaths"]] == paths
-        assert sum(e.get("fileCount", 0) for e in events) == 20
+        assert len(events) > 2
+        # The first message holds the action and the true file total and no paths, so the count never
+        # depends on the size of the list (D3); the others hold paths and no action.
+        assert (events[0]["delta"], events[0]["fileCount"]) == (1, 20)
+        assert "filePaths" not in events[0]
+        assert [e["delta"] for e in events[1:]] == [0] * (len(events) - 1)
+        assert [p for e in events[1:] for p in e["filePaths"]] == paths
+        assert all("fileCount" not in e for e in events[1:])
         assert len({e["eventId"] for e in events}) == len(events)
+
+    @pytest.mark.parametrize("text", ["\u6f22" * 100, "\U0001F600" * 100, "a\"b\\c" * 40])
+    def test_every_message_stays_under_the_queue_limit_for_any_characters(self, sqs, text):
+        # 700 paths of 100 CJK characters serialize to 3 bytes a character; before D3 the first
+        # message was 389,357 bytes (limit 262,144) and the whole action was lost.
+        paths = [f"/{text}{i:04d}" for i in range(700)]
+        assert usageMetrics.record_event("dl", "db1", "ast1", "u1", file_paths=paths) is True
+        bodies = [c.kwargs["MessageBody"] for c in sqs.send_message.call_args_list]
+        assert len(bodies) > 1
+        assert max(len(b.encode("utf-8")) for b in bodies) < 262144
+        events = [json.loads(b)["events"][0] for b in bodies]
+        assert (events[0]["delta"], events[0]["fileCount"]) == (1, 700)
+        assert [p for e in events for p in e.get("filePaths", [])] == paths
+        for body in bodies:
+            UsageMetricMessage.parse_obj(json.loads(body))
+
+    def test_a_list_that_fits_stays_one_message_with_the_counts(self, sqs):
+        usageMetrics.record_event("dl", "db1", "ast1", "u1", file_paths=["/\u6f22.bin"] * 5)
+        assert sqs.send_message.call_count == 1
+        event = json.loads(sqs.send_message.call_args.kwargs["MessageBody"])["events"][0]
+        assert (event["delta"], event["fileCount"], len(event["filePaths"])) == (1, 5, 5)
+
+    def test_a_queue_that_cannot_be_reached_ends_the_sending_after_one_try(self, sqs, monkeypatch):
+        from botocore.exceptions import ConnectTimeoutError
+        monkeypatch.setattr(usageMetrics, "MAX_MESSAGE_BYTES", 100)
+        sqs.send_message.side_effect = ConnectTimeoutError(endpoint_url="https://sqs.example")
+        paths = [f"/dir/file-{i:03d}.bin" for i in range(20)]
+        assert usageMetrics.record_event("dl", "db1", "ast1", "u1", file_paths=paths) is False
+        # Not one attempt per message: a dead endpoint costs one timeout, not one per chunk (D4).
+        assert sqs.send_message.call_count == 1
+
+    def test_no_message_is_started_past_the_send_budget(self, sqs, monkeypatch):
+        monkeypatch.setattr(usageMetrics, "MAX_MESSAGE_BYTES", 100)
+        clock = iter([0.0, 0.1, 99.0, 99.1, 99.2, 99.3, 99.4, 99.5, 99.6, 99.7, 99.8, 99.9] + [100.0] * 50)
+        monkeypatch.setattr(usageMetrics, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+        paths = [f"/dir/file-{i:03d}.bin" for i in range(20)]
+        assert usageMetrics.record_event("dl", "db1", "ast1", "u1", file_paths=paths) is False
+        assert sqs.send_message.call_count == 1
+
+    def test_a_refused_message_does_not_stop_the_others(self, sqs, monkeypatch):
+        monkeypatch.setattr(usageMetrics, "MAX_MESSAGE_BYTES", 100)
+        sqs.send_message.side_effect = [RuntimeError("refused")] + [{}] * 50
+        paths = [f"/dir/file-{i:03d}.bin" for i in range(20)]
+        assert usageMetrics.record_event("dl", "db1", "ast1", "u1", file_paths=paths) is False
+        assert sqs.send_message.call_count > 2
 
     def test_an_action_without_files_carries_no_file_fields(self, sqs):
         usageMetrics.record_event("wf", "db1", "ast1", "u1", event_time=datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc))

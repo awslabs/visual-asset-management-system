@@ -279,7 +279,7 @@ backend/
 │   │   │                                           #   infra/common/usageMetricsRegistry.json (parity test)
 │   │   ├── usageMetrics.py                         # Table key builders (asset A#db#asset/#A, file .../F#path, database
 │   │   │                                           #   D#db/#D; long paths keyed by SHA-256) and record_event(): the
-│   │   │                                           #   best-effort producer (1 s timeouts, one retry, never raises,
+│   │   │                                           #   best-effort producer (one attempt, 0.5 s connect and 1 s read timeouts, at most 3 s per action, a long file list split so no message passes 200 KB of UTF-8 and the counts travel in a message of their own, never raises,
 │   │   │                                           #   USAGE_METRICS_ENABLED gate); no handler calls it yet
 │   │   ├── zipDownloads.py                         # Download as Zip: job status machine (conditional terminal writes), keys under vams.preparedDownloads/, request ids, archive names, finalization rules, job-prefix cleanup
 │   │   ├── s3MetadataKeys.py, s3PathPatterns.py    # Canonical S3 keys, .previewFile. patterns + select_newest_preview_file (mirror web/src/common/constants/fileFormats.ts)
@@ -461,6 +461,10 @@ backend/
 │   │   │                                           #   ADD per key per batch (asset and database roll-ups in the
 │   │   │                                           #   same pass), then a conditional SET of lastXAt/lastXBy
 │   │   │                                           #   (never moves "last" backwards); partial batch response;
+│   │   │                                           #   write order asset rows, then database rows (retried in
+│   │   │                                           #   place), then file rows (a lost file row fails nothing), so a
+│   │   │                                           #   redelivery never recounts what succeeded; event times more
+│   │   │                                           #   than 5 min ahead are clamped to the clock.
 │   │   │                                           #   at-least-once, duplicate event ids dropped inside a batch.
 │   │   │                                           #   Unknown/direct metric ids skipped; no access decision from
 │   │   │                                           #   the user id label. Audit: AUDIT_SYSTEM_EXEMPT

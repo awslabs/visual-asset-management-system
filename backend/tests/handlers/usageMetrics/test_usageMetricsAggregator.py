@@ -14,6 +14,8 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
 from backend.tests import usageMetricsHarness  # noqa: E402
 
 agg = usageMetricsHarness.load()["handlers.usageMetrics.usageMetricsAggregator"]
@@ -139,6 +141,7 @@ class TestCounters:
         records = [_record(f"m{i}", _event(f"e{i}", asset=f"asset{i % 5:02d}")) for i in range(200)]
         with patch.object(agg.dynamodb, "update_item", side_effect=spy):
             _call(*records)
+        assert calls
         adds_on_database = [c for c in calls if c[0] == "D#db1" and c[2]]
         assert len(adds_on_database) == 1
         assert _item(table, "D#db1", "#D")["dlCount"] == 200
@@ -183,6 +186,103 @@ class TestRepeatedBatchesOnOneKey:
         assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 80
         assert _item(table, "A#db1#ast1", "F#/hot.glb")["dlCount"] == 80
         assert _item(table, "D#db1", "#D")["dlCount"] == 80
+
+
+def _client_error(code="ProvisionedThroughputExceededException"):
+    return ClientError({"Error": {"Code": code, "Message": "slow down"}}, "UpdateItem")
+
+
+def _failing(real, fail_when, times):
+    """An update_item that fails the first `times` calls for which fail_when(kwargs) is true."""
+    state = {"left": times}
+
+    def call(**kwargs):
+        if state["left"] > 0 and fail_when(kwargs):
+            state["left"] -= 1
+            raise _client_error()
+        return real(**kwargs)
+
+    return call
+
+
+@pytest.mark.unit
+class TestRedeliveryDoesNotCountTwice:
+    """D5: a record redelivered after a partial failure must not count again what already succeeded."""
+
+    def test_a_failed_file_row_never_recounts_the_asset_or_the_database(self, table):
+        record = _record("m1", _event("e1", paths=["/a.glb"]))
+        is_file = lambda kw: kw["Key"]["sk"]["S"].startswith("F#")  # noqa: E731
+        with patch.object(agg.dynamodb, "update_item", side_effect=_failing(agg.dynamodb.update_item, is_file, 99)):
+            result = _call(record)
+        # The record is not failed, so SQS does not redeliver it: the asset and the database count
+        # once and only the file row is lost.
+        assert result == {"batchItemFailures": []}
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
+        assert _item(table, "D#db1", "#D")["dlCount"] == 1
+        assert _item(table, "A#db1#ast1", "F#/a.glb") is None
+
+    def test_a_failed_asset_row_writes_nothing_of_its_record_and_the_retry_counts_once(self, table):
+        record = _record("m1", _event("e1", paths=["/a.glb"]))
+        is_asset = lambda kw: kw["Key"]["sk"]["S"] == "#A"  # noqa: E731
+        with patch.object(agg.dynamodb, "update_item", side_effect=_failing(agg.dynamodb.update_item, is_asset, 1)):
+            first = _call(record)
+        assert first == {"batchItemFailures": [{"itemIdentifier": "m1"}]}
+        assert table.scan()["Items"] == []
+        assert _call(record) == {"batchItemFailures": []}
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
+        assert _item(table, "D#db1", "#D")["dlCount"] == 1
+        assert _item(table, "A#db1#ast1", "F#/a.glb")["dlCount"] == 1
+
+    def test_the_database_row_is_retried_in_the_invocation_before_its_records_fail(self, table):
+        is_database = lambda kw: kw["Key"]["pk"]["S"].startswith("D#")  # noqa: E731
+        with patch.object(agg, "DATABASE_RETRY_SLEEP_SECONDS", 0), \
+                patch.object(agg.dynamodb, "update_item",
+                             side_effect=_failing(agg.dynamodb.update_item, is_database, 2)):
+            result = _call(_record("m1", _event("e1")))
+        assert result == {"batchItemFailures": []}
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
+        assert _item(table, "D#db1", "#D")["dlCount"] == 1
+
+    def test_a_good_record_in_the_same_batch_as_a_failed_asset_is_applied_once(self, table):
+        good = _record("good", _event("e1", asset="good-asset"))
+        bad = _record("bad", _event("e2", asset="bad-asset"))
+        is_bad = lambda kw: kw["Key"]["pk"]["S"] == "A#db1#bad-asset"  # noqa: E731
+        with patch.object(agg.dynamodb, "update_item", side_effect=_failing(agg.dynamodb.update_item, is_bad, 99)):
+            result = _call(good, bad)
+        assert result == {"batchItemFailures": [{"itemIdentifier": "bad"}]}
+        # The database counts the good record only: the failed record's share is withheld, so its
+        # redelivery adds it once.
+        assert _item(table, "D#db1", "#D")["dlCount"] == 1
+        assert _call(bad) == {"batchItemFailures": []}
+        assert _item(table, "D#db1", "#D")["dlCount"] == 2
+        assert _item(table, "A#db1#bad-asset", "#A")["dlCount"] == 1
+
+    def test_a_failed_last_actor_write_does_not_fail_the_record(self, table):
+        is_last = lambda kw: "ConditionExpression" in kw  # noqa: E731
+        with patch.object(agg.dynamodb, "update_item", side_effect=_failing(agg.dynamodb.update_item, is_last, 99)):
+            result = _call(_record("m1", _event("e1")))
+        assert result == {"batchItemFailures": []}
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
+
+
+@pytest.mark.unit
+class TestEventTimes:
+    def test_a_far_future_time_does_not_pin_the_last_actor(self, table):
+        _call(_record("m1", _event("e1", time="2999-01-01T00:00:00.000Z", user="rogue")))
+        asset = _item(table, "A#db1#ast1", "#A")
+        assert asset["lastDlAt"] < "2100-01-01"
+        now = datetime.now(timezone.utc)
+        assert datetime.fromisoformat(asset["lastDlAt"].replace("Z", "+00:00")) <= now + timedelta(seconds=5)
+        # A later honest event replaces it.
+        later = (datetime.now(timezone.utc) + timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        _call(_record("m2", _event("e2", time=later, user="honest")))
+        assert _item(table, "A#db1#ast1", "#A")["lastDlBy"] == "honest"
+
+    def test_a_time_within_the_skew_is_kept(self):
+        now = datetime(2026, 12, 25, 10, 0, 0, tzinfo=timezone.utc)
+        near = "2026-12-25T10:04:00.000Z"
+        assert agg.clamp_event_time(near, now) == near
+        assert agg.clamp_event_time("2026-12-25T10:06:00.000Z", now) == "2026-12-25T10:00:00.000Z"
 
 
 @pytest.mark.unit

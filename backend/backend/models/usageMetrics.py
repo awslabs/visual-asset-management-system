@@ -12,7 +12,8 @@ import re
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from pydantic import BaseModel, Field, validator
+from aws_lambda_powertools.utilities.parser import BaseModel
+from pydantic import Field, validator
 
 MESSAGE_VERSION = 1
 
@@ -26,6 +27,7 @@ ID_PATTERN = re.compile(r"^[-_a-zA-Z0-9]{3,63}$")
 METRIC_ID_PATTERN = re.compile(r"^[a-z][a-zA-Z0-9]{0,15}$")
 # Every stored event time has this shape: UTC, millisecond precision, a literal Z. Equal-length
 # strings of one shape sort in time order, which the conditional last-actor write relies on.
+MIN_EVENT_YEAR = 2000
 EVENT_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%f"
 
 
@@ -41,7 +43,12 @@ def parse_event_time(value: str) -> str:
     if not isinstance(value, str) or not value or len(value) > 40:
         raise ValueError("time must be an ISO-8601 string")
     text = value[:-1] + "+00:00" if value.endswith("Z") else value
-    return format_event_time(datetime.fromisoformat(text))
+    moment = datetime.fromisoformat(text)
+    # Years before 2000 are refused: they would not format to the fixed width the sort relies on, and
+    # no producer's clock is that far back.
+    if moment.year < MIN_EVENT_YEAR:
+        raise ValueError("time is before the year 2000")
+    return format_event_time(moment)
 
 
 class UsageMetricEvent(BaseModel):
