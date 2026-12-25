@@ -1,0 +1,194 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as path from "path";
+import { Construct } from "constructs";
+import { Duration } from "aws-cdk-lib";
+import * as sqs from "aws-cdk-lib/aws-sqs";
+import * as kms from "aws-cdk-lib/aws-kms";
+import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import * as ec2 from "aws-cdk-lib/aws-ec2";
+import { LayerVersion } from "aws-cdk-lib/aws-lambda";
+import { NagSuppressions } from "cdk-nag";
+import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
+import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
+import * as Config from "../../config/config";
+import {
+    kmsKeyLambdaPermissionAddToResourcePolicy,
+    globalLambdaEnvironmentsAndPermissions,
+    setupSecurityAndLoggingEnvironmentAndPermissions,
+    suppressCdkNagLambda,
+    suppressCdkNagErrorsByGrantReadWrite,
+} from "../helper/security";
+
+/**
+ * Usage metrics (#3103). The producers (download, upload and workflow launch handlers) send one
+ * message per action to `UsageMetricsQueue`; the aggregator Lambda sums a batch and writes the
+ * counters of `UsageMetricsStorageTable` (one ADD per key per batch). The queue and its dead-letter
+ * queue are built in the storage stack with the two tables; the aggregator is built in ApiBuilder2.
+ *
+ * Construct ids below are part of the deployed template: a changed id replaces the resource. The
+ * event source mapping in particular has a fixed id (`UsageMetricsSqsEventSource`) in every branch
+ * so its logical id never depends on how the mapping is built (test/platform/usageMetricsInfra.test.ts).
+ */
+export const USAGE_METRICS_QUEUE_ID = "UsageMetricsQueue";
+export const USAGE_METRICS_DLQ_ID = "UsageMetricsDLQ";
+export const USAGE_METRICS_DLQ_ALARM_ID = "UsageMetricsDLQAlarm";
+export const USAGE_METRICS_AGGREGATOR_NAME = "usageMetricsAggregator";
+export const USAGE_METRICS_EVENT_SOURCE_ID = "UsageMetricsSqsEventSource";
+
+/** The aggregator's timeout, and the queue's visibility timeout of six times that. */
+export const USAGE_METRICS_AGGREGATOR_TIMEOUT = Duration.minutes(2);
+export const USAGE_METRICS_QUEUE_VISIBILITY_TIMEOUT = Duration.minutes(12);
+/** Receives before a message moves to the dead-letter queue. */
+export const USAGE_METRICS_QUEUE_MAX_RECEIVE_COUNT = 5;
+/** Four days, the SQS default, for the queue; the dead-letter queue keeps a message for 14 days. */
+export const USAGE_METRICS_QUEUE_RETENTION = Duration.days(4);
+export const USAGE_METRICS_DLQ_RETENTION = Duration.days(14);
+/**
+ * Event source mapping: a batch of up to 1,000 messages or the batching window, whichever comes
+ * first, and at most 3 concurrent aggregator invocations, so a burst becomes about one write per key
+ * per batch and a bounded number of writers on a hot database row.
+ */
+export const USAGE_METRICS_BATCH_SIZE = 1000;
+export const USAGE_METRICS_BATCH_WINDOW = Duration.seconds(10);
+export const USAGE_METRICS_MAX_CONCURRENCY = 3;
+
+/**
+ * The usage metrics queue and its dead-letter queue. Encrypted with the deployment key when there
+ * is one. The queue has no resource policy that lets a principal in: access is the identity-based
+ * grants given to named roles (`grantSendMessages` to a producer, `grantConsumeMessages` to the
+ * aggregator), so a principal without such a grant is refused, and the deployment's SSL-only
+ * statement refuses plain HTTP.
+ */
+export function buildUsageMetricsQueue(
+    scope: Construct,
+    config: Config.Config,
+    kmsKey?: kms.IKey
+): { queue: sqs.Queue; deadLetterQueue: sqs.Queue } {
+    // Encryption mirrors the source queue: a message moved into a DLQ the operator cannot decrypt is
+    // unreadable dead letter.
+    const deadLetterQueue = new sqs.Queue(scope, USAGE_METRICS_DLQ_ID, {
+        retentionPeriod: USAGE_METRICS_DLQ_RETENTION,
+        encryption: kmsKey ? sqs.QueueEncryption.KMS : sqs.QueueEncryption.SQS_MANAGED,
+        encryptionMasterKey: kmsKey,
+        enforceSSL: true,
+    });
+    NagSuppressions.addResourceSuppressions(deadLetterQueue, [
+        {
+            id: "AwsSolutions-SQS3",
+            reason:
+                "This queue IS the dead-letter queue of the usage metrics queue. A DLQ is the " +
+                "terminal destination for usage events that failed after the receive limit; an " +
+                "alarm on its depth signals them, and a further queue would only defer the same " +
+                "failure. A lost usage event costs one count, never a user action.",
+        },
+    ]);
+    const queue = new sqs.Queue(scope, USAGE_METRICS_QUEUE_ID, {
+        visibilityTimeout: USAGE_METRICS_QUEUE_VISIBILITY_TIMEOUT,
+        retentionPeriod: USAGE_METRICS_QUEUE_RETENTION,
+        encryption: kmsKey ? sqs.QueueEncryption.KMS : sqs.QueueEncryption.SQS_MANAGED,
+        encryptionMasterKey: kmsKey,
+        enforceSSL: true,
+        deadLetterQueue: {
+            queue: deadLetterQueue,
+            maxReceiveCount: USAGE_METRICS_QUEUE_MAX_RECEIVE_COUNT,
+        },
+    });
+    // No alarm action: VAMS has no notification topic, like the other dead-letter queue alarms.
+    new cloudwatch.Alarm(scope, USAGE_METRICS_DLQ_ALARM_ID, {
+        alarmName: `${config.name}-${config.app.baseStackName}-usageMetricsDLQ`,
+        alarmDescription:
+            "Usage events the aggregator could not apply are in the usage metrics dead-letter queue. " +
+            "Each message holds one action's usage event (download, upload or workflow run); the " +
+            "affected counts are low until the cause is fixed and the messages are redriven to the " +
+            "usage metrics queue (SQS redrive) or deleted.",
+        metric: deadLetterQueue.metricApproximateNumberOfMessagesVisible({
+            period: Duration.minutes(5),
+            statistic: cloudwatch.Stats.MAXIMUM,
+        }),
+        threshold: 0,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        evaluationPeriods: 1,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    return { queue, deadLetterQueue };
+}
+
+/**
+ * The usage metrics aggregator. Reads the usage metrics queue and writes the usage metrics table
+ * only: UpdateItem on that table (the counter ADD and the conditional last-actor write) and the
+ * queue's consume actions. It writes no other table, no bucket and no queue; like every function it
+ * also holds the shared helper statements (auth-table reads, audit log writes, the SSM
+ * resource-name read). The function is always built; its
+ * event source mapping exists only when `app.usageMetrics.enabled` is true, so with the switch off
+ * nothing reads the queue.
+ */
+export function buildUsageMetricsAggregatorFunction(
+    scope: Construct,
+    lambdaCommonBaseLayer: LayerVersion,
+    storageResources: storageResources,
+    config: Config.Config,
+    vpc: ec2.IVpc,
+    subnets: ec2.ISubnet[]
+): lambda.Function {
+    const name = USAGE_METRICS_AGGREGATOR_NAME;
+    const fun = new lambda.Function(scope, name, {
+        code: lambda.Code.fromAsset(path.join(__dirname, `../../../backend/backend`)),
+        handler: "handlers.usageMetrics.usageMetricsAggregator.lambda_handler",
+        runtime: LAMBDA_PYTHON_RUNTIME,
+        layers: [lambdaCommonBaseLayer],
+        timeout: USAGE_METRICS_AGGREGATOR_TIMEOUT,
+        memorySize: Config.LAMBDA_MEMORY_SIZE,
+        vpc:
+            config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
+                ? vpc
+                : undefined,
+        vpcSubnets:
+            config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
+                ? { subnets: subnets }
+                : undefined,
+        // The table name resolves from SSM (VAMS_RESOURCE_PARAM_PREFIX).
+        environment: {
+            USAGE_METRICS_MAX_FILE_ROWS_PER_ACTION: String(
+                config.app.usageMetrics.maxFileRowsPerAction
+            ),
+        },
+    });
+    storageResources.dynamo.usageMetricsStorageTable.grant(fun, "dynamodb:UpdateItem");
+
+    const queue = storageResources.sqs.usageMetricsQueue;
+    queue.grantConsumeMessages(fun);
+
+    if (config.app.usageMetrics.enabled) {
+        // Built directly in every branch, with a fixed construct id, so the mapping's logical id does
+        // not depend on the queue's id or on the helper that would build it. GovCloud and EU
+        // Sovereign Lambda reject Tags on an event source mapping, which the high-level
+        // addEventSource() stamps from the stack tags; there the Tags are removed
+        // (test/partition/eventSourceMappingGovCloudTags.test.ts).
+        const esm = new lambda.EventSourceMapping(scope, USAGE_METRICS_EVENT_SOURCE_ID, {
+            eventSourceArn: queue.queueArn,
+            target: fun,
+            batchSize: USAGE_METRICS_BATCH_SIZE,
+            maxBatchingWindow: USAGE_METRICS_BATCH_WINDOW,
+            reportBatchItemFailures: true,
+            maxConcurrency: USAGE_METRICS_MAX_CONCURRENCY,
+        });
+        if (config.app.govCloud.enabled) {
+            (esm.node.defaultChild as lambda.CfnEventSourceMapping).addPropertyDeletionOverride(
+                "Tags"
+            );
+        }
+    }
+
+    kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
+    setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    globalLambdaEnvironmentsAndPermissions(fun, config);
+    suppressCdkNagLambda(fun);
+    suppressCdkNagErrorsByGrantReadWrite(scope);
+
+    return fun;
+}

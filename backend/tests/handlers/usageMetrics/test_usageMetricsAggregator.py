@@ -1,0 +1,350 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The usage metrics aggregator: one ADD per key per batch, roll-ups, last-actor ordering, retries,
+partial failures and idempotency inside a batch."""
+
+import json
+import os
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import boto3
+import pytest
+from botocore.exceptions import ClientError
+from moto import mock_aws
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from backend.tests import usageMetricsHarness  # noqa: E402
+
+agg = usageMetricsHarness.load()["handlers.usageMetrics.usageMetricsAggregator"]
+
+TABLE = "usageMetricsStorageTable"
+CONTEXT = SimpleNamespace(get_remaining_time_in_millis=lambda: 120000)
+
+
+def _event(event_id, metric="dl", db="db1", asset="ast1", user="u1", time="2026-12-25T10:00:00.000Z",
+           delta=1, paths=None, file_count=None):
+    body = {"eventId": event_id, "metricId": metric, "time": time, "userId": user,
+            "delta": delta, "databaseId": db, "assetId": asset}
+    if paths is not None:
+        body["filePaths"] = paths
+    if file_count is not None:
+        body["fileCount"] = file_count
+    return body
+
+
+def _record(record_id, *events):
+    return {"messageId": record_id, "body": json.dumps({"version": 1, "events": list(events)})}
+
+
+def _batch(*records):
+    return {"Records": list(records)}
+
+
+@pytest.fixture
+def table(monkeypatch):
+    with mock_aws():
+        client = boto3.client("dynamodb", region_name="us-east-1")
+        # The module's client was built at import, before moto was active: swap in one built inside.
+        monkeypatch.setattr(agg, "dynamodb", client)
+        client.create_table(
+            TableName=TABLE,
+            KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"},
+                                  {"AttributeName": "sk", "AttributeType": "S"}],
+            BillingMode="PAY_PER_REQUEST")
+        yield boto3.resource("dynamodb", region_name="us-east-1").Table(TABLE)
+
+
+def _item(table, pk, sk):
+    return table.get_item(Key={"pk": pk, "sk": sk}).get("Item")
+
+
+def _call(*records):
+    return agg.lambda_handler(_batch(*records), CONTEXT)
+
+
+@pytest.mark.unit
+class TestCounters:
+    def test_a_download_writes_file_asset_and_database_rows(self, table):
+        result = _call(_record("m1", _event("e1", paths=["/a.glb", "/b.glb"])))
+        assert result == {"batchItemFailures": []}
+        asset = _item(table, "A#db1#ast1", "#A")
+        assert asset["dlCount"] == 1 and asset["dlFileCount"] == 2
+        assert asset["lastDlAt"] == "2026-12-25T10:00:00.000Z" and asset["lastDlBy"] == "u1"
+        database = _item(table, "D#db1", "#D")
+        assert database["dlCount"] == 1 and database["dlFileCount"] == 2
+        for path in ("/a.glb", "/b.glb"):
+            row = _item(table, "A#db1#ast1", f"F#{path}")
+            assert row["dlCount"] == 1 and row["lastDlBy"] == "u1"
+
+    def test_counts_are_summed_across_events_and_records_in_one_batch(self, table):
+        _call(_record("m1", _event("e1", paths=["/a.glb"]), _event("e2", paths=["/a.glb"], user="u2")),
+              _record("m2", _event("e3", asset="ast2", paths=["/c.glb"])))
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 2
+        assert _item(table, "A#db1#ast1", "F#/a.glb")["dlCount"] == 2
+        assert _item(table, "D#db1", "#D")["dlCount"] == 3
+        assert _item(table, "D#db1", "#D")["dlFileCount"] == 3
+
+    def test_a_duplicate_event_id_in_one_batch_counts_once(self, table):
+        _call(_record("m1", _event("same")), _record("m2", _event("same")))
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
+
+    def test_an_explicit_file_count_beyond_the_list_feeds_the_roll_up_only(self, table):
+        _call(_record("m1", _event("e1", paths=["/a.glb"], file_count=40)))
+        assert _item(table, "A#db1#ast1", "#A")["dlFileCount"] == 40
+        assert _item(table, "A#db1#ast1", "F#/a.glb")["dlCount"] == 1
+
+    def test_a_continuation_chunk_with_delta_zero_adds_files_not_an_action(self, table):
+        _call(_record("m1", _event("e1", paths=["/a.glb"], file_count=2)),
+              _record("m2", _event("e2", paths=["/b.glb"], delta=0)))
+        asset = _item(table, "A#db1#ast1", "#A")
+        assert asset["dlCount"] == 1 and asset["dlFileCount"] == 2
+        assert _item(table, "A#db1#ast1", "F#/b.glb")["dlCount"] == 1
+
+    def test_viewer_downloads_use_their_own_attributes(self, table):
+        _call(_record("m1", _event("e1", metric="dlViewer", paths=["/t1", "/t2"])))
+        asset = _item(table, "A#db1#ast1", "#A")
+        assert asset["dlViewerCount"] == 1 and asset["dlViewerFileCount"] == 2
+        assert "dlCount" not in asset
+        assert _item(table, "A#db1#ast1", "F#/t1")["dlViewerCount"] == 1
+
+    def test_uploads_and_workflow_runs_have_no_file_rows(self, table):
+        _call(_record("m1", _event("e1", metric="ul", paths=["/x"]), _event("e2", metric="wf", user="u2")))
+        asset = _item(table, "A#db1#ast1", "#A")
+        assert asset["ulCount"] == 1 and asset["lastUlBy"] == "u1"
+        assert asset["wfCount"] == 1 and asset["lastWfAt"] and "lastWfBy" not in asset
+        assert _item(table, "A#db1#ast1", "F#/x") is None
+
+    def test_the_file_rows_of_one_event_are_capped(self, table):
+        with patch.object(agg, "MAX_FILE_ROWS_PER_EVENT", 2):
+            _call(_record("m1", _event("e1", paths=["/a", "/b", "/c"])))
+        assert _item(table, "A#db1#ast1", "F#/a") and _item(table, "A#db1#ast1", "F#/b")
+        assert _item(table, "A#db1#ast1", "F#/c") is None
+        assert _item(table, "A#db1#ast1", "#A")["dlFileCount"] == 3
+
+    def test_an_unknown_or_direct_metric_is_skipped_without_a_retry(self, table):
+        result = _call(_record("m1", _event("e1", metric="view"), _event("e2", metric="fav")))
+        assert result == {"batchItemFailures": []}
+        assert table.scan()["Items"] == []
+
+    def test_the_database_row_takes_one_add_per_batch(self, table):
+        calls = []
+        real = agg.dynamodb.update_item
+
+        def spy(**kwargs):
+            calls.append((kwargs["Key"]["pk"]["S"], kwargs["Key"]["sk"]["S"], "ADD" in kwargs["UpdateExpression"]))
+            return real(**kwargs)
+
+        records = [_record(f"m{i}", _event(f"e{i}", asset=f"asset{i % 5:02d}")) for i in range(200)]
+        with patch.object(agg.dynamodb, "update_item", side_effect=spy):
+            _call(*records)
+        assert calls
+        adds_on_database = [c for c in calls if c[0] == "D#db1" and c[2]]
+        assert len(adds_on_database) == 1
+        assert _item(table, "D#db1", "#D")["dlCount"] == 200
+        assert len([c for c in calls if c[1] == "#A" and c[2]]) == 5
+
+
+@pytest.mark.unit
+class TestLastActor:
+    def test_an_older_batch_does_not_move_last_backwards(self, table):
+        _call(_record("m1", _event("e1", time="2026-12-25T10:05:00.000Z", user="newer")))
+        _call(_record("m2", _event("e2", time="2026-12-25T10:00:00.000Z", user="older")))
+        asset = _item(table, "A#db1#ast1", "#A")
+        assert asset["dlCount"] == 2
+        assert asset["lastDlBy"] == "newer" and asset["lastDlAt"] == "2026-12-25T10:05:00.000Z"
+
+    def test_the_newest_event_of_a_batch_wins(self, table):
+        _call(_record("m1", _event("e1", time="2026-12-25T10:00:00.000Z", user="first"),
+                      _event("e2", time="2026-12-25T10:09:00.000Z", user="last"),
+                      _event("e3", time="2026-12-25T10:03:00.000Z", user="middle")))
+        assert _item(table, "A#db1#ast1", "#A")["lastDlBy"] == "last"
+
+    def test_a_newer_batch_replaces_last(self, table):
+        _call(_record("m1", _event("e1", time="2026-12-25T10:00:00.000Z", user="old")))
+        _call(_record("m2", _event("e2", time="2026-12-25T10:01:00.000Z", user="new")))
+        assert _item(table, "A#db1#ast1", "#A")["lastDlBy"] == "new"
+
+    def test_each_metric_keeps_its_own_last(self, table):
+        _call(_record("m1", _event("e1", metric="dl", time="2026-12-25T10:00:00.000Z", user="d"),
+                      _event("e2", metric="ul", time="2026-12-25T09:00:00.000Z", user="up")))
+        asset = _item(table, "A#db1#ast1", "#A")
+        assert (asset["lastDlBy"], asset["lastUlBy"]) == ("d", "up")
+
+
+@pytest.mark.unit
+class TestRepeatedBatchesOnOneKey:
+    """Atomicity itself is DynamoDB's (one `ADD` per key); moto is not thread safe, so batches are
+    applied one after another here, each writing the same hot keys, and no count may be lost."""
+
+    def test_many_batches_on_one_key_lose_no_count(self, table):
+        for index in range(8):
+            _call(*[_record(f"m{index}-{i}", _event(f"e{index}-{i}", paths=["/hot.glb"])) for i in range(10)])
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 80
+        assert _item(table, "A#db1#ast1", "F#/hot.glb")["dlCount"] == 80
+        assert _item(table, "D#db1", "#D")["dlCount"] == 80
+
+
+def _client_error(code="ProvisionedThroughputExceededException"):
+    return ClientError({"Error": {"Code": code, "Message": "slow down"}}, "UpdateItem")
+
+
+def _failing(real, fail_when, times):
+    """An update_item that fails the first `times` calls for which fail_when(kwargs) is true."""
+    state = {"left": times}
+
+    def call(**kwargs):
+        if state["left"] > 0 and fail_when(kwargs):
+            state["left"] -= 1
+            raise _client_error()
+        return real(**kwargs)
+
+    return call
+
+
+@pytest.mark.unit
+class TestRedeliveryDoesNotCountTwice:
+    """D5: a record redelivered after a partial failure must not count again what already succeeded."""
+
+    def test_a_failed_file_row_never_recounts_the_asset_or_the_database(self, table):
+        record = _record("m1", _event("e1", paths=["/a.glb"]))
+        is_file = lambda kw: kw["Key"]["sk"]["S"].startswith("F#")  # noqa: E731
+        with patch.object(agg.dynamodb, "update_item", side_effect=_failing(agg.dynamodb.update_item, is_file, 99)):
+            result = _call(record)
+        # The record is not failed, so SQS does not redeliver it: the asset and the database count
+        # once and only the file row is lost.
+        assert result == {"batchItemFailures": []}
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
+        assert _item(table, "D#db1", "#D")["dlCount"] == 1
+        assert _item(table, "A#db1#ast1", "F#/a.glb") is None
+
+    def test_a_failed_asset_row_writes_nothing_of_its_record_and_the_retry_counts_once(self, table):
+        record = _record("m1", _event("e1", paths=["/a.glb"]))
+        is_asset = lambda kw: kw["Key"]["sk"]["S"] == "#A"  # noqa: E731
+        with patch.object(agg.dynamodb, "update_item", side_effect=_failing(agg.dynamodb.update_item, is_asset, 1)):
+            first = _call(record)
+        assert first == {"batchItemFailures": [{"itemIdentifier": "m1"}]}
+        assert table.scan()["Items"] == []
+        assert _call(record) == {"batchItemFailures": []}
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
+        assert _item(table, "D#db1", "#D")["dlCount"] == 1
+        assert _item(table, "A#db1#ast1", "F#/a.glb")["dlCount"] == 1
+
+    def test_the_database_row_is_retried_in_the_invocation_before_its_records_fail(self, table):
+        is_database = lambda kw: kw["Key"]["pk"]["S"].startswith("D#")  # noqa: E731
+        with patch.object(agg, "DATABASE_RETRY_SLEEP_SECONDS", 0), \
+                patch.object(agg.dynamodb, "update_item",
+                             side_effect=_failing(agg.dynamodb.update_item, is_database, 2)):
+            result = _call(_record("m1", _event("e1")))
+        assert result == {"batchItemFailures": []}
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
+        assert _item(table, "D#db1", "#D")["dlCount"] == 1
+
+    def test_a_good_record_in_the_same_batch_as_a_failed_asset_is_applied_once(self, table):
+        good = _record("good", _event("e1", asset="good-asset"))
+        bad = _record("bad", _event("e2", asset="bad-asset"))
+        is_bad = lambda kw: kw["Key"]["pk"]["S"] == "A#db1#bad-asset"  # noqa: E731
+        with patch.object(agg.dynamodb, "update_item", side_effect=_failing(agg.dynamodb.update_item, is_bad, 99)):
+            result = _call(good, bad)
+        assert result == {"batchItemFailures": [{"itemIdentifier": "bad"}]}
+        # The database counts the good record only: the failed record's share is withheld, so its
+        # redelivery adds it once.
+        assert _item(table, "D#db1", "#D")["dlCount"] == 1
+        assert _call(bad) == {"batchItemFailures": []}
+        assert _item(table, "D#db1", "#D")["dlCount"] == 2
+        assert _item(table, "A#db1#bad-asset", "#A")["dlCount"] == 1
+
+    def test_a_failed_last_actor_write_does_not_fail_the_record(self, table):
+        is_last = lambda kw: "ConditionExpression" in kw  # noqa: E731
+        with patch.object(agg.dynamodb, "update_item", side_effect=_failing(agg.dynamodb.update_item, is_last, 99)):
+            result = _call(_record("m1", _event("e1")))
+        assert result == {"batchItemFailures": []}
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
+
+    def test_a_non_client_error_in_the_last_actor_write_does_not_fail_the_record(self, table):
+        real = agg.dynamodb.update_item
+
+        def call(**kwargs):
+            if "ConditionExpression" in kwargs:
+                raise RuntimeError("connection reset")
+            return real(**kwargs)
+
+        with patch.object(agg.dynamodb, "update_item", side_effect=call):
+            result = _call(_record("m1", _event("e1")))
+        assert result == {"batchItemFailures": []}
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
+        assert _item(table, "D#db1", "#D")["dlCount"] == 1
+
+
+@pytest.mark.unit
+class TestEventTimes:
+    def test_a_far_future_time_does_not_pin_the_last_actor(self, table):
+        _call(_record("m1", _event("e1", time="2999-01-01T00:00:00.000Z", user="rogue")))
+        asset = _item(table, "A#db1#ast1", "#A")
+        assert asset["lastDlAt"] < "2100-01-01"
+        now = datetime.now(timezone.utc)
+        assert datetime.fromisoformat(asset["lastDlAt"].replace("Z", "+00:00")) <= now + timedelta(seconds=5)
+        # A later honest event replaces it.
+        later = (datetime.now(timezone.utc) + timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        _call(_record("m2", _event("e2", time=later, user="honest")))
+        assert _item(table, "A#db1#ast1", "#A")["lastDlBy"] == "honest"
+
+    def test_a_time_within_the_skew_is_kept(self):
+        now = datetime(2026, 12, 25, 10, 0, 0, tzinfo=timezone.utc)
+        near = "2026-12-25T10:04:00.000Z"
+        assert agg.clamp_event_time(near, now) == near
+        assert agg.clamp_event_time("2026-12-25T10:06:00.000Z", now) == "2026-12-25T10:00:00.000Z"
+
+
+@pytest.mark.unit
+class TestFailures:
+    def test_an_invalid_record_is_reported_and_the_rest_applied(self, table):
+        bad = {"messageId": "bad", "body": "{not json"}
+        wrong_shape = {"messageId": "shape", "body": json.dumps({"version": 1, "events": [{"metricId": "dl"}]})}
+        result = _call(bad, wrong_shape, _record("good", _event("e1")))
+        ids = sorted(f["itemIdentifier"] for f in result["batchItemFailures"])
+        assert ids == ["bad", "shape"]
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
+
+    def test_a_failed_key_fails_only_the_records_that_touched_it(self, table):
+        real = agg.dynamodb.update_item
+
+        def flaky(**kwargs):
+            if kwargs["Key"]["pk"]["S"] == "A#db1#bad-asset":
+                raise ClientError({"Error": {"Code": "ProvisionedThroughputExceededException",
+                                             "Message": "slow down"}}, "UpdateItem")
+            return real(**kwargs)
+
+        with patch.object(agg.dynamodb, "update_item", side_effect=flaky):
+            result = _call(_record("ok", _event("e1", asset="good-asset")),
+                           _record("bad", _event("e2", asset="bad-asset")))
+        assert result["batchItemFailures"] == [{"itemIdentifier": "bad"}]
+        assert _item(table, "A#db1#good-asset", "#A")["dlCount"] == 1
+
+    def test_a_retried_record_counts_again_as_documented(self, table):
+        record = _record("m1", _event("e1"))
+        _call(record)
+        _call(record)
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 2
+
+    def test_a_batch_past_its_deadline_fails_its_unwritten_records(self, table):
+        with patch.object(agg, "_deadline", return_value=0):
+            result = _call(_record("m1", _event("e1")))
+        assert result["batchItemFailures"] == [{"itemIdentifier": "m1"}]
+
+    def test_the_failure_log_names_no_error_text(self, table):
+        def boom(**kwargs):
+            raise RuntimeError("arn:aws:dynamodb:us-east-1:123456789012:table/secret")
+
+        with patch.object(agg.dynamodb, "update_item", side_effect=boom), \
+                patch.object(agg.logger, "warning") as warning:
+            _call(_record("m1", _event("e1")))
+        text = " ".join(str(c.args[0]) for c in warning.call_args_list)
+        assert "secret" not in text and "123456789012" not in text
+
+    def test_an_empty_batch_is_a_no_op(self, table):
+        assert agg.lambda_handler({"Records": []}, CONTEXT) == {"batchItemFailures": []}
+        assert agg.lambda_handler({}, CONTEXT) == {"batchItemFailures": []}

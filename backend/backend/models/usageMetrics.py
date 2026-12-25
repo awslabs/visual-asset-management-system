@@ -1,0 +1,104 @@
+#  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+#  SPDX-License-Identifier: Apache-2.0
+
+"""Message schema of the usage metrics queue (Pydantic v1).
+
+One queue message carries `version` and a list of events. An event names one metric (a registry id),
+the entity keys it touched, the time and the acting user. The user id is a label for the last-actor
+fields only: no consumer makes an access decision from it.
+"""
+
+import re
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from aws_lambda_powertools.utilities.parser import BaseModel
+from pydantic import Field, validator
+
+MESSAGE_VERSION = 1
+
+# Most events one message may carry, and the most file paths one event may carry. The producer
+# keeps messages far below both; the aggregator refuses larger ones as malformed.
+MAX_EVENTS_PER_MESSAGE = 100
+MAX_FILE_PATHS_PER_EVENT = 5000
+MAX_FILE_PATH_LENGTH = 1024
+
+ID_PATTERN = re.compile(r"^[-_a-zA-Z0-9]{3,63}$")
+METRIC_ID_PATTERN = re.compile(r"^[a-z][a-zA-Z0-9]{0,15}$")
+# Every stored event time has this shape: UTC, millisecond precision, a literal Z. Equal-length
+# strings of one shape sort in time order, which the conditional last-actor write relies on.
+MIN_EVENT_YEAR = 2000
+EVENT_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%f"
+
+
+def format_event_time(moment: datetime) -> str:
+    """The canonical event time of a datetime (naive values are taken as UTC)."""
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(timezone.utc).replace(tzinfo=None)
+    return moment.strftime(EVENT_TIME_FORMAT)[:-3] + "Z"
+
+
+def parse_event_time(value: str) -> str:
+    """Return the canonical form of an ISO-8601 time, or raise ValueError."""
+    if not isinstance(value, str) or not value or len(value) > 40:
+        raise ValueError("time must be an ISO-8601 string")
+    text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    moment = datetime.fromisoformat(text)
+    # Years before 2000 are refused: they would not format to the fixed width the sort relies on, and
+    # no producer's clock is that far back.
+    if moment.year < MIN_EVENT_YEAR:
+        raise ValueError("time is before the year 2000")
+    return format_event_time(moment)
+
+
+class UsageMetricEvent(BaseModel):
+    eventId: str = Field(..., min_length=1, max_length=64)
+    metricId: str = Field(..., min_length=1, max_length=16)
+    time: str
+    userId: str = Field(..., min_length=1, max_length=256)
+    delta: int = Field(1, ge=0, le=1000000)
+    databaseId: str
+    assetId: str
+    # File paths relative to the asset (at most the producer's per-action row cap), and the total
+    # number of files the action delivered when it is larger than the list.
+    filePaths: Optional[List[str]] = None
+    fileCount: Optional[int] = Field(None, ge=0, le=100000000)
+    variant: Optional[str] = Field(None, max_length=32)
+
+    @validator("metricId")
+    def _metric_id_shape(cls, value):
+        if not METRIC_ID_PATTERN.match(value):
+            raise ValueError("metricId is not a metric id")
+        return value
+
+    @validator("time")
+    def _canonical_time(cls, value):
+        return parse_event_time(value)
+
+    @validator("databaseId", "assetId")
+    def _id_shape(cls, value):
+        if not ID_PATTERN.match(value):
+            raise ValueError("id is not a valid database or asset id")
+        return value
+
+    @validator("filePaths")
+    def _file_paths(cls, value):
+        if value is None:
+            return value
+        if len(value) > MAX_FILE_PATHS_PER_EVENT:
+            raise ValueError("too many file paths")
+        for path in value:
+            if not isinstance(path, str) or not path or len(path) > MAX_FILE_PATH_LENGTH or "\x00" in path:
+                raise ValueError("invalid file path")
+        return value
+
+
+class UsageMetricMessage(BaseModel):
+    version: int
+    events: List[UsageMetricEvent] = Field(..., min_items=1, max_items=MAX_EVENTS_PER_MESSAGE)
+
+    @validator("version")
+    def _known_version(cls, value):
+        if value != MESSAGE_VERSION:
+            raise ValueError("unsupported message version")
+        return value

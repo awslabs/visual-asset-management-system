@@ -2771,6 +2771,51 @@ const CORE_FIELDS: FieldMeta[] = [
         advanced: true,
         help: "When on, a quarantined asset cannot be downloaded, its files cannot be copied to another asset and a user's workflow run cannot take them as input, unless it holds an active exception. When off, quarantine is informational only.",
     },
+    // ===== Usage metrics and favorites =====
+    {
+        path: "app.usageMetrics.enabled",
+        label: "Usage metrics and favorites",
+        input: "boolean",
+        section: "metadata",
+        advanced: true,
+        help: "Turns on usage counts (downloads, viewer downloads, uploads and workflow runs, with the last time and, for editors, the last user) and per-user favorites. On by default, and when the setting is absent. The tables and the queue deploy either way; this switch gates the code that records events and the aggregator that reads the queue. Turning it off stops new counting and keeps the existing counts.",
+    },
+    {
+        path: "app.usageMetrics.viewerDedupeWindowSeconds",
+        label: "Usage metrics: viewer dedupe window (seconds)",
+        input: "number",
+        section: "metadata",
+        advanced: true,
+        min: 60,
+        help: "A web viewer reading the same file counts once per user and window. Default 600, from 60 to 3600.",
+    },
+    {
+        path: "app.usageMetrics.maxViewerFileRowsPerWindow",
+        label: "Usage metrics: viewer file rows per window",
+        input: "number",
+        section: "metadata",
+        advanced: true,
+        min: 0,
+        help: "Per-file viewer counts one user writes for one asset in one window; beyond it only the asset and database counts grow. Default 50, from 0 to 1000.",
+    },
+    {
+        path: "app.usageMetrics.maxFavoritesPerUser",
+        label: "Usage metrics: favorites per user",
+        input: "number",
+        section: "metadata",
+        advanced: true,
+        min: 1,
+        help: "Favorites one user may hold. Default 5000, from 1 to 20000.",
+    },
+    {
+        path: "app.usageMetrics.maxFileRowsPerAction",
+        label: "Usage metrics: file rows per action",
+        input: "number",
+        section: "metadata",
+        advanced: true,
+        min: 0,
+        help: "Per-file download counts one download action writes; the action's true file count is still counted on the asset and database. Default 1000, from 0 to 5000.",
+    },
 ];
 
 export const FIELDS: FieldMeta[] = [...CORE_FIELDS, ...ADDON_FIELDS];

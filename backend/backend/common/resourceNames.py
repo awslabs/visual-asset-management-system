@@ -190,6 +190,10 @@ class ResourceKeys:
     AUDIT_LOG_AUTHCHANGES = ResourceParamKey("cloudwatchLogGroups/auditAuthChanges", ("AUDIT_LOG_AUTHCHANGES",))
     AUDIT_LOG_ACTIONS = ResourceParamKey("cloudwatchLogGroups/auditActions", ("AUDIT_LOG_ACTIONS",))
     AUDIT_LOG_ERRORS = ResourceParamKey("cloudwatchLogGroups/auditErrors", ("AUDIT_LOG_ERRORS",))
+    # Usage metrics and favorites (#3103): two tables and the queue the producers send events to
+    USAGE_METRICS_STORAGE_TABLE = ResourceParamKey("dynamoTables/usageMetricsStorage", ("USAGE_METRICS_STORAGE_TABLE_NAME",))
+    USER_FAVORITES_STORAGE_TABLE = ResourceParamKey("dynamoTables/userFavoritesStorage", ("USER_FAVORITES_STORAGE_TABLE_NAME",))
+    USAGE_METRICS_QUEUE = ResourceParamKey("sqsQueues/usageMetricsQueue", ("USAGE_METRICS_QUEUE_URL",))
 
 
 _ssm_client = None

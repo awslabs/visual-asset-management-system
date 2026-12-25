@@ -619,6 +619,7 @@ AUDIT_SYSTEM_EXEMPT: Dict[str, str] = {
     "handlers.osVectorSearch.systemWorkflowLauncher": "each launch is an executeWorkflow call, which records it",
     "handlers.indexing.snsQueuing": "fans a recorded change out to the indexers",
     "handlers.sendEmail.sendEmail": "delivers the notification of a recorded subscription",
+    "handlers.usageMetrics.usageMetricsAggregator": "usage counters derived from recorded downloads, uploads and workflow launches",
 }
 
 # Lambda entrypoints that do not open the request audit context, with the reason. Every other

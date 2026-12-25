@@ -1,0 +1,230 @@
+#  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+#  SPDX-License-Identifier: Apache-2.0
+
+"""Producer side of the usage metrics: table keys and the best-effort event sender.
+
+`record_event` is what a handler calls after an action succeeded. It builds one or more queue
+messages (models/usageMetrics.py), sends them with a short client timeout and at most one retry, and
+never raises into the caller and never blocks it past that bound: metric loss never fails or slows a
+download, upload or workflow launch. With the switch off (`USAGE_METRICS_ENABLED` is not `true`) or no
+queue URL it returns at once.
+
+The aggregator (`handlers/usageMetrics/usageMetricsAggregator.py`) sums the events and writes the
+counters; the table keys it writes come from the helpers here so a producer, a reader and the
+aggregator never disagree about a key.
+"""
+
+import hashlib
+import json
+import os
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import List, Optional, Tuple
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ConnectionError as BotocoreConnectionError
+from botocore.exceptions import ConnectTimeoutError, ReadTimeoutError
+
+from common.resourceNames import ResourceKeys, get_resource_name
+from common.s3MetadataKeys import normalize_history_file_path
+from common.usageMetricsRegistry import PRODUCER_QUEUE, get_metric
+from customLogging.logger import safeLogger
+from models.usageMetrics import MESSAGE_VERSION, format_event_time
+
+logger = safeLogger()
+
+ENV_ENABLED = "USAGE_METRICS_ENABLED"
+ENV_MAX_FILE_ROWS = "USAGE_METRICS_MAX_FILE_ROWS_PER_ACTION"
+
+# `app.usageMetrics.maxFileRowsPerAction` default; the producer keeps at most this many file paths
+# in an action's events and sends the true file count beside them.
+DEFAULT_MAX_FILE_ROWS_PER_ACTION = 1000
+
+# A file list is split across messages before its serialized size passes this many bytes. SQS accepts
+# 256 KiB (262,144 bytes) per message; the bound leaves room for the event's other fields (a user id
+# is at most 256 characters) and the JSON envelope. Sizes are measured on the serialized UTF-8 text.
+MAX_MESSAGE_BYTES = 200000
+
+# DynamoDB limits a sort key to 1,024 bytes. A file sort key longer than this uses a hash of the path.
+MAX_FILE_SORT_KEY_BYTES = 1000
+
+# The latency a producer can add to the action it counts. One send waits at most
+# SEND_CONNECT_TIMEOUT_SECONDS + SEND_READ_TIMEOUT_SECONDS (1.5 s) because the client makes ONE attempt
+# (max_attempts counts retries, so 0 means none: a lost event costs one count, never a user action), a send that fails to reach the queue
+# ends the sending, and no further message is started once SEND_BUDGET_SECONDS have passed, so a
+# multi-message action adds at most SEND_BUDGET_SECONDS + 1.5 s (3 s). A queue that answers is one
+# round trip (a few ms to tens of ms) per message.
+SEND_CONNECT_TIMEOUT_SECONDS = 0.5
+SEND_READ_TIMEOUT_SECONDS = 1.0
+SEND_BUDGET_SECONDS = 1.5
+_sqs_config = Config(
+    connect_timeout=SEND_CONNECT_TIMEOUT_SECONDS,
+    read_timeout=SEND_READ_TIMEOUT_SECONDS,
+    retries={"max_attempts": 0, "mode": "standard"},
+)
+_sqs_client = None
+_queue_url = None
+
+
+# ---------------------------------------------------------------------------
+# Table keys
+# ---------------------------------------------------------------------------
+
+def database_key(database_id: str) -> Tuple[str, str]:
+    """(pk, sk) of a database row."""
+    return f"D#{database_id}", "#D"
+
+
+def asset_key(database_id: str, asset_id: str) -> Tuple[str, str]:
+    """(pk, sk) of an asset row."""
+    return f"A#{database_id}#{asset_id}", "#A"
+
+
+def file_key(database_id: str, asset_id: str, file_path: str) -> Tuple[str, str]:
+    """(pk, sk) of a file row. The path is normalized with one leading slash; a composed sort key past
+    `MAX_FILE_SORT_KEY_BYTES` carries a SHA-256 of the path in place of the path."""
+    path = normalize_history_file_path(file_path)
+    sort_key = f"F#{path}"
+    if len(sort_key.encode("utf-8")) > MAX_FILE_SORT_KEY_BYTES:
+        sort_key = "F#sha256:" + hashlib.sha256(path.encode("utf-8")).hexdigest()
+    return f"A#{database_id}#{asset_id}", sort_key
+
+
+# ---------------------------------------------------------------------------
+# Producer
+# ---------------------------------------------------------------------------
+
+def usage_metrics_enabled() -> bool:
+    return os.environ.get(ENV_ENABLED, "").strip().lower() == "true"
+
+
+def _max_file_rows() -> int:
+    try:
+        value = int(os.environ.get(ENV_MAX_FILE_ROWS, DEFAULT_MAX_FILE_ROWS_PER_ACTION))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_FILE_ROWS_PER_ACTION
+    return value if value >= 0 else DEFAULT_MAX_FILE_ROWS_PER_ACTION
+
+
+def _get_client_and_queue():
+    global _sqs_client, _queue_url
+    if _sqs_client is None:
+        _sqs_client = boto3.client("sqs", config=_sqs_config)
+    if not _queue_url:
+        _queue_url = get_resource_name(ResourceKeys.USAGE_METRICS_QUEUE)
+    return _sqs_client, _queue_url
+
+
+def _encoded_size(value) -> int:
+    """Bytes of a value's JSON text as it is sent (UTF-8, not ASCII-escaped)."""
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def _chunk_paths(paths: List[str]) -> List[List[str]]:
+    """Split a file list so each chunk's serialized size stays under `MAX_MESSAGE_BYTES`."""
+    chunks: List[List[str]] = []
+    current: List[str] = []
+    size = 0
+    for path in paths:
+        cost = _encoded_size(path) + 1
+        if current and size + cost > MAX_MESSAGE_BYTES:
+            chunks.append(current)
+            current, size = [], 0
+        current.append(path)
+        size += cost
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _body(events: list) -> str:
+    return json.dumps({"version": MESSAGE_VERSION, "events": events}, ensure_ascii=False,
+                      separators=(",", ":"))
+
+
+def build_messages(metric_id: str, database_id: str, asset_id: str, user_id: str,
+                   file_paths: Optional[List[str]] = None, file_count: Optional[int] = None,
+                   delta: int = 1, variant: Optional[str] = None,
+                   event_time: Optional[datetime] = None, max_file_rows: Optional[int] = None) -> List[str]:
+    """The queue message bodies of one action. When the file list fits one message, the action is one
+    message. When it does not, the first message carries only the action count (`delta`) and the true
+    `fileCount`, so the count never depends on how large the file list is, and each following message
+    carries a chunk of paths with `delta` 0. At most `max_file_rows` paths are sent."""
+    cap = _max_file_rows() if max_file_rows is None else max_file_rows
+    when = format_event_time(event_time or datetime.now(timezone.utc))
+    paths = [p for p in (file_paths or []) if isinstance(p, str) and p]
+    total_files = file_count if file_count is not None else len(paths)
+    total_files = max(total_files, len(paths))
+    paths = paths[:cap]
+
+    def event(delta_value: int, chunk: List[str], count: Optional[int]) -> dict:
+        body = {
+            "eventId": uuid.uuid4().hex,
+            "metricId": metric_id,
+            "time": when,
+            "userId": str(user_id)[:256],
+            "delta": delta_value,
+            "databaseId": database_id,
+            "assetId": asset_id,
+        }
+        if chunk:
+            body["filePaths"] = chunk
+        if count:
+            body["fileCount"] = count
+        if variant:
+            body["variant"] = variant
+        return body
+
+    chunks = _chunk_paths(paths)
+    if len(chunks) <= 1:
+        return [_body([event(delta, chunks[0] if chunks else [], total_files)])]
+    bodies = [_body([event(delta, [], total_files)])]
+    bodies.extend(_body([event(0, chunk, None)]) for chunk in chunks)
+    return bodies
+
+
+_UNREACHABLE = (BotocoreConnectionError, ConnectTimeoutError, ReadTimeoutError)
+
+
+def record_event(metric_id: str, database_id: str, asset_id: str, user_id: str,
+                 file_paths: Optional[List[str]] = None, file_count: Optional[int] = None,
+                 delta: int = 1, variant: Optional[str] = None,
+                 event_time: Optional[datetime] = None) -> bool:
+    """Send the usage event of a completed action. Best effort: returns True when every message was
+    sent and False when nothing was sent or a send failed; it never raises and adds at most the
+    latency bound documented at `SEND_CONNECT_TIMEOUT_SECONDS`. A send that cannot reach the queue
+    ends the sending; another failure (a message the queue refuses) is skipped and the rest are sent.
+    The user id is a label for the last-actor fields, never an access decision."""
+    try:
+        if not usage_metrics_enabled():
+            return False
+        metric = get_metric(metric_id)
+        if metric is None or metric.producer != PRODUCER_QUEUE:
+            logger.warning("Usage metric event skipped: not a queued metric")
+            return False
+        if not database_id or not asset_id or not user_id:
+            return False
+        bodies = build_messages(metric_id, database_id, asset_id, user_id, file_paths, file_count,
+                                delta, variant, event_time)
+        client, queue_url = _get_client_and_queue()
+        started = time.monotonic()
+        sent_all = True
+        for body in bodies:
+            if time.monotonic() - started > SEND_BUDGET_SECONDS:
+                sent_all = False
+                break
+            try:
+                client.send_message(QueueUrl=queue_url, MessageBody=body)
+            except _UNREACHABLE as error:
+                logger.warning(f"Usage metric event not sent ({type(error).__name__})")
+                return False
+            except Exception as error:
+                sent_all = False
+                logger.warning(f"Usage metric message not sent ({type(error).__name__})")
+        return sent_all
+    except Exception as error:
+        # Only the type is logged: the error text of a failed send can name the queue.
+        logger.warning(f"Usage metric event not sent ({type(error).__name__})")
+        return False

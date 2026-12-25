@@ -83,6 +83,11 @@ RULE_6_RETRIES = {"max_attempts": 5, "mode": "adaptive"}
 # `config=` expression as written. Each is a bounded or exactly-once client whose reason is recorded
 # beside it in the source; a departure absent from here fails the resolution test.
 DELIBERATE_DEPARTURES = {
+    # The usage metrics producer (`record_event`) runs on the request path of a download, upload or
+    # workflow launch: one attempt with 0.5 s connect and 1 s read timeouts, so a dead queue endpoint
+    # adds at most 1.5 s per message (3 s per action, SEND_BUDGET_SECONDS) and a lost event costs
+    # one count, never the action.
+    ("common/usageMetrics.py", "_sqs_config"),
     # The authorizer runs inside every request's latency budget, so its lazy table client takes
     # three attempts rather than five.
     ("common/auth/authorizerCore.py",
