@@ -16,6 +16,8 @@ import { fetchAllAssets, fetchDatabaseAssets } from "../../../services/APIServic
 jest.mock("../../../services/APIService", () => ({
     fetchAllAssets: jest.fn(),
     fetchDatabaseAssets: jest.fn(),
+    // Readable unless a case says otherwise (AssetListProviderComponent.databaseAccess.test.tsx).
+    fetchDatabaseWithStatus: jest.fn(() => Promise.resolve([true, {}, 200])),
 }));
 
 // The shared modals are exercised by their own suites; here they only need to report what the

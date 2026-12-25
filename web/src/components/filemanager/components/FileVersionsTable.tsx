@@ -56,6 +56,12 @@ interface FileVersion {
 
 const DOWNLOAD_API_ROUTE = "/database/{databaseId}/assets/{assetId}/download";
 const REVERT_API_ROUTE = "/database/{databaseId}/assets/{assetId}/revertFileVersion/{versionId}";
+// A row listed as archived is the delete marker that archived the file. It holds no content, so
+// its Download and View are disabled with these reasons; a role or distribution reason comes first.
+const ARCHIVE_MARKER_DOWNLOAD_REASON =
+    "This row marks the file as archived and has no content to download.";
+const ARCHIVE_MARKER_VIEW_REASON =
+    "This row marks the file as archived and has no content to view.";
 
 // A version id is 32 characters with no spaces. It and its badges may break between any two
 // characters, so the Version column leaves the Actions column room for its icons
@@ -568,7 +574,10 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
                         iconName="download"
                         ariaLabel={`Download version ${item.versionId}`}
                         disabled={item.isArchived || !!downloadDisabledReason}
-                        disabledReason={item.isArchived ? undefined : downloadDisabledReason}
+                        disabledReason={
+                            downloadDisabledReason ||
+                            (item.isArchived ? ARCHIVE_MARKER_DOWNLOAD_REASON : undefined)
+                        }
                         onClick={() => handleDownloadVersion(item.versionId)}
                     />
                     {/* View is for a version other than the current one. */}
@@ -578,6 +587,9 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
                             iconName="external"
                             ariaLabel={`View version ${item.versionId}`}
                             disabled={item.isArchived}
+                            disabledReason={
+                                item.isArchived ? ARCHIVE_MARKER_VIEW_REASON : undefined
+                            }
                             onClick={() => handleViewVersion(item.versionId)}
                         />
                     )}

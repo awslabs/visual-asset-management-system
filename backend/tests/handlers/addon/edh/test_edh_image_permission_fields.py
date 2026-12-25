@@ -14,6 +14,7 @@ Only the two table reads are stubbed, as in ``tests/handlers/auth/test_permissio
 
 import json
 import pathlib
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -60,7 +61,15 @@ def _template_image_constraints(template_name):
 
 @pytest.fixture
 def enforcer_for():
-    """Build the real CasbinEnforcer from stored constraints; the caches are cleared and restored."""
+    """Build the real CasbinEnforcer from stored constraints; the caches are cleared and restored.
+
+    The authz package binds its constraint field list, field matrix and policy model from
+    ``common.constants`` when it is first imported. A test module of another directory can import it
+    during collection while the mock ``common.constants`` of tests/conftest.py is in place, before this
+    directory's conftest pins the real module; those names are then mocks, every criterion is dropped as
+    an unknown field and every check denies. They are pointed at the real module, which the backend
+    conftest installs for each test, for the duration."""
+    constants = sys.modules["common.constants"]
     state = {"constraints": []}
     previous_policy_map = authz_module.casbin_user_policy_map
     previous_enforcer_map = authz_module.casbin_user_enforcer_map
@@ -77,7 +86,13 @@ def enforcer_for():
     ), patch.object(
         authz_module.CasbinEnforcerService, "_read_policies_batch_optimized",
         side_effect=lambda role_names: state["constraints"],
-    ), patch.object(authz_module, "log_authorization", MagicMock()):
+    ), patch.object(authz_module, "log_authorization", MagicMock()), patch.multiple(
+        authz_module,
+        PERMISSION_CONSTRAINT_FIELDS=constants.PERMISSION_CONSTRAINT_FIELDS,
+        PERMISSION_CONSTRAINT_POLICY=constants.PERMISSION_CONSTRAINT_POLICY,
+        ALWAYS_ALLOWED_OBJECT_KEYS=constants.ALWAYS_ALLOWED_OBJECT_KEYS,
+        get_constraint_fields_for_object_type=constants.get_constraint_fields_for_object_type,
+    ):
         try:
             yield build
         finally:

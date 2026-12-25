@@ -9,7 +9,7 @@ import Box from "@cloudscape-design/components/box";
 import LiveRegion from "@cloudscape-design/components/live-region";
 import SegmentedControl from "@cloudscape-design/components/segmented-control";
 import { appCache } from "../../services/appCache";
-import { fetchDatabaseWithStatus } from "../../services/APIService";
+import { useDatabaseUnreadable } from "../../hooks/useDatabaseUnreadable";
 import { EmptyState } from "../../common/common-components";
 import Alert from "@cloudscape-design/components/alert";
 import { featuresEnabled } from "../../common/constants/featuresEnabled";
@@ -626,20 +626,7 @@ const ModernSearchContainer: React.FC<
 
     // The page for one database asks the API whether the role may read that database. A 403 or 404
     // is the API's answer; the message is generic and does not say which of the two it was.
-    const [databaseUnreadable, setDatabaseUnreadable] = useState(false);
-    useEffect(() => {
-        setDatabaseUnreadable(false);
-        if (!urlDatabaseId) return;
-        let cancelled = false;
-        fetchDatabaseWithStatus({ databaseId: urlDatabaseId }).then(([ok, , status]) => {
-            if (!cancelled && !ok && (status === 403 || status === 404)) {
-                setDatabaseUnreadable(true);
-            }
-        });
-        return () => {
-            cancelled = true;
-        };
-    }, [urlDatabaseId]);
+    const databaseUnreadable = useDatabaseUnreadable(urlDatabaseId);
 
     // Calculate pagination values: the count shown, and the pages over the records that can be shown
     // (fewer in natural-language mode, which counts every match but returns at most 100).
