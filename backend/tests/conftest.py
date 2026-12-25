@@ -841,22 +841,29 @@ os.environ["WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE_NAME"] = "workflowExecutionLo
 # Miris add-on viewer key table (mintViewerKey resolves it at module load)
 os.environ["MIRIS_VIEWER_KEY_STORAGE_TABLE_NAME"] = "mirisViewerKeyTable"
 
-# The module the assetFiles and assetService handlers record their Lambda context in
-# (assetFiles.record_invocation_context). Tests import it under this name only.
-_ASSET_FILES_MODULE = "backend.backend.handlers.assets.assetFiles"
+# The modules that record their Lambda context in a module global `_invocation_context`: assetFiles (for
+# the assetFiles and assetService handlers, assetFiles.record_invocation_context) and the workflow output
+# step (its cross-call retries and copy engine calls stop before the context's time limit). Tests import
+# them under these names only.
+_RECORDED_CONTEXT_MODULES = (
+    "backend.backend.handlers.assets.assetFiles",
+    "backend.backend.handlers.workflows.sfn.processWorkflowExecutionOutput",
+)
 
 
 def _clear_recorded_lambda_context():
-    module = sys.modules.get(_ASSET_FILES_MODULE)
-    if module is not None and hasattr(module, "_invocation_context"):
-        module._invocation_context = None
+    for name in _RECORDED_CONTEXT_MODULES:
+        module = sys.modules.get(name)
+        if module is not None and hasattr(module, "_invocation_context"):
+            module._invocation_context = None
 
 
 @pytest.fixture(autouse=True)
 def _no_recorded_lambda_context():
-    """A handler call records its Lambda context in a module global, and the version row cleanup stops
-    before that context's time limit. Cleared before and after each test, so a context one test gives a
-    handler (30 s left, say) does not stop the deletes of a later test in the same worker."""
+    """A handler call records its Lambda context in a module global, and the version row cleanup and the
+    output step's retries stop before that context's time limit. Cleared before and after each test, so a
+    context one test gives a handler (30 s left, say, or a MagicMock) does not change a later test in the
+    same worker."""
     _clear_recorded_lambda_context()
     yield
     _clear_recorded_lambda_context()
