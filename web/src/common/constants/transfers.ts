@@ -16,6 +16,11 @@ export const DEFAULT_STREAMS = 6;
 export const MIN_STREAMS = 2;
 export const MAX_STREAMS = 8;
 
+/** More loose-file handles than this are not saved: the user chooses the files again (#2932). */
+export const MAX_LOOSE_FILE_HANDLES = 100;
+/** A saved file handle with no stored transfer is removed once it is older than this (#2932). */
+export const ORPHAN_HANDLE_MS = 10 * 60_000;
+
 /** Failed files a Transfers row names before it says "and N more". */
 export const TRANSFER_ROW_FAILED_FILES_SHOWN = 3;
 

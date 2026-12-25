@@ -9,6 +9,7 @@ import {
     TRANSFER_STATES_NEEDING_USER,
 } from "../../../common/constants/transfers";
 import {
+    HANDLE_COPY,
     PANEL_COPY,
     STATE_COPY,
     assetDisplayName,
@@ -20,6 +21,7 @@ import { getTransferEngine } from "../../../transfers";
 import { itemBytes } from "../../../transfers/store";
 import { TERMINAL_STATES, TransferItem } from "../../../transfers/types";
 import { formatBytes, percentOf } from "../format";
+import { SavedAccess, useSavedAccess } from "../useSavedAccess";
 import type { ContextMenuItem } from "../../orchestration/components/ContextMenu";
 import type { TransferAction } from "./TransferActions";
 import TransferRow from "./TransferRow";
@@ -31,7 +33,12 @@ const INDETERMINATE = ["preparing", "finalizing"];
  * What a row offers: at most two icon buttons (the state's primary action and, for a finished row,
  * Dismiss) and an overflow menu with the rest, Cancel last.
  */
-function actionsFor(item: TransferItem, pickFiles: () => void, pickFolder: () => void) {
+function actionsFor(
+    item: TransferItem,
+    pickFiles: () => void,
+    pickFolder: () => void,
+    saved: SavedAccess
+) {
     const engine = getTransferEngine();
     const terminal = TERMINAL_STATES.includes(item.state);
     const actions: TransferAction[] = [];
@@ -56,13 +63,25 @@ function actionsFor(item: TransferItem, pickFiles: () => void, pickFolder: () =>
         });
     }
     if (item.state === "needsFiles") {
-        actions.push({
-            key: "files",
-            label: "Choose files",
-            icon: "files",
-            tone: "primary",
-            onClick: pickFiles,
-        });
+        // With saved file access the main action reopens the files; choosing them again moves to the menu.
+        if (saved.available) {
+            actions.push({
+                key: "allow",
+                label: HANDLE_COPY.action,
+                icon: "resume",
+                tone: "primary",
+                onClick: () => void saved.continueWithSavedAccess(),
+            });
+            menu.push({ label: "Choose files", onSelect: pickFiles });
+        } else {
+            actions.push({
+                key: "files",
+                label: "Choose files",
+                icon: "files",
+                tone: "primary",
+                onClick: pickFiles,
+            });
+        }
         menu.push({ label: "Choose a folder", onSelect: pickFolder });
     }
     if (item.state === "failed" && item.canResume) {
@@ -127,10 +146,12 @@ const UploadRow: React.FC<{
               item.files.length
           )}`;
 
+    const saved = useSavedAccess(item);
     const rowActions = actionsFor(
         item,
         () => input.current?.click(),
-        () => folderInput.current?.click()
+        () => folderInput.current?.click(),
+        saved
     );
 
     const choose = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -143,7 +164,7 @@ const UploadRow: React.FC<{
         <TransferRow
             state={item.state}
             stateLabel={STATE_COPY[item.state].label}
-            stateDetail={detailFor(item)}
+            stateDetail={saved.available && !item.message ? HANDLE_COPY.detail : detailFor(item)}
             detailShown={TRANSFER_STATES_NEEDING_USER.includes(item.state)}
             title={grouped ? filesTitle(item) : name}
             caption={caption}
@@ -207,6 +228,14 @@ const UploadRow: React.FC<{
                         </div>
                     )}
                 </div>
+            ) : item.state === "needsFiles" ? (
+                <p
+                    aria-live="polite"
+                    data-testid="transfer-saved-note"
+                    className="text-xs text-vams-warning empty:hidden"
+                >
+                    {saved.note}
+                </p>
             ) : null}
         </TransferRow>
     );

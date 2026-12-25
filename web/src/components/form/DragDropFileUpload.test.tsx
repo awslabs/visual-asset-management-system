@@ -13,6 +13,8 @@
  * a directory listing delivered in several batches that ends with an empty one.
  */
 
+jest.mock("../../transfers", () => ({ uploadSessionsEnabled: jest.fn(() => true) }));
+
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import DragDropFileUpload from "./DragDropFileUpload";
@@ -277,5 +279,76 @@ describe("DragDropFileUpload drop handling", () => {
             { kind: "file", name: "a.txt" },
             { kind: "file", name: "b.txt" },
         ]);
+    });
+});
+
+describe("DragDropFileUpload saved handles (#2932)", () => {
+    const { originOf } = jest.requireActual("../../transfers/handleStore");
+    const transfers = jest.requireMock("../../transfers");
+    afterEach(() => {
+        delete (window as any).showDirectoryPicker;
+        delete (window as any).showOpenFilePicker;
+    });
+
+    it("remembers the picked folder for every file in it", async () => {
+        const dir = packHandle();
+        (window as any).showDirectoryPicker = jest.fn(async () => dir);
+        const onAdd = jest.fn();
+        render(<DragDropFileUpload label="Picker" onAdd={onAdd} />);
+        fireEvent.click(screen.getByRole("button", { name: "Add folder" }));
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1));
+        const root = onAdd.mock.calls[0][0][0];
+        const origins = root.files.map((f: any) => originOf(f.handle));
+        expect(origins.every((o: any) => o.kind === "directory" && o.directory === dir)).toBe(true);
+        expect(origins.map((o: any) => o.path).sort()).toEqual(["props/pallet.usda", "scene.usda"]);
+    });
+
+    it("uses showOpenFilePicker for Add files when upload sessions are on, and remembers the handles", async () => {
+        const handle = fileHandle("a.bin");
+        (window as any).showOpenFilePicker = jest.fn(async () => [handle]);
+        const onAdd = jest.fn();
+        render(<DragDropFileUpload label="Picker" onAdd={onAdd} />);
+        fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1));
+        const root = onAdd.mock.calls[0][0][0];
+        expect(root.kind).toBe("file");
+        expect(originOf(root.handle)).toEqual({ kind: "file", handle });
+    });
+
+    it("keeps the file input when upload sessions are off", () => {
+        transfers.uploadSessionsEnabled.mockReturnValueOnce(false);
+        (window as any).showOpenFilePicker = jest.fn();
+        render(<DragDropFileUpload label="Picker" onAdd={jest.fn()} />);
+        const click = jest
+            .spyOn(HTMLInputElement.prototype, "click")
+            .mockImplementation(() => undefined);
+        fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+        expect((window as any).showOpenFilePicker).not.toHaveBeenCalled();
+        expect(click).toHaveBeenCalled();
+        click.mockRestore();
+    });
+
+    it("falls back to the file input when the picker fails", async () => {
+        (window as any).showOpenFilePicker = jest.fn(async () => {
+            throw new Error("SecurityError");
+        });
+        const click = jest
+            .spyOn(HTMLInputElement.prototype, "click")
+            .mockImplementation(() => undefined);
+        render(<DragDropFileUpload label="Picker" onAdd={jest.fn()} />);
+        fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+        await waitFor(() => expect(click).toHaveBeenCalled());
+        click.mockRestore();
+    });
+
+    it("stays silent when the picker is cancelled", async () => {
+        (window as any).showOpenFilePicker = jest.fn(async () => {
+            throw new DOMException("cancelled", "AbortError");
+        });
+        const onAdd = jest.fn();
+        render(<DragDropFileUpload label="Picker" onAdd={onAdd} />);
+        fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+        await waitFor(() => expect((window as any).showOpenFilePicker).toHaveBeenCalled());
+        expect(onAdd).not.toHaveBeenCalled();
     });
 });

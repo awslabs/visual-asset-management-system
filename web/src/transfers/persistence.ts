@@ -3,11 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { TRANSFERS_DB_NAME } from "../common/constants/transfers";
+import { ORPHAN_HANDLE_MS } from "../common/constants/transfers";
 import type { TransferFile, TransferItem } from "./types";
+import type { HandleBackend } from "./handleStore";
+import { ITEM_STORE, withTransfersDb } from "./db";
 
-export const DB_NAME = TRANSFERS_DB_NAME;
-const STORE = "items";
+export { DB_NAME } from "./db";
+const STORE = ITEM_STORE;
 export const FLUSH_INTERVAL_MS = 1_500;
 
 /** What is written for a file. A fixed list of fields: nothing else reaches the store. */
@@ -95,54 +97,65 @@ export class MemoryBackend implements TransferBackend {
 }
 
 export class IndexedDbBackend implements TransferBackend {
-    private db: Promise<IDBDatabase> | null = null;
+    /** Used for this tab when another tab blocks the database upgrade (see db.ts). */
+    private memory = new MemoryBackend();
 
-    private open(): Promise<IDBDatabase> {
-        if (!this.db) {
-            this.db = new Promise((resolve, reject) => {
-                const request = indexedDB.open(DB_NAME, 1);
-                request.onupgradeneeded = () => {
-                    request.result.createObjectStore(STORE, { keyPath: "id" });
-                };
-                request.onsuccess = () => resolve(request.result);
-                request.onerror = () => reject(request.error);
-            });
-        }
-        return this.db;
-    }
-
-    private async run<T>(
+    private run<T>(
         mode: IDBTransactionMode,
-        work: (store: IDBObjectStore) => IDBRequest<T> | void
+        work: (store: IDBObjectStore) => IDBRequest<T> | void,
+        fallback: () => Promise<T | undefined>
     ): Promise<T | undefined> {
-        const db = await this.open();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE, mode);
-            const request = work(tx.objectStore(STORE));
-            tx.oncomplete = () => resolve(request ? (request.result as T) : undefined);
-            tx.onerror = () => reject(tx.error);
-            tx.onabort = () => reject(tx.error);
-        });
+        return withTransfersDb<T | undefined>(
+            (db) =>
+                new Promise((resolve, reject) => {
+                    const tx = db.transaction(STORE, mode);
+                    const request = work(tx.objectStore(STORE));
+                    tx.oncomplete = () => resolve(request ? (request.result as T) : undefined);
+                    tx.onerror = () => reject(tx.error);
+                    tx.onabort = () => reject(tx.error);
+                }),
+            fallback
+        );
     }
 
     async putMany(records: PersistedItem[]): Promise<void> {
-        await this.run("readwrite", (store) => {
-            records.forEach((record) => store.put(record));
-        });
+        await this.run(
+            "readwrite",
+            (store) => {
+                records.forEach((record) => store.put(record));
+            },
+            () => this.memory.putMany(records)
+        );
     }
 
     async remove(ids: string[]): Promise<void> {
-        await this.run("readwrite", (store) => {
-            ids.forEach((id) => store.delete(id));
-        });
+        await this.run(
+            "readwrite",
+            (store) => {
+                ids.forEach((id) => store.delete(id));
+            },
+            () => this.memory.remove(ids)
+        );
     }
 
     async all(): Promise<PersistedItem[]> {
-        return ((await this.run("readonly", (store) => store.getAll())) as PersistedItem[]) ?? [];
+        return (
+            ((await this.run(
+                "readonly",
+                (store) => store.getAll(),
+                () => this.memory.all()
+            )) as PersistedItem[]) ?? []
+        );
     }
 
     async clear(): Promise<void> {
-        await this.run("readwrite", (store) => store.clear());
+        await this.run(
+            "readwrite",
+            (store) => {
+                store.clear();
+            },
+            () => this.memory.clear()
+        );
     }
 }
 
@@ -162,7 +175,9 @@ export class TransferPersistence {
         private schedule: (fn: () => void, ms: number) => ReturnType<typeof setTimeout> = (
             fn,
             ms
-        ) => setTimeout(fn, ms)
+        ) => setTimeout(fn, ms),
+        /** Saved file and folder handles of the same items. Removed whenever their item is. */
+        private handles?: HandleBackend
     ) {}
 
     markDirty(item: TransferItem): void {
@@ -179,6 +194,7 @@ export class TransferPersistence {
     markRemoved(id: string): void {
         this.dirty.delete(id);
         this.removed.add(id);
+        void this.handles?.remove([id]).catch(() => undefined);
         if (!this.timer) {
             this.timer = this.schedule(() => {
                 this.timer = null;
@@ -223,7 +239,33 @@ export class TransferPersistence {
             else keep.push(record);
         }
         if (drop.length) await this.backend.remove(drop).catch(() => undefined);
+        if (this.handles)
+            await this.purgeHandles(userId, drop, new Set(keep.map((r) => r.id)), now);
         return keep;
+    }
+
+    /**
+     * Remove the saved handles of dropped items, of other users, and of items that no longer exist (an
+     * upload that finished before its record was written). A recent record is kept: its item may not be
+     * written yet.
+     */
+    private async purgeHandles(
+        userId: string,
+        dropped: string[],
+        live: Set<string>,
+        now: number
+    ): Promise<void> {
+        try {
+            const stale = new Set(dropped);
+            for (const record of await this.handles!.all()) {
+                if (record.userId !== userId) stale.add(record.id);
+                else if (!live.has(record.id) && now - record.createdAt > ORPHAN_HANDLE_MS)
+                    stale.add(record.id);
+            }
+            if (stale.size) await this.handles!.remove([...stale]);
+        } catch {
+            // Handles are a convenience; a failed cleanup is retried at the next load.
+        }
     }
 
     /** Empty the store, after sign-out once revokeSession() has resolved. */
@@ -234,6 +276,7 @@ export class TransferPersistence {
         this.timer = null;
         await this.inFlight;
         await this.backend.clear().catch(() => undefined);
+        await this.handles?.clear().catch(() => undefined);
     }
 }
 

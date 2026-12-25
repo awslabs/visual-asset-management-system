@@ -9,6 +9,7 @@ import { EmptyState, ProgressBar, formatBytes, formatEta, formatRate } from "../
 import { useAggregateProgress, useTransferToasts } from "../features/transfers/hooks";
 import UploadsList from "../features/transfers/components/UploadsList";
 import { useWebRouteAllowed } from "../hooks/useWebRouteAllowed";
+import { StorageBlockedNotice } from "./StorageNotice";
 import { PANEL_COPY, STATE_COPY, TRANSFERS_PAGE_TITLE, assetDisplayName, detailFor } from "./copy";
 import { useTransferSnapshot, useTransfersLoadState } from "./index";
 import { TransferSnapshot } from "./types";
@@ -162,6 +163,7 @@ export function TransferPanel({ open, onClose }: { open: boolean; onClose: () =>
                             <p className="text-xs text-text-secondary">{rateLine}</p>
                         </div>
                     )}
+                    <StorageBlockedNotice />
                     <div className="min-h-0 flex-1 overflow-y-auto">
                         {loadState === "loading" ? (
                             <EmptyState kind="loading" title={PANEL_COPY.loadingTitle} />

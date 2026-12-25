@@ -12,6 +12,7 @@ import ArchiveView from "../features/transfers/components/ArchiveView";
 import SegmentTabs from "../features/transfers/components/SegmentTabs";
 import UploadsList from "../features/transfers/components/UploadsList";
 import { usePageTitle } from "../hooks/usePageTitle";
+import { StorageBlockedNotice } from "../transfers/StorageNotice";
 import { STATE_COPY, TRANSFERS_PAGE_COPY, TRANSFERS_PAGE_TITLE } from "../transfers/copy";
 import {
     initTransfers,
@@ -56,6 +57,7 @@ function UploadsSegment() {
             <LiveRegion hidden={snapshot.items.length === 0}>
                 {uploadsSummary(snapshot.items, snapshot.needsAttention)}
             </LiveRegion>
+            <StorageBlockedNotice className="" />
             {snapshot.needsAttention && (
                 <NoticeBanner tone="warning" title="Some uploads need you" announce={false}>
                     Open the rows marked Needs files or Sign in required to continue them.

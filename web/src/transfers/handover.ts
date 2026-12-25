@@ -4,7 +4,8 @@
  */
 
 import { safeGetFile } from "../utils/fileHandleCompat";
-import { getTransferEngine, uploadSessionsEnabled } from "./index";
+import { getHandleStore, getTransferEngine, uploadSessionsEnabled } from "./index";
+import { handlesSupported, originOf } from "./handleStore";
 import type { EnqueueResult, FileSource, TransferItem } from "./types";
 
 /** A file as the upload surfaces hold it: a name, a relative path, a size and a handle or File. */
@@ -36,7 +37,18 @@ export async function handOverToQueue(
             getFile: () => safeGetFile(file.handle),
         });
     }
-    return getTransferEngine().enqueue({ ...target, files: sources });
+    const result = await getTransferEngine().enqueue({ ...target, files: sources });
+    // Chromium only: keep the folder or file handles so a reload can resume without choosing again.
+    if (result.kind === "queued" && handlesSupported()) {
+        await getHandleStore().save(
+            result.id,
+            sources.map((source, index) => ({
+                relativeKey: source.relativeKey,
+                origin: originOf(files[index].handle),
+            }))
+        );
+    }
+    return result;
 }
 
 /**
