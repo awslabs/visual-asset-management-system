@@ -14,8 +14,22 @@ import {
     type ColumnDef,
     type SortingState,
     type ColumnFiltersState,
+    type RowData,
 } from "@tanstack/react-table";
 import SearchInput from "./SearchInput";
+
+declare module "@tanstack/react-table" {
+    // The type parameters must match the library's declaration.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    interface ColumnMeta<TData extends RowData, TValue> {
+        /**
+         * Classes added to the column's header cell and to each of its body cells, for a width rule:
+         * `w-px` sizes the column to its content, so the columns without one share the rest of the
+         * table's width.
+         */
+        cellClassName?: string;
+    }
+}
 
 interface DataTableProps<T> {
     columns: ColumnDef<T, any>[];
@@ -32,6 +46,8 @@ interface DataTableProps<T> {
     filtering?: boolean;
     // Placeholder for the table's own search box (shown when filtering); none when omitted.
     searchPlaceholder?: string;
+    // The sort the table starts with (none when omitted); the user's own sort replaces it.
+    initialSorting?: SortingState;
     // Rendered under the table while a column sort is active. Supply it when the rows are only part
     // of the set (a server-paged caller), so a sort that covers the loaded window is not read as
     // covering everything.
@@ -64,8 +80,9 @@ function DataTable<T>({
     paginate = true,
     flush = false,
     getRowId,
+    initialSorting,
 }: DataTableProps<T>) {
-    const [sortingState, setSortingState] = useState<SortingState>([]);
+    const [sortingState, setSortingState] = useState<SortingState>(() => initialSorting ?? []);
     const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
     const [globalFilter, setGlobalFilter] = useState("");
     // What a clickable row does. A `<tr>` is announced as a row whatever handlers it carries, so the
@@ -149,13 +166,19 @@ function DataTable<T>({
                                                     ? "descending"
                                                     : "none"
                                             }
-                                            className="px-4 py-2.5 text-left text-sm font-bold uppercase tracking-wide text-text-secondary select-none"
+                                            className={`px-4 py-2.5 text-left text-sm font-bold uppercase tracking-wide text-text-secondary select-none${
+                                                header.column.columnDef.meta?.cellClassName
+                                                    ? ` ${header.column.columnDef.meta.cellClassName}`
+                                                    : ""
+                                            }`}
                                         >
                                             {toggleSort ? (
                                                 <button
                                                     type="button"
                                                     onClick={toggleSort}
-                                                    className="flex items-center gap-1.5 font-bold uppercase tracking-wide text-text-secondary"
+                                                    // text-left: a header that wraps keeps the th's
+                                                    // alignment, not a button's centred text.
+                                                    className="flex items-center gap-1.5 text-left font-bold uppercase tracking-wide text-text-secondary"
                                                 >
                                                     {flexRender(
                                                         header.column.columnDef.header,
@@ -216,7 +239,11 @@ function DataTable<T>({
                                 {row.getVisibleCells().map((cell) => (
                                     <td
                                         key={cell.id}
-                                        className="px-4 py-2.5 text-sm text-text-primary"
+                                        className={`px-4 py-2.5 text-sm text-text-primary${
+                                            cell.column.columnDef.meta?.cellClassName
+                                                ? ` ${cell.column.columnDef.meta.cellClassName}`
+                                                : ""
+                                        }`}
                                     >
                                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                                     </td>

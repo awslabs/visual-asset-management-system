@@ -44,6 +44,7 @@ tools/VamsCLI/
       file.py                # File management (upload, download, move, copy)
       profile.py             # Multi-profile management
       database.py            # Database CRUD operations
+      bucket.py              # Asset bucket registrations (list, register, access-policy, validate, enable, delete)
       tag.py                 # Tag management
       tag_type.py            # Tag type management
       metadata.py            # Metadata operations (unified API)
@@ -111,13 +112,13 @@ tools/VamsCLI/
                              #   regenerate with the command in its header (infra/test/addon/edh/edhAmiRecipeLocks.test.ts)
 ```
 
-### Command Groups (`setup` plus 26 core groups, and add-on groups)
+### Command Groups (`setup`, the core groups, and add-on groups)
 
 The core groups are registered in `main.py` via `cli.add_command()`:
 
 ```
 setup, auth, assets, asset-version, asset-links, file, profile, database,
-tag, tag-type, metadata, metadata-schema, comment, subscription, features,
+bucket, tag, tag-type, metadata, metadata-schema, comment, subscription, features,
 search, sync, workflow, pipeline, execution, industry, user, role, api-key,
 zip-download, compliance, audit
 ```
@@ -166,6 +167,11 @@ Audit covers the audit log search API (`/audit/*`). Every `audit` command is gat
 -   `audit groups|search|results|show|stop|export` -- `groups` lists the log groups the caller may search with the deployment's limits; `search` starts a search (`APIClient.start_audit_query`), waits with the server long poll (`wait_for_audit_query`: sequential polls of `wait=20`, honours `pollAfterMs`, retries a dropped poll `AUDIT_NETWORK_RETRIES` times, gives up after `--timeout` with `AuditSearchTimeoutError` carrying the handle) and reads up to `--max-rows` rows; `--no-wait` prints the handle; `results --handle` reads one page (`--page-token`) or `--all` up to `--max-rows`; `show --handle --record-id` pages the search until it finds the `recordId` (there is no single-record route); `stop` is not destructive and takes no `--confirm`; `export --format csv|ndjson` joins the API's chunks in order and writes them verbatim, to `-o FILE` (written beside the target and moved into place, refuses an existing file without `--overwrite`) or standard output. The API's `warnings` (for example `recheckTimeBudget`, set on a page or export chunk whose server-side recheck ran out of time, so rows may be missing) reach every output: `audit_search.merge_warnings` keeps the start answer's and every page's or chunk's entries once (`collect_rows`, `search`, `export`), the text views print each as `Warning:`, an export to standard output prints them on standard error after the text, and `--json-output` carries them as `warnings`. Every `audit` command returns its result (Rule 16). Filters are repeatable options built by `utils/audit_search.build_filters`; `--contains` (3 to 64 characters of `[A-Za-z0-9 ._:@+/-]`, at most 3) and the 20-value cap are checked before any request and a refused term is never echoed. `includeProbes` is always sent (false unless `--include-probes`). Time options take `24h`/`7d`, `now`, ISO 8601 or epoch seconds.
 -   The CLI never counts, hides or infers rows: it prints `rowCount` and rows as the API returned them, never a count of records the caller may not see, and a stopped (`Cancelled`) search shows no rows. The generic 403 (route, or any unknown, undeployed or not-allowed group) is the usual `PermissionDeniedError`; the one 404 is `AuditQueryNotFoundError` whichever of unknown, expired, someone else's or no-longer-allowed it was; a 400 is `InvalidAuditRequestError` carrying the server's generic text. A deployment without the routes (the gateway's `Missing Authentication Token` 403) is `AuditSearchNotSupportedError`. Every call goes through `APIClient._audit_request`. `vamscli compliance audit` is the compliance evaluation trail and is unrelated; the two commands' help text cross-references each other.
 -   Audit content stays out of the CLI log file: `redact_sensitive` (`utils/logging.py`, `_summarize_audit_payload`) replaces a start body's `contains` terms and `users`/`entityIds`/`apiKeyIds` values, a page's `Items`, an export chunk's `content` and a shown row's detail with counts, lengths and the row identity (pinned by `tests/test_audit_api_client.py::TestLogFileKeepsAuditContentOut`). The values typed for `--contains`, `--user`, `--entity-id` and `--api-key-id` are kept out of the `Command arguments` log line and the `--verbose` argument echo by `LogMaskedOption` (the `--verbose` request and response echo goes through `_console_view`, which masks credentials and applies the same audit summary, and is never written to the log file) (`utils/logging.py`): mark any option whose value says what or who is being looked for with `cls=LogMaskedOption` and `log_command_start` logs only a count and a length (`tests/test_audit_log_masking.py`, which reads the real log file). `--contains` limits come from `audit groups` (`audit_search.get_contains_limits`, cached per deployment and profile for 5 minutes; defaults 3 terms and 64 characters when unavailable); the MCP audit tools call the same helper.
+
+Bucket covers the asset bucket registrations (`GET /buckets`, and the run-time registration routes `POST /buckets/register`, `GET/PUT/DELETE /buckets/{bucketId}`, `POST /buckets/{bucketId}/validate`, `GET /buckets/{bucketId}/accessPolicy`):
+
+-   `bucket list|get|register|update|enable|disable|validate|delete|access-policy` -- `list` reads `GET /buckets` on every deployment (`--show-inactive` sends `showInactive`, `BUCKET_QUERY_SHOW_INACTIVE`) with the paging and text view `database list-buckets` uses (`utils/bucket_registrations.py`: `collect_bucket_listing`, `format_bucket_listing`; `database list-buckets` keeps its lines, `bucket list` adds the run-time fields with `detailed=True`). Every other command carries `@requires_feature(FEATURE_RUNTIMEBUCKETS, RUNTIME_BUCKETS_DISABLED_MESSAGE)`. `enable`/`disable` send only `status` through `update_bucket`; `update` sends only the options given (`--remove-bucket-kms-key` sends `bucketKmsKeyArn: ""`) and refuses an empty change. `validate --wait` reads the registration (`wait_for_bucket_validation`, every `BUCKET_VALIDATION_POLL_INTERVAL_SECONDS`, `--timeout` up to `MAX_BUCKET_VALIDATION_WAIT_TIMEOUT`) until its run ends: `failed` raises `BucketValidationFailedError` (its `json_fields` carry the checks), a newer run `BucketRegistrationConflictError`, the timeout `BucketValidationTimeoutError`; each exits 1. `delete` needs `--confirm` (`confirm_destructive_action`) and prints the API's `action` (`removed` or `disconnected`). `access-policy` prints each generated document in full (`format_bucket_access_policy`: bucket policy with its size and the 20 KB limit, key-policy statements, the EventBridge entry, the CORS rule, their steps and the notes); `--json-output` is the answer unchanged.
+-   The client methods (`get_bucket`, `register_bucket`, `update_bucket`, `validate_bucket`, `delete_bucket`, `get_bucket_access_policy`) map the API's 400, 404 and 409 through `_bucket_registration_error` to `InvalidBucketRegistrationError`, `BucketRegistrationNotFoundError` (only on a route that names a registration; the API answers the same `Bucket not found` for one the role may not read) and `BucketRegistrationConflictError`, each with the API's fixed reason. A 403 is `PermissionDeniedError` from `_make_request`. The CLI derives no permission: every state it prints is the API's.
 
 Industry has nested sub-command groups:
 
@@ -218,6 +224,7 @@ VamsCLIError (base)
     UserRoleError (+ 4 subclasses)
     AuditSearchError (+ 5 subclasses)
     ComplianceError (+ 3 subclasses: ComplianceSchemaNotFoundError, ComplianceCascadeNotFoundError, InvalidComplianceDataError)
+    BucketRegistrationError (+ subclasses: BucketRegistrationNotFoundError, InvalidBucketRegistrationError, BucketRegistrationConflictError, BucketValidationFailedError, BucketValidationTimeoutError)
     EdhError (+ 19 subclasses; add-on, in utils/addon/edh_exceptions.py)
     ProfileAlreadyExistsError
 ```
@@ -337,7 +344,7 @@ output_info("Hint text", json_output)          # Suppressed in JSON mode
 5. The JSON error object is `{"error", "error_type"}` plus the exception's `json_fields`, merged without replacing those two and only when it is a dict, whether it is set on the class or on the instance (any other value is left out) -- `RequestBlockedError` carries `{"blockedBy": "waf" | "waf-or-stage", "requestId"?}` on the instance, and an add-on's exceptions set theirs on the class ([Add-on Commands](#add-on-commands)); `tests/test_json_output_error_fields.py` holds `output_error` to that. A global error's document (`_global_error_data` in `utils/global_exceptions.py`) is `{"error": "<Heading>: <message>", "error_type", ...json_fields, "additional_info"?}`, also on stdout; in text mode its `✗ <Heading>: <message>` line goes to stderr and its `additional_info` lines to stdout. Both exit 1
 6. A command that runs another command (`industry spatial glbassetcombine` runs `assets export`, `assets create` and `file upload`; `industry engineering bom bomassemble` runs `glbassetcombine`, `assets create` and `file upload`) calls it through `invoke_nested_command(ctx, json_output, command, **params)`, never by swapping `sys.stdout` by hand. It runs the command with `json_output=True` and its stdout captured, restores stdout on every path, and passes a nested `output_error()` failure on as one error document (JSON mode) or a `✗` line on stderr (CLI mode) with the nested exit code. Its keyword-only `error_fields` adds fields to that document: once `--asset-create-name` has created the asset, both commands add `createdAssetId` to any later error, so a caller does not retry and create a second asset. A nested `file upload` returns its result with `overall_success: false` instead of exiting 1 (`invoked_from_another_command`), so both commands pass each upload's result to `raise_if_upload_failed()` (`commands/industry/spatial/glb.py`), which raises `FileUploadError` naming the files that were not stored (#1349, #1359)
 7. **A command that ends non-zero without raising exits with `sys.exit(n)`, never `ctx.exit(n)`.** `main()` runs the CLI with `standalone_mode=False`, under which Click turns `ctx.exit(n)` into a return value that the entry point drops, so the installed CLI exits 0 while `CliRunner` (standalone) sees `n`. `compliance bind|unbind --wait` exited 0 on a timeout, failure or stop this way (D167, #335). Test such an exit through `main()`, as `TestTheWaitsExitStatusThroughTheEntryPoint` in `tests/test_compliance_commands.py` does.
-8. **State fields the API returns are shown in the text formatter and passed through unchanged in JSON.** `bucketStatus` (asset and database) and `status` (bucket) print as a `Bucket Status` / `Status` line only when the registration is not `active`; `--json-output` prints the response as received. `database list-buckets --show-disconnected` sends the `showDisconnected` query parameter (`BUCKET_QUERY_SHOW_DISCONNECTED`). `assetLocation` has two meanings: in asset JSON `assetLocation.Key` is a key from the bucket root; in `sync file` results and `--asset-location` options it is a folder inside the asset, which `sync` results also carry as `assetPath`. `tests/test_cli_gaps_2371.py` fails when a click `--option` or a command is named on no docs-site page that names its command path, so a new option needs its row in `documentation/docusaurus-site/docs/`.
+8. **State fields the API returns are shown in the text formatter and passed through unchanged in JSON.** `bucketStatus` (asset and database) and `status` (bucket) print as a `Bucket Status` / `Status` line only when the registration is not `active`; `--json-output` prints the response as received. `database list-buckets --show-disconnected` sends the `showDisconnected` query parameter (`BUCKET_QUERY_SHOW_DISCONNECTED`). `database list-buckets --show-inactive` and `bucket list --show-inactive` send `showInactive` (`BUCKET_QUERY_SHOW_INACTIVE`), which also lists `pending` and `disabled` run-time registrations. `assetLocation` has two meanings: in asset JSON `assetLocation.Key` is a key from the bucket root; in `sync file` results and `--asset-location` options it is a folder inside the asset, which `sync` results also carry as `assetPath`. `tests/test_cli_gaps_2371.py` fails when a click `--option` or a command is named on no docs-site page that names its command path, so a new option needs its row in `documentation/docusaurus-site/docs/`.
 
 ### 5. Decorator Usage
 
@@ -1208,28 +1215,29 @@ publishes through `/secure-config`, and each lane must equal its enum in both di
 constant is a gate no command can name, and an extra one names a gate no deployment publishes.
 `tests/test_constants_contract.py` parses the three enums and fails on either drift.
 
-| Constant                                          | Value                             | Meaning                  |
-| ------------------------------------------------- | --------------------------------- | ------------------------ |
-| `FEATURE_GOVCLOUD`                                | `"GOVCLOUD"`                      | Restricted partition     |
-| `FEATURE_ALLOWUNSAFEEVAL`                         | `"ALLOWUNSAFEEVAL"`               | CSP allows `unsafe-eval` |
-| `FEATURE_LOCATIONSERVICES`                        | `"LOCATIONSERVICES"`              | Location Service enabled |
-| `FEATURE_ALBDEPLOY`                               | `"ALBDEPLOY"`                     | ALB deployment mode      |
-| `FEATURE_CLOUDFRONTDEPLOY`                        | `"CLOUDFRONTDEPLOY"`              | CloudFront deployment    |
-| `FEATURE_NOOPENSEARCH`                            | `"NOOPENSEARCH"`                  | OpenSearch disabled      |
-| `FEATURE_AUTHPROVIDER_COGNITO`                    | `"AUTHPROVIDER_COGNITO"`          | Cognito auth enabled     |
-| `FEATURE_AUTHPROVIDER_COGNITO_SAML`               | `"AUTHPROVIDER_COGNITO_SAML"`     | Cognito SAML auth        |
-| `FEATURE_AUTHPROVIDER_COGNITO_OIDC`               | `"AUTHPROVIDER_COGNITO_OIDC"`     | Cognito OIDC auth        |
-| `FEATURE_AUTHPROVIDER_EXTERNALOAUTHIDP`           | `"AUTHPROVIDER_EXTERNALOAUTHIDP"` | External OAuth IDP       |
-| `FEATURE_PHYSNA_ADDON` (`addon_constants.py`)     | `"PHYSNA_ADDON"`                  | Physna add-on features   |
-| `FEATURE_DEADLINECLOUD_PIPELINES`                 | `"DEADLINECLOUD_PIPELINES"`       | Deadline Cloud exec type |
-| `FEATURE_ZIPDOWNLOADS`                            | `"ZIPDOWNLOADS"`                  | Download as Zip          |
-| `FEATURE_AUDITLOGSEARCH`                          | `"AUDITLOGSEARCH"`                | Audit Log Search         |
-| `FEATURE_EDH_WORKSTATIONS` (`addon_constants.py`) | `"EDH_WORKSTATIONS"`              | EDH Workstations add-on  |
-| `FEATURE_EDH_CONTAINERS` (`addon_constants.py`)   | `"EDH_CONTAINERS"`                | EDH container jobs       |
-| `FEATURE_EDH_AMI_RECIPES` (`addon_constants.py`)  | `"EDH_AMI_RECIPES"`               | EDH AMI recipe builds    |
-| `FEATURE_MIRIS_ADDON` (`addon_constants.py`)      | `"MIRIS_ADDON"`                   | Miris streaming add-on   |
-| `FEATURE_MIRIS_UPLOAD` (`addon_constants.py`)     | `"MIRIS_UPLOAD"`                  | Miris upload pipeline    |
-| `FEATURE_VECTORSEARCH`                            | `"VECTORSEARCH"`                  | `search nlp` available   |
+| Constant                                          | Value                             | Meaning                      |
+| ------------------------------------------------- | --------------------------------- | ---------------------------- |
+| `FEATURE_GOVCLOUD`                                | `"GOVCLOUD"`                      | Restricted partition         |
+| `FEATURE_ALLOWUNSAFEEVAL`                         | `"ALLOWUNSAFEEVAL"`               | CSP allows `unsafe-eval`     |
+| `FEATURE_LOCATIONSERVICES`                        | `"LOCATIONSERVICES"`              | Location Service enabled     |
+| `FEATURE_ALBDEPLOY`                               | `"ALBDEPLOY"`                     | ALB deployment mode          |
+| `FEATURE_CLOUDFRONTDEPLOY`                        | `"CLOUDFRONTDEPLOY"`              | CloudFront deployment        |
+| `FEATURE_NOOPENSEARCH`                            | `"NOOPENSEARCH"`                  | OpenSearch disabled          |
+| `FEATURE_AUTHPROVIDER_COGNITO`                    | `"AUTHPROVIDER_COGNITO"`          | Cognito auth enabled         |
+| `FEATURE_AUTHPROVIDER_COGNITO_SAML`               | `"AUTHPROVIDER_COGNITO_SAML"`     | Cognito SAML auth            |
+| `FEATURE_AUTHPROVIDER_COGNITO_OIDC`               | `"AUTHPROVIDER_COGNITO_OIDC"`     | Cognito OIDC auth            |
+| `FEATURE_AUTHPROVIDER_EXTERNALOAUTHIDP`           | `"AUTHPROVIDER_EXTERNALOAUTHIDP"` | External OAuth IDP           |
+| `FEATURE_PHYSNA_ADDON` (`addon_constants.py`)     | `"PHYSNA_ADDON"`                  | Physna add-on features       |
+| `FEATURE_DEADLINECLOUD_PIPELINES`                 | `"DEADLINECLOUD_PIPELINES"`       | Deadline Cloud exec type     |
+| `FEATURE_ZIPDOWNLOADS`                            | `"ZIPDOWNLOADS"`                  | Download as Zip              |
+| `FEATURE_AUDITLOGSEARCH`                          | `"AUDITLOGSEARCH"`                | Audit Log Search             |
+| `FEATURE_RUNTIMEBUCKETS`                          | `"RUNTIMEBUCKETS"`                | Run-time bucket registration |
+| `FEATURE_EDH_WORKSTATIONS` (`addon_constants.py`) | `"EDH_WORKSTATIONS"`              | EDH Workstations add-on      |
+| `FEATURE_EDH_CONTAINERS` (`addon_constants.py`)   | `"EDH_CONTAINERS"`                | EDH container jobs           |
+| `FEATURE_EDH_AMI_RECIPES` (`addon_constants.py`)  | `"EDH_AMI_RECIPES"`               | EDH AMI recipe builds        |
+| `FEATURE_MIRIS_ADDON` (`addon_constants.py`)      | `"MIRIS_ADDON"`                   | Miris streaming add-on       |
+| `FEATURE_MIRIS_UPLOAD` (`addon_constants.py`)     | `"MIRIS_UPLOAD"`                  | Miris upload pipeline        |
+| `FEATURE_VECTORSEARCH`                            | `"VECTORSEARCH"`                  | `search nlp` available       |
 
 `VECTOR_SEARCH_DISABLED_MESSAGE` is the sentence `search nlp` raises when the deployment's feature list lacks `VECTORSEARCH` (the route is not deployed). The MCP `search_nlp` tool answers the same sentence, so keep the two in step through the constant.
 
@@ -1237,28 +1245,29 @@ constant is a gate no command can name, and an extra one names a gate no deploym
 
 ## File Reference
 
-| File                                 | Purpose                                                |
-| ------------------------------------ | ------------------------------------------------------ |
-| `vamscli/main.py`                    | CLI entry point, command registration, global options  |
-| `vamscli/version.py`                 | Version constants (`__version__`, `CLI_VERSION`)       |
-| `vamscli/constants.py`               | All API endpoints, limits, config constants            |
-| `vamscli/auth/base.py`               | BaseAuthenticator abstract class                       |
-| `vamscli/auth/cognito.py`            | Cognito SRP + USER_PASSWORD_AUTH implementation        |
-| `vamscli/utils/api_client.py`        | APIClient: HTTP, retries, error mapping                |
-| `vamscli/utils/profile.py`           | ProfileManager: multi-profile config management        |
-| `vamscli/utils/exceptions.py`        | Two-tier exception hierarchy (~140 classes)            |
-| `vamscli/utils/global_exceptions.py` | `@handle_global_exceptions()` decorator                |
-| `vamscli/utils/decorators.py`        | `@requires_setup_and_auth`, `@requires_feature`        |
-| `vamscli/utils/json_output.py`       | `output_result()`, `output_error()`, `output_status()` |
-| `vamscli/utils/system_records.py`    | Recognises the API's system-record refusals exactly    |
-| `vamscli/utils/confirmation.py`      | `confirm_destructive_action()` (Command rule 8)        |
-| `vamscli/utils/logging.py`           | Rotating file logger, verbose mode support             |
-| `vamscli/utils/retry_config.py`      | Retry config with env var overrides                    |
-| `vamscli/utils/features.py`          | Feature switch utilities                               |
-| `vamscli/utils/upload_manager.py`    | Multi-part upload orchestration                        |
-| `vamscli/utils/download_manager.py`  | Parallel download orchestration                        |
-| `vamscli/utils/file_processor.py`    | File validation and processing                         |
-| `vamscli/utils/sync_engine.py`       | Sync plan computation (local/remote diff)              |
-| `vamscli/utils/vamsignore.py`        | `.vamsignore` gitignore-style pattern matching         |
-| `vamscli/utils/glb_combiner.py`      | GLB binary file combination                            |
-| `tests/conftest.py`                  | Shared fixtures: mock_logging, generic_command_mocks   |
+| File                                    | Purpose                                                |
+| --------------------------------------- | ------------------------------------------------------ |
+| `vamscli/main.py`                       | CLI entry point, command registration, global options  |
+| `vamscli/version.py`                    | Version constants (`__version__`, `CLI_VERSION`)       |
+| `vamscli/constants.py`                  | All API endpoints, limits, config constants            |
+| `vamscli/auth/base.py`                  | BaseAuthenticator abstract class                       |
+| `vamscli/auth/cognito.py`               | Cognito SRP + USER_PASSWORD_AUTH implementation        |
+| `vamscli/utils/api_client.py`           | APIClient: HTTP, retries, error mapping                |
+| `vamscli/utils/profile.py`              | ProfileManager: multi-profile config management        |
+| `vamscli/utils/exceptions.py`           | Two-tier exception hierarchy (~140 classes)            |
+| `vamscli/utils/global_exceptions.py`    | `@handle_global_exceptions()` decorator                |
+| `vamscli/utils/decorators.py`           | `@requires_setup_and_auth`, `@requires_feature`        |
+| `vamscli/utils/json_output.py`          | `output_result()`, `output_error()`, `output_status()` |
+| `vamscli/utils/system_records.py`       | Recognises the API's system-record refusals exactly    |
+| `vamscli/utils/confirmation.py`         | `confirm_destructive_action()` (Command rule 8)        |
+| `vamscli/utils/bucket_registrations.py` | Bucket listing paging, text views, `validate --wait`   |
+| `vamscli/utils/logging.py`              | Rotating file logger, verbose mode support             |
+| `vamscli/utils/retry_config.py`         | Retry config with env var overrides                    |
+| `vamscli/utils/features.py`             | Feature switch utilities                               |
+| `vamscli/utils/upload_manager.py`       | Multi-part upload orchestration                        |
+| `vamscli/utils/download_manager.py`     | Parallel download orchestration                        |
+| `vamscli/utils/file_processor.py`       | File validation and processing                         |
+| `vamscli/utils/sync_engine.py`          | Sync plan computation (local/remote diff)              |
+| `vamscli/utils/vamsignore.py`           | `.vamsignore` gitignore-style pattern matching         |
+| `vamscli/utils/glb_combiner.py`         | GLB binary file combination                            |
+| `tests/conftest.py`                     | Shared fixtures: mock_logging, generic_command_mocks   |

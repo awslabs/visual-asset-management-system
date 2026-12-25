@@ -55,6 +55,10 @@ from common.apiRoutes import (
     API_AUTH_USER_API_KEY_BY_ID,
     API_AUXILIARY_PREVIEW_ASSETS_STREAM,
     API_BUCKETS,
+    API_BUCKETS_REGISTER,
+    API_BUCKET_BY_ID,
+    API_BUCKET_VALIDATE,
+    API_BUCKET_ACCESS_POLICY,
     API_CHECK_SUBSCRIPTION,
     API_COGNITO_USERS,
     API_COGNITO_USER_BY_ID,
@@ -216,6 +220,16 @@ CORE_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
         PUT: spec("databaseUpdate", "database"),
         DELETE: spec("databaseDelete", "database"),
     }),
+    # Asset buckets registered at run time (switch RUNTIMEBUCKETS). Validation only records the
+    # request here; the run itself is recorded by the validation function.
+    **route_entries(API_BUCKETS_REGISTER, {POST: spec("bucketRegister", "bucket")}),
+    **route_entries(API_BUCKET_BY_ID, {
+        GET: read("bucketGet", "bucket"),
+        PUT: spec("bucketUpdate", "bucket"),
+        DELETE: spec("bucketDelete", "bucket"),
+    }),
+    **route_entries(API_BUCKET_VALIDATE, {POST: spec("bucketValidate", "bucket")}),
+    **route_entries(API_BUCKET_ACCESS_POLICY, {GET: read("bucketAccessPolicyGet", "bucket")}),
     # Assets
     **route_entries(API_ASSETS, {
         GET: read("assetList", "asset"),
@@ -579,6 +593,14 @@ CORE_AUDIT_SYSTEM_ACTIONS: Tuple[SystemAction, ...] = (
     # deleted with the resource.
     SystemAction("handlers.indexing.crAssetLocationIndexMarker", spec("assetLocationIndexMark", "system")),
     SystemAction("handlers.indexing.crAssetLocationIndexMarker", spec("assetLocationIndexUnmark", "system")),
+    # A deployment whose configuration names the location of a run-time bucket registration takes it over:
+    # the registration keeps its bucketId and becomes a configuration row (the asset buckets table populator).
+    SystemAction("handlers.buckets.crPopulateS3AssetBucketsTable", spec("bucketAdoptedByDeployment", "bucket")),
+    # A rollback of the deployment that adopted a run-time registration puts it back as it was at run time.
+    SystemAction("handlers.buckets.crPopulateS3AssetBucketsTable", spec("bucketAdoptionRolledBack", "bucket")),
+    # The validation run of a run-time bucket registration (POST /buckets/{bucketId}/validate starts it
+    # asynchronously): its result, on behalf of the user who requested it.
+    SystemAction("handlers.buckets.bucketValidation", spec("bucketValidationRun", "bucket")),
     SystemAction("handlers.osVectorSearch.vectorReindexer", spec("searchReindex", "system")),
     SystemAction("handlers.workflows.sfn.processWorkflowExecutionOutput", spec("workflowOutputIngest", "execution")),
     SystemAction("handlers.workflows.sfn.processWorkflowExecutionOutput", spec("workflowExecutionEnd", "execution")),

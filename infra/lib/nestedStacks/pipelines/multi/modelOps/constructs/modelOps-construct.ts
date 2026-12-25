@@ -36,6 +36,7 @@ import { kmsKeyPolicyStatementGenerator } from "../../../../../helper/security";
 import {
     grantExternalAssetBucketKmsKeys,
     suppressCdkNagExternalAssetBucketObjects,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistration-construct";
 import {
@@ -196,6 +197,7 @@ export class ModelOpsConstruct extends NestedStack {
         // container can read/write objects in cross-account encrypted buckets
         // (no-op when no external keys are configured)
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         /**
          * SFN States

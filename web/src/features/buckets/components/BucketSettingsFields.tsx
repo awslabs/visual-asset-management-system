@@ -1,0 +1,227 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useEffect, useId, useState } from "react";
+import { fetchAllDatabases } from "../../../services/APIService";
+import { BusyInput } from "../../orchestration/components/BusyControls";
+import { SETTINGS_TEXT } from "../constants";
+import {
+    BucketSettings,
+    databaseIdError,
+    descriptionError,
+    kmsKeyArnError,
+    layoutAllowsDatabaseCreate,
+} from "../bucketRegistrations";
+import { describedBy, Field } from "./BucketParts";
+import { choiceInput, fieldDescription, fieldInput, fieldLabel } from "./bucketStyles";
+
+/**
+ * The database ids the role may list, for the fallback database suggestions. A failed listing
+ * offers none; the field still takes a typed id, which the API checks.
+ */
+export const useDatabaseIdOptions = (): { options: string[]; loading: boolean } => {
+    const [options, setOptions] = useState<string[]>([]);
+    const [loading, setLoading] = useState(true);
+    useEffect(() => {
+        let current = true;
+        fetchAllDatabases()
+            .then((result: any) => {
+                if (!current) return;
+                const ids = Array.isArray(result)
+                    ? result
+                          .map((database: any) => database?.databaseId)
+                          .filter((id: unknown): id is string => typeof id === "string")
+                    : [];
+                setOptions(ids.sort());
+            })
+            .catch(() => current && setOptions([]))
+            .finally(() => current && setLoading(false));
+        return () => {
+            current = false;
+        };
+    }, []);
+    return { options, loading };
+};
+
+export interface BucketSettingsFieldsProps {
+    settings: BucketSettings;
+    onChange: (settings: BucketSettings) => void;
+    /** The registration's layout; database auto-create exists only with `{databaseId}/{assetId}`. */
+    layout: string | null;
+    /** Show the inline errors (after the first submit attempt). */
+    showErrors: boolean;
+    /** Editing an existing registration: a changed key sets it back to pending. */
+    editing?: boolean;
+    /** The form is being sent: the fields keep focus and their values (`BusyInput`). */
+    busy?: boolean;
+}
+
+/**
+ * The settings a run-time registration's register and edit forms share: the fallback database
+ * (typed, with the databases the role may list as suggestions), the KMS key, the direct-write
+ * switches and the description.
+ */
+const BucketSettingsFields: React.FC<BucketSettingsFieldsProps> = ({
+    settings,
+    onChange,
+    layout,
+    showErrors,
+    editing = false,
+    busy = false,
+}) => {
+    const { options } = useDatabaseIdOptions();
+    const set = (patch: Partial<BucketSettings>) => onChange({ ...settings, ...patch });
+    const databaseLayout = layoutAllowsDatabaseCreate(layout);
+    const base = useId();
+    const ids = {
+        database: `${base}-database`,
+        databaseList: `${base}-database-list`,
+        kms: `${base}-kms`,
+        description: `${base}-description-field`,
+        directWrites: `${base}-direct-writes`,
+    };
+    const databaseErr = showErrors ? databaseIdError(settings.defaultSyncDatabaseId) : undefined;
+    const kmsErr = showErrors ? kmsKeyArnError(settings.bucketKmsKeyArn) : undefined;
+    const descriptionErr = showErrors ? descriptionError(settings.description) : undefined;
+    const databaseHelp = SETTINGS_TEXT.fallbackDatabaseDescription();
+    const kmsHelp = editing
+        ? SETTINGS_TEXT.kmsKeyEditDescription
+        : SETTINGS_TEXT.kmsKeyRegisterDescription;
+    return (
+        <div className="space-y-4">
+            <Field
+                id={ids.database}
+                label={SETTINGS_TEXT.fallbackDatabase()}
+                description={databaseHelp}
+                error={databaseErr}
+            >
+                <BusyInput
+                    busy={busy}
+                    id={ids.database}
+                    type="text"
+                    list={ids.databaseList}
+                    autoComplete="off"
+                    value={settings.defaultSyncDatabaseId}
+                    onChange={(event) => set({ defaultSyncDatabaseId: event.target.value })}
+                    placeholder={SETTINGS_TEXT.fallbackDatabasePlaceholder()}
+                    aria-invalid={databaseErr ? true : undefined}
+                    aria-describedby={describedBy(ids.database, {
+                        description: databaseHelp,
+                        error: databaseErr,
+                    })}
+                    data-testid="bucket-fallback-database"
+                    className={fieldInput}
+                />
+                <datalist
+                    id={ids.databaseList}
+                    aria-label={SETTINGS_TEXT.fallbackDatabaseSuggestions()}
+                >
+                    {options.map((value) => (
+                        <option key={value} value={value} />
+                    ))}
+                </datalist>
+            </Field>
+            <Field id={ids.kms} label={SETTINGS_TEXT.kmsKey} description={kmsHelp} error={kmsErr}>
+                <BusyInput
+                    busy={busy}
+                    id={ids.kms}
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={settings.bucketKmsKeyArn}
+                    onChange={(event) => set({ bucketKmsKeyArn: event.target.value })}
+                    aria-invalid={kmsErr ? true : undefined}
+                    aria-describedby={describedBy(ids.kms, { description: kmsHelp, error: kmsErr })}
+                    data-testid="bucket-kms-key"
+                    className={`${fieldInput} font-mono`}
+                />
+            </Field>
+            <fieldset className="m-0 min-w-0 border-0 p-0">
+                <legend className={fieldLabel}>{SETTINGS_TEXT.directWrites}</legend>
+                <div className="space-y-2">
+                    <label className="flex items-start gap-2 text-sm text-text-primary">
+                        <BusyInput
+                            busy={busy}
+                            type="checkbox"
+                            checked={settings.autoCreateAssets}
+                            onChange={(event) => set({ autoCreateAssets: event.target.checked })}
+                            className={choiceInput}
+                        />
+                        <span>{SETTINGS_TEXT.autoCreateAssets()}</span>
+                    </label>
+                    <label
+                        className={`flex items-start gap-2 text-sm ${
+                            databaseLayout ? "text-text-primary" : "text-text-disabled"
+                        }`}
+                    >
+                        <BusyInput
+                            busy={busy}
+                            type="checkbox"
+                            checked={databaseLayout && settings.autoCreateDatabases}
+                            disabled={!databaseLayout}
+                            onChange={(event) => set({ autoCreateDatabases: event.target.checked })}
+                            aria-describedby={
+                                databaseLayout ? undefined : `${ids.directWrites}-layout-only`
+                            }
+                            className={choiceInput}
+                        />
+                        <span>
+                            {SETTINGS_TEXT.autoCreateDatabases()}
+                            {!databaseLayout && (
+                                <span
+                                    id={`${ids.directWrites}-layout-only`}
+                                    className="block text-xs text-text-secondary"
+                                >
+                                    {SETTINGS_TEXT.autoCreateDatabasesLayoutOnly}
+                                </span>
+                            )}
+                        </span>
+                    </label>
+                    <label className="flex items-start gap-2 text-sm text-text-primary">
+                        <BusyInput
+                            busy={busy}
+                            type="checkbox"
+                            checked={settings.tagSyncedObjects}
+                            onChange={(event) => set({ tagSyncedObjects: event.target.checked })}
+                            className={choiceInput}
+                        />
+                        <span>{SETTINGS_TEXT.tagSyncedObjects}</span>
+                    </label>
+                </div>
+            </fieldset>
+            <div>
+                <label htmlFor={ids.description} className={fieldLabel}>
+                    {SETTINGS_TEXT.description}
+                </label>
+                <textarea
+                    id={ids.description}
+                    value={settings.description}
+                    readOnly={busy}
+                    aria-disabled={busy || undefined}
+                    onChange={(event) => {
+                        if (!busy) set({ description: event.target.value });
+                    }}
+                    rows={2}
+                    aria-invalid={descriptionErr ? true : undefined}
+                    aria-describedby={describedBy(ids.description, {
+                        description: SETTINGS_TEXT.descriptionConstraint,
+                        error: descriptionErr,
+                    })}
+                    className={`${fieldInput} resize-y`}
+                />
+                <p id={`${ids.description}-description`} className={fieldDescription}>
+                    {SETTINGS_TEXT.descriptionConstraint}
+                </p>
+                {descriptionErr && (
+                    <p id={`${ids.description}-error`} className="mt-1 text-sm text-vams-error">
+                        {descriptionErr}
+                    </p>
+                )}
+            </div>
+        </div>
+    );
+};
+
+export default BucketSettingsFields;

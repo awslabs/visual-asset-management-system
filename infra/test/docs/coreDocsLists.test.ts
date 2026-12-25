@@ -25,6 +25,12 @@ import { ADDON_RESOURCE_PARAM_KEYS } from "../../common/addonResourceParamKeys";
 import { RESOURCE_PARAM_KEYS } from "../../common/resourceParamKeys";
 import { VAMS_APP_FEATURES } from "../../common/vamsAppFeatures";
 import { VAMS_VERSION } from "../../config/config";
+import {
+    DEPLOY_TIME_SHIPPED,
+    LAMBDAS_SHIPPED,
+    PUBLISHED_BY_REGISTRY,
+    SHIPPED_TOTAL,
+} from "../support/resourceNameCounts";
 import { addonClaimedTemplates } from "./support/addonDocsPlacement";
 import {
     OPENAPI,
@@ -289,16 +295,12 @@ describe("core documentation lists match the code they describe", () => {
         const logGroups = Object.keys(RESOURCE_PARAM_KEYS.cloudwatchLogGroups).length;
         const lambdas = Object.keys(RESOURCE_PARAM_KEYS.lambdaFunctions).length;
         const integration = Object.keys(RESOURCE_PARAM_KEYS.integration).length;
-        const deployTime =
-            Object.keys(RESOURCE_PARAM_KEYS.openSearch).length +
-            Object.keys(RESOURCE_PARAM_KEYS.web).length +
-            Object.keys(RESOURCE_PARAM_KEYS.location).length;
         // ResourceNamesBuilder publishes every key but the lambdaFunctions names, the workflow role
         // ARN and the deploy-time values: the search, secondary API, static web and Location Service
         // stacks publish those, so the total details.md quotes is higher than the materialized set.
-        const allParams =
-            tables + legacy + buckets + logGroups + lambdas + integration + deployTime;
-        const registryParams = allParams - lambdas - deployTime - 1;
+        // details.md quotes the shipped total and names the keys only a switch publishes apart from
+        // it; the storage count test reads the same module, so the two cannot disagree.
+        const registryParams = PUBLISHED_BY_REGISTRY;
         /** The storage interface's tables that are not an add-on's: an add-on table is named after its add-on key. */
         const coreInterfaceTables = (): string[] => {
             const addonTables = new Set(
@@ -337,14 +339,14 @@ describe("core documentation lists match the code they describe", () => {
         test("details.md resource-name sentence", () => {
             const text = page("architecture/details.md");
             expect(text).toContain(
-                `— ${allParams} in the shipped configuration (${
+                `— ${SHIPPED_TOTAL} in the shipped configuration (${
                     tables + legacy
                 } DynamoDB tables, of which ${legacy} are deprecated`
             );
             expect(text).toContain(`materializes ${registryParams} of them`);
             expect(text).toContain(`${integration} integration values`);
-            expect(text).toContain(`${lambdas} Lambda function names`);
-            expect(text).toContain(`${deployTime} deploy-time values`);
+            expect(text).toContain(`${LAMBDAS_SHIPPED} Lambda function names`);
+            expect(text).toContain(`${DEPLOY_TIME_SHIPPED} deploy-time values`);
         });
 
         test("quotas.md table-count row", () => {

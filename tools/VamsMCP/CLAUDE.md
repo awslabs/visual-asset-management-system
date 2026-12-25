@@ -261,6 +261,13 @@ asymmetry other callers rely on):
    are destructive tier; the reads `list_zip_downloads` (with `all_users=True`, every user's
    jobs for one asset; the API decides who may call it) and `get_zip_download` may be
    auto-approved.
+   The asset bucket registration writes (`register_bucket`, `update_bucket`, `validate_bucket`,
+   `delete_bucket`) are destructive tier, register and validate included: they change which Amazon S3
+   locations VAMS reads, writes and syncs, and a validation writes and removes a test object in the
+   bucket. Each opens with `_require_runtime_buckets()` (the `RUNTIMEBUCKETS` switch, as the CLI's
+   `bucket` commands) and is checked with `get_bucket` (`_CORE_OUTCOME_CHECKS`); the reads `get_bucket`
+   and `get_bucket_access_policy` (the generated bucket policy, key policy, EventBridge and CORS settings)
+   may be auto-approved.
 
     **A required-true request field is not a confirmation to re-expose.**
     `delete_asset` sends `confirmPermanentDelete=True` because
@@ -437,7 +444,10 @@ asymmetry other callers rely on):
     Rule 17; the full core surface other than the compliance tools, which only `all` over stdio lists,
     within 32,000), and the 25 compliance tools (`COMPLIANCE_TOOLS`, the `compliance` tool set) together
     within 18,700. The four audit tools (the opt-in `audit` set) keep a total of their own, within 4,000
-    (`MAX_AUDIT_TOTAL_CHARS`), outside the core total. Before
+    (`MAX_AUDIT_TOTAL_CHARS`), outside the core total. The asset bucket registration tools
+    (`BUCKET_REGISTRATION_TOOLS`: `get_bucket`, `get_bucket_access_policy`, `register_bucket`, `update_bucket`,
+    `validate_bucket`, `delete_bucket`) keep one too, within 700 (`MAX_BUCKET_REGISTRATION_TOTAL_CHARS`), outside the core
+    total, so they take no room from the other core tools. Before
     adding text, cut text. Many older
     contract tests pin phrases in docstrings; keep the phrase, shorten around it. A release that
     changes tools, descriptions or `SERVER_INSTRUCTIONS` runs the scenarios of

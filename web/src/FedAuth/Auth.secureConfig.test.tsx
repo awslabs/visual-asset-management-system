@@ -202,6 +202,30 @@ describe("Auth secure-config fetch", () => {
         expect(appCache.getItem("config").locationServiceApiUrl).toBe("https://maps.test/style");
     });
 
+    it("lands the run-time bucket Regions the secure config answers, and none when it answers none", async () => {
+        mockGetSecureConfig.mockResolvedValue({
+            ...SECURE_CONFIG,
+            runtimeBucketRegions: ["us-east-1", "eu-west-1"],
+        });
+        renderAuth();
+        expect(await screen.findByTestId("app-children")).toBeInTheDocument();
+        await waitFor(() =>
+            expect(appCache.getItem("config").runtimeBucketRegions).toEqual([
+                "us-east-1",
+                "eu-west-1",
+            ])
+        );
+    });
+
+    it("answers no run-time bucket Region for a secure config without the field", async () => {
+        mockGetSecureConfig.mockResolvedValue(SECURE_CONFIG);
+        renderAuth();
+        await waitFor(() =>
+            expect(appCache.getItem("config").featuresEnabled).toContain("LOCATIONSERVICES")
+        );
+        expect(appCache.getItem("config").runtimeBucketRegions).toEqual([]);
+    });
+
     it("retries after a transient failure and applies the feature switches", async () => {
         mockGetSecureConfig
             .mockRejectedValueOnce(new Error("503 Service Unavailable"))

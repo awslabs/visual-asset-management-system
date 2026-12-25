@@ -211,6 +211,7 @@ const sidebars: SidebarsConfig = {
                             items: [
                                 "cli/commands/setup-and-auth",
                                 "cli/commands/database",
+                                "cli/commands/bucket",
                                 "cli/commands/assets",
                                 "cli/commands/files",
                                 "cli/commands/zip-downloads",

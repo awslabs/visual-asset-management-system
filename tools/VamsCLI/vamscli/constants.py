@@ -70,8 +70,40 @@ API_DATABASE_BY_ID = "/database/{databaseId}"
 API_BUCKETS = "/buckets"
 # GET /buckets query parameter that also lists registrations that left the configuration
 BUCKET_QUERY_SHOW_DISCONNECTED = "showDisconnected"
+# GET /buckets query parameter that lists every readable registration whatever its status (a superset of
+# showDisconnected: also the run-time registrations that are pending or disabled)
+BUCKET_QUERY_SHOW_INACTIVE = "showInactive"
 # bucketStatus / status value of a registration that is in the configuration
 BUCKET_STATUS_ACTIVE = "active"
+
+# Asset buckets registered at run time (backend handlers/buckets/bucketService.py). The routes exist only
+# when app.assetBuckets.runtimeRegistration.enabled is true (FEATURE_RUNTIMEBUCKETS below).
+API_BUCKETS_REGISTER = "/buckets/register"
+API_BUCKET_BY_ID = "/buckets/{bucketId}"
+API_BUCKET_VALIDATE = "/buckets/{bucketId}/validate"
+# The bucket policy, key-policy statements, EventBridge step and CORS rule a run-time registration needs
+# (`bucket access-policy`; the route needs bucket PUT on the registration).
+API_BUCKET_ACCESS_POLICY = "/buckets/{bucketId}/accessPolicy"
+# The status values PUT /buckets/{bucketId} accepts (`bucket enable` / `bucket disable`).
+BUCKET_STATUS_DISABLED = "disabled"
+# The `state` of a registration's latest validation run (GET /buckets/{bucketId} `validation`).
+BUCKET_VALIDATION_RUNNING = "running"
+BUCKET_VALIDATION_PASSED = "passed"
+BUCKET_VALIDATION_FAILED = "failed"
+# `bucket validate --wait` reads the registration every few seconds until its run ends. A run takes up to
+# about two minutes (its slowest check waits up to 90 seconds for the test object's event).
+BUCKET_VALIDATION_POLL_INTERVAL_SECONDS = 5
+DEFAULT_BUCKET_VALIDATION_WAIT_TIMEOUT = 300
+MAX_BUCKET_VALIDATION_WAIT_TIMEOUT = 1800
+# The `action` of DELETE /buckets/{bucketId}: a registration that was never active is removed; one that
+# was active is kept as disconnected, so its databases and assets still resolve.
+BUCKET_DELETE_ACTION_REMOVED = "removed"
+BUCKET_DELETE_ACTION_DISCONNECTED = "disconnected"
+# The text the bucket registration commands and the MCP bucket tools answer when the deployment's feature
+# list lacks RUNTIMEBUCKETS (the routes are not deployed).
+RUNTIME_BUCKETS_DISABLED_MESSAGE = (
+    "Run-time bucket registration is not enabled on this deployment "
+    "(app.assetBuckets.runtimeRegistration.enabled is false)")
 
 # Tag Management API Endpoints
 API_TAGS = "/tags"
@@ -426,6 +458,9 @@ FEATURE_ZIPDOWNLOADS = "ZIPDOWNLOADS"
 # Audit Log Search (the /audit API); present in the deployment's feature list unless
 # app.auditLogging.search.enabled is false (off in the EU Sovereign template).
 FEATURE_AUDITLOGSEARCH = "AUDITLOGSEARCH"
+# Asset buckets registered at run time (POST /buckets/register and /buckets/{bucketId}); present in the
+# deployment's feature list only when app.assetBuckets.runtimeRegistration.enabled is true (off by default).
+FEATURE_RUNTIMEBUCKETS = "RUNTIMEBUCKETS"
 AUDIT_SEARCH_DISABLED_MESSAGE = "Audit Log Search is not enabled on this deployment"
 # The deployment answered an /audit path as an unrouted one: the search is not available there, for
 # example because the switch was turned off after this profile read its feature list.

@@ -130,6 +130,12 @@ paths:
                                     webDeployedUrl:
                                         type: string
                                         description: "Deployed web application URL; empty when the deployment has no web distribution (neither CloudFront nor an Application Load Balancer)"
+                                    runtimeBucketRegions:
+                                        type: array
+                                        items:
+                                            type: string
+                                        description: "The AWS Regions a bucket registered at run time may be in: the deployment Region first, then app.assetBuckets.runtimeRegistration.regions. Empty when run-time bucket registration is off. POST /buckets/register still refuses any other Region."
+                                        example: ["us-east-1", "eu-west-1"]
                                 required:
                                     - featuresEnabled
                                     - locationServiceApiUrl
@@ -1836,7 +1842,7 @@ paths:
     /buckets:
         get:
             summary: "List the S3 bucket configurations the caller may read."
-            description: "Lists the active bucket configurations (and, with showDisconnected=true, the disconnected ones) that the caller may GET through a `bucket` permission constraint (fields bucketId, bucketName, bucketRegion, source). A role without a `bucket` constraint gets an empty list. A page can hold fewer items than its size; follow NextToken until it is absent."
+            description: "Lists the active bucket configurations (with showDisconnected=true also the disconnected ones, and with showInactive=true every configuration that is not active) that the caller may GET through a `bucket` permission constraint (fields bucketId, bucketName, bucketRegion, source). A role without a `bucket` constraint gets an empty list. A page can hold fewer items than its size; follow NextToken until it is absent."
             responses:
                 "200":
                     description: OK
@@ -1886,8 +1892,288 @@ paths:
                 schema:
                     type: boolean
                     default: false
+              - name: showInactive
+                in: query
+                description: "When true, list every bucket configuration the caller may GET, whatever its status: active, disconnected, and buckets registered at run time that are pending or disabled. Includes everything showDisconnected adds. Default false."
+                schema:
+                    type: boolean
+                    default: false
             security:
               - DefaultCognitoAuthorizer: []
+    /buckets/register:
+        post:
+            summary: "Register a bucket and prefix of this account at run time."
+            description: "Deployed only when app.assetBuckets.runtimeRegistration.enabled is true. Needs POST on the `bucket` object of the requested location (bucketName, bucketRegion, source runtime), and on the fallback database GET and an asset create. A new registration is stored as pending: it answers no lookups and takes no database until it passes validation and is enabled. When the exact bucket and prefix were registered before and left (a configuration registration removed from the deployment, or a run-time registration deleted), the registration comes back with its bucketId, layout, databases and assets, as pending (200, revived true). A prefix that equals, contains or sits inside another registration of the bucket is refused, and so is a location of the deployment configuration. Bringing a registration back rewrites its stored rows, so it also needs GET and PUT on the `bucket` object of every stored row of the location as the row is stored (its own bucketId and source): a row the caller may not read answers 400 (This bucket and prefix cannot be registered), one it may read but not change answers 403."
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/registerBucketRequest"
+            responses:
+                "201":
+                    description: "Registered as pending."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/registerBucketResponse"
+                "200":
+                    description: "A removed or deleted registration of the same location brought back as pending (revived true)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/registerBucketResponse"
+                "400":
+                    description: "Invalid request; a Region, KMS key, layout or fallback database the deployment does not allow; a location of the deployment configuration (This bucket and prefix are defined in the deployment configuration and cannot be changed here), an overlapping prefix (This prefix overlaps another registration of this bucket), an overlap the caller may not read (This bucket and prefix cannot be registered), or the most registrations reached."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "409":
+                    description: "The location is already registered at run time, or another registration of it was made at the same time."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+              - DefaultCognitoAuthorizer: []
+    /buckets/{bucketId}:
+        get:
+            summary: "Get one bucket registration and its latest validation."
+            description: "Deployed only when app.assetBuckets.runtimeRegistration.enabled is true. Needs GET on the registration's `bucket` object. A registration that does not exist and one the caller may not read get the same 404."
+            responses:
+                "200":
+                    description: "OK"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/bucketDetail"
+                "403":
+                    description: "Not authorized."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Bucket not found."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+              - DefaultCognitoAuthorizer: []
+        put:
+            summary: "Enable, disable or change a bucket registered at run time."
+            description: "Needs GET and PUT on the registration's `bucket` object. status active needs a validation that passed for the registration's current settings within the last 24 hours and is still the latest run (on every row of the location; a run started meanwhile answers 409); active and disabled switch both ways, and pending moves only to active. A new bucketKmsKeyArn sets the registration back to pending. A new defaultSyncDatabaseId needs GET on that database and an asset create there. bucketName, baseAssetsPrefix, bucketRegion and assetLayout never change. A registration of the deployment configuration answers 400. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/updateBucketRequest"
+            responses:
+                "200":
+                    description: "OK"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/updateBucketResponse"
+                "400":
+                    description: "Invalid request, an unchangeable field, a KMS key or fallback database the deployment does not allow, or a registration of the deployment configuration."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Bucket not found."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "409":
+                    description: "Not validated for its current settings, a state change that is not allowed, a disconnected registration, or a change made at the same time."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+              - DefaultCognitoAuthorizer: []
+        delete:
+            summary: "Delete a bucket registered at run time."
+            description: "Needs GET and DELETE on the registration's `bucket` object, and status pending or disabled. A registration that was never active is removed (action removed). One that was active is disconnected (action disconnected): its row stays, so its databases and assets still resolve and answer 409 for file actions; its bucketId comes back when the same bucket and prefix are registered again or added to the deployment configuration. Nothing in S3 changes. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
+            responses:
+                "200":
+                    description: "OK"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/deleteBucketResponse"
+                "400":
+                    description: "A registration of the deployment configuration."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Bucket not found."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "409":
+                    description: "The registration is active (disable it first), already disconnected, or changed at the same time."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+              - DefaultCognitoAuthorizer: []
+        parameters:
+            - name: bucketId
+              in: path
+              required: true
+              description: "The registration id (a UUID). An id that is not a UUID answers 404."
+              schema:
+                  type: string
+                  format: uuid
+    /buckets/{bucketId}/validate:
+        post:
+            summary: "Request a validation run of a bucket registered at run time."
+            description: "Needs GET and PUT on the registration's `bucket` object. Starts a validation run of the registration's current settings (asynchronous, up to about two minutes) and answers 202 with its runId; GET /buckets/{bucketId} shows the run's state, startedAt, finishedAt and checks. The checks, in order: ownerAndRegion, versioning, encryption, notPublic, layout, probeReadWrite, prefixScope, canaryDenied (the canary role is refused a read of the test object and a write beside it), events, cors, location, accessLogging and bucketPolicy (both advisory: warn does not fail the run; bucketPolicy compares the bucket policy with GET /buckets/{bucketId}/accessPolicy). cors is warn, not pass, when only a rule that allows every origin (*) admits the web app. A second request while a run started in the last 15 minutes is running answers 409; a newer run replaces an older one. A run that could not be started is failed at once with the one check start. Enabling needs a passed run of the current settings that finished in the last 24 hours. A location stored as more than one row (a row with duplicateOfBucketId) is one registration: the route acts on every row of it, whichever of its bucketIds names it, in one transaction. Every row must be in one state (otherwise 409), the caller needs the method on every row's `bucket` object (otherwise 403), and a location of more than 100 rows answers 409."
+            responses:
+                "202":
+                    description: "Accepted"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/validateBucketResponse"
+                "400":
+                    description: "A registration of the deployment configuration."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Bucket not found."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "409":
+                    description: "A validation is running, the registration is disconnected, or it changed at the same time."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+              - DefaultCognitoAuthorizer: []
+        parameters:
+            - name: bucketId
+              in: path
+              required: true
+              description: "The registration id (a UUID). An id that is not a UUID answers 404."
+              schema:
+                  type: string
+                  format: uuid
+    /buckets/{bucketId}/accessPolicy:
+        get:
+            summary: "The bucket policy, key-policy statements, EventBridge step and CORS rule a run-time registration needs."
+            description: "Available when run-time registration is on. Needs GET and PUT on the registration's `bucket` object (a setup artefact, like the other setup routes). Answers the statements the bucket's administrator applies so the deployment's tagged roles reach the registration: the bucket policy (every Sid starts with Vams and carries a short hash of the location, so registrations merge into one policy), the key-policy statements for a registration with bucketKmsKeyArn, the Amazon EventBridge step (which keeps the bucket's existing notification entries) and the CORS rule for the deployment's web origin. The read is audited as bucketAccessPolicyGet. The answer of POST /buckets/register carries the same object as accessPolicy."
+            responses:
+                "200":
+                    description: "The generated access"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/bucketAccessPolicy"
+                "400":
+                    description: "A registration of the deployment configuration (its access comes from the deployment)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "403":
+                    description: "Not authorized: the route, or PUT on the registration's `bucket` object."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: "Bucket not found: no such registration, or the caller may not read it (the same answer)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "500":
+                    description: "Error processing request, also when a deployment value cannot go into a policy."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+            security:
+              - DefaultCognitoAuthorizer: []
+        parameters:
+            - name: bucketId
+              in: path
+              required: true
+              description: "The registration id (a UUID). An id that is not a UUID answers 404."
+              schema:
+                  type: string
+                  format: uuid
     /database/{databaseId}/assets:
         get:
             summary: "List all assets in a database."
@@ -19825,13 +20111,17 @@ components:
                 source:
                     type: string
                     enum: [static, runtime]
-                    description: "Where the configuration comes from: static (the deployment configuration). runtime is reserved for buckets registered at run time."
+                    description: "Where the configuration comes from: static (the deployment configuration) or runtime (registered at run time through POST /buckets/register)."
                     default: static
                 status:
                     type: string
                     enum: [active, disconnected, pending, disabled]
-                    description: "The state of the configuration. The default listing holds active configurations only, so the value is active. With showDisconnected=true the configurations that left the deployment's configuration are listed too, with status disconnected (stored as retired). Buckets registered at run time that are pending or disabled are never listed."
+                    description: "The state of the configuration. The default listing holds active configurations only, so the value is active. With showDisconnected=true the configurations that left the deployment's configuration (or a run-time registration that was deleted) are listed too, with status disconnected (stored as retired). With showInactive=true buckets registered at run time that are pending or disabled are listed too."
                     default: active
+                duplicateOfBucketId:
+                    type: string
+                    nullable: true
+                    description: "Set on a second row of the same bucket and prefix (an earlier release stored one when only the prefix's spelling changed): the bucketId of the row it duplicates. Both ids are one location, and a change through either applies to every row of it. Null otherwise."
                 assetLayout:
                     type: string
                     enum: ["{assetId}", "{databaseId}/{assetId}"]
@@ -19845,11 +20135,297 @@ components:
                     type: boolean
                     description: "Whether, with the {databaseId}/{assetId} layout, a direct write under a folder named after a database that does not exist creates that database. Always false on a registration whose layout is {assetId}."
                     default: false
+                defaultSyncDatabaseId:
+                    type: string
+                    nullable: true
+                    description: "The database bucket sync puts a direct write in when the folder names none it can use."
+                tagSyncedObjects:
+                    type: boolean
+                    description: "Whether bucket sync tags the file versions it syncs with VAMS:databaseId and VAMS:assetId."
+                    default: true
+                bucketKmsKeyArn:
+                    type: string
+                    nullable: true
+                    description: "The customer managed KMS key the bucket encrypts with, as the registration records it; a validation run checks the bucket's default encryption against it. Null when the registration records none (SSE-S3)."
+                description:
+                    type: string
+                    nullable: true
+                    description: "The text given when the bucket was registered at run time."
+                registeredAt:
+                    type: string
+                    nullable: true
+                    description: "When the bucket was last registered at run time (ISO 8601)."
+                activatedAt:
+                    type: string
+                    nullable: true
+                    description: "When a run-time registration was first enabled."
+                adoptedAt:
+                    type: string
+                    nullable: true
+                    description: "When the deployment configuration took over a run-time registration."
+                retiredAt:
+                    type: string
+                    nullable: true
+                    description: "When the registration was disconnected."
+                transitions:
+                    type: array
+                    maxItems: 10
+                    description: "The latest changes of the registration's kind or state, newest first."
+                    items:
+                        $ref: "#/components/schemas/bucketTransition"
+                deleteAction:
+                    type: string
+                    nullable: true
+                    enum: [remove, disconnect, null]
+                    description: "What DELETE /buckets/{bucketId} does to a run-time registration: remove (it was never active, so its rows are deleted) or disconnect (it was active, or a configuration registration brought back, so its rows stay). Null for a configuration row and a disconnected one, which the route refuses. Advisory: the DELETE response's action says what was done."
+                permissions:
+                    type: object
+                    nullable: true
+                    description: "Advisory, for a client that shows only the controls the API would accept: your role's allowed actions on the registration, decided on the server by the run-time routes' own `bucket` checks (update, validate and accessPolicy: PUT, delete: DELETE). Deny by default: all false on a configuration row and when run-time registration is off. Answered by GET /buckets and the /buckets/{bucketId} routes; each route still decides its own call, on every row of the location and on the registration's state."
+                    properties:
+                        update:
+                            type: boolean
+                        validate:
+                            type: boolean
+                        accessPolicy:
+                            type: boolean
+                        delete:
+                            type: boolean
             required:
                 - bucketId
                 - bucketName
                 - baseAssetsPrefix
                 - isDefault
+        bucketTransition:
+            type: object
+            properties:
+                at:
+                    type: string
+                    description: "When (ISO 8601)."
+                from:
+                    type: string
+                    description: "The state before, as <source>:<status> (for example static:disconnected), or none for a new registration."
+                to:
+                    type: string
+                    description: "The state after, as <source>:<status> (for example runtime:pending)."
+                by:
+                    type: string
+                    description: "deployment, or the id of the user who made the change."
+        bucketValidation:
+            type: object
+            properties:
+                runId:
+                    type: string
+                state:
+                    type: string
+                    enum: [running, passed, failed]
+                startedAt:
+                    type: string
+                    nullable: true
+                finishedAt:
+                    type: string
+                    nullable: true
+                current:
+                    type: boolean
+                    description: "false when the registration's settings changed after the run, so the run no longer enables it."
+                checks:
+                    type: array
+                    description: "The checks of the run in the order they ran, each with a fixed reason. A run that stopped on an error has the one check run; a run that could not be started the one check start."
+                    items:
+                        type: object
+                        properties:
+                            check:
+                                type: string
+                                enum: [ownerAndRegion, versioning, encryption, notPublic, layout, probeReadWrite, prefixScope, canaryDenied, events, cors, location, accessLogging, run, start]
+                            result:
+                                type: string
+                                enum: [pass, fail, warn]
+                            reason:
+                                type: string
+                                nullable: true
+        bucketDetail:
+            allOf:
+                - $ref: "#/components/schemas/bucket"
+                - type: object
+                  properties:
+                      validation:
+                          nullable: true
+                          allOf:
+                              - $ref: "#/components/schemas/bucketValidation"
+        registerBucketRequest:
+            type: object
+            properties:
+                bucketName:
+                    type: string
+                    pattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+                    description: "A bucket of the deployment account: 3-63 lower-case letters, digits and hyphens, no dots. Names with an S3-reserved prefix or suffix, and buckets VAMS keeps other data in, are refused."
+                baseAssetsPrefix:
+                    type: string
+                    maxLength: 256
+                    default: "/"
+                    description: "The prefix VAMS uses in the bucket; / registers the bucket root. Letters, digits and / ! - _ . ' ( ) only, no empty, '.' or '..' folder, and not a folder name VAMS reserves. Stored in one canonical form: no leading /, one trailing /."
+                bucketRegion:
+                    type: string
+                    description: "The bucket's Region: the deployment Region, or one listed in app.assetBuckets.runtimeRegistration.regions."
+                defaultSyncDatabaseId:
+                    $ref: '#/components/schemas/id_regex'
+                bucketKmsKeyArn:
+                    type: string
+                    nullable: true
+                    description: "The customer managed KMS key the bucket encrypts with: a key of the deployment account in the bucket's Region."
+                assetLayout:
+                    type: string
+                    enum: ["{assetId}", "{databaseId}/{assetId}"]
+                    nullable: true
+                    description: "The folder layout of new assets. Unset gives {databaseId}/{assetId} for a new registration; a registration that comes back keeps its stored layout."
+                autoCreateAssets:
+                    type: boolean
+                    default: true
+                autoCreateDatabases:
+                    type: boolean
+                    default: false
+                    description: "Only with the {databaseId}/{assetId} layout."
+                tagSyncedObjects:
+                    type: boolean
+                    default: true
+                description:
+                    type: string
+                    maxLength: 256
+            required:
+                - bucketName
+                - bucketRegion
+                - defaultSyncDatabaseId
+        registerBucketResponse:
+            type: object
+            properties:
+                message:
+                    type: string
+                revived:
+                    type: boolean
+                bucket:
+                    $ref: "#/components/schemas/bucketDetail"
+                nextSteps:
+                    type: array
+                    items:
+                        type: string
+                accessPolicy:
+                    description: "The generated access (as GET /buckets/{bucketId}/accessPolicy answers it); null when it cannot be generated, and nextSteps names that route."
+                    nullable: true
+                    allOf:
+                        - $ref: "#/components/schemas/bucketAccessPolicy"
+        bucketAccessPolicy:
+            type: object
+            properties:
+                bucketId:
+                    type: string
+                bucketName:
+                    type: string
+                baseAssetsPrefix:
+                    type: string
+                    description: "The canonical prefix ('/' for the bucket root)."
+                bucketRegion:
+                    type: string
+                statementIdPrefix:
+                    type: string
+                    description: "Vams: every generated statement id starts with it."
+                bucketPolicy:
+                    type: object
+                    description: "A bucket policy document of the generated statements."
+                bucketPolicyStatementIds:
+                    type: array
+                    items:
+                        type: string
+                bucketPolicySizeBytes:
+                    type: integer
+                bucketPolicySizeLimitBytes:
+                    type: integer
+                    description: "20480, the Amazon S3 bucket policy limit."
+                bucketPolicyFits:
+                    type: boolean
+                bucketPolicySteps:
+                    type: array
+                    items:
+                        type: string
+                keyPolicyStatements:
+                    type: array
+                    description: "For a registration with bucketKmsKeyArn: kms:Decrypt for the read tag and kms:GenerateDataKey* for the write tag, with kms:CallerAccount and kms:ViaService; empty without a key. They name no bucket or prefix, so every registration of the deployment on the key gets the same two statements with the same Sids (VamsKeyRead and VamsKeyWrite with a short hash of the deployment, key and Region)."
+                    items:
+                        type: object
+                keyPolicySteps:
+                    type: array
+                    items:
+                        type: string
+                eventBridge:
+                    type: object
+                    properties:
+                        notificationConfigurationEntry:
+                            type: object
+                        steps:
+                            type: array
+                            items:
+                                type: string
+                cors:
+                    type: object
+                    properties:
+                        corsRule:
+                            type: object
+                            nullable: true
+                            description: "The rule for the deployment's web origin (GET, PUT, HEAD); null for a deployment with no web app."
+                        steps:
+                            type: array
+                            items:
+                                type: string
+                notes:
+                    type: array
+                    items:
+                        type: string
+        updateBucketRequest:
+            type: object
+            description: "At least one changeable field. bucketName, baseAssetsPrefix, bucketRegion and assetLayout are accepted only with their stored value."
+            properties:
+                status:
+                    type: string
+                    enum: [active, disabled]
+                defaultSyncDatabaseId:
+                    $ref: '#/components/schemas/id_regex'
+                autoCreateAssets:
+                    type: boolean
+                autoCreateDatabases:
+                    type: boolean
+                tagSyncedObjects:
+                    type: boolean
+                description:
+                    type: string
+                    maxLength: 256
+                bucketKmsKeyArn:
+                    type: string
+                    description: "A new key sets the registration back to pending; an empty string removes the key."
+        updateBucketResponse:
+            type: object
+            properties:
+                message:
+                    type: string
+                bucket:
+                    $ref: "#/components/schemas/bucketDetail"
+        deleteBucketResponse:
+            type: object
+            properties:
+                message:
+                    type: string
+                bucketId:
+                    type: string
+                action:
+                    type: string
+                    enum: [removed, disconnected]
+        validateBucketResponse:
+            type: object
+            properties:
+                message:
+                    type: string
+                bucketId:
+                    type: string
+                runId:
+                    type: string
         getBucketsResponse:
             type: object
             properties:

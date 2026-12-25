@@ -822,6 +822,17 @@ export function s3taIpRangeRuleApplies(
 /** Region-name shape accepted for bucketRegion (config.ts: `AWS_REGION_NAME_PATTERN`, copied verbatim). */
 const AWS_REGION_NAME_PATTERN = /^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$/;
 
+/** config.ts getConfig(): the Regions of app.assetBuckets.runtimeRegistration.regions other than the
+ * deployment Region, with run-time registration on (#1735). */
+function runtimeBucketOtherRegions(cfg: ConfigShape): string[] {
+    if (g(cfg, "app.assetBuckets.runtimeRegistration.enabled") !== true) return [];
+    const regions = g(cfg, "app.assetBuckets.runtimeRegistration.regions");
+    const region = g(cfg, "env.region");
+    return Array.isArray(regions)
+        ? regions.filter((r) => typeof r === "string" && String(r) !== String(region))
+        : [];
+}
+
 /**
  * External asset bucket entries whose bucketRegion is set and differs from env.region (config.ts:
  * `crossRegionExternalBuckets`). Empty when the deployment Region is unset, since "cross-Region" is
@@ -1279,6 +1290,96 @@ const AUDIT_SEARCH_RULES: Rule[] = [
     },
 ];
 
+// config.ts validateRuntimeBucketRegistration (app.assetBuckets.runtimeRegistration, #1735).
+const RUNTIME_BUCKETS_PATH = "app.assetBuckets.runtimeRegistration";
+
+function runtimeBucketRegions(c: ConfigShape): unknown {
+    return g(c, `${RUNTIME_BUCKETS_PATH}.regions`);
+}
+
+function runtimeBucketRegionList(c: ConfigShape): string[] {
+    const regions = runtimeBucketRegions(c);
+    return Array.isArray(regions) ? regions.filter((r): r is string => typeof r === "string") : [];
+}
+
+const RUNTIME_BUCKET_RULES: Rule[] = [
+    {
+        id: "runtime-buckets-enabled-boolean",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.enabled`],
+        appliesWhen: (c) => {
+            const value = g(c, `${RUNTIME_BUCKETS_PATH}.enabled`);
+            return value !== undefined && value !== null && typeof value !== "boolean";
+        },
+        message: `${RUNTIME_BUCKETS_PATH}.enabled must be a boolean (true or false, not a string).`,
+    },
+    {
+        id: "runtime-buckets-max-in-range",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.maxBuckets`],
+        appliesWhen: (c) => outOfRange(g(c, `${RUNTIME_BUCKETS_PATH}.maxBuckets`), 1, 250),
+        message: `${RUNTIME_BUCKETS_PATH}.maxBuckets must be an integer from 1 to 250. Leave it out for the default (25).`,
+    },
+    {
+        id: "runtime-buckets-regions-list",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.regions`],
+        appliesWhen: (c) => {
+            const regions = runtimeBucketRegions(c);
+            if (regions === undefined || regions === null) return false;
+            return !Array.isArray(regions) || regions.some((r) => typeof r !== "string");
+        },
+        message: `${RUNTIME_BUCKETS_PATH}.regions must be a list of AWS Region names, for example ["us-west-2"].`,
+    },
+    {
+        id: "runtime-buckets-regions-valid",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.regions`],
+        appliesWhen: (c) => {
+            const regions = runtimeBucketRegionList(c);
+            const region = g(c, "env.region");
+            const deploymentPartition = isUnset(region)
+                ? undefined
+                : partitionForRegionName(region);
+            return regions.some(
+                (entry, index) =>
+                    !AWS_REGION_NAME_PATTERN.test(entry) ||
+                    regions.indexOf(entry) !== index ||
+                    entry === region ||
+                    (deploymentPartition !== undefined &&
+                        partitionForRegionName(entry) !== deploymentPartition)
+            );
+        },
+        message: `Each ${RUNTIME_BUCKETS_PATH}.regions entry must be a Region name of the deployment's partition, listed once, and not the deployment Region (which is always allowed).`,
+    },
+    {
+        id: "runtime-buckets-regions-restricted-partition",
+        severity: "error",
+        fieldPaths: [`${RUNTIME_BUCKETS_PATH}.regions`, "env.region"],
+        appliesWhen: (c) => {
+            const partition = partitionForRegionName(g(c, "env.region"));
+            return (
+                (partition === "aws-us-gov" || partition === "aws-eusc") &&
+                runtimeBucketRegionList(c).length > 0
+            );
+        },
+        message: `${RUNTIME_BUCKETS_PATH}.regions must be empty in AWS GovCloud (US) and the AWS European Sovereign Cloud. Buckets registered at run time stay in the deployment Region there until other Regions are validated.`,
+    },
+    {
+        id: "runtime-buckets-custom-roles-need-tags",
+        severity: "warning",
+        fieldPaths: [
+            `${RUNTIME_BUCKETS_PATH}.enabled`,
+            "app.iamRoleConfig.useCustomVamsStackRoles",
+        ],
+        appliesWhen: (c) =>
+            g(c, `${RUNTIME_BUCKETS_PATH}.enabled`) === true &&
+            g(c, "app.iamRoleConfig.useCustomVamsStackRoles") === true,
+        message:
+            "Pre-created VAMS roles must carry vams:stackname and the access tags vams:assetBucketsRead and vams:assetBucketsWrite that the synth lists for each role in cdk.out/vams-iam-role-bundle.json, or they cannot reach buckets registered at run time; vams-iam-roles plan and apply set them. Check a role with: aws iam list-role-tags --role-name <role name>. See the external bucket guide.",
+    },
+];
+
 const CORE_RULES: Rule[] = [
     // ----- Restricted-partition flag agreement
     // (config.ts: "app.govCloud.enabled is the restricted-partition switch") -----
@@ -1457,6 +1558,7 @@ const CORE_RULES: Rule[] = [
             "app.auditLogging.recordReads must be true or false (a JSON boolean). Leave it out to record reads.",
     },
     ...AUDIT_SEARCH_RULES,
+    ...RUNTIME_BUCKET_RULES,
     {
         id: "audit-search-enabled-boolean",
         severity: "error",
@@ -2598,6 +2700,7 @@ const CORE_RULES: Rule[] = [
         id: "cross-region-bucket-isolated-lambdas-no-endpoint",
         severity: "warning",
         fieldPaths: [
+            "app.assetBuckets.runtimeRegistration.regions",
             "app.useGlobalVpc.useForAllLambdas",
             "app.useGlobalVpc.addCrossRegionS3Endpoints",
             "app.openSearch.useProvisioned.enabled",
@@ -2609,9 +2712,9 @@ const CORE_RULES: Rule[] = [
             !!g(c, "app.useGlobalVpc.enabled") &&
             searchLambdasInVpc(c) &&
             g(c, "app.useGlobalVpc.addCrossRegionS3Endpoints") === false &&
-            crossRegionExternalBuckets(c).length > 0,
+            (crossRegionExternalBuckets(c).length > 0 || runtimeBucketOtherRegions(c).length > 0),
         message:
-            "Lambdas that read asset buckets run in the VPC and app.useGlobalVpc.addCrossRegionS3Endpoints is false, but an external asset bucket is configured outside the deployment Region. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so indexing and search of that bucket fail (and with app.useGlobalVpc.useForAllLambdas, its uploads and downloads too) unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in that Region. To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app.useGlobalVpc.addCrossRegionS3Endpoints can instead be turned on, which creates that path. If records from that bucket have already failed, redrive the file indexer and vector indexer dead-letter queues to their source queues after the path exists; records that used all their retries do not recover on their own.",
+            "Lambdas that read asset buckets run in the VPC and app.useGlobalVpc.addCrossRegionS3Endpoints is false, but an external asset bucket is configured outside the deployment Region, or app.assetBuckets.runtimeRegistration.regions lets a bucket be registered at run time in another Region. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so indexing and search of that bucket fail (and with app.useGlobalVpc.useForAllLambdas, its uploads and downloads too) unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in that Region. To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app.useGlobalVpc.addCrossRegionS3Endpoints can instead be turned on, which creates that path. If records from that bucket have already failed, redrive the file indexer and vector indexer dead-letter queues to their source queues after the path exists; records that used all their retries do not recover on their own.",
     },
     {
         id: "externalbucket-account-id-format",

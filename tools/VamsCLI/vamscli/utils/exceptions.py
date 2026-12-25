@@ -241,6 +241,55 @@ class BucketNotFoundError(DatabaseError):
     pass
 
 
+# Asset bucket registration (the `bucket` commands: /buckets/register and /buckets/{bucketId})
+class BucketRegistrationError(BusinessLogicError):
+    """Base class for asset bucket registration errors."""
+    pass
+
+
+class BucketRegistrationNotFoundError(BucketRegistrationError):
+    """Raised on the API's 404 `Bucket not found`: no such registration, or the caller's role may not
+    read it (the API gives the same answer for both)."""
+    pass
+
+
+class InvalidBucketRegistrationError(BucketRegistrationError):
+    """Raised on a 400: an invalid field, a location of the deployment configuration, an overlapping
+    prefix, a Region, KMS key or fallback database that is not allowed, or the most registrations
+    reached. The API's fixed reason is the message."""
+    pass
+
+
+class BucketRegistrationConflictError(BucketRegistrationError):
+    """Raised on a 409: already registered, not validated for its current settings, a state change that
+    is not allowed (deleting an active registration), a validation run already running, a disconnected
+    registration, or a change made at the same time."""
+    pass
+
+
+class BucketValidationFailedError(BucketRegistrationError):
+    """Raised when `bucket validate --wait` sees the run end `failed`.
+
+    `json_fields` carries the bucketId, runId, state and the checks of the run."""
+
+    def __init__(self, message: str, bucket_id: str = None, validation: dict = None):
+        super().__init__(message)
+        validation = validation or {}
+        self.json_fields = {"bucketId": bucket_id, **{
+            key: validation[key] for key in ("runId", "state", "checks") if validation.get(key) is not None}}
+
+
+class BucketValidationTimeoutError(BucketRegistrationError):
+    """Raised when `bucket validate --wait` gives up before the run ends. The run keeps going.
+
+    `json_fields` carries the bucketId, runId and the last state read."""
+
+    def __init__(self, message: str, bucket_id: str = None, run_id: str = None, state: str = None):
+        super().__init__(message)
+        self.json_fields = {key: value for key, value in (
+            ("bucketId", bucket_id), ("runId", run_id), ("state", state)) if value is not None}
+
+
 # File-related business logic exceptions
 class FileError(BusinessLogicError):
     """Base class for file-related errors."""

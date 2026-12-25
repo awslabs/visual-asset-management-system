@@ -30,6 +30,7 @@ import {
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
     addRoleDefaultPolicySuppressionsByPath,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import {
     buildConstructPipelineFunction,
@@ -250,6 +251,7 @@ export class ZipArchiveConstruct extends Construct {
 
         // Cross-account external asset buckets encrypted with their own keys (no-op without them).
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         // CodeBuild-based container build (when useCodeBuild is true), as the coordinate transform does.
         let codeBuildConstruct: ZipArchiveCodeBuildConstruct | undefined;

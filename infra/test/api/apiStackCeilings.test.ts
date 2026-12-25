@@ -256,6 +256,43 @@ describe("API stack split — the ceilings the rationale names", () => {
         expect(restApiPathNodes(synth())).toBeLessThan(APIGW_RESOURCES_PER_REST_API);
     });
 
+    test("with run-time bucket registration on, the REST API path tree is within the quota", () => {
+        const s = synthTemplate("commercial", {
+            mutate: (c: any) => {
+                c.app.assetBuckets.runtimeRegistration = {
+                    enabled: true,
+                    regions: [],
+                    maxBuckets: 25,
+                };
+            },
+            mutateKey: "ceilings-runtime-buckets-on",
+        });
+        expect(restApiPaths(s)).toContain("/buckets/{bucketId}/validate");
+        expect(restApiPaths(s)).toContain("/buckets/{bucketId}/accessPolicy");
+        expect(restApiPathNodes(s)).toBeLessThan(APIGW_RESOURCES_PER_REST_API);
+    });
+
+    test.each(WORST_CASE_CELLS)(
+        "$name with run-time bucket registration on: ApiBuilder3 is under the template body budget",
+        (cell) => {
+            const s = synthTemplate(cell.template, {
+                mutate: (c: any) => {
+                    cell.mutate(c);
+                    c.app.assetBuckets.runtimeRegistration = {
+                        enabled: true,
+                        regions: [],
+                        maxBuckets: 25,
+                    };
+                },
+                mutateKey: `${cell.name}-runtime-buckets-deployed-metadata`,
+                context: DEPLOYED_METADATA_CONTEXT,
+            });
+            expect(templateBytes(s, nestedTemplateKeyFor(s, "ApiBuilder3"))).toBeLessThan(
+                API_TEMPLATE_BODY_BUDGET
+            );
+        }
+    );
+
     test("one REST API materializes the routes of both API stacks", () => {
         // Grounds the documented claim that splitting the CDK stacks does NOT relieve the API
         // Gateway quota: the path tree is built from what both stacks register into one
@@ -586,6 +623,36 @@ describe("nested-stack CloudFormation Outputs ceiling", () => {
             over.map((c) => `${c.name}: ${c.outputs} Outputs (threshold ${OUTPUTS_THRESHOLD})`)
         ).toEqual([]);
     });
+
+    test.each(WORST_CASE_CELLS)(
+        "$name with run-time bucket registration on: no nested template is within 30 Outputs of the limit",
+        (cell) => {
+            // The run-time ingest (#1735) adds storage Outputs that only exist with the switch on (the
+            // rules reconcile's ARN for the bucket service, the run-time created queue's URL for
+            // createAsset). Same synth as the ApiBuilder3 budget test above.
+            const s = synthTemplate(cell.template, {
+                mutate: (c: any) => {
+                    cell.mutate(c);
+                    c.app.assetBuckets.runtimeRegistration = {
+                        enabled: true,
+                        regions: [],
+                        maxBuckets: 25,
+                    };
+                },
+                mutateKey: `${cell.name}-runtime-buckets-deployed-metadata`,
+                context: DEPLOYED_METADATA_CONTEXT,
+            });
+            const over = Object.entries(s.templates)
+                .map(([name, template]) => ({
+                    name,
+                    outputs: Object.keys((template as { Outputs?: object }).Outputs ?? {}).length,
+                }))
+                .filter((c) => c.outputs > OUTPUTS_THRESHOLD);
+            expect(
+                over.map((c) => `${c.name}: ${c.outputs} Outputs (threshold ${OUTPUTS_THRESHOLD})`)
+            ).toEqual([]);
+        }
+    );
 
     test("the storage stack is the one that governs this ceiling", () => {
         // Recorded so a future reader knows where the headroom actually is: if some other stack ever

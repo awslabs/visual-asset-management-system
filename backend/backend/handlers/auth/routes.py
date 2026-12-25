@@ -79,7 +79,9 @@ AUDIT_EVENT_OVERHEAD_BYTES = 26
 
 # The endpoints whose bulk checks _DenialAuditBatch records. Each denial record carries its
 # endpoint as a fixed '[probe: ...]' segment straight after the record prefix; the server sets
-# it and no request field can set or clear it.
+# it and no request field can set or clear it. Handlers outside this module name their own:
+# handlers/audit/auditLogService.py (PROBE_ENDPOINT_LOG_GROUPS, PROBE_ENDPOINT_START) and
+# common/bucketRegistrations.py (PROBE_ENDPOINT_BUCKETS and the other bucket answers).
 PROBE_ENDPOINT_WEB_ROUTES = "POST /auth/routes"
 PROBE_ENDPOINT_ALLOWED_API_ROUTES = "GET /auth/routes/api/allowed"
 

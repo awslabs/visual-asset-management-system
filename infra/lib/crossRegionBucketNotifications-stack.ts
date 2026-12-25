@@ -4,6 +4,7 @@
  */
 
 import * as cdk from "aws-cdk-lib";
+import * as events from "aws-cdk-lib/aws-events";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as s3 from "aws-cdk-lib/aws-s3";
@@ -22,6 +23,13 @@ import {
     crossRegionTopicKey,
     normalizeAssetBucketPrefix,
 } from "./helper/s3AssetBuckets";
+import {
+    RuntimeBucketRuleKind,
+    runtimeBucketOtherRegions,
+    runtimeBucketRuleArn,
+    runtimeBucketRuleNames,
+    runtimeBucketSentinelPattern,
+} from "./helper/runtimeBucketRules";
 
 export interface CrossRegionBucketNotificationsStackProps {
     env: cdk.Environment;
@@ -31,8 +39,21 @@ export interface CrossRegionBucketNotificationsStackProps {
     config: Config.Config;
     /** The Region every bucket entry in this stack lives in (the stack's own Region). */
     bucketRegion: string;
-    /** The external bucket entries configured in bucketRegion. */
+    /** The external bucket entries configured in bucketRegion (none when the stack holds only the
+     * run-time ingest rules). */
     bucketEntries: Config.ConfigPublicAssetS3Buckets[];
+    /** Whether bucketRegion is one of app.assetBuckets.runtimeRegistration.regions (switch on): the stack
+     * then holds that Region's run-time ingest rules (buildRuntimeBucketRules). */
+    runtimeBucketRules?: boolean;
+}
+
+/** An EventBridge rule target for the deployment Region's default event bus, sent through `role`. */
+class DeploymentBusTarget implements events.IRuleTarget {
+    constructor(private readonly busArn: string, private readonly role: iam.IRole) {}
+
+    bind(): events.RuleTargetConfig {
+        return { arn: this.busArn, role: this.role };
+    }
 }
 
 /**
@@ -70,9 +91,12 @@ export class CrossRegionBucketNotificationsStack extends cdk.Stack {
         const bucketRegion = props.bucketRegion;
 
         /**
-         * Regional topic encryption key
+         * Regional topic encryption key: only for a Region with external bucket topics. A stack that holds
+         * only the run-time ingest rules has no topic, so it gets no key (a retained key would be left
+         * behind for nothing).
          */
-        this.topicsKmsKey = this.resolveTopicsKmsKey(config, bucketRegion);
+        const hasTopics = props.bucketEntries.length > 0;
+        this.topicsKmsKey = hasTopics ? this.resolveTopicsKmsKey(config, bucketRegion) : undefined;
 
         /**
          * Buckets, topics and notifications
@@ -188,7 +212,7 @@ export class CrossRegionBucketNotificationsStack extends cdk.Stack {
         /**
          * Nag suppressions
          */
-        if (!this.topicsKmsKey) {
+        if (hasTopics && !this.topicsKmsKey) {
             NagSuppressions.addResourceSuppressions(
                 this,
                 [
@@ -229,7 +253,71 @@ export class CrossRegionBucketNotificationsStack extends cdk.Stack {
         });
         suppressCdkNagLambdaFrameworkResources(this);
 
+        // Built after the suppressions above, which describe the bucket-notification resources only and
+        // must not land on the run-time ingest rules or their forwarding role.
+        if (props.runtimeBucketRules) {
+            this.buildRuntimeBucketRules(config);
+        }
+
         cdk.Tags.of(this).add("vams:stackname", props.stackName);
+    }
+
+    /**
+     * The run-time ingest rules of this Region (#1735, inventory B8 option a): the rule pairs on this
+     * Region's default bus, created with the sentinel pattern (the rules reconcile in the deployment Region
+     * writes the bucket names), each sending its events to the deployment Region's default event bus. There
+     * the deployment Region's rules, which also list this Region's buckets, send them to the run-time
+     * queues. The forwarding role trusts only the EventBridge service acting for these rules of this
+     * account (aws:SourceAccount, aws:SourceArn) and may only put events on that one bus.
+     */
+    private buildRuntimeBucketRules(config: Config.Config): void {
+        const busArn = this.formatArn({
+            service: "events",
+            region: config.env.region,
+            resource: "event-bus",
+            resourceName: "default",
+            arnFormat: cdk.ArnFormat.SLASH_RESOURCE_NAME,
+        });
+        const kinds: RuntimeBucketRuleKind[] = ["created", "deleted"];
+        const ruleNames = kinds.flatMap((kind) =>
+            runtimeBucketRuleNames(config, kind).map((name) => ({ kind, name }))
+        );
+        const role = new iam.Role(this, "RuntimeBucketEventsForwardRole", {
+            description:
+                "VAMS: forwards the Amazon S3 events of buckets registered at run time in this Region to the deployment Region's default event bus",
+            assumedBy: new iam.PrincipalWithConditions(Service("EVENTS").Principal, {
+                StringEquals: { "aws:SourceAccount": this.account },
+                ArnEquals: {
+                    "aws:SourceArn": ruleNames.map(({ name }) =>
+                        runtimeBucketRuleArn(this, this.region, name)
+                    ),
+                },
+            }),
+        });
+        role.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                actions: ["events:PutEvents"],
+                resources: [busArn],
+            })
+        );
+        const target = new DeploymentBusTarget(busArn, role);
+        const indexes: Record<RuntimeBucketRuleKind, number> = { created: 0, deleted: 0 };
+        for (const { kind, name } of ruleNames) {
+            const index = indexes[kind]++;
+            new events.Rule(
+                this,
+                `RuntimeBucket${kind === "created" ? "Created" : "Deleted"}Rule${index}`,
+                {
+                    ruleName: name,
+                    description:
+                        `VAMS: Amazon S3 object-${kind} events of buckets registered at run time ` +
+                        `(pair ${index}), sent to the deployment Region. The bucket list is written by ` +
+                        "the VAMS rules reconcile function.",
+                    eventPattern: runtimeBucketSentinelPattern(kind),
+                    targets: [target],
+                }
+            );
+        }
     }
 
     private resolveTopicsKmsKey(config: Config.Config, bucketRegion: string): kms.IKey | undefined {
@@ -291,9 +379,17 @@ export function buildCrossRegionBucketNotificationStacks(
 ): { stacks: CrossRegionBucketNotificationsStack[]; topics: CrossRegionBucketTopics } {
     const stacks: CrossRegionBucketNotificationsStack[] = [];
     const topics: CrossRegionBucketTopics = {};
-    const regions = Config.crossRegionExternalBucketRegions(
-        config.app.assetBuckets.externalAssetBuckets,
-        config.env.region
+    // The Regions of the cross-Region external buckets, then the run-time registration Regions that hold
+    // none (switch on): one stack per Region, so a Region with both keeps its stack and gains the rules.
+    const runtimeRegions = runtimeBucketOtherRegions(config);
+    const regions = Array.from(
+        new Set([
+            ...Config.crossRegionExternalBucketRegions(
+                config.app.assetBuckets.externalAssetBuckets,
+                config.env.region
+            ),
+            ...runtimeRegions,
+        ])
     );
     for (const bucketRegion of regions) {
         const stackName = `${config.name}-xregion-${config.app.baseStackName}-${bucketRegion}`;
@@ -308,6 +404,7 @@ export function buildCrossRegionBucketNotificationStacks(
                 config.app.assetBuckets.externalAssetBuckets,
                 config.env.region
             ).filter((bucketConfig) => bucketConfig.bucketRegion == bucketRegion),
+            runtimeBucketRules: runtimeRegions.includes(bucketRegion),
         });
         if (config.app.govCloud.enabled) {
             // The NIST 800-53 R5 check pack, under the same restricted-partition condition the core

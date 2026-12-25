@@ -183,6 +183,17 @@ const CELLS: Cell[] = [
         mutate: worst(true),
     },
     COSMOS_CELL,
+    // The worst cells with run-time bucket registration on, which adds its service to ApiBuilder3
+    // (shipped off, so the cells above never build it).
+    ...PARTITIONS.map((template) => ({
+        name: `${template} worst with run-time bucket registration`,
+        template,
+        threshold: STANDARD_THRESHOLD_BYTES,
+        mutate: (c: any) => {
+            worst(template === "commercial")(c);
+            c.app.assetBuckets.runtimeRegistration = { enabled: true, regions: [], maxBuckets: 25 };
+        },
+    })),
     // Informational only: deprecated option, not guarded (see the header).
     ...PARTITIONS.map((template) => ({
         name: `${template} useForAllLambdas (deprecated, informational)`,

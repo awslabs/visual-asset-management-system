@@ -46,7 +46,10 @@ from common.auxBaseCollisions import (
 )
 from common.s3PathPatterns import AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS
 from models.common import BucketNotConnectedError, bucket_not_connected_error
-from common.bucketRegistrations import require_connected
+from common.bucketRegistrations import (
+    REGISTRATION_SOURCE_FIELD, SOURCE_RUNTIME, registration_source, require_connected,
+)
+from common.runtimeBucketEvents import RUNTIME_CREATED_QUEUE_RESOURCE_KEY
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message, AssetLocationInUseError
 from models.assetsV3 import CreateAssetRequestModel, CreateAssetResponseModel, validate_ascii_asset_id
 from common.constants import SYSTEM_USER_ID
@@ -67,7 +70,7 @@ logger = safeLogger(service_name="CreateAsset")
 
 # Load environment variables
 try:
-    from common.resourceNames import ResourceKeys, get_table_name
+    from common.resourceNames import ResourceKeys, get_resource_name, get_table_name
     s3_asset_buckets_table = get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)
     asset_storage_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
     db_database = get_table_name(ResourceKeys.DATABASE_STORAGE_TABLE)
@@ -122,6 +125,26 @@ def normalize_s3_path(asset_base_key, file_path):
         logger.info(f"Combined base key '{asset_base_key}' with file path '{file_path}' to get '{resolved_path}'")
         return resolved_path
 
+def sync_created_queue_url(bucket):
+    """The created-events queue of the bucket sync that serves a registration (a row, or the details
+    get_default_bucket_details built from it): the queue the deploy wrote on a configuration row (absent on
+    rows from earlier releases), or for a registration added at run time the one run-time queue every such
+    registration shares, resolved from the deployment's resource names (RUNTIME_BUCKET_SYNC_CREATED_QUEUE_URL
+    overrides it). A run-time row stores no queue of its own, so a queue the deployment replaces is never left
+    stale on rows. None when it cannot be resolved.
+
+    Called only when an import is requested (request_existing_files_import). The CDK sets the run-time queue on
+    the createAsset API function alone, the one caller that requests an import; bucket sync, which imports
+    create_asset for its own creates, never requests one, so it never looks the queue up."""
+    if registration_source(bucket) != SOURCE_RUNTIME:
+        return bucket.get('syncCreatedQueueUrl')
+    try:
+        return get_resource_name(RUNTIME_CREATED_QUEUE_RESOURCE_KEY) or None
+    except Exception as e:
+        logger.warning(f"The run-time bucket sync queue could not be resolved ({type(e).__name__})")
+        return None
+
+
 def get_default_bucket_details(databaseId):
     """Get default S3 bucket details from database default bucket DynamoDB"""
     try:
@@ -149,13 +172,15 @@ def get_default_bucket_details(databaseId):
 
         base_assets_prefix = normalize_base_prefix(base_assets_prefix)
 
+        source = registration_source(bucket)
         return {
             'bucketId': bucket_id,
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
-            # The registration's bucket-sync created-events queue, written by the deploy (absent on
-            # rows from earlier releases).
-            'syncCreatedQueueUrl': bucket.get('syncCreatedQueueUrl'),
+            # Where the import of an existing key goes (sync_created_queue_url, resolved only on that import): a
+            # configuration row's own created-events queue; a run-time row stores none.
+            REGISTRATION_SOURCE_FIELD: source,
+            'syncCreatedQueueUrl': None if source == SOURCE_RUNTIME else bucket.get('syncCreatedQueueUrl'),
             **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
@@ -878,7 +903,7 @@ def request_existing_files_import(bucket_details, bucket_name, location, databas
     the created-events queue of the asset's own registration, which bucket sync validates against the
     asset row before it lists anything (sqsBucketSync.continue_import). Best-effort: the asset exists
     either way, and a reindex reaches files an import missed."""
-    queue_url = (bucket_details or {}).get('syncCreatedQueueUrl')
+    queue_url = sync_created_queue_url(bucket_details or {})
     if not queue_url:
         logger.warning(f"Bucket registration {bucket_id} names no bucket-sync queue; the files already at "
                        f"{location} are not imported until a reindex")

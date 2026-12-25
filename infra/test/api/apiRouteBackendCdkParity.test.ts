@@ -175,6 +175,8 @@ function withRouteContributingFeatures(c: any) {
     // Vector search registers POST /search/nlp. The commercial template ships it on and the GovCloud and
     // EU Sovereign templates off, so it is set here rather than taken from the template.
     c.app.vectorSearch.enabled = true;
+    // Run-time bucket registration registers /buckets/register and /buckets/{bucketId} and ships off.
+    c.app.assetBuckets.runtimeRegistration = { enabled: true, regions: [], maxBuckets: 25 };
     // Every add-on that registers routes ships disabled; the hook turns each one on.
     enableRouteContributingAddons(c);
 }
@@ -303,6 +305,50 @@ describe("with audit log search switched off the audit routes are in neither lis
         for (const pair of AUDIT_PAIRS) expect(cdk.has(pair)).toBe(false);
         expect([...cdk].filter((pair) => !BACKEND_PAIRS.has(pair))).toEqual([]);
         expect(cdk.size).toBeGreaterThan(100);
+    });
+});
+
+describe("with run-time bucket registration switched off its routes are in neither listing nor spec", () => {
+    // The /buckets/register and /buckets/{bucketId} method+path pairs carry the RUNTIMEBUCKETS switch in
+    // apiRoutes.py, and ApiBuilder3 registers them only with app.assetBuckets.runtimeRegistration.enabled.
+    // GET /buckets carries no switch and stays in both.
+    const BUCKET_PAIRS = DECLARED.filter((r) =>
+        [
+            "API_BUCKETS_REGISTER",
+            "API_BUCKET_BY_ID",
+            "API_BUCKET_VALIDATE",
+            "API_BUCKET_ACCESS_POLICY",
+        ].includes(r.name)
+    ).flatMap((r) => r.methodPathPairs);
+    const withoutRuntimeBuckets = (c: any) => {
+        withRouteContributingFeatures(c);
+        c.app.assetBuckets.runtimeRegistration.enabled = false;
+    };
+
+    test("[control] the bucket registration routes were parsed, six method+path pairs", () => {
+        expect(BUCKET_PAIRS.sort()).toEqual([
+            "DELETE /buckets/{bucketId}",
+            "GET /buckets/{bucketId}",
+            "GET /buckets/{bucketId}/accessPolicy",
+            "POST /buckets/register",
+            "POST /buckets/{bucketId}/validate",
+            "PUT /buckets/{bucketId}",
+        ]);
+        for (const pair of BUCKET_PAIRS) expect(BACKEND_PAIRS.has(pair)).toBe(true);
+        expect(BACKEND_PAIRS.has("GET /buckets")).toBe(true);
+    });
+
+    test("commercial, all route features on, registration off: exactly the backend minus the bucket pairs", () => {
+        const synth = synthTemplate("commercial", {
+            mutate: withoutRuntimeBuckets,
+            mutateKey: "route-parity-runtime-buckets-off",
+        });
+        const cdk = restApiPairs(synth);
+        for (const pair of BUCKET_PAIRS) expect(cdk.has(pair)).toBe(false);
+        expect(cdk.has("GET /buckets")).toBe(true);
+        expect(cdk.has("GET /addon/physna/viewer")).toBe(true); // control: the mutation took effect
+        const expected = [...BACKEND_PAIRS].filter((pair) => !BUCKET_PAIRS.includes(pair)).sort();
+        expect([...cdk].sort()).toEqual(expected);
     });
 });
 

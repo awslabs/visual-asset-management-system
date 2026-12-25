@@ -41,7 +41,7 @@ def role_document(plan: dict, role: dict) -> dict:
         "CustomerManagedPolicies": {
             name: {"PolicyName": name, "Path": "/", "PolicyDocument": doc} for name, doc in sorted((role.get("customerPolicies") or {}).items())
         },
-        "Tags": [{"Key": k, "Value": v} for k, v in sorted((options.get("tags") or {}).items())],
+        "Tags": [{"Key": k, "Value": v} for k, v in sorted({**(options.get("tags") or {}), **(role.get("tags") or {})}.items())],
     }
     if options.get("permissionsBoundary"):
         document["PermissionsBoundary"] = options["permissionsBoundary"]

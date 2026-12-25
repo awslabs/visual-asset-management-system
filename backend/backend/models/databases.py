@@ -246,6 +246,9 @@ class BucketModel(BaseModel, extra='ignore'):
     # (common.bucketRegistrations.registration_state): "active", "disconnected" (stored as `retired`), "pending" or "disabled".
     source: str = "static"
     status: str = "active"
+    # Set on a second row of the same bucket and prefix (#1899): the bucketId of the row it duplicates.
+    # Both ids are one location; a change through either id applies to every row of the location.
+    duplicateOfBucketId: Optional[str] = None
     # The folder layout of the registration's new assets (#1979): "{assetId}" or "{databaseId}/{assetId}"; a row
     # written before the field existed is "{assetId}". And bucket sync's direct-write settings: whether a write
     # into a folder no asset owns creates an asset (missing means true), and whether a write under a folder
@@ -253,6 +256,34 @@ class BucketModel(BaseModel, extra='ignore'):
     assetLayout: str = "{assetId}"
     autoCreateAssets: bool = True
     autoCreateDatabases: bool = False
+    # Bucket sync's fallback database for a direct write it cannot place, and whether it tags the file
+    # versions it syncs (a row without the field tags them).
+    defaultSyncDatabaseId: Optional[str] = None
+    tagSyncedObjects: bool = True
+    # The customer managed key the bucket encrypts with, as the registration records it (a run-time
+    # registration validates against it); None for SSE-S3 or a row that does not record one.
+    bucketKmsKeyArn: Optional[str] = None
+    # A run-time registration's own text, and the history of the registration: when a run-time
+    # registration created the row (a revive keeps it; None on a row a deployment created), when it was
+    # last registered at run time, first enabled, adopted by the deployment configuration and
+    # disconnected, and its changes of kind or state (newest first, at most 10, the changes the history
+    # line does not name dropped first: common.bucketRegistrations.trimmed_transitions; `by` is
+    # `deployment` or a user id).
+    description: Optional[str] = None
+    createdAt: Optional[str] = None
+    registeredAt: Optional[str] = None
+    activatedAt: Optional[str] = None
+    adoptedAt: Optional[str] = None
+    retiredAt: Optional[str] = None
+    transitions: List[Dict[str, Any]] = []
+    # What a delete of a run-time registration does: "remove" (never active: its rows go) or "disconnect"
+    # (it was active: its rows stay); None for a configuration row or a disconnected one.
+    deleteAction: Optional[str] = None
+    # The caller's allowed actions on the registration, `update`, `validate`, `accessPolicy` and `delete`
+    # (common.bucketRegistrations.bucket_row_permissions), from GET /buckets and the {bucketId} routes; None
+    # on other answers. A plain map, as the compliance listings answer theirs (`validate` is a BaseModel
+    # attribute, so it cannot be a field name). Advisory: the routes still decide each call.
+    permissions: Optional[Dict[str, bool]] = None
 
 class GetBucketsRequestModel(BaseModel, extra='ignore'):
     """Request model for listing buckets"""
@@ -262,6 +293,9 @@ class GetBucketsRequestModel(BaseModel, extra='ignore'):
     # Also list the registrations that left the configuration, with status "disconnected" (each under the
     # same per-row bucket authorization check). The default listing offers active registrations only.
     showDisconnected: bool = False
+    # Also list every registration that is not active: disconnected ones and run-time ones that are
+    # pending or disabled (a superset of showDisconnected), each under the same per-row check.
+    showInactive: bool = False
 
 class GetBucketsResponseModel(BaseModel, extra='ignore'):
     """Response model for listing buckets"""

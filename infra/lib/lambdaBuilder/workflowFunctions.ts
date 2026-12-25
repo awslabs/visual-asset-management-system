@@ -46,6 +46,7 @@ import {
     grantReadWritePermissionsToAllAssetBuckets,
     grantReadPermissionsToAllAssetBuckets,
     grantExternalAssetBucketKmsKeys,
+    tagRuntimeBucketAccess,
 } from "../helper/security";
 import * as logs from "aws-cdk-lib/aws-logs";
 import { NagSuppressions } from "cdk-nag";
@@ -1129,7 +1130,7 @@ export function buildProcessWorkflowExecutionOutputFunction(
         })
     );
 
-    grantReadWritePermissionsToAllAssetBuckets(fun);
+    grantReadWritePermissionsToAllAssetBuckets(fun, "readWrite");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -1916,6 +1917,10 @@ export function buildWorkflowRole(
     // workflow role can read/write objects in cross-account encrypted buckets
     // (no-op when no external keys are configured)
     grantExternalAssetBucketKmsKeys(role);
+
+    // The state machines read the asset's files and write the run area in the default bucket: read only on
+    // a bucket registered at run time.
+    tagRuntimeBucketAccess(role, "read", config);
 
     return role;
 }

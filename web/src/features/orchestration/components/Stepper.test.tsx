@@ -227,3 +227,55 @@ describe("Stepper", () => {
         expect(back).toContainElement(screen.getByText("Basic"));
     });
 });
+
+describe("Stepper: a step passed without its result", () => {
+    const WIZARD = [
+        { id: "details", label: "Details" },
+        {
+            id: "validate",
+            label: "Validate",
+            incomplete: {
+                status: "Not run",
+                reason: "Your role does not allow validating buckets.",
+            },
+        },
+        { id: "enable", label: "Enable" },
+    ];
+
+    it("is never shown as done: its number, no check mark, its status and its reason", () => {
+        render(<Stepper steps={WIZARD} current="enable" onJumpTo={jest.fn()} />);
+        const step = screen.getByRole("button", { name: "2 Validate Not run: go to step 2" });
+        expect(step).toHaveAttribute(
+            "aria-description",
+            "Your role does not allow validating buckets."
+        );
+        expect(step).toHaveAttribute("title", "Your role does not allow validating buckets.");
+        expect(step).toHaveTextContent("2");
+        expect(step).not.toHaveTextContent("\u2713");
+        // The step done before it keeps its check mark.
+        expect(screen.getByRole("button", { name: "Details: go to step 1" })).toHaveTextContent(
+            "\u2713"
+        );
+        expect(screen.getAllByText("\u2713")).toHaveLength(1);
+        // Label in Name (#1592): the text the step shows starts its name.
+        expect(
+            labelInName(axeWords(shownText(step)), axeWords(step.getAttribute("aria-label")!))
+        ).toBe(true);
+    });
+
+    it("says nothing extra while it is the current step or still ahead", () => {
+        const { rerender } = render(<Stepper steps={WIZARD} current="validate" />);
+        expect(screen.queryByText("Not run")).not.toBeInTheDocument();
+        rerender(<Stepper steps={WIZARD} current="details" />);
+        expect(screen.queryByText("Not run")).not.toBeInTheDocument();
+        expect(screen.queryByText("\u2713")).not.toBeInTheDocument();
+    });
+
+    it("leaves steps without the field as they were", () => {
+        render(<Stepper steps={STEPS} current="review" onJumpTo={jest.fn()} />);
+        expect(screen.getAllByText("\u2713")).toHaveLength(2);
+        expect(screen.getByRole("button", { name: "Basic: go to step 1" })).not.toHaveAttribute(
+            "aria-description"
+        );
+    });
+});

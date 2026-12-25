@@ -105,8 +105,24 @@ class TestBucketsListingIsAccelerated:
             "isAccelerated": True,
             "source": "static",
             "status": "active",
+            # Not a second row of its location (#1735)
+            "duplicateOfBucketId": None,
             # A row from an earlier version: the {assetId} layout, creating assets and not databases (#1979)
             "assetLayout": "{assetId}",
             "autoCreateAssets": True,
             "autoCreateDatabases": False,
+            # The registration fields a row from the configuration carries none of (#1735)
+            "defaultSyncDatabaseId": None,
+            "tagSyncedObjects": True,
+            "bucketKmsKeyArn": None,
+            "description": None,
+            "createdAt": None,
+            "registeredAt": None,
+            "activatedAt": None,
+            "adoptedAt": None,
+            "retiredAt": None,
+            "transitions": [],
+            # A configuration row: the run-time routes refuse it, so no delete outcome and no action (#1735)
+            "deleteAction": None,
+            "permissions": {"update": False, "validate": False, "accessPolicy": False, "delete": False},
         }

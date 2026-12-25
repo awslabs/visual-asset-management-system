@@ -15,8 +15,9 @@ whose dotted name contains "log" (`logger.info`, `self.logger.warning`, `log.inf
 wrappers are all seen. It flags a request-content name (see CONTENT_NAME) anywhere in them, unless
 the name only appears
 
-* inside `event_log_summary(...)`, `query_clause_log_summary(...)`, `len`, `bool`, `type`,
-  `sorted` or `isinstance`, or
+* inside `event_log_summary(...)`, `query_clause_log_summary(...)`, `body_shape(...)` (the JSON type and
+  top-level key names of a message body a consumer of the indexer messages cannot read, never a value;
+  `common/indexerEvents.py`), `len`, `bool`, `type`, `sorted` or `isinstance`, or
 * as `name['key']`, `name.get('key')` or `name.key` with a constant key listed in IDENTIFIER_KEYS
   (`event['assetId']`, `record['applyId']`, `request_model.assetLinkId`).
 
@@ -78,7 +79,8 @@ IDENTIFIER_KEYS = {
     "assetLinkId", "fromAssetId", "toAssetId", "assetVersionId", "tagTypeName", "type", "basic",
     "revertMetadata",
 }
-SAFE_FUNCTIONS = {"event_log_summary", "query_clause_log_summary", "len", "bool", "type", "sorted", "isinstance"}
+SAFE_FUNCTIONS = {"event_log_summary", "query_clause_log_summary", "body_shape", "len", "bool", "type", "sorted",
+                  "isinstance"}
 
 
 def _is_log_call(call):

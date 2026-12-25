@@ -20,6 +20,7 @@ import {
     globalLambdaEnvironmentsAndPermissions,
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
+    tagRuntimeBucketAccess,
 } from "../helper/security";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
@@ -75,6 +76,7 @@ export function buildMetadataService(
     for (const record of assetBucketRecords) {
         record.bucket.grantRead(fun);
     }
+    tagRuntimeBucketAccess(fun.role, "read", config);
 
     // Apply security helpers
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);

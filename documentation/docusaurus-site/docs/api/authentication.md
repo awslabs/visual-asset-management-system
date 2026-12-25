@@ -188,11 +188,12 @@ None.
 {
     "featuresEnabled": "CLOUDFRONTDEPLOY,LOCATIONSERVICES,AUTHPROVIDER_COGNITO",
     "locationServiceApiUrl": "https://maps.geo.us-east-1.amazonaws.com/v2/styles/Standard/descriptor?key=<apiKey>",
-    "webDeployedUrl": "https://example.cloudfront.net"
+    "webDeployedUrl": "https://example.cloudfront.net",
+    "runtimeBucketRegions": ["us-east-1", "eu-west-1"]
 }
 ```
 
-`featuresEnabled` is a comma-separated string of the enabled feature flags. `locationServiceApiUrl` is an empty string when Amazon Location Service is not deployed, and `webDeployedUrl` is an empty string when the deployment has no web distribution (neither Amazon CloudFront nor an Application Load Balancer).
+`featuresEnabled` is a comma-separated string of the enabled feature flags. `locationServiceApiUrl` is an empty string when Amazon Location Service is not deployed, and `webDeployedUrl` is an empty string when the deployment has no web distribution (neither Amazon CloudFront nor an Application Load Balancer). `runtimeBucketRegions` lists the AWS Regions a bucket registered at run time may be in: the deployment Region first, then `app.assetBuckets.runtimeRegistration.regions`; it is empty when run-time bucket registration is off. [Register a bucket at run time](databases.md#register-a-bucket-at-run-time) still refuses any other Region.
 
 **Error Responses:**
 

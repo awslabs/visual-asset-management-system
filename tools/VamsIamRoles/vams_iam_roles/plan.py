@@ -68,6 +68,8 @@ def validate_options(options: PlanOptions, partition: str, account: str) -> None
     for key, value in options.tags.items():
         if not TAG_KEY_RE.fullmatch(key) or key.lower().startswith("aws:") or not TAG_VALUE_RE.fullmatch(value):
             raise UsageError(f"invalid tag {key!r}")
+        if key.lower().startswith("vams:"):
+            raise UsageError(f"tag {key!r}: the vams: tag keys are set per role from the synth, not by --tag")
     if len(options.tags) > 40:
         raise UsageError("at most 40 tags per role")
     boundary = options.permissions_boundary
@@ -140,6 +142,34 @@ def resolve_passed_roles(role, bundle: Bundle, names: dict, partition: str):
     return resolved, pending
 
 
+def name_trusted_role(role_path: str, trust: list, bundle: Bundle, names: dict, partition: str) -> list:
+    """Name the VAMS role a discovery report's trust names with no role name, when the sidecar identifies it.
+
+    A role whose trust is `Principal.AWS` = another VAMS role (the bucket validation canary trusts the validation
+    function's role) shows that principal as `arn:<partition>:iam::<account>:role` in the discovery report: the trusted
+    role has no name yet. When the sidecar of the same synth names the trusted role (`trustedRoles`) and this plan assigns
+    it a name, the ARN of the resolved trust is completed with that name, so the trust stays one exact same-account role
+    ARN. Anything else is left as it is, and the trust guard refuses it.
+    """
+    target = bundle.trusted_roles.get(role_path)
+    if target is None or target not in names:
+        return trust
+    arn = f"arn:{partition}:iam::{bundle.account}:role/{names[target]}"
+
+    def name(value):
+        return arn if isinstance(value, str) and NAMELESS_ROLE_ARN.match(value) else value
+
+    out = []
+    for stmt in trust:
+        principal = stmt.get("Principal") if isinstance(stmt, dict) else None
+        if isinstance(principal, dict) and "AWS" in principal:
+            values = principal["AWS"]
+            principal = dict(principal, AWS=[name(v) for v in values] if isinstance(values, list) else name(values))
+            stmt = dict(stmt, Principal=principal)
+        out.append(stmt)
+    return out
+
+
 def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
     partition = partition_for_region(bundle.primary_stack.region, options.partition)
     validate_options(options, partition, bundle.account)
@@ -185,6 +215,8 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
         seen_names[name] = report_role.path
         own_placeholders: list[dict] = []
         trust = resolver.resolve_trust(report_role, own_placeholders)
+        if not options.mapped_report:
+            trust = name_trusted_role(report_role.path, trust, bundle, planned_names, partition)
         statements = resolver.resolve_statements(report_role)
         managed = sorted({resolver.string(a, report_role.path, report_role.path) for a in report_role.managed_policy_arns})
         stack = bundle.stack_for(report_role.path)
@@ -221,6 +253,9 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
         refs = [r for r in resolver.type_wide_refs(report_role.path) if any(r["fragment"] in v for st in statements for v in _resource_strings(st))]
         if refs:
             entry["typeWideRefs"] = refs
+        # The tags the synth says this role must carry (the run-time bucket access tags and vams:stackname, #1735).
+        if report_role.path in bundle.role_tags:
+            entry["tags"] = dict(bundle.role_tags[report_role.path])
         if pending:
             entry["pending"] = pending
             findings_note = Finding(NEEDS_MAPPED_REPORT, "review", f"{len(pending)} statement(s) pass a role that has no name yet; the plan made from the mapped report writes them")
@@ -257,6 +292,11 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
         "placeholders": sorted(placeholders, key=lambda p: (p["role"], p["key"])),
     }
     deployment_stack(plan)  # refuses a bundle whose stacks hold more than one core stack
+    for entry in roles:
+        # AWS CDK tags a role with the name of the top-level stack that holds it; the sidecar must say the same.
+        named, holder = (entry.get("tags") or {}).get("vams:stackname"), entry["path"].split("/", 1)[0]
+        if named is not None and named != holder:
+            raise InputError(f"{entry['path']}: the synth tags the role with stack {named!r}, but the role is in stack {holder!r}")
     exit_code = 0
     messages: list[str] = []
     errors = [(r["path"], f) for r in roles for f in r["findings"] if f["severity"] == "error"]

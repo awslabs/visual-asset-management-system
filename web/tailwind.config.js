@@ -2,8 +2,9 @@
 module.exports = {
     darkMode: ["selector", ".awsui-dark-mode"],
     // The orchestration module plus the thin wrapper pages in src/pages that host it — those
-    // wrappers carry their own Tailwind classes for their loading/error panels — and each add-on
-    // module under src/addons/ that is built with Tailwind.
+    // wrappers carry their own Tailwind classes for their loading/error panels — the Bucket
+    // Management module (src/features/buckets/, built on the same kit) with its route shell, and
+    // each add-on module under src/addons/ that is built with Tailwind.
     //
     // The wrapper pages and add-on modules are listed individually rather than as ./src/pages/** or
     // ./src/addons/**. Tailwind's utility CSS is global even though this glob is not: the glob
@@ -22,6 +23,8 @@ module.exports = {
         "./src/pages/WorkflowTriggersPage.tsx",
         "./src/pages/ExecutionsPage.tsx",
         "./src/pages/ExecutionDetail.tsx",
+        "./src/features/buckets/**/*.{ts,tsx}",
+        "./src/pages/BucketManagement.tsx",
         "./src/addons/edh/**/*.{ts,tsx}",
     ],
     corePlugins: { preflight: false },

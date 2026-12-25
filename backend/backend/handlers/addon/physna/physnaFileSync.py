@@ -36,7 +36,7 @@ from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH
 from common.s3MetadataKeys import VAMS_CHANGE_SOURCE_METADATA_KEY, VAMS_CHANGE_SOURCE_RELOCATION_VALUES
 from common.assetLocations import object_key_for_path
 from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
-from common.indexerEvents import carry_bucket_id_stamp, stamped_bucket_id
+from common.indexerEvents import UnreadableMessages, carry_bucket_id_stamp, stamped_bucket_id
 from common.s3 import region_routing_s3_client
 from common.syncTracking import (
     SYNC_ACTION_CREATE,
@@ -73,6 +73,8 @@ from .physnaCommon import (
 )
 
 logger = safeLogger(service_name="PhysnaFileSync")
+# The Consumer dimension of the count of the bodies this function cannot read.
+UNREADABLE_CONSUMER = "physnaFileSync"
 
 # Reuse the same skip set as Garnet
 _EXCLUDED_PREFIXES = RESERVED_S3_PREFIX_FOLDERS
@@ -1527,7 +1529,9 @@ def _with_batch_item_failures(
     return response
 
 
-def _walk_records(event: Dict[str, Any]) -> Tuple[int, List[Dict[str, str]]]:
+def _walk_records(
+    event: Dict[str, Any], unreadable: Optional[UnreadableMessages] = None
+) -> Tuple[int, List[Dict[str, str]]]:
     """Walk every record in the SQS batch, isolating failures per record.
 
     Each individual handler invocation is wrapped in its own try/except so
@@ -1541,7 +1545,12 @@ def _walk_records(event: Dict[str, Any]) -> Tuple[int, List[Dict[str, str]]]:
     message can wrap several S3 records, and SQS redrives the message, not the
     record inside it. A record whose work all succeeded is not reported, so the
     batch still drains.
+
+    A configured bucket's and a run-time registered bucket's file indexer
+    messages have the same envelope. A body this function cannot read is noted
+    on ``unreadable`` (logged once with its shape and counted) and skipped.
     """
+    unreadable = unreadable if unreadable is not None else UnreadableMessages(UNREADABLE_CONSUMER, logger)
     successful = 0
     failures: List[Dict[str, str]] = []
     for record in event.get("Records", []):
@@ -1555,11 +1564,19 @@ def _walk_records(event: Dict[str, Any]) -> Tuple[int, List[Dict[str, str]]]:
             body = record.get("body", "")
             if isinstance(body, str):
                 body = json.loads(body)
-            if body.get("Type") != "Notification" or not body.get("Message"):
+            if (
+                not isinstance(body, dict)
+                or body.get("Type") != "Notification"
+                or not body.get("Message")
+            ):
+                unreadable.note("SQS body", body)
                 continue
             sns_message = body["Message"]
             if isinstance(sns_message, str):
                 sns_message = json.loads(sns_message)
+            if not isinstance(sns_message, dict):
+                unreadable.note("SNS Message", sns_message)
+                continue
         except Exception as e:
             logger.exception(f"Failed to parse SQS→SNS envelope: {e}")
             _add_batch_item_failure(failures, record)
@@ -1575,9 +1592,13 @@ def _walk_records(event: Dict[str, Any]) -> Tuple[int, List[Dict[str, str]]]:
                 _add_batch_item_failure(failures, record)
             continue
 
+        if not isinstance(sns_message.get("Records"), list):
+            unreadable.note("SNS Message", sns_message)
+            continue
+
         # Nested Records (S3 or nested SQS from sqsBucketSync)
-        for inner in sns_message.get("Records", []):
-            src = inner.get("eventSource", "")
+        for inner in sns_message["Records"]:
+            src = inner.get("eventSource", "") if isinstance(inner, dict) else ""
             if src == "aws:s3":
                 carry_bucket_id_stamp(inner, sns_message)
                 if _safe_handle_s3_record(inner):
@@ -1590,26 +1611,35 @@ def _walk_records(event: Dict[str, Any]) -> Tuple[int, List[Dict[str, str]]]:
                     if isinstance(inner_body, str):
                         inner_body = json.loads(inner_body)
                     if (
-                        inner_body.get("Type") == "Notification"
+                        isinstance(inner_body, dict)
+                        and inner_body.get("Type") == "Notification"
                         and inner_body.get("Message")
                     ):
                         nested = inner_body["Message"]
                         if isinstance(nested, str):
                             nested = json.loads(nested)
                     else:
+                        unreadable.note("SQS body in the file indexer message", inner_body)
                         continue
                 except Exception as e:
                     logger.exception(f"Failed to parse nested SQS→SNS envelope: {e}")
                     record_failed = True
                     continue
 
-                for s3_rec in nested.get("Records", []):
-                    if s3_rec.get("eventSource") == "aws:s3":
+                if not isinstance(nested, dict) or not isinstance(nested.get("Records"), list):
+                    unreadable.note("S3 event in the file indexer message", nested)
+                    continue
+                for s3_rec in nested["Records"]:
+                    if isinstance(s3_rec, dict) and s3_rec.get("eventSource") == "aws:s3":
                         carry_bucket_id_stamp(s3_rec, nested, sns_message)
                         if _safe_handle_s3_record(s3_rec):
                             successful += 1
                         else:
                             record_failed = True
+                    else:
+                        unreadable.note("record of the S3 event in the file indexer message", s3_rec)
+            else:
+                unreadable.note("record of the file indexer message", inner)
         if record_failed:
             _add_batch_item_failure(failures, record)
     return successful, failures
@@ -1621,24 +1651,33 @@ def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
     logger.info(
         f"Physna file sync invocation starting; {total} SQS record(s) in batch"
     )
+    unreadable = UnreadableMessages(UNREADABLE_CONSUMER, logger)
     try:
-        successful, failures = _walk_records(event)
+        successful, failures = _walk_records(event, unreadable)
     except Exception as e:
         # Per-record isolation lives inside _walk_records, so an exception
         # escaping it is not attributable to one record. Reporting the whole
         # batch redrives it instead of letting SQS delete messages that were
         # never processed.
         logger.exception(f"Physna file sync batch aborted: {e}")
+        unreadable.report()
         return _with_batch_item_failures(
             {"statusCode": 500, "body": {"successful": 0}},
             event,
             _all_batch_item_failures(event),
         )
+    unreadable_records = unreadable.report()
     logger.info(
         f"Physna file sync done: {successful} inner record(s) processed "
         f"successfully across {total} SQS record(s) in batch; "
-        f"{len(failures)} SQS record(s) reported for redrive"
+        f"{len(failures)} SQS record(s) reported for redrive; "
+        f"{unreadable_records} unreadable body(ies) skipped"
     )
     return _with_batch_item_failures(
-        {"statusCode": 200, "body": {"successful": successful}}, event, failures
+        {
+            "statusCode": 200,
+            "body": {"successful": successful, "unreadable": unreadable_records},
+        },
+        event,
+        failures,
     )

@@ -52,13 +52,13 @@ tools/VamsCLI/
 └── README.md               # User documentation
 ```
 
-### **Command Groups (`setup` plus 26 core groups, and add-on groups)**
+### **Command Groups (`setup`, the core groups, and add-on groups)**
 
 The core groups are registered in `main.py` via `cli.add_command()`:
 
 ```
 setup, auth, assets, asset-version, asset-links, file, profile, database,
-tag, tag-type, metadata, metadata-schema, comment, subscription, features,
+bucket, tag, tag-type, metadata, metadata-schema, comment, subscription, features,
 search, sync, workflow, pipeline, execution, industry, user, role, api-key,
 zip-download, compliance, audit
 ```
@@ -70,6 +70,17 @@ archive from the URL route and never prints the URL (the `--verbose` echo shows 
 (`all_users=True` for the all-users route) and `get_zip_download` (read), `create_zip_download` and `get_zip_download_url` (write tier, not in `autoApprove`), and
 `cancel_zip_download` and `delete_zip_download` (destructive tier). Command file
 `vamscli/commands/zip_download.py`, helpers `vamscli/utils/zip_downloads.py`.
+
+`bucket` (`list`, `get`, `register`, `update`, `enable`, `disable`, `validate`, `delete`, `access-policy`) drives the asset bucket
+registration routes. `list` reads `GET /buckets` (every deployment; `--show-inactive` sends `showInactive`, the
+paging and text view shared with `database list-buckets` in `vamscli/utils/bucket_registrations.py`); every
+other command is gated on `FEATURE_RUNTIMEBUCKETS` (`RUNTIME_BUCKETS_DISABLED_MESSAGE`). The API's 400, 404
+and 409 are `InvalidBucketRegistrationError`, `BucketRegistrationNotFoundError` and
+`BucketRegistrationConflictError` with the API's reason; `validate --wait` reads the registration until the run
+ends (`wait_for_bucket_validation`) and exits 1 on `failed`, a replaced run or the timeout; `access-policy`
+prints the generated bucket policy, key-policy statements, EventBridge entry and CORS rule
+(`GET /buckets/{bucketId}/accessPolicy`). MCP mirrors it as `get_bucket` and `get_bucket_access_policy` (read) and `register_bucket`, `update_bucket`, `validate_bucket` and `delete_bucket` (destructive
+tier). Command file `vamscli/commands/bucket.py`.
 
 The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations). See [Add-on Commands and MCP Tools](#add-on-commands-and-mcp-tools).
 
@@ -231,7 +242,7 @@ Three consumers sit **downstream of the CLI** and must be carried through in the
 -   [ ] **Review MCP Impact**: Check whether `tools/VamsMCP/vams_mcp/server.py` calls the `APIClient` method you changed. A renamed method, new required parameter, or changed response shape breaks the MCP tool silently — it only surfaces at agent runtime.
 -   [ ] **Record the Method in the Coverage Manifest** (`tools/VamsMCP/CLAUDE.md` Rule 15): every public `APIClient` method (core, add-on and fork mixins) appears in exactly one table of `tools/VamsMCP/tests/api_coverage.py`: `TOOLS` (the tools that call it), `EXCLUDED` (no tool by decision, with a one-line reason: setup and sign-in, upload, user/role/constraint administration, the EDH desktop sign-in) or `NOT_YET_EXPOSED` (a recorded gap). `tests/test_api_coverage.py` fails CI on a new method with no entry, a stale entry, a method in two tables, and any difference between `TOOLS` and the `client.api.<method>` calls the tools make, so a new CLI method needs its MCP decision in the same change. Uploads, sync and user, role and constraint administration stay CLI-only, and the server instructions say so.
 -   [ ] **Add an MCP Tool**: If the new `APIClient` method is something agents should be able to call, add an `@mcp.tool(title="...", annotations=<CONST>)` + `@tool_result` function in the correct gate section (read at top, writes under `if CONFIG.enable_writes:`, destructive under `if CONFIG.enable_destructive:`). The tier is about STORED DATA, so `abort_execution` is write-tier even though it is irreversible; the compute risk is carried by the README's `autoApprove` caution and `tools/VamsMCP/CLAUDE.md` Rule 4, which name `execute_workflow`, `rerun_execution` and `abort_execution` together. An add-on tool that starts, resumes, extends the lease of or interrupts billed compute stays out of `autoApprove` the same way, and its add-on's subsection of the MCP "Add-on Tools" names it. An add-on's tools go in its module under `tools/VamsMCP/vams_mcp/addon_tools/` instead of `server.py` (see [Add-on Commands and MCP Tools](#add-on-commands-and-mcp-tools)). A required-true request field is not a confirmation to re-expose: `delete_asset` sends `confirmPermanentDelete=True` because `DeleteAssetRequestModel` declares an `always=True` validator rejecting any other value, so surfacing it as a tool parameter would give the agent a boolean whose only non-erroring value is `True`.
--   [ ] **Write the Description for the Agent, Within Its Budget** (`tools/VamsMCP/CLAUDE.md` Rule 11): the docstring is the MCP description every connected agent reads each session. Line 1 says when to use the tool (core tools start `Use ...`), then the parameters that matter, then what the result means for a conclusion (bounds, truncation, credential and compute warnings stay). Handler quirks and maintainer rationale go in code comments or `tools/VamsMCP/CLAUDE.md`. Each description is at most 1,200 characters, apart from the short named list in `tests/test_agent_surface.py`, each tool set's descriptions together at most 30,000 (the full core surface other than the compliance tools at most 32,000), and the compliance tools (`COMPLIANCE_TOOLS`, the `compliance` tool set) together at most 18,700. The four audit tools (the opt-in `audit` set) keep a total of their own, at most 4,000 (`MAX_AUDIT_TOTAL_CHARS` in `tests/test_agent_surface.py`), outside the core total. Cut text before adding text.
+-   [ ] **Write the Description for the Agent, Within Its Budget** (`tools/VamsMCP/CLAUDE.md` Rule 11): the docstring is the MCP description every connected agent reads each session. Line 1 says when to use the tool (core tools start `Use ...`), then the parameters that matter, then what the result means for a conclusion (bounds, truncation, credential and compute warnings stay). Handler quirks and maintainer rationale go in code comments or `tools/VamsMCP/CLAUDE.md`. Each description is at most 1,200 characters, apart from the short named list in `tests/test_agent_surface.py`, each tool set's descriptions together at most 30,000 (the full core surface other than the compliance tools at most 32,000), and the compliance tools (`COMPLIANCE_TOOLS`, the `compliance` tool set) together at most 18,700. The four audit tools (the opt-in `audit` set) keep a total of their own, at most 4,000 (`MAX_AUDIT_TOTAL_CHARS` in `tests/test_agent_surface.py`), outside the core total. The asset bucket registration tools (`BUCKET_REGISTRATION_TOOLS`: `get_bucket`, `register_bucket`, `update_bucket`, `validate_bucket`, `delete_bucket`) keep one too, at most 700 (`MAX_BUCKET_REGISTRATION_TOTAL_CHARS`), outside the core total, so they take no room from the other core tools. Cut text before adding text.
 -   [ ] **Annotate by Gate** (Rule 12): pass the tier's constant from `tools/VamsMCP/vams_mcp/annotations.py`: `READ` in the read block, `WRITE` under `enable_writes`, `DESTRUCTIVE` under `enable_destructive`, and `COMPUTE` / `DESTRUCTIVE_COMPUTE` (`openWorldHint: true`) for a tool that starts, resumes, extends, stops or terminates billed compute. The one exception is `vams_audit_stop`: it sits in the read block with `STOP_OWN_SEARCH` (not read-only, not destructive, idempotent), because it stops the caller's own search and removes no data. Give every tool a `title`. `tests/test_agent_surface.py` checks every core and add-on tool against its block.
 -   [ ] **Type a Stable Read Result** (Rule 13): return a model from `tools/VamsMCP/vams_mcp/results.py` (a list tool usually subclasses `Page`) so the tool publishes an `outputSchema`. The model describes the dict the tool already returns (`extra="allow"`, optional fields, loose types, only set keys dumped), so the text JSON does not change.
 -   [ ] **Never Tell the Agent to Run a CLI** (Rule 14): an error result states the fact and, for a sign-in problem, asks the agent to have the user sign in, with the command in `user_action` as the user's step (`NotAuthenticated`). Name a new tool family or start point in `SERVER_INSTRUCTIONS` (at most 2,000 characters), and run `tools/VamsMCP/evals/agent-scenarios.md` before a release that changes tools, descriptions or instructions.

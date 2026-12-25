@@ -33,6 +33,7 @@ import {
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
     addRoleDefaultPolicySuppressionsByPath,
+    tagRuntimeBucketAccess,
 } from "../../../../../helper/security";
 import {
     buildConstructPipelineFunction,
@@ -174,6 +175,7 @@ export class CoordinateTransformConstruct extends Construct {
         // container can read/write objects in cross-account encrypted buckets
         // (no-op when no external keys are configured)
         grantExternalAssetBucketKmsKeys(containerJobRole);
+        tagRuntimeBucketAccess(containerJobRole, "read");
 
         // CodeBuild-based container build (when useCodeBuild is true)
         let codeBuildConstruct: CoordinateTransformCodeBuildConstruct | undefined;

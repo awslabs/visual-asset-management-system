@@ -9,6 +9,12 @@ import { BusyButton } from "./BusyControls";
 interface StepperStep {
     id: string;
     label: string;
+    /**
+     * A step before the current one that was passed without its result (a validation that did not
+     * run): it is never shown as done. It keeps its number and the neutral badge, shows `status`
+     * after its label, and carries `reason` as its description and title.
+     */
+    incomplete?: { status: string; reason?: string };
 }
 
 interface StepperProps {
@@ -40,14 +46,19 @@ const Stepper: React.FC<StepperProps> = ({ steps, current, onJumpTo, canJumpTo, 
         <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-2 sm:gap-2">
             {steps.map((step, index) => {
                 const isCurrent = step.id === current;
-                const isCompleted = index < currentIndex;
+                const isIncomplete = !isCurrent && index < currentIndex && !!step.incomplete;
+                const isCompleted = index < currentIndex && !isIncomplete;
                 const jumpable =
-                    !!onJumpTo && !isCurrent && (canJumpTo ? canJumpTo(step.id) : isCompleted);
+                    !!onJumpTo &&
+                    !isCurrent &&
+                    (canJumpTo ? canJumpTo(step.id) : index < currentIndex);
                 // A step button's name starts with the text it shows (Label in Name, #1592): the
                 // badge's number and the label, then what the button does. A completed step's badge
                 // is a check mark, a symbol rather than text, so in a step button it is hidden from
                 // assistive technology and the name starts with the label.
                 const badgeNumber = isCompleted ? "" : `${index + 1} `;
+                const incompleteStatus = isIncomplete ? step.incomplete?.status : undefined;
+                const incompleteReason = isIncomplete ? step.incomplete?.reason : undefined;
                 const badge = (
                     <div
                         aria-hidden={(jumpable && isCompleted) || undefined}
@@ -75,6 +86,11 @@ const Stepper: React.FC<StepperProps> = ({ steps, current, onJumpTo, canJumpTo, 
                         }`}
                     >
                         {step.label}
+                        {incompleteStatus && (
+                            <span className="ml-1.5 text-xs font-normal text-text-secondary">
+                                {incompleteStatus}
+                            </span>
+                        )}
                     </span>
                 );
 
@@ -84,7 +100,11 @@ const Stepper: React.FC<StepperProps> = ({ steps, current, onJumpTo, canJumpTo, 
                             <BusyButton
                                 busy={busy}
                                 onClick={() => onJumpTo?.(step.id)}
-                                aria-label={`${badgeNumber}${step.label}: go to step ${index + 1}`}
+                                aria-label={`${badgeNumber}${step.label}${
+                                    incompleteStatus ? ` ${incompleteStatus}` : ""
+                                }: go to step ${index + 1}`}
+                                aria-description={incompleteReason}
+                                title={incompleteReason}
                                 className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 hover:bg-surface-hover focus:outline-none focus:ring-2 focus:ring-blue-500"
                             >
                                 {badge}
@@ -99,6 +119,8 @@ const Stepper: React.FC<StepperProps> = ({ steps, current, onJumpTo, canJumpTo, 
                             <div
                                 className="flex min-w-0 items-center gap-2 px-1 py-0.5"
                                 aria-current={isCurrent ? "step" : undefined}
+                                aria-description={incompleteReason}
+                                title={incompleteReason}
                             >
                                 {badge}
                                 {label}

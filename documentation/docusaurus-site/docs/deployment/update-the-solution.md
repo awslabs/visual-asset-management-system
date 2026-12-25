@@ -1013,6 +1013,13 @@ From v2.6.8, the default `instanceTypes` of the GR00T fine-tuning pipeline are `
 -   **A deployment that copies the new shipped `config.json` or a template gets the two `g6e` types.** Its AWS Batch compute environment changes its instance types on the next deploy. With the GR00T fine-tune enabled and no `instanceTypes`, configuration validation stops `cdk synth`. With Amazon Cognito sign-in, keep the deployment's `app.authProvider.useCognito.retainLegacyGroupsAttribute` value in the copy (see [v2.6.6 and later: Amazon Cognito user pool attribute](#v266-and-later-amazon-cognito-user-pool-attribute)).
 -   **Deploy when no GR00T fine-tune is running.** When the update changes the compute environment's instance types, AWS Batch replaces the environment's instances and stops a fine-tune still running 30 minutes after the update starts.
 
+### v2.8.0 and later: the asset bucket registration custom resource
+
+The storage stack's `PopulateS3AssetBucketsTable` custom resource, which writes the asset bucket registrations of the configuration, runs a function built from the backend code with the common Lambda layer instead of inline code. Its role gains `logs:CreateLogStream` and `logs:PutLogEvents` on the streams of the audit actions log group, where it records each run-time registration it adopts. A deployment that uses pre-created roles (`app.iamRoleConfig.useCustomVamsStackRoles`) runs the IAM roles tool again for this role before it deploys v2.8.0.
+
+-   **A run-time registration of a configured bucket and prefix is adopted.** Before v2.8.0, a configuration entry with the bucket and prefix of a registration added at run time failed the deployment with the stored-overlap message. From v2.8.0 the deployment adopts the registration: it keeps its `bucketId` and becomes a registration of the configuration. See [Moving a registration between run time and the configuration](external-s3-setup.md#moving-a-registration-between-run-time-and-the-configuration).
+-   **Turning `app.assetBuckets.runtimeRegistration.enabled` off needs the active run-time registrations disabled first.** A deployment with the setting `false` fails before it writes any row while a run-time registration the configuration does not name is active.
+
 ### v2.8.0 and later: assets located under `temp-uploads/`
 
 From v2.8.0, the VAMS-created asset bucket has a lifecycle rule for the upload staging folder `temp-uploads/`: an object there gets a delete marker 30 days after it was created, its noncurrent versions are removed one day later, and then the expired delete marker. External asset buckets are unchanged.

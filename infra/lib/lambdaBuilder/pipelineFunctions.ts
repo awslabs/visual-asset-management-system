@@ -32,6 +32,7 @@ import {
     kmsKeyPolicyStatementGenerator,
     grantExternalAssetBucketKmsKeys,
     grantReadWritePermissionsToAllAssetBuckets,
+    tagRuntimeBucketAccess,
 } from "../helper/security";
 import { PropagatedTagSource } from "aws-cdk-lib/aws-ecs";
 
@@ -86,6 +87,10 @@ function createRoleToAttachToLambdaPipelines(scope: Construct, kmsKey?: kms.IKey
     // Grant access to any external asset bucket customer managed KMS keys
     // (no-op when no external keys are configured)
     grantExternalAssetBucketKmsKeys(newPipelineLambdaRole);
+
+    // A pipeline function reads the asset's files and writes only its run area in the default bucket, so on
+    // a bucket registered at run time it reads only.
+    tagRuntimeBucketAccess(newPipelineLambdaRole, "read");
 
     return newPipelineLambdaRole;
 }

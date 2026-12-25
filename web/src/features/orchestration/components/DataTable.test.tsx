@@ -230,6 +230,62 @@ describe("DataTable", () => {
         expect(screen.getByText("Sorted within the 2 rows loaded so far.")).toBeInTheDocument();
     });
 
+    it("starts with the caller's initial sort, which the user's own sort replaces", async () => {
+        const columns = [
+            { header: "Name", accessorKey: "name" },
+            { header: "Code", accessorKey: "code" },
+        ];
+        const rows = [
+            { name: "Beta", code: "a" },
+            { name: "Alpha", code: "c" },
+            { name: "Gamma", code: "b" },
+        ];
+        const names = () =>
+            screen
+                .getAllByRole("row")
+                .slice(1)
+                .map((row) => row.querySelector("td")?.textContent);
+        render(
+            <DataTable
+                columns={columns}
+                rows={rows}
+                ariaLabel="Rows"
+                filtering={false}
+                paginate={false}
+                initialSorting={[{ id: "name", desc: false }]}
+                sortScopeNote="Sorted within the 3 rows loaded so far."
+            />
+        );
+        expect(names()).toEqual(["Alpha", "Beta", "Gamma"]);
+        const [nameHeader, codeHeader] = screen.getAllByRole("columnheader");
+        expect(nameHeader).toHaveAttribute("aria-sort", "ascending");
+        // The initial sort is a sort like any other: the note qualifies it.
+        expect(screen.getByText("Sorted within the 3 rows loaded so far.")).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole("button", { name: /Code/ }));
+        expect(nameHeader).toHaveAttribute("aria-sort", "none");
+        expect(codeHeader).toHaveAttribute("aria-sort", "ascending");
+        expect(names()).toEqual(["Beta", "Gamma", "Alpha"]);
+    });
+
+    it("starts unsorted without an initial sort", () => {
+        render(
+            <DataTable
+                columns={[{ header: "Name", accessorKey: "name" }]}
+                rows={[{ name: "Beta" }, { name: "Alpha" }]}
+                ariaLabel="Rows"
+                filtering={false}
+            />
+        );
+        expect(screen.getByRole("columnheader")).toHaveAttribute("aria-sort", "none");
+        expect(
+            screen
+                .getAllByRole("row")
+                .slice(1)
+                .map((row) => row.textContent)
+        ).toEqual(["Beta", "Alpha"]);
+    });
+
     it("describes what activating a clickable row does", () => {
         render(
             <DataTable

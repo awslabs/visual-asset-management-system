@@ -8,11 +8,12 @@ import * as s3 from "aws-cdk-lib/aws-s3";
 import * as crypto from "crypto";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as logs from "aws-cdk-lib/aws-logs";
 import * as Config from "../../config/config";
 import { Construct, IConstruct } from "constructs";
 import { Service, IAMArn } from "../helper/service-helper";
 import { NagPackSuppression, NagSuppressions } from "cdk-nag";
-import { CfnResource, Stack, Token } from "aws-cdk-lib";
+import { CfnResource, Stack, Tags, Token } from "aws-cdk-lib";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import * as s3AssetBuckets from "./s3AssetBuckets";
 import { readFileSync, rmSync } from "fs";
@@ -384,6 +385,39 @@ export function grantAuditLogWritePermissions(
                 ],
             },
         ]);
+    }
+}
+
+/**
+ * The audit write grant on the actions log group alone: `logs:CreateLogStream` and
+ * `logs:PutLogEvents` on its streams. For a deploy-time function whose only audit records are
+ * system actions (the asset buckets table populator), which needs none of the other eight groups.
+ * The function sets `AUDIT_LOG_ACTIONS` to the group's name itself. The `:*` stream wildcard is
+ * suppressed on the function's role, so the suppression holds in any stack the function is built in.
+ */
+export function grantAuditActionsLogWritePermissions(
+    lambdaFunction: lambda.Function,
+    actionsLogGroup: logs.ILogGroup
+): void {
+    lambdaFunction.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["logs:CreateLogStream", "logs:PutLogEvents"],
+            resources: [`${actionsLogGroup.logGroupArn}:*`],
+        })
+    );
+    if (lambdaFunction.role) {
+        NagSuppressions.addResourceSuppressions(
+            lambdaFunction.role,
+            [
+                {
+                    id: "AwsSolutions-IAM5",
+                    reason: "Wildcard is scoped to the log streams (:*) of the one deployment-specific VAMS audit actions log group, to which this function writes its system audit records (one stream per day).",
+                    appliesTo: [{ regex: "/^Resource::<.*AuditLogGroup.*\\.Arn>:\\*$/g" }],
+                },
+            ],
+            true
+        );
     }
 }
 
@@ -1260,7 +1294,9 @@ export function grantExternalAssetBucketKmsKeys(grantable: iam.IGrantable): void
 }
 
 /**
- * Grants read permissions to a lambda function for all asset buckets defined in s3AssetBuckets
+ * Grants read permissions to a lambda function for all asset buckets defined in s3AssetBuckets.
+ * With app.assetBuckets.runtimeRegistration on, also gives its role the read tag of the buckets
+ * registered at run time (`tagRuntimeBucketAccess`).
  * @param lambdaFunction The lambda function to grant permissions to
  */
 export function grantReadPermissionsToAllAssetBuckets(lambdaFunction: lambda.Function): void {
@@ -1272,6 +1308,8 @@ export function grantReadPermissionsToAllAssetBuckets(lambdaFunction: lambda.Fun
 
     // Grant external bucket KMS keys (no-op when no external keys are configured)
     grantExternalAssetBucketKmsKeys(lambdaFunction);
+
+    tagRuntimeBucketAccess(lambdaFunction.role, "read");
 
     // // Add CDK Nag suppressions
     // const reason = "Lambda needs read access to all asset buckets to perform its operations";
@@ -1296,10 +1334,21 @@ export function grantReadPermissionsToAllAssetBuckets(lambdaFunction: lambda.Fun
 }
 
 /**
- * Grants read/write permissions to a lambda function for all asset buckets defined in s3AssetBuckets
+ * Grants read/write permissions to a lambda function for all asset buckets defined in s3AssetBuckets.
+ *
+ * On the buckets registered at run time the grant follows least privilege instead (#1735): the role
+ * gets the read tag only, unless `runtimeBucketAccess` is "readWrite". Pass "readWrite" only for a
+ * function that writes asset locations (uploads, file operations, the large object copy, bucket sync,
+ * the output step); a pipeline function that writes only its run area in the default bucket keeps the
+ * default, because a run-time bucket is never the default bucket. The set of writers is pinned by
+ * `test/security/runtimeBucketAccessTags.test.ts`.
  * @param lambdaFunction The lambda function to grant permissions to
+ * @param runtimeBucketAccess The access tag(s) its role gets with app.assetBuckets.runtimeRegistration on
  */
-export function grantReadWritePermissionsToAllAssetBuckets(lambdaFunction: lambda.Function): void {
+export function grantReadWritePermissionsToAllAssetBuckets(
+    lambdaFunction: lambda.Function,
+    runtimeBucketAccess: RuntimeBucketAccess = "read"
+): void {
     const bucketRecords = s3AssetBuckets.getS3AssetBucketRecords();
 
     for (const record of bucketRecords) {
@@ -1309,8 +1358,102 @@ export function grantReadWritePermissionsToAllAssetBuckets(lambdaFunction: lambd
     // Grant external bucket KMS keys (no-op when no external keys are configured)
     grantExternalAssetBucketKmsKeys(lambdaFunction);
 
+    tagRuntimeBucketAccess(lambdaFunction.role, runtimeBucketAccess);
+
     // Add CDK Nag suppressions
     //suppressCdkNagErrorsByGrantReadWrite(lambdaFunction);
+}
+
+/** Principal tag a role carries to read the buckets registered at run time (the bucket policy admits it). */
+export const RUNTIME_BUCKET_READ_TAG_KEY = "vams:assetBucketsRead";
+/** Principal tag a role carries to write the buckets registered at run time (the bucket policy admits it). */
+export const RUNTIME_BUCKET_WRITE_TAG_KEY = "vams:assetBucketsWrite";
+/** The value of both access tags. */
+export const RUNTIME_BUCKET_ACCESS_TAG_VALUE = "true";
+
+/** The access a role has on the buckets registered at run time: read, or read and write. */
+export type RuntimeBucketAccess = "read" | "readWrite";
+
+/**
+ * Per app (the construct tree's root): whether app.assetBuckets.runtimeRegistration is on, as the core
+ * stack recorded it, and every role tagged so far with its access. Keyed by the root, so a second app in
+ * the same process (the test harness) starts empty and nothing needs a reset.
+ */
+interface RuntimeBucketAccessState {
+    enabled: boolean;
+    roles: Map<iam.IRole, RuntimeBucketAccess>;
+}
+const runtimeBucketAccessByApp = new WeakMap<IConstruct, RuntimeBucketAccessState>();
+
+function runtimeBucketAccessState(scope: IConstruct): RuntimeBucketAccessState {
+    const root = scope.node.root;
+    let state = runtimeBucketAccessByApp.get(root);
+    if (!state) {
+        state = { enabled: false, roles: new Map() };
+        runtimeBucketAccessByApp.set(root, state);
+    }
+    return state;
+}
+
+/**
+ * Records for the app whether app.assetBuckets.runtimeRegistration is on, so the asset-bucket grant helpers,
+ * which take no configuration, know whether to tag. The core stack calls it before it builds anything.
+ */
+export function recordRuntimeBucketSwitch(scope: IConstruct, config: Config.ConfigPublic): void {
+    runtimeBucketAccessState(scope).enabled = Config.isRuntimeBucketsEnabled(config);
+}
+
+/**
+ * Tags a role with the access tags of the buckets registered at run time (#1735): `vams:assetBucketsRead`,
+ * and `vams:assetBucketsWrite` as well for "readWrite". VAMS writes no IAM at run time: the bucket policy
+ * an administrator applies to a run-time bucket admits the deployment's roles by these tags together with
+ * `vams:stackname` (the core stack tags every resource of its nested stacks with it) and the account, so
+ * the role needs no identity grant on the bucket. A no-op when app.assetBuckets.runtimeRegistration is off,
+ * so a deployment without the switch synthesizes no new tag: the switch comes from `config` when given,
+ * else from what the core stack recorded for this app (`recordRuntimeBucketSwitch`).
+ *
+ * Every role that reaches the asset buckets calls it: the two grant helpers do, and every direct asset-bucket
+ * statement site calls it beside its statement (`test/security/runtimeBucketAccessTags.test.ts` fails on a
+ * missed one). With app.iamRoleConfig.useCustomVamsStackRoles VAMS creates no role: the recorded access goes
+ * into the IAM role bundle (`runtimeBucketAccessTagsOf`) and `vams-iam-roles` sets the tags.
+ */
+export function tagRuntimeBucketAccess(
+    role: iam.IRole | undefined,
+    access: RuntimeBucketAccess,
+    config?: Config.ConfigPublic
+): void {
+    if (!role) {
+        return;
+    }
+    const state = runtimeBucketAccessState(role);
+    const enabled = config ? Config.isRuntimeBucketsEnabled(config) : state.enabled;
+    if (!enabled) {
+        return;
+    }
+    Tags.of(role).add(RUNTIME_BUCKET_READ_TAG_KEY, RUNTIME_BUCKET_ACCESS_TAG_VALUE);
+    if (access === "readWrite") {
+        Tags.of(role).add(RUNTIME_BUCKET_WRITE_TAG_KEY, RUNTIME_BUCKET_ACCESS_TAG_VALUE);
+    }
+    if (state.roles.get(role) !== "readWrite") {
+        state.roles.set(role, access);
+    }
+}
+
+/**
+ * The access tags `tagRuntimeBucketAccess` gave a role of this app, by the role's construct path: what the
+ * IAM role bundle lists for a pre-created role. Empty with the switch off.
+ */
+export function runtimeBucketAccessTagsOf(scope: IConstruct): Map<string, Record<string, string>> {
+    const out = new Map<string, Record<string, string>>();
+    for (const [role, access] of runtimeBucketAccessState(scope).roles) {
+        out.set(role.node.path, {
+            [RUNTIME_BUCKET_READ_TAG_KEY]: RUNTIME_BUCKET_ACCESS_TAG_VALUE,
+            ...(access === "readWrite"
+                ? { [RUNTIME_BUCKET_WRITE_TAG_KEY]: RUNTIME_BUCKET_ACCESS_TAG_VALUE }
+                : {}),
+        });
+    }
+    return out;
 }
 
 /**

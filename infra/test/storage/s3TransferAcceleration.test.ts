@@ -150,16 +150,17 @@ describe("S3 Transfer Acceleration: flag off (the shipped default)", () => {
         expect(Object.keys(populatorProperties(flagOn())[0])).toContain("isAccelerated");
     });
 
-    test("the populator code carries no acceleration check that is reachable without the flag", () => {
-        // The check is gated on the per-bucket value, which the properties above never carry.
+    test("the populator is the backend handler whose acceleration check runs only for a flagged row", () => {
+        // The check is gated on the per-bucket value, which the properties above never carry; the
+        // gate is tested on the handler (test_crPopulateS3AssetBucketsTable_acceleration.py).
         const lambdas = off().where(
             "AWS::Lambda::Function",
             (r) =>
-                typeof r.properties.Code?.ZipFile === "string" &&
-                r.properties.Code.ZipFile.includes("check_bucket_versioning")
+                SynthResult.flatten(r.properties.Handler) ===
+                "handlers.buckets.crPopulateS3AssetBucketsTable.lambda_handler"
         );
         expect(lambdas).toHaveLength(1);
-        expect(lambdas[0].properties.Code.ZipFile).toContain("if is_accelerated:");
+        expect(lambdas[0].properties.Code?.ZipFile).toBeUndefined();
     });
 });
 

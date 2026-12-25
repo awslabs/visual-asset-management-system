@@ -435,7 +435,7 @@ class TestQueueHandlersThroughTheContext:
     def test_the_indexers_batch_failures_come_back_unchanged(self, clients, monkeypatch):  # noqa: F811
         indexer = load_handler("vectorIndexer")
 
-        def dispatch(record, time_left):
+        def dispatch(record, time_left, unreadable=None):
             ok = record["messageId"] != "m-bad"
             return [indexer.Outcome(ok, "ignore" if ok else "error", "")]
 

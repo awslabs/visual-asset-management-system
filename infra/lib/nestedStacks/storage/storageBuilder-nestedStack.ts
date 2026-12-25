@@ -26,7 +26,11 @@ import { NagSuppressions } from "cdk-nag";
 import * as Config from "../../../config/config";
 import { kmsKeyPolicyStatementPrincipalGenerator } from "../../helper/security";
 import * as s3AssetBuckets from "../../helper/s3AssetBuckets";
-import { createPopulateS3AssetBucketsTableCustomResource } from "./customResources/populateS3AssetBucketsTable";
+import {
+    connectPopulatorToRulesReconcile,
+    createPopulateS3AssetBucketsTableCustomResource,
+} from "./customResources/populateS3AssetBucketsTable";
+import { buildRuntimeBucketIngest, RuntimeBucketIngest } from "./runtimeBucketIngest";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as cr from "aws-cdk-lib/custom-resources";
@@ -195,6 +199,9 @@ export interface storageResources {
         actions: logs.LogGroup;
         errors: logs.LogGroup;
     };
+    // The ingest of buckets registered at run time (#1735): its queues, shared bucket sync functions,
+    // rules and rules reconcile. Only when app.assetBuckets.runtimeRegistration.enabled is true.
+    runtimeBucketIngest?: RuntimeBucketIngest;
     eventBridge: {
         orchestrationBus: events.EventBus;
         orchestrationBusAuditLogGroup: logs.LogGroup;
@@ -1412,7 +1419,12 @@ export function storageResourcesBuilder(
         ASSET_BUCKETS_TABLE_POPULATOR_ID,
         s3AssetBucketsStorageTable,
         newlyCreatedBucket,
-        { table: assetStorageTable, bucketIdIndexName: ASSET_BUCKET_ID_INDEX }
+        { table: assetStorageTable, bucketIdIndexName: ASSET_BUCKET_ID_INDEX },
+        {
+            lambdaCommonBaseLayer,
+            auditActionsLogGroup: auditLogGroups.actions,
+            runtimeRegistrationEnabled: Config.isRuntimeBucketsEnabled(config),
+        }
     );
 
     assetStorageTable.addGlobalSecondaryIndex({
@@ -3126,7 +3138,7 @@ export function storageResourcesBuilder(
     ///DEPRECATED TABLES
 
     //Build storage resources object
-    const storageResources = {
+    const storageResources: storageResources = {
         encryption: {
             kmsKey: kmsEncryptionKey,
             pagingTokenSecret: pagingTokenSecret,
@@ -3808,6 +3820,29 @@ export function storageResourcesBuilder(
         }
 
         bucketSyncIndex = bucketSyncIndex + 1;
+    }
+
+    // Buckets registered at run time (#1735): their EventBridge rules, queues and shared bucket sync
+    // functions, and the rules reconcile (runtimeBucketIngest.ts). Nothing is built with the switch off.
+    if (Config.isRuntimeBucketsEnabled(config)) {
+        const runtimeBucketIngest = buildRuntimeBucketIngest(scope, {
+            config,
+            lambdaCommonBaseLayer,
+            storageResources,
+            kmsKey: kmsEncryptionKey,
+            vpc,
+            subnets,
+            rejectedQueue: bucketSyncRejectedQueue,
+            maxReceiveCount: bucketSyncQueueMaxReceiveCount,
+        });
+        storageResources.runtimeBucketIngest = runtimeBucketIngest;
+        bucketSyncDlqs.push(...runtimeBucketIngest.dlqs);
+        connectPopulatorToRulesReconcile(
+            scope,
+            ASSET_BUCKETS_TABLE_POPULATOR_ID,
+            runtimeBucketIngest.rulesFunction,
+            runtimeBucketIngest.rules
+        );
     }
 
     // Readiness marker of the asset location index for a new deployment: written once, on Create, and

@@ -80,13 +80,25 @@ interface BucketOption {
     bucketAccountId?: string | null;
     // Whether S3 Transfer Acceleration is on for the bucket, as the API reports it.
     isAccelerated?: boolean;
+    // "runtime" for a bucket added at run time (Bucket Management), else the deployment configuration.
+    source?: string;
+    // The folder layout of new assets under the prefix: "{assetId}" or "{databaseId}/{assetId}".
+    assetLayout?: string;
 }
 
-// "name - prefix (region) (VAMS default) (accelerated)", with the optional parts present when known.
-function bucketOptionLabel(bucket: BucketOption): string {
+// "name - prefix (region) (VAMS default) (accelerated)", with the optional parts present when known,
+// and "(added at run time, layout <layout>)" for a bucket the API reports as added at run time. The
+// list is GET /buckets as the API answers it (active buckets the role may read); nothing is filtered here.
+export function bucketOptionLabel(bucket: BucketOption): string {
+    const runtime =
+        bucket.source === "runtime"
+            ? ` (added at run time${bucket.assetLayout ? `, layout ${bucket.assetLayout}` : ""})`
+            : "";
     return `${bucket.bucketName}${bucket.baseAssetsPrefix ? ` - ${bucket.baseAssetsPrefix}` : ""}${
         bucket.bucketRegion ? ` (${bucket.bucketRegion})` : ""
-    }${bucket.isDefault ? " (VAMS default)" : ""}${bucket.isAccelerated ? " (accelerated)" : ""}`;
+    }${bucket.isDefault ? " (VAMS default)" : ""}${
+        bucket.isAccelerated ? " (accelerated)" : ""
+    }${runtime}`;
 }
 
 // null when the name holds only letters, digits, - and _; otherwise the character-set message
