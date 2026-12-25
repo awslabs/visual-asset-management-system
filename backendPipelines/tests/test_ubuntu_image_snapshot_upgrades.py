@@ -3,15 +3,16 @@
 
 """The Ubuntu GPU images upgrade named packages to pinned versions, read from dated Ubuntu snapshots only.
 
-The Isaac Lab training image and the GR00T image build on digest-pinned NVIDIA bases (Ubuntu 24.04 and 22.04).
-Their security update (glibc in both, shadow in Isaac Lab too) is one ``RUN`` that writes a sources file holding
-one ``snapshot.ubuntu.com/ubuntu/<YYYYMMDDTHHMMSSZ> <codename>-security main`` entry per dated snapshot and points
-both ``apt-get`` commands at it alone (``-o Dir::Etc::SourceList=<file> -o Dir::Etc::SourceParts=-``), so the
-step contacts no other apt host. For each pinned source package it selects every installed binary package built
-from it, whatever its want flag (a held one included, which then stops the build, because apt changes no held
-package under ``-y``), installs each with ``--only-upgrade`` at the exact fixed version, removes the package
-lists, fails the build if the installed package names changed, and then fails it with ``dpkg --compare-versions
-<installed> ge <fixed>`` if one is still below the fix. A dated snapshot is a fixed package set, so two builds of
+The Isaac Lab training image, the GR00T image and the Cosmos images build on digest-pinned NVIDIA bases (Ubuntu
+24.04; GR00T 22.04). Their security update (glibc in all, shadow in the Ubuntu 24.04 ones) is one ``RUN`` that writes
+a sources file holding one ``snapshot.ubuntu.com/ubuntu/<YYYYMMDDTHHMMSSZ> <codename>-security main`` entry per
+dated snapshot and points both ``apt-get`` commands at it alone
+(``-o Dir::Etc::SourceList=<file> -o Dir::Etc::SourceParts=-``), so the step contacts no other apt host. For each
+pinned source package it selects every installed binary package built from it, whatever its want flag (a held one
+included, which then stops the build, because apt changes no held package under ``-y``), installs each with
+``--only-upgrade`` at the exact fixed version, removes the package lists, fails the build if the installed package
+names changed, and then fails it with ``dpkg --compare-versions <installed> ge <fixed>`` if one is still below the
+fix. A dated snapshot is a fixed package set, so two builds of
 one commit install the same packages; the live archive lists only its newest version, so an exact pin against it
 would fail once Ubuntu publishes a later one. This mirrors the named Amazon Linux release of the Lambda images
 (``test_lambda_image_named_release_upgrades.py``). Move a version by changing the snapshot timestamps to ones that
@@ -38,17 +39,23 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 # Dockerfile -> (Ubuntu codename of its base, the dated snapshots the step reads, in sources order, and the pins:
 # source package, the shell variable its installed binary packages are selected into, the version each is
 # upgraded to). apt takes a version from the first entry that lists it.
+# The Ubuntu 24.04 images (Isaac Lab, and the Cosmos images on their CUDA base) take the same two updates.
+NOBLE_GLIBC_AND_SHADOW = (
+    "noble",
+    ("20261224T000000Z", "20261218T000000Z"),
+    (("glibc", "pkgs", "2.39-0ubuntu8.13"), ("shadow", "shadow_pkgs", "1:4.13+dfsg1-4ubuntu3.4")),
+)
 PINNED = {
-    "backendPipelines/simulation/isaacLabTraining/container/Dockerfile": (
-        "noble",
-        ("20261224T000000Z", "20261218T000000Z"),
-        (("glibc", "pkgs", "2.39-0ubuntu8.13"), ("shadow", "shadow_pkgs", "1:4.13+dfsg1-4ubuntu3.4")),
-    ),
+    "backendPipelines/simulation/isaacLabTraining/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
     "backendPipelines/genAi/nvidia/gr00t/container/Dockerfile": (
         "jammy",
         ("20261218T000000Z",),
         (("glibc", "pkgs", "2.35-0ubuntu3.19"),),
     ),
+    "backendPipelines/genAi/nvidia/cosmos/3/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
+    "backendPipelines/genAi/nvidia/cosmos/predict/containerv2.5/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
+    "backendPipelines/genAi/nvidia/cosmos/reason/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
+    "backendPipelines/genAi/nvidia/cosmos/transfer/container/Dockerfile": NOBLE_GLIBC_AND_SHADOW,
 }
 
 SOURCES_FILE = "/tmp/vams-glibc-snapshot.list"
