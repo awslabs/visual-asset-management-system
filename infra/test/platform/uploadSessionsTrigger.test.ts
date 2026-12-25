@@ -21,7 +21,21 @@ import {
     synthTemplate,
 } from "../support/templateSynth";
 
+import * as fs from "fs";
+import * as path from "path";
+import {
+    UPLOAD_SESSION_DISPATCH_METRIC_NAMESPACE,
+    UPLOAD_SESSION_FILES_NOT_LAUNCHED_METRIC,
+} from "../../lib/lambdaBuilder/workflowFunctions";
+import { buildTemplateConfig } from "../support/templateSynth";
+
 jest.setTimeout(900_000);
+
+const notLaunchedAlarms = (s: SynthResult): Resource[] =>
+    s.where(
+        "AWS::CloudWatch::Alarm",
+        (r) => r.properties.MetricName === UPLOAD_SESSION_FILES_NOT_LAUNCHED_METRIC
+    );
 
 const TEMPLATES: TemplateName[] = ["commercial", "govcloud", "eusovereign"];
 const DISPATCH_HANDLER = "handlers.workflows.sfn.workflowTriggerDispatch.lambda_handler";
@@ -60,6 +74,23 @@ describe.each(TEMPLATES)("upload session trigger (%s), upload sessions on", (nam
     let synth: SynthResult;
     beforeAll(() => {
         synth = synthTemplate(name, { nag: true });
+    });
+
+    test("an alarm watches the files a trigger did not launch, on the dispatcher's own metric", () => {
+        const alarms = notLaunchedAlarms(synth);
+        expect(alarms).toHaveLength(1);
+        const p = alarms[0].properties;
+        expect(p.Namespace).toBe(UPLOAD_SESSION_DISPATCH_METRIC_NAMESPACE);
+        expect(p.Statistic).toBe("Sum");
+        expect(p.Period).toBe(300);
+        expect(p.Threshold).toBe(0);
+        expect(p.ComparisonOperator).toBe("GreaterThanThreshold");
+        expect(p.TreatMissingData).toBe("notBreaching");
+        // The Deployment dimension the backend writes: the first segment of the resource-name prefix.
+        const config = buildTemplateConfig(name);
+        expect(p.Dimensions).toEqual([
+            { Name: "Deployment", Value: `${config.name}-${config.app.baseStackName}` },
+        ]);
     });
 
     test("one rule delivers the completion event from this deployment's session source", () => {
@@ -159,6 +190,10 @@ describe.each(TEMPLATES)("upload session trigger (%s), upload sessions off", (na
         synth = synthTemplate(name, { mutate: off, mutateKey: "uploadSessionsOffTrigger" });
     });
 
+    test("there is no files-not-launched alarm", () => {
+        expect(notLaunchedAlarms(synth)).toEqual([]);
+    });
+
     test("there is no session rule and the queue admits only the file upload rule", () => {
         expect(sessionRules(synth)).toHaveLength(0);
         expect(eventsStatements(synth)).toHaveLength(1);
@@ -213,5 +248,21 @@ describe.each(TEMPLATES)("upload session trigger (%s) with the customer managed 
         expect(keyStatements.length).toBeGreaterThan(0);
         // The statement names the key, not a wildcard resource.
         expect(resourcesOf(keyStatements[0]).join()).not.toBe("*");
+    });
+});
+
+describe("the alarm's metric names match the dispatcher's", () => {
+    test("namespace and metric name are the ones backend common/workflows/dispatchMetrics.py writes", () => {
+        const source = fs.readFileSync(
+            path.join(__dirname, "../../../backend/backend/common/workflows/dispatchMetrics.py"),
+            "utf8"
+        );
+        expect(source).toContain(
+            `METRIC_NAMESPACE = "${UPLOAD_SESSION_DISPATCH_METRIC_NAMESPACE}"`
+        );
+        expect(source).toContain(
+            `UPLOAD_SESSION_FILES_NOT_LAUNCHED = "${UPLOAD_SESSION_FILES_NOT_LAUNCHED_METRIC}"`
+        );
+        expect(source).toContain('DEPLOYMENT_DIMENSION = "Deployment"');
     });
 });

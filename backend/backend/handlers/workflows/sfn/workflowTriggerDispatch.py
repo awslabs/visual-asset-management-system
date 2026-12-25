@@ -1009,7 +1009,8 @@ def _dispatch_upload_session(detail, session_rows):
                          f"{ust.MAX_LAUNCHES_PER_SESSION_TRIGGER} launches one trigger starts for a session; "
                          f"workflow {workflow_database_id}:{workflow_id} is not launched with them")
             try:
-                ust.record_overflow(_uploads_table(), session_id, asset_id, ust.overflow_key(row), overflow)
+                ust.record_overflow(_uploads_table(), session_id, asset_id, ust.overflow_key(row), overflow,
+                                    workflow_database_id, workflow_id)
             except Exception as e:
                 logger.warning(f"Could not record the files left beyond the launch bound: {e}")
         for index, chunk in enumerate(chunks):
