@@ -1054,6 +1054,10 @@ An update that switches a pipeline **into** the `Lambda` type has no stored func
 
 Because `executionConfig` is replaced wholesale, `lambda.resourceId` is the only value carried over from the stored block. Every other setting an update omits — `waitForCallback`, the timeouts, the other execution-type blocks — is dropped.
 
+The sample function copies the first input listed in the workflow manifest to the run's output files prefix, preserving its relative path. For folders, it skips locations owned by other assets, preview files, and folder markers. When the workflow writes back to the same asset without an output path extension, each copy lands at its original path. In a versioned bucket, this creates a new version of every copied file, even if its contents are unchanged. Set `waitForCallback` to `Disabled` because the sample sends no task-token callback. With callbacks enabled, the run waits until the task times out.
+
+Upgrading VAMS does not replace functions already provisioned. If your sample still expects `inputS3AssetFilePath`, update its code with `infra/lib/artefacts/sample_lambda_pipeline/lambda_pipeline_deployment_package.zip` from the release, preserving any customizations. Deployment uploads this package to the artefacts bucket under `sample_lambda_pipeline/`.
+
 ## System configuration
 
 The `systemConfig` object describes how a pipeline consumes input and whether it uses templates.
