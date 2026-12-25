@@ -152,6 +152,26 @@ export function validateWorkflow(
         );
     }
 
+    // ERROR: a launch limit must be a whole number from 1 to 6000 (an empty field is no limit and is not sent).
+    // The builder passes a typed value that is not one through as typed, so it is refused here rather than saved
+    // as "no limit".
+    const launchRate = (wf.systemConfig as { launchRate?: Record<string, unknown> } | undefined)
+        ?.launchRate;
+    for (const [field, label] of [
+        ["perAssetPerMinute", "per asset"],
+        ["perWorkflowPerMinute", "per workflow"],
+    ] as const) {
+        const value = launchRate?.[field];
+        if (
+            value !== undefined &&
+            !(typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 6000)
+        ) {
+            errors.push(
+                `The launch limit ${label} must be a whole number from 1 to 6000 (leave it empty for no limit)`
+            );
+        }
+    }
+
     // ERROR: workflowId pattern validation
     if (wf.workflowId && !/^[-_a-zA-Z0-9]{3,63}$/.test(wf.workflowId)) {
         errors.push(

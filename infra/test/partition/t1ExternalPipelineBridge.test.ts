@@ -392,6 +392,7 @@ describe("SSM integration surface", () => {
         // the GovCloud and EU Sovereign templates leave off.
         const searchOff = name === "eusovereign";
         const locationOff = name !== "commercial";
+        const queueOff = name !== "commercial";
         const optional = new Set<string>([
             RESOURCE_PARAM_KEYS.lambdaFunctions.crOsReindexer,
             RESOURCE_PARAM_KEYS.lambdaFunctions.vectorReindexer,
@@ -400,7 +401,13 @@ describe("SSM integration surface", () => {
             (key) =>
                 !optional.has(key) &&
                 !(searchOff && key === RESOURCE_PARAM_KEYS.dynamoTables.auditLogQueriesStorage) &&
-                !(locationOff && key === RESOURCE_PARAM_KEYS.location.apiKeyArn)
+                !(locationOff && key === RESOURCE_PARAM_KEYS.location.apiKeyArn) &&
+                // The workflow execution queue table name: only with the queue on, which the GovCloud and
+                // EU Sovereign templates leave off.
+                !(
+                    queueOff &&
+                    key === RESOURCE_PARAM_KEYS.dynamoTables.workflowExecutionQueueStorage
+                )
         );
         for (const key of required) {
             expect(names.filter((n) => n.endsWith(`/resourceNames/${key}`))).toHaveLength(1);
@@ -419,8 +426,13 @@ describe("SSM integration surface", () => {
         // Service, the map key ARN), plus one reindexer name per enabled search engine.
         const searchOffCount = searchOff ? 1 : 0;
         const deployTimeValues = locationOff ? 4 : 5;
-        expect(names.length).toBeGreaterThanOrEqual(82 + deployTimeValues - searchOffCount);
-        expect(names.length).toBeLessThanOrEqual(84 + deployTimeValues - searchOffCount);
+        const queueCount = queueOff ? 0 : 1;
+        expect(names.length).toBeGreaterThanOrEqual(
+            82 + deployTimeValues + queueCount - searchOffCount
+        );
+        expect(names.length).toBeLessThanOrEqual(
+            84 + deployTimeValues + queueCount - searchOffCount
+        );
     });
 
     test.each(ALL_TEMPLATES)("%s binds the workflow role ARN parameter to the role", (name) => {

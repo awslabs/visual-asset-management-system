@@ -88,6 +88,7 @@ class ResourceParamKeys:
     WORKFLOW_STORAGE_TABLE_V2 = "dynamoTables/workflowStorageV2"
     WORKFLOW_TRIGGERS_STORAGE_TABLE = "dynamoTables/workflowTriggersStorage"
     WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE = "dynamoTables/workflowExecutionLocksStorage"
+    WORKFLOW_EXECUTION_QUEUE_STORAGE_TABLE = "dynamoTables/workflowExecutionQueueStorage"
     # Vector search tables
     VECTOR_EMBEDDINGS_STORAGE_TABLE = "dynamoTables/vectorEmbeddingsStorage"
     LARGE_OBJECT_COPY_JOBS_STORAGE_TABLE = "dynamoTables/largeObjectCopyJobsStorage"

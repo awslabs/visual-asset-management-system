@@ -311,6 +311,7 @@ Most values come from `config.json` (`infra/config/config.json`), with defaults 
 | `DEADLINECLOUD_PIPELINES`       | AWS Deadline Cloud pipeline execution type enabled                                                                        |
 | `VECTORSEARCH`                  | Natural-language (vector) search enabled; the search page shows the natural-language toggle and `POST /search/nlp` exists |
 | `ZIPDOWNLOADS`                  | Download as Zip enabled (`app.pipelines.useZipDownloads.enabled`)                                                         |
+| `WORKFLOWQUEUE`                 | Workflow execution queue enabled (`app.workflows.executionQueue.enabled`)                                                 |
 | `AUDITLOGSEARCH`                | Audit Log Search deployed (`app.auditLogging.search.enabled`, default `true`)                                             |
 | `UPLOADSESSIONS`                | Resumable upload sessions deployed (`app.uploadSessions.enabled`, default `true`)                                         |
 

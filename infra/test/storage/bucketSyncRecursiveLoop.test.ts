@@ -256,6 +256,9 @@ describe.each(TEMPLATES)("%s: bucket-sync and indexer DLQ alarms", (templateName
             .filter((q) => !q.logicalId.startsWith("bucketSyncRejectedQueue"))
             // The upload session queues' alarms are pinned in platform/uploadSessionsInfra.test.ts.
             .filter((q) => !q.logicalId.startsWith("UploadSession"))
+            // The trigger dispatch queue and its dead-letter queue carry their own alarms, pinned in
+            // partition/eventSourceMappingGovCloudTags.test.ts.
+            .filter((q) => !q.logicalId.startsWith("WorkflowTriggerDispatch"))
             .filter((q) => alarmsFor(q).length > 0)
             .map((q) => q.logicalId);
         expect(others).toEqual([]);

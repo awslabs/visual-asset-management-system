@@ -46,7 +46,9 @@ def workflow_execution_record_keys():
     skip_update = er.build_skip_record_update(
         "S1", "db1", "wf1", "wfArn", "2026-01-01T00:00:00Z", "asset", "busy", "E1")
     skipped = set(skip_update["Key"]) | set(skip_update["ExpressionAttributeNames"].values())
-    return set(ungrouped) | set(grouped) | set(system_run) | skipped, grouped
+    # The execution queue's attributes: written on a QUEUED run at launch, and by the promoter and abort.
+    queued = set(er.queued_record_attributes("t", "user", "Q#1")) | set(er.QUEUE_UPDATE_ATTRIBUTES)
+    return set(ungrouped) | set(grouped) | set(system_run) | skipped | queued, grouped
 
 
 def workflow_configuration_record_keys():
