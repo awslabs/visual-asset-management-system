@@ -136,7 +136,7 @@ export function buildUsageMetricsAggregatorFunction(
     const name = USAGE_METRICS_AGGREGATOR_NAME;
     const fun = new lambda.Function(scope, name, {
         code: lambda.Code.fromAsset(path.join(__dirname, `../../../backend/backend`)),
-        handler: `handlers.usageMetrics.${name}.lambda_handler`,
+        handler: "handlers.usageMetrics.usageMetricsAggregator.lambda_handler",
         runtime: LAMBDA_PYTHON_RUNTIME,
         layers: [lambdaCommonBaseLayer],
         timeout: USAGE_METRICS_AGGREGATOR_TIMEOUT,
