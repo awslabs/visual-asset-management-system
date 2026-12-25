@@ -169,13 +169,24 @@ class TestAnSqsBatchIsNormalized:
 
         assert dropped == {}
         assert [r["messageId"] for r in event["Records"]] == ["eb-1", "sns-1", "imp-1", "txt-1", "eb-2"]
+        # The body is the configured path's: the S3 event inside the SNS notification of a bucket topic.
         first = json.loads(event["Records"][0]["body"])
-        assert first == {"Records": [eb.s3_record_from_eventbridge(CREATED)]}
+        assert first == {"Type": "Notification",
+                         "Message": json.dumps({"Records": [eb.s3_record_from_eventbridge(CREATED)]})}
         assert event["Records"][0]["receiptHandle"] == "rh-eb-1"
         assert [r["body"] for r in event["Records"][1:4]] == [r["body"] for r in batch["Records"][1:4]]
-        assert json.loads(event["Records"][4]["body"])["Records"][0]["eventName"] == "ObjectRemoved:DeleteMarkerCreated"
+        last = json.loads(json.loads(event["Records"][4]["body"])["Message"])
+        assert last["Records"][0]["eventName"] == "ObjectRemoved:DeleteMarkerCreated"
         # The input is not changed in place.
         assert json.loads(batch["Records"][0]["body"]) == CREATED
+
+    def test_a_rewritten_body_is_read_by_bucket_sync_as_a_configured_bucket_body(self):
+        m = _load()
+        rewritten, _ = eb.normalize_sqs_event({"Records": [_sqs("eb-1", CREATED)]})
+        record = eb.s3_record_from_eventbridge(CREATED)
+        configured = {"Records": [_sqs("eb-1", {"Type": "Notification", "Message": json.dumps({"Records": [record]})})]}
+        assert rewritten == configured
+        assert m.parse_event(rewritten) == {"Records": [record]}
 
     def test_an_eventbridge_body_that_cannot_be_read_is_left_out_and_counted(self):
         unreadable = _event(CREATED, object={"key": ""})

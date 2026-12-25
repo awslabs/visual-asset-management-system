@@ -17,11 +17,19 @@ itself as the SQS message body, with no SNS envelope:
 
 (Amazon S3 User Guide, "EventBridge event message structure".) Bucket sync and every consumer of what
 it forwards (the file indexers, the compliance trigger, the add-ons, the workflow trigger dispatcher)
-read the S3 event notification record (`{"Records": [{"eventName": ..., "s3": {...}}]}`).
-`normalize_sqs_event` rewrites the body of each SQS record that carries such an event into that shape
-before anything else reads the batch, so every reader of the body (`parse_event`, the receive counts,
-the redrive of batch item failures, the import-request split, the filtered event forwarded to the
-indexers) keeps working unchanged.
+read the S3 event notification record (`{"Records": [{"eventName": ..., "s3": {...}}]}`), and a
+configured bucket's queue receives it inside the SNS `Notification` of the bucket's topic.
+`normalize_sqs_event` rewrites the body of each SQS record that carries such an event into that
+envelope, `{"Type": "Notification", "Message": <{"Records": [<S3 record>]} as JSON text>}`
+(`sns_notification`),
+before anything else reads the batch. Bucket sync forwards each SQS record to the file indexer topic as
+it received it, so a run-time bucket's message there is the configured path's message: every reader of
+the body (`parse_event`, the receive counts, the redrive of batch item failures, the import-request
+split, the filtered event forwarded to the indexers) and every consumer of the file indexer topic (the
+search, vector and add-on file indexers, the compliance trigger) reads it unchanged and needs no
+knowledge of run-time buckets. The consumers read only `Type` and `Message` of the envelope, so no other
+SNS field (`TopicArn`, `MessageId`, `Timestamp`, the signature) is written; bucket sync's folder-import
+pages use the same envelope.
 
 Field mapping:
 
@@ -85,6 +93,9 @@ DELETED_EVENT_NAMES = {
 # Marks a record this module built, so a reader can tell how the event arrived.
 RECORD_ORIGIN_FIELD = "vamsEventOrigin"
 RECORD_ORIGIN_EVENTBRIDGE = "eventbridge"
+
+# The `Type` of the SNS envelope a bucket topic's SQS subscription delivers.
+SNS_NOTIFICATION_TYPE = "Notification"
 
 # Reasons a body is dropped, the dimension of the drop count.
 DROP_UNREADABLE = "unreadableEvent"
@@ -209,11 +220,18 @@ def s3_record_from_eventbridge(event: Any) -> Dict[str, Any]:
     return record
 
 
+def sns_notification(message: Dict[str, Any]) -> Dict[str, str]:
+    """The SNS `Notification` envelope a topic's SQS subscription delivers, carrying `message` (an S3
+    event) as its JSON `Message`: the SQS body of a configured bucket's event."""
+    return {"Type": SNS_NOTIFICATION_TYPE, "Message": json.dumps(message)}
+
+
 def normalize_sqs_event(event: Any) -> Tuple[Any, Dict[str, int]]:
-    """The event with the body of each SQS record that carries an EventBridge event rewritten to
-    `{"Records": [<S3 event notification record>]}`, and the SQS records whose EventBridge event could not
-    be read left out. Returns the event and the count of left-out records by drop reason. Any event that
-    is not an SQS batch, and every other body, is returned as it is."""
+    """The event with the body of each SQS record that carries an EventBridge event rewritten to the
+    configured path's body, `sns_notification({"Records": [<S3 event notification record>]})`, and the SQS
+    records whose EventBridge event could not be read left out. Returns the event and the count of
+    left-out records by drop reason. Any event that is not an SQS batch, and every other body, is
+    returned as it is."""
     dropped: Dict[str, int] = {}
     records = event.get("Records") if isinstance(event, dict) else None
     if not isinstance(records, list) or not records or not isinstance(records[0], dict) \
@@ -240,7 +258,7 @@ def normalize_sqs_event(event: Any) -> Tuple[Any, Dict[str, int]]:
         except UnreadableEvent as unreadable:
             dropped[unreadable.reason] = dropped.get(unreadable.reason, 0) + 1
             continue
-        kept.append({**sqs_record, "body": json.dumps({"Records": [s3_record]})})
+        kept.append({**sqs_record, "body": json.dumps(sns_notification({"Records": [s3_record]}))})
     if not changed:
         return event, dropped
     return {**event, "Records": kept}, dropped

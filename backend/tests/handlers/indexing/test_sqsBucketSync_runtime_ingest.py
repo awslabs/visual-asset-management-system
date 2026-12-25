@@ -23,31 +23,14 @@ import copy
 import json
 from unittest.mock import MagicMock
 
-import boto3
 import pytest
-from moto import mock_aws
 
-from backend.tests.handlers.compliance import _cdkTables
 from common import s3EventBridge as eb
-from tests.handlers.indexing.test_sqsBucketSync_recreation_guard import _load
+from tests.handlers.indexing.runtimeBucketMessages import BUCKETS_TABLE, LEDGER_TABLE, QUEUE_ARN, bucket_sync_world
 
 SORT = "bucketName:baseAssetsPrefix"
-BUCKETS_TABLE = "test-s3-asset-buckets"
-LEDGER_TABLE = "test-file-version-history"
-QUEUE_ARN = "arn:aws:sqs:us-east-1:123456789012:runtimeBucketSyncCreated"
 RUN_ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
 OTHER_RUN_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
-
-_PATCHED = (
-    "asset_bucket_name", "asset_bucket_prefix", "database_id", "dynamodb", "s3_asset_buckets_table",
-    "asset_file_version_history_table", "validate_asset_id", "lookup_asset", "lookup_archived_asset",
-    "restore_archived_asset", "get_or_create_database_for_bucket", "create_new_asset", "object_still_exists",
-    "tag_version", "update_asset_type", "is_versioning_enabled", "delete_s3_object", "resolve_owner",
-    "index_ready", "find_conflicts", "s3_client", "sqs_client", "sns_client", "file_indexer_sns_topic_arn",
-    "events_client", "orchestration_bus_name", "orchestration_event_source_prefix", "rejected_queue_url",
-    "is_object_permanently_deleted", "delete_file_metadata_on_s3_delete", "created_queue_url",
-)
-
 
 def _row(bucket_id, bucket_name, prefix, **extra):
     return {"bucketId": bucket_id, SORT: f"{bucket_name}:{prefix}", "bucketName": bucket_name,
@@ -69,75 +52,12 @@ RETIRED_STATIC = _row("st-retired", "st-retired-bucket", "/", retired=True)
 STATIC = _row("st-active", "st-bucket", "/")
 
 
-class _Tables:
-    """`dynamodb` for bucket sync: the moto buckets table and ledger by name, a stand-in for any other."""
-
-    def __init__(self, resource):
-        self.resource = resource
-        self.other = MagicMock()
-
-    def Table(self, name):
-        if name in (BUCKETS_TABLE, LEDGER_TABLE):
-            return self.resource.Table(name)
-        return self.other.Table(name)
-
-
 @pytest.fixture
-def world(monkeypatch):
-    m = _load()
-    saved = {name: getattr(m, name) for name in _PATCHED if hasattr(m, name)}
-    m.s3_buckets_cache.clear()
-    m.database_cache.clear()
-    m._queue_urls.clear()
-    with mock_aws():
-        resource = boto3.resource("dynamodb", region_name="us-east-1")
-        tables = _cdkTables.storage_tables()
-        resource.create_table(**tables["dynamoTables/s3AssetBucketsStorage"].create_table_kwargs(BUCKETS_TABLE))
-        resource.create_table(**tables["dynamoTables/assetFileVersionHistoryStorage"].create_table_kwargs(
-            LEDGER_TABLE))
-        m.dynamodb = _Tables(resource)
-        m.s3_asset_buckets_table = BUCKETS_TABLE
-        m.asset_file_version_history_table = resource.Table(LEDGER_TABLE)
-        m.asset_bucket_name = None
-        m.asset_bucket_prefix = None
-        m.database_id = None
-        m.validate_asset_id = MagicMock(return_value=True)
-        m.lookup_asset = MagicMock(side_effect=lambda bucket_id, asset_id: {
-            "databaseId": "db1", "assetId": asset_id, "bucketId": bucket_id, "assetType": ".glb"})
-        m.lookup_archived_asset = MagicMock(return_value=None)
-        m.restore_archived_asset = MagicMock(return_value="db1")
-        m.get_or_create_database_for_bucket = MagicMock(return_value="db1")
-        m.create_new_asset = MagicMock(return_value="a1")
-        m.object_still_exists = MagicMock(return_value=True)
-        m.tag_version = MagicMock(return_value=None)
-        m.update_asset_type = MagicMock(return_value=True)
-        m.is_versioning_enabled = MagicMock(return_value=True)
-        m.delete_s3_object = MagicMock(return_value=True)
-        m.resolve_owner = MagicMock(return_value=None)
-        m.index_ready = MagicMock(return_value=False)
-        m.find_conflicts = MagicMock(return_value=[])
-        m.s3_client = MagicMock()
-        m.s3_client.head_object.side_effect = lambda **kw: {
-            "VersionId": kw.get("VersionId", "v-current"), "Metadata": {}, "LastModified": None,
-            "ETag": '"etag-1"', "ContentLength": 12}
-        m.s3_client.list_objects_v2.return_value = {"Contents": []}
-        m.sqs_client = MagicMock()
-        m.sns_client = MagicMock()
-        m.sns_client.publish.return_value = {"MessageId": "sns-1"}
-        m.file_indexer_sns_topic_arn = "arn:aws:sns:us-east-1:123456789012:file-indexer"
-        m.events_client = MagicMock()
-        m.events_client.put_events.return_value = {"Entries": [{"EventId": "e1"}]}
-        m.orchestration_bus_name = "bus"
-        m.orchestration_event_source_prefix = "vams"
-        m.rejected_queue_url = ""
-        m.is_object_permanently_deleted = MagicMock(return_value=False)
-        m.delete_file_metadata_on_s3_delete = MagicMock()
-        m.created_queue_url = "https://sqs.us-east-1.amazonaws.com/123456789012/runtimeBucketSyncCreated"
-        monkeypatch.setenv("RUNTIME_BUCKET_REGISTRATION_ENABLED", "true")
-        yield m, resource.Table(BUCKETS_TABLE), resource.Table(LEDGER_TABLE)
-    for name, value in saved.items():
-        setattr(m, name, value)
-    m.s3_buckets_cache.clear()
+def world():
+    """(bucket sync module, buckets table, ledger table): the shared stand-ins of the bucket sync tests
+    (`runtimeBucketMessages.bucket_sync_world`), run-time registration on, the run-time path selected."""
+    with bucket_sync_world() as stand_ins:
+        yield stand_ins
 
 
 def _put(table, *rows):

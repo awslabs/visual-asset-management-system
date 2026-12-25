@@ -73,7 +73,7 @@ from common.runtimeBucketEvents import (
     runtime_registration_enabled,
     validation_probe_run_id,
 )
-from common.s3EventBridge import normalize_sqs_event
+from common.s3EventBridge import normalize_sqs_event, sns_notification
 from common.indexerEvents import BUCKET_ID_STAMP_FIELD
 from common.vamsObjectTags import emit_bucket_sync_count, tag_synced_version, tagging_enabled
 from models.common import AssetLocationInUseError, VAMSGeneralErrorResponse
@@ -2705,7 +2705,7 @@ def _send_to_own_queue(body: Dict) -> None:
 
 
 def _send_import_page(records: List[Dict]) -> None:
-    _send_to_own_queue({"Type": "Notification", "Message": json.dumps({"Records": records})})
+    _send_to_own_queue(sns_notification({"Records": records}))
 
 
 def nested_locations(bucket_id: str, location: str, database_id_value: str, asset_id: str,
