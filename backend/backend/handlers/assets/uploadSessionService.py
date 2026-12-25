@@ -50,6 +50,7 @@ from botocore.exceptions import ClientError
 from common import pagingToken
 from common import uploadSessions as us
 from common.apiRoutes import (
+    API_DATABASE_WORKFLOW,
     API_UPLOAD_SESSION,
     API_UPLOAD_SESSION_CANCEL,
     API_UPLOAD_SESSION_COMPLETE,
@@ -459,9 +460,47 @@ def _advisory(req: Request, head: dict) -> Dict[str, bool]:
     return {"canResume": can_resume, "canAbort": can_abort}
 
 
-def _session_body(req: Request, head: dict) -> dict:
+def _can_read_workflow(req: Request, workflow_database_id: str, workflow_id: str) -> bool:
+    """Whether the caller may read a workflow: the GET route of the workflow (Tier 1) and GET on the workflow object
+    (Tier 2, on its ids; a rule that also needs the definition's name or category does not match, so the workflow is
+    counted, not named). Deny by default; any failure answers false."""
+    if not workflow_database_id or not workflow_id:
+        return False
+    try:
+        route = API_DATABASE_WORKFLOW.path.replace("{databaseId}", workflow_database_id).replace(
+            "{workflowId}", workflow_id)
+        return bool(req.casbin.enforce({"object__type": "api", "route__path": route}, "GET")
+                    and req.casbin.enforce({"object__type": "workflow", "databaseId": workflow_database_id,
+                                            "workflowId": workflow_id}, "GET"))
+    except Exception as error:
+        logger.warning(f"Workflow read check failed closed: {type(error).__name__}")
+        return False
+
+
+def _trigger_gaps_view(req: Request, head: dict) -> Optional[dict]:
+    """``filesNotLaunchedByTriggers`` of the session view, or None when every trigger launched every file: the total,
+    the workflows the caller may read with their counts, and how many other workflows hold the rest (not named)."""
+    gaps = us.trigger_gaps(head)
+    if not gaps:
+        return None
+    named, others = [], 0
+    for index, gap in enumerate(gaps):
+        if index < us.MAX_TRIGGER_GAP_RECORDS and _can_read_workflow(req, gap["workflowDatabaseId"], gap["workflowId"]):
+            named.append({"databaseId": gap["workflowDatabaseId"], "workflowId": gap["workflowId"],
+                          "filesNotLaunched": gap["filesNotLaunched"]})
+        else:
+            others += 1
+    return {"totalFiles": sum(gap["filesNotLaunched"] for gap in gaps), "workflows": named,
+            "otherWorkflows": others}
+
+
+def _session_body(req: Request, head: dict, with_trigger_gaps: bool = False) -> dict:
     body = us.head_view(head)
     body.update(_advisory(req, head))
+    if with_trigger_gaps:
+        gaps = _trigger_gaps_view(req, head)
+        if gaps:
+            body["filesNotLaunchedByTriggers"] = gaps
     return body
 
 
@@ -605,7 +644,7 @@ def _reconcile_stuck_completing(head: dict) -> None:
 def get_session(req: Request, session_id: str):
     session = _load_session(req, session_id, "GET")
     _reconcile_stuck_completing(session.head)
-    body = _session_body(req, session.head)
+    body = _session_body(req, session.head, with_trigger_gaps=True)
     log_action(req.event, "uploadSessionGet", database_id=session.head["databaseId"], asset_id=session.head["assetId"],
               entity_id=session_id)
     return success(body=body)
