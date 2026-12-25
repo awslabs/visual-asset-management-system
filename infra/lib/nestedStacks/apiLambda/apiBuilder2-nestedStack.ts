@@ -338,6 +338,14 @@ export class ApiBuilder2NestedStack extends NestedStack {
             method: apigateway.HttpMethod.GET,
             registry: registry,
         });
+        // Workflow execution queue status: aggregate figures per lane. Registered whatever the queue switch
+        // says (it answers enabled false when the queue is off), so the route listing and the permission
+        // templates are the same in every deployment.
+        attachFunctionToApi(this, executionServiceFunction, {
+            routePath: "/workflows/executions/queue",
+            method: apigateway.HttpMethod.GET,
+            registry: registry,
+        });
         attachFunctionToApi(this, executionServiceFunction, {
             routePath: "/workflows/executions/{executionId}/rerun",
             method: apigateway.HttpMethod.POST,

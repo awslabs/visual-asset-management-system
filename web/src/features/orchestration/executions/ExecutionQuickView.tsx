@@ -4,6 +4,7 @@
  */
 
 import React from "react";
+import { executionDuration } from "./executionDuration";
 import { useNavigate } from "react-router-dom";
 import QuickView from "../components/QuickView";
 import StatusBadge from "../components/StatusBadge";
@@ -70,24 +71,6 @@ const ExecutionQuickView: React.FC<ExecutionQuickViewProps> = ({
         }
     };
 
-    const calculateDuration = (start?: string, stop?: string) => {
-        if (!start) return "—";
-        if (!stop) return "In progress";
-        try {
-            const startTime = new Date(start).getTime();
-            const stopTime = new Date(stop).getTime();
-            const durationMs = stopTime - startTime;
-            const seconds = Math.floor(durationMs / 1000);
-            const minutes = Math.floor(seconds / 60);
-            const hours = Math.floor(minutes / 60);
-            if (hours > 0) return `${hours}h ${minutes % 60}m`;
-            if (minutes > 0) return `${minutes}m ${seconds % 60}s`;
-            return `${seconds}s`;
-        } catch {
-            return "—";
-        }
-    };
-
     // Quick view is a summary — cap each list so a large execution can't blow out the pane.
     const QUICK_VIEW_LIMIT = 10;
     const inputFiles = details?.inputFiles || [];
@@ -128,13 +111,7 @@ const ExecutionQuickView: React.FC<ExecutionQuickViewProps> = ({
                         />
                         <Row label="Started" value={formatDate(details.executionStartDate)} />
                         <Row label="Stopped" value={formatDate(details.executionStopDate)} />
-                        <Row
-                            label="Duration"
-                            value={calculateDuration(
-                                details.executionStartDate,
-                                details.executionStopDate
-                            )}
-                        />
+                        <Row label="Duration" value={executionDuration(details)} />
                         <Row label="Trigger" value={details.triggerType || "—"} />
                         {details.triggeredByUserId && (
                             <Row label="User" value={details.triggeredByUserId} />

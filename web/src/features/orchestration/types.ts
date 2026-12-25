@@ -3,6 +3,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {
+    FILE_UPLOAD_TRIGGER_TYPE,
+    UPLOAD_SESSION_TRIGGER_FEATURE,
+    UPLOAD_SESSION_TRIGGER_TYPE,
+} from "../../common/constants/uploadSessionTrigger";
+import type {
+    UploadSessionFileMatchMode,
+    UploadSessionOutcome,
+} from "../../common/constants/uploadSessionTrigger";
+
 export type ExecutionType = "Lambda" | "SQS" | "EventBridge" | "DeadlineCloud";
 export type WaitForCallback = "Enabled" | "Disabled";
 export type InputFileArity = "none" | "one" | "multi";
@@ -12,6 +22,9 @@ export type ConfigFormat = "json" | "yaml" | "openjd" | "xml" | "raw";
 export type TagType = "string" | "integer" | "number" | "boolean" | "string-list" | "enum";
 export type ExecutionStatus =
     | "NEW"
+    // Waiting for a slot of the workflow execution queue (app.workflows.executionQueue). Not terminal:
+    // it starts on its own when a slot frees, and Abort removes it from the queue.
+    | "QUEUED"
     | "RUNNING"
     | "SUCCEEDED"
     | "FAILED"
@@ -164,15 +177,28 @@ export type WorkflowCreateRequest = Omit<Workflow, "workflowId"> & { workflowId?
  * The trigger types VAMS can configure. `fileUpload` is the only one implemented today; the editor is
  * driven by this list rather than by a hard-coded type, so adding one here surfaces it in the UI.
  */
-export const TRIGGER_TYPES = [
+export const TRIGGER_TYPES: ReadonlyArray<{
+    type: string;
+    label: string;
+    description: string;
+    /** Offered only while the deployment's feature list holds this switch. */
+    feature?: string;
+}> = [
     {
-        type: "fileUpload",
+        type: FILE_UPLOAD_TRIGGER_TYPE,
         label: "File upload",
         description: "Runs the workflow when an uploaded file matches this trigger's filters.",
     },
-] as const;
+    {
+        type: UPLOAD_SESSION_TRIGGER_TYPE,
+        label: "Upload session",
+        description:
+            "Runs the workflow once when an upload session completes, with the files that landed.",
+        feature: UPLOAD_SESSION_TRIGGER_FEATURE,
+    },
+];
 
-export type TriggerBaseType = (typeof TRIGGER_TYPES)[number]["type"];
+export type TriggerBaseType = string;
 
 export interface WorkflowTrigger {
     /**
@@ -194,6 +220,19 @@ export interface WorkflowTrigger {
      * save sends an empty list.
      */
     excludeAssetCapabilities?: string[];
+    /**
+     * uploadSession triggers only; a save replaces them as a whole, so a field left out is unset.
+     * `fileMatchMode`: "any" launches with the landed files that pass the filters, "all" fires only when
+     * every landed file passes. `outcome`: which completed sessions fire. The limits bound the files
+     * the session landed.
+     */
+    fileMatchMode?: UploadSessionFileMatchMode;
+    outcome?: UploadSessionOutcome;
+    assetNamePattern?: string;
+    minFiles?: number;
+    maxFiles?: number;
+    minTotalBytes?: number;
+    maxTotalBytes?: number;
 }
 
 /** A trigger's plain type, falling back to splitting the key for a row that does not report it. */
@@ -492,6 +531,9 @@ export interface ExecutionDetail extends Execution {
     truncatedCollections?: string[];
     // outputLocationType / outputAssetId / outputDatabaseId are inherited from Execution.
     outputFileBaseExecutionPathExtension?: string;
+    /** When a run that waited in the workflow execution queue was queued and when it ran. */
+    queuedAt?: string;
+    runStartDate?: string;
     /** Why, how often and for which files a SKIPPED record's launches were refused. */
     skip?: ExecutionSkip;
 }
@@ -500,4 +542,22 @@ export interface ExecuteResponse {
     executionId?: string;
     executionGroupId?: string;
     warnings?: string[];
+}
+
+/** One lane of the workflow execution queue status (GET /workflows/executions/queue). */
+export interface ExecutionQueueLane {
+    lane: "user" | "system";
+    inFlight: number;
+    queued: number;
+    oldestQueuedAgeSeconds: number;
+    /** 0 is unlimited. */
+    maxInFlight: number;
+    maxQueued: number;
+}
+
+export interface ExecutionQueueStatus {
+    enabled: boolean;
+    fairness?: string;
+    maxQueueWaitHours?: number;
+    lanes: ExecutionQueueLane[];
 }

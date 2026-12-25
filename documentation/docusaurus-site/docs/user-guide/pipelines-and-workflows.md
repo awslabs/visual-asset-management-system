@@ -266,6 +266,21 @@ A **file upload trigger** runs the workflow automatically when a matching file i
 -   **Skip assets with these capabilities** lists capability ids. An upload to an asset that holds any of them does not fire the trigger, and no skipped run is recorded. A manual run on such an asset still works. The list applies from the moment the asset holds the capability: files uploaded before that still start their triggered workflows. Leave it empty to fire for every matching upload. Up to 16 ids, each starting with a lower-case letter, 3 to 64 letters and digits. Use it to keep an automatic preview or metadata workflow from running on assets that another feature already handles or that receive files at a high rate. The triggers of the built-in system workflows are set by the deployment, so their list is shown without remove buttons and with the input and Add disabled; it cannot be edited.
 -   A default template the pipeline no longer has stays selected as **Missing template `<id>`** instead of `None`, so you can see it and pick another. Saving it unchanged still succeeds, and the save notice says the template no longer exists.
 
+#### Upload session triggers
+
+An **upload session trigger** runs the workflow once when an [upload session](../api/upload-sessions.md) ends, with the files that landed, instead of once per file. **Add upload session trigger** appears only on a deployment with upload sessions turned on. It takes the same filters, default templates and **Skip assets with these capabilities** list as a file upload trigger, plus the conditions under **When a session ends**:
+
+-   **Session outcome** picks which completed sessions fire it: any completed session, a session that completed with no skipped files, or one that completed with skipped files. A session that ends with errors or fails never fires it.
+-   **File match** says how the allow and exclude filters apply to the files that landed. **Some file matches the filters** fires when at least one file passes and starts the run with the files that pass. **Every file matches the filters** fires only when all of them pass and starts the run with all of them.
+-   **Asset name pattern** limits the trigger to sessions on assets whose name matches. `*` stands for any characters and `?` for one. Leave it empty for every asset.
+-   **Minimum files**, **Maximum files**, **Minimum total size** and **Maximum total size** bound what the session landed. Leave a field empty for no limit. A size is a number with a unit (B, KB, MB, GB or TB, where 1 KB is 1,024 bytes, as elsewhere in VAMS). A decimal such as 1.5 GB is fine when it makes whole bytes, and the form shows the byte value it will store. The form refuses a count that is not a whole number, a size that does not make whole bytes, and a minimum above its maximum. Each message is tied to its field for screen readers.
+
+One trigger starts at most 100 runs for one session. Saving the trigger replaces all of these conditions, so a field you clear is unset.
+
+![Add upload session trigger form with the session outcome, file match, asset name pattern and limit fields, and the notice about a file upload trigger on the same workflow](/img/workflow_upload_session_trigger_form_20261224_v2.8.png)
+
+When the workflow also has an enabled file upload trigger, the form shows a notice, and the save repeats it, because every file of a session fires the file upload trigger as it lands and the upload session trigger fires again when the session ends. The workflow then runs on the same files twice. The save goes through; disable one of the two triggers if that is not what you want. The **Executions** page lists these runs under the trigger **Upload session**.
+
 A workflow can carry **more than one trigger of the same kind**, so the same workflow can react differently to different uploads — for example converting `.e57` uploads with one template and `.las` uploads with another. Each trigger has its own filters and its own default templates, and an upload runs the workflow once for every trigger whose filters match it.
 
 The **Trigger name** field is what separates them. Leave it empty for the workflow's first trigger of a kind; give a name (letters, numbers, hyphens and underscores) to add another. A name cannot be changed once the trigger is saved, because it identifies the trigger. Two conditions are refused:

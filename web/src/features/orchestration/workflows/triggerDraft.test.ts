@@ -9,6 +9,8 @@ import {
     draftToTrigger,
     emptyDraft,
     excludeCapabilitiesProblem,
+    overlapWarning,
+    sessionFieldProblems,
     validateDraft,
     withCurrentPipelineTemplates,
 } from "./triggerDraft";
@@ -34,6 +36,15 @@ describe("draftFrom", () => {
             exclude: [],
             defaultTemplateIds: {},
             excludeAssetCapabilities: [],
+            fileMatchMode: "any",
+            outcome: "any",
+            assetNamePattern: "",
+            minFiles: "",
+            maxFiles: "",
+            minTotalBytes: "",
+            maxTotalBytes: "",
+            minTotalUnit: "GB",
+            maxTotalUnit: "GB",
         });
     });
 
@@ -124,5 +135,189 @@ describe("withCurrentPipelineTemplates", () => {
         expect(
             withCurrentPipelineTemplates({ triggerType: "fileUpload" }, []).defaultTemplateIds
         ).toEqual({});
+    });
+});
+
+describe("uploadSession drafts", () => {
+    const sessionDraft = (over: Record<string, unknown> = {}) => ({
+        ...emptyDraft("uploadSession"),
+        ...over,
+    });
+
+    it("starts with the API defaults and no limit", () => {
+        expect(emptyDraft("uploadSession")).toMatchObject({
+            fileMatchMode: "any",
+            outcome: "any",
+            assetNamePattern: "",
+            minFiles: "",
+            maxTotalBytes: "",
+        });
+    });
+
+    it("writes the mode and outcome and leaves every empty field out", () => {
+        const body = draftToTrigger(sessionDraft());
+        expect(body).toMatchObject({
+            triggerType: "uploadSession",
+            fileMatchMode: "any",
+            outcome: "any",
+        });
+        for (const key of [
+            "assetNamePattern",
+            "minFiles",
+            "maxFiles",
+            "minTotalBytes",
+            "maxTotalBytes",
+        ]) {
+            expect(body).not.toHaveProperty(key);
+        }
+    });
+
+    it("writes each field given, with limits as numbers, and keeps 0", () => {
+        const body = draftToTrigger(
+            sessionDraft({
+                fileMatchMode: "all",
+                outcome: "completedWithSkips",
+                assetNamePattern: " Chair* ",
+                minFiles: "0",
+                maxFiles: "50",
+                minTotalBytes: "1024",
+                minTotalUnit: "B",
+                maxTotalBytes: "50",
+                maxTotalUnit: "GB",
+            })
+        );
+        expect(body).toMatchObject({
+            fileMatchMode: "all",
+            outcome: "completedWithSkips",
+            assetNamePattern: "Chair*",
+            minFiles: 0,
+            maxFiles: 50,
+            minTotalBytes: 1024,
+            maxTotalBytes: 53687091200,
+        });
+    });
+
+    it("sends no session field for a fileUpload draft", () => {
+        const body = draftToTrigger({ ...emptyDraft("fileUpload"), minFiles: "3" });
+        expect(body).not.toHaveProperty("minFiles");
+        expect(body).not.toHaveProperty("fileMatchMode");
+    });
+
+    it("reads a stored trigger back into the form", () => {
+        const draft = draftFrom({
+            triggerType: "uploadSession#big",
+            fileMatchMode: "all",
+            outcome: "completed",
+            assetNamePattern: "A?",
+            minFiles: 0,
+            maxTotalBytes: 99,
+        });
+        expect(draft).toMatchObject({
+            baseType: "uploadSession",
+            triggerId: "big",
+            fileMatchMode: "all",
+            outcome: "completed",
+            assetNamePattern: "A?",
+            minFiles: "0",
+            maxFiles: "",
+            maxTotalBytes: "99",
+            maxTotalUnit: "B",
+        });
+    });
+
+    it("reads a stored byte limit as a number in the largest unit that divides it", () => {
+        const draft = draftFrom({
+            triggerType: "uploadSession",
+            minTotalBytes: 1536,
+            maxTotalBytes: 53687091200,
+        });
+        expect(draft).toMatchObject({
+            minTotalBytes: "1536",
+            minTotalUnit: "B",
+            maxTotalBytes: "50",
+            maxTotalUnit: "GB",
+        });
+        const again = draftToTrigger(draft);
+        expect(again.minTotalBytes).toBe(1536);
+        expect(again.maxTotalBytes).toBe(53687091200);
+    });
+
+    it("multiplies a size by its binary unit, allows a decimal that makes whole bytes, refuses the rest", () => {
+        const bytes = (text: string, unit: string) =>
+            draftToTrigger(sessionDraft({ maxTotalBytes: text, maxTotalUnit: unit })).maxTotalBytes;
+        expect(bytes("1", "KB")).toBe(1024);
+        expect(bytes("2", "MB")).toBe(2 * 1024 ** 2);
+        expect(bytes("1.5", "GB")).toBe(1.5 * 1024 ** 3);
+        expect(bytes("1", "TB")).toBe(1024 ** 4);
+        expect(bytes("0", "GB")).toBe(0);
+        expect(bytes("0.5", "B")).toBeUndefined();
+        expect(
+            sessionFieldProblems(sessionDraft({ maxTotalBytes: "0.5", maxTotalUnit: "B" }))
+        ).toHaveProperty("maxTotalBytes");
+        expect(
+            sessionFieldProblems(sessionDraft({ maxTotalBytes: "9000", maxTotalUnit: "TB" }))
+        ).toHaveProperty("maxTotalBytes");
+        expect(
+            sessionFieldProblems(
+                sessionDraft({
+                    minTotalBytes: "2",
+                    minTotalUnit: "GB",
+                    maxTotalBytes: "1",
+                    maxTotalUnit: "GB",
+                })
+            )
+        ).toHaveProperty("maxTotalBytes");
+        // 1 GB is more than 500 MB although 1 is less than 500: the units are compared as bytes.
+        expect(
+            sessionFieldProblems(
+                sessionDraft({
+                    minTotalBytes: "1",
+                    minTotalUnit: "GB",
+                    maxTotalBytes: "500",
+                    maxTotalUnit: "MB",
+                })
+            )
+        ).toHaveProperty("maxTotalBytes");
+    });
+
+    it("marks both the minimum and the maximum when the minimum is above the maximum", () => {
+        const problems = sessionFieldProblems(sessionDraft({ minFiles: "5", maxFiles: "2" }));
+        expect(problems.minFiles).toMatch(/must not be above the maximum/);
+        expect(problems.maxFiles).toMatch(/must not be below the minimum/);
+    });
+
+    it("names each invalid field and none for a valid or fileUpload draft", () => {
+        expect(sessionFieldProblems(sessionDraft())).toEqual({});
+        expect(sessionFieldProblems(sessionDraft({ assetNamePattern: "a/b" }))).toHaveProperty(
+            "assetNamePattern"
+        );
+        expect(sessionFieldProblems(sessionDraft({ minFiles: "-1" }))).toHaveProperty("minFiles");
+        expect(sessionFieldProblems(sessionDraft({ maxFiles: "1.5" }))).toHaveProperty("maxFiles");
+        expect(
+            sessionFieldProblems(sessionDraft({ maxTotalBytes: "9007199254740992" }))
+        ).toHaveProperty("maxTotalBytes");
+        expect(sessionFieldProblems(sessionDraft({ minFiles: "5", maxFiles: "2" }))).toHaveProperty(
+            "maxFiles"
+        );
+        expect(
+            sessionFieldProblems(sessionDraft({ minTotalBytes: "9", maxTotalBytes: "1" }))
+        ).toHaveProperty("maxTotalBytes");
+        expect(sessionFieldProblems({ ...emptyDraft("fileUpload"), minFiles: "x" })).toEqual({});
+    });
+
+    it("warns only when the other kind of trigger is enabled and is not the one being edited", () => {
+        const enabledFile = { triggerType: "fileUpload", enabled: true };
+        expect(overlapWarning(sessionDraft(), [enabledFile])).toMatch(/file upload trigger/);
+        expect(
+            overlapWarning(emptyDraft("fileUpload"), [
+                { triggerType: "uploadSession", enabled: true },
+            ])
+        ).toMatch(/upload session trigger/);
+        expect(overlapWarning(sessionDraft(), [{ ...enabledFile, enabled: false }])).toBe("");
+        expect(overlapWarning(sessionDraft({ enabled: false }), [enabledFile])).toBe("");
+        expect(
+            overlapWarning(sessionDraft(), [{ triggerType: "uploadSession#a", enabled: true }])
+        ).toBe("");
+        expect(overlapWarning(emptyDraft("fileUpload"), [enabledFile])).toBe("");
     });
 });

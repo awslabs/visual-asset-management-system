@@ -942,6 +942,8 @@ export function buildExecutionServiceFunction(
     // other lock holder's (owner decision 2026-11-14): CDK splits only a role's default policy, so its
     // overflow policies can never hold them.
     attachExecutionLockPolicy(fun, executionLockDeleteStatements(storageResources));
+    // Abort of a queued run and the slot release of an aborted one; the queue status route reads the
+    // counter row and the oldest queued row of each lane.
     attachExecutionQueueAccess(
         fun,
         storageResources,

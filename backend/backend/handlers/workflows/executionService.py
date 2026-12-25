@@ -45,7 +45,7 @@ from common.apiRoutes import (
     API_WORKFLOW_EXECUTION_LOGS,
     API_WORKFLOW_EXECUTION_RERUN,
     API_WORKFLOW_EXECUTION_PERMANENT,
-    API_WORKFLOW_EXECUTIONS_GLOBAL,
+    API_WORKFLOW_EXECUTIONS_GLOBAL, API_WORKFLOW_EXECUTIONS_QUEUE,
 )
 from models.common import (
     APIGatewayProxyResponseV2,
@@ -54,6 +54,7 @@ from models.common import (
     success,
     validation_error,
     authorization_error,
+    service_unavailable,
     general_error,
     VAMSGeneralErrorResponse,
     _json_default
@@ -7117,6 +7118,37 @@ def handle_global_list_request(event):
     return get_global_executions(event, query_params)
 
 
+QUEUE_STATUS_UNAVAILABLE_MESSAGE = "The workflow execution queue status is not available right now."
+
+
+def handle_queue_status_request(event):
+    """GET /workflows/executions/queue: the queue's aggregate figures per lane.
+
+    Deny by default: the Tier-1 route check runs first and a denial is the generic 403 (the audited
+    handler records it). The answer names no execution, workflow or asset, so there is no per-run Tier-2
+    check and nothing to leak. Bounded cost: per lane one GetItem and one one-row Query. Advisory only:
+    launches are decided by the queue itself, not by this answer. With the queue off, enabled is false and
+    no figure is sent; a table read that fails answers a generic 503."""
+    if not _enforce_api(event):
+        return authorization_error()
+    cfg = eqm.config_from_env()
+    if not cfg.enabled:
+        return success(body={'message': {'enabled': False, 'lanes': []}})
+    try:
+        table = dynamodb.Table(get_table_name(ResourceKeys.WORKFLOW_EXECUTION_QUEUE_STORAGE_TABLE))
+        lanes = []
+        for lane in eqm.LANES:
+            summary = eqm.status_summary(table, lane)
+            summary['maxInFlight'] = cfg.cap_for(lane) or 0
+            summary['maxQueued'] = cfg.max_queued
+            lanes.append(summary)
+    except Exception as e:
+        logger.warning(f"Could not read the workflow execution queue: {e}")
+        return service_unavailable(body={'message': QUEUE_STATUS_UNAVAILABLE_MESSAGE}, event=event)
+    return success(body={'message': {
+        'enabled': True, 'fairness': cfg.fairness, 'maxQueueWaitHours': cfg.max_wait_hours, 'lanes': lanes}})
+
+
 def handle_rerun_request(event):
     """POST /workflows/executions/{executionId}/rerun."""
     path_params = event.get("pathParameters", {}) or {}
@@ -7272,6 +7304,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 return _log_execution_read(event, "workflowExecutionGet", handle_details_request(event))
             elif API_WORKFLOW_EXECUTION_LOGS.matches(path):
                 return _log_execution_read(event, "workflowExecutionLogsGet", handle_logs_request(event))
+            elif API_WORKFLOW_EXECUTIONS_QUEUE.matches(path):
+                return _log_execution_read(event, "workflowExecutionQueueGet", handle_queue_status_request(event))
             elif API_WORKFLOW_EXECUTIONS_GLOBAL.matches(path):
                 return _log_execution_read(event, "workflowExecutionList", handle_global_list_request(event))
             else:
