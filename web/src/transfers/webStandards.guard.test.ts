@@ -22,6 +22,7 @@ describe("transfers web standards", () => {
     const files = [
         ...sourceFiles(path.join(SRC, "transfers")),
         ...sourceFiles(path.join(SRC, "features", "transfers")),
+        path.join(SRC, "pages", "TransfersPage.tsx"),
     ];
 
     it("finds the transfers sources", () => {
@@ -33,6 +34,16 @@ describe("transfers web standards", () => {
             /from\s+["'][^"']*services\/apiClient["']/.test(fs.readFileSync(file, "utf8"))
         );
         expect(offenders.map((file) => path.relative(SRC, file))).toEqual([]);
+    });
+
+    it("hard-codes no Asset or Database word in the Transfers page's own strings", () => {
+        const page = fs.readFileSync(path.join(SRC, "pages", "TransfersPage.tsx"), "utf8");
+        const literal = page
+            .replace(/\/\*[\s\S]*?\*\//g, "")
+            .replace(/\/\/.*$/gm, "")
+            .replace(/\$\{Synonyms\.[A-Za-z]+\}/g, "");
+        const strings = literal.match(/"[^"\n]*"|>[^<>{}\n]+</g) ?? [];
+        expect(strings.filter((text) => /\b[Aa]ssets?\b|\b[Dd]atabases?\b/.test(text))).toEqual([]);
     });
 
     it("hard-codes no Asset or Database word in the copy module's strings (section 9.4)", () => {

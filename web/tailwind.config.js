@@ -27,6 +27,7 @@ module.exports = {
         // lives beside the engine in src/transfers (named alone, not src/transfers/**).
         "./src/features/transfers/**/*.{ts,tsx}",
         "./src/transfers/TransferPanel.tsx",
+        "./src/pages/TransfersPage.tsx",
     ],
     corePlugins: { preflight: false },
     theme: {

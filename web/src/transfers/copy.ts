@@ -101,6 +101,28 @@ export function detailFor(item: TransferItem): string {
     return item.message || STATE_COPY[item.state].detail;
 }
 
+/** Title of the Transfers page (#/transfers) and its profile-menu entry. */
+export const TRANSFERS_PAGE_TITLE = "Transfers";
+
+/** Text of the Transfers page's three segments. */
+export const TRANSFERS_PAGE_COPY = {
+    description:
+        "Your uploads and downloads in this browser, and your prepared archives. Keep this browser tab open while a transfer runs.",
+    disabledTitle: "Transfers are not available",
+    disabled: "Resumable uploads are not enabled for this deployment.",
+    segmentsLabel: "Transfer types",
+    uploadsLabel: "Uploads",
+    downloadsLabel: "Downloads",
+    archiveLabel: "Archive",
+    uploadsEmptyTitle: "No uploads",
+    downloadsEmptyTitle: "No downloads",
+    uploadsEmpty: `Files you upload to an ${Synonyms.asset} appear here while they send and after they finish, until you dismiss them.`,
+    downloadsEmpty:
+        "Files downloaded straight from the browser are handled by the browser's own download list. Prepared archives are under Archive.",
+    downloadsLimited:
+        "This list shows only downloads this tab started and tracks. Large streaming downloads are not tracked here yet.",
+} as const;
+
 /** Words of the Transfers panel and its toasts. Entity names come from Synonyms (web/CLAUDE.md 9.4). */
 export const PANEL_COPY = {
     title: "Transfers",
@@ -113,6 +135,13 @@ export const PANEL_COPY = {
     retry: "Reload",
     aggregateLabel: "All transfers in progress",
     inProgress: (count: number) => `${count} in progress`,
+    columns: {
+        name: "Name",
+        status: "Status",
+        progress: "Progress",
+        size: "Size",
+        actions: "Actions",
+    },
     uploadCount: (count: number) => `${count} uploads`,
     fileCount: (count: number) => `${count} ${count === 1 ? "file" : "files"}`,
     sentLabel: "Sent",

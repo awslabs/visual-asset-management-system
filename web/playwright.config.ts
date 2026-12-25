@@ -33,7 +33,7 @@ const SUPERSPLAT_CASES = /SuperSplat Editor \(PlayCanvas\) renders /;
 export default defineConfig({
     testDir: "./e2e",
     // The transfers look-and-feel spec runs against the Vite harness (playwright.harness.config.ts).
-    testIgnore: /transfers\.lookandfeel\.spec\.ts/,
+    testIgnore: /\.lookandfeel\.spec\.ts$/,
     fullyParallel: false,
     forbidOnly: !!process.env.CI,
     // One retry absorbs transient SPA load slowness against the live remote app.

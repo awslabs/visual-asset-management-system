@@ -35,6 +35,7 @@ import { customNavSections } from "../custom/customNavigation";
 import { isApiRouteAllowed } from "../common/constants/authRoutes";
 import { featuresEnabled } from "../common/constants/featuresEnabled";
 import { DOWNLOAD_QUEUE_PAGE_TITLE } from "../components/zipDownloads/zipDownloads";
+import { TRANSFERS_PAGE_TITLE } from "../transfers/copy";
 import type { WebRouteCheck } from "../services/webRoutesCheck";
 import { API_KEYS_ADMIN_NAV_HREF, API_KEYS_USER_NAV_HREF } from "./activeNavHref";
 
@@ -181,6 +182,13 @@ function coreProfileNavEntries(): NavEntry[] {
                     text: DOWNLOAD_QUEUE_PAGE_TITLE,
                     href: "#/zipdownloads/",
                     featuresEnabledRestriction: [featuresEnabled.ZIPDOWNLOADS],
+                },
+                {
+                    // Transfers (uploads, downloads, archives): the deployment has the page only with the UPLOADSESSIONS switch
+                    type: "link",
+                    text: TRANSFERS_PAGE_TITLE,
+                    href: "#/transfers/",
+                    featuresEnabledRestriction: [featuresEnabled.UPLOADSESSIONS],
                 },
                 {
                     type: "link",

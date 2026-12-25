@@ -109,10 +109,11 @@ function filesTitle(item: TransferItem): string {
 }
 
 /** One upload of the queue as a row of the shared transfers list. Behaviour is the engine's. */
-const UploadRow: React.FC<{ item: TransferItem; grouped?: boolean }> = ({
-    item,
-    grouped = false,
-}) => {
+const UploadRow: React.FC<{
+    item: TransferItem;
+    grouped?: boolean;
+    variant?: "compact" | "wide";
+}> = ({ item, grouped = false, variant = "compact" }) => {
     const input = useRef<HTMLInputElement>(null);
     const folderInput = useRef<HTMLInputElement>(null);
     const { total, done } = itemBytes(item);
@@ -162,8 +163,31 @@ const UploadRow: React.FC<{ item: TransferItem; grouped?: boolean }> = ({
             actions={rowActions.actions}
             menu={rowActions.menu}
             menuName={name}
+            variant={variant}
+            hiddenControls={
+                <>
+                    <input
+                        ref={input}
+                        type="file"
+                        multiple
+                        hidden
+                        onChange={choose}
+                        aria-hidden="true"
+                        tabIndex={-1}
+                    />
+                    <input
+                        ref={folderInput}
+                        type="file"
+                        hidden
+                        onChange={choose}
+                        aria-hidden="true"
+                        tabIndex={-1}
+                        {...({ webkitdirectory: "" } as any)}
+                    />
+                </>
+            }
         >
-            {failedFiles.length > 0 && (
+            {failedFiles.length > 0 ? (
                 <div className="flex flex-col gap-1 text-xs text-vams-error">
                     {failedFiles.slice(0, TRANSFER_ROW_FAILED_FILES_SHOWN).map((file) => (
                         <div
@@ -183,25 +207,7 @@ const UploadRow: React.FC<{ item: TransferItem; grouped?: boolean }> = ({
                         </div>
                     )}
                 </div>
-            )}
-            <input
-                ref={input}
-                type="file"
-                multiple
-                hidden
-                onChange={choose}
-                aria-hidden="true"
-                tabIndex={-1}
-            />
-            <input
-                ref={folderInput}
-                type="file"
-                hidden
-                onChange={choose}
-                aria-hidden="true"
-                tabIndex={-1}
-                {...({ webkitdirectory: "" } as any)}
-            />
+            ) : null}
         </TransferRow>
     );
 };

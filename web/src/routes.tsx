@@ -50,6 +50,7 @@ const ViewFile = lazyWithRetry(() => import("./components/single/ViewFile"));
 const AssetIngestion = lazyWithRetry(() => import("./components/single/AssetIngestion"));
 const AssetDownloadsPage = lazyWithRetry(() => import("./pages/AssetDownload"));
 const ZipDownloadsPage = lazyWithRetry(() => import("./pages/ZipDownloadsPage"));
+const TransfersPage = lazyWithRetry(() => import("./pages/TransfersPage"));
 const ComplianceSchemas = lazyWithRetry(() => import("./pages/ComplianceSchemas"));
 const ComplianceQuarantine = lazyWithRetry(() => import("./pages/ComplianceQuarantine"));
 const ComplianceCascades = lazyWithRetry(() => import("./pages/ComplianceCascades"));
@@ -154,6 +155,9 @@ const coreRouteTable: RouteOption[] = [
     // Download as Zip: the caller's own zip downloads across assets (the page states when the
     // deployment has the feature off)
     { path: "/zipdownloads", Page: ZipDownloadsPage, active: "#/zipdownloads/" },
+    // Transfers: the caller's uploads, downloads and archives in one place (the page states when the
+    // deployment has upload sessions off)
+    { path: "/transfers", Page: TransfersPage, active: "#/transfers/" },
     {
         path: "/databases/:databaseId/workflows/:workflowId/triggers",
         Page: WorkflowTriggersPage,
