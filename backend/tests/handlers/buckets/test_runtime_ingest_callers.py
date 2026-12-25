@@ -177,10 +177,19 @@ class TestCreateAssetSendsTheImportToTheServingQueue:
     RUNTIME = {"bucketId": "b1", "bucketName": "rt-bucket", "baseAssetsPrefix": "assets/", "source": "runtime",
                "status": "active", "syncCreatedQueueUrl": "https://sqs.example/stale"}
 
-    def test_a_runtime_registration_uses_the_shared_runtime_queue(self, details_of, monkeypatch):
-        _, read = details_of
+    def test_a_runtime_registration_resolves_its_queue_only_when_an_import_is_requested(self, details_of,
+                                                                                        monkeypatch):
+        """The details carry no queue for a run-time row (its stale one is not used either), and the shared
+        run-time queue is resolved by the import itself."""
+        create_asset, read = details_of
         monkeypatch.setenv("RUNTIME_BUCKET_SYNC_CREATED_QUEUE_URL", "https://sqs.example/runtime-created")
-        assert read(dict(self.RUNTIME))["syncCreatedQueueUrl"] == "https://sqs.example/runtime-created"
+        lookups = MagicMock(side_effect=lambda key: "https://sqs.example/runtime-created")
+        monkeypatch.setattr(create_asset, "get_resource_name", lookups)
+        details = read(dict(self.RUNTIME))
+        assert details["syncCreatedQueueUrl"] is None and details["source"] == "runtime"
+        lookups.assert_not_called()
+        assert create_asset.sync_created_queue_url(details) == "https://sqs.example/runtime-created"
+        assert lookups.call_count == 1
 
     def test_control_a_configuration_registration_uses_the_queue_on_its_row(self, details_of, monkeypatch):
         _, read = details_of
@@ -191,12 +200,18 @@ class TestCreateAssetSendsTheImportToTheServingQueue:
         assert read({"bucketId": "b1", "bucketName": "st-bucket", "baseAssetsPrefix": "/"})[
             "syncCreatedQueueUrl"] is None
 
-    def test_an_unresolved_runtime_queue_is_none(self, details_of, monkeypatch):
+    def test_an_unresolved_runtime_queue_sends_no_import(self, details_of, monkeypatch):
         create_asset, read = details_of
         monkeypatch.delenv("RUNTIME_BUCKET_SYNC_CREATED_QUEUE_URL", raising=False)
         monkeypatch.setattr(create_asset, "get_resource_name", MagicMock(side_effect=KeyError("prefix")),
                             raising=False)
-        assert read(dict(self.RUNTIME))["syncCreatedQueueUrl"] is None
+        sqs = MagicMock()
+        monkeypatch.setattr(create_asset, "sqs_client", sqs)
+        details = read(dict(self.RUNTIME))
+        assert create_asset.sync_created_queue_url(details) is None
+        assert create_asset.request_existing_files_import(details, "rt-bucket", "assets/a1/", "db1", "a1",
+                                                          "b1") is False
+        sqs.send_message.assert_not_called()
 
     def test_the_import_request_goes_to_that_queue(self, details_of, monkeypatch):
         create_asset, read = details_of
