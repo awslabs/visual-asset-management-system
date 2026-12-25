@@ -716,10 +716,21 @@ class TestAuthorizerAuditWriteDeadline:
         monkeypatch.setattr(auditLogging, "_audit_log_group", lambda key: "test-auditAuthorization")
         monkeypatch.setattr(auditLogging, "AUTHORIZER_AUDIT_DEADLINE_SECONDS", 0.3, raising=False)
         reported = []
-        monkeypatch.setattr(auditLogging, "report_undelivered_audit_records",
-                            lambda log_type, reason, records: reported.append((log_type, reason, records)))
-        yield SimpleNamespace(client=client, reported=reported)
+        metrics = []
+
+        def report(log_type, reason, records, metric=auditLogging.AUDIT_METRIC_WRITE_FAILURES):
+            reported.append((log_type, reason, records))
+            metrics.append(metric)
+
+        late = []
+        monkeypatch.setattr(auditLogging, "report_undelivered_audit_records", report)
+        monkeypatch.setattr(auditLogging, "_report_late_delivery_count",
+                            lambda log_type, delivered, reason: late.append((log_type, delivered, reason)))
+        yield SimpleNamespace(client=client, reported=reported, metrics=metrics, late=late)
         client.release.set()
+        # Let the released writes end while the stand-ins are still in place.
+        import time
+        time.sleep(0.2)
 
     def test_a_hanging_write_returns_at_the_deadline_and_reports_the_record(self, hanging):
         import time
@@ -736,3 +747,21 @@ class TestAuthorizerAuditWriteDeadline:
         hanging.client.release.set()
         auditLogging.log_authorization_gateway(_authorizer_event(), False, "Token verification failed")
         assert hanging.reported == [] and hanging.client.calls >= 1
+        assert hanging.late == []
+
+    def test_an_unconfirmed_record_is_not_counted_as_a_failure(self, hanging):
+        # Its write is still running and may land (#3096).
+        auditLogging.log_authorization_gateway(_authorizer_event(), False, "Token verification failed")
+        assert hanging.metrics == [auditLogging.AUDIT_METRIC_WRITE_UNCONFIRMED]
+
+    def test_a_write_that_lands_after_the_deadline_is_reported_as_a_late_delivery(self, hanging):
+        import time
+        auditLogging.log_authorization_gateway(_authorizer_event(), False, "Token verification failed")
+        assert [r for _, r, _ in hanging.reported] == ["writeDeadlineExceeded"]
+        assert hanging.late == []
+        hanging.client.release.set()
+        deadline = time.monotonic() + 3
+        while not hanging.late and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert hanging.late == [("auditAuthorization", 1, "writeDeadlineExceeded")]
+        assert [r for _, r, _ in hanging.reported] == ["writeDeadlineExceeded"], "no failure is reported"

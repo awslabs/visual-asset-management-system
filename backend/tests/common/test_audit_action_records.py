@@ -75,6 +75,15 @@ class RecordingClient:
                 if group is None or call["logGroupName"] == group]
 
 
+def wait_for_late_writes(client, count, seconds=5.0):
+    """Wait for a slow client's writes that passed the flush deadline, and for the late-delivery
+    report each prints when it ends, so neither lands in the next test's output."""
+    deadline = time.monotonic() + seconds
+    while len(client.calls) < count and time.monotonic() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.1)
+
+
 def group_name(log_type):
     key = {
         "auditActions": KEYS.AUDIT_LOG_ACTIONS, "auditAuthorization": KEYS.AUDIT_LOG_AUTHORIZATION,
@@ -534,7 +543,8 @@ class TestRequestContext:
 
     def test_a_flush_past_the_deadline_reports_the_records(self, monkeypatch, claims, capsys):
         monkeypatch.setattr(auditLogging, "AUDIT_FLUSH_DEADLINE_SECONDS", 0.05)
-        monkeypatch.setattr(auditLogging, "audit_flush_client", RecordingClient(delay=0.3))
+        flush_client = RecordingClient(delay=0.3)
+        monkeypatch.setattr(auditLogging, "audit_flush_client", flush_client)
         event = api_event()
         with auditLogging.audit_request(event, LAMBDA_CONTEXT):
             auditLogging.log_action(event, "assetUpdate")
@@ -543,7 +553,61 @@ class TestRequestContext:
         metrics = [line for line in lines if "_aws" in line]
         assert len(fallbacks) == 1 and fallbacks[0]["reason"] == "flushDeadlineExceeded"
         assert fallbacks[0]["logGroupKey"] == "auditActions" and "assetUpdate" in fallbacks[0]["record"]
-        assert metrics and metrics[0]["AuditWriteFailures"] == 1
+        # Its write may still land (#3096): counted as unconfirmed, not as a failure.
+        assert metrics and metrics[0]["AuditWriteUnconfirmed"] == 1
+        assert not any("AuditWriteFailures" in line for line in metrics)
+        wait_for_late_writes(flush_client, 1)
+
+    @staticmethod
+    def _lines_until(capsys, predicate, seconds=3.0):
+        """The JSON lines printed so far, read again until `predicate(lines)` holds or time runs out."""
+        lines, deadline = [], time.monotonic() + seconds
+        while True:
+            lines += [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+            if predicate(lines) or time.monotonic() > deadline:
+                return lines
+            time.sleep(0.02)
+
+    def test_a_write_that_lands_after_the_deadline_is_reported_as_a_late_delivery(
+            self, monkeypatch, claims, capsys):
+        monkeypatch.setattr(auditLogging, "AUDIT_FLUSH_DEADLINE_SECONDS", 0.05)
+        flush_client = RecordingClient(delay=0.3)
+        monkeypatch.setattr(auditLogging, "audit_flush_client", flush_client)
+        event = api_event()
+        with auditLogging.audit_request(event, LAMBDA_CONTEXT):
+            auditLogging.log_action(event, "assetUpdate")
+        lines = self._lines_until(capsys, lambda seen: any(line.get("auditLateDelivery") for line in seen))
+        late = [line for line in lines if line.get("auditLateDelivery")]
+        assert late == [{"auditLateDelivery": True, "logGroupKey": "auditActions", "delivered": 1,
+                         "reason": "flushDeadlineExceeded"}]
+        metrics = [line for line in lines if "_aws" in line]
+        assert [m.get("AuditWriteUnconfirmed") for m in metrics if "AuditWriteUnconfirmed" in m] == [1]
+        assert [m.get("AuditWriteLateDeliveries") for m in metrics if "AuditWriteLateDeliveries" in m] == [1]
+        assert not any("AuditWriteFailures" in m for m in metrics)
+        assert len(flush_client.calls) == 1 and "assetUpdate" in flush_client.messages()[0]
+
+    def test_a_write_that_fails_after_the_deadline_is_one_failure(self, monkeypatch, claims, capsys):
+        monkeypatch.setattr(auditLogging, "AUDIT_FLUSH_DEADLINE_SECONDS", 0.05)
+        monkeypatch.setattr(auditLogging, "audit_flush_client",
+                            RecordingClient(delay=0.3, put_error=RuntimeError("boom")))
+        event = api_event()
+        with auditLogging.audit_request(event, LAMBDA_CONTEXT):
+            auditLogging.log_action(event, "assetUpdate")
+        lines = self._lines_until(capsys, lambda seen: any("AuditWriteFailures" in line for line in seen))
+        time.sleep(0.1)
+        reasons = [line["reason"] for line in lines if line.get("auditFallback")]
+        assert reasons == ["flushDeadlineExceeded", "putLogEventsFailed"]
+        failures = [line["AuditWriteFailures"] for line in lines if "AuditWriteFailures" in line]
+        assert failures == [1], "the failed write is counted once, by the write"
+        time.sleep(0.1)
+        assert not any(line.get("auditLateDelivery")
+                       for line in lines + self._lines_until(capsys, lambda seen: False, seconds=0))
+
+    def test_put_audit_records_returns_what_it_wrote(self, claims):
+        name = group_name("auditActions")
+        assert auditLogging._put_audit_records(name, ["a", "b"], RecordingClient()) == 2
+        assert auditLogging._put_audit_records(name, ["a"], RecordingClient(put_error=RuntimeError("x"))) == 0
+        assert auditLogging._put_audit_records(name, ["a"], None) == 0
 
     def test_a_rejected_flush_reports_the_records(self, monkeypatch, claims, capsys):
         monkeypatch.setattr(auditLogging, "audit_flush_client", RecordingClient(put_error=RuntimeError("boom")))
@@ -583,6 +647,7 @@ class TestRequestContext:
             while not clients.flush.calls and time.monotonic() < deadline:
                 time.sleep(0.01)
             assert len(clients.flush.calls) == 1
+        wait_for_late_writes(clients.flush, 1)
 
     def test_the_flush_deadline_leaves_room_for_the_fallback(self):
         def context(remaining_ms):
@@ -595,7 +660,8 @@ class TestRequestContext:
     def test_a_slow_pre_timeout_flush_reports_before_the_timeout(self, monkeypatch, claims):
         # 1,000 ms left when the request starts, and a write that takes 3 s: the fallback line and
         # the metric must be written before the 1,000 ms mark, while the invocation still runs.
-        monkeypatch.setattr(auditLogging, "audit_flush_client", RecordingClient(delay=3.0))
+        flush_client = RecordingClient(delay=3.0)
+        monkeypatch.setattr(auditLogging, "audit_flush_client", flush_client)
         started = time.monotonic()
         context = SimpleNamespace(
             aws_request_id="r",
@@ -603,9 +669,9 @@ class TestRequestContext:
         reported = []
         real_report = auditLogging.report_undelivered_audit_records
 
-        def recording_report(log_type, reason, records):
+        def recording_report(log_type, reason, records, **kwargs):
             reported.append((time.monotonic() - started, reason))
-            real_report(log_type, reason, records)
+            real_report(log_type, reason, records, **kwargs)
 
         monkeypatch.setattr(auditLogging, "report_undelivered_audit_records", recording_report)
         event = api_event()
@@ -616,6 +682,7 @@ class TestRequestContext:
             at, reason = reported[0]
             assert reason == "flushDeadlineExceeded"
             assert at < 1.0 - auditLogging.AUDIT_FALLBACK_RESERVE_MS / 1000.0 + 0.1
+        wait_for_late_writes(flush_client, 1)
 
     def test_records_are_flushed_when_the_handler_raises(self, clients):
         event = api_event()

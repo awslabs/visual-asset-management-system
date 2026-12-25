@@ -4074,7 +4074,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/assetVersionOperationResponse"
                 "400":
-                    description: Invalid parameters. A missing asset or version also answers 400.
+                    description: Invalid parameters. A missing asset or version also answers 400, and so does a version that names files of which none could be restored; that revert creates no version and leaves the current version unchanged.
                     content:
                         application/json:
                             schema:

@@ -47,6 +47,8 @@ sns_client = boto3.client('sns', config=retry_config)
 # outside the VPC (VAMS creates no Cognito interface endpoint); without it there is no pool to read from
 user_pool_id = os.environ.get("USER_POOL_ID", "")
 cognito_client = boto3.client('cognito-idp', config=retry_config) if user_pool_id else None
+# Named in the VAMS:stack tag of an asset's subscription topic
+vams_stack_name = os.environ.get("VAMS_STACK_NAME", "")
 
 # Hard-coded allowed values for subscription fields
 ALLOWED_EVENT_NAMES = [
@@ -186,9 +188,33 @@ def get_subscriptions(query_params, event=None):
     return response
 
 
+# Tags of an asset's subscription topic. The topic is not a stack resource, so deleting the stack
+# leaves it; the tags let an administrator find it once the stack and its tables are gone (the
+# uninstall guide's "Workflow state machines and asset subscription topics").
+TOPIC_TAG_CREATED_BY = "VAMS:createdBy"
+TOPIC_TAG_STACK = "VAMS:stack"
+TOPIC_CREATED_BY = "VAMS asset subscription"
+
+
+def tag_sns_topic(topic_arn):
+    """Tag a topic VAMS created, best effort.
+
+    A separate TagResource rather than CreateTopic's tags, so a refused tag (a custom role without
+    sns:TagResource, an organization tag policy, two first subscriptions tagging at once) leaves the
+    topic and the subscription as they are; the refusal is logged and the topic stays untagged."""
+    tags = [{"Key": TOPIC_TAG_CREATED_BY, "Value": TOPIC_CREATED_BY}]
+    if vams_stack_name:
+        tags.append({"Key": TOPIC_TAG_STACK, "Value": vams_stack_name})
+    try:
+        sns_client.tag_resource(ResourceArn=topic_arn, Tags=tags)
+    except Exception as e:
+        logger.warning(f"Tagging topic {topic_arn} failed (non-fatal): {e}")
+
+
 def create_sns_topic(asset_id, database_id):
     topic_response = sns_client.create_topic(
         Name=asset_sns_topic_name(database_id, asset_id))
+    tag_sns_topic(topic_response['TopicArn'])
     return topic_response['TopicArn']
 
 
