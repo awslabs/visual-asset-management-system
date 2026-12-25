@@ -13,6 +13,7 @@ import {
     logoutExpired,
     navigation,
     revokeSession,
+    registerSignOutHook,
     SESSION_EXPIRED_KEY,
     SESSION_RETURN_TO_KEY,
     __resetForTests,
@@ -353,5 +354,24 @@ describe("sessionManager", () => {
 
             expect(localStorage.length).toBe(0);
         });
+    });
+});
+
+describe("sign-out hooks (#2930)", () => {
+    it("run after the session is revoked, and one that throws does not stop the sign-out", async () => {
+        const order: string[] = [];
+        __resetForTests();
+        mockSignOut.mockReset().mockImplementation(async () => {
+            order.push("revoked");
+        });
+        jest.spyOn(navigation, "redirectToLogin").mockImplementation(() => {
+            order.push("redirected");
+        });
+        registerSignOutHook(async () => {
+            order.push("hook");
+            throw new Error("store unavailable");
+        });
+        await logoutExpired("#/x");
+        expect(order).toEqual(["revoked", "hook", "redirected"]);
     });
 });

@@ -21,6 +21,8 @@ import {
     rootsFromDataTransferItems,
     rootsFromInputFiles,
 } from "./uploadPaths";
+import { registerFileOrigin } from "../../transfers/handleStore";
+import { uploadSessionsEnabled } from "../../transfers";
 
 export interface UploadPickerProps {
     label: string;
@@ -166,6 +168,51 @@ export default function DragDropFileUpload({
         }
     };
 
+    // Set once showOpenFilePicker has failed in this control: later clicks use the file input.
+    const filePickerBrokenRef = useRef(false);
+
+    /**
+     * Add files. With upload sessions on and a browser that has showOpenFilePicker (Chromium), the picker
+     * returns file handles, which let a reload resume without choosing the files again (#2932). Everywhere
+     * else, and whenever the picker fails, the file input is used. The picker is not used with an `accept`
+     * list, which it cannot express the way the input does.
+     */
+    const handleAddFiles = async () => {
+        const picker = (window as any).showOpenFilePicker;
+        if (
+            typeof picker !== "function" ||
+            filePickerBrokenRef.current ||
+            accept ||
+            !uploadSessionsEnabled()
+        ) {
+            fileInputRef.current?.click();
+            return;
+        }
+        try {
+            const handles: any[] = await picker.call(window, { multiple: true });
+            setIsLoading(true);
+            setError(null);
+            const files: File[] = [];
+            for (const handle of handles) {
+                const file: File = await handle.getFile();
+                registerFileOrigin(file, { kind: "file", handle });
+                files.push(file);
+            }
+            deliver(rootsFromInputFiles(files), "No files were selected.");
+        } catch (err: any) {
+            if (isUserCancellation(err)) {
+                setStatus("");
+                return;
+            }
+            console.warn("File picker failed, using the file input instead:", err);
+            filePickerBrokenRef.current = true;
+            setStatus("The file picker could not open. Select Add files again to choose files.");
+            fileInputRef.current?.click();
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
     const handleInputChange =
         (ref: React.RefObject<HTMLInputElement>, emptyMessage: string) =>
         (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -217,7 +264,7 @@ export default function DragDropFileUpload({
                     <Box color="text-body-secondary">or</Box>
                     <SpaceBetween direction="horizontal" size="xs">
                         <Button
-                            onClick={() => fileInputRef.current?.click()}
+                            onClick={handleAddFiles}
                             disabled={disabled || isLoading}
                             iconName="file"
                             ariaLabel="Add files"

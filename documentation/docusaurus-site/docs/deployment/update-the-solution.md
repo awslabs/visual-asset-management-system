@@ -920,6 +920,18 @@ vamscli role constraint create -c <ROLE>-compliance-overview-web-route --json-in
 
 `vamscli role constraint list` shows the role's constraints before and after. `POST /auth/constraints/{constraintId}` with the same body, `constraintId` and `identifier` set to the `-c` value, does the same through the API.
 
+### v2.8.0 and later: Transfers page for roles built from older templates
+
+The shipped permission templates allow the `/transfers` web route, which opens the **Transfers** page (listed in the profile menu when the deployment enables resumable uploads). A role built from an earlier copy of a template does not hold it, so its users see no **Transfers** menu entry and `#/transfers` shows the no-access panel. Nothing else changes for them: the **Transfers** panel in the top bar and every upload keep working, because they do not use that route, and the panel's **Open Transfers page** link appears only when the API allows the route. The routes the page itself uses (`/uploads/sessions`, `/download/zip`) are checked on each call as before.
+
+To give such a role the page, add one `web` constraint with `GET` for the role. Replace `<ROLE>` with the role name. Running the command again rewrites the same constraint.
+
+```bash
+vamscli role constraint create -c <ROLE>-transfers-web-route --json-input '{"name": "<ROLE>-transfers-web-route", "description": "Allow navigation to the Transfers page", "objectType": "web", "criteriaAnd": [], "criteriaOr": [{"field": "route__path", "operator": "starts_with", "value": "/transfers"}], "groupPermissions": [{"groupId": "<ROLE>", "permission": "GET", "permissionType": "allow"}]}'
+```
+
+Do not import the template again; that creates a second copy of every constraint the role already holds.
+
 ### v2.6.7 and later: let read-only roles open files in the viewers
 
 From v2.6.7 the `database-readonly` and `global-readonly` permission templates and the seeded `basicReadOnly` role grant `POST` on `/database/{databaseId}/assets/{assetId}/download`, the request the file viewers and the download action make. Without it, a read-only user can open only the streaming Three.js viewer, and every other viewer reports that the file failed to download.

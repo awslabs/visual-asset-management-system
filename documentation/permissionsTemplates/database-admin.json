@@ -112,6 +112,11 @@
                 {
                     "field": "route__path",
                     "operator": "starts_with",
+                    "value": "/transfers"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
                     "value": "/compliance"
                 }
             ],

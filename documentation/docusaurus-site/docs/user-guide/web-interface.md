@@ -25,6 +25,7 @@ The menu with your user name in the top bar lists the pages that belong to you, 
 | Item                   | Description                                                                                                                                                                                                                                     |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **My Download Queue**  | Opens your download jobs across every asset, when the deployment enables Download as Zip. See [My Download Queue Page](#my-download-queue-page).                                                                                                |
+| **Transfers**          | Opens your uploads, downloads and archives in one page, when the deployment enables resumable uploads. See [Transfers Page](#transfers-page).                                                                                                   |
 | **API Key Management** | Opens your own API keys (**My Keys**). See [API keys](api-keys.md).                                                                                                                                                                             |
 | **Sign out**           | Ends your session on this device. It is always the last item and is available even when your pages cannot load. See [Sign-Out and Identity Provider Sessions](../troubleshooting/known-limitations.md#sign-out-and-identity-provider-sessions). |
 
@@ -227,6 +228,20 @@ A **Skipped** row records file-upload trigger launches that the workflow's concu
 
 When the deployment enables Download as Zip, the **My Download Queue** page (`#/zipdownloads`), opened from the profile menu in the top bar, lists your download jobs across every asset, newest first, with each job's asset, archive name, request ID, status, progress, and expiry. Archive jobs are the only kind of download job today. The search box finds jobs by asset ID, asset name, request ID, or archive name among the jobs loaded, and the refresh button beside it reloads the list. A job that has succeeded can be downloaded; a queued or running job can be cancelled; a finished job can be deleted. The page lists only your own jobs. See [Download as Zip and the Download Queue](zip-downloads.md).
 
+## Transfers Page
+
+When the deployment enables resumable uploads (`app.uploadSessions.enabled`), the **Transfers** page (`#/transfers`), opened from the profile menu in the top bar, has three segments:
+
+-   **Uploads** lists every upload the transfer queue holds, one row each, with the same status, progress and actions as the Transfers panel in the top bar. On a wide screen the row has columns for the name, status, progress, size and actions; on a narrow screen it is the compact three-line row. Each row shows at most two icon buttons (the main action such as **Pause**, **Resume** or **Choose files**, and **Dismiss** once the upload has ended) and a **More actions** menu with the rest: **Cancel**, **Choose a folder**, **Finish with the files that landed**, and **Upload again** for a file that changed. **Resume**, **Cancel** and **Upload again** are available only when the server says the upload allows them; otherwise they are greyed with the reason. A banner appears when an upload waits for you (needs files, or sign-in required). Without uploads the segment says so.
+-   **Downloads** lists the downloads this browser tab tracks. Today the tab tracks none: files you download directly are in the browser's own download list, and streaming downloads of large files are not tracked here yet. The segment says so.
+-   **Archive** lists your download jobs in the same row style as Uploads: when requested, the asset, the archive and its request ID, what was selected, format, size, a status, expiry and the actions (download, delete, and cancel in the row menu), with search and refresh above the list. It follows the same rules as the **My Download Queue** page (see [My Download Queue Page](#my-download-queue-page)). It appears only when the deployment enables Download as Zip and your role may list download jobs. **My Download Queue** and the asset's **Download Queue** tab stay as they are.
+
+The segments are tabs that you move through with the arrow keys. Changes in your uploads are announced to screen readers, and the page works in the light and dark themes and on a narrow screen.
+
+The permission templates shipped with VAMS allow the `/transfers` web route. A role made from an earlier template does not show the **Transfers** menu entry until a `/transfers` web route constraint is added (see [permissions](../developer/permissions.md)).
+
+---
+
 ---
 
 ## Settings and Theme Toggle
@@ -260,6 +275,7 @@ VAMS uses hash-based routing (URLs contain `#/`), which ensures compatibility ac
 | Upload page               | `https://<VAMS_WEBSITE>/#/upload/`                                                                                      |
 | Upload to a database      | `https://<VAMS_WEBSITE>/#/upload/<databaseId>`                                                                          |
 | My Download Queue         | `https://<VAMS_WEBSITE>/#/zipdownloads`                                                                                 |
+| Transfers                 | `https://<VAMS_WEBSITE>/#/transfers`                                                                                    |
 | Your API keys             | `https://<VAMS_WEBSITE>/#/auth/api-keys/?mode=user`                                                                     |
 | All users' API keys       | `https://<VAMS_WEBSITE>/#/auth/api-keys/?mode=admin`                                                                    |
 

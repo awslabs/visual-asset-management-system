@@ -92,11 +92,14 @@ class TestTemplates:
                                 capture_output=True, text=True)
         if before.returncode != 0:  # a shallow checkout without that commit
             pytest.skip("the pre-sessions commit is not available")
-        # Later changes to the template (a route another feature withholds) are not this test's concern: every
-        # constraint the template had before sessions is still there, unchanged, and none that was added
-        # names a session route.
+        # Later changes to the template are not this test's concern: the Transfers page web route (#2931) is
+        # set aside, every constraint the template had before sessions is still there, unchanged, and none
+        # that was added names a session route.
         older = json.loads(before.stdout)["constraints"]
         current = json.loads((TEMPLATES_DIR / "database-user.json").read_text(encoding="utf-8"))["constraints"]
+        for constraint in current:
+            if "criteriaOr" in constraint:
+                constraint["criteriaOr"] = [c for c in constraint["criteriaOr"] if c.get("value") != "/transfers"]
         assert older, "the earlier template has no constraints to compare"
         assert [constraint["name"] for constraint in older if constraint not in current] == []
         assert "/uploads/sessions" not in json.dumps([constraint for constraint in current if constraint not in older])
