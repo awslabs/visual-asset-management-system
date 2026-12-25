@@ -306,8 +306,11 @@ export class CoreVAMSStack extends cdk.Stack {
             //and the resource-name parameters, not the other API stacks. With the switch off the stack,
             //its Lambda, routes and IAM, and the handle table in the storage stack, are not built.
             const auditSearchEnabled = Config.isAuditSearchEnabled(props.config);
+            // The resumable upload session queues (app.uploadSessions.enabled), and in later slices their
+            // functions, are built in the same stack, so it exists when either feature is on.
+            const uploadSessionsEnabled = Config.isUploadSessionsEnabled(props.config);
             let apiBuilder3NestedStack: ApiBuilder3NestedStack | undefined;
-            if (auditSearchEnabled) {
+            if (auditSearchEnabled || uploadSessionsEnabled) {
                 apiBuilder3NestedStack = new ApiBuilder3NestedStack(this, "ApiBuilder3", {
                     config: props.config,
                     registry: apiRouteRegistry,
@@ -318,7 +321,9 @@ export class CoreVAMSStack extends cdk.Stack {
                 });
                 apiBuilder3NestedStack.addStackDependency(storageResourcesNestedStack);
                 apiBuilder3NestedStack.addStackDependency(resourceNamesNestedStack);
-                this.enabledFeatures.push(VAMS_APP_FEATURES.AUDITLOGSEARCH);
+                if (auditSearchEnabled) {
+                    this.enabledFeatures.push(VAMS_APP_FEATURES.AUDITLOGSEARCH);
+                }
             }
 
             //Deploy OpenSearch Serverless (nested stack)
