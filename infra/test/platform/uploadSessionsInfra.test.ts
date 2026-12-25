@@ -14,14 +14,20 @@
  * is checked for a dependency cycle and for CDK Nag findings.
  */
 
-import { SynthResult, TemplateName, synthTemplate } from "../support/templateSynth";
+import {
+    SynthResult,
+    TemplateName,
+    buildTemplateConfig,
+    synthTemplate,
+} from "../support/templateSynth";
 import * as Config from "../../config/config";
 import { VAMS_APP_FEATURES } from "../../common/vamsAppFeatures";
 import { RESOURCE_PARAM_KEYS } from "../../common/resourceParamKeys";
 import {
     UPLOAD_SESSION_FINALISER_MAX_RECEIVE_COUNT,
     UPLOAD_SESSION_FINALISER_MAX_AGE_ALARM_MINUTES,
-} from "../../lib/nestedStacks/storage/storageBuilder-nestedStack";
+    uploadSessionFinaliserQueueName,
+} from "../../lib/nestedStacks/apiLambda/constructs/uploadSessionQueues";
 
 jest.setTimeout(900_000);
 
@@ -203,18 +209,44 @@ describe.each(TEMPLATES)("upload sessions enabled (%s)", (name) => {
         expect(synth.grep("uploadSessionFilesStorage").length).toBeGreaterThanOrEqual(1);
     });
 
-    test("the storage stack exports neither the files table ARN nor the finaliser queue URL", () => {
-        // The storage stack's Outputs are near the ceiling in apiStackCeilings.test.ts. Where they are read, the
-        // files table ARN is built from the table name (its Ref, also its SSM name) and the finaliser queue URL
-        // from the queue ARN, so neither is a second Output. Bites once the later slices read the handles.
+    test("the storage stack exports only the files table name and its stream ARN for sessions", () => {
+        // The storage stack's Outputs are near the ceiling in apiStackCeilings.test.ts. Upload sessions add two:
+        // the files table name (its Ref, also its SSM name) and the table's stream ARN (the cleanup mapping's
+        // source, which no other value gives). The table ARN is built from the name where it is read, and the
+        // queues are built in ApiBuilder3, so neither the ARN nor any queue is an Output.
         const outputs = Object.entries(synth.templates)
             .filter(([n]) => /StorageResourcesBuilder/.test(n))
             .flatMap(([, t]) => Object.keys((t as { Outputs?: object }).Outputs ?? {}));
+        // Once the later slices read them; until then this slice adds none.
+        expect(outputs.filter((k) => /UploadSession/.test(k)).length).toBeLessThanOrEqual(2);
         expect(
-            outputs.filter((k) => /UploadSessionFilesStorageTable[0-9A-F]{8}Arn$/.test(k))
+            outputs.filter(
+                (k) =>
+                    /UploadSession/.test(k) &&
+                    !/UploadSessionFilesStorageTable[0-9A-F]{8}(Ref|StreamArn)$/.test(k)
+            )
         ).toEqual([]);
-        expect(outputs.filter((k) => /UploadSessionFinaliserQueue[0-9A-F]{8}Ref$/.test(k))).toEqual(
-            []
+    });
+
+    test("the queues and their alarms are in ApiBuilder3, none in the storage stack", () => {
+        const where = (type: string, match: (r: any) => boolean) =>
+            synth.where(type, match).map((r) => r.stack);
+        const queueStacks = QUEUE_PREFIXES.flatMap((p) =>
+            where("AWS::SQS::Queue", (r) => r.logicalId.startsWith(p))
+        );
+        expect(queueStacks).toHaveLength(3);
+        for (const stack of queueStacks) expect(stack).toMatch(/ApiBuilder3/);
+        const alarmStacks = where("AWS::CloudWatch::Alarm", (r) =>
+            JSON.stringify(r.properties.AlarmName).includes("uploadSession")
+        );
+        expect(alarmStacks.length).toBeGreaterThanOrEqual(3);
+        for (const stack of alarmStacks) expect(stack).not.toMatch(/StorageResourcesBuilder/);
+    });
+
+    test("the finaliser queue has its fixed name", () => {
+        const main = queuesByLogicalPrefix(synth, "UploadSessionFinaliserQueue")[0];
+        expect(main.properties.QueueName).toBe(
+            uploadSessionFinaliserQueueName(buildTemplateConfig(name))
         );
     });
 
@@ -260,9 +292,9 @@ describe.each(TEMPLATES)("upload sessions enabled (%s)", (name) => {
     });
 
     test("three alarms watch the queues", () => {
-        const dlq = alarmsNamed(synth, "uploadSessionFinaliserDLQ");
-        const age = alarmsNamed(synth, "uploadSessionFinaliserQueueAge");
-        const cleanup = alarmsNamed(synth, "uploadSessionStreamCleanupDLQ");
+        const dlq = alarmsNamed(synth, "uploadSessionFinaliserDeadLetters");
+        const age = alarmsNamed(synth, "uploadSessionFinaliserBacklogAge");
+        const cleanup = alarmsNamed(synth, "uploadSessionStreamCleanupDeadLetters");
         expect([dlq.length, age.length, cleanup.length]).toEqual([1, 1, 1]);
         expect(dlq[0].properties.MetricName).toBe("ApproximateNumberOfMessagesVisible");
         expect(dlq[0].properties.Threshold).toBe(0);
@@ -274,6 +306,19 @@ describe.each(TEMPLATES)("upload sessions enabled (%s)", (name) => {
         for (const a of [dlq[0], age[0], cleanup[0]]) {
             expect(a.properties.ComparisonOperator).toBe("GreaterThanThreshold");
             expect(a.properties.TreatMissingData).toBe("notBreaching");
+        }
+    });
+
+    test("the alarm names are new, so the move from the storage stack cannot collide", () => {
+        // CloudFormation deletes the storage stack's old alarms only in the cleanup of the deploy that creates
+        // these, so the new alarms must not reuse the old names (FinaliserDLQ, FinaliserQueueAge, StreamCleanupDLQ).
+        const names = synth
+            .where("AWS::CloudWatch::Alarm", (r) =>
+                JSON.stringify(r.properties.AlarmName).includes("uploadSession")
+            )
+            .map((r) => JSON.stringify(r.properties.AlarmName));
+        for (const old of ["FinaliserDLQ", "FinaliserQueueAge", "StreamCleanupDLQ"]) {
+            expect(names.filter((n) => n.includes(`uploadSession${old}`))).toEqual([]);
         }
     });
 
