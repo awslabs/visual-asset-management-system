@@ -162,7 +162,7 @@ opentelemetry-api==1.45.2
 orjson==3.13.0
 packaging==26.3
 pandas==2.2.2
-paramiko==3.5.1
+paramiko==5.0.0
 parso==0.8.7
 peft==0.15.1
 pexpect==4.9.0
