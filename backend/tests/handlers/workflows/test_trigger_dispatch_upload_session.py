@@ -244,6 +244,9 @@ class TestFiring:
         assert launched == ust.MAX_LAUNCHES_PER_SESSION_TRIGGER
         assert wd._counters.snapshot()[dm.UPLOAD_SESSION_FILES_NOT_LAUNCHED] == 4
         assert claims[ust.overflow_key(_row())]["filesNotLaunched"] == 4
+        # The record names its workflow, so the session view can name it to a reader who may read that workflow.
+        assert claims[ust.overflow_key(_row())]["workflowDatabaseId"] == "db"
+        assert claims[ust.overflow_key(_row())]["workflowId"] == "wf"
 
     def test_an_asset_capability_the_trigger_excludes_stops_the_launch(self, tables):
         _land(tables[1], 2)

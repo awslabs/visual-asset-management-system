@@ -95,6 +95,10 @@ const SAGEMAKER_SUB_PROCESS_NAG_REASON =
  * `index/*` as Table.grant() would add. The customer managed key permissions these calls need come
  * from kmsKeyLambdaPermissionAddToResourcePolicy, which each of the four callers already applies.
  */
+
+/** The trigger dispatcher's embedded-metric namespace and the files-not-launched count (backend common/workflows/dispatchMetrics.py). */
+export const UPLOAD_SESSION_DISPATCH_METRIC_NAMESPACE = "VAMS/WorkflowTriggerDispatch";
+export const UPLOAD_SESSION_FILES_NOT_LAUNCHED_METRIC = "UploadSessionFilesNotLaunched";
 export const EXECUTION_LOCK_ACQUIRE_ACTIONS = ["dynamodb:PutItem", "dynamodb:DeleteItem"];
 export const EXECUTION_LOCK_RELEASE_ACTIONS = ["dynamodb:DeleteItem"];
 /** Construct id of the policy that carries a handler's lock statements. */
@@ -1903,6 +1907,31 @@ export function buildWorkflowTriggerDispatchFunction(
             ["Query"],
             true
         );
+        // Files a trigger did not launch: one trigger starts at most 100 runs for one session, and the files beyond
+        // that are counted in UploadSessionFilesNotLaunched (the dispatcher's embedded metric, dimension Deployment
+        // = `<name>-<baseStackName>`, as the backend's metric_deployment derives it), recorded on the session and
+        // shown on its view. Any such file in 5 minutes is worth a look: the workflow likely needs `multi` input.
+        new cloudwatch.Alarm(scope, "WorkflowUploadSessionFilesNotLaunchedAlarm", {
+            alarmName: `${config.env.coreStackName}-workflowUploadSessionFilesNotLaunched`,
+            alarmDescription:
+                "An upload session trigger did not launch some files: one trigger starts at most 100 runs for one " +
+                "session. The session view lists the workflow. Give the workflow multi-file input or narrow the trigger.",
+            metric: new cloudwatch.Metric({
+                namespace: UPLOAD_SESSION_DISPATCH_METRIC_NAMESPACE,
+                metricName: UPLOAD_SESSION_FILES_NOT_LAUNCHED_METRIC,
+                dimensionsMap: {
+                    Deployment: config.resourceNamesSSMParamPrefix
+                        .replace(/^\/+/, "")
+                        .split("/")[0],
+                },
+                period: Duration.minutes(5),
+                statistic: cloudwatch.Stats.SUM,
+            }),
+            threshold: 0,
+            comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+            evaluationPeriods: 1,
+            treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        });
     }
 
     // Launch rate limits: the per-minute counters are rows of the concurrency lock table (a TTL'd key-value
