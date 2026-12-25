@@ -6,7 +6,6 @@ partial failures and idempotency inside a batch."""
 
 import json
 import os
-import threading
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -174,22 +173,13 @@ class TestLastActor:
 
 
 @pytest.mark.unit
-class TestConcurrentUpdates:
-    def test_concurrent_batches_on_one_key_lose_no_count(self, table):
-        errors = []
+class TestRepeatedBatchesOnOneKey:
+    """Atomicity itself is DynamoDB's (one `ADD` per key); moto is not thread safe, so batches are
+    applied one after another here, each writing the same hot keys, and no count may be lost."""
 
-        def run(index):
-            try:
-                _call(*[_record(f"m{index}-{i}", _event(f"e{index}-{i}", paths=["/hot.glb"])) for i in range(10)])
-            except Exception as error:  # pragma: no cover - surfaced below
-                errors.append(error)
-
-        threads = [threading.Thread(target=run, args=(n,)) for n in range(8)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        assert errors == []
+    def test_many_batches_on_one_key_lose_no_count(self, table):
+        for index in range(8):
+            _call(*[_record(f"m{index}-{i}", _event(f"e{index}-{i}", paths=["/hot.glb"])) for i in range(10)])
         assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 80
         assert _item(table, "A#db1#ast1", "F#/hot.glb")["dlCount"] == 80
         assert _item(table, "D#db1", "#D")["dlCount"] == 80

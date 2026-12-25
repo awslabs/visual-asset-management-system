@@ -116,44 +116,44 @@ def build_plan(messages: List[Tuple[str, UsageMetricMessage]]) -> Dict[Key, KeyU
         return entry
 
     for record_id, message in messages:
-        for event in message.events:
-            if event.eventId in seen:
+        for usage_event in message.events:
+            if usage_event.eventId in seen:
                 continue
-            seen.add(event.eventId)
-            metric = get_metric(event.metricId)
+            seen.add(usage_event.eventId)
+            metric = get_metric(usage_event.metricId)
             if metric is None or metric.producer != PRODUCER_QUEUE:
-                logger.info(f"Usage metrics event skipped: unknown or unqueued metric id {event.metricId[:16]}")
+                logger.info(f"Usage metrics usage_event skipped: unknown or unqueued metric id {usage_event.metricId[:16]}")
                 continue
-            paths = (event.filePaths or [])[:MAX_FILE_ROWS_PER_EVENT]
+            paths = (usage_event.filePaths or [])[:MAX_FILE_ROWS_PER_EVENT]
             # `fileCount` is the action's true file total (the first message of an action carries it).
             # Without it the list length counts, except on a continuation chunk (delta 0), whose files
             # the first message's total already includes.
-            if event.fileCount is not None:
-                files_delivered = event.fileCount
+            if usage_event.fileCount is not None:
+                files_delivered = usage_event.fileCount
             else:
-                files_delivered = len(event.filePaths or []) if event.delta > 0 else 0
+                files_delivered = len(usage_event.filePaths or []) if usage_event.delta > 0 else 0
 
             level_keys = []
             if metric.carries(ENTITY_ASSET):
-                level_keys.append((ENTITY_ASSET, asset_key(event.databaseId, event.assetId)))
+                level_keys.append((ENTITY_ASSET, asset_key(usage_event.databaseId, usage_event.assetId)))
             if metric.carries(ENTITY_DATABASE):
-                level_keys.append((ENTITY_DATABASE, database_key(event.databaseId)))
+                level_keys.append((ENTITY_DATABASE, database_key(usage_event.databaseId)))
             for entity, key in level_keys:
                 entry = update_for(key)
-                entry.add(metric.count_attr, event.delta, record_id)
+                entry.add(metric.count_attr, usage_event.delta, record_id)
                 for extra in metric.extra_counters:
                     if entity in extra.entities:
                         entry.add(metric.extra_attr(extra), files_delivered, record_id)
-                if metric.has_last_at and event.delta > 0:
-                    entry.set_last(metric.metric_id, event.time, event.userId, metric.last_at_attr,
+                if metric.has_last_at and usage_event.delta > 0:
+                    entry.set_last(metric.metric_id, usage_event.time, usage_event.userId, metric.last_at_attr,
                                    metric.last_by_attr, record_id)
 
             if metric.file_rows and metric.carries(ENTITY_FILE):
                 for path in paths:
-                    entry = update_for(file_key(event.databaseId, event.assetId, path))
+                    entry = update_for(file_key(usage_event.databaseId, usage_event.assetId, path))
                     entry.add(metric.count_attr, 1, record_id)
                     if metric.has_last_at:
-                        entry.set_last(metric.metric_id, event.time, event.userId, metric.last_at_attr,
+                        entry.set_last(metric.metric_id, usage_event.time, usage_event.userId, metric.last_at_attr,
                                        metric.last_by_attr, record_id)
     return plan
 
