@@ -264,6 +264,20 @@ class TestRedeliveryDoesNotCountTwice:
         assert result == {"batchItemFailures": []}
         assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
 
+    def test_a_non_client_error_in_the_last_actor_write_does_not_fail_the_record(self, table):
+        real = agg.dynamodb.update_item
+
+        def call(**kwargs):
+            if "ConditionExpression" in kwargs:
+                raise RuntimeError("connection reset")
+            return real(**kwargs)
+
+        with patch.object(agg.dynamodb, "update_item", side_effect=call):
+            result = _call(_record("m1", _event("e1")))
+        assert result == {"batchItemFailures": []}
+        assert _item(table, "A#db1#ast1", "#A")["dlCount"] == 1
+        assert _item(table, "D#db1", "#D")["dlCount"] == 1
+
 
 @pytest.mark.unit
 class TestEventTimes:
