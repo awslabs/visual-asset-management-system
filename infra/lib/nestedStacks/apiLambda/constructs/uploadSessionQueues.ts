@@ -18,7 +18,7 @@
  * queue adds no Output anywhere. The dead-letter queues are read only in ApiBuilder3 and keep generated names.
  */
 
-import { Aws, Duration, Fn } from "aws-cdk-lib";
+import { Duration, Stack } from "aws-cdk-lib";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as sqs from "aws-cdk-lib/aws-sqs";
@@ -72,14 +72,12 @@ export function uploadSessionFinaliserQueueHandle(
     config: Config.Config,
     kmsKey: kms.IKey | undefined
 ): sqs.IQueue {
-    const queueArn = Fn.join(":", [
-        "arn",
-        Aws.PARTITION,
-        "sqs",
-        Aws.REGION,
-        Aws.ACCOUNT_ID,
-        uploadSessionFinaliserQueueName(config),
-    ]);
+    // formatArn writes the stack's partition, Region and account as pseudo parameters inside one string, which
+    // the precreated IAM role tool (tools/VamsIamRoles) resolves; a Fn.join would reach it as one opaque token.
+    const queueArn = Stack.of(scope).formatArn({
+        service: "sqs",
+        resource: uploadSessionFinaliserQueueName(config),
+    });
     return sqs.Queue.fromQueueAttributes(scope, id, {
         queueArn,
         queueName: uploadSessionFinaliserQueueName(config),
