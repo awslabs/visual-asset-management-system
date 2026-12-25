@@ -367,6 +367,36 @@ class TestUploadSessionCommands:
         assert result.exit_code == 0, result.output
         assert json.loads(result.output)["files"][0]["state"] == "PENDING"
 
+    GAPS = {"totalFiles": 1500, "otherWorkflows": 1,
+            "workflows": [{"databaseId": "db1", "workflowId": "convert-each", "filesNotLaunched": 1200}]}
+
+    def _get_completed(self, cli_runner, session_mocks, tmp_path, extra, args):
+        with session_mocks as mocks:
+            mocks["profile_manager"].profile_dir = tmp_path
+            mocks["api_client"].get_upload_session.return_value = {
+                "uploadId": SESSION_ID, "status": "COMPLETED", "databaseId": "db", "assetId": "a",
+                "canResume": False, "canAbort": False, **extra}
+            return cli_runner.invoke(cli, ["upload-session", "get", SESSION_ID] + args)
+
+    def test_get_shows_the_files_triggers_did_not_launch(self, cli_runner, session_mocks, tmp_path):
+        result = self._get_completed(cli_runner, session_mocks, tmp_path,
+                                     {"filesNotLaunchedByTriggers": self.GAPS}, [])
+        assert result.exit_code == 0, result.output
+        assert "Workflow triggers did not launch 1500 files" in result.output
+        assert "db1/convert-each: 1200 files" in result.output
+        assert "1 other workflow you cannot read" in result.output
+
+    def test_get_json_carries_the_field_unchanged(self, cli_runner, session_mocks, tmp_path):
+        result = self._get_completed(cli_runner, session_mocks, tmp_path,
+                                     {"filesNotLaunchedByTriggers": self.GAPS}, ["--json-output"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["filesNotLaunchedByTriggers"] == self.GAPS
+
+    def test_get_without_the_field_shows_no_trigger_line(self, cli_runner, session_mocks, tmp_path):
+        result = self._get_completed(cli_runner, session_mocks, tmp_path, {}, [])
+        assert result.exit_code == 0, result.output
+        assert "did not launch" not in result.output
+
     def test_get_of_a_missing_session_says_not_found(self, cli_runner, session_mocks, tmp_path):
         with session_mocks as mocks:
             mocks["profile_manager"].profile_dir = tmp_path

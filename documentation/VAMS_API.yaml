@@ -20318,6 +20318,20 @@ components:
                     description: "Advisory per-state counters (uploaded, done, failed, skipped files); the finaliser reconciles them by counting file items."
                 canResume: {type: boolean, description: "Advisory: the caller may continue the session."}
                 canAbort: {type: boolean, description: "Advisory: the caller may cancel the session."}
+                filesNotLaunchedByTriggers:
+                    type: object
+                    description: "Only on GET /uploads/sessions/{uploadId}, and only when an uploadSession workflow trigger did not launch some of the landed files: one trigger starts at most 100 runs for one session. totalFiles counts every such file; workflows names the workflows the caller may read (the workflow's GET route and GET on the workflow); otherWorkflows counts the rest, without naming them. Not on the session list."
+                    properties:
+                        totalFiles: {type: integer}
+                        workflows:
+                            type: array
+                            items:
+                                type: object
+                                properties:
+                                    databaseId: {type: string}
+                                    workflowId: {type: string}
+                                    filesNotLaunched: {type: integer}
+                        otherWorkflows: {type: integer}
         uploadSessionListResponse:
             type: object
             properties:

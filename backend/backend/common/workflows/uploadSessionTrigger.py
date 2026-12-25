@@ -58,8 +58,8 @@ MAX_LAUNCHES_PER_SESSION_TRIGGER = 100
 
 # A claim whose writer never confirmed it is taken over after this long (the dispatcher's own timeout is 15 min).
 CLAIM_STALE_SECONDS = 20 * 60
-CLAIMS_ATTRIBUTE = "triggerLaunches"
-OVERFLOW_SUFFIX = "-overflow"
+CLAIMS_ATTRIBUTE = us.TRIGGER_LAUNCHES_ATTRIBUTE
+OVERFLOW_SUFFIX = us.TRIGGER_OVERFLOW_SUFFIX
 
 # The execution group of ONE launch: `us-<session id>-<claim key>` (the ID rule, 59 characters, under the 64
 # the execute request allows). One group per launch lets the dispatcher read back whether a launch whose call
@@ -326,16 +326,20 @@ def release_launch(uploads_table, session_id: str, asset_id: str, key: str) -> N
         ExpressionAttributeNames={"#c": CLAIMS_ATTRIBUTE, "#k": key})
 
 
-def record_overflow(uploads_table, session_id: str, asset_id: str, key: str, files: int) -> None:
-    """Record, once, how many files of a trigger lay beyond the launch bound, so the gap is visible on the
-    session and in the log (the dispatcher also counts it in a metric). A repeated event keeps the first record."""
+def record_overflow(uploads_table, session_id: str, asset_id: str, key: str, files: int,
+                    workflow_database_id: str = "", workflow_id: str = "") -> None:
+    """Record, once, how many files of a trigger lay beyond the launch bound and for which workflow, so the gap is
+    shown on the session view (to a reader who may read that workflow), counted in a metric and logged. A repeated
+    event keeps the first record."""
     try:
         uploads_table.update_item(
             Key={"uploadId": session_id, "assetId": asset_id},
             UpdateExpression="SET #c.#k = :record",
             ConditionExpression="attribute_exists(#c) AND attribute_not_exists(#c.#k)",
             ExpressionAttributeNames={"#c": CLAIMS_ATTRIBUTE, "#k": key},
-            ExpressionAttributeValues={":record": {"filesNotLaunched": int(files), "recordedAt": us.iso()}})
+            ExpressionAttributeValues={":record": {"filesNotLaunched": int(files), "recordedAt": us.iso(),
+                                                   "workflowDatabaseId": workflow_database_id,
+                                                   "workflowId": workflow_id}})
     except ClientError as error:
         if _code(error) != "ConditionalCheckFailedException":
             raise

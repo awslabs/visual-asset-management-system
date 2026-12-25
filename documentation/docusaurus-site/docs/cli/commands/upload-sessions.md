@@ -64,6 +64,8 @@ vamscli upload-session get <SESSION_ID> --files --state FAILED
 | `--starting-token` | With `--files`: pagination token from a previous page                           |
 | `--json-output`    | Output the API response as JSON                                                 |
 
+When a workflow trigger did not launch some files of the session (one `uploadSession` trigger starts at most 100 runs for one session), the text view adds a line with the number of files, one line per workflow you may read with its count, and the number of other workflows, which are not named. `--json-output` carries the API's `filesNotLaunchedByTriggers` field unchanged.
+
 ---
 
 ## upload-session resume

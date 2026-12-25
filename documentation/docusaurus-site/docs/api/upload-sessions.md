@@ -28,6 +28,18 @@ Upload sessions are enabled per deployment with `app.uploadSessions.enabled` (de
 
 A session the requester cancelled carries `cancelledReason: userCancelled` in its `GET /uploads/sessions/{uploadId}` view. The field is absent on every other state, and on a session cancelled before the reason was recorded. When the session's asset is archived or permanently deleted, the session is cancelled and its `GET` answers `404` like a missing session, and VamsCLI reports the session as not found.
 
+A completed session whose files an `uploadSession` workflow trigger did not all launch carries `filesNotLaunchedByTriggers` in its `GET /uploads/sessions/{uploadId}` view (not in the session list). One trigger starts at most 100 runs for one session (see [Upload session triggers](workflows.md#upload-session-triggers)), so a workflow that takes one file per run leaves the files beyond that unlaunched. The field appears a few seconds after the session completes, once the trigger has run, and only when such files exist:
+
+```json
+"filesNotLaunchedByTriggers": {
+    "totalFiles": 1500,
+    "workflows": [{ "databaseId": "db1", "workflowId": "convert-each", "filesNotLaunched": 1500 }],
+    "otherWorkflows": 0
+}
+```
+
+`workflows` names only the workflows you may read (their `GET` route and `GET` on the workflow); `otherWorkflows` counts the workflows whose files are in `totalFiles` but that you may not read, without naming them.
+
 File states are `PENDING`, `UPLOADED` (staged and verified), `MOVING`, `DONE`, `FAILED`, `SKIPPED`, `CANCELLED` and `EXPIRED`. `GET /uploads/{uploadId}` still works for a session record and shows its state under the older strings (`processing_async`, `completed`, `completed_with_errors`), for the requester only. The older `POST /uploads/{uploadId}/complete` refuses a session with the generic not-found answer.
 
 ## Endpoints
