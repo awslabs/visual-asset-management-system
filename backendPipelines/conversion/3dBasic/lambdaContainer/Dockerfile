@@ -10,7 +10,7 @@
 #   curl -sI -H "Authorization: Bearer $TOK" \
 #        -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" \
 #        https://public.ecr.aws/v2/lambda/python/manifests/3.12 | grep -i docker-content-digest
-FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:37fe9ca4183c36ec57e4c5eabb8893cd9fbc9c0f3053b903d9a57eb2bd6bafcc
+FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:f2f1d47d1c51bb8d9b23406641644cec5a593d19798eb03221e8d705cddc6c44
 
 #Note: Lambda containers automatically use a non-root user that is created in the base image
 
