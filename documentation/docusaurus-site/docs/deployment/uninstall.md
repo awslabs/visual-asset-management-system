@@ -160,6 +160,175 @@ done < vams-pipeline-functions.txt
 
 Functions VAMS creates from v2.7.0 also carry the tags `VAMS:pipelineId`, `VAMS:databaseId`, `VAMS:createdBy` (`VAMS pipeline`) and `VAMS:stack` (the core stack name), so they can be found by tag after the stack is gone, for example with `aws resourcegroupstaggingapi get-resources --resource-type-filters lambda:function --tag-filters Key=VAMS:createdBy,Values="VAMS pipeline"`. Functions that predate the tags have none; the `bucketsAndAssetLifecycleReport` step of the migration lists every function VAMS created for a pipeline, archived pipelines included, and whether it still exists. VAMS never deletes such a function itself: archiving a pipeline keeps it, so a pipeline created again with the same ID reuses it.
 
+## Pre-uninstall: workflow state machines and asset subscription topics
+
+VAMS creates two more kinds of resources at run time. They are not stack resources, so `cdk destroy` leaves them:
+
+-   **An AWS Step Functions state machine for each workflow**, created when the workflow is saved, named `vams-` followed by the workflow ID and eight random characters. It runs with the deployment's workflow role. VAMS never deletes a workflow's state machine, so the state machines of deleted workflows are still there too.
+-   **An Amazon SNS topic for each asset that has had a subscriber**, created on the asset's first subscription and named `AssetTopic` followed by the database ID, the asset ID and a hash. VAMS deletes it with its asset, or when the asset's last subscription is removed, and records it on the asset in the asset table.
+
+The name prefixes `vams-` and `AssetTopic` are the same for every VAMS deployment in the account and Region, so do not select these resources by name. The commands below select the state machines by the deployment's workflow role and its own workflow tables, and the topics by the deployment's asset table, and they select only resources in the deployment's own Region. They then leave in place every state machine and topic that another workflow or asset table in the account and Region records, because another deployment may use it:
+
+-   **A/B deployment.** Stack B's tables are copies of Stack A's ([A/B deployment steps](update-the-solution.md#ab-deployment-steps)), so Stack B keeps using Stack A's topics and its copied workflows keep using Stack A's state machines. Saving such a workflow in Stack B updates that state machine in place with Stack B's role; it is still the same state machine.
+-   **Topics named before v2.7.0.** Their names carry no deployment marker, so two deployments with the same database and asset IDs share one topic.
+
+Run them while the stack still exists, and while any such other deployment is still deployed, before [Step 1](#step-1-destroy-the-cdk-stack), in the directory that holds `vams-nested-stack-resources.txt` from [Record stack resource identifiers](#record-stack-resource-identifiers). They read every other VAMS workflow and asset table in the Region, which needs `dynamodb:ListTables`, `dynamodb:Scan` on those tables, and `kms:Decrypt` on a table with a customer-managed key; when one of those reads fails, the block leaves both delete lists empty. The retained tables of a deployment that is already removed count as another deployment's too, so the resources it records are left in place until its tables are deleted ([Step 3](#step-3-delete-dynamodb-tables) of its own uninstall) and you run the block again.
+
+:::warning[Subscribers and execution history]
+Deleting a topic deletes its subscriptions. The subscribers are not told, and they stop receiving the asset's change emails.
+
+Deleting a state machine stops its running executions at their next state transition. Let running workflows finish first, and export the Step Functions execution history you need to keep before you delete the state machine. VAMS's own execution records are in its DynamoDB tables, which [Step 3](#step-3-delete-dynamodb-tables) covers.
+:::
+
+First list them. These commands change nothing:
+
+```bash
+# The deployment's Region: only resources there are selected. A table copied from a deployment in
+# another Region (a cross-Region A/B deployment) names that deployment's resources, which are left in
+# place. It must be the Region the AWS CLI uses for every call below; otherwise nothing is selected.
+REGION="<REGION>"
+CLI_REGION=${AWS_REGION:-${AWS_DEFAULT_REGION:-$(aws configure get region)}}
+REGION_OK=1
+if [ -z "${REGION}" ] || [ "${REGION}" = "<REGION>" ]; then
+    echo "STOP: set REGION at the top of this block to the deployment's Region, then run it again. Nothing is selected." >&2
+    REGION_OK=
+elif [ "${REGION}" != "${CLI_REGION}" ]; then
+    echo "STOP: REGION is ${REGION} but the AWS CLI uses ${CLI_REGION:-no Region}. Run export AWS_REGION=${REGION} or correct REGION, then run this block again. Nothing is selected." >&2
+    REGION_OK=
+fi
+
+# The deployment's workflow role (its logical ID begins with VAMSWorkflowIAMRole). A state machine
+# keeps naming this ARN after the role is deleted, so keep the file. With pre-created roles
+# (app.iamRoleConfig.useCustomVamsStackRoles) the role is not a stack resource: before running this
+# block, run WORKFLOW_ROLE_NAME=<role name> (export it when you run the block as a script), the name
+# infra/config/policy/iamRoleConfig.json maps to the construct path ending in
+# /ApiBuilder2/VAMSWorkflowIAMRole, and unset it before running the block for another deployment. If
+# another deployment uses the same role, do not select by role.
+STACK_ROLE_NAME=$(awk -F'\t' '$1 == "AWS::IAM::Role" && $2 ~ /^VAMSWorkflowIAMRole/ { print $3 }' \
+    vams-nested-stack-resources.txt)
+SELECT_ROLE_NAME=${STACK_ROLE_NAME:-${WORKFLOW_ROLE_NAME:-}}
+if [ -n "${SELECT_ROLE_NAME}" ]; then
+    aws iam get-role --role-name "${SELECT_ROLE_NAME}" --query Role.Arn --output text > vams-workflow-role-arn.txt
+else
+    : > vams-workflow-role-arn.txt
+fi
+WORKFLOW_ROLE_ARN=$(cat vams-workflow-role-arn.txt)
+
+# The state machines that run with that role
+if [ -n "${WORKFLOW_ROLE_ARN}" ]; then
+    aws stepfunctions list-state-machines \
+        --query "stateMachines[?starts_with(name, 'vams-')].stateMachineArn" \
+        --output text | tr '\t' '\n' > vams-candidate-state-machines.txt
+    while read -r SM; do
+        [ -n "${SM}" ] || continue
+        if [ "$(aws stepfunctions describe-state-machine --state-machine-arn "${SM}" \
+            --query roleArn --output text)" = "${WORKFLOW_ROLE_ARN}" ]; then
+            echo "${SM}"
+        fi
+    done < vams-candidate-state-machines.txt > vams-workflow-state-machines.txt
+else
+    echo "No workflow role found: set WORKFLOW_ROLE_NAME as the comment above says, then run this block again." >&2
+    : > vams-workflow-state-machines.txt
+fi
+
+# Plus the state machines the deployment's own workflow tables record: its workflow table (logical ID
+# beginning with WorkflowStorageTableV2), which also names state machines it took over in an A/B copy,
+# and, for a deployment first installed before v2.6, the retained legacy table (WorkflowStorageTable
+# followed by eight hex characters), whose v2.5 state machines name a role v2.6 replaced
+for WF_TABLE in $(awk -F'\t' '$1 == "AWS::DynamoDB::Table" && ($2 ~ /^WorkflowStorageTableV2/ ||
+    $2 ~ /^WorkflowStorageTable[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]$/) { print $3 }' \
+    vams-nested-stack-resources.txt); do
+    aws dynamodb scan --table-name "${WF_TABLE}" \
+        --projection-expression workflow_arn \
+        --filter-expression "attribute_exists(workflow_arn)" \
+        --query "Items[].workflow_arn.S" \
+        --output text | tr '\t' '\n' | grep ':stateMachine:vams-' >> vams-workflow-state-machines.txt
+done
+LC_ALL=C sort -u -o vams-workflow-state-machines.txt vams-workflow-state-machines.txt
+
+# The topics the deployment's assets record (its asset table's logical ID begins with AssetStorageTable)
+ASSET_TABLE=$(awk -F'\t' '$1 == "AWS::DynamoDB::Table" && $2 ~ /^AssetStorageTable/ { print $3 }' \
+    vams-nested-stack-resources.txt)
+aws dynamodb scan --table-name "${ASSET_TABLE}" \
+    --projection-expression snsTopic \
+    --filter-expression "attribute_exists(snsTopic)" \
+    --query "Items[].snsTopic.S" \
+    --output text | tr '\t' '\n' | grep -v '^$' | LC_ALL=C sort -u > vams-asset-topics.txt
+
+# What every other VAMS workflow and asset table in this account and Region records: those state
+# machines and topics are left in place
+READ_FAILED=
+OWN_TABLES=$(awk -F'\t' '$1 == "AWS::DynamoDB::Table" { print $3 }' vams-nested-stack-resources.txt)
+aws dynamodb list-tables --output text \
+    --query "TableNames[?contains(@, '-WorkflowStorageTable') || contains(@, '-AssetStorageTable')]" \
+    > vams-vams-tables.txt || READ_FAILED=1
+tr '\t' '\n' < vams-vams-tables.txt | grep -v '^$' | grep -v -x -F "${OWN_TABLES}" > vams-other-tables.txt
+: > vams-other-state-machines.txt
+: > vams-other-asset-topics.txt
+while read -r TABLE; do
+    [ -n "${TABLE}" ] || continue
+    case "${TABLE}" in
+        *-AssetStorageTable*)
+            aws dynamodb scan --table-name "${TABLE}" --projection-expression snsTopic \
+                --filter-expression "attribute_exists(snsTopic)" \
+                --query "Items[].snsTopic.S" --output text >> vams-other-asset-topics.txt || READ_FAILED=1 ;;
+        *)
+            aws dynamodb scan --table-name "${TABLE}" --projection-expression workflow_arn \
+                --filter-expression "attribute_exists(workflow_arn)" \
+                --query "Items[].workflow_arn.S" --output text >> vams-other-state-machines.txt || READ_FAILED=1 ;;
+    esac
+done < vams-other-tables.txt
+for LIST in vams-other-state-machines.txt vams-other-asset-topics.txt; do
+    tr '\t' '\n' < "${LIST}" | grep -v '^$' | LC_ALL=C sort -u > "${LIST}.sorted" && mv "${LIST}.sorted" "${LIST}"
+done
+
+# The lists to delete, and the number of subscriptions of each topic
+grep ":states:${REGION}:" vams-workflow-state-machines.txt > vams-workflow-state-machines.region.txt
+mv vams-workflow-state-machines.region.txt vams-workflow-state-machines.txt
+grep ":sns:${REGION}:" vams-asset-topics.txt > vams-asset-topics.region.txt
+mv vams-asset-topics.region.txt vams-asset-topics.txt
+LC_ALL=C comm -23 vams-workflow-state-machines.txt vams-other-state-machines.txt > vams-state-machines-to-delete.txt
+LC_ALL=C comm -23 vams-asset-topics.txt vams-other-asset-topics.txt > vams-asset-topics-to-delete.txt
+echo "Left in place, recorded by another table: $(LC_ALL=C comm -12 vams-workflow-state-machines.txt vams-other-state-machines.txt | wc -l) state machines, $(LC_ALL=C comm -12 vams-asset-topics.txt vams-other-asset-topics.txt | wc -l) topics"
+if [ -n "${READ_FAILED}" ]; then
+    # The delete lists and the vams-other-* lists are incomplete: none of them may be used
+    echo "Could not read every other VAMS table: fix the error above and run this block again." >&2
+    : > vams-state-machines-to-delete.txt
+    : > vams-asset-topics-to-delete.txt
+    rm -f vams-other-state-machines.txt vams-other-asset-topics.txt
+fi
+if [ -z "${REGION_OK}" ]; then
+    # The Region check at the top failed: the lists may not be used
+    echo "STOP: the Region check at the top failed (see the first message). Nothing is selected." >&2
+    : > vams-state-machines-to-delete.txt
+    : > vams-asset-topics-to-delete.txt
+    rm -f vams-other-state-machines.txt vams-other-asset-topics.txt
+fi
+cat vams-state-machines-to-delete.txt
+while read -r TOPIC; do
+    printf '%s\t%s\n' "${TOPIC}" "$(aws sns list-subscriptions-by-topic --topic-arn "${TOPIC}" \
+        --query 'length(Subscriptions)' --output json)"
+done < vams-asset-topics-to-delete.txt
+```
+
+Review `vams-state-machines-to-delete.txt` and `vams-asset-topics-to-delete.txt`, and remove the line of any resource you want to leave in place. Then delete:
+
+```bash
+# Delete each state machine; Step Functions completes the deletion once its executions have stopped
+while read -r SM; do
+    [ -n "${SM}" ] || continue
+    aws stepfunctions delete-state-machine --state-machine-arn "${SM}"
+done < vams-state-machines-to-delete.txt
+
+# Delete each topic, and with it its subscriptions
+while read -r TOPIC; do
+    [ -n "${TOPIC}" ] || continue
+    aws sns delete-topic --topic-arn "${TOPIC}"
+done < vams-asset-topics-to-delete.txt
+```
+
+State machines and topics that VAMS creates from v2.8.0 also carry the tags `VAMS:createdBy` (`VAMS workflow` or `VAMS asset subscription`) and `VAMS:stack` (the core stack name), for example `aws resourcegroupstaggingapi get-resources --resource-type-filters states:stateMachine sns --tag-filters Key=VAMS:stack,Values=<VAMS_CORE_STACK_NAME> --query 'ResourceTagMappingList[].ResourceARN' --output text`. The tag names the deployment that created a resource, not the one that uses it: after an A/B deployment, Stack B uses Stack A's topics, and a copied workflow Stack B saves updates Stack A's state machine in place with Stack B's role, and the state machine still carries Stack A's tag. So use the tags only to find resources, never as the list to delete. Before deleting one that you found by tag, check that no running deployment uses it: its `roleArn` names a role that no longer exists (`aws iam get-role` fails), no other workflow or asset table records it (the `vams-other-state-machines.txt` and `vams-other-asset-topics.txt` lists above, which exist only after a run that read every table), and no stack with the same name runs in the account and Region (a later deployment of that name writes the same `VAMS:stack` value). Resources created before v2.8.0 have no tags; select them with the commands above before you delete the tables in [Step 3](#step-3-delete-dynamodb-tables).
+
 ## Step 1: Destroy the CDK stack
 
 Run the CDK destroy command from the `infra` directory. This removes all CloudFormation-managed resources.

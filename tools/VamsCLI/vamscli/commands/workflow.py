@@ -784,7 +784,8 @@ def delete_trigger(ctx: click.Context, database_id: str, workflow_id: str, trigg
                    'placeholders (e.g. {{firstAssetFileFileNameNoExt}}) resolved at launch. A trailing '
                    '"/" makes it a folder; without one it joins onto the file name. OMIT to inherit the '
                    "workflow's default prefix (systemConfig.defaultOutputFileBaseExecutionPathExtension); "
-                   'pass an empty string to force the asset root. Must not contain ".." or backslashes')
+                   'pass an empty string to force the asset root. Must not contain a ".." path segment, as '
+                   'written or percent-encoded, or backslashes')
 @click.option('--pipeline-parameters', help='pipelineExecutionParameters as inline JSON ({"pipelineId": '
                                             '{"templateId": ..., "templateTags": [...], '
                                             '"customTemplateOverride": "..."}})')
