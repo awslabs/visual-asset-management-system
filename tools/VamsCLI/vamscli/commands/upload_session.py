@@ -118,6 +118,24 @@ def list_sessions(ctx, database_id, asset_id, status, page_size, starting_token,
         raise click.ClickException(str(e))
 
 
+def _trigger_gap_lines(gaps: Any) -> List[str]:
+    """The text view of `filesNotLaunchedByTriggers`: the files workflow triggers did not launch (one trigger starts
+    at most 100 runs for one session). The API names only workflows the caller may read and counts the others."""
+    if not isinstance(gaps, dict) or not gaps.get('totalFiles'):
+        return []
+    total = gaps.get('totalFiles')
+    lines = [f"  Workflow triggers did not launch {total} {'file' if total == 1 else 'files'} "
+             f"(one trigger starts at most 100 runs per session):"]
+    for workflow in gaps.get('workflows') or []:
+        count = workflow.get('filesNotLaunched')
+        lines.append(f"    {workflow.get('databaseId')}/{workflow.get('workflowId')}: "
+                     f"{count} {'file' if count == 1 else 'files'}")
+    others = gaps.get('otherWorkflows') or 0
+    if others:
+        lines.append(f"    {others} other {'workflow' if others == 1 else 'workflows'} you cannot read")
+    return lines
+
+
 @upload_session.command('get')
 @click.argument('session_id')
 @click.option('--files', 'show_files', is_flag=True, help='Also list the files of the session')
@@ -151,6 +169,7 @@ def get_session(ctx, session_id, show_files, state, page_size, starting_token, j
             counters = data.get('counters')
             if counters:
                 lines.append("  " + "  ".join(f"{k}={v}" for k, v in counters.items()))
+            lines.extend(_trigger_gap_lines(data.get('filesNotLaunchedByTriggers')))
             for f in data.get('files') or []:
                 lines.append(f"    {f.get('state'):<9} {f.get('relativeKey')}"
                              + (f"  ({(f.get('error') or {}).get('message')})" if f.get('error') else ""))
