@@ -589,7 +589,8 @@ class TestDeletedInput:
         assert state["inputFileMissing"] is True
         status = s3.json_at("abkt", STATUS_KEY)
         assert status == {"status": "FAILED", "error": "InputFileMissing",
-                          "cause": "The input file no longer exists; it was deleted before the run started."}
+                          "cause": "The input file, or the version the run reads, no longer exists; "
+                                   "it was deleted or archived before the run started."}
         # Nothing after the head runs: no analysis manifest, no read of the input, no classification.
         assert ("aux", MANIFEST_KEY) not in s3.puts
         assert _input_gets(s3, "xidM/models/pump.glb") == []

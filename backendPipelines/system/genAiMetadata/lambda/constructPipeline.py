@@ -77,7 +77,8 @@ LEGACY_RESOLVE_DEPENDENCIES_KEY = "includeSiblingFiles"
 # so the code is the HTTP status), or 405 for a version id that names the delete marker of an archived file.
 INPUT_MISSING_ERROR_CODES = frozenset({"404", "NoSuchKey", "NoSuchVersion", "NotFound", "405", "MethodNotAllowed"})
 ERROR_INPUT_FILE_MISSING = "InputFileMissing"
-INPUT_FILE_MISSING_CAUSE = "The input file no longer exists; it was deleted before the run started."
+INPUT_FILE_MISSING_CAUSE = ("The input file, or the version the run reads, no longer exists; it was deleted or archived "
+                            "before the run started.")
 # Set on the state of a run whose input is gone; the render Choice sends that state straight to PipelineEndTask.
 INPUT_FILE_MISSING_STATE_KEY = "inputFileMissing"
 
@@ -328,7 +329,7 @@ def lambda_handler(event, context):
     except ClientError as e:
         if not is_missing_input(e):
             raise
-        # The file was deleted before the run reached this step. The run ends with a plain reason the
+        # The file was deleted or archived before the run reached this step. The run ends with a plain reason the
         # process-output step records as the execution's error; the trace stays in this function's log.
         logger.warning(f"Input file missing: s3://{bucket}/{key} (version {version_id or 'current'})",
                        exc_info=True)
