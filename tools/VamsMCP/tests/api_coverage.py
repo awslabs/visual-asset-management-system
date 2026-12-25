@@ -249,6 +249,14 @@ EXCLUDED = {
     "initialize_upload": _UPLOAD,
     "complete_upload": _UPLOAD,
     "get_upload_status": "the status of a CLI upload's files over 1 GiB; vamscli file upload reports it",
+    "create_upload_session": _UPLOAD,
+    "register_upload_session_files": _UPLOAD,
+    "get_upload_session_part_urls": _UPLOAD,
+    "get_upload_session_files_part_urls": _UPLOAD,
+    "complete_upload_session_file": _UPLOAD,
+    "complete_upload_session_files": _UPLOAD,
+    "complete_upload_session": _UPLOAD,
+    "skip_upload_session_file": _UPLOAD,
     # --- Administration ---
     "list_cognito_users": _ADMIN,
     "create_cognito_user": _ADMIN,
@@ -287,6 +295,10 @@ EXCLUDED = {
 
 # Agent-usable operations without a tool yet.
 NOT_YET_EXPOSED = {
+    "list_upload_sessions": "list the caller's upload sessions (the upload session MCP slice, #2929)",
+    "get_upload_session": "show one upload session with canResume and canAbort (the upload session MCP slice, #2929)",
+    "list_upload_session_files": "list the files of an upload session (the upload session MCP slice, #2929)",
+    "cancel_upload_session": "cancel an upload session (the upload session MCP slice, #2929)",
     "update_database": "change a database's description, default bucket or restrictions",
     "delete_database_metadata_v2": "delete database metadata keys",
     "update_database_metadata_v2": "set database metadata keys",

@@ -43,8 +43,17 @@ vamscli file upload [FILES_OR_DIRECTORY] [OPTIONS]
 | `--hide-progress`    | FLAG    | No          | Hide the upload progress display                                                                                                                      |
 | `--wait-async`       | FLAG    | No          | Wait until files over 1 GiB, which are processed asynchronously, have landed or failed                                                                |
 | `--async-timeout`    | INTEGER | No          | Seconds `--wait-async` waits (default: 3600)                                                                                                          |
+| `--resume`           | FLAG    | No          | Resume the unfinished upload session of this asset (see [Upload Sessions](upload-sessions.md)); files and `--directory` are then optional             |
+| `--session-id`       | TEXT    | No          | Upload session to resume (implies `--resume`)                                                                                                         |
+| `--part-size`        | TEXT    | No          | Part size of a new upload session, for example `64MiB` (5 MiB to 5 GiB)                                                                               |
+| `--slow-network`     | FLAG    | No          | Use smaller parts, fewer parallel parts, more retries and longer timeouts                                                                             |
+| `--restart-changed`  | FLAG    | No          | With `--resume`: upload files that changed since the session started in a new session                                                                 |
+| `--verify`           | FLAG    | No          | Verify every part with a checksum, SHA-256 unless `--verify-algorithm` says otherwise (new upload sessions only)                                      |
+| `--verify-algorithm` | CHOICE  | No          | Checksum for `--verify`: `sha256` (default) or `crc32c` (needs the optional `crc32c` Python package); implies `--verify`                              |
 | `--json-input`       | TEXT    | No          | JSON parameters as a string or `@file` path; overrides matching command-line options                                                                  |
 | `--json-output`      | FLAG    | No          | Output raw JSON response (implies `--hide-progress`)                                                                                                  |
+
+On a deployment with upload sessions (`UPLOADSESSIONS`), the upload runs in a resumable session: each part is sent with the exact size the server signed, and an upload that stops can be resumed with `--resume` or `vamscli upload-session resume`. The default is always a fresh upload and never prompts. `--wait-async` is not needed with a session: the command waits for the session to finish, up to `--async-timeout` seconds. With `--json-output` the result gains `upload_session_id`, `session_status`, `session_status_reason`, `resumable`, `resume_command` and `failure_class`; every earlier key is unchanged. Before the summary the command reads the session once and reports its real status (`CANCELLED`, `EXPIRED`, or `NOT_FOUND`) instead of `OPEN`, with the server's reason in `session_status_reason` when there is one (`userCancelled` when the user cancelled the session). `NOT_FOUND` also covers a session whose asset was archived or deleted, or that you can no longer read. See [Upload Session Commands](upload-sessions.md).
 
 ```bash
 # Single file
@@ -77,7 +86,7 @@ A file's key, including its asset location, may be at most 998 bytes of UTF-8 in
 :::
 
 :::note[Failed Files]
-A file that was not stored is listed under `Failed files:` with the reason, for example a permission denial (`Failed to initialize upload for sequence 1: Access forbidden. Not Authorized`), a refusal at completion, or a part that Amazon S3 did not accept (`part 2 of 3 did not upload: Amazon S3 answered HTTP 403 (AccessDenied)`), and the command exits non-zero. A refusal at initialization covers the whole upload sequence, up to 50 files, so every file in that sequence carries the same reason, including files the reason does not name. With `--json-output`, each entry of `sequence_results` lists the failed files' relative keys under `failed_files`, the same files with their reasons under `failed_file_errors` (`[{"relative_key": "...", "error": "..."}]`), and, when the whole sequence failed, its `error`. A reason is at most 500 characters, and credentials in it are masked.
+A file that was not stored is listed under `Failed files:` with the reason, for example a refusal at completion, or a part that Amazon S3 did not accept (`part 2 of 3 did not upload: Amazon S3 answered HTTP 403 (AccessDenied)`), and the command exits non-zero. A permission denial, an AWS WAF block or an expired or invalid sign-in at initialization or completion is not listed per file: the command stops with that error under its own heading and `error_type` (see [Partial Transfers Exit Non-Zero](../automation.md#partial-transfers-exit-non-zero)). A refusal at initialization covers the whole upload sequence, up to 50 files, so every file in that sequence carries the same reason, including files the reason does not name. With `--json-output`, each entry of `sequence_results` lists the failed files' relative keys under `failed_files`, the same files with their reasons under `failed_file_errors` (`[{"relative_key": "...", "error": "..."}]`), and, when the whole sequence failed, its `error`. A reason is at most 500 characters, and credentials in it are masked.
 :::
 
 :::warning[Per-File Part Limit]
@@ -448,6 +457,7 @@ vamscli file delete-auxiliary -d my-db -a my-asset -p "/file.gltf"
 
 ## Related Pages
 
+-   [Upload Session Commands](upload-sessions.md)
 -   [Asset Commands](assets.md)
 -   [Metadata Commands](metadata.md)
 -   [Automation and Scripting](../automation.md)

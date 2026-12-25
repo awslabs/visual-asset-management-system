@@ -169,6 +169,55 @@ class InvalidRequestPathError(APIError):
     pass
 
 
+class UploadSessionError(APIError):
+    """Base of the upload session errors. `status_code`, `code` and `body` carry what the API answered
+    (the body of an error never holds a URL), `retry_after` the seconds a 409 RETRY, 429 or 503 asks for."""
+
+    failure_class: Optional[str] = None
+
+    def __init__(self, message: str, status_code: Optional[int] = None, code: Optional[str] = None,
+                 body: Optional[dict] = None, retry_after: Optional[int] = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.body = body if isinstance(body, dict) else {}
+        self.retry_after = retry_after
+
+
+class UploadSessionsUnavailableError(UploadSessionError):
+    """Raised when this deployment has no resumable upload sessions (no UPLOADSESSIONS switch)."""
+    pass
+
+
+class UploadSessionsRefusedError(UploadSessionError):
+    """Raised when creating a session is refused (403: the role lacks the session routes) or finds no
+    route (404: the deployment has none). A fresh upload then falls back to the one-shot flow."""
+    pass
+
+
+class UploadSessionNotFoundError(UploadSessionError):
+    """Raised for a session that does not exist or is not the caller's (one answer for both)."""
+    pass
+
+
+class UploadSessionExpiredError(UploadSessionError):
+    """Raised when the session has expired (410). Its staged parts are removed; upload again."""
+
+    failure_class = "expired"
+
+
+class UploadSessionNetworkError(UploadSessionError):
+    """Raised when a session call could not reach the API (a connection error or a timeout)."""
+
+    failure_class = "network"
+
+
+class UploadSessionConflictError(UploadSessionError):
+    """Raised for a 409: a retry-later answer (`code` RETRY), a session that is not open, or files that
+    are not ready."""
+    pass
+
+
 class ProfileNotFoundError(BusinessLogicError):
     """Raised when required profile is not found."""
     pass
@@ -249,6 +298,18 @@ class FileError(BusinessLogicError):
 
 class FileUploadError(FileError):
     """Raised when file upload operations fail"""
+    pass
+
+
+class UploadChangedFileError(FileUploadError):
+    """Raised when a local file differs from the one the session registered (size or modified time)."""
+
+    failure_class = "changed_file"
+
+
+class UploadJournalError(FileUploadError):
+    """Raised when the local upload state cannot be used (unreadable, or bound to another profile,
+    user or API)."""
     pass
 
 

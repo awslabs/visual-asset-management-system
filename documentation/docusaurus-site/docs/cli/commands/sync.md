@@ -21,27 +21,29 @@ Push local file changes up to an asset. New local files are uploaded; with `--al
 vamscli sync file push [LOCAL_DIRECTORY] [OPTIONS]
 ```
 
-| Option               | Type    | Required | Description                                                                            |
-| -------------------- | ------- | -------- | -------------------------------------------------------------------------------------- |
-| `LOCAL_DIRECTORY`    | PATH    | Yes      | Local directory to sync from (may also be supplied via `--json-input`)                 |
-| `-d`, `--database`   | TEXT    | Yes      | Database ID                                                                            |
-| `-a`, `--asset`      | TEXT    | Yes      | Asset ID                                                                               |
-| `--asset-location`   | TEXT    | No       | Folder inside the asset to sync against (default: `/`, the whole asset); not an S3 key |
-| `--dryrun`           | FLAG    | No       | Report what would change without transferring or deleting anything                     |
-| `--allow-modify`     | FLAG    | No       | Upload files that exist in VAMS but differ locally (default: only add missing files)   |
-| `--allow-delete`     | FLAG    | No       | Archive VAMS files that no longer exist locally                                        |
-| `--permanent-delete` | FLAG    | No       | Permanently delete instead of archive (requires `--allow-delete` and `--confirm`)      |
-| `--confirm`          | FLAG    | No       | Confirm permanent deletion of VAMS files                                               |
-| `--size-only`        | FLAG    | No       | Compare files by size only, ignoring modified timestamps                               |
-| `--conflict-check`   | FLAG    | No       | Check changed files against remote revision history and skip conflicting pushes        |
-| `--ignore-file`      | PATH    | No       | Ignore-pattern file to use instead of `.vamsignore` in the sync directory              |
-| `--no-ignore`        | FLAG    | No       | Disable ignore-pattern processing entirely                                             |
-| `--version-comment`  | TEXT    | No       | Create an asset version with this comment after a successful push (1-256 characters)   |
-| `--parallel-uploads` | INTEGER | No       | Maximum parallel part uploads (default: 10)                                            |
-| `--retry-attempts`   | INTEGER | No       | Retry attempts per part (default: 3)                                                   |
-| `--hide-progress`    | FLAG    | No       | Hide the upload progress display                                                       |
-| `--json-input`       | TEXT    | No       | JSON parameters as a string or `@file` path; overrides matching command-line options   |
-| `--json-output`      | FLAG    | No       | Output raw JSON response (implies `--hide-progress`)                                   |
+| Option               | Type    | Required | Description                                                                                                  |
+| -------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------ |
+| `LOCAL_DIRECTORY`    | PATH    | Yes      | Local directory to sync from (may also be supplied via `--json-input`)                                       |
+| `-d`, `--database`   | TEXT    | Yes      | Database ID                                                                                                  |
+| `-a`, `--asset`      | TEXT    | Yes      | Asset ID                                                                                                     |
+| `--asset-location`   | TEXT    | No       | Folder inside the asset to sync against (default: `/`, the whole asset); not an S3 key                       |
+| `--dryrun`           | FLAG    | No       | Report what would change without transferring or deleting anything                                           |
+| `--allow-modify`     | FLAG    | No       | Upload files that exist in VAMS but differ locally (default: only add missing files)                         |
+| `--allow-delete`     | FLAG    | No       | Archive VAMS files that no longer exist locally                                                              |
+| `--permanent-delete` | FLAG    | No       | Permanently delete instead of archive (requires `--allow-delete` and `--confirm`)                            |
+| `--confirm`          | FLAG    | No       | Confirm permanent deletion of VAMS files                                                                     |
+| `--size-only`        | FLAG    | No       | Compare files by size only, ignoring modified timestamps                                                     |
+| `--conflict-check`   | FLAG    | No       | Check changed files against remote revision history and skip conflicting pushes                              |
+| `--ignore-file`      | PATH    | No       | Ignore-pattern file to use instead of `.vamsignore` in the sync directory                                    |
+| `--no-ignore`        | FLAG    | No       | Disable ignore-pattern processing entirely                                                                   |
+| `--version-comment`  | TEXT    | No       | Create an asset version with this comment after a successful push (1-256 characters)                         |
+| `--parallel-uploads` | INTEGER | No       | Maximum parallel part uploads (default: 10)                                                                  |
+| `--retry-attempts`   | INTEGER | No       | Retry attempts per part (default: 3)                                                                         |
+| `--resume`           | FLAG    | No       | Resume the unfinished upload session of this directory and asset (see [Upload Sessions](upload-sessions.md)) |
+| `--session-id`       | TEXT    | No       | Upload session to resume (implies `--resume`)                                                                |
+| `--hide-progress`    | FLAG    | No       | Hide the upload progress display                                                                             |
+| `--json-input`       | TEXT    | No       | JSON parameters as a string or `@file` path; overrides matching command-line options                         |
+| `--json-output`      | FLAG    | No       | Output raw JSON response (implies `--hide-progress`)                                                         |
 
 ```bash
 # Preview what a push would change
@@ -86,6 +88,10 @@ Preview companion files (`.previewFile.*`) and files without a file extension ne
 :::tip[Conflict Checking]
 With `--conflict-check`, each changed file is compared against the remote file's revision history (per-version size and timestamp) before transferring. A local file that exactly matches an older remote version is an outdated copy — pushing it would revert newer remote work, so it is skipped with a `remote-newer` conflict. A local file matching no known version that is also older than the remote current version indicates independent edits on both sides and is skipped with `both-modified`. Conflicted files are reported in the plan for manual resolution (pull the remote version first, or re-apply the local change). This check makes one file-info API call per changed file, so it slows large syncs with many modifications.
 :::
+
+---
+
+On a deployment with upload sessions, `sync file push` uploads through a session and can be resumed with `--resume`, which continues the saved session instead of starting a new one. See [Upload Session Commands](upload-sessions.md).
 
 ---
 
