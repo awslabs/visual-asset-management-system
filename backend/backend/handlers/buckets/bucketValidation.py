@@ -12,8 +12,9 @@ Enabling the registration (``PUT /buckets/{bucketId}`` ``status active``) needs 
 row's current settings (``settingsHash``) within 24 hours.
 
 Every check is ``{check, result: pass|fail|warn, reason}`` with a fixed, generic reason: no bucket policy,
-key policy, CORS or object content and no S3 error text is ever written or logged. A ``warn`` does not
-fail the run. Every Amazon S3 call sends ``ExpectedBucketOwner`` = the deployment account, so a bucket of
+key policy, CORS or object content and no S3 error text is ever written or logged. A reason for a call the
+bucket policy refused names the statements of the registration's access policy that allow it and where to
+find that policy (``_refused``); any other error answers ``RETRY``. A ``warn`` does not fail the run. Every Amazon S3 call sends ``ExpectedBucketOwner`` = the deployment account, so a bucket of
 another account is refused by Amazon S3 itself.
 
 Checks (spec 6), in order:
@@ -158,47 +159,64 @@ CANARY_KEY_SUFFIX = "-canary"
 
 
 # The fixed reasons. None names a policy, a key or bucket content.
+#
+# A reason for a call the bucket policy refused says what was refused, then what to do: apply the registration's
+# access policy (named as the web app and the CLI name it), with the statements that allow the call, named as the
+# access policy names them (their Sids start with these names; common/bucketAccessPolicy.py). The bucket settings
+# the validation reads are allowed by one statement, for this function's role only (VamsValidationInspect).
+APPLY_ACCESS_POLICY = ("apply the registration's access policy (Access policy in Bucket Management, or vamscli "
+                       "bucket access-policy)")
+INSPECT_STATEMENT = "its VamsValidationInspect statement in the bucket policy"
+
+
+def _refused(what: str, statements: str) -> str:
+    """The reason for a refused call: `what` was refused; apply the access policy with `statements`."""
+    return f"{what}; {APPLY_ACCESS_POLICY}: {statements}"
+
+
 NOT_RUN = "Not run because an earlier check failed"
 RETRY = "The check could not run; try again"
 OWNER_PASS = "The bucket belongs to this account and is in the registered Region"
 OWNER_REGION = "The bucket is in another Region than the registration names"
+# Amazon S3 answers a bucket of another account (ExpectedBucketOwner) as it answers a refused call.
 OWNER_DENIED = ("The bucket does not belong to this account, or its bucket policy does not let this deployment "
-                "read the bucket's Region")
+                f"read the bucket's Region; for a bucket of this account, {APPLY_ACCESS_POLICY}: "
+                f"{INSPECT_STATEMENT}")
 OWNER_MISSING = "The bucket does not exist"
 VERSIONING_PASS = "Versioning is enabled"
 VERSIONING_OFF = "Versioning is not enabled on the bucket"
-VERSIONING_DENIED = "The bucket policy does not let this deployment read the versioning setting"
+VERSIONING_DENIED = _refused("The bucket policy does not let this deployment read the versioning setting",
+                             INSPECT_STATEMENT)
 ENCRYPTION_PASS = "Default encryption is set"
 ENCRYPTION_NONE = "The bucket has no default encryption"
 ENCRYPTION_KEY = "The bucket's default encryption does not use the KMS key the registration names"
-ENCRYPTION_DENIED = "The bucket policy does not let this deployment read the encryption setting"
+ENCRYPTION_DENIED = _refused("The bucket policy does not let this deployment read the encryption setting",
+                             INSPECT_STATEMENT)
 PUBLIC_PASS = "The bucket policy does not make the bucket public"
 PUBLIC_FAIL = "The bucket policy makes the bucket public"
-PUBLIC_DENIED = "The bucket policy does not let this deployment read the policy status"
+PUBLIC_DENIED = _refused("The bucket policy does not let this deployment read the policy status", INSPECT_STATEMENT)
 LAYOUT_EXPLICIT = "The layout was given when the bucket was registered"
 LAYOUT_REVIVED = "The registration was brought back with its stored layout"
 LAYOUT_IN_USE = "The registration was enabled before; its stored layout applies to the files under the prefix"
 LAYOUT_EMPTY = "The prefix holds no objects"
 LAYOUT_NOT_EMPTY = ("The prefix holds objects or deleted versions; delete this registration and register it "
                     "again with an explicit assetLayout")
-LAYOUT_DENIED = "The bucket policy does not let this deployment list object versions under the prefix"
+LAYOUT_DENIED = _refused("The bucket policy does not let this deployment list object versions under the prefix",
+                         "its VamsList statement in the bucket policy")
 PROBE_PASS = "A test object was written, read, listed and removed"
-# The statements a probe step needs are named as the registration's access policy names them (their Sids
-# start with these names; common/bucketAccessPolicy.py).
-PROBE_WRITE = ("This deployment could not write a test object under the prefix; apply the registration's access "
-               "policy (Access policy in Bucket Management, or vamscli bucket access-policy): its VamsWriteObjects "
-               "and VamsList statements in the bucket policy and, when the registration names a KMS key, its "
-               "VamsKeyWrite statement in the key policy")
-PROBE_READ = ("This deployment could not read the test object back; apply the registration's access policy "
-              "(Access policy in Bucket Management, or vamscli bucket access-policy): its VamsReadObjects statement "
-              "in the bucket policy and, when the registration names a KMS key, its VamsKeyRead statement in the "
-              "key policy")
+PROBE_WRITE = _refused("This deployment could not write a test object under the prefix",
+                       "its VamsWriteObjects and VamsList statements in the bucket policy and, when the registration "
+                       "names a KMS key, its VamsKeyWrite statement in the key policy")
+PROBE_READ = _refused("This deployment could not read the test object back",
+                      "its VamsReadObjects statement in the bucket policy and, when the registration names a KMS "
+                      "key, its VamsKeyRead statement in the key policy")
 PROBE_MISMATCH = "The test object read back differs from the one written"
-PROBE_LIST = ("This deployment could not list the test object under the prefix; apply the registration's access "
-              "policy (Access policy in Bucket Management, or vamscli bucket access-policy): its VamsList statement "
-              "in the bucket policy")
-PROBE_REMOVE = ("The test object could not be removed; allow this deployment to list and delete object versions "
-                "under the prefix (the VamsList and VamsWriteObjects statements of the registration's access policy)")
+PROBE_LIST = _refused("This deployment could not list the test object under the prefix",
+                      "its VamsList statement in the bucket policy")
+# Removing lists the test object's versions and deletes each.
+PROBE_REMOVE = _refused("The test object could not be removed",
+                        "its VamsList and VamsWriteObjects statements in the bucket policy, which let this "
+                        "deployment list and delete object versions under the prefix")
 # Added to the first failure of a probe whose written test object could not be removed (`probe_after_removal`).
 PROBE_LEFT = "A test object is left under .vams-validation/ in the prefix: this deployment could not remove it"
 SCOPE_ROOT = "The registration is the whole bucket"
@@ -209,13 +227,14 @@ CANARY_FAIL = ("The bucket policy or the key policy lets a role of this account 
                "access tags read objects")
 EVENTS_PASS = "Amazon EventBridge delivered the test object's event"
 EVENTS_OFF = "Amazon EventBridge notifications are off on the bucket"
-EVENTS_DENIED = "The bucket policy does not let this deployment read the notification setting"
+EVENTS_DENIED = _refused("The bucket policy does not let this deployment read the notification setting",
+                         INSPECT_STATEMENT)
 EVENTS_TIMEOUT = f"The test object's event did not arrive within {EVENT_WAIT_SECONDS} seconds"
 CORS_PASS = "A CORS rule allows the web app"
 CORS_NO_WEB = "This deployment has no web app; no CORS rule is needed"
 CORS_FAIL = ("The bucket has no CORS rule that allows the web app's origin for GET, PUT and HEAD and exposes "
              "ETag")
-CORS_DENIED = "The bucket policy does not let this deployment read the CORS rules"
+CORS_DENIED = _refused("The bucket policy does not let this deployment read the CORS rules", INSPECT_STATEMENT)
 CORS_EVERY_ORIGIN = "A CORS rule allows every origin; list the VAMS web origin"
 # An allowed origin that matches every origin: '*', or a scheme followed by '*' alone ('https://*').
 _EVERY_ORIGIN = re.compile(r"^(\*|[a-z][a-z0-9+.-]*://\*)$")
@@ -225,13 +244,13 @@ LOCATION_STATIC = "This bucket and prefix are defined in the deployment configur
 LOCATION_VAMS = "This bucket holds other VAMS data and cannot be registered"
 LOGGING_PASS = "Server access logging is on"
 LOGGING_OFF = "Server access logging is off"
-LOGGING_DENIED = "The server access logging setting could not be read"
+LOGGING_DENIED = _refused("The bucket policy does not let this deployment read the server access logging setting",
+                          INSPECT_STATEMENT)
 POLICY_PASS = "The bucket policy holds every statement VAMS generates for this registration"
 POLICY_MISSING = ("The bucket policy does not hold every statement VAMS generates for this registration; compare "
                   "it with the registration's access policy (Access policy in Bucket Management, or vamscli "
                   "bucket access-policy)")
-POLICY_DENIED = ("The bucket policy could not be read; apply the registration's access policy (Access policy in "
-                 "Bucket Management, or vamscli bucket access-policy), whose statements let this deployment read it")
+POLICY_DENIED = _refused("The bucket policy does not let this deployment read it", INSPECT_STATEMENT)
 POLICY_UNKNOWN = "The statements VAMS generates for this registration could not be built"
 CANARY_WRITE_FAIL = ("The bucket policy or the key policy lets a role of this account without the deployment's "
                      "access tags write under the prefix")
@@ -707,7 +726,7 @@ def check_bucket_policy(s3, bucket: str, row: Dict[str, Any]) -> Dict[str, str]:
     except ClientError as error:
         if _error_code(error) == "NoSuchBucketPolicy":
             return _entry(CHECK_BUCKET_POLICY, WARN, POLICY_MISSING)
-        return _entry(CHECK_BUCKET_POLICY, WARN, POLICY_DENIED)
+        return _entry(CHECK_BUCKET_POLICY, WARN, POLICY_DENIED if _denied(error) else RETRY)
     if missing_statements(str(response.get("Policy") or ""), expected):
         return _entry(CHECK_BUCKET_POLICY, WARN, POLICY_MISSING)
     return _entry(CHECK_BUCKET_POLICY, PASS, POLICY_PASS)
@@ -716,8 +735,8 @@ def check_bucket_policy(s3, bucket: str, row: Dict[str, Any]) -> Dict[str, str]:
 def check_access_logging(s3, bucket: str) -> Dict[str, str]:
     try:
         response = s3.get_bucket_logging(Bucket=bucket, ExpectedBucketOwner=DEPLOYMENT_ACCOUNT_ID)
-    except ClientError:
-        return _entry(CHECK_ACCESS_LOGGING, WARN, LOGGING_DENIED)
+    except ClientError as error:
+        return _entry(CHECK_ACCESS_LOGGING, WARN, LOGGING_DENIED if _denied(error) else RETRY)
     if response.get("LoggingEnabled"):
         return _entry(CHECK_ACCESS_LOGGING, PASS, LOGGING_PASS)
     return _entry(CHECK_ACCESS_LOGGING, WARN, LOGGING_OFF)

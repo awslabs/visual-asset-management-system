@@ -21,12 +21,14 @@ What each class pins:
   event and fails after 90 seconds when it does not;
 - the result goes to every run-time row of the location, only while the run is the current one, and a
   passed result enables the registration;
-- the buckets VAMS keeps other data in fail the location check (and the register route refuses them).
+- the buckets VAMS keeps other data in fail the location check (and the register route refuses them);
+- a call the bucket policy refused names the statement of the registration's access policy that allows it.
 """
 
 import contextlib
 import io
 import json
+import re
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
@@ -1134,6 +1136,159 @@ class TestReasonsNameNoRoute:
     def test_the_bucket_policy_reasons_point_to_the_access_policy(self):
         for reason in (validation.POLICY_MISSING, validation.POLICY_DENIED):
             assert "Access policy in Bucket Management" in reason and "vamscli bucket access-policy" in reason
+
+
+# The access policy as the web app and the CLI name it, and the statement name a reason gives.
+POINTERS = ("apply the registration's access policy", "Access policy in Bucket Management",
+            "vamscli bucket access-policy")
+_NAMED_STATEMENT = re.compile(r"its (Vams[A-Za-z]+) statement")
+
+
+def _named_statements(reason):
+    """The statement names (Sid prefixes) a reason tells the administrator to apply."""
+    return re.findall(r"\b(Vams[A-Za-z]+)\b", reason)
+
+
+def _granted_by_named_statement(reason, action):
+    """Whether a statement the reason names (`its <name> statement`) is generated with `action`."""
+    named = _NAMED_STATEMENT.findall(reason)
+    for statement in generated_statements():
+        actions = statement.get("Action")
+        actions = [actions] if isinstance(actions, str) else list(actions or [])
+        if any(statement["Sid"].startswith(name) for name in named) and action in actions:
+            return True
+    return False
+
+
+# A refused call of each check: (check, refused operation, the S3 action that allows it, result, its reason).
+REFUSED_CALLS = [
+    ("ownerAndRegion", "get_bucket_location", "s3:GetBucketLocation", "fail", "OWNER_DENIED"),
+    ("versioning", "get_bucket_versioning", "s3:GetBucketVersioning", "fail", "VERSIONING_DENIED"),
+    ("encryption", "get_bucket_encryption", "s3:GetEncryptionConfiguration", "fail", "ENCRYPTION_DENIED"),
+    ("notPublic", "get_bucket_policy_status", "s3:GetBucketPolicyStatus", "fail", "PUBLIC_DENIED"),
+    ("layout", "list_object_versions", "s3:ListBucketVersions", "fail", "LAYOUT_DENIED"),
+    ("events", "get_bucket_notification_configuration", "s3:GetBucketNotification", "fail", "EVENTS_DENIED"),
+    ("cors", "get_bucket_cors", "s3:GetBucketCORS", "fail", "CORS_DENIED"),
+    ("accessLogging", "get_bucket_logging", "s3:GetBucketLogging", "warn", "LOGGING_DENIED"),
+    ("bucketPolicy", "get_bucket_policy", "s3:GetBucketPolicy", "warn", "POLICY_DENIED"),
+]
+
+
+@pytest.mark.unit
+class TestARefusedCallNamesTheStatementItNeeds:
+    """A check whose call the bucket policy refused says what was refused and what to do: apply the
+    registration's access policy, with the statement of that policy that allows the call (#1735)."""
+
+    def _run(self, s3, **attributes):
+        with run_world(s3) as (run, table, s3, canary, audit, clock):
+            _ready(table, **attributes)
+            answer = run()
+            checks = _checks(_stored(table))
+        return answer, checks, s3
+
+    def test_a_layout_refused_on_a_bucket_without_the_registrations_statements_names_the_list_statement(self):
+        """Registered without a layout on a bucket whose policy holds the settings statement but none of the
+        registration's own: the layout listing is refused, and the reason tells how to allow it."""
+        refused = {op: DENIED for op in ("list_object_versions", "list_objects_v2", "put_object", "get_object",
+                                         "delete_object")}
+        answer, checks, s3 = self._run(FakeS3(errors=refused))
+        layout = checks["layout"]
+        assert answer["state"] == "failed"
+        assert layout == {"check": "layout", "result": "fail", "reason": validation.LAYOUT_DENIED}
+        assert layout["reason"].startswith(
+            "The bucket policy does not let this deployment list object versions under the prefix; ")
+        for pointer in POINTERS:
+            assert pointer in layout["reason"], pointer
+        assert _NAMED_STATEMENT.findall(layout["reason"]) == ["VamsList"]
+        assert _granted_by_named_statement(layout["reason"], "s3:ListBucketVersions")
+        # [control] Nothing is written, and the checks after it are not run.
+        assert "put_object" not in s3.ops()
+        for later in ("probeReadWrite", "canaryDenied", "events"):
+            assert checks[later]["reason"] == validation.NOT_RUN, later
+
+    @pytest.mark.parametrize("check, operation, action, result, reason_name", REFUSED_CALLS,
+                             ids=[case[0] for case in REFUSED_CALLS])
+    def test_each_refused_call_names_the_statement_that_allows_it(self, check, operation, action, result,
+                                                                  reason_name):
+        _answer, checks, _s3 = self._run(FakeS3(errors={operation: DENIED}))
+        reason = getattr(validation, reason_name)
+        assert checks[check] == {"check": check, "result": result, "reason": reason}
+        for pointer in POINTERS:
+            assert pointer in reason, (reason_name, pointer)
+        assert _NAMED_STATEMENT.findall(reason), reason_name
+        assert _granted_by_named_statement(reason, action), (reason_name, action)
+
+    @pytest.mark.parametrize("reason_name, refusal", [
+        ("OWNER_DENIED", "The bucket does not belong to this account, or its bucket policy does not let this "
+                         "deployment read the bucket's Region"),
+        ("VERSIONING_DENIED", "The bucket policy does not let this deployment read the versioning setting"),
+        ("ENCRYPTION_DENIED", "The bucket policy does not let this deployment read the encryption setting"),
+        ("PUBLIC_DENIED", "The bucket policy does not let this deployment read the policy status"),
+        ("LAYOUT_DENIED", "The bucket policy does not let this deployment list object versions under the prefix"),
+        ("EVENTS_DENIED", "The bucket policy does not let this deployment read the notification setting"),
+        ("CORS_DENIED", "The bucket policy does not let this deployment read the CORS rules"),
+    ])
+    def test_control_each_reason_still_opens_with_what_was_refused(self, reason_name, refusal):
+        reason = getattr(validation, reason_name)
+        assert reason.startswith(refusal), reason_name
+        assert "try again" not in reason
+
+    def test_every_refusal_reason_of_the_module_points_to_the_access_policy(self):
+        """A reason named *_DENIED is a call the bucket policy refused; each carries the guidance."""
+        names = sorted(name for name in vars(validation) if name.endswith("_DENIED")
+                       and isinstance(getattr(validation, name), str))
+        assert names == sorted(case[4] for case in REFUSED_CALLS)
+        for name in names:
+            reason = getattr(validation, name)
+            assert all(pointer in reason for pointer in POINTERS), name
+            assert set(_named_statements(reason)) <= {"VamsList", "VamsValidationInspect"}, name
+
+    def test_the_settings_statement_is_one_the_access_policy_generates_for_the_validation_role(self):
+        inspect = [statement for statement in generated_statements()
+                   if statement["Sid"].startswith("VamsValidationInspect")]
+        assert len(inspect) == 1
+        assert inspect[0]["Condition"]["StringEquals"]["aws:PrincipalArn"] == ACCESS_DEPLOYMENT.validation_role_arn
+
+    @pytest.mark.parametrize("operation, check", [("get_bucket_logging", "accessLogging"),
+                                                  ("get_bucket_policy", "bucketPolicy")])
+    @pytest.mark.parametrize("error", [_client_error("SlowDown", 503), _client_error("InternalError", 500)],
+                             ids=["throttled", "service-error"])
+    def test_an_advisory_read_that_failed_for_another_reason_says_try_again(self, operation, check, error):
+        """Only a refusal is answered with the access policy; a throttled or failed read is retried, as every
+        other check's is. Still a warning, so the run passes."""
+        answer, checks, _s3 = self._run(FakeS3(errors={operation: error}))
+        assert answer["state"] == "passed"
+        assert checks[check] == {"check": check, "result": "warn", "reason": validation.RETRY}
+
+    def test_control_a_throttled_settings_read_says_try_again(self):
+        _answer, checks, _s3 = self._run(FakeS3(errors={"get_bucket_versioning": _client_error("SlowDown", 503)}))
+        assert checks["versioning"] == {"check": "versioning", "result": "fail", "reason": validation.RETRY}
+
+    def test_a_test_object_that_cannot_be_removed_points_to_the_access_policy(self):
+        _answer, checks, _s3 = self._run(FakeS3(errors={"delete_object": DENIED}))
+        reason = checks["probeReadWrite"]["reason"]
+        assert reason == validation.PROBE_REMOVE
+        assert reason.startswith("The test object could not be removed; ")
+        for pointer in POINTERS:
+            assert pointer in reason, pointer
+        assert _named_statements(reason) == ["VamsList", "VamsWriteObjects"]
+        assert "list and delete object versions under the prefix" in reason
+
+    def test_control_the_write_read_and_list_reasons_keep_their_text(self):
+        assert validation.PROBE_WRITE == (
+            "This deployment could not write a test object under the prefix; apply the registration's access "
+            "policy (Access policy in Bucket Management, or vamscli bucket access-policy): its VamsWriteObjects "
+            "and VamsList statements in the bucket policy and, when the registration names a KMS key, its "
+            "VamsKeyWrite statement in the key policy")
+        assert validation.PROBE_READ == (
+            "This deployment could not read the test object back; apply the registration's access policy "
+            "(Access policy in Bucket Management, or vamscli bucket access-policy): its VamsReadObjects statement "
+            "in the bucket policy and, when the registration names a KMS key, its VamsKeyRead statement in the "
+            "key policy")
+        assert validation.PROBE_LIST == (
+            "This deployment could not list the test object under the prefix; apply the registration's access "
+            "policy (Access policy in Bucket Management, or vamscli bucket access-policy): its VamsList statement "
+            "in the bucket policy")
 
 
 @pytest.mark.unit

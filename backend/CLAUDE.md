@@ -366,6 +366,9 @@ backend/
 │   │   │                                           #   the probe reason is its first failed step (a refused write stays
 │   │   │                                           #   when the removal cannot list either); a written object the
 │   │   │                                           #   removal leaves fails it (probe_after_removal, PROBE_LEFT);
+│   │   │                                           #   a call the bucket policy refused names the access policy
+│   │   │                                           #   statements that allow it (_refused: VamsValidationInspect
+│   │   │                                           #   for the settings, VamsList for the layout); other errors RETRY;
 │   │   │                                           #   canary role (no policy, no access tag) must be refused; waits <=90 s
 │   │   │                                           #   for validation.probeCreated; result on every run-time row of the
 │   │   │                                           #   location, conditional on validation.runId; audit bucketValidationRun
