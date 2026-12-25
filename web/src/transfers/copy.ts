@@ -131,10 +131,9 @@ export const TRANSFERS_PAGE_COPY = {
     uploadsEmptyTitle: "No uploads",
     downloadsEmptyTitle: "No downloads",
     uploadsEmpty: `Files you upload to an ${Synonyms.asset} appear here while they send and after they finish, until you dismiss them.`,
-    downloadsEmpty:
-        "Files downloaded straight from the browser are handled by the browser's own download list. Prepared archives are under Archive.",
+    downloadsEmpty: `Files you download from an ${Synonyms.asset}'s file manager, one at a time or as a folder, appear here while they save and after they finish, until you dismiss them. Prepared archives are under Archive.`,
     downloadsLimited:
-        "This list shows only downloads this tab started and tracks. Large streaming downloads are not tracked here yet.",
+        "Downloads pick up after a dropped connection or an expired link in Chrome and Edge. Reloading or closing this tab ends a download that is still running: it then shows as Interrupted, and you download the file again.",
 } as const;
 
 /** Words of the Transfers panel and its toasts. Entity names come from Synonyms (web/CLAUDE.md 9.4). */
@@ -164,6 +163,11 @@ export const PANEL_COPY = {
     noResume: "The server does not allow resuming this upload.",
     noCancel: "The server does not allow cancelling this upload.",
     noUploadAgain: `The server does not allow a new upload for this ${Synonyms.asset}.`,
+    downloadToast: {
+        succeeded: "Download complete",
+        failed: "Download failed",
+        cancelled: "Download cancelled",
+    },
     toast: {
         succeeded: "Upload complete",
         failed: "Upload failed",

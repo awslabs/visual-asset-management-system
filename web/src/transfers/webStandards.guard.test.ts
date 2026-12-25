@@ -47,11 +47,16 @@ describe("transfers web standards", () => {
     });
 
     it("hard-codes no Asset or Database word in the copy module's strings (section 9.4)", () => {
-        const copy = fs.readFileSync(path.join(SRC, "transfers", "copy.ts"), "utf8");
-        const withoutComments = copy.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
-        // Strip the Synonyms placeholders, then look for the bare words.
-        const literal = withoutComments.replace(/\$\{Synonyms\.[A-Za-z]+\}/g, "");
-        expect(literal).not.toMatch(/\b[Aa]ssets?\b|\b[Dd]atabases?\b/);
+        // The copy module and the download queue's own state text (#2938).
+        for (const file of ["copy.ts", "downloads.ts"]) {
+            const copy = fs.readFileSync(path.join(SRC, "transfers", file), "utf8");
+            const withoutComments = copy.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+            // Strip the Synonyms placeholders, then look for the bare words in the string literals.
+            const literal = withoutComments.replace(/\$\{Synonyms\.[A-Za-z]+\}/g, "");
+            const strings = literal.match(/"[^"\n]*"|`[^`]*`/g) ?? [];
+            const bad = strings.filter((text) => /\b[Aa]ssets?\b|\b[Dd]atabases?\b/.test(text));
+            expect({ file, bad }).toEqual({ file, bad: [] });
+        }
     });
 
     /** Text a person reads in a source file: string literals and JSX text, comments removed. */

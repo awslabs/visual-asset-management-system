@@ -4,14 +4,14 @@
  */
 
 import React from "react";
-import type { TransferState } from "../../../transfers/types";
+import type { PillState } from "./StatePill";
 import type { ContextMenuItem } from "../../orchestration/components/ContextMenu";
 import ProgressBar, { ProgressTone } from "./ProgressBar";
 import StatePill from "./StatePill";
 import TransferActions, { TransferAction } from "./TransferActions";
 
 interface TransferRowProps {
-    state: TransferState;
+    state: PillState;
     stateLabel: string;
     /** The full sentence for the state. It is the pill's tooltip, and the row's own line when `detailShown`. */
     stateDetail: string;
@@ -40,6 +40,8 @@ interface TransferRowProps {
     /** The name in "More actions for <name>"; the row title when absent. */
     menuName?: string;
     testId?: string;
+    /** The attribute that carries the state for tests and styling hooks. */
+    stateAttribute?: "data-transfer-state" | "data-download-state";
     /**
      * `compact` is the three-line row of the panel and of narrow screens. `wide` is the same row for a
      * page: at 1024 px and up its parts sit in the columns of `TRANSFER_WIDE_COLUMNS` on one line, and
@@ -71,13 +73,14 @@ const TransferRow: React.FC<TransferRowProps> = ({
     menu,
     menuName,
     testId = "transfer-row",
+    stateAttribute = "data-transfer-state",
     variant = "compact",
 }) => {
     const wide = variant === "wide";
     return (
         <li
             data-testid={testId}
-            data-transfer-state={state}
+            {...{ [stateAttribute]: state }}
             className={`orch-outline list-none flex flex-col gap-1 px-4 py-1.5 border-b border-border-default last:border-b-0 ${
                 wide ? `${TRANSFER_WIDE_COLUMNS} lg:py-2` : ""
             }`}

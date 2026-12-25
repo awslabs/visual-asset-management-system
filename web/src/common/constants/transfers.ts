@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type { DownloadState } from "../../transfers/downloads";
 import type { TransferState } from "../../transfers/types";
 
 /** Names and limits of the transfer queue (#1528), kept here with the app's other constants. */
@@ -20,6 +21,10 @@ export const MAX_STREAMS = 8;
 export const MAX_LOOSE_FILE_HANDLES = 100;
 /** A saved file handle with no stored transfer is removed once it is older than this (#2932). */
 export const ORPHAN_HANDLE_MS = 10 * 60_000;
+
+/** Where the tab keeps the text and numbers of its downloads (sessionStorage), and how many it keeps (#2938). */
+export const DOWNLOADS_STORAGE_KEY = "vams.transfers.downloads";
+export const DOWNLOADS_MAX_STORED = 50;
 
 /** Failed files a Transfers row names before it says "and N more". */
 export const TRANSFER_ROW_FAILED_FILES_SHOWN = 3;
@@ -40,4 +45,12 @@ export const TRANSFER_STATES_NEEDING_USER: readonly TransferState[] = [
     "signInRequired",
     "failed",
     "expired",
+];
+
+/** Download states whose explanation a row shows as its own line, as for uploads (#2938). */
+export const DOWNLOAD_STATES_NEEDING_USER: readonly DownloadState[] = [
+    "retrying",
+    "offline",
+    "interrupted",
+    "failed",
 ];

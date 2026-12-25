@@ -17,6 +17,7 @@ import { expect, Locator, Page, test } from "@playwright/test";
 import * as fs from "fs";
 import * as path from "path";
 import {
+    expectNoBackgroundSeam,
     expectHeightBetween,
     expectNoHorizontalOverflow,
     expectNoSeriousA11yViolations,
@@ -102,36 +103,7 @@ async function shot(page: Page, name: string) {
     await page.screenshot({ path: path.join(SHOT_DIR, `${name}.png`), fullPage: true });
 }
 
-/**
- * The page background reaches the bottom of the window: the first element with a painted background
- * at the bottom edge, walking up from the element under that point, paints the page shell's colour.
- * A darker body colour showing below a short page would fail this.
- */
-async function expectNoSeam(page: Page) {
-    const result = await page.evaluate(() => {
-        const paint = (el: Element | null) => {
-            for (let node = el; node; node = node.parentElement) {
-                const bg = getComputedStyle(node).backgroundColor;
-                if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") return bg;
-            }
-            return "none";
-        };
-        const shell = document.querySelector('[data-testid="transfers-page"]')!;
-        const y = window.innerHeight - 2;
-        const edge = document.elementFromPoint(window.innerWidth - 8, y);
-        const middle = document.elementFromPoint(window.innerWidth / 2, y);
-        return {
-            shell: paint(shell),
-            edge: paint(edge),
-            middle: paint(middle),
-            scrolls: document.documentElement.scrollHeight > window.innerHeight + 1,
-            shellBottom: Math.round(shell.getBoundingClientRect().bottom),
-            height: window.innerHeight,
-        };
-    });
-    expect(result.edge).toBe(result.shell);
-    expect(result.middle).toBe(result.shell);
-}
+const expectNoSeam = (page: Page) => expectNoBackgroundSeam(page, "transfers-page");
 
 const rows = (page: Page) => page.getByTestId("archive-row");
 const rowFor = (page: Page, name: string): Locator => rows(page).filter({ hasText: name }).first();

@@ -41,6 +41,19 @@ jest.mock("../transfers", () => ({
     useTransfersLoadState: () => mockLoadState,
     getTransferEngine: () => ({}),
 }));
+const mockDownloads = { items: [] as any[] };
+jest.mock("../transfers/downloads", () => ({
+    ...jest.requireActual("../transfers/downloads"),
+    useDownloadSnapshot: () => mockDownloads,
+}));
+jest.mock("../features/transfers/components/DownloadRow", () => ({
+    __esModule: true,
+    default: ({ item, variant }: any) => (
+        <li data-testid="download-row" data-download-state={item.state} data-variant={variant}>
+            {item.fileName}
+        </li>
+    ),
+}));
 jest.mock("../features/transfers/components/UploadRow", () => ({
     __esModule: true,
     default: ({ item, variant }: any) => (
@@ -138,12 +151,33 @@ describe("TransfersPage", () => {
         expect(screen.getAllByText("1 upload, 1 in progress.").length).toBeGreaterThan(0);
     });
 
-    it("shows an honest Downloads state", async () => {
+    it("shows the empty Downloads state and what a reload does to a download", async () => {
         config(["UPLOADSESSIONS"]);
+        mockDownloads.items = [];
         render(<TransfersPage />);
         await userEvent.click(screen.getByRole("tab", { name: "Downloads" }));
         expect(screen.getByTestId("transfers-downloads-empty")).toBeInTheDocument();
-        expect(screen.getByText(/not tracked here yet/)).toBeInTheDocument();
+        expect(screen.getByText(/shows as Interrupted/)).toBeInTheDocument();
+    });
+
+    it("lists each download the queue tracks in the Downloads segment, in the wide row", async () => {
+        config(["UPLOADSESSIONS"]);
+        mockDownloads.items = [
+            { id: "a", fileName: "scene/a.bin", state: "active" },
+            { id: "b", fileName: "scene/b.bin", state: "interrupted" },
+        ];
+        render(<TransfersPage />);
+        await userEvent.click(screen.getByRole("tab", { name: "Downloads" }));
+        const rows = screen.getAllByTestId("download-row");
+        expect(rows.map((r) => r.getAttribute("data-download-state"))).toEqual([
+            "active",
+            "interrupted",
+        ]);
+        expect(rows[0]).toHaveAttribute("data-variant", "wide");
+        expect(screen.getByTestId("transfer-columns")).toBeInTheDocument();
+        expect(screen.queryByTestId("transfers-downloads-empty")).toBeNull();
+        expect(screen.getAllByText("2 downloads, 1 in progress.").length).toBeGreaterThan(0);
+        mockDownloads.items = [];
     });
 
     it("offers Archive only with Download as Zip on and the API allowing the job list", async () => {

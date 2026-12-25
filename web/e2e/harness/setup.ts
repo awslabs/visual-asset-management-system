@@ -14,9 +14,18 @@ import {
     __setLoadStateForTests,
 } from "../../src/transfers";
 import { __setStorageBlockedForTests } from "../../src/transfers/db";
+import { DOWNLOADS_STORAGE_KEY } from "../../src/common/constants/transfers";
+import {
+    DOWNLOAD_TERMINAL_STATES,
+    getDownloadQueue,
+    type DownloadHandle,
+} from "../../src/transfers/downloads";
+import { startBrowserDownload } from "../../src/transfers/browserDownload";
 import { HandleStore, MemoryHandleBackend } from "../../src/transfers/handleStore";
 import { buildEngine, fakeServer, fileSource } from "../../src/transfers/testHarness";
 import type { TransferItem, TransferState } from "../../src/transfers/types";
+
+localStorage.setItem("user", JSON.stringify({ username: "user-1" }));
 
 type PutMode = "pass" | "hold" | "slow" | "fail";
 
@@ -93,6 +102,7 @@ __installTransfersForTests(built.store, built.engine);
 /** Saved file handles of the harness: fake handles in memory (a real one cannot be made without a picker). */
 const handleBackend = new MemoryHandleBackend();
 __setHandleStoreForTests(new HandleStore(handleBackend, () => "user-1"));
+const downloads = new Map<string, { handle: DownloadHandle; sizeBytes: number }>();
 const handleCalls = { getFile: 0, requestPermission: 0 };
 function fakeFileHandle(name: string, permission: string, gone: boolean) {
     return {
@@ -172,6 +182,86 @@ const base = (state: TransferState, extra: Partial<TransferItem> = {}): Transfer
     },
     setOnline: (online: boolean) => built.engine.setOnline(online),
     api: defaultApi,
+    /**
+     * Downloads (#2938): `beginDownload` adds one to the queue and returns its key; `downloadStep(key, step)`
+     * moves it: "start" (takes a stream), "progress" (half done), "retrying", "offline", "succeed", "fail",
+     * "notResumable". `interruptDownload` shows what a reload makes of a running download.
+     */
+    async beginDownload(fileName: string, sizeMb = 50, assetLabel = "Survey scan") {
+        const key = `dl-${downloads.size + 1}`;
+        const handle = getDownloadQueue().begin({
+            databaseId: "db-1",
+            assetId: assetLabel,
+            assetLabel,
+            fileName,
+            sizeBytes: sizeMb * MB,
+            retry: () => (window as any).__harness.downloadRetries.push(key),
+        });
+        downloads.set(key, { handle, sizeBytes: sizeMb * MB });
+        return key;
+    },
+    downloadRetries: [] as string[],
+    /** A plain browser download (Safari, Firefox, or a bucket without Range): the queue lists one row. */
+    startPlainDownload(fileName: string, refuseRetry = false) {
+        startBrowserDownload({
+            databaseId: "db-1",
+            assetId: "Survey scan",
+            assetLabel: "Survey scan",
+            filePath: `/${fileName}`,
+            sizeBytes: 50 * MB,
+            // Same-page hash link: the click navigates nowhere.
+            url: `${window.location.pathname}#plain-download`,
+            requestUrl: async () => {
+                (window as any).__harness.downloadRetries.push(fileName);
+                if (refuseRetry) throw new Error("Download refused (403): File is quarantined");
+                return `${window.location.pathname}#plain-download`;
+            },
+        });
+    },
+    async downloadStep(key: string, step: string) {
+        const entry = downloads.get(key)!;
+        const h = entry.handle;
+        if (step === "start") void h.acquire().catch(() => undefined);
+        else if (step === "progress") h.progress(entry.sizeBytes / 2, entry.sizeBytes);
+        else if (step === "retrying") h.retrying();
+        else if (step === "offline") window.dispatchEvent(new Event("offline"));
+        else if (step === "succeed") h.succeed();
+        else if (step === "fail") h.fail("The connection was lost");
+        else if (step === "notResumable") h.notResumable();
+    },
+    /** What a reload makes of a running download: a stored running row comes back as Interrupted. */
+    async interruptDownload(fileName: string) {
+        const queue = getDownloadQueue();
+        const row = {
+            id: `dl-stored-${Date.now()}`,
+            userId: "user-1",
+            databaseId: "db-1",
+            assetId: "Survey scan",
+            assetLabel: "Survey scan",
+            fileName,
+            sizeBytes: 50 * MB,
+            bytesDone: 25 * MB,
+            state: "active",
+            resumable: true,
+            createdAt: Date.now(),
+            canRetry: false,
+        };
+        const key = `${DOWNLOADS_STORAGE_KEY}.user-1`;
+        const stored = JSON.parse(sessionStorage.getItem(key) || "[]");
+        sessionStorage.setItem(key, JSON.stringify([...stored, row]));
+        // A new page session reads the stored rows: let this queue read them again.
+        (queue as any).loadedFor = undefined;
+        queue.load();
+    },
+    clearDownloads() {
+        const queue = getDownloadQueue();
+        for (const item of queue.getSnapshot().items) {
+            if (!DOWNLOAD_TERMINAL_STATES.includes(item.state)) queue.cancel(item.id);
+            queue.dismiss(item.id);
+        }
+        sessionStorage.removeItem(`${DOWNLOADS_STORAGE_KEY}.user-1`);
+        downloads.clear();
+    },
     /** Save a fake handle for a transfer: `permission` is what the browser answers, `gone` makes it stale. */
     saveHandle(id: string, relativeKey: string, permission = "granted", gone = false) {
         const name = relativeKey.split("/").pop() as string;

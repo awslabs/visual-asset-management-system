@@ -28,6 +28,7 @@ import {
 } from "../../src/features/orchestration/components/controlStyles";
 import { TransferPanel, transferUtility } from "../../src/transfers/TransferPanel";
 import { useTransferSnapshot } from "../../src/transfers";
+import { useDownloadSnapshot } from "../../src/transfers/downloads";
 import { ToastProvider } from "../../src/features/orchestration/components/ToastProvider";
 import "./setup";
 
@@ -54,7 +55,13 @@ function Harness() {
     const [open, setOpen] = useState(false);
     const [dark, setDark] = useState(false);
     const snapshot = useTransferSnapshot();
-    const utility = transferUtility(snapshot, open, () => setOpen((value) => !value));
+    const downloadSnapshot = useDownloadSnapshot();
+    const utility = transferUtility(
+        snapshot,
+        open,
+        () => setOpen((value) => !value),
+        downloadSnapshot
+    );
     useEffect(() => {
         applyMode(dark ? Mode.Dark : Mode.Light);
         for (const el of [document.documentElement, document.body]) {

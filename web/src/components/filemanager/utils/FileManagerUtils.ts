@@ -1,6 +1,8 @@
 import { assetFilePath } from "../../../utils/assetFilePath";
 import { FileKey, FileTree } from "../types/FileManagerTypes";
 import { downloadAsset } from "../../../services/APIService";
+import { streamSingleFile } from "../../../transfers/singleFileDownload";
+import { startBrowserDownload } from "../../../transfers/browserDownload";
 
 // Helper functions for file manager operations
 
@@ -777,7 +779,8 @@ export async function downloadFile(
     databaseId: string,
     filePath: string,
     versionId = "",
-    assetVersionId?: string
+    assetVersionId?: string,
+    sizeBytes = 0
 ): Promise<DownloadFileResult> {
     try {
         const response = await downloadAsset({
@@ -798,9 +801,61 @@ export async function downloadFile(
                     status: response[2],
                 };
             } else {
-                const link = document.createElement("a");
-                link.href = response[1];
-                link.click();
+                // Chromium: stream to a chosen file with Range and If-Match, resume a dropped
+                // connection or an expired link, and list the file in the transfer queue (#2938).
+                // Any other engine, or a bucket that refuses those headers, keeps the plain download.
+                const streamed = await streamSingleFile({
+                    databaseId,
+                    assetId,
+                    filePath,
+                    sizeBytes,
+                    firstUrl: response[1],
+                    requestUrl: async () => {
+                        const next = await downloadAsset({
+                            assetId: assetId,
+                            databaseId: databaseId,
+                            key: filePath,
+                            versionId: assetVersionId ? "" : versionId,
+                            assetVersionId: assetVersionId as any,
+                            downloadType: "assetFile",
+                        });
+                        if (next === false || !Array.isArray(next) || next[0] === false) {
+                            throw new Error("The download link could not be renewed");
+                        }
+                        return next[1];
+                    },
+                });
+                if (streamed !== "unsupported") return { ok: true };
+                // Safari, Firefox, or a bucket without Range: the browser downloads the file itself,
+                // and the queue lists it as a download that cannot resume.
+                startBrowserDownload({
+                    databaseId,
+                    assetId,
+                    filePath,
+                    sizeBytes,
+                    url: response[1],
+                    requestUrl: async () => {
+                        const next = await downloadAsset({
+                            assetId: assetId,
+                            databaseId: databaseId,
+                            key: filePath,
+                            versionId: assetVersionId ? "" : versionId,
+                            assetVersionId: assetVersionId as any,
+                            downloadType: "assetFile",
+                        });
+                        if (next === false || !Array.isArray(next)) {
+                            throw new Error("The download link could not be renewed");
+                        }
+                        if (next[0] === false) {
+                            throw new Error(
+                                next[2]
+                                    ? `Download refused (${next[2]}): ${next[1] || "Unknown error"}`
+                                    : `Download refused: ${next[1] || "Unknown error"}`
+                            );
+                        }
+                        return next[1];
+                    },
+                });
                 return { ok: true };
             }
         }

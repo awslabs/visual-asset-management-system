@@ -6,6 +6,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TRANSFER_SPEED_WINDOW_MS } from "../../common/constants/transfers";
 import { PANEL_COPY, assetDisplayName } from "../../transfers/copy";
+import {
+    DOWNLOAD_TERMINAL_STATES,
+    type DownloadSnapshot,
+    type DownloadState,
+} from "../../transfers/downloads";
 import { itemBytes } from "../../transfers/store";
 import { TERMINAL_STATES, TransferSnapshot, TransferState } from "../../transfers/types";
 import { useToast } from "../orchestration/components/ToastProvider";
@@ -21,7 +26,10 @@ export interface AggregateProgress {
 }
 
 /** Totals over the unfinished transfers, with a speed and time left averaged over a short window. */
-export function useAggregateProgress(snapshot: TransferSnapshot): AggregateProgress {
+export function useAggregateProgress(
+    snapshot: TransferSnapshot,
+    downloads?: DownloadSnapshot
+): AggregateProgress {
     const totals = useMemo(() => {
         let done = 0;
         let total = 0;
@@ -31,8 +39,11 @@ export function useAggregateProgress(snapshot: TransferSnapshot): AggregateProgr
             done += bytes.done;
             total += bytes.total;
         }
+        // The downloads the queue tracks count in the same total (#2938).
+        done += downloads?.openBytesDone ?? 0;
+        total += downloads?.openBytesTotal ?? 0;
         return { done, total };
-    }, [snapshot]);
+    }, [snapshot, downloads]);
     const samples = useRef<{ at: number; done: number }[]>([]);
     const [rate, setRate] = useState<{ speed: number | null; etaSeconds: number | null }>({
         speed: null,
@@ -90,4 +101,34 @@ export function useTransferToasts(snapshot: TransferSnapshot): void {
         const ids = new Set(snapshot.items.map((item) => item.id));
         for (const id of Array.from(seen.current.keys())) if (!ids.has(id)) seen.current.delete(id);
     }, [snapshot, toast]);
+}
+
+const DOWNLOAD_TOASTED: Partial<Record<DownloadState, "success" | "error" | "info">> = {
+    succeeded: "success",
+    failed: "error",
+    cancelled: "info",
+};
+
+/**
+ * One toast, through the app's toast layer, when a download this tab watched ends (#2938). An item
+ * that was already finished when it first appeared, as an interrupted one is after a reload, raises
+ * nothing.
+ */
+export function useDownloadToasts(downloads: DownloadSnapshot): void {
+    const toast = useToast();
+    const seen = useRef(new Map<string, DownloadState>());
+    useEffect(() => {
+        for (const item of downloads.items) {
+            const before = seen.current.get(item.id);
+            seen.current.set(item.id, item.state);
+            const variant = DOWNLOAD_TOASTED[item.state];
+            if (!variant || before === undefined || before === item.state) continue;
+            if (DOWNLOAD_TERMINAL_STATES.includes(before)) continue;
+            toast.notify(variant, PANEL_COPY.downloadToast[item.state as "succeeded"], {
+                description: item.fileName,
+            });
+        }
+        const ids = new Set(downloads.items.map((item) => item.id));
+        for (const id of Array.from(seen.current.keys())) if (!ids.has(id)) seen.current.delete(id);
+    }, [downloads, toast]);
 }
