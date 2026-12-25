@@ -204,6 +204,8 @@ API_WORKFLOW_EXECUTIONS = "/database/{databaseId}/assets/{assetId}/workflows/exe
 API_EXECUTE_WORKFLOW = "/workflows/{workflowDatabaseId}/{workflowId}/execute"
 # Execution operations (keyed on executionId; executions may span multiple assets).
 API_WORKFLOW_EXECUTIONS_GLOBAL = "/workflows/executions"
+# Workflow execution queue status: aggregate figures per lane (app.workflows.executionQueue).
+API_WORKFLOW_EXECUTIONS_QUEUE = "/workflows/executions/queue"
 API_WORKFLOW_EXECUTION = "/workflows/executions/{executionId}"
 API_WORKFLOW_EXECUTION_DETAILS = "/workflows/executions/{executionId}/details"
 API_WORKFLOW_EXECUTION_DETAILS_METADATA = "/workflows/executions/{executionId}/details/metadata"
@@ -516,6 +518,12 @@ ZIP_DOWNLOAD_NOT_FOUND_API_MESSAGE = "Zip download not found"
 # A 429 with this exact body is the per-user active-job cap, a business refusal that retrying in a
 # few seconds does not clear; the client's throttling backoff skips it.
 ZIP_DOWNLOAD_CAP_REACHED_API_MESSAGE = "You already have the maximum number of active zip downloads"
+# A 429 that says the workflow execution queue is full (backend executionQueue.QUEUE_FULL_MESSAGE and
+# QUEUE_FULL_ERROR_CODE) is a business refusal too: retrying at once only adds load to a full queue.
+WORKFLOW_QUEUE_FULL_API_MESSAGE = "The workflow execution queue is full. Try again later."
+WORKFLOW_QUEUE_FULL_ERROR_CODE = "WORKFLOW_EXECUTION_QUEUE_FULL"
+# The error codes in a 429 body that mark a business refusal (matched beside the exact messages).
+BUSINESS_REFUSAL_429_ERROR_CODES = (WORKFLOW_QUEUE_FULL_ERROR_CODE,)
 # --wait: how often a job is polled, and how long the CLI waits by default before giving up (the job
 # keeps running; 'zip-download get' or 'download --wait' picks it up again).
 ZIP_DOWNLOAD_POLL_INTERVAL_SECONDS = 5

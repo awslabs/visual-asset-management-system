@@ -222,7 +222,20 @@ def _is_business_refusal_429(response) -> bool:
     Matched on the exact message, so a throttling 429 from API Gateway, AWS WAF or another handler
     keeps the backoff."""
     try:
+        if _api_error_code(response) in BUSINESS_REFUSAL_429_ERROR_CODES:
+            return True
         return _api_error_message(response, "") in _BUSINESS_REFUSAL_429_MESSAGES
+    except Exception:
+        return False
+
+
+def _is_workflow_queue_full(response) -> bool:
+    """A 429 that says the workflow execution queue is full, by its code or its exact message."""
+    try:
+        if response is None or response.status_code != 429:
+            return False
+        return (_api_error_code(response) == WORKFLOW_QUEUE_FULL_ERROR_CODE
+                or _api_error_message(response, "") == WORKFLOW_QUEUE_FULL_API_MESSAGE)
     except Exception:
         return False
 
@@ -412,6 +425,7 @@ def _redirect_target_response_summary(response) -> str:
         f"; Amazon S3 error code {code})" if code else ")")
 
 from ..constants import (
+    API_WORKFLOW_EXECUTIONS_QUEUE,
     AUDIT_SEARCH_UNAVAILABLE_MESSAGE, API_AUDIT_LOG_GROUPS, API_AUDIT_QUERIES, API_AUDIT_QUERY, API_AUDIT_QUERY_EXPORT,
     API_VERSION, API_AMPLIFY_CONFIG, DEFAULT_TIMEOUT, DEFAULT_READ_TIMEOUT, MAX_AUTH_RETRIES,
     MINIMUM_API_VERSION,
@@ -444,6 +458,7 @@ from ..constants import (
     ZIP_DOWNLOADS_DISABLED_API_MESSAGE,
     ZIP_DOWNLOADS_DISABLED_MESSAGE, ZIP_DOWNLOAD_NOT_FOUND_API_MESSAGE,
     ZIP_DOWNLOAD_CAP_REACHED_API_MESSAGE, ZIP_DOWNLOAD_ACTIVE_STATUSES, ADDON_BUSINESS_REFUSAL_429_MESSAGES,
+    WORKFLOW_QUEUE_FULL_API_MESSAGE, WORKFLOW_QUEUE_FULL_ERROR_CODE, BUSINESS_REFUSAL_429_ERROR_CODES,
     ZIP_DOWNLOAD_TERMINAL_STATUSES, ZIP_DOWNLOAD_STREAM_TIMEOUT, ZIP_DOWNLOAD_STREAM_CHUNK_BYTES,
     ZIP_DOWNLOAD_INTENT_PARAM, ZIP_DOWNLOAD_CANCEL_INTENT,
     API_COMPLIANCE_SCHEMAS, API_COMPLIANCE_SCHEMA_BY_NAME,
@@ -472,7 +487,7 @@ from .exceptions import (
     RateLimitExceededError, RetryExhaustedError,
     PipelineNotFoundError, PipelineAlreadyExistsError, InvalidPipelineDataError,
     PipelineTemplateNotFoundError, PipelineTemplateAlreadyExistsError, InvalidPipelineTemplateDataError,
-    WorkflowNotFoundError, WorkflowExecutionError, WorkflowAlreadyRunningError,
+    WorkflowNotFoundError, WorkflowExecutionError, WorkflowAlreadyRunningError, WorkflowQueueFullError,
     InvalidWorkflowDataError,
     WorkflowTriggerNotFoundError, InvalidWorkflowTriggerDataError,
     ExecutionNotFoundError, ExecutionInProgressError, InvalidExecutionDataError,
@@ -508,7 +523,8 @@ USER_ROLES_UNAVAILABLE_RETRIES = 3
 # The exact 429 bodies that are a handler's business refusal rather than throttling
 # (_is_business_refusal_429): retrying cannot clear them. The core one is the per-user active zip
 # download cap; the add-ons declare theirs in addon_constants.py.
-_BUSINESS_REFUSAL_429_MESSAGES = (ZIP_DOWNLOAD_CAP_REACHED_API_MESSAGE,) + tuple(ADDON_BUSINESS_REFUSAL_429_MESSAGES)
+_BUSINESS_REFUSAL_429_MESSAGES = ((ZIP_DOWNLOAD_CAP_REACHED_API_MESSAGE, WORKFLOW_QUEUE_FULL_API_MESSAGE)
+                                  + tuple(ADDON_BUSINESS_REFUSAL_429_MESSAGES))
 
 
 def has_control_character(text: str) -> bool:
@@ -5401,6 +5417,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 if 'already running' in msg.lower() or 'conflicting execution' in msg.lower():
                     raise WorkflowAlreadyRunningError(msg)
                 raise WorkflowExecutionError(msg)
+            if _is_workflow_queue_full(e.response):
+                raise WorkflowQueueFullError(WORKFLOW_QUEUE_FULL_API_MESSAGE)
             raise WorkflowExecutionError(f"Workflow execution failed: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5454,6 +5472,19 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             raise
         except Exception as e:
             raise APIError(f"Failed to list executions: {e}")
+
+    def get_execution_queue_status(self) -> Dict[str, Any]:
+        """The workflow execution queue's aggregate figures per lane. GET /workflows/executions/queue.
+
+        ``message.enabled`` is false (and ``lanes`` empty) when the deployment runs without the queue."""
+        try:
+            return self._pwe_request('GET', API_WORKFLOW_EXECUTIONS_QUEUE)
+        except requests.exceptions.HTTPError as e:
+            raise APIError(f"Failed to read the workflow execution queue: {self._pwe_error_message(e)}")
+        except GlobalInfrastructureError:
+            raise
+        except Exception as e:
+            raise APIError(f"Failed to read the workflow execution queue: {e}")
 
     def get_execution_details(self, execution_id: str,
                               params: Dict[str, Any] = None) -> Dict[str, Any]:

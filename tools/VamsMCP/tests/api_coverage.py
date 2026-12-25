@@ -122,6 +122,7 @@ TOOLS = {
     # --- Executions ---
     "execute_workflow": ("execute_workflow",),
     "list_executions": ("list_executions",),
+    "get_execution_queue_status": ("get_workflow_queue_status",),
     "list_workflow_executions": ("list_workflow_executions",),
     "get_execution_details": ("get_execution_details",),
     "get_execution_details_metadata": ("page_execution_detail_metadata",),

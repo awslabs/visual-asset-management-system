@@ -263,6 +263,7 @@ secrets** — just the command:
                 "list_workflow_triggers",
                 "get_workflow_trigger",
                 "list_executions",
+                "get_workflow_queue_status",
                 "get_execution_details",
                 "page_execution_detail_metadata",
                 "page_execution_detail_files",
@@ -364,7 +365,7 @@ database's tags together with the global ones, call once per scope and merge.
 Pipelines, workflows, and executions: `list_pipelines`, `get_pipeline`,
 `list_pipeline_templates`, `get_pipeline_template`,
 `get_pipeline_template_tag_schema`, `get_workflow`, `list_workflow_triggers`,
-`get_workflow_trigger`, `list_executions`, `get_execution_details`,
+`get_workflow_trigger`, `list_executions`, `get_workflow_queue_status`, `get_execution_details`,
 `page_execution_detail_metadata`, `page_execution_detail_files`,
 `get_execution_results`, `get_execution_logs`.
 
