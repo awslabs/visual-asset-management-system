@@ -1155,6 +1155,21 @@ class TestReplyParsing:
         assert s3.json_at("abkt", STATUS_KEY)["error"] == "BedrockModelError"
         assert ("abkt", SKIPPED_KEY) not in s3.puts
 
+    @pytest.mark.parametrize("throttled_attempts", [(True, True, False), (True, False, False), (False, True, False)])
+    def test_a_throttle_among_unusable_replies_fails_as_throttled(self, throttled_attempts):
+        """A skip needs every attempt to return an unusable reply: when a throttle used up an attempt, the run is
+        recorded FAILED as throttled, not skipped with a warning about three replies."""
+        s3 = _seed(h.FakeS3())
+        script = [h.client_error("ThrottlingException", "slow down") if throttled
+                  else h.converse_response("I cannot see the file.") for throttled in throttled_attempts]
+        mod, state = _run(_state(), s3, h.FakeBedrock(script))
+        assert state["analysisStatus"] == "FAILED"
+        status = s3.json_at("abkt", STATUS_KEY)
+        assert status["error"] == "BedrockThrottled"
+        assert f"throttled {sum(throttled_attempts)} of 3 attempts" in status["cause"]
+        assert ("abkt", SKIPPED_KEY) not in s3.puts
+        assert mod.NO_USABLE_REPLY_WARNING not in s3.json_at("abkt", SUMMARY_KEY)["warnings"]
+
     def test_an_unusable_reply_then_a_usable_one_succeeds(self):
         s3 = _seed(h.FakeS3())
         bedrock = h.FakeBedrock([h.converse_response("I cannot see the file."),

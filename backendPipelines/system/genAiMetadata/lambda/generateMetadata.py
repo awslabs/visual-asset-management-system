@@ -723,7 +723,8 @@ def analyze(user_blocks, image_blocks, model_id=None, tool=None, system_prompt=N
     """``(result, usage, masked_types, reply_format)`` after at most MAX_ATTEMPTS Converse calls. A throttle backs
     off and retries, an unparsable reply is re-asked; every other Bedrock error, a guardrail intervention and an
     exhausted attempt budget are a BedrockAnalysisFailure the caller records (``BedrockNoUsableReply`` when every
-    attempt's reply was unusable, which the caller reports as a skipped file). With a guardrail configured the
+    attempt returned a reply and none was usable, which the caller reports as a skipped file; ``BedrockThrottled``
+    when a throttle used up an attempt and the other replies were unusable). With a guardrail configured the
     file-derived text travels in ``guardContent`` blocks and the images as plain ``image`` blocks, which the
     input filters do not evaluate (``bedrockGuardrail.user_image_blocks``). ``masked_types`` names the entity
     types the guardrail anonymized in the prompt or the reply (empty when none): a masked reply is a complete
@@ -748,6 +749,8 @@ def analyze(user_blocks, image_blocks, model_id=None, tool=None, system_prompt=N
         request["guardrailConfig"] = dict(GUARDRAIL_CONFIG)
     use_tool = tool is not None and structuredOutput.supports_tools(model)
     last_parse_error = None
+    unusable_replies = 0
+    throttled_attempts = 0
     attempt = 0
     while attempt < MAX_ATTEMPTS:
         attempt += 1
@@ -773,6 +776,7 @@ def analyze(user_blocks, image_blocks, model_id=None, tool=None, system_prompt=N
                 continue
             code = common.bedrock_error_code(e)
             if code == common.ERROR_BEDROCK_THROTTLED and attempt < MAX_ATTEMPTS:
+                throttled_attempts += 1
                 logger.warning(f"Bedrock throttled on attempt {attempt}; retrying")
                 time.sleep(RETRY_BACKOFF_SECONDS[attempt - 1])
                 continue
@@ -798,6 +802,7 @@ def analyze(user_blocks, image_blocks, model_id=None, tool=None, system_prompt=N
             result = parse_model_json(text)
         except ModelResponseError as e:
             last_parse_error = e
+            unusable_replies += 1
             # The reply's shape, never its text: a cut-off reply (stopReason max_tokens) is told apart from prose.
             logger.warning(f"Attempt {attempt}: {e} ({reply_shape(response, text, from_tool)})")
             continue
@@ -806,9 +811,15 @@ def analyze(user_blocks, image_blocks, model_id=None, tool=None, system_prompt=N
             # by policy, type and action — never the text.
             logger.info(f"Guardrail assessment: {guardrail_assessment_line(response, tool_output_filters)}")
         return result, usage, masked_types, REPLY_FORMAT_TOOL if from_tool else REPLY_FORMAT_TEXT
+    if unusable_replies == MAX_ATTEMPTS:
+        raise BedrockAnalysisFailure(
+            common.ERROR_BEDROCK_NO_USABLE_REPLY,
+            f"model returned no usable reply after {MAX_ATTEMPTS} attempts: {last_parse_error}")
+    # A throttle used up an attempt, so the model was not given every attempt: the run fails as throttled.
     raise BedrockAnalysisFailure(
-        common.ERROR_BEDROCK_NO_USABLE_REPLY,
-        f"model returned no usable reply after {MAX_ATTEMPTS} attempts: {last_parse_error}")
+        common.ERROR_BEDROCK_THROTTLED,
+        f"Bedrock throttled {throttled_attempts} of {MAX_ATTEMPTS} attempts and the other replies were unusable: "
+        f"{last_parse_error}")
 
 
 def result_values(result):
