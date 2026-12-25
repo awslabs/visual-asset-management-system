@@ -20,6 +20,41 @@ RUN apt-get update && apt-get install -y \
     unzip \
     && rm -rf /var/lib/apt/lists/*
 
+# glibc and shadow security updates, pinned. Every glibc package the image has installed (dpkg names glibc as its
+# source package), held or not, is upgraded to exactly 2.39-0ubuntu8.13, and every shadow package (login, passwd
+# and any other the image has) to exactly 1:4.13+dfsg1-4ubuntu3.4; a held one stops the build, because apt changes
+# no held package under -y. The packages come from dated Ubuntu snapshots, snapshot.ubuntu.com, noble-security
+# pocket only (the step reads no other apt source), so two builds of one commit install the same packages, as the
+# named Amazon Linux release does for the Lambda images; the live archive lists only its newest version, so a pin
+# against it would fail once Ubuntu publishes a later one. Two snapshots, because no single one lists both versions
+# at the 7-day release age: shadow 1:4.13+dfsg1-4ubuntu3.4 reached 7 days in noble-security on 2026-12-23, after
+# glibc 2.39-0ubuntu8.14 had replaced 2.39-0ubuntu8.13 there. apt takes a version from the first entry that lists
+# it, so shadow comes from the 2026-12-24 snapshot and glibc from the 2026-12-18 one, the only one of the two that
+# lists it. The checks at the end fail the build if the installed package names changed (the updates add and remove
+# nothing) or if any of those packages is still below its fixed version.
+RUN printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] %s noble-security main\n' \
+        "https://snapshot.ubuntu.com/ubuntu/20261224T000000Z" \
+        "https://snapshot.ubuntu.com/ubuntu/20261218T000000Z" > /tmp/vams-glibc-snapshot.list && \
+    pkgs="$(dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${source:Package}\n' | awk 'substr($1, 2, 1) == "i" && $3 == "glibc" {print $2}')" && \
+    test -n "$pkgs" && echo "glibc packages: $pkgs" && \
+    shadow_pkgs="$(dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${source:Package}\n' | awk 'substr($1, 2, 1) == "i" && $3 == "shadow" {print $2}')" && \
+    test -n "$shadow_pkgs" && echo "shadow packages: $shadow_pkgs" && \
+    before="$(dpkg-query -W -f='${binary:Package}\n')" && \
+    apt-get -o Dir::Etc::SourceList=/tmp/vams-glibc-snapshot.list -o Dir::Etc::SourceParts=- update && \
+    apt-get -o Dir::Etc::SourceList=/tmp/vams-glibc-snapshot.list -o Dir::Etc::SourceParts=- \
+        install -y --no-install-recommends --only-upgrade $(for p in $pkgs; do echo "$p=2.39-0ubuntu8.13"; done) \
+        $(for p in $shadow_pkgs; do echo "$p=1:4.13+dfsg1-4ubuntu3.4"; done) && \
+    rm -rf /var/lib/apt/lists/* /tmp/vams-glibc-snapshot.list && \
+    { test "$(dpkg-query -W -f='${binary:Package}\n')" = "$before" || { echo "the glibc and shadow update changed the installed package names"; exit 1; }; } && \
+    for p in $pkgs; do \
+        v="$(dpkg-query -W -f='${Version}' "$p")"; \
+        dpkg --compare-versions "$v" ge 2.39-0ubuntu8.13 || { echo "$p is $v, below 2.39-0ubuntu8.13"; exit 1; }; \
+    done && \
+    for p in $shadow_pkgs; do \
+        v="$(dpkg-query -W -f='${Version}' "$p")"; \
+        dpkg --compare-versions "$v" ge 1:4.13+dfsg1-4ubuntu3.4 || { echo "$p is $v, below 1:4.13+dfsg1-4ubuntu3.4"; exit 1; }; \
+    done
+
 # Initialize git-lfs
 RUN git lfs install
 

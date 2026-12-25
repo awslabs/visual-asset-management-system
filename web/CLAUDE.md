@@ -301,6 +301,7 @@ web/
     constants/uploadLimits.ts
     hooks/                  # usePageTitle.ts, useThemeSettings.ts,
                             #   useAssetPageAccess.ts (may the caller open an assets/asset page),
+                            #   useDatabaseUnreadable.ts (did GET /database/{databaseId} answer 403 or 404),
                             #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path),
                             #   useToastFocusReturn.ts (focus back to the page as a focused toast leaves; see 6.5)
     layout/navigationRegistry.ts  # The one navigation registry: core + add-on + custom, side/profile placement

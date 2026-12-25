@@ -64,6 +64,10 @@ MAX_PARALLEL_S3_WORKERS = 16
 # to cover a burst of concurrent writers on a single asset.
 MAX_VERSION_ID_RESERVE_ATTEMPTS = 10
 
+# Files a refused revert names in its message; the rest are counted, so the message stays short for a
+# version of thousands of files.
+MAX_REVERT_SKIPPED_FILES_NAMED = 10
+
 # Pages of the per-asset file-version GSI a version listing will walk to tally every version's file
 # count in one read. That GSI spans every version's files, so on an asset carrying many files per
 # version it holds far more rows than the listed page needs; past this bound the tally is abandoned
@@ -1095,6 +1099,25 @@ def reserve_next_asset_version(databaseId: str, assetId: str, asset: Dict, comme
         )
 
     raise VAMSGeneralErrorResponse("Could not reserve a new asset version. Retry the request.")
+
+
+def release_reserved_asset_version(databaseId: str, assetId: str, assetVersionId: str) -> bool:
+    """Delete the version record reserve_next_asset_version wrote, while it is not the current version
+
+    For an operation that reserved a version number and then wrote nothing under it. Returns False when
+    the record could not be deleted (it is left as a version record no current pointer names).
+    """
+    try:
+        asset_versions_table.delete_item(
+            Key={'databaseId:assetId': f"{databaseId}:{assetId}", 'assetVersionId': assetVersionId},
+            ConditionExpression='attribute_exists(assetVersionId) AND isCurrentVersion = :notCurrent',
+            ExpressionAttributeValues={':notCurrent': False},
+        )
+        return True
+    except Exception as e:
+        logger.warning(f"Could not release reserved asset version {assetVersionId} of asset {assetId}: {e}")
+        return False
+
 
 def get_asset_version_metadata(databaseId: str, assetId: str, assetVersionId: str) -> Optional[Dict]:
     """Get asset version metadata from the asset versions table
@@ -2172,8 +2195,20 @@ def _revert_asset_version(databaseId: str, assetId: str, request_model: RevertAs
                 elif skipped_key is not None:
                     skipped_files.append(skipped_key)
 
-    # Don't error if no files could be reverted - empty file list is valid
-    
+    # A version that names no file reverts to an empty file list. A version that names files of which
+    # none was restored writes no version: the reserved number is released and the current version
+    # stays as it is.
+    if count_version_files(f.get('relativeKey') for f in target_files) and not count_version_files(
+            f.get('relativeKey') for f in files_to_version):
+        release_reserved_asset_version(databaseId, assetId, new_assetVersionId)
+        not_restored = [key for key in skipped_files if not names_no_file(key)]
+        named = ", ".join(not_restored[:MAX_REVERT_SKIPPED_FILES_NAMED])
+        more = len(not_restored) - MAX_REVERT_SKIPPED_FILES_NAMED
+        raise VAMSGeneralErrorResponse(
+            f"No file of version {request_model.assetVersionId} could be restored, so no version was "
+            f"created and the current version is unchanged. Files not restored: {named}"
+            + (f" and {more} more" if more > 0 else ""))
+
     # Save file versions to DynamoDB
     if not save_asset_file_versions(databaseId, assetId, new_assetVersionId, files_to_version):
         raise VAMSGeneralErrorResponse("Failed to save file versions")

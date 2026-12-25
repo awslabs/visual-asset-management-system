@@ -268,7 +268,7 @@ The role is explicitly named. A CDK aspect names every IAM role in the stack, pr
 
 ## AWS Step Functions
 
-VAMS creates Step Functions state machines dynamically for each workflow definition. State machines orchestrate pipeline execution steps and handle output processing between steps.
+VAMS creates Step Functions state machines dynamically for each workflow definition. State machines orchestrate pipeline execution steps and handle output processing between steps. A workflow's state machine is not a stack resource: deleting the stack leaves it, and from v2.8.0 it carries the tags `VAMS:createdBy` and `VAMS:stack`. See [Uninstall](../deployment/uninstall.md#pre-uninstall-workflow-state-machines-and-asset-subscription-topics).
 
 Each enabled pipeline also deploys its own state machine. With `useGenAiAnalysis` on, the SYSTEM GenAI metadata nested stack holds a second one for the [asset summary](../pipelines/system-genai-metadata.md#asset-summary-workflow), with four Lambda functions (the workflow entry, the pipeline launcher, the summarize step, and the pipeline end) and no container image.
 
@@ -310,15 +310,15 @@ Deployed when `authProvider.useCognito.enabled = true`:
 
 ## Amazon SNS Topics
 
-| Topic                                 | Purpose                                                                                                                             |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **EventEmailSubscriptionTopic**       | Email notification subscriptions for asset events                                                                                   |
-| **FileIndexerSnsTopic**               | Routes DynamoDB Stream events and bucket-sync S3 records to the file indexer and, when vector search is enabled, the vector indexer |
-| **AssetIndexerSnsTopic**              | Routes DynamoDB Stream events to the asset indexer and, when vector search is enabled, the vector indexer                           |
-| **DatabaseIndexerSnsTopic**           | Routes DynamoDB Stream events to database indexer                                                                                   |
-| **S3ObjectCreatedTopic** (per bucket) | Amazon S3 object creation events per asset bucket                                                                                   |
-| **S3ObjectRemovedTopic** (per bucket) | Amazon S3 object deletion events per asset bucket                                                                                   |
-| **AssetTopic…** (per asset)           | Email notifications of one asset, created on the asset's first subscription                                                         |
+| Topic                                 | Purpose                                                                                                                                                 |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **EventEmailSubscriptionTopic**       | Email notification subscriptions for asset events                                                                                                       |
+| **FileIndexerSnsTopic**               | Routes DynamoDB Stream events and bucket-sync S3 records to the file indexer and, when vector search is enabled, the vector indexer                     |
+| **AssetIndexerSnsTopic**              | Routes DynamoDB Stream events to the asset indexer and, when vector search is enabled, the vector indexer                                               |
+| **DatabaseIndexerSnsTopic**           | Routes DynamoDB Stream events to database indexer                                                                                                       |
+| **S3ObjectCreatedTopic** (per bucket) | Amazon S3 object creation events per asset bucket                                                                                                       |
+| **S3ObjectRemovedTopic** (per bucket) | Amazon S3 object deletion events per asset bucket                                                                                                       |
+| **AssetTopic…** (per asset)           | Email notifications of one asset, created on the asset's first subscription; not a stack resource, tagged `VAMS:createdBy` and `VAMS:stack` from v2.8.0 |
 
 All Amazon SNS topics enforce SSL and use optional AWS KMS encryption.
 

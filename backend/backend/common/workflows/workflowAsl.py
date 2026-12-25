@@ -226,6 +226,30 @@ def _state_machine_exists(sf_client, workflow_arn):
         raise
 
 
+# Tags of a state machine VAMS creates for a workflow. The state machine is not a stack resource, so
+# deleting the stack leaves it; the tags let an administrator find it once the stack is gone (the
+# uninstall guide's "Workflow state machines and asset subscription topics"). VAMS never deletes it.
+STATE_MACHINE_TAG_CREATED_BY = "VAMS:createdBy"
+STATE_MACHINE_TAG_STACK = "VAMS:stack"
+STATE_MACHINE_CREATED_BY = "VAMS workflow"
+
+
+def _tag_state_machine(sf_client, state_machine_arn):
+    """Tag a state machine VAMS created, best effort.
+
+    A separate TagResource rather than CreateStateMachine's tags, so a refused tag (a custom role
+    without states:TagResource, an organization tag policy, throttling) leaves the state machine and the
+    workflow save as they are; the refusal is logged and the state machine stays untagged."""
+    tags = [{"key": STATE_MACHINE_TAG_CREATED_BY, "value": STATE_MACHINE_CREATED_BY}]
+    stack_name = os.environ.get("VAMS_STACK_NAME", "")
+    if stack_name:
+        tags.append({"key": STATE_MACHINE_TAG_STACK, "value": stack_name})
+    try:
+        sf_client.tag_resource(resourceArn=state_machine_arn, tags=tags)
+    except Exception as e:
+        logger.warning(f"Tagging state machine {state_machine_arn} failed (non-fatal): {e}")
+
+
 def _generate_state_machine_name(workflow_id):
     """Build a unique, <=80-char, 'vams-'-prefixed state machine name."""
     # uuid1 only makes a state-machine or job name unique; the value is neither a secret nor a
@@ -366,6 +390,7 @@ def deploy_state_machine(database_id, workflow_id, ref_records, existing_arn="",
             log_group_arn=env["log_group_arn"],
             state_machine_type="STANDARD",
         )
+        _tag_state_machine(sf_client, state_machine_arn)
         version_arn = _with_conflict_retry(
             lambda: publish_state_machine_version(sf_client, state_machine_arn))
 
